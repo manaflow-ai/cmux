@@ -1,9 +1,10 @@
 import AppKit
 @testable import CmuxNextRemoteView
+import CmuxNextTestSupport
 import Testing
 
 @MainActor
-@Suite struct RemoteInputWindowFocusTests {
+@Suite(.closesItsWindows) struct RemoteInputWindowFocusTests {
     // Do not order a real window front or depend on application activation.
     private final class KeyWindow: NSWindow {
         override var isKeyWindow: Bool { true }
@@ -25,7 +26,9 @@ import Testing
     @Test func changingWindowsReleasesInputBeforeReacquiringFocus() throws {
         let bounds = NSRect(x: 0, y: 0, width: 320, height: 240)
         let first = KeyWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: true)
+        defer { first.closeAfterTest() }
         let second = KeyWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: true)
+        defer { second.closeAfterTest() }
         let firstHost = NSView(frame: bounds)
         let secondHost = NSView(frame: bounds)
         first.contentView = firstHost

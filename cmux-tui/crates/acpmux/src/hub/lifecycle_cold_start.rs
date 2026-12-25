@@ -3,7 +3,6 @@
 //! `lifecycle.rs`).
 
 use super::*;
-use crate::no_panic::LockExt;
 
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the
@@ -422,7 +421,7 @@ impl Hub {
                 }
                 return Err(super::shutdown::shutting_down_error());
             }
-            *slot = Some(child.clone());
+            session.set_child(&mut slot, child.clone());
         }
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);
@@ -488,8 +487,8 @@ impl Hub {
         let steering = super::steer_end::record_init_steering(session, &init);
         {
             let mut m = session.meta.lock().unwrap();
-            m.agent_info = init.get("agentInfo").cloned();
-            m.agent_capabilities = init.get("agentCapabilities").cloned();
+            m.agent_info = init.get("agentInfo").cloned().map(Into::into);
+            m.agent_capabilities = init.get("agentCapabilities").cloned().map(Into::into);
             m.steering = steering;
         }
         // What it says about asking before its tools, and whether acpmux believes it.
@@ -590,11 +589,11 @@ impl Hub {
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
         let saved = session.meta();
+        let (id, ca) = (&session.id, &codex_answer);
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
@@ -651,15 +650,8 @@ impl Hub {
                 if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
-                let mut params = self.acp_params(
-                    &session.id,
-                    &meta,
-                    profile,
-                    Some(&sid),
-                    &child,
-                    &codex_answer,
-                    &init,
-                );
+                let mut params =
+                    self.acp_params(id, &meta, profile, Some(&sid), &child, ca, &init).await;
                 attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
@@ -730,8 +722,7 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let mut params =
-                self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            let mut params = self.acp_params(id, &meta, profile, None, &child, ca, &init).await;
             attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
@@ -898,12 +889,13 @@ impl Hub {
                 Ok(res) => {
                     let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(reported) = res.get("models").filter(|v| !v.is_null()) {
-                        meta.models = Some(reported.clone());
+                        meta.models = Some(reported.clone().into());
                     }
-                    if let Some(models) = meta.models.as_mut().and_then(Value::as_object_mut) {
+                    if let Some(models) = meta.models.as_deref_mut().and_then(Value::as_object_mut)
+                    {
                         models.insert("currentModelId".into(), json!(model));
                     } else {
-                        meta.models = Some(json!({"currentModelId": model}));
+                        meta.models = Some(json!({"currentModelId": model}).into());
                     }
                 }
                 Err(e) => {

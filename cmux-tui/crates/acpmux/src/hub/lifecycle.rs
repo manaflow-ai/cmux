@@ -169,8 +169,8 @@ impl Hub {
             preset_plain,
         ) = {
             let cfg = self.config.read().await;
-            let r =
-                self.resolve_new(&cfg, harness, &preset, model.as_deref(), remote, cwd.as_deref())?;
+            let b = (remote, vm_boundary);
+            let r = self.resolve_at(&cfg, harness, &preset, model.as_deref(), b, cwd.as_deref())?;
             // Held to asking: checked on this profile, under this read (`require_asking.rs`).
             if require_asking {
                 let adopting = adopt.is_some();
@@ -619,7 +619,7 @@ impl Hub {
         };
         if let Some(mode) = &spawn_start_mode {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).modes =
-                Some(json!({ "currentModeId": mode }));
+                Some(json!({ "currentModeId": mode }).into());
         }
         let spawned = self
             .ensure_checked_child(

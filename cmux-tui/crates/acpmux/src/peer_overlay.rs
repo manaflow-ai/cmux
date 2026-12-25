@@ -147,6 +147,7 @@ impl Peer {
         // Paths made before now gain the link; paths made from here on have it already
         // (`path_vias` reads the link host).
         self.with_paths(|paths| paths.add(Via::Link));
+        self.wake_probes();
         if !self.with_paths(|paths| paths.vias().any(|via| via == Via::Link)) {
             return false;
         }

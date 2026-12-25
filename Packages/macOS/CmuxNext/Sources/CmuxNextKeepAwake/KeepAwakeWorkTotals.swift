@@ -1,5 +1,4 @@
 import CmuxNextCompat
-import CmuxNextDaemon
 import Observation
 
 /// What every workspace's tabs add to the keep-awake hold, kept from the changes of ``KeepAwakeService``'s feed
@@ -11,7 +10,6 @@ import Observation
 /// A reader inside Observation tracking reads ``agentsWorking`` and ``commandsRevision``: it is told when some
 /// workspace starts or all stop working, and when a command changed, and of nothing else.
 @Observable @MainActor final class KeepAwakeWorkTotals {
-    typealias Update = ObservedItemsFeed<WorkspaceModel, KeepAwakeService.WorkspaceWork>.Update
 
     /// Some workspace has an agent at work. Written only when it changes.
     private(set) var agentsWorking = false
@@ -31,7 +29,7 @@ import Observation
 
     /// Takes one change of the feed: every item after a pass over the workspaces (the first read, a workspace that
     /// came or went), or the one workspace's item that changed.
-    func apply(_ update: Update) {
+    func apply<Workspace: AnyObject & Sendable>(_ update: ObservedItemsFeed<Workspace, KeepAwakeWorkspaceWork>.Update) {
         switch update {
         case .items(let items):
             ObservationWork.visited(items.count, "KeepAwakeWorkTotals.items")

@@ -6,7 +6,7 @@ import QuartzCore
 /// Pixel-faithful macOS Tahoe Dark Calculator floating demo window for Beat 3 (`@computer-use`),
 /// driven by the shared `AgentCursorKite` (`CmuxAgentCursorKit`) pointer used by Browser Use and
 /// desktop Computer Use, with critically damped CoreAnimation motion, click ripples,
-/// tactile key presses, live readout updates, and synced `mouse-click.wav` SFX. Completely
+/// tactile key presses, live readout updates, and synced `mouse-click.m4a` SFX. Completely
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
@@ -219,7 +219,7 @@ private final class OnboardingCalculatorDemoCardView: NSView {
         hostLayer.shadowColor = NSColor.black.cgColor
         hostLayer.shadowOpacity = 0.62
         hostLayer.shadowRadius = 28
-        hostLayer.shadowOffset = CGSize(width: 0, height: 18)
+        hostLayer.shadowOffset = CGSize(width: 0, height: 18); let sr = min(28, min(frame.width, frame.height) / 2); hostLayer.shadowPath = frame.width > 0 && frame.height > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: sr, cornerHeight: sr, transform: nil) : nil
         layer = hostLayer
 
         // Top macOS Tahoe titlebar: red/yellow/disabled-green dots + circular glass sidebar & mode buttons

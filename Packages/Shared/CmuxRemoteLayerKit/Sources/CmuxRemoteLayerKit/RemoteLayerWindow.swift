@@ -28,7 +28,7 @@ public final class RemoteLayerApplication: NSApplication {
     @discardableResult
     static func adopt(_ app: NSApplication) -> Bool {
         if app is RemoteLayerApplication { return true }
-        guard object_getClass(app) == NSApplication.self else { return false }
+        guard object_getClass(app) == NSApplication.self else { return adoptObserved(app) }
         object_setClass(app, RemoteLayerApplication.self)
         return true
     }
@@ -59,6 +59,21 @@ final class RemoteLayerWindow: NSWindow {
     /// Never key for real: the window server would then send it the person's keys.
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// ``hideKeepingFocus(_:)`` is hiding a view.
+    private var keepsFocus = false
+
+    /// Hides `view` and leaves the focus where it is. AppKit takes it from a view inside one being hidden and never
+    /// gives it back: the field ended its edit, and a person who switched tabs and came back typed into nothing.
+    func hideKeepingFocus(_ view: NSView) {
+        keepsFocus = true
+        defer { keepsFocus = false }
+        view.isHidden = true
+    }
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        keepsFocus ? false : super.makeFirstResponder(responder)
+    }
 
     init(size: NSSize) {
         super.init(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless],

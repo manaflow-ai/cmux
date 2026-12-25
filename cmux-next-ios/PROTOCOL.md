@@ -35,7 +35,7 @@ approval keys are unchanged, so a Mac keeps its approvals: it stores keys, not s
   `454ecd03-1db2-4050-845e-4ce5b0cd9895` (primary) and the production project
   `9790718f-14cd-4f7e-824d-eaf527a82b82`, so dev and production app builds share
   it. The token's `iss` picks the project; signature, `iss`
-  (`https://api.stack-auth.com/api/v1/projects/<id>`) and `aud` (`<id>`) are then
+  (`https://api.stack-auth.com/api/v1/projects/<id>`, or the same path on `https://api.hexclave.com`, Stack's other name) and `aud` (`<id>`) are then
   checked against that project only. Other projects, anonymous users,
   restricted users (Stack's `is_restricted`, e.g. sign-up not finished; their
   tokens are signed by keys outside the default JWKS) and mismatched

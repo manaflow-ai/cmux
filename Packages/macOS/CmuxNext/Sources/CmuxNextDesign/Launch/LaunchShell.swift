@@ -2,7 +2,7 @@ public import AppKit
 import CCmuxLaunchShellFFI
 import CCmuxLayoutCacheFFI
 import CmuxNextCompat
-public import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// Stage 0 of the launch (cmuxterm-hq docs/design/launch-shell-first.md, "Decision: stage 0 is its
 /// own window"): a plain window made in `applicationDidFinishLaunching` before the Cloud environment
@@ -62,7 +62,7 @@ public final class LaunchShell {
     /// True when `real` was ordered below stage 0 (`presented(_:)`), so an input-triggered swap brings it front.
     private var realOrderedBelow = false
 
-    private init(prepared: LaunchShellPrepared?, plannedFrame: CGRect? = nil, layoutCache: LayoutCacheLaunch? = nil,
+    init(prepared: LaunchShellPrepared?, plannedFrame: CGRect? = nil, layoutCache: LayoutCacheLaunch? = nil,
                  mark: @escaping @Sendable (String) -> Void) {
         self.prepared = prepared
         self.plannedFrame = (prepared?.usesSavedFrame == true ? prepared?.frame : nil) ?? plannedFrame
@@ -226,7 +226,7 @@ public final class LaunchShell {
             mark("launch_shell.committed")
             self?.framedNow()
         }
-        window.contentView = view
+        window.contentView = view; prepared?.releaseImage()
         window.setFrame(frame, display: false)
         window.orderFront(nil)
         FocusRoute(.system, "stage 0 is the launch's only window; the real one takes key at the swap").makeKey(window)
@@ -303,7 +303,7 @@ public final class LaunchShell {
     public func presented(_ real: NSWindow?) {
         guard let real, self.real == nil else { return }
         self.real = real
-        prepared?.cancelWaiter()
+        prepared?.releaseImage()
         // Stage 0 went first (the backstop): what it held goes to this window now.
         guard let frame, let window else {
             // No stage-0 window (no picture in time, or the backstop closed it): the real window
@@ -414,7 +414,7 @@ public final class LaunchShell {
     /// Closes the window (the backstop, or the swap). Its held input waits for the real window
     /// (`swap`, or `presented` after a backstop): nothing typed is dropped.
     public func dismiss(swappedTo real: NSWindow? = nil) {
-        prepared?.cancelWaiter()
+        prepared?.releaseImage()
         guard let window else { return }
         self.window = nil
         realOrderedBelow = false
@@ -427,7 +427,7 @@ public final class LaunchShell {
         if real == nil { keyLeftForReal = heldKey }
         mismatched = real?.frame != window.frame || !contentMatched
         let kind = real == nil ? "dismissed" : mismatched ? "swapped.mismatch" : "swapped"
-        window.orderOut(nil)
+        window.contentView = nil; window.orderOut(nil)
         window.close()
         mark("launch_shell.\(kind)")
         // Backstop fired after `presented(real)` already ordered `real` below stage 0: hand key/focus now and clear relaunch flags.

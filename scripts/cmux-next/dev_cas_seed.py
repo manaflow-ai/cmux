@@ -157,14 +157,28 @@ def cas_present(derived_data: Path) -> bool:
         return False
 
 
+_DEFAULT_OS_LSTAT = os.lstat
+
+
 def tree_bytes(path: Path) -> int:
     total = 0
-    for root, _dirs, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(root, name)).st_size
-            except OSError:
-                pass
+    use_entry_stat = os.lstat is _DEFAULT_OS_LSTAT
+    stack = [os.fspath(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif not (entry.is_symlink() and entry.is_dir(follow_symlinks=True)):
+                            st = entry.stat(follow_symlinks=False) if use_entry_stat else os.lstat(entry.path)
+                            total += st.st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return total
 
 
@@ -188,20 +202,38 @@ def pack(derived_data: Path, out: Path, env: dict[str, str]) -> tuple[int, str]:
         zstd = subprocess.Popen([zstd_binary(env), "-q", "-T0", "-3", "-c"], stdin=subprocess.PIPE, stdout=sink)
         try:
             with tarfile.open(fileobj=zstd.stdin, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-                for root, dirs, files in os.walk(cas):
-                    dirs.sort()
-                    for name in [*sorted(dirs), *sorted(files)]:
-                        path = Path(root) / name
-                        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                stack = [(os.fspath(cas), f"{CAS_DIR}/")]
+                while stack:
+                    cur, arc_prefix = stack.pop()
+                    try:
+                        with os.scandir(cur) as it:
+                            entries = list(it)
+                    except OSError:
+                        continue
+                    dirs_e, files_e = [], []
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                dirs_e.append(entry)
+                            elif entry.is_file(follow_symlinks=False):
+                                files_e.append(entry)
+                        except OSError:
                             continue
-                        info = tar.gettarinfo(str(path), arcname=str(path.relative_to(derived_data)))
+                    dirs_e.sort(key=lambda e: e.name)
+                    files_e.sort(key=lambda e: e.name)
+                    for entry in (*dirs_e, *files_e):
+                        info = tar.gettarinfo(entry.path, arcname=f"{arc_prefix}{entry.name}")
                         info.uid = info.gid = 0
                         info.uname = info.gname = ""
                         if info.isfile():
-                            with path.open("rb") as source:
+                            with open(entry.path, "rb") as source:
                                 tar.addfile(info, source)
                         else:
                             tar.addfile(info)
+                    for entry in reversed(dirs_e):
+                        stack.append((entry.path, f"{arc_prefix}{entry.name}/"))
         finally:
             zstd.stdin.close()
             status = zstd.wait()

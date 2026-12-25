@@ -34,7 +34,7 @@ nonisolated enum AgentPaneGitProcess {
 
     /// Nil when git exits 0, else git's message: its `fatal:` or `error:` line, else its first line
     /// (`git commit` says "nothing to commit" on its output), or why it did not run.
-    static func run(_ arguments: [String], input: Data? = nil, timeout: Duration, network: Bool = false) async -> String? {
+    @concurrent static func run(_ arguments: [String], input: Data? = nil, timeout: Duration, network: Bool = false) async -> String? {
         let outcome = await output(arguments, input: input, timeout: timeout, network: network)
         return outcome.status == 0 ? nil : outcome.message
     }
@@ -55,7 +55,7 @@ nonisolated enum AgentPaneGitProcess {
     /// `executable` (git unless named) with `arguments`, in `directory` when named. `network` runs
     /// reach a remote (push, `gh`): they also get the user's tool folders, for credential helpers,
     /// and the SSH agent.
-    static func output(_ arguments: [String], executable: String = "/usr/bin/git", directory: String? = nil,
+    @concurrent static func output(_ arguments: [String], executable: String = "/usr/bin/git", directory: String? = nil,
                        input: Data? = nil, timeout: Duration, network: Bool = false) async -> Outcome {
         let environment = network ? networkEnvironment() : environment()
         // Awaited without a thread (AsyncProcess): output and errors together, SIGTERM at the deadline

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A runtime switch between competing implementations of one thing, so several lanes can ship into
 /// one combined DEV build and the person picks which one runs (plans/cmux-next/debug-settings.md,

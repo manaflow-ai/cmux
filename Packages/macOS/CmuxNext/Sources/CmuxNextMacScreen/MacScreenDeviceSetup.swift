@@ -1,5 +1,4 @@
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 import Foundation
 public import Observation
 
@@ -257,14 +256,14 @@ public final class MacScreenDeviceSetup {
     /// The runner of this app's own daemon: one ``DeviceSetupRequest`` per run, its step events (the
     /// side events of `daemon`'s store that name the device) as lines, then its reply. An unknown
     /// command reaches the run as ``MacScreenDeviceRunStop/unknownCommand``.
-    public static func runner(daemon: DaemonService) -> Runner {
-        { [weak daemon] verb, name in
+    public static func runner(daemon: any DaemonServiceEndpoint, store: DaemonStore) -> Runner {
+        { [weak daemon, weak store] verb, name in
             AsyncThrowingStream(bufferingPolicy: .bufferingOldest(1024)) { continuation in
-                guard let daemon, let connection = daemon.connection else {
+                guard let connection = daemon?.connection, let store else {
                     continuation.finish(throwing: MacScreenDeviceRunStop(message: DaemonError.notConnected.localizedDescription))
                     return
                 }
-                let events = daemon.store.sideEvents
+                let events = store.sideEvents
                 let token = events.subscribe { event in
                     guard case let .unknown(eventName, payload) = event, eventName == DeviceSetupRequest.stepEvent,
                           let line = Self.line(payload), case let .step(step) = line, step.device.isEmpty || step.device == name else { return }
@@ -331,6 +330,6 @@ public final class MacScreenDeviceSetup {
     /// Hides device `id`'s finished run (Done), or stops watching one in flight.
     public func dismiss(id: String) {
         tasks.removeValue(forKey: id)?.cancel()
-        runs[id] = nil
+        if runs[id] != nil { runs[id] = nil }
     }
 }

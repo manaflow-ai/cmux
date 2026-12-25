@@ -677,6 +677,7 @@ dependencies = [
  "getrandom 0.3.4",
  "rcgen 0.13.2",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -715,6 +716,8 @@ dependencies = [
  "cmux-terminal-sizing",
  "cmux-vnc",
  "cmux-window-rules",
+ "jni",
+ "rustls-platform-verifier",
  "serde_json",
  "sha2",
  "tempfile",
@@ -841,7 +844,6 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "base64",
- "flate2",
  "getrandom 0.3.4",
  "num-bigint",
  "serde",
@@ -3629,7 +3631,6 @@ checksum = "7cc1186384beb7dd8eedea376413fd654937285ea6c9cfbb928dc3043ea4b606"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
- "serde_core",
  "wasm-bindgen",
 ]
 

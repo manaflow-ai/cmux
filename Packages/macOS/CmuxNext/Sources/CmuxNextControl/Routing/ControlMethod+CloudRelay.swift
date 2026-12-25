@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 extension ControlMethod {

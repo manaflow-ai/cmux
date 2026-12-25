@@ -1,5 +1,4 @@
 @testable import CmuxNextKeepAwake
-import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -16,16 +15,16 @@ struct KeepAwakePolicyTests {
     }
 
     @Test(arguments: [
-        (SessionKeepAwakeSetting.off, false, false), (.off, true, false),
+        (KeepAwakePowerMode.off, false, false), (.off, true, false),
         (.pluggedIn, false, true), (.pluggedIn, true, false),
         (.always, false, true), (.always, true, true),
     ])
-    func theChoiceDecidesForAgents(choice: SessionKeepAwakeSetting, onBattery: Bool, holds: Bool) {
+    func theChoiceDecidesForAgents(choice: KeepAwakePowerMode, onBattery: Bool, holds: Bool) {
         #expect(KeepAwakePolicy(agentsWorking: true, agents: choice, onBattery: onBattery).holds == holds)
     }
 
     @Test func idleAgentsNeverHold() {
-        for choice in SessionKeepAwakeSetting.allCases {
+        for choice in KeepAwakePowerMode.allCases {
             #expect(!KeepAwakePolicy(agentsWorking: false, agents: choice).holds)
         }
     }
@@ -35,10 +34,10 @@ struct KeepAwakePolicyTests {
     }
 
     @Test(arguments: [
-        (PhoneKeepAwakeSetting.off, false, false), (.pluggedIn, false, true), (.pluggedIn, true, false),
+        (KeepAwakePowerMode.off, false, false), (.pluggedIn, false, true), (.pluggedIn, true, false),
         (.always, true, true),
     ])
-    func phoneAccessHoldsAsItsOwnChoiceAllows(choice: PhoneKeepAwakeSetting, onBattery: Bool, holds: Bool) {
+    func phoneAccessHoldsAsItsOwnChoiceAllows(choice: KeepAwakePowerMode, onBattery: Bool, holds: Bool) {
         #expect(KeepAwakePolicy(iPhoneServing: true, phone: choice, onBattery: onBattery).holds == holds)
     }
 
@@ -120,7 +119,7 @@ struct PhoneLinkKeepAwakeTests {
 
     @Test func theSettingIsOffByDefault() {
         #expect(!KeepAwakePolicy().phoneWhileConnected)
-        #expect(!SessionSettings().phoneKeepsAwakeWhileConnected)
+        #expect(!KeepAwakeSettings.fallback.phoneWhileConnected)
     }
 
     @Test func theHoldNamesTheSettingBehindIt() {

@@ -937,7 +937,8 @@ fn check_steer_receipt(case: &str) {
     let opencode = case.starts_with("opencode");
     let confirmed = matches!(case, "injected" | "prompt" | "opencode_read");
     if opencode {
-        s.meta.lock().unwrap().agent_info = Some(json!({"name":"OpenCode","version":"2.1.0"}));
+        s.meta.lock().unwrap().agent_info =
+            Some(json!({"name":"OpenCode","version":"2.1.0"}).into());
         if case == "opencode_read" {
             hub.append(&s, "mux", "steer_read", json!({"turnId":"t1","promptId":"partial"}));
         }

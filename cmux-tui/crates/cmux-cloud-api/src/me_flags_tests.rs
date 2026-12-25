@@ -186,3 +186,82 @@ async fn rejects_bad_origins_and_oversized_responses() {
     assert_eq!(err.code, "flags.transport");
     assert!(err.message.contains("too large"));
 }
+
+/// Seeded secrets through `/v1/me/flags` (`GET`, `PATCH`, `DELETE`) on the wire
+/// (`cmux_egress::capture`): the bearer rides only in `Authorization`, the team only in
+/// `x-cmux-team` (omitted when `None`), and override values only in the `PATCH` body, never in
+/// a URL or unexpected header. `tests/egress_seeded.json` names this test for the
+/// `cmux_cloud_api::me_flags` gate site.
+#[test]
+fn seeded_secrets_ride_only_in_authorization_and_team_header() {
+    use cmux_egress::capture;
+
+    const HOST: &str = "cloud-api.cmux.dev";
+    capture::install().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+    let origin = format!("https://{HOST}");
+    let bearer = "SEEDmeFlagsBearer-8c4e";
+    let team = "SEEDmeFlagsTeam-3f91";
+    let override_val = "SEEDmeFlagsOverride-7b2a";
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("cloud_backend".into(), json!(override_val));
+
+    // The capture server answers `200 {}`, which fails MeFlagsResponse decoding after the request
+    // is sent; verify each returned error also never echoes the bearer.
+    for err in [
+        runtime.block_on(fetch_me_flags(&origin, bearer, Some(team))).unwrap_err(),
+        runtime.block_on(patch_me_flags(&origin, bearer, Some(team), &overrides)).unwrap_err(),
+        runtime.block_on(reset_me_flags(&origin, bearer, None)).unwrap_err(),
+    ] {
+        assert!(!err.message.contains(bearer), "error echoed bearer: {err:?}");
+    }
+
+    let sent: Vec<_> =
+        capture::requests_to(HOST).into_iter().filter(|r| r.target == "/v1/me/flags").collect();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+
+    let bearer_places = capture::leaks(bearer);
+    assert_eq!(bearer_places.len(), 3, "{bearer_places:?}");
+    assert!(
+        bearer_places.iter().all(|p| p.ends_with(": header authorization")),
+        "{bearer_places:?}"
+    );
+
+    let team_places = capture::leaks(team);
+    assert_eq!(team_places.len(), 2, "{team_places:?}");
+    assert!(team_places.iter().all(|p| p.ends_with(": header x-cmux-team")), "{team_places:?}");
+
+    let override_places = capture::leaks(override_val);
+    assert_eq!(override_places.len(), 1, "{override_places:?}");
+    assert!(override_places[0].ends_with(": body"), "{override_places:?}");
+
+    let delete_req = sent.iter().find(|r| r.method == "DELETE").expect("DELETE request");
+    assert!(
+        delete_req.headers.iter().all(|(n, _)| !n.eq_ignore_ascii_case("x-cmux-team")),
+        "DELETE without team must not send x-cmux-team: {delete_req:?}"
+    );
+
+    for req in &sent {
+        assert!(!req.target.contains('?'), "no query: {}", req.target);
+        let names: Vec<&str> = req.headers.iter().map(|(n, _)| n.as_str()).collect();
+        for name in &names {
+            assert!(
+                [
+                    "authorization",
+                    "x-cmux-team",
+                    "x-cmux-build-space",
+                    "accept",
+                    "content-type",
+                    "content-length",
+                    "user-agent",
+                    "host",
+                ]
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(name)),
+                "{name} is not a header me_flags may send: {names:?}"
+            );
+        }
+    }
+}

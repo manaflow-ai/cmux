@@ -28,37 +28,7 @@ if [ ! -d "$APP_PATH/Contents" ]; then
   exit 1
 fi
 
-FILE_TOOL="${CMUX_FILE_TOOL:-file}"
-STRIP_TOOL="${CMUX_STRIP_TOOL:-strip}"
-
-# strip_if_macho <path> [full]. By default it uses -S -x, which keeps global
-# symbols for plug-ins, libraries and extensions.
-strip_if_macho() {
-  local path="$1"
-  local mode="${2:-}"
-  # A symlink (bin/cmux-tui, bin/acpmux -> cmux) names a file stripped on its own.
-  [ ! -L "$path" ] || return 0
-  [ -f "$path" ] || return 0
-  [ -x "$path" ] || return 0
-  if ! "$FILE_TOOL" "$path" | grep -q 'Mach-O'; then
-    return 0
-  fi
-  echo "stripping release binary: $path"
-  if [ "$mode" = full ]; then
-    "$STRIP_TOOL" "$path"
-  else
-    "$STRIP_TOOL" -S -x "$path"
-  fi
-}
-
-# cmux's own executables keep only what dyld needs: plain strip on a dynamically
-# linked executable saves undefined and dynamically referenced symbols (-u -r).
-# Nothing looks their other symbols up at runtime, and crashes symbolicate from
-# the dSYMs uploaded to Sentry. Measured on arm64: 10.4 MB in the app, 2.8 MB in
-# the CLI.
-strip_executable() {
-  strip_if_macho "$1" full
-}
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # cmux NEXT's code is Contents/Frameworks/CmuxNextApp.framework behind a stub
 # Contents/MacOS/cmux (Packages/macOS/CmuxNext/Package.swift, CMUX-629); a live
@@ -84,20 +54,19 @@ done
 # CMUX_APP_DSYM names another dSYM binary.
 APP_DSYM="${CMUX_APP_DSYM:-}"
 if [ -z "$APP_DSYM" ]; then
+  app_code_name="${APP_CODE##*/}"
+  app_parent="${APP_PATH%/*}"
+  if [ "$app_parent" = "$APP_PATH" ]; then
+    app_parent="."
+  fi
   case "$APP_CODE" in
-    */CmuxNextApp.framework/*) APP_DSYM="$(dirname "$APP_PATH")/CmuxNextApp.framework.dSYM/Contents/Resources/DWARF/$(basename "$APP_CODE")" ;;
-    *) APP_DSYM="$APP_PATH.dSYM/Contents/Resources/DWARF/$(basename "$APP_CODE")" ;;
+    */CmuxNextApp.framework/*) APP_DSYM="${app_parent}/CmuxNextApp.framework.dSYM/Contents/Resources/DWARF/${app_code_name}" ;;
+    *) APP_DSYM="$APP_PATH.dSYM/Contents/Resources/DWARF/${app_code_name}" ;;
   esac
 fi
 if [ -f "$APP_CODE" ]; then
-  python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-app-symbol-map.py" \
+  python3 -I "$SCRIPT_DIR/write-app-symbol-map.py" \
     --names-from "$APP_DSYM" "$APP_CODE" "$APP_PATH/Contents/Resources/cmux-symbols.bin"
-fi
-strip_executable "$APP_PATH/Contents/MacOS/cmux"
-# The framework keeps its global symbols (-S -x): its one export, and the
-# undefined symbols dyld binds.
-if [ "$APP_CODE" != "$APP_PATH/Contents/MacOS/cmux" ]; then
-  strip_if_macho "$APP_CODE"
 fi
 # bin/cmux is the Rust cmux-tui binary (cmux-tui, its host and acpmux). Its
 # release build leaves every Rust function global (thin LTO, cmux#43411), so
@@ -110,93 +79,193 @@ fi
 # --reader: a nightly can bundle a fallback tree's client that predates the
 # CMXSYM2 map format (app-bundle-cmux-tui-client.sh); its map is then CMXSYM1.
 if [ -f "$APP_PATH/Contents/Resources/bin/cmux" ] && [ ! -L "$APP_PATH/Contents/Resources/bin/cmux" ]; then
-  python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/write-app-symbol-map.py" \
+  python3 -I "$SCRIPT_DIR/write-app-symbol-map.py" \
     --reader "$APP_PATH/Contents/Resources/bin/cmux" "$APP_PATH/Contents/Resources/bin/cmux" "$APP_PATH/Contents/Resources/cmux-tui-symbols.bin"
 fi
-strip_executable "$APP_PATH/Contents/Resources/bin/cmux"
-strip_executable "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar"
-# Every other helper in bin/ and libexec/ keeps its global symbols: the
-# nightly's optchat-chief, cmux-app-host, cmux-browser-host, cmux-cloud, ghostty
-# and libexec/cmux-server-helper. bin/cmux-tui and bin/acpmux are symlinks to
-# bin/cmux. Scripts, symlinks and the executables stripped above are skipped.
-for helper_dir in bin libexec; do
-  [ -d "$APP_PATH/Contents/Resources/$helper_dir" ] || continue
-  while IFS= read -r -d '' binary; do
-    case "$binary" in
-      "$APP_PATH/Contents/Resources/bin/cmux" | "$APP_PATH/Contents/Resources/bin/cmux-diff-sidecar") continue ;;
-    esac
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/Resources/$helper_dir" -maxdepth 1 -print0 | sort -z)
-done
 
-# cmux-tui SSH bootstrap payloads are installed 0644, so strip_if_macho's
-# executable check would skip them. Only the macOS builds are Mach-O; the Linux
-# builds arrive stripped. sign-cmux-tui-ssh-payloads.sh signs these afterwards
-# and re-pins their checksums in manifest.json, so the strip needs no re-pin.
-if [ -d "$APP_PATH/Contents/Resources/bin/cmux-tui-ssh" ]; then
-  while IFS= read -r -d '' payload; do
-    if "$FILE_TOOL" "$payload" | grep -q 'Mach-O'; then
-      echo "stripping cmux-tui SSH payload: $payload"
-      "$STRIP_TOOL" -S -x "$payload"
-    fi
-  done < <(find "$APP_PATH/Contents/Resources/bin/cmux-tui-ssh" -maxdepth 1 -name 'cmux-tui-*-apple-darwin' -type f -print0 | sort -z)
-fi
+# Unified discovery + Mach-O 4-byte magic check + parallel strip + LC_ATOM_INFO
+# removal + parallel .strings binary plist conversion in one python3 -I process.
+# Replaces 9 find + 5 sort -z + N*(file + grep) + 2 extra Python invocations.
+exec python3 -I - "$APP_PATH" "$APP_CODE" "$SCRIPT_DIR" "${CMUX_FILE_TOOL:-}" "${CMUX_STRIP_TOOL:-strip}" "${CMUX_STRIP_TOOL:+1}" "${CMUX_STRIP_JOBS:-}" <<'PY'
+from __future__ import annotations
 
-if [ -d "$APP_PATH/Contents/PlugIns" ]; then
-  while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/PlugIns" -path '*/Contents/MacOS/*' -type f -print0)
-fi
+from concurrent.futures import ThreadPoolExecutor
+import fnmatch
+import importlib.util
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
 
-if [ -d "$APP_PATH/Contents/Frameworks" ]; then
-  while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/Frameworks" -maxdepth 1 -name 'libcmux_*.dylib' -type f -print0)
-  # The Chromium engine's cmux Helper apps (GPU, Renderer, Plugin, Alerts).
-  while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/Frameworks" -maxdepth 4 -path '*/cmux Helper*.app/Contents/MacOS/*' -type f -print0 | sort -z)
-fi
+app_path, app_code, script_dir, file_tool_override, strip_tool, strip_overridden, jobs_env = sys.argv[1:8]
 
-# The remote browser host (Contents/Helpers/cmux-remote-browser-host.app,
-# scripts/cmux-next/embed-remote-browser-host.sh) and its Chromium helper apps,
-# like the cmux Helper apps above. The pinned host binary carried 0.8 MB of
-# local symbols (cmux#42190). The CEF framework symlink in its Frameworks is
-# not followed.
-if [ -d "$APP_PATH/Contents/Helpers" ]; then
-  while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/Helpers" -maxdepth 7 -path '*/cmux-remote-browser-host*.app/Contents/MacOS/*' -type f -print0 | sort -z)
-fi
+MACHO_MAGICS = frozenset({
+    b"\xcf\xfa\xed\xfe",  # MH_MAGIC_64
+    b"\xce\xfa\xed\xfe",  # MH_MAGIC
+    b"\xfe\xed\xfa\xcf",  # MH_CIGAM_64
+    b"\xfe\xed\xfa\xce",  # MH_CIGAM
+    b"\xca\xfe\xba\xbe",  # FAT_MAGIC
+    b"\xbe\xba\xfe\xca",  # FAT_CIGAM
+    b"\xca\xfe\xba\xbf",  # FAT_MAGIC_64
+    b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
+})
 
-if [ -d "$APP_PATH/Contents/Library/SystemExtensions" ]; then
-  while IFS= read -r -d '' binary; do
-    strip_if_macho "$binary"
-  done < <(find "$APP_PATH/Contents/Library/SystemExtensions" -path '*/Contents/MacOS/*' -type f -print0)
-fi
+
+def is_macho(path: str) -> bool:
+    if file_tool_override:
+        res = subprocess.run([file_tool_override, path], capture_output=True, text=True)
+        return res.returncode == 0 and "Mach-O" in res.stdout
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def is_strippable_file(path: str, require_exec: bool = True) -> bool:
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    if require_exec and not os.access(path, os.X_OK):
+        return False
+    return is_macho(path)
+
+
+def scandir_files(base: str, max_depth: int | None, pattern: str | None = None) -> list[str]:
+    """Recursive os.scandir returning sorted non-symlink regular files matching fnmatch pattern."""
+    if not os.path.isdir(base):
+        return []
+    found: list[str] = []
+    stack: list[tuple[str, int]] = [(base, 1)]
+    while stack:
+        cur, depth = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if max_depth is None or depth < max_depth:
+                        stack.append((entry.path, depth + 1))
+                elif entry.is_file(follow_symlinks=False):
+                    if pattern is None or fnmatch.fnmatchcase(entry.path, pattern):
+                        found.append(entry.path)
+            except OSError:
+                continue
+    found.sort()
+    return found
+
+
+# Collect (path, mode, label) strip jobs in deterministic order.
+# mode: "full" -> [strip_tool, path]; "keep_globals" -> [strip_tool, "-S", "-x", path]
+jobs: list[tuple[str, str, str]] = []
+
+
+def add_if_macho(path: str, mode: str = "keep_globals", require_exec: bool = True, label: str = "stripping release binary") -> None:
+    if is_strippable_file(path, require_exec=require_exec):
+        jobs.append((path, mode, label))
+
+
+contents = os.path.join(app_path, "Contents")
+main_exe = os.path.join(contents, "MacOS", "cmux")
+add_if_macho(main_exe, mode="full")
+if app_code != main_exe:
+    add_if_macho(app_code, mode="keep_globals")
+
+full_bin_paths = {
+    os.path.join(contents, "Resources", "bin", name)
+    for name in ("cmux", "cmux-diff-sidecar", "cmux-holder", "cmux-launch-preread")
+}
+for name in ("cmux", "cmux-diff-sidecar", "cmux-holder", "cmux-launch-preread"):
+    add_if_macho(os.path.join(contents, "Resources", "bin", name), mode="full")
+
+for helper_dir in ("bin", "libexec"):
+    for path in scandir_files(os.path.join(contents, "Resources", helper_dir), max_depth=1):
+        if path in full_bin_paths:
+            continue
+        add_if_macho(path, mode="keep_globals")
+
+ssh_dir = os.path.join(contents, "Resources", "bin", "cmux-tui-ssh")
+for path in scandir_files(ssh_dir, max_depth=1):
+    if fnmatch.fnmatchcase(os.path.basename(path), "cmux-tui-*-apple-darwin"):
+        add_if_macho(path, mode="keep_globals", require_exec=False, label="stripping cmux-tui SSH payload")
+
+for path in scandir_files(os.path.join(contents, "PlugIns"), max_depth=None, pattern="*/Contents/MacOS/*"):
+    add_if_macho(path, mode="keep_globals")
+
+frameworks_dir = os.path.join(contents, "Frameworks")
+if os.path.isdir(frameworks_dir):
+    for path in scandir_files(frameworks_dir, max_depth=1):
+        if fnmatch.fnmatchcase(os.path.basename(path), "libcmux_*.dylib"):
+            add_if_macho(path, mode="keep_globals")
+    for path in scandir_files(frameworks_dir, max_depth=4, pattern="*/cmux Helper*.app/Contents/MacOS/*"):
+        add_if_macho(path, mode="keep_globals")
+
+helpers_dir = os.path.join(contents, "Helpers")
+if os.path.isdir(helpers_dir):
+    for path in scandir_files(helpers_dir, max_depth=7, pattern="*/cmux-remote-browser-host*.app/Contents/MacOS/*"):
+        if "/Contents/Frameworks/" in path:
+            add_if_macho(path, mode="keep_globals")
+        else:
+            add_if_macho(path, mode="full")
+
+library_dir = os.path.join(contents, "Library")
+if os.path.isdir(library_dir):
+    for path in scandir_files(library_dir, max_depth=4, pattern="*/Contents/Library/* Helper.app/Contents/MacOS/cmux-screen-sharing"):
+        add_if_macho(path, mode="full")
+add_if_macho(os.path.join(library_dir, "RemoteLayerSample", "cmux-remote-layer-sample"), mode="full")
+
+for path in scandir_files(os.path.join(library_dir, "SystemExtensions"), max_depth=None, pattern="*/Contents/MacOS/*"):
+    add_if_macho(path, mode="keep_globals")
+
+
+def run_strip_job(item: tuple[str, str, str]) -> str:
+    path, mode, label = item
+    cmd = [strip_tool, path] if mode == "full" else [strip_tool, "-S", "-x", path]
+    subprocess.run(cmd, check=True)
+    return f"{label}: {path}"
+
+
+# Parallelize real Apple `strip` across independent binaries; stay sequential when
+# CMUX_STRIP_TOOL is overridden by a test stub that appends to an unguarded log.
+if jobs_env:
+    strip_workers = max(1, int(jobs_env))
+elif strip_overridden:
+    strip_workers = 1
+else:
+    strip_workers = min(8, os.cpu_count() or 4)
+
+if strip_workers > 1 and len(jobs) > 1:
+    with ThreadPoolExecutor(max_workers=strip_workers) as pool:
+        for line in pool.map(run_strip_job, jobs):
+            print(line)
+else:
+    for item in jobs:
+        print(run_strip_job(item))
 
 # Mergeable frameworks (Sentry.framework) carry LC_ATOM_INFO, data that only a
-# static link into another image reads, never dyld: 6.6 MB of Sentry's 9.7 MB
-# binary (nightly-next, 2026-10-20). Remove it and the debug stabs (-S); every
-# symbol stays, so the framework's own frames still symbolicate.
-if [ -d "$APP_PATH/Contents/Frameworks" ]; then
-  while IFS= read -r -d '' binary; do
-    echo "removing LC_ATOM_INFO: $binary"
-    "$STRIP_TOOL" -S -no_atom_info -no_code_signature_warning "$binary"
-  done < <(python3 -I "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/find-atom-info-macho.py" "$APP_PATH/Contents/Frameworks")
-fi
+# static link into another image reads, never dyld. Remove it and debug stabs (-S).
+if os.path.isdir(frameworks_dir):
+    atom_script = os.path.join(script_dir, "find-atom-info-macho.py")
+    spec = importlib.util.spec_from_file_location("_find_atom_info_macho", atom_script)
+    assert spec is not None and spec.loader is not None
+    atom_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(atom_mod)
+    atom_targets = atom_mod.iter_atom_info_macho(frameworks_dir)
+    for binary in atom_targets:
+        print(f"removing LC_ATOM_INFO: {binary}")
+        subprocess.run([strip_tool, "-S", "-no_atom_info", "-no_code_signature_warning", binary], check=True)
 
-# Compiled String Catalogs ship as binary property lists. Xcode re-encodes them
-# with STRINGS_FILE_OUTPUT_ENCODING, and the project's binary setting does not
-# reach SwiftPM package targets, so the resource bundles' tables arrive as
-# UTF-16 XML (cmux NEXT: 2,109 files, 19.6 MiB; 9.5 MiB as binary). Foundation
-# reads both forms. Binary, old-style text and unreadable tables stay as they
-# are (this only saves space), and nested code bundles, signed on their own,
-# are skipped.
-python3 -I - "$APP_PATH/Contents/Resources" <<'PY'
-import os, plistlib, sys, tempfile
+# Compiled String Catalogs ship as binary property lists (os.scandir + parallel conversion).
+resources_dir = os.path.join(contents, "Resources")
+_NESTED_BUNDLE_EXTS = (".app", ".appex", ".framework", ".plugin", ".xpc")
 
-def table_of(data):
+
+def table_of(data: bytes):
     """The XML property list in data, or None (binary, old-style text, unreadable)."""
     if data.startswith(b"bplist"):
         return None
@@ -204,7 +273,6 @@ def table_of(data):
         return plistlib.loads(data, fmt=plistlib.FMT_XML)
     except Exception:
         pass
-    # Xcode's UTF-16 copy keeps the UTF-8 declaration, which expat refuses.
     if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
         return None
     try:
@@ -212,33 +280,70 @@ def table_of(data):
     except Exception:
         return None
 
-root = sys.argv[1]
-count = before = after = 0
-for dirpath, dirnames, filenames in os.walk(root):
-    dirnames[:] = [d for d in dirnames if not d.endswith((".app", ".appex", ".framework", ".plugin", ".xpc"))]
-    for name in filenames:
-        if not name.endswith(".strings"):
-            continue
-        path = os.path.join(dirpath, name)
-        if os.path.islink(path):
-            continue
-        with open(path, "rb") as f:
-            data = f.read()
-        table = table_of(data)
-        if table is None:
-            text = data.lstrip(b"\xef\xbb\xbf\xff\xfe").replace(b"\x00", b"").lstrip()
-            if text.startswith((b"<?xml", b"<!DOCTYPE", b"<plist")):
-                print(f"warning: kept unreadable XML strings table as is: {path}", file=sys.stderr)
-            continue
-        binary = plistlib.dumps(table, fmt=plistlib.FMT_BINARY)
-        fd, tmp = tempfile.mkstemp(dir=dirpath, prefix=".strings-")
+
+def convert_strings_file(path: str) -> tuple[int, int, int, str | None]:
+    with open(path, "rb") as f:
+        data = f.read()
+    table = table_of(data)
+    if table is None:
+        text = data.lstrip(b"\xef\xbb\xbf\xff\xfe").replace(b"\x00", b"").lstrip()
+        if text.startswith((b"<?xml", b"<!DOCTYPE", b"<plist")):
+            return (0, 0, 0, f"warning: kept unreadable XML strings table as is: {path}")
+        return (0, 0, 0, None)
+    binary = plistlib.dumps(table, fmt=plistlib.FMT_BINARY)
+    dirpath = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=dirpath, prefix=".strings-")
+    try:
         with os.fdopen(fd, "wb") as f:
             f.write(binary)
         os.chmod(tmp, os.stat(path).st_mode & 0o7777)
         os.replace(tmp, path)
-        count += 1
-        before += len(data)
-        after += len(binary)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return (1, len(data), len(binary), None)
+
+
+strings_paths: list[str] = []
+if os.path.isdir(resources_dir):
+    stack_r = [resources_dir]
+    while stack_r:
+        cur = stack_r.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if not entry.name.endswith(_NESTED_BUNDLE_EXTS):
+                        stack_r.append(entry.path)
+                elif entry.name.endswith(".strings") and entry.is_file(follow_symlinks=False):
+                    strings_paths.append(entry.path)
+            except OSError:
+                continue
+
+count = before = after = 0
+if strings_paths:
+    strings_workers = min(8, os.cpu_count() or 4)
+    if strings_workers > 1 and len(strings_paths) > 4:
+        with ThreadPoolExecutor(max_workers=strings_workers) as pool:
+            results = list(pool.map(convert_strings_file, strings_paths))
+    else:
+        results = [convert_strings_file(p) for p in strings_paths]
+    for c, b, a, warn in results:
+        if warn:
+            print(warn, file=sys.stderr)
+        count += c
+        before += b
+        after += a
+
 if count:
     print(f"binary strings tables: {count} files, {before / 1048576:.2f} -> {after / 1048576:.2f} MiB")
 PY

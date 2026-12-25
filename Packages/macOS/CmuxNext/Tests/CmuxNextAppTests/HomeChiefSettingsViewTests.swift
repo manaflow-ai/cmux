@@ -7,8 +7,8 @@ import Testing
 /// Leo 2026-10-19 ("kinda yikes"): the Chief Settings sidebar showed a raw
 /// "Avatar" text field, pickers that all read "Default", the trace stats in
 /// the body and an empty `“”` in "answered by". The settings card names what
-/// "Default" runs, keeps the diagnostics behind a closed disclosure, has no
-/// avatar text field, and quotes only a reply that has text.
+/// "Default" runs, shows no diagnostics, has no avatar text field, and quotes
+/// only a reply that has text.
 @MainActor @Suite struct HomeChiefSettingsViewTests {
     @Test func defaultNamesWhatTheBrainRuns() {
         var snapshot = HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: [])
@@ -56,7 +56,7 @@ import Testing
         #expect(HomeEngineStrings.reply(text) == "\u{201C}Done.\u{201D} claude")
     }
 
-    /// The popover is the quick version (Leo 2026-10-20): its All Chief Settings link opens the
+    /// The popover is the quick version (Leo 2026-10-20): its More settings link opens the
     /// Settings page with every Chief setting, whichever brain the card shows.
     @Test func allChiefSettingsOpensTheSettingsPage() throws {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: OfflineChief())
@@ -65,7 +65,7 @@ import Testing
         let link = try #require(Self.subviews(of: view).compactMap { $0 as? NSButton }
             .first { $0.accessibilityIdentifier() == "cmux.home.chief.allSettings" })
         #expect(!link.isHidden)
-        #expect(link.accessibilityLabel() == HomeEngineStrings.allChiefSettings)
+        #expect(link.accessibilityLabel() == HomeEngineStrings.moreSettings)
         link.performClick(nil)
         #expect(opened == 1)
     }
@@ -74,7 +74,7 @@ import Testing
         view.subviews + view.subviews.flatMap { subviews(of: $0) }
     }
 
-    @Test func diagnosticsStartClosedAndTheNameIsTheOnlyField() throws {
+    @Test func noDiagnosticsAndTheNameIsTheOnlyField() throws {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: OfflineChief())
         #expect(!view.showsDiagnostics)
         let fields = Self.editableFields(in: view)
@@ -82,10 +82,11 @@ import Testing
         view.frame.size = view.fittingSize
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.width == HomeChiefSettingsView.width)
-        // The name field runs from beside the avatar to its group's trailing padding (``HomeChiefFormGroup``).
+        // The name sits under the avatar in the centered header (#77080), inside the card's insets.
         let box = try #require(fields.first?.superview)
-        let trailing = view.convert(box.bounds, from: box).maxX
-        #expect(abs(trailing - (HomeChiefSettingsView.width - HomeChiefSettingsView.inset - HomeChiefFormGroup.padding)) < 1)
+        let name = view.convert(box.bounds, from: box)
+        #expect(abs(name.midX - HomeChiefSettingsView.width / 2) < 1, "the name is at \(name)")
+        #expect(name.width > 0 && name.minX >= HomeChiefSettingsView.inset && name.maxX <= HomeChiefSettingsView.width - HomeChiefSettingsView.inset)
     }
 
     @Test func leavingAnUnchangedNameRenamesNothing() async {
@@ -118,13 +119,18 @@ import Testing
         #expect(view.nameField.stringValue == "Ada")
     }
 
-    @Test func appearanceRowsGrowTheCard() {
+    /// The minimal popover takes switch rows only (#77768); any other control stays in Settings > Chief.
+    @Test func switchRowsGrowTheCardAndOtherControlsAddNone() {
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: OfflineChief())
         var resized = 0
         view.onResize = { resized += 1 }
         view.layoutSubtreeIfNeeded()
         let before = view.fittingSize.height
         view.addAppearanceRow("Bubble Style", control: NSPopUpButton(frame: .zero, pullsDown: false))
+        view.layoutSubtreeIfNeeded()
+        #expect(view.fittingSize.height == before)
+        #expect(resized == 0)
+        view.addAppearanceRow("Floating Chief", control: NSSwitch())
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.height > before)
         #expect(resized == 1)

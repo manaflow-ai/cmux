@@ -531,127 +531,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This helper was open before cmux restarted."
+            "value": "This tab's helper is not running."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "كان هذا التطبيق المساعد مفتوحًا قبل إعادة تشغيل cmux."
+            "value": "التطبيق المساعد لعلامة التبويب هذه لا يعمل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ova pomoćna aplikacija je bila otvorena prije ponovnog pokretanja aplikacije cmux."
+            "value": "Pomoćna aplikacija ove kartice nije pokrenuta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne hjælpeapp var åben, før cmux blev genstartet."
+            "value": "Hjælpeappen til denne fane kører ikke."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Diese Hilfs-App war geöffnet, bevor cmux neu gestartet wurde."
+            "value": "Die Hilfs-App dieses Tabs läuft nicht."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta app auxiliar estaba abierta antes de que cmux se reiniciara."
+            "value": "La app auxiliar de esta pestaña no se está ejecutando."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cette app d’assistance était ouverte avant le redémarrage de cmux."
+            "value": "L’app d’assistance de cet onglet n’est pas en cours d’exécution."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Questa app di supporto era aperta prima del riavvio di cmux."
+            "value": "L'app di supporto di questa scheda non è in esecuzione."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "このヘルパーはcmuxの再起動前に開いていました。"
+            "value": "このタブのヘルパーは動作していません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "កម្មវិធីជំនួយនេះត្រូវបានបើក មុនពេល cmux ចាប់ផ្ដើមឡើងវិញ។"
+            "value": "កម្មវិធីជំនួយរបស់ផ្ទាំងនេះមិនកំពុងដំណើរការទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 헬퍼는 cmux가 재시작되기 전에 열려 있었습니다."
+            "value": "이 탭의 헬퍼가 실행 중이 아닙니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Denne hjelpeappen var åpen før cmux startet på nytt."
+            "value": "Hjelpeappen for denne fanen kjører ikke."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ta aplikacja pomocnicza była otwarta przed ponownym uruchomieniem cmux."
+            "value": "Aplikacja pomocnicza tej karty nie jest uruchomiona."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Este app auxiliar estava aberto antes de o cmux reiniciar."
+            "value": "O app auxiliar desta aba não está em execução."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Эта вспомогательная программа была открыта до перезапуска cmux."
+            "value": "Вспомогательная программа этой вкладки не запущена."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แอปตัวช่วยนี้เปิดอยู่ก่อนที่ cmux จะเริ่มการทำงานใหม่"
+            "value": "แอปตัวช่วยของแท็บนี้ไม่ได้ทำงานอยู่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu yardımcı uygulama, cmux yeniden başlatılmadan önce açıktı."
+            "value": "Bu sekmenin yardımcı uygulaması çalışmıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ця допоміжна програма була відкрита до перезапуску cmux."
+            "value": "Допоміжна програма цієї вкладки не запущена."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ứng dụng trợ giúp này đã mở trước khi cmux khởi động lại."
+            "value": "Ứng dụng trợ giúp của tab này không chạy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此辅助应用在 cmux 重新启动前处于打开状态。"
+            "value": "此标签页的辅助应用未在运行。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此輔助App在 cmux 重新啟動前處於開啟狀態。"
+            "value": "此標籤頁的輔助App未在執行。"
           }
         }
       }
@@ -7097,6 +7097,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "新建置版本的預覽。你的輸入和點按不會傳送到它。"
+          }
+        }
+      }
+    },
+    "remoteLayer.preview.noticeNotSealed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "معاينة لإصدار جديد. لا تصل إليه كتابتك ونقراتك. لا يتحقق macOS من الشيفرة التي يحمّلها، لذا يسأل cmux في كل مرة يبدأ فيها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pregled nove verzije. Vaše kucanje i klikovi ne stižu do nje. macOS ne provjerava kod koji učitava, pa cmux pita svaki put kad se pokrene."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning af en ny version. Det, du skriver og klikker, når ikke frem til den. macOS kontrollerer ikke den kode, den indlæser, så cmux spørger, hver gang den starter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vorschau eines neuen Builds. Deine Eingaben und Klicks erreichen ihn nicht. macOS prüft den Code nicht, den sie lädt, daher fragt cmux bei jedem Start."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vista previa de una nueva compilación. Lo que escribes y tus clics no le llegan. macOS no comprueba el código que carga, así que cmux pregunta cada vez que se inicia."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aperçu d’une nouvelle version. Vos saisies et vos clics ne lui parviennent pas. macOS ne vérifie pas le code qu’elle charge, donc cmux demande à chaque démarrage."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Anteprima di una nuova build. Ciò che digiti e i tuoi clic non la raggiungono. macOS non controlla il codice che carica, quindi cmux chiede a ogni avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新しいビルドのプレビューです。入力やクリックはこのビルドに届きません。macOSはこのアプリが読み込むコードを確認しないため、起動するたびにcmuxが確認します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការមើលជាមុននៃកំណែថ្មី។ ការវាយ និងការចុចរបស់អ្នកមិនទៅដល់វាទេ។ macOS មិនពិនិត្យកូដដែលវាផ្ទុកទេ ដូច្នេះ cmux សួររាល់ពេលវាចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "새 빌드의 미리보기입니다. 입력과 클릭은 이 빌드에 전달되지 않습니다. macOS가 이 앱이 불러오는 코드를 확인하지 않으므로 cmux는 시작할 때마다 묻습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forhåndsvisning av en ny versjon. Det du skriver og klikker på, når ikke frem til den. macOS kontrollerer ikke koden den laster inn, så cmux spør hver gang den starter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podgląd nowej wersji. Wpisywany tekst i kliknięcia do niej nie docierają. macOS nie sprawdza kodu, który wczytuje, więc cmux pyta przy każdym uruchomieniu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prévia de uma nova versão. O que você digita e seus cliques não chegam a ela. O macOS não verifica o código que ele carrega, então o cmux pergunta sempre que ele inicia."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Предварительный просмотр новой сборки. Ваш ввод и щелчки до нее не доходят. macOS не проверяет код, который она загружает, поэтому cmux спрашивает при каждом запуске."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ตัวอย่างของบิลด์ใหม่ สิ่งที่คุณพิมพ์และคลิกจะไม่ถูกส่งไปยังบิลด์นี้ macOS ไม่ตรวจสอบโค้ดที่แอปนี้โหลด cmux จึงถามทุกครั้งที่เริ่ม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Yeni bir derlemenin önizlemesi. Yazdıklarınız ve tıklamalarınız ona ulaşmaz. macOS yüklediği kodu denetlemiyor, bu yüzden cmux her başlatıldığında soruyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Попередній перегляд нової збірки. Ваше введення й клацання до неї не доходять. macOS не перевіряє код, який вона завантажує, тому cmux питає під час кожного запуску."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bản xem trước của một bản dựng mới. Thao tác nhập và nhấp chuột của bạn không đến được bản dựng này. macOS không kiểm tra mã mà ứng dụng tải, nên cmux hỏi mỗi lần ứng dụng khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新构建版本的预览。你的输入和点按不会传送到它。macOS 不会检查它加载的代码，因此每次启动时 cmux 都会询问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "新建置版本的預覽。你的輸入和點按不會傳送到它。macOS 不會檢查它載入的程式碼，因此每次啟動時 cmux 都會詢問。"
           }
         }
       }

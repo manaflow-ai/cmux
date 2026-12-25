@@ -1,7 +1,7 @@
 #if canImport(CCmuxFilesListerFFI)
 import CCmuxFilesListerFFI
 #endif
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// Lists folders in a child process that speaks cmux-tui's `__files-lister` protocol

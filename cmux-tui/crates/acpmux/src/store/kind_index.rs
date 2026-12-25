@@ -1207,7 +1207,7 @@ impl LocalStore {
         let same = (header.schema == SCHEMA || compressed)
             && header.kinds == kinds()
             && segment.id.2 != 0
-            && file_of == segment.id
+            && segment.matches_file_id(file_of)
             && segment.len >= header.len
             && (compressed || now.len >= start.saturating_add(header.lines_len))
             && seal(
@@ -1259,7 +1259,7 @@ impl LocalStore {
         let same = (header.schema == SCHEMA || compressed)
             && header.kinds == kinds()
             && segment.id.2 != 0
-            && file_of == segment.id
+            && segment.matches_file_id(file_of)
             && segment.len >= header.len;
         if !same {
             #[cfg(test)]
@@ -1401,7 +1401,7 @@ impl LocalStore {
         }
         let Ok(old) = serde_json::from_slice::<Header>(&head) else { return Ok(None) };
         if old.schema != SCHEMA
-            || (old.dev, old.ino, old.born_ns) != segment.id
+            || !segment.matches_file_id((old.dev, old.ino, old.born_ns))
             || old.lines_len != copied
             || old.lines_hash != copied_hash
         {

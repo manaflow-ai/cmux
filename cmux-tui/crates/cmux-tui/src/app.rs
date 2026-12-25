@@ -614,7 +614,7 @@ pub struct App {
     status_command_workers: Vec<JoinHandle<()>>,
     /// Stopped worker generations that have not finished yet; bounded, so
     /// reload storms cannot stack live workers.
-    retiring_status_workers: Vec<JoinHandle<()>>,
+    retiring_status_workers: VecDeque<JoinHandle<()>>,
     /// Bumped by segment workers when any command output changes; part of
     /// the resolved-segment cache fingerprint.
     status_outputs_generation: Arc<AtomicU64>,

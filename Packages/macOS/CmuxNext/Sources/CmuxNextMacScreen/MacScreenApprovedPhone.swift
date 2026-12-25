@@ -1,4 +1,4 @@
-public import CmuxNextDevices
+import CmuxNextDevices
 import Foundation
 
 /// A phone this Mac paired (Allow iPhone Connections on) with its Full access switch from Settings > Devices

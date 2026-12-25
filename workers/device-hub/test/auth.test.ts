@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { signEs256 } from "../src/crypto";
 import * as main from "../src/index";
-import { allowedStackProjects } from "../src/stack";
+import { allowedStackProjects, resetStackJwksCache, STACK_API, verifyStackAccessToken } from "../src/stack";
 import { Device, STACK_DEV_PROJECT, STACK_OTHER_PROJECT, STACK_PROJECT, billingPlans, hubEnv, mockOutbound, outbound, rawCall, signIn, stackClaims, stackToken } from "./helpers";
 
 describe("main module", () => {
@@ -57,6 +57,27 @@ describe("POST /v1/auth/stack", () => {
     expect(await post(good.slice(0, good.lastIndexOf(".")) + ".AAAA")).toBe(401);
     expect(await post("garbage")).toBe(401);
     expect((await rawCall("POST", "/v1/auth/stack", { body: {} })).status).toBe(400);
+  });
+
+  it("accepts a token issued under either name of Stack's hosted API, and no other host's", async () => {
+    mockOutbound();
+    const outer = globalThis.fetch;
+    // The hosted API serves the project's keys; the test Stack's key set stands in for them.
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      outer(String(input instanceof Request ? input.url : input).replace(STACK_API, "https://stack.test"), init)) as typeof fetch;
+    resetStackJwksCache();
+    try {
+      const verify = async (iss: string, api = STACK_API) => verifyStackAccessToken(await stackToken(stackClaims("u", { iss })), [STACK_PROJECT], api, Date.now());
+      for (const host of [STACK_API, "https://api.hexclave.com"]) expect((await verify(`${host}/api/v1/projects/${STACK_PROJECT}`)).sub).toBe("u");
+      const other = `https://api.hexclave.com/api/v1/projects/${STACK_PROJECT}`;
+      await expect(verify(`https://api.hexclave.com.evil.example/api/v1/projects/${STACK_PROJECT}`)).rejects.toThrow("issuer");
+      await expect(verify(`https://api.hexclave.com/api/v1/projects/${STACK_DEV_PROJECT}`)).rejects.toThrow("issuer");
+      // Another Stack server has only its own name.
+      await expect(verify(other, "https://stack.test")).rejects.toThrow("issuer");
+    } finally {
+      globalThis.fetch = outer;
+      resetStackJwksCache();
+    }
   });
 
   it("accepts every listed project and keeps users of different projects apart", async () => {

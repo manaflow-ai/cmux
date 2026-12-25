@@ -538,9 +538,15 @@ import Testing
         func advance(_ seconds: TimeInterval) { lock.withLock { value = value.addingTimeInterval(seconds) } }
     }
 
+    /// Set by the test while the reporter's send task reads it through `isTeam`.
     final class Flag: @unchecked Sendable {
-        var value: Bool
-        init(_ value: Bool) { self.value = value }
+        private let lock = NSLock()
+        private var stored: Bool
+        init(_ value: Bool) { stored = value }
+        var value: Bool {
+            get { lock.withLock { stored } }
+            set { lock.withLock { stored = newValue } }
+        }
     }
 
     func reporter(team: Bool, sent: Sent, now: Now, file: URL? = nil, internet: Bool = true, teamFlag: Flag? = nil) -> ConnectivityIncidentReporter {

@@ -696,3 +696,34 @@ fn seeded_bootstrap_rides_only_as_the_cloudflare_bearer() {
     );
     assert_eq!(cmux_egress::capture::leaks(sinks.provider), Vec::<String>::new());
 }
+
+#[test]
+fn parse_ttl_rejects_non_ascii_and_out_of_range_without_panicking() {
+    for bad in [
+        "1é",
+        "é",
+        "90€",
+        "é1d",
+        "+1d",
+        "-1d",
+        "",
+        "d",
+        "0d",
+        "0h",
+        "0m",
+        "366d",
+        "8761h",
+        "525601m",
+        "9999999999999999999999d",
+        "18446744073709551615m",
+    ] {
+        assert!(parse_ttl(bad).is_err(), "expected error for ttl={bad:?}");
+    }
+    assert_eq!(parse_ttl("1m").unwrap(), Duration::from_secs(60));
+    assert_eq!(parse_ttl("1h").unwrap(), Duration::from_secs(3_600));
+    assert_eq!(parse_ttl("1d").unwrap(), Duration::from_secs(86_400));
+    assert_eq!(parse_ttl("90d").unwrap(), DEFAULT_TTL);
+    assert_eq!(parse_ttl("365d").unwrap(), MAX_TTL);
+    assert_eq!(parse_ttl("8760h").unwrap(), MAX_TTL);
+    assert_eq!(parse_ttl("525600m").unwrap(), MAX_TTL);
+}

@@ -1,7 +1,7 @@
 import struct CmuxNextControl.LaunchMarkSink
 import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 /// What each agent chat's page last drew, as markup: the next document of that chat draws it in its
 /// first frame, before its bundle runs, so a chat after a relaunch shows what it showed instead of

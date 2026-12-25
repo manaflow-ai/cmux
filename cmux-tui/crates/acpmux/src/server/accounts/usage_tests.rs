@@ -155,3 +155,61 @@ fn an_added_antigravity_account_reads_usage_in_its_own_home() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn last_and_kept_usage_caches_prune_stale_and_evict_oldest_at_cap() {
+    let now = Instant::now();
+    let stale_at = now.checked_sub(FRESH.saturating_add(Duration::from_secs(1))).unwrap_or(now);
+    let mut last_map = HashMap::new();
+    for i in 0..MAX_CACHED_ACCOUNTS {
+        let at = if i < 16 { stale_at } else { now };
+        record_last(
+            &mut last_map,
+            PathBuf::from(format!("/accounts/a-{i}")),
+            Read { at, at_ms: i as i64, limits: json!({}) },
+            now,
+        );
+    }
+    assert_eq!(last_map.len(), MAX_CACHED_ACCOUNTS);
+    // Inserting past the cap first drops stale entries rather than evicting fresh ones.
+    record_last(
+        &mut last_map,
+        PathBuf::from("/accounts/new-fresh"),
+        Read { at: now, at_ms: 999, limits: json!({}) },
+        now,
+    );
+    assert!(last_map.contains_key(Path::new("/accounts/new-fresh")));
+    assert!(last_map.contains_key(Path::new("/accounts/a-20")));
+    assert!(last_map.len() <= MAX_CACHED_ACCOUNTS);
+
+    // Filling strictly with fresh entries evicts the oldest entry and stays capped.
+    let mut fresh_map = HashMap::new();
+    for i in 0..(MAX_CACHED_ACCOUNTS.saturating_add(10)) {
+        let at = now.checked_add(Duration::from_millis(i as u64)).unwrap_or(now);
+        record_last(
+            &mut fresh_map,
+            PathBuf::from(format!("/accounts/f-{i}")),
+            Read { at, at_ms: i as i64, limits: json!({}) },
+            at,
+        );
+        assert!(fresh_map.len() <= MAX_CACHED_ACCOUNTS);
+    }
+    assert!(!fresh_map.contains_key(Path::new("/accounts/f-0")));
+    assert!(fresh_map.contains_key(&PathBuf::from(format!(
+        "/accounts/f-{}",
+        MAX_CACHED_ACCOUNTS.saturating_add(9)
+    ))));
+
+    // `KEPT` persisted map evicts oldest `updatedAt` past the cap.
+    let mut kept_map = serde_json::Map::new();
+    for i in 0..(MAX_CACHED_ACCOUNTS.saturating_add(5)) {
+        record_kept(
+            &mut kept_map,
+            format!("acct-{i}"),
+            json!({"usageLimits": {}, "updatedAt": i as i64}),
+        );
+        assert!(kept_map.len() <= MAX_CACHED_ACCOUNTS);
+    }
+    assert!(!kept_map.contains_key("acct-0"));
+    assert!(kept_map.contains_key(&format!("acct-{}", MAX_CACHED_ACCOUNTS.saturating_add(4))));
+}

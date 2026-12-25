@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDaemon
 public import CmuxRemoteLayerWire
 import Foundation
 
@@ -20,12 +21,29 @@ public final class RemoteLayerPanes {
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool, once: RemoteLayerHelperSigner?)] = [:]
     /// The person's word for one start of the helper of the tab `remoteLayer.open` opens now (``opening(once:_:)``).
     private var openingOnce: RemoteLayerHelperSigner?
-    /// A tab's title or icon changed (by its key).
+    /// A tab's title, icon or badge changed (by its key).
     public var onTabChange: ((String) -> Void)?
-    /// The id `cmux tab` commands know tab `key` by, its store tab's (the App's; nil for an app-only tab, whose key is
-    /// its id, or before the daemon made it). `remoteLayer.state` prints it as `store_tab`, and every `tab` parameter
-    /// takes it, so `cmux tab <store_tab> close` closes the tab `helper open` opened.
-    public var storeTabID: (String) -> String? = { _ in nil }
+    /// Tab `key`'s helper, named `name`, posted a notification (`title`, `body`): the App posts it as `cmux notify` does,
+    /// on the tab. A build in Preview posts none (``RemoteLayerPaneSession/onNotify``).
+    public var onNotify: ((_ key: String, _ name: String, _ title: String, _ body: String) -> Void)?
+    /// The badges of the helpers' tabs, added per helper (Settings > Helper Apps' rows), observed by the Settings page.
+    public let badges = RemoteLayerBadges()
+    /// Opens a web link a helper asked for (`link.open`) as a link clicked in its pane: the link, whether its tab
+    /// opens in the background, and the pane's view. It goes through ``LinkRouter``, as a terminal's link does: the
+    /// person's link settings, a cmux browser tab beside the pane.
+    public var openLink: ((URL, Bool, NSView) -> Void)?
+    /// Which tab of cmux each key is. Its store tab's id is what `cmux tab` commands know it by: `remoteLayer.state`
+    /// prints it as `store_tab`, and every `tab` parameter takes it, so `cmux tab <store_tab> close` closes the tab
+    /// `helper open` opened.
+    private var identities: [String: RemoteLayerTabIdentity] = [:]
+    /// The link of the tab with a lasting id (the App's scheme).
+    public var tabLink: (String) -> String? = { "cmux://tab/\($0)" }
+    /// Whether tab `key` is in an incognito window (the App's): by its workspace, else by the window it opened in (nil:
+    /// the tree may not list a new tab yet). One nothing places is taken for incognito, so nothing is kept for it.
+    public var isIncognito: (_ key: String, _ workspace: WorkspaceModel?) -> Bool = { _, _ in false }
+    /// Where each tab is, by the daemon (``findTabs(link:)``); nil when it does not say.
+    public var findTabs: @Sendable ([String]) async -> [String: String]? = { _ in nil }
+    let helperTabs: RemoteLayerHelperTabs
     /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
     /// all they start (``RemoteLayerHelperPIDs``). Read from any thread.
     public nonisolated let helpers = RemoteLayerHelperPIDs()
@@ -48,8 +66,9 @@ public final class RemoteLayerPanes {
     private(set) var icons: [String: (app: String, image: CGImage)] = [:]
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none,
-                sourcePolicy: RemoteLayerHelperSourcePolicy = .init()) {
+                sourcePolicy: RemoteLayerHelperSourcePolicy = .init(), helperTabs: RemoteLayerHelperTabs = .init()) {
         self.approvals = approvals
+        self.helperTabs = helperTabs
         self.ownCode = ownCode
         self.sourcePolicy = sourcePolicy
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
@@ -73,6 +92,24 @@ public final class RemoteLayerPanes {
         if (params["sample"] as? Bool) == true { return .launch(path: sample(in: appBundle).path, arguments: arguments) }
         if (params["empty"] as? Bool) == true { return nil }
         throw OpenError.noSource
+    }
+
+    /// The app's tab store says tab `key` is the daemon's tab `id` in `store` (a stand-in's id until the daemon made
+    /// it), whether or not a window shows it. `own`: this Mac's daemon's store.
+    public func place(_ key: String, as id: String, in store: DaemonStore, own: DaemonStore?) {
+        identity(key).isIncognito = { [weak self, weak store] in self?.isIncognito(key, store?.workspace(holdingTab: id)) ?? true }
+        place(key, as: ProvisionalTab.isProvisional(id) ? .creating : .tab(id, lasting: store === own))
+    }
+
+    /// Which tab `key` is; until it is said, it is the app's only.
+    public func place(_ key: String, as place: RemoteLayerTabIdentity.Place) { identity(key).set(place) }
+
+    func identity(_ key: String) -> RemoteLayerTabIdentity {
+        if let known = identities[key] { return known }
+        let made = RemoteLayerTabIdentity()
+        made.isIncognito = { [weak self] in self?.isIncognito(key, nil) ?? true }
+        identities[key] = made
+        return made
     }
 
     /// Tab `key`, about to open, shows `source` (nil: the empty pane).
@@ -130,12 +167,21 @@ public final class RemoteLayerPanes {
         let start = pending.removeValue(forKey: key)
         let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode, sourcePolicy: sourcePolicy)
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: launcher, once: start?.once, owner: self)
+                                             launcher: launcher, once: start?.once, identity: identity(key), owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
+        session.onBadge = { [weak self] _ in
+            self?.countBadges()
+            self?.onTabChange?(key)
+        }
+        session.onNotify = { [weak self, weak session] title, body in
+            guard let self, let session else { return }
+            onNotify?(key, session.name, title, body)
+        }
+        session.onOpenLink = { [weak self] url, background, view in self?.openLink?(url, background, view) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
             guard let self, let session else { return }
-            blocked(block, session: session)
+            blocked(block, key: key, session: session)
         }
         session.access.onRequest = { [weak self, weak session] request in
             guard let self, let session else { return }
@@ -153,21 +199,60 @@ public final class RemoteLayerPanes {
         sessions[key]?.tabTitle ?? pending[key]?.source?.displayName ?? defaultTitle
     }
 
+    /// Tab `key`'s badge: the count its running helper set, nil for none.
+    public func badge(for key: String) -> Int? {
+        guard let count = sessions[key]?.badge, count > 0 else { return nil }
+        return count
+    }
+
+    /// A helper's notification as cmux posts it: its title (its name when it gave none), and its name above its body, as
+    /// a web notification names its site.
+    public nonisolated static func notification(name: String, title: String, body: String) -> (title: String, body: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines), body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (title.isEmpty ? name : title, body.isEmpty ? name : "\(name)\n\(body)")
+    }
+
+    /// The badges of all tabs, added per helper path (``RemoteLayerBadges``): again after each change or close.
+    func countBadges() {
+        badges.byPath = Self.badgesByPath(sessions.values.map { ($0.source?.launchPath, $0.runtime.map(ObjectIdentifier.init), $0.badge) })
+    }
+
+    /// The badges per helper path; a helper reached by its socket (no path) and a 0 count have no row. Tabs sharing one
+    /// helper process (a version 2 runtime) show that helper's badge on each, so they count once, at their largest;
+    /// separate processes of the same helper are added.
+    nonisolated static func badgesByPath(_ tabs: [(path: String?, process: ObjectIdentifier?, badge: Int)]) -> [String: Int] {
+        var shared: [ObjectIdentifier: (path: String, badge: Int)] = [:]
+        var sums: [String: Int] = [:]
+        for tab in tabs {
+            guard let path = tab.path, tab.badge > 0 else { continue }
+            if let process = tab.process {
+                shared[process] = (path, max(shared[process]?.badge ?? 0, tab.badge))
+            } else {
+                sums[path, default: 0] += tab.badge
+            }
+        }
+        for (path, badge) in shared.values { sums[path, default: 0] += badge }
+        return sums
+    }
+
     public func route(for key: String) -> String? { (sessions[key]?.source ?? pending[key]?.source)?.route }
 
     public func title(forRoute route: String) -> String? { RemoteLayerHelperSource(route: route)?.displayName }
 
-    /// The tab closed: its helper is asked to quit, then ended.
+    /// The tab closed: its helper is asked to quit, then ended, and a question its pane asked leaves the approval card.
     public func close(_ key: String) {
+        prompt.withdraw(owner: key)
         sessions.removeValue(forKey: key)?.close()
         pending.removeValue(forKey: key)
         icons.removeValue(forKey: key)
+        identities.removeValue(forKey: key)?.set(.appOnly)
+        countBadges()
     }
 
     /// The tab `tab` names, by its key (`helper open`'s `tab`) or its store tab's id (`store_tab`, `cmux tab list`'s).
     func session(named tab: String) -> (key: String, session: RemoteLayerPaneSession)? {
         if let session = sessions[tab] { return (tab, session) }
-        return sessions.first { storeTabID($0.key) == tab }.map { ($0.key, $0.value) }
+        return sessions.first { identities[$0.key]?.storeTab == tab }.map { ($0.key, $0.value) }
     }
 
     /// `remoteLayer.state`: one tab's, or every tab's, each with its `store_tab` (null when it has none).
@@ -181,7 +266,8 @@ public final class RemoteLayerPanes {
 
     func report(_ key: String, _ session: RemoteLayerPaneSession) -> [String: Any] {
         var report = session.report
-        report["store_tab"] = storeTabID(key) ?? NSNull()
+        report["store_tab"] = identities[key]?.storeTab ?? NSNull()
+        report["link"] = identities[key]?.instance.flatMap(tabLink) ?? NSNull()
         let counts = helpers.calls(of: session.pid)
         report["calls"] = counts.calls
         report["calls_refused"] = counts.refused

@@ -403,15 +403,15 @@ impl Hub {
             let _ = target.send(session.inbound_tx().clone());
         }
         let child = p.child.clone();
-        *session.child.lock().await = Some(child.clone());
+        session.install_child(child.clone()).await;
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;
         let steering = crate::hub::steer_end::record_init_steering(session, init);
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            m.agent_info = init.get("agentInfo").cloned();
-            m.agent_capabilities = init.get("agentCapabilities").cloned();
+            m.agent_info = init.get("agentInfo").cloned().map(Into::into);
+            m.agent_capabilities = init.get("agentCapabilities").cloned().map(Into::into);
             m.steering = steering;
         }
         // What it says about asking before its tools, and whether acpmux believes it.

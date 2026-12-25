@@ -37,6 +37,41 @@ nodes). Lay it out for any size:
 - Check it after every build (step 4): `helper state` gives the pane's `size`
   in points, and `helper shot` saves what the pane really shows. Look at it.
 
+## Glass and other materials
+
+Liquid Glass (`.glassEffect`, `.buttonStyle(.glass)`, `GlassEffectContainer`),
+`NSGlassEffectView` and in-window `NSVisualEffectView` render in a pane: the
+SDK's canvas is clear, so glass refracts your content and what cmux draws
+under the pane (the theme background, or the window's glass or picture in a
+see-through window). Keep your root view's background clear where glass should
+show through. Glass in a pane always draws its inactive look (darker surfaces,
+no accent tint on `.glassProminent`), as in a window that is not key: the
+helper's window never is, and nothing in the view changes that. Accent colors
+on controls go with it: `.glassEffect(.regular.tint(.blue))`, `.glassProminent`
+and `.borderedProminent` with `.tint(.blue)` are blue in an active window and
+grey in a pane (`.regular.interactive()` has no color to keep).
+
+For a control that must keep its color (a primary action, a status), draw the
+fill yourself: a `ButtonStyle` whose body puts the label on a `Color` shape is
+not a system accent, so it stays that color in a pane, as your own drawing
+(the sample's stripes) does. The sample's `--glass` row has one, "Own fill":
+
+```swift
+struct OwnFillButtonStyle: ButtonStyle {
+    let fill: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .foregroundStyle(.white)
+            .background(fill.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
+    }
+}
+```
+
+`helper shot` puts the theme background under your view's picture but draws
+glass flat (AppKit's drawing, not the screen's): judge glass on screen.
+PROTOCOL.md, "The pane's background", has the detail.
+
 ## 1. Make the project
 
 Put it where the person's work is; with no folder named, a new folder under
@@ -67,8 +102,8 @@ EOF
 ```
 
 The app's entry point hands its view to `RemoteLayerHelper` and calls `run()`.
-A SwiftUI view goes in an `NSHostingView`; an AppKit app hands any `NSView` the
-same way. Replace `ContentView` with what the person asked for:
+A SwiftUI app passes its root view (`rootView:`): the SDK hosts it sized by the
+pane and opens its links in cmux. An AppKit app hands any `NSView` (`view:`). Replace `ContentView` with what the person asked for:
 
 ```sh
 NAME=Counter
@@ -100,10 +135,7 @@ struct ContentView: View {
 }
 
 MainActor.assumeIsolated {
-    _ = RemoteLayerApplication.shared  // the SDK's application, before any view
-    let view = NSHostingView(rootView: ContentView())
-    view.sizingOptions = []  // the pane sets the size, not the SwiftUI content
-    let helper = RemoteLayerHelper(name: "$NAME", view: view)
+    let helper = RemoteLayerHelper(name: "$NAME", rootView: ContentView())
     helper.run()  // connects to cmux and never returns
 }
 EOF
@@ -111,6 +143,38 @@ EOF
 
 `\(count)` stays as written (the heredoc keeps a backslash before `(`); only
 `$NAME` is filled in.
+
+### Several tabs, and state that stays
+
+When the person may open the app in more than one tab, or would miss what they
+did in it after a restart, use the form that makes one view per tab. One process
+then serves every tab, and cmux says which tab each view is:
+
+```swift
+let helper = RemoteLayerHelper(name: "Notes") { open, cmux in
+    // The tab's id and its link; nil when nothing should be kept (`open.temporary` says why).
+    guard let tab = open.instance, let link = open.link else {
+        return RemoteLayerSurface(rootView: NoteView(note: Note()))
+    }
+    return RemoteLayerSurface(rootView: NoteView(note: notes.load(tab) ?? Note(link: link)))
+}
+helper.cleanUpTabs(saved: { notes.links }, delete: { notes.delete($0) })
+helper.run()
+```
+
+- Save each tab's state in a file of the app's own, named by `open.instance`
+  (`~/Library/Application Support/NAME/tabs/<id>.json`), with `open.link` in it.
+  Never one file for "the" document: two tabs would overwrite each other.
+- The id stays the same when the app is rebuilt or crashes, cmux relaunches, the
+  tab moves, and the person reopens the closed tab (Cmd-Shift-T) or its link. A
+  new tab has a new id.
+- `cleanUpTabs` deletes the files of tabs nothing can bring back (`gone`), and
+  only those. Never delete because a tab closed, or on `unknown`.
+- `open.temporary` is `preview` (a new build the person has not chosen to use) or
+  `incognito`: start empty and save nothing. In Preview the data is not lost, it
+  shows after the person clicks Use This Build.
+
+The SDK's PROTOCOL.md, "Tabs that last", has the rest.
 
 ## 2. Build it against this cmux's SDK, as a signed app
 
@@ -275,9 +339,18 @@ click Add. A failure exits non-zero, leaves `tab.json` empty (step 4 needs the
 tab) and prints a `code`:
 
 - `declined`: they clicked Not Now. No tab opened. Ask before trying again: for
-  two minutes cmux answers `declined` again without showing a card.
+  two minutes cmux answers a program `declined` again without showing a card,
+  and the message says so. The person can still ask at once: their own
+  `cmux helper open` typed at a cmux terminal's prompt gets the card. Do not
+  type it for them.
+- `withdrawn`: the question was taken back before they answered (the request
+  ended). Nothing was declined; run it again.
 - `timed_out`: no answer in 3 minutes. Ask whether they still want it.
 - `not_signed`: run `build.sh` again; `helper check` says what is wrong.
+
+A reply with `"parked": true` opened the tab in a pane of a workspace no window
+shows: it is there, unselected, and `--focus` moved nothing. Tell the person
+which workspace holds it.
 
 ## 4. Look at it after every build
 
@@ -315,14 +388,16 @@ DIR=$HOME/cmux-helpers/Counter
 The new build needs no card. It shows in Preview: a strip over the pane says
 so, and none of the person's input reaches it until they click
 **Use This Build** on the strip (a new build could be anyone's code). Tell them
-after each reload. Keep the same `.app` path; a new path is a new helper to add.
+after each reload. A build that is not sealed (`helper state` says
+`"preview_sealed": false`; `build.sh` signs with `--options runtime`, which
+seals it) says on the strip that cmux will go on asking at each start. Keep the same `.app` path; a new path is a new helper to add.
 The tab keeps its key, so the shot block above works again as it is.
 
 More of what the pane shows:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
-"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error
+"$CMUX" --json helper state     # every helper tab: phase, title, preview, size, last_error, link
 "$CMUX" --json helper tree TAB  # one tab's accessibility tree, as the app reports it
 "$CMUX" --json helper list      # the helpers the person added
 ```
@@ -394,13 +469,13 @@ helper.run()
 | `phase` | What happened | What to do |
 | --- | --- | --- |
 | `blocked: not_signed` | The file has no valid signature (a script, an edited or copied app). | Run `build.sh` again; `codesign --verify --verbose "$APP"` says why. Scripts and interpreters can never be helpers. |
-| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined). |
+| `blocked: not_added` | The person has not added this code. | The pane offers Add; ask them to click it, or run `helper open` again (after 2 minutes if they declined; their own `cmux helper open` at a cmux terminal's prompt asks at once). |
 | `blocked: not_sealed` | The person added it, but it is not signed with the hardened runtime (or its entitlements turn library checks off), so cmux asks about each start. | The pane offers Show Once. Sign it as `build.sh` does (`--options runtime`, no `disable-library-validation` or `get-task-allow`); `helper check` then says `"sealed":true`. |
 | `starting` that never ends | The app never connected or never drew. | `main.swift` must call `helper.run()` on the main thread. Run `"$APP/Contents/MacOS/Counter"` alone: it should say to start it from cmux and exit with status 64. |
 | `crashed: ...` | It crashed or exited non-zero; the reason follows. | See its output below. `the helper speaks protocol N, cmux M`: cmux was updated since the build; run `build.sh` again (it fetches the new SDK). |
 | `not_responding` | It took over 3 seconds to handle input. | Never block the main thread: do slow work in a `Task` or on a background queue, and update the view on the main actor. |
 | `ended: ...` | It exited with status 0, or its tab closed. | `helper restart TAB`. |
-| `paused` | cmux restarted; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
+| `paused` | cmux restarted, or the closed tab was reopened; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
 
 `running` with content cut off, off center or missing at the edges in the shot:
 the view asks for more room than the pane has (a `minWidth`, a fixed `frame`,
@@ -420,11 +495,16 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 
 Views:
 
-- **SwiftUI.** Use `NSHostingView` with `sizingOptions = []` and a root view
-  with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
+- **SwiftUI.** Use `RemoteLayerHelper(name:rootView:)` (it hosts the view
+  in an `NSHostingView` with `sizingOptions = []`) and a root view with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
   larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
+- **Links open in cmux.** Use SwiftUI's `Link` or `openURL` (under
+  `rootView:`, or `RemoteLayerSurface(rootView:)` per pane) or `helper.open(url)` in AppKit code, never
+  `NSWorkspace.shared.open`: a web link then opens as one clicked in a cmux
+  terminal does (the person's link settings, a browser tab beside the pane).
+  Other schemes and an older cmux fall back to the system.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
   `.sheet`, `.popover`, `.help` tooltips, `NSAlert`, sheets, popovers. Show
   such content inside the view (an inline panel, a banner). Menus and pop-up
@@ -445,8 +525,9 @@ Views:
   and `helper.cmux.run` starts a process each time: never in a draw, a timer
   or a per-item loop; use one `cmux.events` stream and notify once per real
   change. Details: the SDK's `PROTOCOL.md`, "Performance".
-- **One copy per tab.** A helper cmux starts serves one tab; each `helper open`
-  starts another copy.
+- **One copy per tab, or one for all.** With `rootView:` or `view:` a helper serves
+  one tab, and each `helper open` starts another copy; with the closure form one
+  process serves every tab (see "Several tabs, and state that stays").
 
 ## Performance and functionality
 

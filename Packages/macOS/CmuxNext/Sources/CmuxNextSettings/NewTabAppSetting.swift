@@ -10,9 +10,12 @@ public nonisolated struct NewTabAppSetting: Sendable {
     /// Whether `id` can name an app: an id an app manifest may have, by the manifest schema's own
     /// pattern (`SettingsSchema.appIDPattern`, generated from cmux-app.schema.json; the daemon's
     /// cmux-config checks the same pattern).
+    private static let appIDRegex = try? NSRegularExpression(pattern: SettingsSchema.appIDPattern)
+
     public static func isValidID(_ id: String) -> Bool {
         // The whole string: ICU's `$` also matches before a final newline.
-        id.range(of: SettingsSchema.appIDPattern, options: .regularExpression) == id.startIndex..<id.endIndex
+        let full = NSRange(id.startIndex..., in: id)
+        return appIDRegex?.firstMatch(in: id, range: full)?.range == full
     }
 
     /// The app `root` names, nil when unset or not an app id (the schema check reports it).

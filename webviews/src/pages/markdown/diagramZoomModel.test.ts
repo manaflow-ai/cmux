@@ -75,3 +75,20 @@ test("prepareDiagramSvg deduplicates ids, rewrites url/# and style selectors, an
   expect(clone.style.maxWidth).toBe("");
   expect(clone.style.width).toBe("");
 });
+
+test("prepareDiagramSvg falls back cleanly when an SVG id contains non-word characters", () => {
+  const dom = new JSDOM(
+    `<body>
+      <svg id="node" viewBox="0 0 100 50">
+        <defs><g id="node.a" /></defs>
+        <style>#node.cls { fill: #ffffff; } #node.a { stroke: red; } #node-other { opacity: 1; }</style>
+      </svg>
+    </body>`,
+  );
+  const original = dom.window.document.querySelector("svg") as unknown as SVGSVGElement;
+  const clone = prepareDiagramSvg(original, "dv-9-");
+  const styleText = clone.querySelector("style")?.textContent ?? "";
+  expect(styleText).toContain("#dv-9-node.cls { fill: #ffffff; }");
+  expect(styleText).toContain("#dv-9-node.a { stroke: red; }");
+  expect(styleText).toContain("#node-other { opacity: 1; }");
+});

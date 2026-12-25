@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 extension ManagedPreferences {
     /// The cmux managed values that Chrome policies stand for

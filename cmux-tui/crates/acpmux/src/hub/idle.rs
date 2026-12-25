@@ -293,7 +293,7 @@ impl Hub {
         let Some(sid) = meta.agent_session_id.clone() else { return };
         let profile = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
         };
         let Ok(profile) = profile else { return };
         let store = meta.claude_store(&profile.env);
@@ -349,20 +349,19 @@ impl Hub {
         })
     }
 
-    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, then
-    /// `shutdown_all`): the idle reaper never stops a harness again.
+    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, `shutdown_all`).
     pub fn stop_idle_reaper(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.peer_notices_stop.send_replace(true);
         // Reads of peer chats ahead of an open end too, before the last flush (`peer_snapshot/warm.rs`).
         self.peer_snapshots.stop_warming();
         self.idle_wake.notify_one();
+        self.owner_return_wake.notify_one();
+        self.live_session_wake.notify_waiters();
     }
 
-    /// The agent of `session` restarts once nothing runs in it (`Session::respawn_when_quiet`):
-    /// its host moves as a host below this build's level does (`host_level.rs` `host_moves`),
-    /// after [`quiet_respawn`] with nothing logged, under every gate an idle exit has, the census
-    /// of what runs under it included, and its next prompt starts it again.
+    /// Marks `session` to restart once quiet (`Session::respawn_when_quiet`, `host_level.rs`),
+    /// after [`quiet_respawn`] under every idle-exit gate; its next prompt starts it again.
     pub(super) fn respawn_when_quiet(self: &Arc<Self>, session: &Session) {
         if !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
             session.state_seq.fetch_add(1, Ordering::SeqCst);
@@ -476,7 +475,9 @@ impl Hub {
         futures::stream::iter(due)
             .for_each_concurrent(IDLE_EXITS_AT_ONCE, |session| {
                 let moving = self.host_moves(&session);
-                let pressed = !moving && self.pool_pressure_sleeps(&session);
+                let pressed = !moving
+                    && !self.rss_recycle_armed(&session)
+                    && self.pool_pressure_sleeps(&session);
                 let idle = period(&session);
                 self.idle_exit(session, idle, now, moving, pressed)
             })
@@ -524,6 +525,9 @@ impl Hub {
         }
         // Its MCP servers, read before the leases: the configs are files (`idle_census.rs`).
         let Some(child) = session.child.lock().await.clone() else { return };
+        let Some(rss_recycle) = self.check_idle_rss_recycle(&session, &child, moving, now) else {
+            return;
+        };
         let sidecars = self.sidecars(&session, &child).await;
         // Held until the harness is ended: no turn, start, mode change, fork or stop
         // begins meanwhile, and one that already began keeps the harness up.
@@ -613,15 +617,7 @@ impl Hub {
         self.idle_digest(&session, super::idle_digest::Moment::Sleep);
         tracing::info!(
             session = %session.id,
-            cause = if pressed {
-                "pool-pressure"
-            } else if !moving {
-                "idle"
-            } else if quiet {
-                "restart-when-quiet"
-            } else {
-                "host-level"
-            },
+            cause = antigravity_rss::idle_exit_cause(pressed, moving, quiet, rss_recycle),
             idle_secs = idle_for / 1_000_000_000,
             policy = self.idle_policy().name(),
             exit_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -997,5 +993,7 @@ fn on_loopback(listen: &str) -> bool {
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.
+#[path = "antigravity_rss.rs"]
+pub(super) mod antigravity_rss;
 #[path = "cache_compact.rs"]
 pub(super) mod cache_compact;
