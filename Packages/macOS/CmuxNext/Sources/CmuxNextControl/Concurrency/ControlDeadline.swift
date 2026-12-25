@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Races async work against a deadline without waiting for the loser. Time
 /// the main thread spends in Chromium's start moves the deadline out
