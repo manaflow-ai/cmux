@@ -30,11 +30,13 @@ nonisolated extension GhosttyColorOverride {
 
     /// `text` with each line that sets one of `keys` turned into the marker and the line as a
     /// comment. Lines as Ghostty reads them: trimmed, `#` starts a comment, `key = value`.
+    nonisolated static let lineTrimSet = CharacterSet(charactersIn: " \t\r")
+
     static func commentingOut(_ keys: Set<String>, in text: String) -> String {
         var lines: [String] = []
         for raw in text.components(separatedBy: "\n") {
             let ending = raw.hasSuffix("\r") ? "\r" : ""
-            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            let line = raw.trimmingCharacters(in: Self.lineTrimSet)
             guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "="),
                   keys.contains(line[..<equals].trimmingCharacters(in: .whitespaces)) else {
                 lines.append(raw)
