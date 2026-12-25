@@ -946,7 +946,11 @@ public struct WorkspacesList: View {
         // The arrangement backend found once for every row (`archiveTest`), not twice a row.
         let canArchive = creator.archiveTest()
         var model = WorkspacesListModel()
-        if let reuse { model.items.reserveCapacity(reuse.count + 64) }
+        // The whole list's rows (the last build's, or the inbox's on a first build): room for them, in tables of a few
+        // items each (`WorkspacesListItems`), so a fold's or a splice's writes copy a few rows' tables, not 5000 rows'.
+        if let reuse {
+            model.items.reserveCapacity(max(reuse.count, inbox.needsYou.count + inbox.pinned.count + inbox.recent.count) + 64)
+        }
         func put(_ section: String, _ entries: [(String, WorkspacesListItem)]) {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
             // An id's first item stands (one look-up per item; an id twice puts the first back).
