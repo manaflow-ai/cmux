@@ -140,6 +140,11 @@ mod agent_cli_job;
 mod agent_inventory;
 #[cfg(unix)]
 pub mod agent_session_attach;
+/// The stateless window rules every paged list shares (Workspaces, the Feed ledger, Home): the
+/// `{window}` reads stacked on this module use them.
+#[path = "server/list_window.rs"]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod list_window;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
