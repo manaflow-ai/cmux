@@ -19,7 +19,13 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     public var importsMigrated: Bool
     /// True once this file's records were copied into the home daemon
     /// (`browser-profiles-v1`); the daemon's records are used from then on.
-    public var recordsMigrated: Bool
+    public private(set) var recordsMigrated: Bool
+    /// Every classic profile id this book has taken in (`mergeClassic`). Per id, not one flag: an
+    /// entry that could not be read is still open to a later launch, and a profile deleted here
+    /// stays deleted although classic's list still names it.
+    public private(set) var classicMerged: [String]
+    /// Classic profiles taken in after `recordsMigrated`, not yet in the home daemon.
+    public private(set) var classicToCopy: [String]
 
     public init(defaultName: String = BrowserProfileStrings.defaultName) {
         profiles = [BrowserProfileRecord(id: BrowserProfileRecord.defaultID, name: defaultName, position: 0)]
@@ -27,11 +33,13 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
         pendingCleanup = []
         importsMigrated = false
         recordsMigrated = false
+        classicMerged = []
+        classicToCopy = []
     }
 
     enum CodingKeys: String, CodingKey {
         case profiles, workspaceDefaults = "workspace_defaults", pendingCleanup = "pending_cleanup", importsMigrated = "imports_migrated",
-             recordsMigrated = "records_migrated"
+             recordsMigrated = "records_migrated", classicMerged = "classic_merged", classicToCopy = "classic_to_copy"
     }
 
     /// Tolerates missing keys (an older file) and restores the default
@@ -47,6 +55,45 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
         pendingCleanup = try c.decodeIfPresent([String].self, forKey: .pendingCleanup) ?? []
         importsMigrated = try c.decodeIfPresent(Bool.self, forKey: .importsMigrated) ?? false
         recordsMigrated = try c.decodeIfPresent(Bool.self, forKey: .recordsMigrated) ?? false
+        classicMerged = try c.decodeIfPresent([String].self, forKey: .classicMerged) ?? []
+        classicToCopy = try c.decodeIfPresent([String].self, forKey: .classicToCopy) ?? []
+    }
+
+    /// Takes in each classic profile this book has not taken in before, after the profiles already
+    /// here and in classic's order. One already here keeps its record; one whose deletion is still
+    /// pending stays deleted. No classic store is ever queued for cleanup.
+    public mutating func mergeClassic(_ list: ClassicBrowserProfileList) {
+        var merged = Set(classicMerged)
+        let taken = Set(profiles.map(\.id)).union(pendingCleanup)
+        var position = profiles.map(\.position).max() ?? 0
+        for profile in list.profiles where merged.insert(profile.id).inserted {
+            classicMerged.append(profile.id)
+            guard !taken.contains(profile.id) else { continue }
+            position += 1
+            var added = profile
+            added.position = position
+            profiles.append(added)
+            if recordsMigrated { classicToCopy.append(profile.id) }
+        }
+    }
+
+    /// The records the home daemon lacks: all of them before the first copy, then only classic
+    /// profiles taken in later. The daemon owns the others, so this file's older copies of them
+    /// must not overwrite a rename or bring back a deletion.
+    public var recordsToCopy: [BrowserProfileRecord] {
+        guard recordsMigrated else { return ordered }
+        let waiting = Set(classicToCopy)
+        return ordered.filter { waiting.contains($0.id) }
+    }
+
+    /// Whether `recordsToCopy` still has to reach the home daemon.
+    public var needsRecordCopy: Bool { !recordsMigrated || !classicToCopy.isEmpty }
+
+    /// The home daemon has `records`; its records are used from now on.
+    public mutating func finishRecordCopy(_ records: [BrowserProfileRecord]) {
+        recordsMigrated = true
+        let copied = Set(records.map(\.id))
+        classicToCopy.removeAll { copied.contains($0) }
     }
 
     /// Profiles in display order, the default one first unless moved.
@@ -149,6 +196,7 @@ public nonisolated struct BrowserProfileBook: Codable, Hashable, Sendable {
     public mutating func markDeleted(_ id: String) {
         guard id != BrowserProfileRecord.defaultID else { return }
         profiles.removeAll { $0.id == id }
+        classicToCopy.removeAll { $0 == id }
         workspaceDefaults = workspaceDefaults.filter { $0.value != id }
         if !pendingCleanup.contains(id) { pendingCleanup.append(id) }
     }
