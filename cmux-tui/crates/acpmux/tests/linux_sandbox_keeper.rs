@@ -23,7 +23,7 @@ impl Fixture {
     /// also visible at"). Any other refusal, or no such folder at all, fails; neither skips.
     async fn new() -> Self {
         let mut refusals = Vec::new();
-        for base in ["/tmp", env!("CARGO_TARGET_TMPDIR")] {
+        for base in ["/tmp", env!("CARGO_TARGET_TMPDIR"), "/var/tmp", "/dev/shm"] {
             let fixture = Self::new_in(Path::new(base));
             let (status, out, err) = run(&fixture, "exit 0").await;
             if status.success() {
