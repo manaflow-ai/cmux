@@ -21,6 +21,7 @@ instead, and `spilled` runs those in the next step, with a deadline of their own
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -301,12 +302,16 @@ RAN = re.compile(r"^(?:[◇✔✘↪━] Test |Test Suite ')", re.M)
 RAN_TESTS = re.compile(r"(?:Test run with [1-9][0-9]* tests?\b|Executed [1-9][0-9]* tests?\b)")
 # A suite's own lines, by type name. A suite with a display name prints it quoted, which no filter matches.
 SUITE_OPENED = re.compile(r"^◇ Suite ([A-Za-z_][A-Za-z0-9_]*) started\.$")
+SUITE_PASSED = re.compile(r"^✔ Suite ([A-Za-z_][A-Za-z0-9_]*) passed after ", re.M)
 SUITE_ENDED = re.compile(r"^[✔✘] Suite ([A-Za-z_][A-Za-z0-9_]*) (?:passed|failed) after ")
 TEST_OPENED = re.compile(r"^◇ Test (?!run |case )(.+) started\.$")
 TEST_ENDED = re.compile(r"^\S+ Test (?!run |case )(.+?)(?: with \d+ test cases?)? (?:(?:passed|failed) after |skipped)")
 # The wrapper's own line for a run that ended before its tests did, and what ended it. The whole-run limit is not
 # here: such a shard ran out of time, no suite of it hung.
 CUT_SHORT = re.compile(r"cut short by (the stall rule|the test process ending before its summary|a crash of the test helper)")
+# The wrapper's line for a shard that ran into the pass's deadline (its whole-run limit is the time left to it).
+OUT_OF_TIME = re.compile(r"cut short by the whole-run limit")
+NO_VERDICT = "cut off, no verdict"
 # The same line whatever ended the run, the whole-run limit too.
 ENDED_EARLY = re.compile(r"^::error title=cmux-next swift test cut short::", re.M)
 # Every suite and test the log shows started, ended or skipped, by the name it prints; and XCTest's classes.
@@ -383,9 +388,26 @@ def after_cut(shard: dict, text: str) -> tuple[dict, str, list[str]] | None:
     return rest, "hung" if cut.group(1) == "the stall rule" else "crashed", lost
 
 
+def out_of_time(shard: dict, text: str) -> dict:
+    """What the next step runs of a shard the deadline ended: the shard without the suites that passed. It used to start
+    over: in run 51798684256, on a busy Mac, five shards ran the same suites in both steps and got no further, and
+    seven shards never started. A suite that failed runs again, so its red is in the step that finishes the shard."""
+    passed = set(SUITE_PASSED.findall(text)) - set(shard.get("twice", {}))
+    rest = dict(shard, ran=sorted(seen(text) | set(shard.get("ran", []))))
+    if passed:
+        rest.update(resumed=True, skip=[*shard.get("skip", []), r"[./](" + "|".join(sorted(passed)) + ")/"])
+    return rest
+
+
 def seen(text: str) -> set[str]:
     """The names of the suites and tests a shard's log shows it got to."""
     return {a or b for a, b in SEEN.findall(text)} | set(SEEN_XCTEST.findall(text))
+
+
+def spill_rest(rest: dict, seconds: float, spilled: list[dict]) -> None:
+    spilled.append(rest)
+    print(f"::warning title=cmux-next swift test shard cut off, no verdict::{rest['name']} ran {seconds:.0f} s, to the "
+          "pass deadline; the suites that did not pass yet run in the next step", flush=True)
 
 
 def never_ran(shard: dict, extra: list[str]) -> list[str]:
@@ -420,6 +442,20 @@ def report_never_ran(never: dict[str, list[str]]) -> int:
 
 class Ended(Exception):
     """The step ended the pass (its timeout or a cancel signalled it)."""
+
+
+@contextlib.contextmanager
+def ended_with_the_pass(running: list):
+    """When the step ends the pass, ends the shards still running and leaves in RUNNING what the next step runs of each.
+    Inside the logs' directory: once it is gone, nothing says what a shard had passed."""
+    try:
+        yield
+    except Ended:
+        for at, (shard, proc, log, began) in enumerate(running):
+            end_group(proc)
+            rest = out_of_time(shard, log.read_text(encoding="utf-8", errors="replace"))
+            running[at] = (rest, proc, log, began)
+        raise
 
 
 def starting(item: tuple) -> bool:
@@ -466,9 +502,7 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
     except Ended as signum:
         print(f"the pass was signalled ({signum}): ending {len(running)} running shards; "
               f"{len(running) + len(pending)} go to the spill file", flush=True)
-        for shard, proc, _, _ in running:
-            end_group(proc)
-            spilled.append(shard)
+        spilled.extend(shard for shard, _, _, _ in running)
         spilled.extend(pending)
         if spill is None:  # no step after this one runs them
             never.update({shard["name"]: never_ran(shard, extra) for shard in spilled})
@@ -476,6 +510,8 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+    # A shard that never started goes before one that was cut off, which had its turn.
+    spilled.sort(key=lambda shard: "ran" in shard)
     if spill is not None:
         # Written even when empty, so the next step tells "nothing spilled" from "this step never got here".
         spill.write_text(json.dumps({"width": at_once, "extra": extra, "shards": spilled,
@@ -493,7 +529,8 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
 def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[str], rows: list[str],
          retried: set[str], never: dict[str, list[str]], at_once: int, wrapper: str, extra: list[str],
          deadline: float, spill: Path | None) -> int:
-    with tempfile.TemporaryDirectory(prefix="swift-test-shards-", dir=os.environ.get("RUNNER_TEMP")) as tmp:
+    with tempfile.TemporaryDirectory(prefix="swift-test-shards-", dir=os.environ.get("RUNNER_TEMP")) as tmp, \
+            ended_with_the_pass(running):
         while pending or running:
             # One SwiftPM start at a time: each `swift test` opens .build/build.db before it runs the test
             # helper, and two at once fail with "database is locked" and run no test (run 40734897241).
@@ -526,17 +563,15 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                           f"{seconds:.0f} s; ended", flush=True)
                     sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
                     print("::endgroup::", flush=True)
-                    rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | ended at the deadline |")
-                    got_to = seen(log.read_text(encoding="utf-8", errors="replace"))
-                    shard = dict(shard, ran=sorted(got_to | set(shard.get("ran", []))))
+                    rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {NO_VERDICT} |")
+                    rest = out_of_time(shard, log.read_text(encoding="utf-8", errors="replace"))
                     if spill is not None:
-                        spilled.append(shard)
-                        print(f"::warning title=cmux-next swift test shard past the deadline::{shard['name']} ran "
-                              f"{seconds:.0f} s, past the pass deadline; it runs again in the next step", flush=True)
+                        spill_rest(rest, seconds, spilled)
                     else:
+                        shard = dict(shard, ran=rest["ran"])
                         failed.append(shard["name"])
                         never[shard["name"]] = never_ran(shard, extra)
-                        print(f"::error title=cmux-next swift test shard past the deadline::{shard['name']} ran "
+                        print(f"::error title=cmux-next swift test shard cut off, no verdict::{shard['name']} ran "
                               f"{seconds:.0f} s, past the step deadline: {shard['filter']}", flush=True)
             for item in [r for r in running if r[1].poll() is not None]:
                 shard, proc, log, began = item
@@ -553,7 +588,12 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     print(f"{shard['name']}: the build database was locked before any test ran; starting it again",
                           flush=True)
                     continue
-                rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {proc.returncode} |")
+                cut_off = proc.returncode != 0 and OUT_OF_TIME.search(text)
+                rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | "
+                            f"{NO_VERDICT if cut_off else proc.returncode} |")
+                if cut_off and spill is not None:
+                    spill_rest(out_of_time(shard, text), seconds, spilled)
+                    continue
                 ended_early = ENDED_EARLY.search(text) or shard.get("lost")
                 if ended_early:
                     shard = dict(shard, ran=sorted(seen(text) | set(shard.get("ran", []))))
@@ -573,7 +613,7 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                 if ended_early:
                     never[shard["name"]] = never_ran(shard, extra)
                 if (proc.returncode == 0 and shard.get("tests", 0) > 0 and not shard.get("lost")
-                        and not RAN_TESTS.search(text)):
+                        and not shard.get("resumed") and not RAN_TESTS.search(text)):
                     # Exit 0 with no test run is no pass: the shard's filter matched nothing in the bundle it found.
                     failed.append(shard["name"])
                     print(f"::error title=cmux-next swift test shard ran no test::{shard['name']} exited 0 but ran none "
@@ -581,7 +621,8 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     continue
                 if proc.returncode != 0:
                     failed.append(shard["name"])
-                    print(f"::error title=cmux-next swift test shard red::{shard['name']} exited {proc.returncode}: "
+                    print(f"::error title=cmux-next swift test shard {NO_VERDICT if cut_off else 'red'}::"
+                          f"{shard['name']} exited {proc.returncode}: "
                           f"{shard['filter']}", flush=True)
     return 1 if failed else 0
 

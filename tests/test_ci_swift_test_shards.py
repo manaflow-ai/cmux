@@ -286,8 +286,14 @@ OVERRUN_SWIFT_TEST = """#!/usr/bin/env bash
 # or a test helper that never exits.
 trap '' TERM
 echo "◇ Test run started."
+echo "$*" >> "$FAKE_DIR/args"
 echo "◇ Suite EarlyTests started."
+[[ -n "${FAKE_PASSED:-}" ]] && echo "✔ Suite EarlyTests passed after 0.001 seconds."
+[[ -n "${FAKE_FAILED:-}" ]] && echo "✘ Suite EarlyTests failed after 0.001 seconds with 1 issue."
 echo "$$" >> "$FAKE_DIR/pids"
+if [[ -n "${FAKE_LIMIT:-}" ]]; then
+  echo "::error title=cmux-next swift test cut short::cut short by the whole-run limit (60 s)"; exit 143
+fi
 sleep "${FAKE_SLEEP:-30}"
 """
 
@@ -316,6 +322,7 @@ class Overrun(unittest.TestCase):
                 mock.patch.object(shards, "SHARD_FLOOR_SECONDS", 0), \
                 mock.patch.object(shards, "KILL_GRACE_SECONDS", 1, create=True):
             status = shards.run(self.plan, 1, str(self.wrapper), [], began + left, spill)
+            self.printed = "".join(call.args[0] for call in sys.stdout.write.call_args_list if call.args)
         return status, time.time() - began
 
     def test_a_shard_still_running_past_the_deadline_is_ended_and_spilled_in_time(self) -> None:
@@ -324,6 +331,47 @@ class Overrun(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual([(s["name"], s["ran"]) for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
                          [("shard 1", ["EarlyTests"])], "what it got to counts as run in the next step too")
+        self.gone()
+
+    def spilled_after(self, **env: str) -> dict:
+        self.env.update(env)
+        self.assertEqual(self.run_until(3, self.tmp / "spilled.json")[0], 0)
+        [shard] = json.loads((self.tmp / "spilled.json").read_text())["shards"]
+        return shard
+
+    def test_the_next_step_leaves_out_what_passed_before_the_deadline(self) -> None:
+        # Run 51798684256: shards 3, 6, 7, 8 and 9 started over in the spilled step and ended at the same suites again.
+        self.plan[0]["suites"] = {"T1.EarlyTests": "EarlyTests", "T1.LateTests": "LateTests"}
+        for ended_by in ({}, {"FAKE_LIMIT": "1"}):  # the pass, or the wrapper's own whole-run limit
+            with self.subTest(ended_by=ended_by):
+                shard = self.spilled_after(FAKE_PASSED="1", **ended_by)
+                self.assertTrue(re.search(shard["skip"][0], "T1.EarlyTests/test()"))
+                self.assertFalse(re.search(shard["skip"][0], "T1.LateTests/test()"))
+                self.assertEqual(shards.never_ran(shard, []), ["T1.LateTests"])
+        with mock.patch.dict("os.environ", {**self.env, "FAKE_LIMIT": "1"}), mock.patch("sys.stdout"):
+            shards.run_spilled(self.tmp / "spilled.json", str(self.wrapper), time.time() + 60)
+        self.assertIn("--skip " + shard["skip"][0], (self.tmp / "args").read_text().splitlines()[-1])
+        self.gone()
+
+    def test_a_shard_cut_off_is_no_verdict_in_either_step(self) -> None:
+        self.env["GITHUB_STEP_SUMMARY"] = str(self.tmp / "summary.md")
+        for limit in ("", "1"):  # the pass ends it, or the wrapper's own whole-run limit
+            for spill, level, status in ((self.tmp / "spilled.json", "warning", 0), (None, "error", 1)):
+                with self.subTest(limit=limit, level=level):
+                    self.env["FAKE_LIMIT"] = limit
+                    self.assertEqual(self.run_until(3, spill)[0], status)
+                    self.assertIn(f"::{level} title=cmux-next swift test shard cut off, no verdict::shard 1", self.printed)
+        rows = [line for line in (self.tmp / "summary.md").read_text().splitlines() if line.startswith("| shard 1 | 1 |")]
+        self.assertEqual(sum(row.endswith("| cut off, no verdict |") for row in rows), 4, rows)
+        self.gone()
+
+    def test_a_suite_that_failed_before_the_deadline_runs_again(self) -> None:
+        self.assertEqual(self.spilled_after(FAKE_FAILED="1")["skip"], [], "its red belongs to the step that ends the shard")
+        self.gone()
+
+    def test_a_suite_name_two_targets_share_runs_again(self) -> None:
+        self.plan[0]["twice"] = {"EarlyTests": ["T1", "T2"]}
+        self.assertEqual(self.spilled_after(FAKE_PASSED="1")["skip"], [])
         self.gone()
 
     def test_the_spilled_step_ends_a_shard_past_its_deadline_and_fails_it(self) -> None:
@@ -342,7 +390,7 @@ class Overrun(unittest.TestCase):
                 "m = importlib.util.module_from_spec(spec); sys.modules['s'] = m; spec.loader.exec_module(m)\n"
                 "plan = [{'name': f'shard {i}', 'filter': '^(T1)', 'tests': 1, 'skip': []} for i in (1, 2)]\n"
                 f"sys.exit(m.run(plan, 1, {str(self.wrapper)!r}, [], time.time() + 900, Path({str(self.tmp / 'spilled.json')!r})))\n")
-        proc = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, **self.env, FAKE_SLEEP="600"),
+        proc = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, **self.env, FAKE_SLEEP="600", FAKE_PASSED="1"),
                                 stdout=subprocess.DEVNULL)
         deadline = time.time() + 15
         while not (self.tmp / "pids").exists() and time.time() < deadline:
@@ -352,7 +400,9 @@ class Overrun(unittest.TestCase):
         proc.wait(timeout=20)
         self.assertLess(time.time() - began, 15)
         self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
-                         ["shard 1", "shard 2"])
+                         ["shard 2", "shard 1"], "the one that never started gets its turn first")
+        self.assertEqual([bool(s["skip"]) for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         [False, True], "the shard that ran goes on after what it passed")
         self.gone()
 
 
