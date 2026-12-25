@@ -29,7 +29,7 @@ const proxyTo = (port: number): Server =>
     c.once("data", (head: Buffer) => {
       up.write(head);
       const link = { socket: c, open: true };
-      const mode = head.toString("latin1").startsWith("GET /v1/machine?") ? (links.push(link), modes.shift() ?? always) : "pass";
+      const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), modes.shift() ?? always) : "pass";
       c.on("close", () => (link.open = false));
       if (mode === "dead") {
         // The upgrade's answer comes through, and then nothing goes either way and nothing closes.
