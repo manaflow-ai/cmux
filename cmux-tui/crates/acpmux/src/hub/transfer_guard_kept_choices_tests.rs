@@ -11,6 +11,7 @@ async fn own_move(hub: &Arc<Hub>, dir: &std::path::Path, mode: &str) -> Arc<Sess
         owner: true,
         vm_boundary: false,
     };
+    hub.guard_session(&bundle, &guard, None, &json!({}), None).await.unwrap();
     let guarded = GuardedImport { guard: &guard, replace_native: false };
     let live = super::super::transfer::Live::Moved(None);
     let chat =
