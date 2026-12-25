@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
-import type { CloudClient } from "@cloud-ts/client";
+import { type CloudClient, CloudError } from "@cloud-ts/client";
 import { AcpmuxSocket } from "../apps/cmux-bridge/src/acpmux.ts";
 import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place } from "../apps/cmux-bridge/src/moves.ts";
 
@@ -16,7 +16,7 @@ type Call = { method: string; params: Record<string, unknown> };
 type Mark = { chatId?: string; threadId?: string } | null;
 
 /** A daemon with the chats of `rows`; `held` is what it holds for Cloud. An `old` one knows no marks. */
-function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark> } = {}) {
+function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown } = {}) {
   const dir = mkdtempSync("/tmp/cmux-mark-");
   const calls: Call[] = [];
   const held: Record<string, Mark> = { ...o.held };
@@ -52,7 +52,7 @@ function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Reco
   const local = new AcpmuxSocket(join(dir, "d.sock"));
   const registry = new MoveRegistry(join(dir, "moves", "moves.json"));
   const log: string[] = [];
-  const client = { call: async () => ({ chat: { id: "mv_1", place: "cloud", policy: "here" } }) } as unknown as CloudClient;
+  const client = { call: async (_: string, path: string) => o.cloud?.(path) } as unknown as CloudClient;
   const deps: MoveDeps = { client, registry, local, hostId: "host", log: (l) => log.push(l) };
   ends.push(() => {
     local.close();
@@ -134,6 +134,23 @@ test("a chat held for a move that never named a thread comes back though no list
   const d = daemon([row("s1")], { held: { s1: {} } });
   expect(await place(d.deps, "s1", "local")).toMatchObject({ status: "moved", place: "local", local: "s1" });
   expect(d.held.s1).toBeNull();
+});
+
+test("a chat whose machine is gone in Cloud says so, and --force goes on from the copy here", async () => {
+  const refused = (status: number, code: string) => new CloudError(status, "gone", { code } as never);
+  const inCloud = { chat: { id: "mv_s1", place: "cloud", policy: "here", localCwd: process.cwd() } };
+  for (const cloud of [
+    () => Promise.reject(refused(404, "not_found")),
+    (path: string) => (path.endsWith("/back/begin") ? Promise.reject(refused(409, "not_in_cloud")) : inCloud),
+  ]) {
+    const d = daemon([row("s1")], { cloud, held: { s1: { chatId: "mv_s1", threadId: "th_s1" } } });
+    d.registry.put(entry("s1", { held: true, cwd: process.cwd() }));
+    await expect(place(d.deps, "s1", "local")).rejects.toThrow("with --force");
+    expect(d.held.s1).not.toBeNull();
+    expect(await place(d.deps, "s1", "local", { force: true })).toMatchObject({ status: "moved", place: "local" });
+    expect(d.held.s1).toBeNull();
+    expect(d.registry.find("s1")).toMatchObject({ place: "local", held: false });
+  }
 });
 
 test("a chat that was never in Cloud is not woken by asking for it back", async () => {

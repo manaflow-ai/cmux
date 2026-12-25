@@ -272,6 +272,14 @@ async function heldEntry(d: MoveDeps, target: string, o: { force?: boolean }): P
   return d.registry.put({ chatId: at.chatId, agent: here.agent, agentSessionId: here.agentSessionId, cwd: here.cwd, local: target, threadId: at.threadId, policy: chat.policy, place: "cloud", held: true, updatedAt: 0 });
 }
 
+/** The way home of a chat Cloud no longer has (its machine was deleted): from the copy here, and only when asked with
+ * `force`, as what it did in Cloud is lost. */
+async function homeWithoutCloud(d: MoveDeps, entry: MoveEntry, o: { force?: boolean }): Promise<MoveEntry> {
+  if (!o.force || !entry.local) throw new MoveError("gone_in_cloud", "Cloud no longer has this chat's machine. To go on from the copy on this computer, without what was done in Cloud, run the same command with --force");
+  await d.local.resume(entry.local, o);
+  return d.registry.put({ ...entry, place: "local", policy: "here", held: false });
+}
+
 /** Make sure a `cloud-v2` chat shows the entry's thread: the one that did before, or a new one the daemon opens. */
 export async function show(d: MoveDeps, entry: MoveEntry): Promise<string | undefined> {
   if (entry.session) return undefined;
@@ -338,7 +346,12 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     // The policy call answers the chat as a read would: the bring back starts from it, one round trip fewer.
     let chat: MoveChat | undefined;
     if (entry.policy !== "here") {
-      chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
+      try {
+        chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
+      } catch (e) {
+        if (!(e instanceof CloudError && e.status === 404)) throw e;
+        return out("moved", await homeWithoutCloud(d, entry, o));
+      }
       // The answer says where the chat is now. An Auto chat comes home by itself while this computer is awake
       // (AutoCloud, in another process): it may be home already though the entry read before said Cloud.
       entry = d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), policy: chat.policy, place: chat.place });
@@ -360,6 +373,7 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       // first). Run 49257583997 failed "no such copy to finish" (no_transfer): AutoCloud's bring back began after
       // ours, so Cloud kept its copy and dropped ours, and our commit found none; that one may still be finishing.
       const code = e instanceof CloudError ? e.refusal?.code : undefined;
+      if (e instanceof CloudError && e.status === 404) return out("moved", await homeWithoutCloud(d, entry, o));
       if (code !== "not_in_cloud" && code !== "no_transfer") throw e;
       const until = Date.now() + (code === "no_transfer" ? HOME_RACE_WAIT_MS : 0);
       let now = (await getChat(d.client, entry.chatId)).chat;
@@ -367,6 +381,8 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
         await new Promise((r) => setTimeout(r, 500));
         now = (await getChat(d.client, entry.chatId)).chat;
       }
+      // Still Cloud's, but no machine there holds it.
+      if (now.place !== "local" && code === "not_in_cloud") return out("moved", await homeWithoutCloud(d, entry, o));
       if (now.place !== "local") throw e;
       return out("already", d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), place: "local", policy: now.policy }));
     }
