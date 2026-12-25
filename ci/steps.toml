@@ -4730,6 +4730,15 @@ export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
 CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max 2)"
 export CARGO_BUILD_JOBS
 unset CMUX_ZIG ZIG
+# The daemon gate's own profile, linker and arguments (cmux-infra scripts/ci/lib/cmux-next-gate-cargo.sh): the saved
+# build is that gate's, under target/fast-test since 2026-12-21, and cargo reads none of it for the default profile.
+# This step then compiled about 1,000 crates and was cut at the leg's 55-minute deadline before its first test.
+gate_args=()
+if [ -f ../scripts/ci/lib/cmux-next-gate-cargo.sh ]; then
+  source ../scripts/ci/lib/cmux-next-gate-cargo.sh
+  cmux_next_gate_cargo
+  gate_args=("${cmux_next_gate_args[@]}")
+fi
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.
 ../scripts/ci/cmux-tui-test-target.sh restore
 home="$(mktemp -d /tmp/acpmux-home.XXXXXX)"
@@ -4740,7 +4749,7 @@ status=1
 no_matches=0
 for attempt in 1 2 3; do
   # --no-fail-fast lets every remaining crate finish and record its per-crate verdict even if one crate fails.
-  cargo test --no-fail-fast "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
+  cargo test --no-fail-fast "${members[@]}" ${gate_args[@]+"${gate_args[@]}"} --locked cmux_next_ 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
   if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then

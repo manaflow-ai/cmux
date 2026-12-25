@@ -92,10 +92,10 @@ jobs:
         include:
           - job: linux
             shard: "2/4"
-            key: linux-2of4-both
-            name: base linux (2/4) both
+            key: linux-2of4-gate
+            name: base linux (2/4) gate step
             minutes: 330
-            variant: both
+            variant: gate
     name: ${{ matrix.name }}
     needs: [coalesce]
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
