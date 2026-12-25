@@ -103,6 +103,7 @@ jobs:
           cargo test --locked --no-fail-fast \
             -p ghostty-vt -p ghostty-vt-sys -p cmux-terminal-sizing \
             -p cmux-terminal-client -p cmux-encode \
+            --features cmux-encode/openh264-source \
             -- --skip terminal_corpus_snapshots_encode_ready_and_complete
 
       # The iPhone's terminal projection against Ghostty's VT core, cell by
