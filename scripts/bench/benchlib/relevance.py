@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import posixpath
 import random
 import re
@@ -128,15 +129,66 @@ def literal_suffix(glob: str) -> str:
     return glob[m.end():].lstrip("/")
 
 
-_MATCHERS: dict[str, "Under | re.Pattern[str]"] = {}
+class _Prefix:
+    """pattern_of for `<literal>/**` (no wildcards in <literal>) with no regex."""
+
+    __slots__ = ("prefix",)
+
+    def __init__(self, prefix: str):
+        self.prefix = prefix
+
+    def match(self, path: str) -> bool:
+        return path.startswith(self.prefix) and "\n" not in path
 
 
-def matcher(glob: str) -> "Under | re.Pattern[str]":
+class _DirectChildren:
+    """pattern_of for `<literal>/*` (no wildcards in <literal>) with no regex."""
+
+    __slots__ = ("prefix", "n")
+
+    def __init__(self, prefix: str):
+        self.prefix = prefix
+        self.n = len(prefix)
+
+    def match(self, path: str) -> bool:
+        return path.startswith(self.prefix) and "/" not in path[self.n:]
+
+
+class _GlobSuffix:
+    """pattern_of for `**/*<literal>` (no wildcards or '/' in <literal>) with no regex."""
+
+    __slots__ = ("tail",)
+
+    def __init__(self, tail: str):
+        self.tail = tail
+
+    def match(self, path: str) -> bool:
+        if self.tail and not path.endswith(self.tail):
+            return False
+        if "\n" not in path:
+            return True
+        return path.rfind("/") < path.find("\n")
+
+
+_MATCHERS: dict[str, "Under | _Prefix | _DirectChildren | _GlobSuffix | re.Pattern[str]"] = {}
+
+
+def matcher(glob: str) -> "Under | _Prefix | _DirectChildren | _GlobSuffix | re.Pattern[str]":
     """The compiled pattern_of(glob), once per glob string for the process: re's own cache holds 512 patterns,
     fewer than the map's globs, so a lookup past it compiles again."""
     got = _MATCHERS.get(glob)
     if got is None:
-        got = _MATCHERS[glob] = re.compile(pattern_of(glob)) if WILDCARD.search(glob) else Under(glob)
+        if not WILDCARD.search(glob):
+            got = Under(glob)
+        elif glob.endswith("/**") and not WILDCARD.search(glob[:-3]):
+            got = _Prefix(glob[:-2])
+        elif glob.endswith("/*") and not glob.endswith("/**") and not WILDCARD.search(glob[:-2]):
+            got = _DirectChildren(glob[:-1])
+        elif glob.startswith("**/*") and "/" not in glob[4:] and not WILDCARD.search(glob[4:]):
+            got = _GlobSuffix(glob[4:])
+        else:
+            got = re.compile(pattern_of(glob))
+        _MATCHERS[glob] = got
     return got
 
 
@@ -202,7 +254,11 @@ def parse_steps(text: str, start: int = 0) -> list[Rule]:
         inputs = tuple(g for g in step.get("inputs", ()) if not g.startswith("!"))
         if not inputs or CATCH_ALL & set(inputs):
             continue
-        ignore = tuple((g.startswith("!"), re.compile(glob_regex(g.lstrip("!")))) for g in reversed(step.get("ignore", ())))
+        ignore = tuple(
+            (g.startswith("!"), matcher(raw) if WILDCARD.search(raw) else re.compile(glob_regex(raw)))
+            for g in reversed(step.get("ignore", ()))
+            for raw in (g.lstrip("!"),)
+        )
         rules.append(Rule(kind="step", name=name, globs=inputs, order=start + len(rules),
                           tests=(f"ci/run --step {name}",), budget=step.get("title", ""), ignore=ignore, raw=step))
     return rules
@@ -287,23 +343,52 @@ class Index:
         best: dict[str, tuple[int, int, Rule]] = {}
         situations: dict[str, Rule] = {}
         steps: dict[str, Rule] = {}
-        for rule, pattern, spec, suffix in self.candidates(path):
-            self.probes += 1
-            if not path.endswith(suffix) or not pattern.match(path):
+        buckets = self.buckets
+        compiled = self._compiled
+        probes = 0
+        # Walk root "", each ancestor folder, and full path without generator/list overhead.
+        i = -1
+        while True:
+            if i == -1:
+                key = ""
+                i = path.find("/")
+            elif i == -2:
+                break
+            elif i >= 0:
+                key = path[:i]
+                i = path.find("/", i + 1)
+                if i == -1:
+                    i = -3
+            else:
+                key = path
+                i = -2
+            if key not in buckets:
                 continue
-            if rule.kind == "situation":
-                situations.setdefault(rule.name, rule)
-                continue
-            if rule.kind == "step":
-                if not rule.ignores(path):
-                    steps.setdefault(rule.name, rule)
-                continue
-            cur = best.get(rule.kind)
-            if cur is None or (spec, -rule.order) > (cur[0], -cur[1]):
-                best[rule.kind] = (spec, rule.order, rule)
-        sits = sorted(situations.values(), key=lambda r: r.order)
-        return Hit(path, best.get("area", (0, 0, None))[2], best.get("unit", (0, 0, None))[2], sits,
-                   sorted(steps.values(), key=lambda r: r.order))
+            bucket = compiled.get(key)
+            if bucket is None:
+                bucket = self._bucket(key)
+            for rule, pattern, spec, suffix in bucket:
+                probes += 1
+                if (suffix and not path.endswith(suffix)) or not pattern.match(path):
+                    continue
+                kind = rule.kind
+                if kind == "situation":
+                    if rule.name not in situations:
+                        situations[rule.name] = rule
+                    continue
+                if kind == "step":
+                    if rule.name not in steps and not rule.ignores(path):
+                        steps[rule.name] = rule
+                    continue
+                cur = best.get(kind)
+                if cur is None or spec > cur[0] or (spec == cur[0] and rule.order < cur[1]):
+                    best[kind] = (spec, rule.order, rule)
+        self.probes += probes
+        sits = sorted(situations.values(), key=lambda r: r.order) if len(situations) > 1 else list(situations.values())
+        step_list = sorted(steps.values(), key=lambda r: r.order) if len(steps) > 1 else list(steps.values())
+        area_entry = best.get("area")
+        unit_entry = best.get("unit")
+        return Hit(path, area_entry[2] if area_entry else None, unit_entry[2] if unit_entry else None, sits, step_list)
 
 
 class Scan:
@@ -376,11 +461,14 @@ def plan(index: Index, paths: list[str]) -> dict:
     hits = [index.match(p) for p in paths]
     areas: dict[str, dict] = {}
     templates: dict[str, dict] = {}
+    template_seen: dict[str, set[str]] = {}
     unmapped: list[str] = []
+    default_set: set[str] = set()
     rows = []
     for h in hits:
         if h.area is None and h.unit is None:
             unmapped.append(h.path)
+            default_set.add(h.default_area)
         for rule in (h.area, h.unit):
             if rule is None:
                 continue
@@ -389,11 +477,18 @@ def plan(index: Index, paths: list[str]) -> dict:
                 a = areas[rule.name] = _area_entry(index.by_name.get((rule.kind, rule.name)) or [rule])
             a["paths"].append(h.path)
         sit_rules = list(h.situations)
-        for name in (h.area.situations if h.area else ()):
-            sit_rules += index.situation_by_name.get(name, ())
+        if h.area and h.area.situations:
+            for name in h.area.situations:
+                sit_rules += index.situation_by_name.get(name, ())
         for s in sit_rules:
-            t = templates.setdefault(s.name, {"situation": s.name, "template": s.template, "paths": []})
-            if h.path not in t["paths"]:
+            t = templates.get(s.name)
+            if t is None:
+                t = templates[s.name] = {"situation": s.name, "template": s.template, "paths": []}
+                seen_s = template_seen[s.name] = set()
+            else:
+                seen_s = template_seen[s.name]
+            if h.path not in seen_s:
+                seen_s.add(h.path)
                 t["paths"].append(h.path)
         rows.append({"path": h.path, "area": h.area.name if h.area else None,
                      "unit": h.unit.name if h.unit else None, "ci_steps": [s.name for s in h.steps],
@@ -401,7 +496,7 @@ def plan(index: Index, paths: list[str]) -> dict:
                      "default": None if h.mapped else h.default_area})
     benches = sorted({b for a in areas.values() for b in a["benches"]})
     tests = list(dict.fromkeys(t for h in hits for t in _path_tests(h, areas)))
-    defaults = sorted({index.match(p).default_area for p in unmapped})
+    defaults = sorted(default_set)
     ci_steps = sorted({s.name for h in hits for s in h.steps})
     return {"schema": "cmux-bench/for-paths/v1", "paths": rows, "areas": list(areas.values()), "benches": benches,
             "ci_steps": ci_steps,
@@ -714,11 +809,15 @@ SELF_TESTS = (re.compile(r"(?:.*/)?tests?/test_[^/]*\.py\Z"), re.compile(r".*\.t
 
 def self_test(path: str) -> str | None:
     """A changed test file is its own targeted test: the command that runs it, when one is that plain."""
-    if SELF_TESTS[0].match(path):
-        return f"python3 -I {path}"
-    if SELF_TESTS[1].match(path) and path.startswith("webviews/"):
-        return f"bash scripts/ci/run-webviews-tests.sh {path.removeprefix('webviews/')}"
-    if SELF_TESTS[2].match(path):
+    if path.endswith(".py"):
+        if ("/test_" in path or path.startswith("test_")) and SELF_TESTS[0].match(path):
+            return f"python3 -I {path}"
+        return None
+    if path.endswith((".ts", ".tsx")):
+        if path.startswith("webviews/") and ".test." in path and SELF_TESTS[1].match(path):
+            return f"bash scripts/ci/run-webviews-tests.sh {path.removeprefix('webviews/')}"
+        return None
+    if path.endswith(".swift") and "/Tests/" in path and SELF_TESTS[2].match(path):
         pkg, _, rest = path.partition("/Tests/")
         if (ROOT / pkg / "Package.swift").is_file():
             return f"swift test --package-path {pkg} --filter {Path(rest).stem}"
@@ -758,26 +857,65 @@ def _tracked(root: Path) -> list[str]:
     return [p for p in res.stdout.decode().split("\0") if p]
 
 
-def _crate_name(root: Path, crate_dir: str) -> str:
+def _toml(path: Path) -> dict:
     try:
-        doc = tomllib.loads((root / crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
-        return doc.get("package", {}).get("name") or crate_dir.rsplit("/", 1)[-1]
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
-        return crate_dir.rsplit("/", 1)[-1]
+        return {}
 
 
-def _crate_deps(root: Path, crate_dir: str) -> set[str]:
-    """The package names a crate's Cargo.toml depends on: normal, dev and build, any target, renames resolved."""
-    try:
-        doc = tomllib.loads((root / crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return set()
+def _toml_cached(root: Path, rel_toml: str, cache: dict[str, dict]) -> dict:
+    doc = cache.get(rel_toml)
+    if doc is None:
+        doc = cache[rel_toml] = _toml(root / rel_toml)
+    return doc
+
+
+def _crate_name_from_doc(doc: dict, crate_dir: str) -> str:
+    pkg = doc.get("package")
+    if isinstance(pkg, dict):
+        name = pkg.get("name")
+        if name:
+            return name
+    return crate_dir.rsplit("/", 1)[-1]
+
+
+def _crate_deps_from_doc(doc: dict) -> set[str]:
     out: set[str] = set()
     for table in [doc, *(doc.get("target") or {}).values()]:
+        if not isinstance(table, dict):
+            continue
         for key in ("dependencies", "dev-dependencies", "build-dependencies"):
             for name, spec in (table.get(key) or {}).items():
                 out.add(spec.get("package", name) if isinstance(spec, dict) else name)
     return out
+
+
+def _crate_name(root: Path, crate_dir: str) -> str:
+    return _crate_name_from_doc(_toml(root / crate_dir / "Cargo.toml"), crate_dir)
+
+
+def _crate_deps(root: Path, crate_dir: str) -> set[str]:
+    """The package names a crate's Cargo.toml depends on: normal, dev and build, any target, renames resolved."""
+    return _crate_deps_from_doc(_toml(root / crate_dir / "Cargo.toml"))
+
+
+def _reverse_dependents_cached(root: Path, crate_dirs: list[str], toml_cache: dict[str, dict]) -> tuple[dict[str, list[str]], dict[str, str]]:
+    crates: dict[str, set[str]] = {}
+    name_of: dict[str, str] = {}
+    for d in crate_dirs:
+        doc = _toml_cached(root, f"{d}/Cargo.toml", toml_cache)
+        cname = _crate_name_from_doc(doc, d)
+        name_of[d] = cname
+        crates[cname] = _crate_deps_from_doc(doc)
+    rev: dict[str, list[str]] = {name: [] for name in crates}
+    for c, deps in crates.items():
+        for dep in deps:
+            if dep != c and dep in rev:
+                rev[dep].append(c)
+    for lst in rev.values():
+        lst.sort()
+    return rev, name_of
 
 
 def reverse_dependents(root: Path, crate_dirs: list[str]) -> dict[str, list[str]]:
@@ -787,25 +925,18 @@ def reverse_dependents(root: Path, crate_dirs: list[str]) -> dict[str, list[str]
     folder layout misses (cmux-history's Visit field broke cmux-tui-core; a new cmux-action-catalog action
     broke cmux-palette-eval and cmux-layout-reducer), and the widest crate (cmux-process) adds 32, not 200.
     Across workspaces: cmux-app-ffi is its own workspace and path-depends on cmux-tui's crates."""
-    crates = {_crate_name(root, d): _crate_deps(root, d) for d in crate_dirs}
-    return {name: sorted(c for c, deps in crates.items() if name in deps and c != name) for name in crates}
+    rev, _ = _reverse_dependents_cached(root, crate_dirs, {})
+    return rev
 
 
-def _toml(path: Path) -> dict:
-    try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
-
-
-def cargo_workspace(root: Path, crate_dir: str) -> str:
-    """The folder whose Cargo.toml is the crate's workspace root, the way cargo finds it: the crate's own
-    [workspace]; else its package.workspace key; else the nearest ancestor with a [workspace] that lists it as a
-    member (and does not exclude it); else the crate alone. cmux-app-ffi and the crates it lists
-    (cmux-launch-shell, ...) are their own workspace inside cmux-tui/, so `--manifest-path cmux-tui/Cargo.toml
-    -p cmux-app-ffi` names no package."""
+def _cargo_workspace_cached(
+    root: Path,
+    crate_dir: str,
+    toml_cache: dict[str, dict],
+    ws_cache: dict[str, tuple[set[str], list[str]] | None],
+) -> str:
     crate_dir = posixpath.normpath(crate_dir)
-    doc = _toml(root / crate_dir / "Cargo.toml")
+    doc = _toml_cached(root, f"{crate_dir}/Cargo.toml", toml_cache)
     if "workspace" in doc:
         return crate_dir
     key = (doc.get("package") or {}).get("workspace")
@@ -814,26 +945,60 @@ def cargo_workspace(root: Path, crate_dir: str) -> str:
     parts = crate_dir.split("/")
     for depth in range(len(parts) - 1, 0, -1):
         ws = "/".join(parts[:depth])
-        ws_doc = (_toml(root / ws / "Cargo.toml") or {}).get("workspace")
-        if ws_doc is None:
+        if ws not in ws_cache:
+            ws_doc = (_toml_cached(root, f"{ws}/Cargo.toml", toml_cache) or {}).get("workspace")
+            if ws_doc is None:
+                ws_cache[ws] = None
+            else:
+                excludes = [posixpath.normpath(e) for e in ws_doc.get("exclude", [])]
+                ws_path = root / ws
+                members: set[str] = set()
+                for pat in ws_doc.get("members", []):
+                    if not any(ch in pat for ch in "*?["):
+                        members.add(posixpath.normpath(pat.rstrip("/")))
+                    else:
+                        for x in ws_path.glob(pat):
+                            members.add(posixpath.normpath(str(x.relative_to(ws_path)).rstrip("/")))
+                ws_cache[ws] = (members, excludes)
+        info = ws_cache[ws]
+        if info is None:
             continue
+        members, excludes = info
         rel_dir = "/".join(parts[depth:])
-        excluded = any(rel_dir == posixpath.normpath(e) or rel_dir.startswith(posixpath.normpath(e) + "/")
-                       for e in ws_doc.get("exclude", []))
-        members = {posixpath.normpath(m.rstrip("/")) for pat in ws_doc.get("members", [])
-                   for m in ([pat] if not any(ch in pat for ch in "*?[")
-                             else [str(x.relative_to(root / ws)) for x in (root / ws).glob(pat)])}
+        excluded = any(rel_dir == e or rel_dir.startswith(e + "/") for e in excludes)
         return ws if rel_dir in members and not excluded else crate_dir
     return crate_dir
 
 
-def cargo_test_commands(root: Path, crate_dirs: list[str]) -> list[str]:
-    """One `cargo test --manifest-path WS/Cargo.toml -p A -p B` per workspace the crates belong to."""
+def cargo_workspace(root: Path, crate_dir: str) -> str:
+    """The folder whose Cargo.toml is the crate's workspace root, the way cargo finds it: the crate's own
+    [workspace]; else its package.workspace key; else the nearest ancestor with a [workspace] that lists it as a
+    member (and does not exclude it); else the crate alone. cmux-app-ffi and the crates it lists
+    (cmux-launch-shell, ...) are their own workspace inside cmux-tui/, so `--manifest-path cmux-tui/Cargo.toml
+    -p cmux-app-ffi` names no package."""
+    return _cargo_workspace_cached(root, crate_dir, {}, {})
+
+
+def _cargo_test_commands_cached(
+    root: Path,
+    crate_dirs: list[str],
+    toml_cache: dict[str, dict],
+    ws_cache: dict[str, tuple[set[str], list[str]] | None],
+    name_of: dict[str, str],
+) -> list[str]:
     by_ws: dict[str, list[str]] = {}
     for d in crate_dirs:
-        by_ws.setdefault(cargo_workspace(root, d), []).append(_crate_name(root, d))
+        cname = name_of.get(d)
+        if cname is None:
+            cname = name_of[d] = _crate_name_from_doc(_toml_cached(root, f"{d}/Cargo.toml", toml_cache), d)
+        by_ws.setdefault(_cargo_workspace_cached(root, d, toml_cache, ws_cache), []).append(cname)
     return [f"cargo test --manifest-path {ws}/Cargo.toml " + " ".join(f"-p {c}" for c in names)
             for ws, names in by_ws.items()]
+
+
+def cargo_test_commands(root: Path, crate_dirs: list[str]) -> list[str]:
+    """One `cargo test --manifest-path WS/Cargo.toml -p A -p B` per workspace the crates belong to."""
+    return _cargo_test_commands_cached(root, crate_dirs, {}, {}, {})
 
 
 TOOLING_TREES = ("scripts", "schemas", "docs", "tests", "webviews", "web", "backend", "workers", "evals", "examples",
@@ -879,17 +1044,24 @@ def layout_root(root: Path, files: list[str]):
                            input="".join(blobs[f] + "\n" for f in missing).encode()).stdout
     with tempfile.TemporaryDirectory(prefix="relevance-layout-") as tmp:
         view = Path(tmp)
-        for f in files:
-            if "/" in f:
-                (view / f.rsplit("/", 1)[0]).mkdir(parents=True, exist_ok=True)
+        unique_dirs = {f.rsplit("/", 1)[0] for f in files if "/" in f}
+        if unique_dirs:
+            # Creating only deepest leaf dirs creates every ancestor in one makedirs call.
+            ordered = sorted(unique_dirs)
+            n_dirs = len(ordered)
+            for idx, d in enumerate(ordered):
+                if idx + 1 < n_dirs and ordered[idx + 1].startswith(d + "/"):
+                    continue
+                os.makedirs(os.path.join(tmp, d), exist_ok=True)
         pos = 0
         for f in missing:
             header_end = batch.index(b"\n", pos)
             size = int(batch[pos:header_end].split()[2])
             (view / f).write_bytes(batch[header_end + 1:header_end + 1 + size])
             pos = header_end + 1 + size + 1
+        missing_set = set(missing)
         for f in want:
-            if f not in missing:
+            if f not in missing_set:
                 shutil.copyfile(root / f, view / f)
         yield view
 
@@ -907,60 +1079,102 @@ def generate_units(root: Path = ROOT, files: list[str] | None = None) -> list[di
 
 def _generate_units(root: Path, files: list[str]) -> list[dict]:
     dirs: set[str] = set()
+    tops_set: set[str] = set()
+    top_direct_files: set[str] = set()
+    has_root_file = False
     for f in files:
+        slash = f.find("/")
+        if slash == -1:
+            has_root_file = True
+            continue
+        top = f[:slash]
+        tops_set.add(top)
+        next_slash = f.find("/", slash + 1)
+        if next_slash == -1:
+            top_direct_files.add(top)
+            dirs.add(top)
+            continue
+        dirs.add(top)
         parts = f.split("/")
-        for depth in range(1, min(len(parts), 6)):
+        for depth in range(2, min(len(parts), 6)):
             dirs.add("/".join(parts[:depth]))
+    sorted_dirs = sorted(dirs)
+    tooling_set = set(TOOLING_TREES)
+    root_str = str(root)
+    is_file = os.path.isfile
+    is_dir = os.path.isdir
+    pkg_swift_cache: dict[str, bool] = {}
+
+    def has_package_swift(pkg: str) -> bool:
+        hit = pkg_swift_cache.get(pkg)
+        if hit is None:
+            hit = pkg_swift_cache[pkg] = is_file(os.path.join(root_str, pkg, "Package.swift"))
+        return hit
+
     units: list[dict] = []
-    crate_dirs = [d for d in sorted(dirs) if len(d.split("/")) >= 2 and d.split("/")[-2] == "crates"
-                  and (root / d / "Cargo.toml").is_file()]
-    rdeps = reverse_dependents(root, crate_dirs)
-    crate_dir_of = {_crate_name(root, d): d for d in crate_dirs}
+    crate_dirs = [
+        d for d in sorted_dirs
+        if (d.endswith("/crates") is False) and "/crates/" in ("/" + d)
+        and d.rsplit("/", 2)[-2] == "crates"
+        and is_file(os.path.join(root_str, d, "Cargo.toml"))
+    ]
+    crate_dir_set = set(crate_dirs)
+    toml_cache: dict[str, dict] = {}
+    ws_cache: dict[str, tuple[set[str], list[str]] | None] = {}
+    rdeps, name_of = _reverse_dependents_cached(root, crate_dirs, toml_cache)
+    crate_dir_of = {name_of[d]: d for d in crate_dirs}
 
     def add(name: str, path: str, tests: list[str] | None = None, dependents: list[str] | None = None):
         units.append({"name": name, "paths": [path + "/**"], "tests": tests or [], "dependents": dependents or []})
 
     # Top-level tests/*.py and friends: each is its own test (self_test), and the folder is mapped, not default.
-    if any(f.startswith("tests/") and f.count("/") == 1 for f in files):
+    if "tests" in top_direct_files:
         units.append({"name": "tests:(top level)", "paths": ["tests/*"], "tests": [], "dependents": []})
 
-    for d in sorted(dirs):
+    second_level_by_top: dict[str, list[str]] = {}
+    for d in sorted_dirs:
         parts = d.split("/")
+        n_parts = len(parts)
+        if n_parts == 2:
+            second_level_by_top.setdefault(parts[0], []).append(d)
         # Rust crates: cmux-tui/crates/X, cmux-next-ios/rust/crates/X, any */crates/X with a Cargo.toml.
-        if len(parts) >= 2 and parts[-2] == "crates" and (root / d / "Cargo.toml").is_file():
-            crate = _crate_name(root, d)
+        if d in crate_dir_set:
+            crate = name_of[d]
             deps = rdeps.get(crate, [])
-            tests = cargo_test_commands(root, [d]) + cargo_test_commands(root, [crate_dir_of[c] for c in deps])
+            tests = (
+                _cargo_test_commands_cached(root, [d], toml_cache, ws_cache, name_of)
+                + _cargo_test_commands_cached(root, [crate_dir_of[c] for c in deps], toml_cache, ws_cache, name_of)
+            )
             add(f"rust:{crate}", d, tests, deps)
         # Swift packages: <pkg>/Sources/<Module> and <pkg>/Tests/<Target> with a Package.swift beside them.
-        elif len(parts) >= 3 and parts[-2] in ("Sources", "Tests") and (root / "/".join(parts[:-2]) / "Package.swift").is_file():
+        elif n_parts >= 3 and parts[-2] in ("Sources", "Tests") and has_package_swift("/".join(parts[:-2])):
             pkg = "/".join(parts[:-2])
             module = parts[-1]
             target = module if parts[-2] == "Tests" else module + "Tests"
-            has_tests = parts[-2] == "Tests" or (root / pkg / "Tests" / target).is_dir()
+            has_tests = parts[-2] == "Tests" or is_dir(os.path.join(root_str, pkg, "Tests", target))
             add(f"swift:{module}", d, [f"swift test --package-path {pkg} --filter {target}"] if has_tests else [])
         # webviews/src/<folder>: its colocated tests.
-        elif len(parts) == 3 and parts[:2] == ["webviews", "src"]:
+        elif n_parts == 3 and parts[0] == "webviews" and parts[1] == "src":
             add(f"web:{parts[2]}", d, [f"bash scripts/ci/run-webviews-tests.sh src/{parts[2]}"])
         # Second-level folders of the tooling trees.
-        elif len(parts) == 2 and parts[0] in TOOLING_TREES:
+        elif n_parts == 2 and parts[0] in tooling_set:
             add(f"{parts[0].lstrip('.')}:{parts[1]}", d)
         # Rust workspace roots and language bindings.
-        elif len(parts) == 2 and parts[0] == "cmux-tui" and parts[1] != "crates":
+        elif n_parts == 2 and parts[0] == "cmux-tui" and parts[1] != "crates":
             add(f"cmux-tui:{parts[1]}", d)
-        elif len(parts) == 3 and parts[:2] == ["cmux-tui", "bindings"]:
+        elif n_parts == 3 and parts[0] == "cmux-tui" and parts[1] == "bindings":
             add(f"binding:{parts[2]}", d)
         # Package roots: a folder with its own manifest owns everything under it that no narrower unit takes
         # (Package.swift, Package.resolved, CEFShim/, Plugins/, Demo/, go.mod, ...), so a manifest or resources
         # change runs that package's tests instead of falling back to its top-level folder.
-        elif (root / d / "Package.swift").is_file():
-            add(f"swiftpkg:{d}", d, [f"swift test --package-path {d}"] if (root / d / "Tests").is_dir() else [])
-        elif (root / d / "go.mod").is_file():
+        elif has_package_swift(d):
+            add(f"swiftpkg:{d}", d, [f"swift test --package-path {d}"] if is_dir(os.path.join(root_str, d, "Tests")) else [])
+        elif is_file(os.path.join(root_str, d, "go.mod")):
             add(f"go:{d}", d, [f"cd {d} && go test ./..."])
-        elif (root / d / "Cargo.toml").is_file() and "crates" not in parts:
-            doc = _toml(root / d / "Cargo.toml")
+        elif "crates" not in parts and is_file(os.path.join(root_str, d, "Cargo.toml")):
+            doc = _toml_cached(root, f"{d}/Cargo.toml", toml_cache)
             add(f"cargo:{d}", d, [f"cargo test --manifest-path {d}/Cargo.toml"] if "package" in doc else [])
-        elif (root / d / "package.json").is_file() and "node_modules" not in parts:
+        elif "node_modules" not in parts and is_file(os.path.join(root_str, d, "package.json")):
             try:
                 scripts_ = json.loads((root / d / "package.json").read_text(encoding="utf-8")).get("scripts") or {}
             except (OSError, ValueError, AttributeError):
@@ -968,24 +1182,23 @@ def _generate_units(root: Path, files: list[str]) -> list[dict]:
             add(f"node:{d}", d, [f"npm test --prefix {d}"] if "test" in scripts_ else [])
     # Files directly in a tooling tree (scripts/foo.py, docs/x.md): the tree's top level, not its default.
     for tree in TOOLING_TREES:
-        if any(f.startswith(tree + "/") and f.count("/") == 1 for f in files) and tree != "tests":
+        if tree in top_direct_files and tree != "tests":
             units.append({"name": f"{tree.lstrip('.')}:(top level)", "paths": [tree + "/*"], "tests": [],
                           "dependents": []})
     # Every other top-level folder (cmux-next-ios/, Resources/, ios/, art/, ...): one unit per second-level folder
     # and one for its top-level files, and one for the repo root's files, so no tracked file falls back to a
     # default. A narrower unit (a crate, a Swift module, a package root) still wins on specificity.
     have = {p for u in units for p in u["paths"]}
-    tops = sorted({f.split("/", 1)[0] for f in files if "/" in f})
-    for top in tops:
-        if top in TOOLING_TREES or top == "cmux-tui":
+    for top in sorted(tops_set):
+        if top in tooling_set or top == "cmux-tui":
             continue
         name = top.lstrip(".")
-        for d in sorted(x for x in dirs if x.startswith(top + "/") and x.count("/") == 1):
+        for d in second_level_by_top.get(top, ()):
             if f"{d}/**" not in have:
                 add(f"{name}:{d.split('/', 1)[1]}", d)
-        if any(f.startswith(top + "/") and f.count("/") == 1 for f in files):
+        if top in top_direct_files:
             units.append({"name": f"{name}:(top level)", "paths": [top + "/*"], "tests": [], "dependents": []})
-    if any("/" not in f for f in files):
+    if has_root_file:
         units.append({"name": "(repo root)", "paths": ["*"], "tests": [], "dependents": []})
     return units
 

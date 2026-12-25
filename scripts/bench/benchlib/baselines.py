@@ -31,14 +31,21 @@ warning and passes.
 """
 from __future__ import annotations
 
+import calendar
+import datetime as _dt
 import hashlib
+import http.client
 import json
 import os
 import platform
 import re
+import socket
+import ssl
 import statistics
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -74,6 +81,151 @@ BASE_UNMEASURED = "base-not-measured"
 # pooled) and RATIO_FLOOR times the median (with 3 repeats a standard deviation alone is too unsure).
 NOISE_K = 3.0
 RATIO_FLOOR = 1.25
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_STDLIB_URLOPEN = urllib.request.urlopen
+_PROXY_ENV_KEYS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+_TCP_QUICKACK = getattr(socket, "TCP_QUICKACK", None)
+_MAX_OBJECT_BYTES = 1 << 20
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+def _urlopen_is_real() -> bool:
+    fn = urllib.request.urlopen
+    return (
+        fn is _STDLIB_URLOPEN
+        and getattr(fn, "__module__", None) == "urllib.request"
+        and getattr(fn, "__qualname__", None) == "urlopen"
+        and not any(os.environ.get(k) for k in _PROXY_ENV_KEYS)
+    )
+
+
+def _tune_socket(sock: socket.socket | None) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if _TCP_QUICKACK is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, _TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+class _BaselineConnPool:
+    """Thread-local HTTP/1.1 keep-alive connection pool scoped to one fetch() call."""
+
+    def __init__(self) -> None:
+        self._tls = threading.local()
+        self._lock = threading.Lock()
+        self._all: list[http.client.HTTPConnection] = []
+        self._ssl_ctx: ssl.SSLContext | None = None
+
+    def _get_ssl_ctx(self) -> ssl.SSLContext:
+        if self._ssl_ctx is None:
+            with self._lock:
+                if self._ssl_ctx is None:
+                    self._ssl_ctx = ssl.create_default_context()
+        return self._ssl_ctx
+
+    def _conns(self) -> dict[tuple[str, str, int], http.client.HTTPConnection]:
+        conns = getattr(self._tls, "conns", None)
+        if conns is None:
+            conns = self._tls.conns = {}
+        return conns
+
+    def _acquire(self, scheme: str, host: str, port: int, timeout: float) -> http.client.HTTPConnection:
+        key = (scheme, host, port)
+        conns = self._conns()
+        conn = conns.get(key)
+        if conn is not None:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                except OSError:
+                    pass
+                _tune_socket(conn.sock)
+            return conn
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=self._get_ssl_ctx())
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conns[key] = conn
+        with self._lock:
+            self._all.append(conn)
+        return conn
+
+    def _drop(self, key: tuple[str, str, int], conn: http.client.HTTPConnection) -> None:
+        self._conns().pop(key, None)
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    def get_bytes(self, url: str, timeout: float) -> bytes:
+        cur = url
+        for _ in range(6):
+            parsed = urllib.parse.urlsplit(cur)
+            scheme = parsed.scheme.lower()
+            if scheme not in ("http", "https") or not parsed.hostname:
+                raise urllib.error.URLError(f"unsupported URL: {cur}")
+            host = parsed.hostname
+            port = parsed.port or (443 if scheme == "https" else 80)
+            target = parsed.path or "/"
+            if parsed.query:
+                target = f"{target}?{parsed.query}"
+            key = (scheme, host, port)
+            headers = {"User-Agent": "cmux-bench", "Connection": "keep-alive"}
+            last_err: Exception | None = None
+            for attempt in range(2):
+                conn = self._acquire(scheme, host, port, timeout)
+                reused = conn.sock is not None
+                try:
+                    if not reused:
+                        conn.connect()
+                        _tune_socket(conn.sock)
+                    conn.request("GET", target, headers=headers)
+                    resp = conn.getresponse()
+                    _tune_socket(conn.sock)
+                except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError) as err:
+                    self._drop(key, conn)
+                    last_err = err
+                    if reused and attempt == 0:
+                        continue
+                    raise urllib.error.URLError(err) from err
+                except (OSError, http.client.HTTPException) as err:
+                    self._drop(key, conn)
+                    raise urllib.error.URLError(err) from err
+
+                status = resp.status
+                raw = resp.read(_MAX_OBJECT_BYTES)
+                # Ensure connection is cleanly drained before returning to pool; close if truncated or server closes.
+                truncated = len(raw) == _MAX_OBJECT_BYTES and bool(resp.read(1))
+                if resp.will_close or truncated:
+                    self._drop(key, conn)
+                if status in _REDIRECT_CODES:
+                    loc = resp.getheader("Location")
+                    if loc:
+                        cur = urllib.parse.urljoin(cur, loc)
+                        break
+                if status >= 400:
+                    raise urllib.error.HTTPError(cur, status, resp.reason, resp.headers, None)
+                return raw
+            else:
+                raise urllib.error.URLError(last_err or "request failed")
+        raise urllib.error.URLError("too many redirects")
+
+    def close(self) -> None:
+        with self._lock:
+            all_conns = list(self._all)
+            self._all.clear()
+        for conn in all_conns:
+            try:
+                conn.close()
+            except OSError:
+                pass
 
 
 def base() -> str:
@@ -84,10 +236,11 @@ def cpu_model() -> str:
     """The CPU's model string ("AMD EPYC 9454P 48-Core Processor"), or "" when the host does not say."""
     try:
         if platform.system() == "Linux":
-            for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
-                key, _, value = line.partition(":")
-                if key.strip() in ("model name", "Model", "cpu model") and value.strip():
-                    return value.strip()
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    key, _, value = line.partition(":")
+                    if key.strip() in ("model name", "Model", "cpu model") and value.strip():
+                        return value.strip()
         elif platform.system() == "Darwin":
             import subprocess
             out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
@@ -116,7 +269,7 @@ def machine_class() -> str:
 
 
 def slug(text: str, keep: int = 48) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:keep] or "x"
+    return _SLUG_RE.sub("-", text.lower()).strip("-")[:keep] or "x"
 
 
 def bench_id(cmd: str) -> str:
@@ -131,15 +284,26 @@ def _is_url(where: str) -> bool:
     return where.startswith(("http://", "https://"))
 
 
-def fetch_one(area: str, mclass: str, where: str | None = None, timeout: float = FETCH_TIMEOUT_S) -> tuple[dict | None, str]:
+def fetch_one(
+    area: str,
+    mclass: str,
+    where: str | None = None,
+    timeout: float = FETCH_TIMEOUT_S,
+    *,
+    _pool: _BaselineConnPool | None = None,
+) -> tuple[dict | None, str]:
     """One area's object, or None and why (fail open: every failure is a reason, never an exception)."""
     where = (where or base()).rstrip("/")
     rel = object_path(area, mclass)
     try:
         if _is_url(where):
-            req = urllib.request.Request(f"{where}/{rel}", headers={"User-Agent": "cmux-bench"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read(1 << 20)
+            url = f"{where}/{rel}"
+            if _pool is not None and _urlopen_is_real():
+                raw = _pool.get_bytes(url, timeout)
+            else:
+                req = urllib.request.Request(url, headers={"User-Agent": "cmux-bench"})
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read(_MAX_OBJECT_BYTES)
         else:
             raw = (Path(where) / rel).read_bytes()
     except urllib.error.HTTPError as err:
@@ -166,9 +330,24 @@ def fetch_one(area: str, mclass: str, where: str | None = None, timeout: float =
 
 def age_hours(recorded_at, now: float | None = None) -> float | None:
     """Hours since a recorded_at stamp ("2026-11-28T03:00:00Z"), or None when it does not parse."""
-    import calendar
+    s = str(recorded_at)
     try:
-        at = calendar.timegm(time.strptime(str(recorded_at), "%Y-%m-%dT%H:%M:%SZ"))
+        if (
+            len(s) == 20
+            and s[4] == "-"
+            and s[7] == "-"
+            and s[10] == "T"
+            and s[13] == ":"
+            and s[16] == ":"
+            and s[19] == "Z"
+        ):
+            at = _dt.datetime(
+                int(s[0:4]), int(s[5:7]), int(s[8:10]),
+                int(s[11:13]), int(s[14:16]), int(s[17:19]),
+                tzinfo=_dt.timezone.utc,
+            ).timestamp()
+        else:
+            at = float(calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")))
     except (TypeError, ValueError):
         return None
     return ((time.time() if now is None else now) - at) / 3600
@@ -183,12 +362,21 @@ def fetch(areas: list[str], mclass: str | None = None, where: str | None = None,
     got: dict[str, dict] = {}
     missing: dict[str, str] = {}
     if names:
-        with ThreadPoolExecutor(max_workers=min(16, len(names))) as pool:
-            for name, (doc, why) in zip(names, pool.map(lambda a: fetch_one(a, mclass, where, timeout), names)):
-                if doc is None:
-                    missing[name] = why
-                else:
-                    got[name] = doc
+        where_eff = (where or base()).rstrip("/")
+        conn_pool = _BaselineConnPool() if (_is_url(where_eff) and _urlopen_is_real()) else None
+        try:
+            with ThreadPoolExecutor(max_workers=min(16, len(names))) as pool:
+                for name, (doc, why) in zip(
+                    names,
+                    pool.map(lambda a: fetch_one(a, mclass, where_eff, timeout, _pool=conn_pool), names),
+                ):
+                    if doc is None:
+                        missing[name] = why
+                    else:
+                        got[name] = doc
+        finally:
+            if conn_pool is not None:
+                conn_pool.close()
     return got, missing, time.perf_counter() - t
 
 
