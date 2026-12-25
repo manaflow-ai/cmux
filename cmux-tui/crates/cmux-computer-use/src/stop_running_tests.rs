@@ -272,7 +272,7 @@ fn a_pause_wakes_at_the_stop() {
             move || {
                 let _running = enter(&stops, "s1");
                 began.send(()).unwrap();
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 sleep(Duration::from_secs(20));
                 (ended(), start.elapsed() < Duration::from_secs(15))
             }
