@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextWakeupsTestSupport
 @testable import CmuxNextTerminal
 import Foundation
@@ -14,14 +15,12 @@ struct TerminalPasteHoldTests {
     private final class Harness {
         let io: ClockedPasteIO
         let session: TerminalSession
-        private var events: AsyncStream<ClockedPasteIO.Received>.AsyncIterator
 
         init(clock: ManualClock, upload: Duration = .seconds(5), fails: Bool = false, echoes: Bool = false) {
             _ = NSApplication.shared
             _ = GhosttyRuntime.shared
             io = ClockedPasteIO(clock: clock, upload: upload, fails: fails, predictsEcho: echoes)
             session = TerminalSession(io: io)
-            events = io.received.makeAsyncIterator()
         }
 
         var input: TerminalInputSink { session.surfaceView.bridge.takeUnretainedValue().input }
@@ -41,7 +40,10 @@ struct TerminalPasteHoldTests {
             input.focusGained()
             try #require(await next() == .focused, "something else went out first")
         }
-        func next() async -> ClockedPasteIO.Received? { await events.next(isolation: MainActor.shared) }
+        func next() async -> ClockedPasteIO.Received? {
+            for await event in io.received { return event }
+            return nil
+        }
     }
 
     @Test func theCommandKeepsItsOrderAroundASlowUpload() async throws {
