@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51839300062",
+  "recorded_at": "2026-12-25T20:06:41Z",
+  "reason": "cmux-tui ad4424bf3c80 changes the image's cmux-tui (pinned 4c229d6d83bf)",
+  "dry_run": false,
+  "cmux_tui": "ad4424bf3c807b593e9f928742095acf5a5b18ba",
+  "fixes": [
+    {
+      "sha": "ad4424bf3c807b593e9f928742095acf5a5b18ba",
+      "mergedAt": "2026-12-25T19:36:54Z",
+      "subject": "bench(cmux-remote): what the mux bridge costs for short output lines and a key press (#89192)"
+    },
+    {
+      "sha": "1c63580db9a15852e01a45a5f099643ecab0a542",
+      "mergedAt": "2026-12-25T19:24:33Z",
+      "subject": "A Cloud tunnel hub whose tunnel is stuck answers its clients and ends (#89159)"
+    },
+    {
+      "sha": "ebb82bc05ad0d2e7e03e8ce9e033b8b094f410a1",
+      "mergedAt": "2026-12-25T14:22:36-05:00",
+      "subject": "build(rust): fold 11 standalone acpmux tests into deny_tests and stand_in_tests (wave 52) (#89184)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T20:06:41Z",
+    "snapshot_id": "sh-68e2dbe41c0e43ba87868f619ed6b3d1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51839300062): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ec4a3605913eeca1cb09dcf713f31134ae6674aa",
+    "image": "cloud-native-auto-ad4424bf-51839300062-1",
+    "revision": "ci-51839300062-1",
+    "at": "2026-12-25T20:06:41Z"
+  },
+  "rolled_back": false
+}
