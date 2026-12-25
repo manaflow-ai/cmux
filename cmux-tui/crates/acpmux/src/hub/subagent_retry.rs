@@ -125,6 +125,67 @@ struct State {
     /// Each chat's last [`MAX_GONE`] failed subagents that can no longer be retried, oldest
     /// first, and why: what a person's retry of one answers (`manual.rs`).
     gone: HashMap<String, VecDeque<Gone>>,
+    /// The last [`MAX_PROMPTED`] failure events a retry prompt went out for, as (agent id,
+    /// failure time in Unix ms): one failure gets one prompt, so the same failure is never
+    /// prompted twice, however its retry is rescheduled.
+    prompted: VecDeque<(String, u64)>,
+}
+
+/// Failure events remembered as prompted.
+const MAX_PROMPTED: usize = 256;
+
+/// Whether `agent_id` was stood down outside acpmux: muted with `helper_stall.py dismiss`, or
+/// recorded there as finished (it returned). Read from helper_stall's state file for the
+/// Claude chat, `<dir>/<claude session id>.json` with `dismissed` (a list) and `finished` (a map),
+/// ids without the `agent-` prefix. A missing or unreadable file stands nothing down.
+fn stood_down_in(
+    dir: &std::path::Path,
+    claude_session: &str,
+    agent_id: &str,
+) -> Option<&'static str> {
+    if claude_session.is_empty() || claude_session.contains('/') {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join(format!("{claude_session}.json"))).ok()?;
+    let doc: Value = serde_json::from_str(&text).ok()?;
+    let norm = |x: &str| x.strip_prefix("agent-").unwrap_or(x).to_owned();
+    let want = norm(agent_id);
+    if doc
+        .get("dismissed")
+        .and_then(Value::as_array)
+        .is_some_and(|l| l.iter().filter_map(Value::as_str).any(|d| norm(d) == want))
+    {
+        return Some("dismissed");
+    }
+    if doc
+        .get("finished")
+        .and_then(Value::as_object)
+        .is_some_and(|m| m.keys().any(|k| norm(k) == want))
+    {
+        return Some("finished");
+    }
+    None
+}
+
+/// [`stood_down_in`] under helper_stall's state folder (`HELPER_STALL_STATE`, else
+/// `~/.cache/helper-stall`).
+fn stood_down(claude_session: &str, agent_id: &str) -> Option<&'static str> {
+    let dir = std::env::var_os("HELPER_STALL_STATE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".cache").join("helper-stall")))?;
+    stood_down_in(&dir, claude_session, agent_id)
+}
+
+/// Remembers that failure (`agent_id`, `at`) got its prompt. False when it had one already.
+fn first_prompt(prompted: &mut VecDeque<(String, u64)>, agent_id: &str, at: u64) -> bool {
+    if prompted.iter().any(|(a, t)| a == agent_id && *t == at) {
+        return false;
+    }
+    if prompted.len() >= MAX_PROMPTED {
+        prompted.pop_front();
+    }
+    prompted.push_back((agent_id.to_owned(), at));
+    true
 }
 
 /// A failed subagent no retry can bring back: its id, agent id and why (`resumed`, `replaced`,
@@ -867,6 +928,26 @@ impl Hub {
         super::auto_resume::effective_delays(configured)
     }
 
+    /// Whether the failure waiting for its next attempt needs none: its helper was dismissed or
+    /// finished (helper_stall's state), or its failure already got a prompt. Then it is idle.
+    fn stand_down_repeat(&self, session: &Session, id: &str) -> bool {
+        let claude = session.meta().agent_session_id.map(|s| s.to_string()).unwrap_or_default();
+        let mut all = self.subagent_retries.lock();
+        let all = &mut *all;
+        let Some(failed) = all.subs.get_mut(&session.id).and_then(|s| s.get_mut(id)) else {
+            return false;
+        };
+        let Some(f) = failed.failed.as_mut().filter(|f| f.wait.is_none() && !f.idle) else {
+            return false;
+        };
+        let prompted = all.prompted.iter().any(|(a, t)| *a == f.agent_id && *t == f.at);
+        if prompted || stood_down(&claude, &f.agent_id).is_some() {
+            f.idle = true;
+            return true;
+        }
+        false
+    }
+
     /// Records the next attempt's wait and logs it (`scheduled`, or `exhausted` past the
     /// configured attempts): the wait and its delay in ms.
     fn plan_retry(
@@ -877,6 +958,9 @@ impl Hub {
     ) -> Option<(Wait, u64)> {
         let _steps = self.subagent_retries.steps();
         if closing(session) {
+            return None;
+        }
+        if self.stand_down_repeat(session, id) {
             return None;
         }
         let (failure, wait, delay) = {
@@ -983,6 +1067,13 @@ impl Hub {
         loop {
             if !self.still_waiting(session, id, wait) {
                 return false; // Skipped, and logged, by what took it.
+            }
+            if let Some(why) = self.waiting_stood_down(session, id) {
+                let _steps = self.subagent_retries.steps();
+                if let Some(f) = self.take_wait(session, id, wait) {
+                    self.skip_wait(session, id, f, why, "failed", false);
+                }
+                return false;
             }
             if closing(session) || session.moving().is_some() {
                 let _steps = self.subagent_retries.steps();
@@ -1119,6 +1210,17 @@ impl Hub {
         self.prompt_with(session, blocks, "acpmux", false, opts).await
     }
 
+    /// Why the failed subagent no longer needs a prompt, when helper_stall dismissed it or
+    /// recorded it finished.
+    fn waiting_stood_down(&self, session: &Session, id: &str) -> Option<&'static str> {
+        let agent_id = {
+            let all = self.subagent_retries.lock();
+            all.subs.get(&session.id)?.get(id)?.failed.as_ref()?.agent_id.clone()
+        };
+        let claude = session.meta().agent_session_id.map(|s| s.to_string())?;
+        stood_down(&claude, &agent_id)
+    }
+
     /// Whether `wait` is still the subagent's.
     fn is_wait(&self, session: &Session, id: &str, wait: &Wait) -> bool {
         let all = self.subagent_retries.lock();
@@ -1149,6 +1251,10 @@ impl Hub {
         ours.fired = true;
         ours.fired_at = crate::store::now_ms();
         let failure = failed.clone();
+        // One prompt per failure event: never a second for the same one.
+        if !first_prompt(&mut all.prompted, &failure.agent_id, failure.at) {
+            return None;
+        }
         sub.attempts = sub.attempts.max(wait.attempt);
         all.sent.insert((session.id.clone(), wait.prompt_id.clone()), false);
         Some((failure, sub.name.clone()))
@@ -1441,5 +1547,33 @@ mod tests {
         assert_eq!(subs.len(), MAX_FAILED + 1);
         assert!(subs.contains_key("waiting"));
         assert!(forget_oldest(&mut subs).is_empty());
+    }
+
+    #[test]
+    fn a_dismissed_or_finished_helper_is_stood_down() {
+        let dir = std::env::temp_dir().join(format!("helper-stall-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = json!({"dismissed": ["a1", "agent-a2"], "finished": {"a3": 1.5}});
+        std::fs::write(dir.join("sess.json"), state.to_string()).unwrap();
+        assert_eq!(stood_down_in(&dir, "sess", "agent-a1"), Some("dismissed"));
+        assert_eq!(stood_down_in(&dir, "sess", "a2"), Some("dismissed"));
+        assert_eq!(stood_down_in(&dir, "sess", "a3"), Some("finished"));
+        assert_eq!(stood_down_in(&dir, "sess", "a4"), None);
+        assert_eq!(stood_down_in(&dir, "other", "a1"), None);
+        assert_eq!(stood_down_in(&dir, "../sess", "a1"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_failure_event_gets_one_prompt() {
+        let mut prompted = VecDeque::new();
+        assert!(first_prompt(&mut prompted, "a1", 100));
+        assert!(!first_prompt(&mut prompted, "a1", 100));
+        assert!(first_prompt(&mut prompted, "a1", 200));
+        assert!(first_prompt(&mut prompted, "a2", 100));
+        for t in 0..MAX_PROMPTED as u64 {
+            first_prompt(&mut prompted, "x", t);
+        }
+        assert!(prompted.len() <= MAX_PROMPTED);
     }
 }
