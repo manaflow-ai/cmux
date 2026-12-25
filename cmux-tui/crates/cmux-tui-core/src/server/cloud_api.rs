@@ -240,6 +240,18 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
+        // A hand-off wait outlives its request (`message_writer/long_connection.rs`): a terminal's
+        // connection leaves the short lane first, or 48 waiting agents keep every hook and typed
+        // command out. A one-shot check (`timeoutMs` 0) ends at once and is no long work.
+        let waits = call.call == "owner.handoff_wait"
+            && call.args.get("timeoutMs").and_then(Value::as_i64) != Some(0);
+        if waits && let Err(full) = writer.long.hold() {
+            let name = operation.wire_name();
+            let error = super::super::message_writer::long_connection::long_connections_full_error(
+                name, full,
+            );
+            return send_resource_response(writer, id, operation, Err(error));
+        }
         let rt = match runtime() {
             Ok(rt) => rt,
             Err(message) => {
