@@ -48,10 +48,31 @@ impl Space {
             Arc::new(Self { home: home.to_path_buf(), full: AtomicBool::new(false), ending });
         let path = space.reserve_path();
         let kept = crate::home_fs::symlink_metadata(&path).is_ok_and(|m| m.len() >= RESERVE_BYTES);
-        if !kept && !space.make_reserve() {
-            space.enter("the disk had no room for the journal's reserve at start");
+        if !kept {
+            match space.write_reserve() {
+                Some(file) => space.sync_reserve(file),
+                None => space.enter("the disk had no room for the journal's reserve at start"),
+            }
         }
         space
+    }
+
+    /// The sync of a new reserve at open, on a thread of its own: it only makes sure of the room,
+    /// no record depends on it, and nothing is answered before the store is open. Without room
+    /// after all, the store goes into the full state then.
+    fn sync_reserve(self: &Arc<Self>, file: std::fs::File) {
+        let space = Arc::clone(self);
+        let started =
+            std::thread::Builder::new().name("acpmux-journal-reserve".into()).spawn(move || {
+                if let Err(error) = sync_file(&file, &space.reserve_path())
+                    && !space.ending.load(Ordering::SeqCst)
+                {
+                    space.enter(&format!("the journal's reserve could not be kept: {error}"));
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!("the journal's disk reserve is written but not synced: {error}");
+        }
     }
 
     pub(super) fn is_full(&self) -> bool {
@@ -126,14 +147,28 @@ impl Space {
         crate::recovery::space(&self.home).map_or(u64::MAX, |space| space.free)
     }
 
-    /// Writes the reserve whole (allocated, so its removal frees that much), when the disk has
-    /// twice its size free. False when it could not.
+    /// Writes the reserve whole and synced (allocated, so its removal frees that much), when the
+    /// disk has twice its size free. False when it could not.
     fn make_reserve(&self) -> bool {
+        let path = self.reserve_path();
+        let Some(file) = self.write_reserve() else { return false };
+        match sync_file(&file, &path) {
+            Ok(()) => true,
+            Err(error) => {
+                let _ = crate::home_fs::remove_file(&path);
+                tracing::warn!("sync the journal's disk reserve {}: {error}", path.display());
+                false
+            }
+        }
+    }
+
+    /// The reserve written whole, not synced yet, when the disk has twice its size free.
+    fn write_reserve(&self) -> Option<std::fs::File> {
         if self.free() < 2 * RESERVE_BYTES {
-            return false;
+            return None;
         }
         let path = self.reserve_path();
-        let made = (|| -> std::io::Result<()> {
+        let made = (|| -> std::io::Result<std::fs::File> {
             let mut file = crate::home_fs::create_file(&path)?;
             let zeros = vec![0u8; 1 << 20];
             let mut left = RESERVE_BYTES;
@@ -142,17 +177,23 @@ impl Space {
                 file.write_all(zeros.get(..n).unwrap_or(&zeros))?;
                 left -= n as u64;
             }
-            file.sync_all()
+            Ok(file)
         })();
         match made {
-            Ok(()) => true,
+            Ok(file) => Some(file),
             Err(error) => {
                 let _ = crate::home_fs::remove_file(&path);
                 tracing::warn!("write the journal's disk reserve {}: {error}", path.display());
-                false
+                None
             }
         }
     }
+}
+
+fn sync_file(file: &std::fs::File, _path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    crate::config::startup_seams::sync(_path);
+    file.sync_all()
 }
 
 /// Tests: the free bytes each home's check reads instead of `statvfs`'s.
@@ -174,3 +215,7 @@ pub(crate) fn set_test_free(home: &Path, free: Option<u64>) {
         None => drop(map.remove(home)),
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "space_tests.rs"]
+mod tests;

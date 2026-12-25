@@ -1,0 +1,195 @@
+diff --git a/cmux-tui/crates/acpmux/src/daemon/supervision.rs b/cmux-tui/crates/acpmux/src/daemon/supervision.rs
+index a942c18d721d..2ba9384837c6 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/supervision.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/supervision.rs
+@@ -44,16 +44,17 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+ /// The stop's writer (`finish`): atomic (a reader never sees a partial file) but not synced, so
+ /// a stop never waits on the disk for its own bookkeeping. On a slow disk each synced write held
+ /// the stop's runtime for hundreds of ms, past the shutdown budget. The next start syncs them
+-/// ([`sync_previous_end`]); a power loss before that can only lose the end mark, which the next
++/// ([`sync_records`]); a power loss before that can only lose the end mark, which the next
+ /// start then reads as a death: counted, never a lost chat.
+ fn write_unsynced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+     crate::config::write_atomic_unsynced(path, bytes).map_err(std::io::Error::other)
+ }
+ 
+-/// The previous stop's end and count (written unsynced by its `finish`) made durable, with
+-/// their folder, on a thread of their own: the start never waits on it.
+-fn sync_previous_end(files: &Files) {
+-    let paths = [files.end.clone(), files.budget.path().to_path_buf()];
++/// The previous stop's end and count (written unsynced by its `finish`) and this start's owner
++/// record ([`claim`]) made durable, with their folder once for all three, on a thread of their
++/// own: the start never waits on it.
++fn sync_records(files: &Files) {
++    let paths = [files.end.clone(), files.budget.path().to_path_buf(), files.owner.clone()];
+     let spawned = std::thread::Builder::new().name("supervision-sync".into()).spawn(move || {
+         for path in &paths {
+             if let Ok(f) = std::fs::File::open(path) {
+@@ -65,10 +66,19 @@ fn sync_previous_end(files: &Files) {
+         }
+     });
+     if let Err(e) = spawned {
+-        tracing::warn!("could not sync the previous daemon's end: {e}");
++        tracing::warn!("could not sync the daemon's start and end records: {e}");
+     }
+ }
+ 
++/// This process's owner record in place of the previous one: whole for every reader at once, on
++/// the disk a moment later ([`sync_records`]), so no client waits for the disk before it is
++/// answered. The record tells whether a process of this boot still runs. A power loss in that
++/// moment ends the process with it and leaves the earlier record, or one that cannot be read; the
++/// next start then writes its own, and at most does not count this one's end.
++fn claim(files: &Files) -> std::io::Result<OwnerRecord> {
++    record::claim_current_with(&files.owner, &write_unsynced)
++}
++
+ /// After the lock, before serving: settle the previous owner's end, then write this one's
+ /// record. Best effort: a daemon that cannot write it (a full disk) serves without it; a client
+ /// then reads its liveness as unknown and keeps it.
+@@ -89,11 +99,11 @@ pub(super) fn start(home: &Path) {
+         }
+         ends::Previous::None | ends::Previous::Running(_) => {}
+     }
+-    sync_previous_end(&files);
+-    match record::claim_current_with(&files.owner, &write) {
++    match claim(&files) {
+         Ok(owner) => *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner),
+         Err(e) => tracing::warn!("the daemon's owner record: {e}"),
+     }
++    sync_records(&files);
+ }
+ 
+ /// Name why this daemon stops; the first cause stays.
+@@ -226,3 +236,7 @@ mod shutdown_cause_tests {
+ pub(crate) fn owner(home: &Path) -> Option<OwnerRecord> {
+     record::load(&files(home).owner).record().cloned()
+ }
++
++#[cfg(all(test, acpmux_tests_rest))]
++#[path = "supervision_tests.rs"]
++mod tests;
+diff --git a/cmux-tui/crates/acpmux/src/listener_record.rs b/cmux-tui/crates/acpmux/src/listener_record.rs
+index 83eca4e2ca80..67653a30d8f7 100644
+--- a/cmux-tui/crates/acpmux/src/listener_record.rs
++++ b/cmux-tui/crates/acpmux/src/listener_record.rs
+@@ -160,7 +160,9 @@ fn write_fenced(
+             .mode(0o600)
+             .open(&temp)?;
+         file.write_all(&text)?;
+-        file.sync_all()?;
++        // Not synced: the daemon answers nobody before this record is there, and after a power
++        // loss it is worth nothing (its key lived in this process only). A reader refuses an
++        // empty or torn one, and the next start writes its own.
+         crate::home_fs::rename(&temp, &path)
+     })();
+     if written.is_err() {
+diff --git a/cmux-tui/crates/acpmux/src/store/journal_store/space.rs b/cmux-tui/crates/acpmux/src/store/journal_store/space.rs
+index 8a9995ebffa3..4e874866b3da 100644
+--- a/cmux-tui/crates/acpmux/src/store/journal_store/space.rs
++++ b/cmux-tui/crates/acpmux/src/store/journal_store/space.rs
+@@ -48,12 +48,33 @@ impl Space {
+             Arc::new(Self { home: home.to_path_buf(), full: AtomicBool::new(false), ending });
+         let path = space.reserve_path();
+         let kept = crate::home_fs::symlink_metadata(&path).is_ok_and(|m| m.len() >= RESERVE_BYTES);
+-        if !kept && !space.make_reserve() {
+-            space.enter("the disk had no room for the journal's reserve at start");
++        if !kept {
++            match space.write_reserve() {
++                Some(file) => space.sync_reserve(file),
++                None => space.enter("the disk had no room for the journal's reserve at start"),
++            }
+         }
+         space
+     }
+ 
++    /// The sync of a new reserve at open, on a thread of its own: it only makes sure of the room,
++    /// no record depends on it, and nothing is answered before the store is open. Without room
++    /// after all, the store goes into the full state then.
++    fn sync_reserve(self: &Arc<Self>, file: std::fs::File) {
++        let space = Arc::clone(self);
++        let started =
++            std::thread::Builder::new().name("acpmux-journal-reserve".into()).spawn(move || {
++                if let Err(error) = sync_file(&file, &space.reserve_path())
++                    && !space.ending.load(Ordering::SeqCst)
++                {
++                    space.enter(&format!("the journal's reserve could not be kept: {error}"));
++                }
++            });
++        if let Err(error) = started {
++            tracing::warn!("the journal's disk reserve is written but not synced: {error}");
++        }
++    }
++
+     pub(super) fn is_full(&self) -> bool {
+         self.full.load(Ordering::SeqCst)
+     }
+@@ -126,14 +147,28 @@ impl Space {
+         crate::recovery::space(&self.home).map_or(u64::MAX, |space| space.free)
+     }
+ 
+-    /// Writes the reserve whole (allocated, so its removal frees that much), when the disk has
+-    /// twice its size free. False when it could not.
++    /// Writes the reserve whole and synced (allocated, so its removal frees that much), when the
++    /// disk has twice its size free. False when it could not.
+     fn make_reserve(&self) -> bool {
++        let path = self.reserve_path();
++        let Some(file) = self.write_reserve() else { return false };
++        match sync_file(&file, &path) {
++            Ok(()) => true,
++            Err(error) => {
++                let _ = crate::home_fs::remove_file(&path);
++                tracing::warn!("sync the journal's disk reserve {}: {error}", path.display());
++                false
++            }
++        }
++    }
++
++    /// The reserve written whole, not synced yet, when the disk has twice its size free.
++    fn write_reserve(&self) -> Option<std::fs::File> {
+         if self.free() < 2 * RESERVE_BYTES {
+-            return false;
++            return None;
+         }
+         let path = self.reserve_path();
+-        let made = (|| -> std::io::Result<()> {
++        let made = (|| -> std::io::Result<std::fs::File> {
+             let mut file = crate::home_fs::create_file(&path)?;
+             let zeros = vec![0u8; 1 << 20];
+             let mut left = RESERVE_BYTES;
+@@ -142,19 +177,25 @@ impl Space {
+                 file.write_all(zeros.get(..n).unwrap_or(&zeros))?;
+                 left -= n as u64;
+             }
+-            file.sync_all()
++            Ok(file)
+         })();
+         match made {
+-            Ok(()) => true,
++            Ok(file) => Some(file),
+             Err(error) => {
+                 let _ = crate::home_fs::remove_file(&path);
+                 tracing::warn!("write the journal's disk reserve {}: {error}", path.display());
+-                false
++                None
+             }
+         }
+     }
+ }
+ 
++fn sync_file(file: &std::fs::File, _path: &Path) -> std::io::Result<()> {
++    #[cfg(test)]
++    crate::config::startup_seams::sync(_path);
++    file.sync_all()
++}
++
+ /// Tests: the free bytes each home's check reads instead of `statvfs`'s.
+ #[cfg(test)]
+ static TEST_FREE: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+@@ -174,3 +215,7 @@ pub(crate) fn set_test_free(home: &Path, free: Option<u64>) {
+         None => drop(map.remove(home)),
+     }
+ }
++
++#[cfg(all(test, acpmux_tests_rest))]
++#[path = "space_tests.rs"]
++mod tests;

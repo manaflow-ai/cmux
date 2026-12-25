@@ -42,6 +42,25 @@ fn a_startup_error_after_the_write_leaves_no_record() {
     assert!(!home.path().join(FILE_NAME).exists());
 }
 
+/// The record is not synced: what a power loss can leave of it is no record to a reader, and the
+/// next start's write replaces it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_record_torn_by_a_power_loss_is_refused_and_replaced_by_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join(FILE_NAME);
+    std::mem::forget(write(home.path(), "127.0.0.1:52341".parse().unwrap()).unwrap());
+    let whole = std::fs::read(&path).unwrap();
+    let half = whole.get(..whole.len() / 2).unwrap().to_vec();
+    for left in [Vec::new(), vec![0; whole.len()], half] {
+        std::fs::write(&path, left).unwrap();
+        let refused = connect_live(home.path(), Duration::from_secs(5)).await;
+        assert_eq!(refused.err(), Some(NotLive::NoRecord));
+        std::mem::forget(write(home.path(), "127.0.0.1:52342".parse().unwrap()).unwrap());
+        assert_eq!(read(home.path()).unwrap().listen, "127.0.0.1:52342".parse().unwrap());
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_wildcard_bind_is_recorded_as_loopback() {
