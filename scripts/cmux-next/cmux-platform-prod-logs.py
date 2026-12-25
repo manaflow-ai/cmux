@@ -267,6 +267,12 @@ PLATFORM_MSGS = frozenset({
     # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
     # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
     # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    # A create refused for a taken key and what the key's first create left (CloudCore.ts createOnce); a lost create the
+    # Scaler's sweep asked again and was refused (Scaler.ts refusedForGood): fixed words and a count.
+    "cloud.create.conflict",
+    "machines.sweep.intent_refused",
+    # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
+    "cloud.v2.create_refused",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
     "cloud.verify.slow",
@@ -1697,6 +1703,55 @@ def http_request(j):
     return out
 
 
+# cloud.v2.create_refused's `code`: the refusals a machine's create answers (cmux-platform Refusals.ts CLOUD_REFUSALS),
+# the sign-in's, and the caller's own word for no answer.
+CREATE_REFUSED_CODES = frozenset("""
+    auth.required auth.unauthenticated auth.unauthorized auth.denied auth.forbidden auth.sso_required
+    team.not_member team.roles_required policy.denied
+    approval.denied approval.pending cloud.plan.required cloud.quota.exceeded cloud.quota.vm_limit cloud.rate_limited
+    cloud.size.locked cloud.spend_cap.reached cloud.member_budget.reached cloud.agent_budget.reached
+    cloud.intro.week_used cloud.intro.used cloud.intro.usage_unknown cloud.pool.used cloud.pool.week_used
+    cloud.no_snapshot_configured cloud.provider.image_withdrawn cloud.provider.refused cloud.provider.unavailable
+    cloud.machine.unavailable cloud.machine.create_in_flight cloud.capacity.unavailable machine.placement_unavailable
+    machine.provider_unavailable workspace_machine.machine_gone validation.invalid idempotency.conflict
+    mutation.indeterminate owner.unreachable platform.unreachable
+""".split())
+
+
+def create_refused(j):
+    """cloud.v2.create_refused's typed projection: what the machine was for and the refusal's code, each from a fixed
+    list ("other" for any other), and whether the platform called it retryable."""
+    out = {"msg": "cloud.v2.create_refused"}
+    for k, words in (("for", ("spare", "chat")), ("code", CREATE_REFUSED_CODES)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    if isinstance(j.get("retryable"), bool):
+        out["retryable"] = j["retryable"]
+    return out
+
+
+# cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
+CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
+
+
+def create_conflict(j):
+    """cloud.create.conflict's typed projection: who asked, why the key is taken and what its first create left, each
+    from a fixed list ("other" for any other)."""
+    out = {"msg": "cloud.create.conflict"}
+    for k, words in (("asked", ("platform", "client")), ("key", ("reused", "other_params")), ("left", CONFLICT_LEFT)):
+        out[k] = j[k] if isinstance(j.get(k), str) and j[k] in words else "other"
+    return out
+
+
+def sweep_refused(j):
+    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
+    code = j.get("code")
+    out = {"msg": "machines.sweep.intent_refused",
+           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+    if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
+        out["refusals"] = j["refusals"]
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1720,6 +1775,12 @@ def public_log(j):
         return idle_kept(j), None
     if msg == "http.request":
         return http_request(j), None
+    if msg == "cloud.v2.create_refused":
+        return create_refused(j), None
+    if msg == "cloud.create.conflict":
+        return create_conflict(j), None
+    if msg == "machines.sweep.intent_refused":
+        return sweep_refused(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1916,6 +1977,22 @@ VM_CAUSE_CLASSES = frozenset({
     "retryable", "other", "unknown",
 })
 
+# cloud-ts server/control/src/features/model-route.ts payerOf: whose plan paid an answered model call on the included
+# models. A plain text line with one fixed word and nothing else; only that whole line is read, only the word leaves.
+INCLUDED_PAID = "model route: included call paid by"
+INCLUDED_PAID_LINE = re.compile(re.escape(INCLUDED_PAID) + r": (own|owner's|unknown)")
+
+
+def included_paid(e):
+    """The included-call payer line's fields, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = INCLUDED_PAID_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": INCLUDED_PAID, "paid_by": m.group(1)}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -1960,6 +2037,10 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
+    paid = included_paid(e) if j is None else None
+    if paid is not None:
+        rec["log"] = paid
+        return rec
     text = vm_text_line(e) if j is None else None
     if j is not None or text is not None:
         log, why = public_log(j) if j is not None else vm_log(text)
@@ -2151,7 +2232,7 @@ COUNT_SPLIT_MIN_MINUTES = 5
 def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg literals."""
     return (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
-            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS)
+            or needle in CENSUS_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS or needle == INCLUDED_PAID)
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):

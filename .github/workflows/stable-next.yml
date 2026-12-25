@@ -22,8 +22,8 @@ name: cmux NEXT Stable
 #   publish       the selected build was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   smoke-27      mac-gui on every attempt (the owned GUI pool with a console session that
-#                 cmux-next's own UI suites use): no other pool has both macOS 27 and a session.
+#   smoke-27      mac-gui-std on every attempt (the owned GUI pool that cmux-next's own UI suites
+#                 use, without its M6 Macs): no other pool has both macOS 27 and a session.
 #                 ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
 #                 main's tick cancels a run with a job waiting over 90 min, and the next tick starts fresh.
 #   sign          a publish run: Blacksmith macOS 26, so the Developer ID certificate, notary key and
@@ -660,8 +660,10 @@ jobs:
       needs.sign.result == 'skipped' && needs.plan.outputs.tested_27 == ''))
     # Every attempt: a re-run used to leave the GUI pool and met macOS 26.5.2 (run 50979131975) and a Mac with no GUI
     # session (run 50669496231). No other pool promises both, so there is no fallback.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui' }}
-    timeout-minutes: 30
+    # mac-gui also holds M6 Macs, which the first step refuses (run 51764244886). mac-gui-std is the same pool without
+    # them; the runner's own chip decides whether it carries it.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gui-std' }}
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -695,8 +697,31 @@ jobs:
             .gitmodules
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
+        with:
+          path: ".stable-next-smoke/scripts/ci"
+      # download-artifact reads one stream and starts over on each retry: it spent 16 to 19 minutes here and had
+      # nothing (runs 50743439410, 50989637545). This asks again only for the range that stalled, as nightly.yml does.
+      - name: Download the signed DMG (parallel ranges)
+        id: ranged
         if: needs.plan.outputs.restored != 'true'
+        continue-on-error: true
+        timeout-minutes: 11
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ARTIFACT: stable-next-signed
+          FETCH_DEST: .stable-next-smoke/stable-signed
+          FETCH_BUDGET: "600"
+        with:
+          script: |
+            const args = ['-I', '.stable-next-smoke/scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT,
+              '--dest', process.env.FETCH_DEST, '--budget', process.env.FETCH_BUDGET]
+            const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
+      - name: Download the signed DMG
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.plan.outputs.restored != 'true' && steps.ranged.outcome != 'success'
         with:
           name: stable-next-signed
           path: .stable-next-smoke/stable-signed
@@ -706,10 +731,6 @@ jobs:
           artifact-ids: ${{ needs.plan.outputs.archive }}
           merge-multiple: true
           path: .stable-next-smoke/stable-signed
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.stable-next-smoke/.github/actions/ci-infra-lay
-        with:
-          path: ".stable-next-smoke/scripts/ci"
       - name: UI tests of cmux NEXT Stable (macOS 27)
         id: smoke
         working-directory: .stable-next-smoke

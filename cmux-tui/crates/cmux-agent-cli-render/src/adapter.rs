@@ -29,7 +29,9 @@ impl Adapter {
     /// The adapter for a terminal whose running agent (its hook's adapter id) is `agent`. Any
     /// other terminal is calculated as lines, whatever its program.
     pub fn of(agent: Option<&str>) -> Adapter {
-        if agent.is_some_and(|agent| AGENT_CLIS.contains(&agent)) {
+        if agent
+            .is_some_and(|agent| matches!(agent, "claude" | "claude-code" | "codex" | "opencode"))
+        {
             return Adapter::Agent;
         }
         Adapter::Lines
@@ -98,20 +100,34 @@ impl FullScreenScan {
         // Where this write's part of the sequence being read starts.
         let mut start = 0;
         let mut started_here = false;
-        for (i, &byte) in bytes.iter().enumerate() {
+        let mut i = 0usize;
+        while let Some(&byte) = bytes.get(i) {
+            if self.state == State::Ground {
+                // Fast-skip plain output runs straight to the next ESC byte.
+                let rel = bytes.get(i..).and_then(|s| s.iter().position(|&b| b == 0x1b))?;
+                i += rel;
+                self.reset();
+                self.state = State::Escape;
+                self.held.push(0x1b);
+                start = i;
+                started_here = true;
+                i += 1;
+                continue;
+            }
             if byte == 0x1b {
                 self.reset();
                 self.state = State::Escape;
                 self.held.push(byte);
                 start = i;
                 started_here = true;
+                i += 1;
                 continue;
             }
             match self.state {
-                State::Ground => continue,
+                State::Ground => {}
                 State::Escape => {
                     if matches!(byte, b'=' | b'>') {
-                        self.modes.extend([0x1b, byte]);
+                        self.modes.extend_from_slice(&[0x1b, byte]);
                     }
                     self.state = if byte == b'[' { State::CsiStart } else { State::Ground };
                 }
@@ -165,6 +181,7 @@ impl FullScreenScan {
                     self.reset();
                 }
             }
+            i += 1;
         }
         None
     }
@@ -176,10 +193,10 @@ impl FullScreenScan {
 
     fn end_param(&mut self) {
         let mode = u16::try_from(self.param).ok();
-        if mode.is_some_and(|mode| FULL_SCREEN_MODES.contains(&mode)) {
+        if matches!(mode, Some(47 | 1047 | 1049 | 1000 | 1002 | 1003)) {
             self.hit = true;
         }
-        if !mode.is_some_and(|mode| INPUT_MODES.contains(&mode)) {
+        if !matches!(mode, Some(1 | 1004 | 2004 | 1005 | 1006 | 1015)) {
             self.input = false;
         }
         self.param = 0;
