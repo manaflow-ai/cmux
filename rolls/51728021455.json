@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51728021455",
+  "recorded_at": "2026-12-25T05:08:51Z",
+  "reason": "cmux-tui aa301e64e4f9 changes the image's cmux-tui (pinned 16f60ae88f8c)",
+  "dry_run": false,
+  "cmux_tui": "aa301e64e4f99ff0e61f3afe496a9f7161b6deb7",
+  "fixes": [
+    {
+      "sha": "aa301e64e4f99ff0e61f3afe496a9f7161b6deb7",
+      "mergedAt": "2026-12-25T04:36:27Z",
+      "subject": "perf(cmux-critpath): O((N+E) log E) sweep-line drag, Kahn topo sort, and reused NDJSON line buffer (#88649)"
+    },
+    {
+      "sha": "198015000b097764fe136171e92b37c2d82672f7",
+      "mergedAt": "2026-12-24T20:35:43-08:00",
+      "subject": "fix(acpmux): require dir=mux in cli transfer landed() MUX_EVENTS check (#88704)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T05:08:51Z",
+    "snapshot_id": "sh-01c4c2ece2d741269ab66321320611d8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51728021455): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a0180e61883ccce18b26b628eccce6413a69be7e",
+    "image": "cloud-native-auto-aa301e64-51728021455-1",
+    "revision": "ci-51728021455-1",
+    "at": "2026-12-25T05:08:51Z"
+  },
+  "rolled_back": false
+}
