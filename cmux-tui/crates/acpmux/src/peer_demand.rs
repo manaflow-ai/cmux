@@ -335,10 +335,12 @@ impl Peer {
     pub(super) async fn far_rest_turned(&self, was: bool) -> bool {
         let Some(rest) = self.far_rest() else { return std::future::pending().await };
         let mut since = rest.watch();
-        match since.wait_for(|since| since.is_some() != was).await {
-            Ok(_) => !was,
-            Err(_) => std::future::pending().await,
+        let turned = since.wait_for(|since| since.is_some() != was).await.is_ok();
+        if !turned {
+            // The carrier that spoke for it is gone: nothing more is said.
+            std::future::pending::<()>().await;
         }
+        !was
     }
 
     /// While the peer's machine rests, wait undialed until something here asks for the peer (that
@@ -348,7 +350,9 @@ impl Peer {
         let mut stopped = self.stop_changed.subscribe();
         let mut turned = rest.watch();
         let mut waited = false;
-        while let Some(since) = *turned.borrow_and_update() {
+        loop {
+            let resting = *turned.borrow_and_update();
+            let Some(since) = resting else { break };
             if self.asked_since(since) {
                 rest.end();
                 break;
