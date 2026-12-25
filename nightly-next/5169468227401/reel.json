@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "build": "5169468227401",
+  "notes": "notes/5169468227401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 88600,
+      "title": "perf(tests): fork-parallelize and cache 5 slow Linux Python test suites (Wave 2)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88590,
+      "title": "perf(bundle): transcode Onboarding TourHomepage and widget store PNGs to lossless WebP (-705 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88597,
+      "title": "ci tests: the cancel guard reads the prefix form, the crate walk honours default-features",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88592,
+      "title": "chore(perf): tighten cmux-doctor baseline.tsv (-305 fixed findings locked in)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88571,
+      "title": "perf(tests): fork-parallelize and cache 4 slow Linux Python test suites (Wave 1)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88557,
+      "title": "Accept both names of Stack's API as the token issuer",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88591,
+      "title": "perf(scripts): non-Rust syscall wave 2 (0-fork tarfile, byte prefilter, pruned scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88577,
+      "title": "perf(cmux-config): eliminate link_rules URL-parse, double-lowercase, and glob allocation storms",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88581,
+      "title": "fix(next): keep Cmd-Shift-L on the browser new tab page",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88589,
+      "title": "perf(cmux-next): speed up check-ui-text-budget.py (scandir, binary json.loads, single-pass key classify, cached words)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88579,
+      "title": "perf(macos): mark CloudDaemon, Acpmux RPC, git, and hang-report async helpers @concurrent",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88587,
+      "title": "perf(cmux-app-manifest): streaming d_type digest, SWAR hidden-char prefilter, and single-open package validation (Wave 10)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88544,
+      "title": "test: accelerate test_ci_standalone_files & test_ci_step_table",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88585,
+      "title": "fix(ci): include cmux-embed crates in ios-roaming-headless and ios-link-echo-budget inputs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88580,
+      "title": "perf(scripts): non-Rust syscall wave 1 (0-fork /proc, batched git diff/ls-files/cat-file, pruned scandir)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88546,
+      "title": "perf(webviews): hoist and LRU-cache hot per-call RegExp allocations across .ts helpers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88546/hv-be19ab4822d6-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 88570,
+      "title": "perf(acpmux): intern SessionMeta modes, models, agent_capabilities, and agent_info via SharedValue",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88570/hv-a43566da09cb-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 88576,
+      "title": "Swap out cmux-tui/crates/cmux-rd-host of \"perf(cmux-rd-host,cmux-hub-host): replace 20Hz pause/consent polling with Linux inotify and demand-driven socket waits (#88432)\" (post-merge batch: rust-workspaces / cmux-tui/crates/cmux-rd-host red on feat-cmux-next)",
+      "author": "cmux-bot[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88518,
+      "title": "test(agent pane): the menu time header test reads the menu's window, not its glass",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86527,
+      "title": "perf(cef): restore RunTasksByBatches task batching in GPU and renderer subprocesses",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88574,
+      "title": "perf(macos): cache per-row UTType, workspace icon, and MIME lookups",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88552,
+      "title": "Keep the Mac app signed in for a year, not 30 days",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88002,
+      "title": "fix(agent-pane,policy): allowlist _acpmux/pick/next, toolUseId, painter and fix parity.rs base red",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88002/hv-13363d00818e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
