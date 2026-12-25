@@ -22,6 +22,9 @@ import subprocess
 import tempfile
 import time
 import sys
+import io
+import multiprocessing
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -463,5 +466,73 @@ class GuardsRunFromTheBase(unittest.TestCase):
         self.assertIn("matrix.group == 'ci'", steps[0]["if"])
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_test_worker(method_name: str) -> tuple[str, bool, str]:
+    suite = unittest.TestSuite([GuardsRunFromTheBase(method_name)])
+    stream = io.StringIO()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+    return method_name, result.wasSuccessful(), stream.getvalue()
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get("TEST_GUARD_HOOKS_FROM_BASE_SERIAL") == "1"
+        or sys.platform == "win32"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+    ):
+        return
+    names = sorted(unittest.defaultTestLoader.getTestCaseNames(GuardsRunFromTheBase))
+    workers = min(len(names), 4, _available_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    started = time.monotonic()
+    pool = ctx.Pool(processes=workers)
+    try:
+        results = pool.map(_run_test_worker, names, chunksize=1)
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: all map tasks completed and pool closed
+    failed = [(name, output) for name, ok, output in results if not ok]
+    elapsed = time.monotonic() - started
+    for name, output in failed:
+        sys.stderr.write(f"=== FAIL {name} ===\n{output}\n")
+    sys.stderr.write(f"Ran {len(results)} tests in {elapsed:.3f}s (parallel x{workers})\n\n")
+    sys.stderr.write("OK\n" if not failed else f"FAILED (failures={len(failed)})\n")
+    raise SystemExit(0 if not failed else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

@@ -88,16 +88,26 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
 
 
 def tree_key(rev: str) -> str:
-    # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
-    # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
-    shallow = run_bounded(
-        ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
-        check=False, capture_output=True, text=True, timeout=30,
-    ).stdout.strip() == "true"
-    run_bounded(
-        ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
-        check=False, capture_output=True, timeout=120,
+    # Skip the network fetch when rev is HEAD or an immutable 40-char commit SHA already present locally.
+    is_local_immutable = rev == "HEAD" or (len(rev) == 40 and all(c in "0123456789abcdefABCDEF" for c in rev))
+    have_local = (
+        is_local_immutable
+        and run_bounded(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+            check=False, capture_output=True, text=True, timeout=30,
+        ).returncode == 0
     )
+    if not have_local:
+        # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
+        # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
+        shallow = run_bounded(
+            ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+            check=False, capture_output=True, text=True, timeout=30,
+        ).stdout.strip() == "true"
+        run_bounded(
+            ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
+            check=False, capture_output=True, timeout=120,
+        )
     out = run_bounded(
         [sys.executable, str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
         check=False, capture_output=True, text=True, timeout=120,
