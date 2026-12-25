@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.chatFolder" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". The chat named no folder and the machine could not make one for it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعذّر على هذا الجهاز إنشاء مجلد للمحادثة. اختر مجلدًا عليه أو استخدم جهازًا آخر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj uređaj nije mogao napraviti mapu za chat. Odaberite mapu na njemu ili koristite drugi uređaj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Maskinen kunne ikke oprette en mappe til chatten. Vælg en mappe på den, eller brug en anden maskine."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Rechner konnte keinen Ordner für den Chat anlegen. Wähle einen Ordner darauf oder nimm einen anderen Rechner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This machine couldn't make a folder for the chat. Pick a folder on it, or use another machine."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina no pudo crear una carpeta para el chat. Elige una carpeta en ella o usa otra máquina."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cette machine n'a pas pu créer de dossier pour la conversation. Choisissez-y un dossier ou utilisez une autre machine."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questa macchina non ha potuto creare una cartella per la chat. Scegli una cartella su di essa o usa un'altra macchina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このマシンはチャット用のフォルダを作成できませんでした。マシン上のフォルダを選ぶか、別のマシンを使ってください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ម៉ាស៊ីននេះមិនអាចបង្កើតថតសម្រាប់ការជជែកបានទេ។ ជ្រើសថតនៅលើវា ឬប្រើម៉ាស៊ីនផ្សេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 컴퓨터에서 채팅용 폴더를 만들지 못했습니다. 그 컴퓨터의 폴더를 선택하거나 다른 컴퓨터를 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Maskinen kunne ikke lage en mappe til chatten. Velg en mappe på den, eller bruk en annen maskin."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ta maszyna nie mogła utworzyć folderu dla czatu. Wybierz folder na niej albo użyj innej maszyny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esta máquina não conseguiu criar uma pasta para o chat. Escolha uma pasta nela ou use outra máquina."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Эта машина не смогла создать папку для чата. Выберите папку на ней или используйте другую машину."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เครื่องนี้สร้างโฟลเดอร์สำหรับแชทไม่ได้ เลือกโฟลเดอร์ในเครื่องนั้น หรือใช้เครื่องอื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu makine sohbet için klasör oluşturamadı. Üzerinde bir klasör seçin veya başka bir makine kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ця машина не змогла створити папку для чату. Виберіть папку на ній або скористайтеся іншою машиною."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Máy này không tạo được thư mục cho cuộc trò chuyện. Hãy chọn một thư mục trên máy hoặc dùng máy khác."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "这台机器无法为对话创建文件夹。请选择其上的文件夹，或使用其他机器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "這台機器無法為對話建立資料夾。請選擇其上的資料夾，或使用其他機器。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

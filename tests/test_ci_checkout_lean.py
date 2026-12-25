@@ -245,6 +245,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 "/cmux-tui/spec/page-router.json",
                 "/cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
                 "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/start_refusal_codes.json",
                 "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
                 "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
                 "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",

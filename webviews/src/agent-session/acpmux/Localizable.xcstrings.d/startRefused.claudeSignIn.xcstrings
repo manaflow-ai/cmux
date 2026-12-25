@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "startRefused.claudeSignIn" : {
+      "comment" : "Agent pane: a chat did not start and starting it again changes nothing. One short sentence for what is wrong, one for what the person can do. Never \"Try again\". Claude's saved sign-in on the machine is about to expire and only Claude Code there renews it. Keep \"Claude Code\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يحتاج تسجيل دخول Claude على ذلك الجهاز إلى تجديد. افتح Claude Code هناك ثم ابدأ المحادثة مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Prijavu za Claude na tom uređaju treba obnoviti. Otvorite Claude Code tamo, zatim ponovo pokrenite chat."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claudes login på den maskine skal fornyes. Åbn Claude Code der, og start så chatten igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Die Anmeldung von Claude auf diesem Rechner muss erneuert werden. Öffne dort Claude Code und starte dann den Chat erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude's sign-in on that machine needs a refresh. Open Claude Code there, then start the chat again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hay que renovar el inicio de sesión de Claude en esa máquina. Abre Claude Code allí y vuelve a iniciar el chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La connexion de Claude sur cette machine doit être renouvelée. Ouvrez-y Claude Code, puis redémarrez la conversation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "L'accesso di Claude su quella macchina va rinnovato. Apri Claude Code lì, poi avvia di nuovo la chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "そのマシンの Claude のサインインを更新する必要があります。そこで Claude Code を開いてから、チャットを開始し直してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការចូលរបស់ Claude នៅលើម៉ាស៊ីននោះត្រូវការធ្វើឱ្យថ្មី។ បើក Claude Code នៅទីនោះ រួចចាប់ផ្តើមការជជែកម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "해당 컴퓨터의 Claude 로그인을 갱신해야 합니다. 그곳에서 Claude Code를 연 다음 채팅을 다시 시작하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Claudes pålogging på den maskinen må fornyes. Åpne Claude Code der, og start chatten på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Logowanie Claude na tej maszynie wymaga odświeżenia. Otwórz tam Claude Code, a potem ponownie uruchom czat."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O login do Claude nessa máquina precisa ser renovado. Abra o Claude Code lá e inicie o chat de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Вход Claude на этой машине нужно обновить. Откройте там Claude Code, затем начните чат снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "การลงชื่อเข้าใช้ของ Claude บนเครื่องนั้นต้องต่ออายุ เปิด Claude Code ที่นั่น แล้วเริ่มแชทใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O makinede Claude oturumunun yenilenmesi gerekiyor. Orada Claude Code'u açın, sonra sohbeti yeniden başlatın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Вхід Claude на цій машині потрібно оновити. Відкрийте там Claude Code, потім почніть чат знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cần làm mới phiên đăng nhập của Claude trên máy đó. Hãy mở Claude Code ở đó rồi bắt đầu lại cuộc trò chuyện."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "该机器上的 Claude 登录需要刷新。请在那里打开 Claude Code，然后重新启动对话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "該機器上的 Claude 登入需要更新。請在那裡開啟 Claude Code，然後重新啟動對話。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
