@@ -82,6 +82,22 @@ impl Drop for ForcedPendingConnectProbe {
     }
 }
 
+/// The error a refused connection's only line says (`{"type":"refused","code":"server.busy",...}`,
+/// written before the server closes). It answers no request, so it has no `id`; nothing the client
+/// sent was read.
+fn refusal(message: &Value) -> Option<CmuxError> {
+    if message.get("type")?.as_str()? != "refused" || message.get("id").is_some() {
+        return None;
+    }
+    let text = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_string);
+    Some(CmuxError::Protocol {
+        code: text("code")?,
+        message: text("message").unwrap_or_else(|| "the session refused the connection".into()),
+        details: Value::Null,
+        retryable: true,
+    })
+}
+
 pub(crate) struct JsonLineConnection {
     writer: UnixStream,
     reader: BufReader<UnixStream>,
@@ -160,15 +176,28 @@ impl JsonLineConnection {
         if encoded.len() > limit {
             return Err(CmuxError::FrameTooLarge { size: encoded.len(), limit });
         }
-        self.writer
-            .write_all(&encoded)
-            .and_then(|()| self.writer.write_all(b"\n"))
-            .map_err(|error| CmuxError::Connection(format!("socket write failed: {error}")))
+        let written = self.writer.write_all(&encoded).and_then(|()| self.writer.write_all(b"\n"));
+        written.map_err(|error| {
+            // The server may have closed after a line that says why it refused the connection.
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ) && let Err(refused @ CmuxError::Protocol { .. }) = self.recv()
+            {
+                return refused;
+            }
+            CmuxError::Connection(format!("socket write failed: {error}"))
+        })
     }
 
     pub(crate) fn recv(&mut self) -> Result<Value> {
         let frame = self.read_frame()?;
-        serde_json::from_slice(&frame).map_err(|error| CmuxError::Decode(error.to_string()))
+        let message =
+            serde_json::from_slice(&frame).map_err(|error| CmuxError::Decode(error.to_string()))?;
+        match refusal(&message) {
+            Some(refused) => Err(refused),
+            None => Ok(message),
+        }
     }
 
     pub(crate) fn with_read_timeout<T>(
@@ -781,6 +810,42 @@ mod tests {
         let (mut client, mut server) = pair(64);
         server.write_all(b"{\"ok\":true}\r\n").unwrap();
         assert_eq!(client.recv().unwrap(), serde_json::json!({"ok": true}));
+    }
+
+    const REFUSED: &[u8] = b"{\"protocol\":\"cmux.protocol/2\",\"type\":\"refused\",\"code\":\"server.busy\",\"message\":\"the session is at its connection limit\"}\n";
+
+    fn assert_says_why(error: CmuxError) {
+        assert_eq!(error.to_string(), "server.busy: the session is at its connection limit");
+        assert!(matches!(error, CmuxError::Protocol { retryable: true, .. }), "{error:?}");
+    }
+
+    #[test]
+    fn a_refused_connection_says_why_after_the_request_went_out() {
+        let (mut client, mut server) = pair(1024);
+        client.send(&serde_json::json!({"id": 1, "cmd": "identify"})).unwrap();
+        server.write_all(REFUSED).unwrap();
+        // Closed with the request unread: the read after the line is a reset.
+        drop(server);
+        assert_says_why(client.recv().unwrap_err());
+    }
+
+    #[test]
+    fn a_refused_connection_says_why_when_the_request_cannot_go_out() {
+        let (mut client, mut server) = pair(1024);
+        server.write_all(REFUSED).unwrap();
+        drop(server);
+        assert_says_why(client.send(&serde_json::json!({"id": 1, "cmd": "identify"})).unwrap_err());
+    }
+
+    #[test]
+    fn a_connection_that_closed_without_a_word_is_a_failed_write() {
+        let (mut client, server) = pair(1024);
+        drop(server);
+        let error = client.send(&serde_json::json!({"id": 1})).unwrap_err();
+        assert!(
+            matches!(&error, CmuxError::Connection(text) if text.starts_with("socket write failed")),
+            "{error:?}"
+        );
     }
 
     #[test]

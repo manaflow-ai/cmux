@@ -30,7 +30,8 @@ pub(super) enum Failure {
         exit: i32,
     },
     Transport(String),
-    /// The daemon refused the connection before any request ran.
+    /// The daemon refused the connection before any request ran: it is at its connection limit
+    /// ([`REFUSED`] says so to the person).
     Refused,
     /// The request belongs to the app, not the daemon: run this app action
     /// (by id) on this target instead (a browser tab's page zoom).
@@ -39,6 +40,10 @@ pub(super) enum Failure {
         target: String,
     },
 }
+
+/// What [`Failure::Refused`] says: the one reason a daemon refuses a connection, in its own words
+/// (cmux-tui-core `server/listen.rs` `REFUSED_BUSY_LINE`).
+pub(super) const REFUSED: &str = "the session is at its connection limit";
 
 /// Failure while waiting for a typed response. A refusal is a wire-level
 /// connection refusal, rather than a resource error or a broken transport.
@@ -60,7 +65,7 @@ impl Failure {
             Self::Refused => print_local_error(
                 &json!({
                     "code": "session.busy",
-                    "message": "session is busy",
+                    "message": REFUSED,
                     "details": {},
                     "retryable": true,
                 }),

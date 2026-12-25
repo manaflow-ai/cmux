@@ -619,7 +619,7 @@ fn failure_message(failure: super::resolve::Failure) -> String {
             error.get("message").and_then(Value::as_str).unwrap_or("request failed").to_owned()
         }
         Failure::Transport(message) => message,
-        Failure::Refused => "the daemon refused the connection".to_owned(),
+        Failure::Refused => super::resolve::REFUSED.to_owned(),
         Failure::AppAction { action, .. } => format!("{action} needs the cmux app"),
     }
 }
