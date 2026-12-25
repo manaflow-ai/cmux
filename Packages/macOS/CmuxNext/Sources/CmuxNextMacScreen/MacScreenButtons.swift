@@ -185,21 +185,22 @@ final class MacScreenButton: NSButton, MacScreenInked {
     }
 
     /// The title, then the key that presses it, smaller and fainter (SwiftUI's `.secondary` of the label's ink).
+    private static let centeredTruncatingStyle: NSParagraphStyle = {
+        let s = NSMutableParagraphStyle(); s.alignment = .center; s.lineBreakMode = .byTruncatingTail; return s
+    }()
+
     private func title(color: NSColor) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
         let label = NSMutableAttributedString(string: text, attributes: [
             NSAttributedString.Key.foregroundColor: color,
             NSAttributedString.Key.font: labelFont,
-            NSAttributedString.Key.paragraphStyle: paragraph,
+            NSAttributedString.Key.paragraphStyle: Self.centeredTruncatingStyle,
         ])
         guard let hint else { return label }
         let caption = MacScreenType.caption
         label.append(NSAttributedString(string: " " + hint.glyph, attributes: [
             NSAttributedString.Key.foregroundColor: color.withAlphaComponent(color.alphaComponent * 0.5),
             NSAttributedString.Key.font: caption,
-            NSAttributedString.Key.paragraphStyle: paragraph,
+            NSAttributedString.Key.paragraphStyle: Self.centeredTruncatingStyle,
         ]))
         // The gap between the title and its key: `Metrics.space2`, not a space's width.
         let space: CGFloat = NSAttributedString(string: " ", attributes: [NSAttributedString.Key.font: caption]).size().width

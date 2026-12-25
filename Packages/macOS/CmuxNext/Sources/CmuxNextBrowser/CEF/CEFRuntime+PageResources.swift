@@ -10,7 +10,7 @@ extension CEFRuntime {
             return
         }
         let live = livePages
-        let bundledShared = !live && parsed.path.split(separator: "/").first == "__shared"
+        let bundledShared = !live && ["__shared", "locales", "pane-locales"].contains(parsed.path.split(separator: "/").first ?? "")
         let answer = bundledShared ? nil : tab?.pageResources
         let fallback = liveFallback
         // Outside the live loop, the shim's document and imports must use its bundled tree.

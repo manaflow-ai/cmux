@@ -1,5 +1,5 @@
 @testable import CmuxNextAccounts
-import CmuxNextHomeEngine
+import CmuxNextHomeModel
 import CmuxNextSettings
 import Foundation
 import Testing

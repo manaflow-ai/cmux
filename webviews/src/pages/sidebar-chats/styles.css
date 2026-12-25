@@ -23,6 +23,7 @@ body {
   box-sizing: border-box;
   width: 100%;
   overflow: hidden;
+  contain: layout style;
   color: var(--cmux-text);
   cursor: default;
 }
@@ -30,7 +31,6 @@ body {
 .sc-header,
 .sc-row {
   all: unset;
-  position: relative;
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -40,6 +40,7 @@ body {
 }
 
 .sc-header {
+  position: relative;
   flex: none;
   margin: 0;
   height: var(--sc-header);
@@ -50,7 +51,7 @@ body {
 }
 
 .sc-header-name {
-  overflow: hidden;
+  overflow: clip;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -66,6 +67,8 @@ body {
   color: var(--cmux-text-tertiary);
 }
 
+/* Rows stay in normal flow without position:relative or paint containment so Chromium does not allocate
+   per-row PaintLayers or DisplayLock observers across large histories. */
 .sc-row {
   flex: none;
   height: var(--sc-row);
@@ -77,6 +80,7 @@ body {
 /* The place of the rows a slice leaves unmounted (SidebarChats' Spacer sets the height). */
 .sc-spacer {
   flex: none;
+  contain: strict;
 }
 
 .sc-row:hover {
@@ -88,23 +92,43 @@ body {
 }
 
 .sc-mark {
-  position: absolute;
-  left: var(--sc-icon-x);
-  top: 50%;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: var(--sc-icon-box);
   height: var(--sc-icon-box);
-  transform: translateY(-50%);
+  margin-left: var(--sc-icon-x);
   color: var(--cmux-text-secondary);
+}
+
+.sc-mark-bg {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: var(--sc-glyph) var(--sc-glyph);
+}
+
+.sc-mark-account-bg {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: var(--sc-account-glyph) var(--sc-account-glyph);
+}
+
+.sc-mark-mask {
+  background-color: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: var(--sc-account-glyph) var(--sc-account-glyph);
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: var(--sc-account-glyph) var(--sc-account-glyph);
 }
 
 .sc-title {
   flex: 1 1 auto;
   min-width: 0;
-  margin-left: var(--sc-text-x);
-  overflow: hidden;
+  margin-left: calc(var(--sc-text-x) - var(--sc-icon-x) - var(--sc-icon-box));
+  overflow: clip;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--cmux-text);

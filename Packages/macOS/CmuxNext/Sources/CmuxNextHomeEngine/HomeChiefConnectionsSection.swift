@@ -1,50 +1,19 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHomeModel
+public import CmuxNextHomeModel
 
-/// One account the Chief can act through (cmux issue 34263): Gmail or Google Calendar.
-public struct HomeChiefConnection: Equatable, Sendable {
-    public enum Provider: String, CaseIterable, Sendable {
-        case gmail
-        case googleCalendar = "google_calendar"
-    }
+public typealias ChiefOnboardingSetup = CmuxNextHomeModel.ChiefOnboardingSetup
+public typealias ChiefHarnessSetup = CmuxNextHomeModel.ChiefHarnessSetup
+public typealias ChiefSignInStart = CmuxNextHomeModel.ChiefSignInStart
+public typealias HomeChiefConnection = CmuxNextHomeModel.HomeChiefConnection
 
-    public enum State: Equatable, Sendable {
-        case signedOut
-        case unavailable
-        case notConnected
-        case pending
-        case connected(account: String)
-        case needsReauth
-    }
-
-    public var provider: Provider
-    public var state: State
-    /// The person made this connection, so Disconnect may revoke it.
-    public var canDisconnect: Bool
-    /// A Connect or Disconnect of it is running.
-    public var working: Bool
-
-    public init(provider: Provider, state: State, canDisconnect: Bool, working: Bool) {
-        self.provider = provider
-        self.state = state
-        self.canDisconnect = canDisconnect
-        self.working = working
-    }
-
-    public var title: String { view?.title ?? "" }
-
+public extension HomeChiefConnection {
+    var title: String { view?.title ?? "" }
     /// The trailing status words.
-    public var status: String { view?.status ?? "" }
-
+    var status: String { view?.status ?? "" }
     /// The gesture the row's link runs, or nil when it shows none.
-    public var action: Action? { view?.action }
-
-    public enum Action: String, Equatable, Sendable, Decodable {
-        case connect, reconnect, disconnect
-    }
-
+    var action: Action? { view?.action }
     /// Rust's `chief_settings.connectionsView` for this row alone.
     private var view: ChiefConnectionsView.Row? { ChiefConnectionsView.read([self], failed: false)?.rows.first }
 }
@@ -114,22 +83,7 @@ nonisolated struct ChiefConnectionsView: Decodable, Equatable {
 /// follows the app's connection model while it is open.
 @MainActor
 public final class HomeChiefConnectionsSection: NSStackView {
-    public struct Source {
-        /// The rows, read under observation so a finished connect shows at once.
-        public var rows: @MainActor @Sendable () -> (rows: [HomeChiefConnection], failed: Bool)
-        /// Reads the account's connections again (the card opened).
-        public var refresh: @MainActor () -> Void
-        /// Connect (`connect` true) or disconnect `provider`.
-        public var act: @MainActor (_ provider: HomeChiefConnection.Provider, _ connect: Bool) -> Void
-
-        public init(rows: @escaping @MainActor @Sendable () -> (rows: [HomeChiefConnection], failed: Bool),
-                    refresh: @escaping @MainActor () -> Void,
-                    act: @escaping @MainActor (HomeChiefConnection.Provider, Bool) -> Void) {
-            self.rows = rows
-            self.refresh = refresh
-            self.act = act
-        }
-    }
+    public typealias Source = HomeChiefConnectionsSource
 
     /// Set by the app; nil keeps the section hidden.
     public var source: Source? {

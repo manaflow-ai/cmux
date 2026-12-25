@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// Where `cmux.diff.openFile` takes a file of the tab's repository.

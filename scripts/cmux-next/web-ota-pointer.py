@@ -644,6 +644,21 @@ def widens(new, current):
     return all(n >= c for n, c in pairs) and any(n > c for n, c in pairs)
 
 
+def taken_back(new, current):
+    """The entry of CURRENT's `revoked` list NEW is: its commit, or a cmux-tui's bytes (a later commit of the same
+    source tree takes the build an earlier one made). None when it is not on the list, or says why it goes ahead."""
+    if new.get("purpose") != MACHINE_UPDATE or new.get("urgent"):
+        return None
+    listed = set(current.get("revoked") or [])
+    names = [new["commit"], *(files["cmux-tui"]["sha256"] for files in new["targets"].values())]
+    return next((name for name in names if name in listed), None)
+
+
+def held(value):
+    """True for a Cloud machine file a person holds the channel at (cloud-machine-revoke.py revoke, until lift)."""
+    return value.get("purpose") == MACHINE_UPDATE and value.get("held") is True
+
+
 def completes(new, current):
     """True when NEW is CURRENT's commit with more targets and the same bytes (sha256) for every
     binary of every target CURRENT names: a Cloud machine file that adds the aarch64 build to the
@@ -820,6 +835,21 @@ def run(args):
             # A pointer no trusted key covers (a rotated key, a broken upload, a tampered PQ sig) is replaced.
             print(f"replacing the published pointer: {error}", file=sys.stderr)
             return 0
+        # A person took a build back (cloud-machine-revoke.py): the channel stays at that file, its `revoked` list
+        # with it, until the next file that names `held` itself, a wider list or the lift. A new build or the ring
+        # gate's next share would drop the list minutes later.
+        if purpose == MACHINE_UPDATE and ("held" in new or held(current)):
+            if not isinstance(new.get("held"), bool) or new["committed_at"] <= current["committed_at"]:
+                print(f"the published pointer ({current['commit'][:12]}) is held; keeping it until "
+                      "cloud-machine-revoke.py lift", file=sys.stderr)
+                return SKIP
+            return 0
+        # After the lift too: a person decides that a build taken back comes back, never a push or a heal.
+        listed = taken_back(new, current)
+        if listed:
+            print(f"{new['commit'][:12]} was taken back ({listed[:12]} is on the published pointer's list); keeping "
+                  f"{current['commit'][:12]}", file=sys.stderr)
+            return SKIP
         # The same commit's file with more targets completes the published one: the Cloud machine channel
         # is pointed first from the x86_64 leg alone (point-machine-channel-early), then from both Linux
         # legs (point-machine-channel-early-linux). It moves only when every target the published file
