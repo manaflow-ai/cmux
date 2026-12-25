@@ -64,12 +64,15 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
 
     /// The POSIX script (for `SSHCommandLine.script`) that stops the machine's agent daemon for a handoff, as an update restart
     /// (`--restart`): hosted agents keep running for the new run, and a chat waiting on a provider
-    /// retry resumes there (a plain shutdown records `auto_resume_stopped`). An older CLI that does
-    /// not know `--restart` gets `--keep-agents` alone, the way acpmux's own host update falls back
+    /// retry resumes there (a plain shutdown records `auto_resume_stopped`). `--no-handoff`: it exits even where
+    /// `acpmux.v2` `start` restarts in place, else the keyed start after it finds a daemon and refuses. An older CLI
+    /// is asked again without the flag it does not know, as acpmux's own host update does
     /// (`SHUTDOWN_KEEPING_AGENTS` in acpmux `cli/hosts.rs`); any other failure is not retried.
     public static func shutdownKeepingAgents(binary: String) -> String {
-        "out=$(\(binary) acp daemon shutdown --keep-agents --restart </dev/null 2>&1) || case \"$out\" in "
-            + "*\"unexpected argument '--restart'\"*) \(binary) acp daemon shutdown --keep-agents </dev/null ;; esac"
+        let stop = "\(binary) acp daemon shutdown --keep-agents"
+        return "out=$(\(stop) --restart --no-handoff </dev/null 2>&1) || case \"$out\" in "
+            + "*\"unexpected argument '--no-handoff'\"*) \(stop) --restart </dev/null ;; "
+            + "*\"unexpected argument '--restart'\"*) \(stop) </dev/null ;; esac"
     }
 
     /// cx-brq9m: why the handoff after an install leaves this daemon as it is; nil when the keyed

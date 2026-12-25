@@ -78,7 +78,9 @@ pub async fn start_keyed(fd: i32) -> Result<String> {
     not_dumpable().context("make the launcher not dumpable before it reads the person key")?;
     exe_path::check_start()?;
     let path = socket_path();
-    if Client::connect(&path).await.is_ok() {
+    // A listener keeper alone answers no hello: a dial into its queue would wait out the hello's
+    // timeout (15 s) before this start.
+    if !connect::keeper_without_daemon(&home()) && Client::connect(&path).await.is_ok() {
         return Err(anyhow!(
             "a daemon already runs at {}: it holds another person key or none; stop it with `acpmux daemon shutdown --keep-agents`, then start it again with the key",
             path.display()
@@ -100,7 +102,7 @@ pub async fn start_keyed(fd: i32) -> Result<String> {
             return Ok(ready);
         }
         tokio::time::sleep(HANDOVER_RETRY).await;
-        if Client::connect(&path).await.is_ok() {
+        if !connect::keeper_without_daemon(&home()) && Client::connect(&path).await.is_ok() {
             return Err(anyhow!(
                 "a daemon started at {} meanwhile: it holds another person key or none; stop it with `acpmux daemon shutdown --keep-agents`, then start it again with the key",
                 path.display()

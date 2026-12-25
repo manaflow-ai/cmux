@@ -229,6 +229,10 @@ pub enum DaemonCmd {
         /// Signal service restart to clients while stopping for an external updater.
         #[arg(long, conflicts_with = "end_agents")]
         restart: bool,
+        /// With `--restart`: exit even where `acpmux.v2` `start` would restart in place, for a
+        /// caller that starts the next daemon itself (with its own person key).
+        #[arg(long, hide = true, requires = "restart")]
+        no_handoff: bool,
         /// End every agent process too, hosted agents and their hosts included.
         #[arg(long)]
         end_agents: bool,

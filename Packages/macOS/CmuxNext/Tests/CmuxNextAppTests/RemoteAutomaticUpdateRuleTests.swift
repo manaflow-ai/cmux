@@ -77,7 +77,13 @@ import Testing
 @Suite struct RemoteAgentDaemonHandoffCommandTests {
     @Test func theHandoffAsksForAnUpdateRestart() {
         let command = RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: "~/.local/bin/cmux-tui")
-        #expect(command.hasPrefix("out=$(~/.local/bin/cmux-tui acp daemon shutdown --keep-agents --restart </dev/null 2>&1)"))
+        #expect(command.hasPrefix("out=$(~/.local/bin/cmux-tui acp daemon shutdown --keep-agents --restart --no-handoff </dev/null 2>&1)"))
+    }
+
+    /// A machine with `acpmux.v2` `start` restarts in place unless told not to, and the keyed start then refuses.
+    @Test func aCLIWithoutNoHandoffFallsBackToRestart() {
+        let command = RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: "~/.local/bin/cmux-tui")
+        #expect(command.contains(#"*"unexpected argument '--no-handoff'"*) ~/.local/bin/cmux-tui acp daemon shutdown --keep-agents --restart </dev/null ;;"#))
     }
 
     @Test func anOlderCLIWithoutRestartFallsBackToKeepAgents() {

@@ -625,6 +625,54 @@ fn a_failed_check_leaves_the_daemon_serving_and_answers_the_request() {
     stop(child);
 }
 
+/// The app's keyed restart (`daemon shutdown --restart --no-handoff`, then `daemon start
+/// --person-key-fd`): the daemon exits though `start` is on, so the keyed one can start.
+#[test]
+fn no_handoff_exits_though_start_is_on() {
+    let dir = cmux_unix_socket::short_test_dir("amx-hof");
+    let home = dir.path();
+    let socket = home.join("s.sock");
+    config(home, &["start"]);
+    let (mut child, _) = start(daemon_env::acpmux(home), home, &socket);
+    let pid = u64::from(child.id());
+    status_after(&socket, Duration::from_secs(30), |_| true);
+    // Reaped as it exits: the command waits for the pid to be gone.
+    let reaper = std::thread::spawn(move || child.wait().unwrap());
+    let out = daemon_env::acpmux(home)
+        .args(["--json", "daemon", "shutdown", "--keep-agents", "--restart", "--no-handoff"])
+        .env("ACPMUX_HOME", home)
+        .env("ACPMUX_SOCKET", &socket)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(said["stopped"], true, "{said}");
+    reaper.join().unwrap();
+    // The socket may stay, held for the next daemon (`daemon/listener_keeper.rs`): the keyed
+    // start takes it.
+    let mut keyed = daemon_env::acpmux(home)
+        .args(["--json", "daemon", "start", "--person-key-fd", "0"])
+        .env("ACPMUX_HOME", home)
+        .env("ACPMUX_SOCKET", &socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let asked = Instant::now();
+    keyed.stdin.take().unwrap().write_all(format!("{}\n", "ab".repeat(32)).as_bytes()).unwrap();
+    let out = keyed.wait_with_output().unwrap();
+    // Below the 15 s a dial into the keeper's queue waits for a hello.
+    assert!(asked.elapsed() < Duration::from_secs(12), "it waited on the kept socket");
+    let said: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(said["personKey"], true, "{said}");
+    let status = status_after(&socket, Duration::from_secs(30), |_| true);
+    let _ = call(dial(&socket), "_acpmux/shutdown", json!({"reason": "test: daemon_handoff"}));
+    assert_ne!(status["pid"].as_u64(), Some(pid), "{status}");
+}
+
 #[test]
 fn without_start_a_restart_request_exits_as_before() {
     let _ = HERMETIC;
@@ -646,5 +694,9 @@ fn without_start_a_restart_request_exits_as_before() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "{status:?}");
-    assert!(!socket.exists(), "the stop left its socket");
+    // Gone, or held for the next daemon (`daemon/listener_keeper.rs`).
+    assert!(
+        !socket.exists() || home.join("listeners-held.sock").exists(),
+        "the stop left its socket with no keeper"
+    );
 }
