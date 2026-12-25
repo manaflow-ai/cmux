@@ -3550,6 +3550,78 @@ class SideLanes(unittest.TestCase):
                                         head_repository={"full_name": "someone/cmux"})
         self.assertIsInstance(rescue.completed_target(fork, "manaflow-ai/cmux"), str)
 
+    # Run 51581703260 (cmux-next base tier, 2026-12-24): the runner hook refused the daemon tests and the scheme
+    # compile after a 41-minute wait for memory, beside a `cmux-next checks` that was really red. Nothing re-ran them.
+    HOOK_REFUSED = [{"name": "Set up job", "conclusion": "success"}, {"name": "Set up runner", "conclusion": "failure"},
+                    {"name": "Build package and tests", "conclusion": "skipped"}]
+
+    def base_tier_refusal(self, name, number, *, at=60):
+        return {**refused_job(name, seconds=2460, labels=("mac-std",), steps=self.HOOK_REFUSED), "id": number,
+                "started_at": stamp(at), "completed_at": stamp(at + 2460)}
+
+    def base_tier_red_checks(self, *, at=60):
+        red = job("cmux-next checks", status="completed", labels=[BLACKSMITH], runner="bs")
+        red.update(id=1, conclusion="failure", started_at=stamp(at), completed_at=stamp(at + 900),
+                   steps=[{"name": "Set up job", "conclusion": "success"},
+                          {"name": "Fail on any red check", "conclusion": "failure"}])
+        return red
+
+    def follow_base_tier(self, jobs, *, attempt=1, started=0, **overrides):
+        payload = self.dev_daily_completed(**{"run_attempt": attempt, "run_started_at": stamp(started),
+                                              "display_title": f"cmux-next base tier · {HEAD}", **overrides})
+        clock = Clock()
+        api = FakeAPI(clock, lambda seconds: jobs, finished=lambda seconds: True, conclusion="failure",
+                      rerun_jobs=lambda seconds: jobs)
+        api.attempt = attempt
+        code, summary = run_main(api, clock, payload=payload)
+        self.assertEqual(code, 0, summary)
+        return [call for call in api.calls if call.startswith("rerun") or "cancel" in call], summary
+
+    def test_a_refused_base_tier_job_beside_a_real_failure_is_re_run_alone(self):
+        sent, summary = self.follow_base_tier(
+            [self.base_tier_red_checks(), self.base_tier_refusal("cmux-next daemon tests", 2)])
+        # Only the refused job: neither a cancel nor a re-run of the failed jobs, which would retry the red checks.
+        self.assertEqual(sent, ["rerun-job:2"], summary)
+
+    def test_a_base_tier_run_with_only_refusals_re_runs_its_failed_jobs(self):
+        sent, summary = self.follow_base_tier([self.base_tier_refusal("cmux-next daemon tests", 2),
+                                               self.base_tier_refusal("cmux app scheme compile (Debug)", 3)])
+        self.assertEqual(sent, ["rerun-failed"], summary)
+
+    def test_two_refused_base_tier_jobs_take_one_attempt_each(self):
+        # GitHub re-runs one job of a run at a time. Attempt 2 re-ran job 2, which was refused again; job 3 and the red
+        # checks were kept from attempt 1. Job 3, which no attempt has re-run, goes next.
+        kept = [self.base_tier_red_checks(), self.base_tier_refusal("cmux app scheme compile (Debug)", 3)]
+        again = self.base_tier_refusal("cmux-next daemon tests", 2, at=4000)
+        sent, summary = self.follow_base_tier([again, *kept], attempt=2, started=3900)
+        self.assertEqual(sent, ["rerun-job:3"], summary)
+        # Job 2 passed instead: the red checks kept from attempt 1 are still never retried.
+        passed = {**again, "conclusion": "success", "steps": [{"name": "Set up runner", "conclusion": "success"}]}
+        sent, summary = self.follow_base_tier([passed, *kept], attempt=2, started=3900)
+        self.assertEqual(sent, ["rerun-job:3"], summary)
+
+    def test_a_base_tier_run_refused_every_time_stops_at_the_attempt_cap(self):
+        jobs = [self.base_tier_red_checks(), self.base_tier_refusal("cmux-next daemon tests", 2)]
+        for attempt in range(1, rescue.REFUSAL_RESCUE_ATTEMPT + 1):
+            sent, summary = self.follow_base_tier(jobs, attempt=attempt)
+            self.assertEqual(sent, ["rerun-job:2"], f"attempt {attempt}: {summary}")
+        for attempt in (rescue.REFUSAL_RESCUE_ATTEMPT + 1, rescue.REFUSAL_RESCUE_ATTEMPT + 2):
+            sent, summary = self.follow_base_tier(jobs, attempt=attempt)
+            self.assertEqual(sent, [], f"attempt {attempt}: {summary}")
+            self.assertIn(f"not watched: attempt {attempt}", summary)
+
+    def test_a_red_base_tier_run_with_no_refusal_is_not_re_run(self):
+        tests = {**self.base_tier_red_checks(), "id": 2, "name": "cmux-next daemon tests", "labels": ["mac-std"]}
+        sent, summary = self.follow_base_tier([self.base_tier_red_checks(), tests])
+        self.assertEqual(sent, [], summary)
+
+    def test_a_red_pull_request_run_keeps_its_refused_job_red(self):
+        # Its author's next push replaces the run; a re-run would only spend a Mac on a head that is red anyway.
+        sent, summary = self.follow_base_tier(
+            [self.base_tier_red_checks(), self.base_tier_refusal("cmux-next daemon tests", 2)],
+            event="pull_request", pull_requests=[{"number": 26809}])
+        self.assertEqual(sent, [], summary)
+
     def test_a_completed_event_watches_only_cmux_next_and_never_past_the_bots_attempt_three(self):
         clock = Clock()
         api = FakeAPI(clock, lambda seconds: [])
@@ -7624,7 +7696,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(step["env"]["WATCH_RUN_ID"], "${{ inputs.run_id }}")
         self.assertIn("inputs.run_id || github.event.workflow_run.id", self.doc["concurrency"]["group"])
 
-    # A failed cmux-next DEV daily, tip Swift suite or tip daemon suite dispatch, base-branch push or
+    # A failed cmux-next DEV daily, tip Swift suite, tip daemon suite or base tier dispatch, base-branch push or
     # same-repository pull
     # request run, at any attempt (completed_target()).
     COMPLETED_DEV_RUN = (
@@ -7635,7 +7707,8 @@ class Workflow(unittest.TestCase):
         "(github.event.workflow_run.event == 'workflow_dispatch' && "
         "(startsWith(github.event.workflow_run.display_title, 'cmux NEXT DEV daily') || "
         "startsWith(github.event.workflow_run.display_title, 'cmux-next tip Swift suite') || "
-        "startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite')) || "
+        "startsWith(github.event.workflow_run.display_title, 'cmux-next tip daemon suite') || "
+        "startsWith(github.event.workflow_run.display_title, 'cmux-next base tier')) || "
         "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'feat-cmux-next' || "
         "github.event.workflow_run.event == 'pull_request')")
 
@@ -10796,6 +10869,40 @@ class DiskFull(unittest.TestCase):
         self.assertEqual(api.calls.count("rerun-failed"), 1, outcome + "\n" + log)
         self.assertNotIn("cancel", api.calls)
         self.assertIn("ran out of disk", log)
+
+
+STALLED_LOG = (
+    "##[group]Run python3 scripts/cmux-next/swift-test-shards.py\n##[endgroup]\nstarted shard 1\n"
+    "overmac-shell: overmacd GET /leases/om1/exec/ex1?offset=0: timed out; asking again\n"
+    "overmac-shell: machine stalled: no answer in 120s: overmacd GET /leases/om1/exec/ex1?offset=0: timed out\n"
+    "##[error]Process completed with exit code 75.\n")
+
+
+class MachineStalled(unittest.TestCase):
+    """A job whose Mac stopped answering the step wrapper is the runner's, by the same mark as a full disk."""
+
+    def base_suite(self, log, *others):
+        run = dict(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH, status="completed",
+                              conclusion="failure")["workflow_run"], event="workflow_dispatch", pull_requests=[],
+                   head_branch="feat-cmux-next", display_title=f"{rescue.TIP_SWIFT_SUITE_TITLE} \u00b7 abc")
+        clock, lines = Clock(), []
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier(), *others], logs={777: log},
+                            finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+        outcome = rescue.follow(api, rescue.sweep_target(run, "manaflow-ai/cmux", late=False), seconds=90,
+                                queue_rounds="0", now=clock.now, sleep=clock.sleep, log=lines.append)
+        return api, outcome + "\n" + "\n".join(lines)
+
+    def test_a_base_suite_whose_mac_stalled_is_run_again(self):
+        api, log = self.base_suite(STALLED_LOG)
+        self.assertEqual(sum(str(call).startswith("rerun") for call in api.calls), 1, log)
+        self.assertIn("stopped answering on " + SIDE, log)
+
+    def test_a_real_logout_or_a_retry_that_was_answered_is_not_a_stall(self):
+        for line in ("overmac-shell: overmacd POST /leases: HTTP 503: no console user is logged in",
+                     "overmac-shell: overmacd GET /leases/om1: timed out; asking again"):
+            api, log = self.base_suite(f"##[group]Run x\n##[endgroup]\n{line}\n"
+                                       "##[error]Process completed with exit code 1.\n")
+            self.assertFalse([call for call in api.calls if str(call).startswith("rerun")], log)
 
 
 def gates_snapshot(seconds, labels, *, gates_age=0):
