@@ -321,10 +321,63 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _proc_match_cmdline(pattern: str, uid: int | None = None, exclude_self: bool = True) -> list[tuple[int, str]] | None:
+    if sys.platform != "linux" or subprocess.run is not _ORIG_SUBPROCESS_RUN:
+        return None
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    my_pid = os.getpid() if exclude_self else -1
+    hits: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == my_pid:
+                    continue
+                if uid is not None:
+                    try:
+                        if entry.stat(follow_symlinks=False).st_uid != uid:
+                            continue
+                    except OSError:
+                        continue
+                fd = -1
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    raw = os.read(fd, 65536)
+                except OSError:
+                    continue
+                finally:
+                    if fd >= 0:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                if not raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if rx.search(cmd):
+                    hits.append((pid, cmd))
+    except OSError:
+        return None
+    hits.sort(key=lambda item: item[0])
+    return hits
+
+
 def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
     """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
     lines name the bundle's Contents. PATTERN, a pgrep regex, replaces the bundle path. Never this process."""
     match = pattern or str(Path(bundle, "Contents")) + "/"
+    fast = _proc_match_cmdline(match, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [pid for pid, _ in fast]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", match],
                                  capture_output=True, text=True, timeout=10)
@@ -355,6 +408,9 @@ def stop_session_owner() -> tuple[int, str, str]:
 
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
+    fast = _proc_match_cmdline(pattern, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [f"{pid} {cmd}"[:300] for pid, cmd in fast[:40]]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-lf", pattern],
                                  capture_output=True, text=True, timeout=10)
@@ -1124,12 +1180,16 @@ def launch_diagnostics(bundle: str, launcher, since: float) -> dict:
             executable = plistlib.load(handle).get("CFBundleExecutable") or executable
     except (OSError, ValueError):
         pass
-    try:
-        running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
-                                 capture_output=True, text=True, timeout=10)
-        out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
-    except (OSError, subprocess.TimeoutExpired):
-        out["app_pids"] = None
+    fast_app = _proc_match_cmdline(str(Path(bundle, "Contents", "MacOS")), uid=None, exclude_self=True)
+    if fast_app is not None:
+        out["app_pids"] = [pid for pid, _ in fast_app]
+    else:
+        try:
+            running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
+                                     capture_output=True, text=True, timeout=10)
+            out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
+        except (OSError, subprocess.TimeoutExpired):
+            out["app_pids"] = None
     out["socket"] = {"path_exists": os.path.lexists(SOCKET_PATH), "target_exists": os.path.exists(SOCKET_PATH)}
     for stream in ("stdout", "stderr"):
         try:
