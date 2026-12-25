@@ -777,6 +777,10 @@ export function useFolderTrustAsk(
 
   return {
     ask: shownAsk,
+    /// What `ask` is for, as one key: the chat, its folder and agent, and the client's visit
+    /// (`chatKeyOf`). It changes in the render the ask does when any of them changes, so a question
+    /// folds out only where it stood open (trustFold.ts), never over the next chat.
+    chat: shownChat.chat,
     /// acpmux refused a prompt or start of this chat for its folder's trust: the open question
     /// draws now (``trustQuestionDrawn``), not before anything was sent.
     askedOnSend: refusedTrust.current.has(sessionId) || askFromRefusal.current?.sessionId === sessionId,
