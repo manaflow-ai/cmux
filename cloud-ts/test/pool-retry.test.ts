@@ -11,13 +11,16 @@ import { BunSql } from "../server/control/src/sql.ts";
 // about 2,300 times a minute for spares that had been refused: every plane asked again each 10 s, for ever.
 
 class Clock implements PoolClock {
-  now = 0;
+  at = 0;
   spread = 0.5; // the middle: no spread
   private timers: { at: number; fn: () => void }[] = [];
   after(ms: number, fn: () => void) {
-    const t = { at: this.now + ms, fn };
+    const t = { at: this.at + ms, fn };
     this.timers.push(t);
     return () => void (this.timers = this.timers.filter((x) => x !== t));
+  }
+  now() {
+    return this.at;
   }
   random() {
     return this.spread;
@@ -26,16 +29,16 @@ class Clock implements PoolClock {
     return this.timers.length;
   }
   async forward(ms: number) {
-    const end = this.now + ms;
+    const end = this.at + ms;
     for (;;) {
       await settled();
       const next = this.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
       if (!next) break;
       this.timers = this.timers.filter((t) => t !== next);
-      this.now = next.at;
+      this.at = next.at;
       next.fn();
     }
-    this.now = end;
+    this.at = end;
   }
 }
 /** The creates under way have answered (they wait on nothing but promises here). */
@@ -71,7 +74,7 @@ const plane = (answer: (n: number, signIn: string | undefined) => unknown, size:
     capabilities: {},
     async create(o: { owner?: { teamId: string | null } }) {
       const by = requests.getStore();
-      asks.push({ at: clock.now, by, pooled: !o.owner?.teamId });
+      asks.push({ at: clock.at, by, pooled: !o.owner?.teamId });
       const error = answer(asks.length, by);
       if (error) throw error;
       return { providerId: `vm-${asks.length}` };
@@ -127,6 +130,19 @@ test("a new sign-in is tried once, and two devices do not take turns", async () 
   }
   await p.clock.forward(HOUR);
   expect(p.asks.length).toBe(2);
+});
+
+test("a sign-in renewed every minute does not ask every minute: the tries wait up to 10 minutes", async () => {
+  const p = plane(() => statusError(403));
+  await p.first("token-0");
+  for (let minute = 1; minute <= 24 * 60; minute++) {
+    await p.clock.forward(60_000);
+    await p.request(`token-${minute}`);
+  }
+  // 10 minutes apart from the seventh on: 6 an hour while the app is used, where the old rule asked 360 times.
+  expect(p.asks.length).toBeGreaterThan(140);
+  expect(p.asks.length).toBeLessThanOrEqual(150);
+  expect(p.asks.at(-1)!.at - p.asks.at(-2)!.at).toBe(POOL_RETRY_MAX_MS);
 });
 
 test("a new sign-in that is let in fills the pool", async () => {

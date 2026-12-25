@@ -25,6 +25,7 @@ export function finalRefusal(e: unknown): boolean {
 export type PoolClock = {
   /** Runs `fn` once after `ms`; the returned function drops it. */
   after(ms: number, fn: () => void): () => void;
+  now(): number;
   /** 0 up to 1, for the spread. */
   random(): number;
 };
@@ -34,6 +35,7 @@ const processClock: PoolClock = {
     t.unref?.();
     return () => clearTimeout(t as unknown as ReturnType<typeof setTimeout>);
   },
+  now: Date.now,
   random: Math.random,
 };
 
@@ -42,6 +44,9 @@ export class PoolRetry {
   private waiting: (() => void) | undefined;
   private failures = 0;
   private ended = false;
+  /** Final refusals in a row, and when the next new sign-in may be tried: a sign-in renewed each minute is new each minute. */
+  private refusals = 0;
+  private notBefore = 0;
   private readonly refused = new Set<string>();
 
   constructor(
@@ -61,6 +66,9 @@ export class PoolRetry {
     if (finalRefusal(e)) {
       this.stop();
       this.ended = true;
+      // The first new sign-in is tried at once; after that they wait as a temporary error does.
+      this.notBefore = this.refusals ? this.clock.now() + this.wait(this.refusals - 1) : 0;
+      this.refusals++;
       const mark = this.signIn();
       if (mark === undefined) return;
       this.refused.delete(mark);
@@ -69,8 +77,7 @@ export class PoolRetry {
       return;
     }
     if (!this.open) return;
-    const wait = Math.min(POOL_RETRY_MAX_MS, POOL_RETRY_MS * 2 ** Math.min(this.failures++, 16));
-    this.waiting = this.clock.after(Math.round(wait * (1 - POOL_RETRY_SPREAD + 2 * POOL_RETRY_SPREAD * this.clock.random())), () => {
+    this.waiting = this.clock.after(this.wait(this.failures++), () => {
       this.waiting = undefined;
       this.refill();
     });
@@ -78,7 +85,7 @@ export class PoolRetry {
 
   /** A person's request came: after a final refusal their sign-in is tried once, unless it is one already refused. */
   asked() {
-    if (!this.ended) return;
+    if (!this.ended || this.clock.now() < this.notBefore) return;
     const mark = this.signIn();
     if (mark === undefined || this.refused.has(mark)) return;
     this.ended = false;
@@ -89,6 +96,7 @@ export class PoolRetry {
   /** What was refused may go now: a machine was made, taken or deleted. A timed try keeps its time. */
   changed() {
     this.ended = false;
+    this.refusals = 0;
     this.refused.clear();
   }
 
@@ -97,6 +105,12 @@ export class PoolRetry {
     this.stop();
     this.failures = 0;
     this.changed();
+  }
+
+  /** 10 s doubling to 10 minutes, spread. */
+  private wait(n: number) {
+    const ms = Math.min(POOL_RETRY_MAX_MS, POOL_RETRY_MS * 2 ** Math.min(n, 16));
+    return Math.round(ms * (1 - POOL_RETRY_SPREAD + 2 * POOL_RETRY_SPREAD * this.clock.random()));
   }
 
   /** Drops the timed try. */
