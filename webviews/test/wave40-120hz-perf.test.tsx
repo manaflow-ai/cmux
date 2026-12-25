@@ -35,7 +35,7 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { blockWrapOf, setBlockWrap, useBlockWrap } = await import("../src/agent-session/acpmux/conversation/blockWrap");
-const { chatDetailOf, resetChatDetails, setChatDetail, toggleVerbose } =
+const { chatDetailOf, resetChatDetails, setChatDetail, toggleVerbose, useChatDetail } =
   await import("../src/agent-session/acpmux/conversation/chatDetailChoice");
 const { MAX_KNOWN_FORKS_ANY_TURN, forksAnyTurn, resetKnownForksAnyTurnForTests } =
   await import("../src/agent-session/acpmux/conversation/messageMenu");
@@ -186,6 +186,50 @@ describe("Wave 40: 120Hz layout/DOM caching + shared storage & bounded LRU cache
     // Toggling u-209 back restores its remembered pre-verbose level ("thinking"), while oldest u-0 was evicted.
     expect(toggleVerbose("u-209")).toBe("thinking");
     expect(toggleVerbose("u-0")).toBe("verbose");
+  });
+
+  test("chatDetailChoice stays fresh across read -> subscribe -> unsubscribe -> storage restore", async () => {
+    const store = new Map<string, string>();
+    scope.localStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+      clear: () => store.clear(),
+    };
+    const stateA = JSON.stringify({ "s-cycle": "messages" });
+    const stateB = JSON.stringify({ "s-cycle": "verbose" });
+
+    // 1. Listener-free read records storage value A.
+    store.set("cmux.acpmux.detail", stateA);
+    expect(chatDetailOf("s-cycle")).toBe("messages");
+    expect(chatDetailOf("s-cycle")).toBe("messages");
+
+    // 2. Another pane writes B, then first subscriber mounts and replaces `own` with B.
+    store.set("cmux.acpmux.detail", stateB);
+    const host = dom.window.document.createElement("div");
+    dom.window.document.body.append(host);
+    const root = createRoot(host);
+    let rendered: string | undefined;
+    const Probe = () => {
+      rendered = useChatDetail("s-cycle");
+      return <span>{rendered}</span>;
+    };
+    try {
+      await act(async () => {
+        root.render(<Probe />);
+      });
+      expect(rendered).toBe("verbose");
+      // 3. Last subscriber leaves.
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      host.remove();
+    }
+
+    // 4. Another pane restores storage back to A; listener-free read must observe A (not stale B).
+    store.set("cmux.acpmux.detail", stateA);
+    expect(chatDetailOf("s-cycle")).toBe("messages");
   });
 
   test("messageMenu bounds knownForksAnyTurn in LRU order", () => {

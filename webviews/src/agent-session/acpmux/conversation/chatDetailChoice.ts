@@ -147,13 +147,18 @@ function entries(): Map<string, Entry> {
   return mine;
 }
 
+/// Reloads `own` from storage and clears `lastRereadKey` so a later listener-free read cannot
+/// match an older raw-storage snapshot against the newly loaded map.
+function reloadOwn(): Map<string, Pick> {
+  lastRereadKey = undefined;
+  own = reread();
+  return own;
+}
+
 /// The choices. While a level is drawn the storage listener keeps this page's copy current; with none
 /// drawn nothing hears another pane, so a read checks storage's raw strings and re-parses only on change.
 function load(): Map<string, Pick> {
-  if (!own) {
-    own = reread();
-    return own;
-  }
+  if (!own) return reloadOwn();
   if (listeners.size === 0) {
     try {
       const storage = globalThis.localStorage;
@@ -177,7 +182,7 @@ function load(): Map<string, Pick> {
     } catch {
       // Storage unavailable: fall through to reread().
     }
-    own = reread();
+    return reloadOwn();
   }
   return own;
 }
@@ -218,7 +223,7 @@ function writeAll(changes: ReadonlyMap<string, Pick | undefined>): void {
     // The in-memory choice still lasts for this page.
     for (const [sessionId, pick] of changes) rememberUnsaved(sessionId, pick ?? null);
   }
-  own = reread();
+  reloadOwn();
 }
 
 /// Drops the picks the default `fallback` superseded (picked under another default), from storage too,
@@ -239,8 +244,7 @@ function dropSuperseded(fallback: ChatDetail): void {
 function onStorage(event: StorageEvent): void {
   if (event.key !== null && !KEYS.has(event.key)) return;
   rawMapCache.clear();
-  lastRereadKey = undefined;
-  own = reread();
+  reloadOwn();
   for (const listener of listeners) listener();
 }
 
@@ -269,12 +273,15 @@ function notify(): void {
 const subscribe = (listener: () => void) => {
   if (listeners.size === 0 && typeof globalThis.addEventListener === "function") {
     globalThis.addEventListener("storage", onStorage);
-    own = reread();
+    reloadOwn();
   }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
+    if (listeners.size === 0) {
+      lastRereadKey = undefined;
+      globalThis.removeEventListener?.("storage", onStorage);
+    }
   };
 };
 
