@@ -287,7 +287,7 @@ extension MacScreenHomeView {
         case blocked
         /// Online, and a screen this Mac cannot open yet (a Windows PC): one word, no buttons.
         case notViewable
-        /// Offline: the name, dim, and Start cmux when the daemon can do it.
+        /// Offline: the name, dim, and one button, the only thing the row can do then: Start cmux on NAME, when the daemon can.
         case offline
     }
 
@@ -361,9 +361,7 @@ extension MacScreenHomeView {
         case .notViewable:
             (subtitle, subtitleInk, subtitleId, trailing) = (nil, \.tertiary, nil, notViewableWord(device))
         case .offline:
-            // Start cmux on NAME is an offline row's one button: the only thing that row can do now.
-            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil,
-                                                             setup.showsStart ? startButton(device, compact: true) : nil)
+            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil, setup.showsStart ? startButton(device, compact: true) : nil)
         }
         return MacScreenHomeParts.deviceRow(
             glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
