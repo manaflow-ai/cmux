@@ -8,7 +8,8 @@ import os
 /// sessions (contract 2.3, C13b): its ops go through `apps-run` on the local
 /// daemon, and its `cloud.link.changed` events come back on the same
 /// connection as `apps-server-event`.
-package enum CloudAppLinks {
+package struct CloudAppLinks {
+    package init() {}
     private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud")
 
     /// Subscribes `local`'s connection to app events again: the daemon sends
