@@ -2672,11 +2672,8 @@ async fn relay_circuit_close_frame_reaches_the_handshake_error() {
 
     let error = crate::crypto::CryptoError::UnexpectedEof { closed_by: Some(who) };
     let text = error.to_string();
-    assert!(
-        text.starts_with("link closed during handshake: the relay closed the circuit"),
-        "{text}"
-    );
-    // The server reads until this end is gone too.
-    drop(link);
+    let expected = "link closed during handshake: the relay closed the circuit";
+    assert!(text.starts_with(expected), "{text}");
+    drop(link); // The server reads until this end is gone too.
     server.await.unwrap();
 }
