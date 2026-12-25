@@ -120,6 +120,23 @@ struct TerminalPasteHoldTests {
         #expect(await terminal.next() == .upload("/tmp/c.png"), "the next paste starts")
     }
 
+    /// A pane that closes, or an app that quits, during an upload: the upload ends and nothing typed behind it goes out,
+    /// not even the text before a Return. The upload's end is the writer's last act, so nothing can follow it.
+    @Test func closingThePaneEndsTheUploadAndSendsNothingThatWaited() async throws {
+        let clock = ManualClock(), terminal = Harness(clock: clock)
+        terminal.type("cp ")
+        #expect(await terminal.next() == .input("cp "))
+        terminal.paste("/tmp/a.png")
+        #expect(await terminal.next() == .upload("/tmp/a.png"))
+        try await clock.waitForSleeper()
+        terminal.type("folder")
+        terminal.input.send(Self.returnKey)
+        terminal.session.close()
+        #expect(await terminal.next() == .cancelled("/tmp/a.png"))
+        await terminal.io.focusGained()
+        #expect(await terminal.next() == .focused, "something typed went out after the pane closed")
+    }
+
     /// The transfer client gives up after 30 s without an answer. The text typed meanwhile arrives, but no line runs.
     @Test func aTimedOutUploadReleasesTheTextBeforeItsReturn() async throws {
         let clock = ManualClock(), terminal = Harness(clock: clock, upload: .seconds(30), fails: true)
