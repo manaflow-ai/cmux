@@ -2,7 +2,7 @@
 // Wave 31 120Hz frame-time regression tests covering rAF coalescing, passive listeners,
 // duplicate layout-read/DOM-write elimination, shared ResizeObserver consolidation, and O(log N)
 // outline active-heading search across markdown tables, padding selection, follow-cursor,
-// DiffToolbar, BranchBasePicker, headerOverflow, and installScrollEdges.
+// BranchBasePicker, ChiefPage ResizableTextarea, headerOverflow, and installScrollEdges.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, useRef } from "react";
@@ -52,6 +52,10 @@ beforeAll(() => {
     prototype.getClientRects = rects;
     prototype.getBoundingClientRect = box;
   }
+  const elProto = win.Element.prototype as unknown as Record<string, unknown>;
+  elProto.setPointerCapture ??= () => {};
+  elProto.releasePointerCapture ??= () => {};
+  elProto.hasPointerCapture ??= () => true;
 
   nativeRaf = win.requestAnimationFrame.bind(win);
   nativeCaf = win.cancelAnimationFrame.bind(win);
@@ -73,6 +77,9 @@ beforeAll(() => {
 
   const domKeys = [
     "HTMLElement",
+    "HTMLInputElement",
+    "HTMLTextAreaElement",
+    "HTMLSelectElement",
     "Element",
     "Node",
     "Text",
@@ -84,6 +91,7 @@ beforeAll(() => {
     "MutationObserver",
     "DOMParser",
     "DOMRect",
+    "Image",
   ] as const;
   const DefaultRO = class {
     observe() {}
@@ -133,6 +141,17 @@ function withResizeObserver<T>(ctor: unknown, fn: () => Promise<T>): Promise<T> 
     Object.defineProperty(win, "ResizeObserver", { configurable: true, value: prevWin });
     scope.ResizeObserver = prevGlobal;
   });
+}
+
+function pointerEvent(type: string, init: { pointerId?: number; button?: number; clientY: number }): Event {
+  const event = new win.MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: init.button ?? 0,
+    clientY: init.clientY,
+  });
+  Object.defineProperty(event, "pointerId", { configurable: true, value: init.pointerId ?? 1 });
+  return event;
 }
 
 describe("Wave 31 120Hz perf regressions", () => {
@@ -200,97 +219,113 @@ describe("Wave 31 120Hz perf regressions", () => {
     });
   });
 
-  test("DiffToolbar useAnchoredPopover uses passive capture scroll, ignores unrelated scrollers, and rAF-coalesces ancestor scroll/resize", async () => {
+  test("ChiefPage ResizableTextarea coalesces pointermove height writes, dedupes identical heights, flushes on release, and cancels on unmount", async () => {
     setManualFrames(true);
-    const added: Array<{ type: string; options: unknown }> = [];
-    const origAdd = win.addEventListener.bind(win);
-    win.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: unknown) => {
-      added.push({ type, options });
-      return origAdd(type, listener, options as AddEventListenerOptions);
-    }) as typeof win.addEventListener;
+    const { ChiefPage } = await import("../src/pages/home-channels/ChiefPage");
+    const { createStrings } = await import("../src/pages/shared/i18n");
+    const table = (await import("../src/pages/home-channels/generated/strings.json")).default;
+    const strings = createStrings(table, ["en"]);
 
-    try {
-      const { SourceMenu } = await import("../src/DiffToolbar");
-      const outerScroller = win.document.createElement("div");
-      const unrelatedScroller = win.document.createElement("div");
-      const host = win.document.createElement("div");
-      outerScroller.append(host);
-      win.document.body.append(outerScroller, unrelatedScroller);
+    const service = {
+      grants: { tools: [], harnesses: [], selfEdit: [] },
+      create: async () => true,
+      update: async () => true,
+      close: () => {},
+      history: async () => [],
+      undo: async () => ({}),
+      backends: async () => [],
+      harnessIds: async () => [],
+      addBackend: async () => "acme",
+      checkBackend: async () => ({ ok: true, steps: [] }),
+      removeBackend: async () => {},
+    } as never;
 
-      const entry = {
-        id: "unstaged",
-        label: "Unstaged",
-        selected: true,
-        disabled: false,
-        target: { value: "unstaged", label: "Unstaged", url: null, sessionSource: null },
-      };
-      activeRoot = createRoot(host);
-      act(() =>
-        activeRoot!.render(
-          createElement(SourceMenu, {
-            additions: 10,
-            deletions: 2,
-            label: ((k: string) => k) as never,
-            model: {
-              sections: [[entry]],
-              selected: entry,
-            } as never,
-            onSelect: () => {},
-          }),
-        ),
-      );
+    const host = win.document.getElementById("root")!;
+    activeRoot = createRoot(host);
+    await act(async () => {
+      activeRoot!.render(createElement(ChiefPage, { service, strings }));
+      await Promise.resolve();
+    });
+    act(() => {
+      drainFrames();
+    });
 
-      const pill = host.querySelector<HTMLButtonElement>("button")!;
-      let anchorRectCalls = 0;
-      pill.getBoundingClientRect = () => {
-        anchorRectCalls += 1;
-        return {
-          left: 24,
-          top: 10,
-          right: 120,
-          bottom: 40,
-          width: 96,
-          height: 30,
-          x: 24,
-          y: 10,
-          toJSON() {},
-        } as DOMRect;
-      };
+    const resizer = host.querySelector<HTMLSpanElement>(".ce-textarea-resizer")!;
+    const textarea = resizer.previousElementSibling as HTMLTextAreaElement;
+    expect(resizer).toBeTruthy();
+    expect(textarea?.tagName).toBe("TEXTAREA");
 
+    textarea.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 300, bottom: 100, width: 300, height: 100, x: 0, y: 0, toJSON() {} }) as DOMRect;
+
+    let heightWrites = 0;
+    let currentHeight = "";
+    Object.defineProperty(textarea.style, "height", {
+      configurable: true,
+      get: () => currentHeight,
+      set: (value: string) => {
+        heightWrites += 1;
+        currentHeight = value;
+      },
+    });
+
+    // 1. Coalesce 10 pointermove events within one frame into 1 height write.
+    act(() => {
+      resizer.dispatchEvent(pointerEvent("pointerdown", { clientY: 100 }));
+    });
+    for (let step = 1; step <= 10; step++) {
       act(() => {
-        pill.click();
+        resizer.dispatchEvent(pointerEvent("pointermove", { clientY: 100 + step * 5 }));
       });
-
-      const scrollReg = added.find((item) => item.type === "scroll");
-      expect(scrollReg?.options).toEqual({ capture: true, passive: true });
-      act(() => {
-        drainFrames();
-      });
-      const baselineCalls = anchorRectCalls;
-      expect(baselineCalls).toBeGreaterThanOrEqual(1);
-
-      // 20 scroll events on an unrelated scroller (e.g. diff pane) trigger 0 rect reads and 0 rAFs.
-      for (let i = 0; i < 20; i++) {
-        unrelatedScroller.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-      }
-      expect(queuedFrames.size).toBe(0);
-      expect(anchorRectCalls).toBe(baselineCalls);
-
-      // 10 ancestor scroll + resize events within one frame coalesce into 1 reposition rect read on flush.
-      for (let i = 0; i < 5; i++) {
-        outerScroller.dispatchEvent(new win.Event("scroll", { bubbles: false }));
-        win.dispatchEvent(new win.Event("resize"));
-      }
-      expect(anchorRectCalls).toBe(baselineCalls);
-      expect(queuedFrames.size).toBeGreaterThanOrEqual(1);
-
-      act(() => {
-        drainFrames();
-      });
-      expect(anchorRectCalls).toBe(baselineCalls + 1);
-    } finally {
-      win.addEventListener = origAdd;
     }
+    expect(heightWrites).toBe(0);
+    expect(queuedFrames.size).toBe(1);
+    act(() => {
+      flushFrames();
+    });
+    expect(heightWrites).toBe(1);
+    expect(currentHeight).toBe("150px");
+
+    // 2. Repeated moves resolving to the same rounded pixel (150px) trigger 0 redundant writes.
+    for (let i = 0; i < 6; i++) {
+      act(() => {
+        resizer.dispatchEvent(pointerEvent("pointermove", { clientY: 150.2 }));
+      });
+    }
+    act(() => {
+      flushFrames();
+    });
+    expect(heightWrites).toBe(1);
+
+    // 3. Releasing before the queued rAF fires flushes the final height synchronously and cancels the frame.
+    act(() => {
+      resizer.dispatchEvent(pointerEvent("pointermove", { clientY: 190 }));
+    });
+    expect(heightWrites).toBe(1);
+    expect(queuedFrames.size).toBe(1);
+    act(() => {
+      resizer.dispatchEvent(pointerEvent("pointerup", { clientY: 190 }));
+    });
+    expect(heightWrites).toBe(2);
+    expect(currentHeight).toBe("190px");
+    expect(queuedFrames.size).toBe(0);
+
+    // 4. Unmounting while a rAF frame is pending cancels it so no post-unmount write occurs.
+    act(() => {
+      resizer.dispatchEvent(pointerEvent("pointerdown", { clientY: 190 }));
+      resizer.dispatchEvent(pointerEvent("pointermove", { clientY: 260 }));
+    });
+    expect(queuedFrames.size).toBe(1);
+    const writesBeforeUnmount = heightWrites;
+    act(() => {
+      activeRoot!.unmount();
+      activeRoot = undefined;
+    });
+    expect(queuedFrames.size).toBe(0);
+    act(() => {
+      flushFrames();
+    });
+    expect(heightWrites).toBe(writesBeforeUnmount);
   });
 
   test("BranchBasePicker rAF-coalesces ancestor scroll and resize repositioning", async () => {
