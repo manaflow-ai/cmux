@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51764410717",
+  "recorded_at": "2026-12-25T10:08:19Z",
+  "reason": "cmux-tui 2b107a6db09c changes the image's cmux-tui (pinned 1304694d56fd)",
+  "dry_run": false,
+  "cmux_tui": "2b107a6db09c94927e87354994d1f16162f3c173",
+  "fixes": [
+    {
+      "sha": "2b107a6db09c94927e87354994d1f16162f3c173",
+      "mergedAt": "2026-12-25T09:21:44Z",
+      "subject": "test(cmux-tui): the thread budget test counts its baseline once the daemon has started (#88752)"
+    },
+    {
+      "sha": "adb662ee69ef79ea268603f725ff1e94c8197ae7",
+      "mergedAt": "2026-12-25T09:17:09Z",
+      "subject": "perf(cmux-sync): 3-way merge decide_tree, O(A log N) delta_since, zero-clone revision commit/load, and single-pass presence/vv (#88839)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T10:08:19Z",
+    "snapshot_id": "sh-1d173f35c6a44b04af2386a11b778d50",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51764410717): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b76afebb61e07140aba13c01441b5b0e75005312",
+    "image": "cloud-native-auto-2b107a6d-51764410717-1",
+    "revision": "ci-51764410717-1",
+    "at": "2026-12-25T10:08:19Z"
+  },
+  "rolled_back": false
+}
