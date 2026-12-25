@@ -121,6 +121,33 @@ import CmuxNextDesignTokens
         pill.showCount("1 of 4", noMatches: false, canStep: true)
         #expect(pill.stepButtons.allSatisfy { $0.isEnabled })
     }
+
+    @Test func imeMarkedTextKeepsReturnAndEscapeOutOfFindActions() throws {
+        let pill = makePill()
+        var actions: [FindPillAction] = []
+        pill.onAction = { actions.append($0) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 80), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest(); window.contentView = nil }
+        let root = try #require(window.contentView)
+        pill.frame = NSRect(x: 20, y: 20, width: 320, height: FindPillMetrics.height)
+        root.addSubview(pill)
+        #expect(window.makeFirstResponder(pill.field))
+        let editor = try #require(pill.field.currentEditor() as? NSTextView)
+        editor.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        try #require(editor.hasMarkedText())
+
+        #expect(!pill.control(pill.field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(!pill.control(pill.field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(actions.isEmpty, "IME composition must own Return and Escape")
+
+        editor.unmarkText()
+        #expect(pill.control(pill.field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(pill.control(pill.field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(actions == [.next, .close])
+    }
 }
 
 /// The find pill over a see-through window in dark. The pill is the transient glass (a 42 % veil),

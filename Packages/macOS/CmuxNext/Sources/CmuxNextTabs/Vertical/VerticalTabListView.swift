@@ -65,6 +65,7 @@ public final class VerticalTabListView: NSView {
     private var tokenObservation: Task<Void, Never>?
     let hoverTimer = DemandTimer(owner: "VerticalTabList.hoverExpand")
     private(set) lazy var selectionEscape = VerticalTabSelectionEscape(list: self)
+    private(set) lazy var dragGuard = VerticalTabDragGuard(list: self)
     private var trackingArea: NSTrackingArea?
     private var shadowPathCache = TabShadowPathCache()
     var lastSelectedID: TabID?
@@ -107,6 +108,7 @@ public final class VerticalTabListView: NSView {
             observation = nil
             tokenObservation = nil
             selectionEscape.remove()
+            cancelDrag()
             groupEditor.hide()
             endHoverExpansion()
             return
@@ -117,6 +119,7 @@ public final class VerticalTabListView: NSView {
 
     public override func viewDidHide() {
         super.viewDidHide()
+        cancelDrag()
         groupEditor.hide()
     }
 
