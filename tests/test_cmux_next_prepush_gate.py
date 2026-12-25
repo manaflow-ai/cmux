@@ -2754,10 +2754,10 @@ pub fn reset(snapshot: &Snapshot) {
         self.commit("reads one held child" + (f"\n\nProcess-scan-OK: {trailer}" if trailer else ""))
 
     def ci_gate(self, *args):
-        """CI's step "Pushed commits add no violations": the pushed tree's own gate, with no installed copy."""
-        return subprocess.run(["python3", "-I", "scripts/cmux-next/prepush-gate.py", "--only",
-                               "scanners,process-scan-allow", *args], cwd=self.repo, env=self.env, text=True,
-                              capture_output=True)
+        """CI's own run of the pushed tree's gate, with no installed copy: `--base B --head H --advisory` in a pull
+        request's fast gates (cmux_next_fast_gates.py), `--commits RANGE` after a push."""
+        return subprocess.run(["python3", "-I", "scripts/cmux-next/prepush-gate.py", *args], cwd=self.repo,
+                              env={**self.env, "GITHUB_ACTIONS": "true"}, text=True, capture_output=True)
 
     def assert_scan_row_refused(self, *said, ci=True):
         """The hook refuses the push and says each of SAID, and so does CI in both of its forms."""
@@ -2769,7 +2769,7 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn(f"{self.HELD} has ", output)
         for words in said:
             self.assertIn(words, output)
-        for form in (("--base", before, "--head", "HEAD"), ("--commits", f"{before}..HEAD")):
+        for form in (("--base", before, "--head", "HEAD", "--advisory"), ("--commits", f"{before}..HEAD")):
             result = self.ci_gate(*form)
             output = result.stdout + result.stderr
             self.assertNotEqual(result.returncode, 0, output)
@@ -2780,7 +2780,7 @@ pub fn reset(snapshot: &Snapshot) {
         self.commit_scan_row()
         before = self.remote_head()
 
-        ci = [self.ci_gate("--base", before, "--head", "HEAD"), self.ci_gate("--commits", f"{before}..HEAD")]
+        ci = [self.ci_gate("--base", before, "--head", "HEAD", "--advisory"), self.ci_gate("--commits", f"{before}..HEAD")]
         result = self.push()
 
         output = result.stdout + result.stderr
@@ -2845,7 +2845,7 @@ pub fn reset(snapshot: &Snapshot) {
     def test_a_moved_process_scan_row_needs_no_trailer_in_ci(self):
         self.move_the_scan_file(2)
 
-        result = self.ci_gate("--base", "HEAD^", "--head", "HEAD")
+        result = self.ci_gate("--base", "HEAD^", "--head", "HEAD", "--advisory")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
