@@ -15,6 +15,7 @@ import type {
   ToMachine,
   TypedAt,
   TypedFrom,
+  TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { TYPED_MS, newId } from "@cloud-ts/protocol";
@@ -58,11 +59,22 @@ type TermOwner = {
   open?: ToMachine;
   reopen?: ToMachine;
   on?: Link;
+  /** How far this side has what its shell printed. */
+  out?: TermSeq;
   queue?: Waiting[];
   queued?: number;
   dropped?: number;
   closed?: boolean;
 };
+
+/** What of `data` (base64), which begins at `seq`, its client does not have yet: output sent again after a lost link overlaps. */
+function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
+  const end = at + Buffer.byteLength(data, "base64");
+  const have = o.out?.[0] === shell ? o.out[1] : at;
+  if (end <= have) return "";
+  o.out = [shell, end];
+  return have > at ? Buffer.from(data, "base64").subarray(have - at).toString("base64") : data;
+}
 
 /** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
 type Waiting = { msg: ToMachine; typed?: number };
@@ -1273,7 +1285,13 @@ export class Control {
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
         this.wakeLinked(machineId);
-        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null });
+        const terms: Record<string, TermSeq> = {};
+        for (const [termId, o] of this.termOwners) {
+          // Asked for and nothing heard: all of it, whichever shell it is.
+          const has = o.out ?? (o.open ? (["", 0] satisfies TermSeq) : undefined);
+          if (o.machineId === machineId && has) terms[termId] = has;
+        }
+        link.send({ op: "link.seq", seq: this.linkSeq.get(machineId) ?? null, terms });
         if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
         this.linkWaiters.delete(machineId);
@@ -1337,7 +1355,15 @@ export class Control {
       case "term.data":
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
+        const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
+        if (msg.op === "term.data" && msg.seq && owner) {
+          // Which of it its client has is not known here any more: better a gap than all of it twice.
+          if (msg.again && !owner.out && !nothingHeard) return;
+          const data = unheardOf(owner, msg.data, msg.seq);
+          if (data) owner.sub.send({ op: "term.data", termId: msg.termId, data });
+          return;
+        }
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
@@ -1441,14 +1467,14 @@ export class Control {
   }
 
   /** A client socket's subscriptions, without sending a snapshot again. */
-  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string }[] }) {
+  adoptSubscriber(sub: Subscriber, a: { all?: boolean; threads?: string[]; terms?: { termId: string; machineId: string; out?: TermSeq }[] }) {
     if (a.all) this.globalSubs.add(sub);
     for (const id of a.threads ?? []) {
       let set = this.subs.get(id);
       if (!set) this.subs.set(id, (set = new Set()));
       set.add(sub);
     }
-    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub });
+    for (const t of a.terms ?? []) this.termOwners.set(t.termId, { machineId: t.machineId, sub, out: t.out });
   }
 
   /** Threads whose first turn was cancelled before their session start went out. */
@@ -2170,6 +2196,10 @@ export class Control {
 
   // ---------- terminals ----------
 
+  /** How far this side has a terminal's output, for a runtime that keeps it over a loss of memory. */
+  termOut(termId: string): TermSeq | undefined {
+    return this.termOwners.get(termId)?.out;
+  }
   /** The client socket that opened a terminal; only it may drive the terminal. */
   termOwner(termId: string): Subscriber | undefined {
     return this.termOwners.get(termId)?.sub;
@@ -2180,7 +2210,7 @@ export class Control {
    */
   async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
-    const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
+    const o: TermOwner = { machineId, sub, queue: [], queued: 0, out: this.termOwners.get(termId)?.out };
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
     const opening = (async () => {
