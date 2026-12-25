@@ -1,7 +1,8 @@
-public import Foundation
+public import Foundation; public import CmuxNextSettings
 public import CmuxNextCloud
 public import CmuxNextPages
 import os
+import CmuxNextCompat
 
 extension JoinConsentModel {
     /// The Labs switch (`labs.machineJoin`).
@@ -68,9 +69,7 @@ extension JoinConsentModel {
                 JoinConsentPage.Switch(surface: $0.rawValue, title: JoinConsentStrings.title($0), help: JoinConsentStrings.switchHelp($0),
                                        keywords: JoinConsentStrings.searchWords($0), on: consent?.allows($0) == true)
             })
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try? encoder.encode(page)
+        return try? JSONCoders.encodeSnakeCase(page)
     }
 }
 

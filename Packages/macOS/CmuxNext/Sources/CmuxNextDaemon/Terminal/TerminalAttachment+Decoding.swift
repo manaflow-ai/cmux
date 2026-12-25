@@ -104,10 +104,9 @@ extension TerminalAttachment {
     /// The surface named by the first line of an attach (`vt-state`, or the
     /// READY `snapshot` of a snapshot attach); names an `unplaced` target.
     static func initialSurface(name: String, line: Data) -> SurfaceID? {
-        let decoder = WireCoding.decoder()
         switch name {
-        case "vt-state": return try? decoder.decode(VTState.self, from: line).surface
-        case "snapshot": return try? decoder.decode(SurfaceScoped.self, from: line).surface
+        case "vt-state": return try? JSONCoders.decode(VTState.self, from: line).surface
+        case "snapshot": return try? JSONCoders.decode(SurfaceScoped.self, from: line).surface
         default: return nil
         }
     }
@@ -138,7 +137,7 @@ extension TerminalAttachment {
             }
             return DecodedAttachLine(event: .output(frame.payload, colors: nil), frameOffset: frame.offset)
         }
-        let decoder = WireCoding.decoder()
+        return JSONCoders.withDefaultDecoder { decoder in
         do {
             switch name {
             case "vt-state":
@@ -208,6 +207,7 @@ extension TerminalAttachment {
             let count = undecodableLines.add(1, ordering: .relaxed).newValue
             decodeLogger.error("attach line \(name, privacy: .public) failed to decode (\(count) so far)")
             return nil
+        }
         }
     }
 }

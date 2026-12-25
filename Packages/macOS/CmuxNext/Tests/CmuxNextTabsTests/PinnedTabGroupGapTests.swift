@@ -56,10 +56,18 @@ import Testing
             no divider between the pinned tabs and the first normal tab: hidden \(line.isHidden), opacity \(line.opacity), \
             frame \(line.frame), in a layer \(line.superlayer != nil), on \(harness.strip.metrics.showsPinnedDivider)
             """)
+        // The layout's own numbers are equal exactly: the line stands one tab gap from the tabs on both sides.
+        let slots = harness.strip.result, inset = harness.strip.metrics.tabBackgroundInset
+        let (lastPinned, firstNormal) = (try #require(slots.slot(TabID("pin1"))), try #require(slots.slot(TabID("tab0"))))
+        let (tab1, tab2) = (try #require(slots.slot(TabID("tab1"))), try #require(slots.slot(TabID("tab2"))))
+        let laidOutTabGap = tab2.x - tab1.maxX + 2 * inset
+        let laidOutSide = (firstNormal.x - lastPinned.maxX + 2 * inset - divider.width) / 2
+        #expect(abs(laidOutSide - laidOutTabGap) < 0.001, "laid out: \(laidOutSide) pt on each side of the divider, \(laidOutTabGap) pt between tabs")
+        // Drawn, each edge snaps to the half point, so equal gaps can differ by one.
         let before = divider.minX - (try harness.pill("pin1").maxX)
         let after = (try harness.pill("tab0").minX) - divider.maxX
-        #expect(abs(before - tabGap) < 0.5, "last pinned tab to divider \(before) pt, between tabs \(tabGap) pt")
-        #expect(abs(after - tabGap) < 0.5, "divider to first normal tab \(after) pt, between tabs \(tabGap) pt")
+        #expect(abs(before - tabGap) <= 0.5, "last pinned tab to divider \(before) pt, between tabs \(tabGap) pt")
+        #expect(abs(after - tabGap) <= 0.5, "divider to first normal tab \(after) pt, between tabs \(tabGap) pt")
         #expect(divider.width <= 1.01, "divider \(divider.width) pt wide: a hairline")
         #expect(divider.height < harness.strip.metrics.tabHeight, "divider \(divider.height) pt: shorter than a tab")
     }

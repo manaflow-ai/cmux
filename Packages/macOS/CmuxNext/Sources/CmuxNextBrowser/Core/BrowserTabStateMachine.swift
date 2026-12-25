@@ -248,12 +248,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
     /// Scheme-level security. Engines refine it with `.securityChanged` when
     /// they know about mixed content or certificate problems.
     public static func security(for url: URL?) -> BrowserSecurityState {
-        switch url?.scheme?.lowercased() {
-        case "https": .secure
-        case "http": .insecure
-        case "file", "about", "data", "blob": .local
-        default: .none
-        }
+        BrowserSecurityState.security(for: url)
     }
 
     /// The security of a committed page from what the engine knows: mixed
