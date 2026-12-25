@@ -240,6 +240,42 @@ class Merger:
         """Raises Conflict when HEAD does not merge cleanly with TIP; pushes nothing (the --merge-onto route)."""
         self.merge_tree(number, base, tip, head)
 
+    def _has_unobstructed_merge_base(self, tip: str, head: str) -> bool:
+        mb = self.git("merge-base", "--all", tip, head)
+        bases = mb.stdout.split()
+        if mb.returncode != 0 or not bases:
+            return False
+        shallow_out = self.git("rev-parse", "--path-format=absolute", "--git-path", "shallow")
+        shallow_file = Path(shallow_out.stdout.strip()) if shallow_out.returncode == 0 and shallow_out.stdout.strip() else None
+        if not shallow_file or not shallow_file.is_file():
+            return True
+        cuts = set(shallow_file.read_text().split())
+        if not cuts:
+            return True
+        behind = ["--not", *bases] if len(bases) == 1 else []
+        rev_list = self.git("rev-list", tip, head, *behind)
+        return rev_list.returncode == 0 and not cuts.intersection(rev_list.stdout.split())
+
+    def _ensure_merge_base(self, number: int, base: str, tip: str, head: str) -> None:
+        """Progressively deepen a shallow clone until TIP and HEAD share an unobstructed merge base."""
+        if self.git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return
+        if self._has_unobstructed_merge_base(tip, head):
+            return
+        for flag in ("--deepen=200", "--deepen=1000", "--unshallow"):
+            if self.git("rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+                break
+            pr_head_ref.fetch_pull_heads(
+                lambda specs, f=flag: self.git(
+                    "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q",
+                    f, self.remote, *specs,
+                ),
+                [f"refs/heads/{base}", pr_head_ref.spec(number)],
+                {int(number): head},
+            )
+            if self._has_unobstructed_merge_base(tip, head):
+                return
+
     def merge_tree(self, number: int, base: str, tip: str, head: str) -> str:
         """The tree of TIP merged with HEAD, made in the clone after fetching both; Conflict when it does not merge."""
         if not self.repo_dir:
@@ -254,6 +290,7 @@ class Merger:
         for sha in (tip, head):
             if self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
                 raise RuntimeError(f"{sha[:12]} is not in {self.repo_dir} after the fetch")
+        self._ensure_merge_base(number, base, tip, head)
         tree = self.git("merge-tree", "--write-tree", tip, head)
         if tree.returncode == 1:
             raise Conflict(tree.stdout.strip().splitlines()[1:4] if tree.stdout else [])

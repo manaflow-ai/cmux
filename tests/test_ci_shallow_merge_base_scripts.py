@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+# test-category: guard why=Shallow CI clones deepen to the merge base before git merge / merge-tree instead of failing with unrelated histories
+"""Shallow clones progressively deepen to the merge base before merging PR head onto base.
+
+Covers the cmux-infra CI scripts laid onto ci-infra/stable:
+- cmux/scripts/ci/feat-parity-check.sh (required_base + lg_newer_tip + lg_merge)
+- cmux/scripts/ci/merged_compile_gate.py (Merger.merge_tree / Merger.make / Merger.conflicts)
+- cmux/scripts/ci/ci_receipt.py (merge_worktree)
+- cmux/scripts/ci/cmux_next_fast_gates.py (deepen)
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_CI = ROOT / "cmux" / "scripts" / "ci"
+FEAT_PARITY = SCRIPTS_CI / "feat-parity-check.sh"
+
+if str(SCRIPTS_CI) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_CI))
+import ci_receipt  # noqa: E402
+import cmux_next_fast_gates as fast_gates  # noqa: E402
+import merged_compile_gate  # noqa: E402
+
+
+CI_STEPS_STUB = """\
+import sys
+TABLE = "t"
+def load(table): return table
+def controller_land_gates(table, changed): return ["noop"]
+if __name__ == "__main__":
+    sys.exit(0)
+"""
+
+
+def clean_git_env() -> dict[str, str]:
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith("GIT_"):
+            env.pop(key, None)
+    return env
+
+
+def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=check,
+        capture_output=True,
+        text=True,
+        env=clean_git_env(),
+        timeout=60,
+    )
+
+
+def build_diverged_origin(
+    tmp: Path,
+    *,
+    base_commits: int = 10,
+    newer_tip_commits: int = 0,
+    conflict: bool = False,
+) -> tuple[Path, str, str, str, str]:
+    """Create a bare origin where `pr` forks from `feat-cmux-next`, `recorded` is `base_commits` ahead,
+    and `feat-cmux-next` tip is `newer_tip_commits` further ahead of `recorded`.
+
+    Returns (origin_bare_path, fork_sha, head_sha, recorded_sha, tip_sha).
+    """
+    origin = tmp / "origin.git"
+    seed = tmp / "seed"
+    git(tmp, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(tmp, "clone", "-q", origin.as_uri(), str(seed))
+    git(seed, "checkout", "-q", "-b", "feat-cmux-next")
+
+    (seed / "scripts" / "ci").mkdir(parents=True)
+    (seed / "scripts" / "ci" / "ci_steps.py").write_text(CI_STEPS_STUB)
+    (seed / "shared.txt").write_text("line1\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-qm", "root")
+    for idx in range(1, 60):
+        git(seed, "commit", "--allow-empty", "-qm", f"pre-fork {idx}")
+    fork = git(seed, "rev-parse", "HEAD").stdout.strip()
+
+    git(seed, "checkout", "-q", "-b", "pr", fork)
+    if conflict:
+        (seed / "shared.txt").write_text("pr conflict\n")
+    else:
+        (seed / "pr_only.txt").write_text("pr change\n")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-qm", "pr commit")
+    head = git(seed, "rev-parse", "HEAD").stdout.strip()
+    git(seed, "push", "-q", "origin", "pr")
+    git(seed, "push", "-q", "origin", f"{head}:refs/pull/7/head")
+
+    git(seed, "checkout", "-q", "feat-cmux-next")
+    for idx in range(1, base_commits + 1):
+        if idx == base_commits and conflict:
+            (seed / "shared.txt").write_text("base conflict\n")
+        else:
+            (seed / "base_log.txt").write_text(f"base {idx}\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", f"base {idx}")
+    recorded = git(seed, "rev-parse", "HEAD").stdout.strip()
+
+    for idx in range(1, newer_tip_commits + 1):
+        (seed / "newer_log.txt").write_text(f"newer {idx}\n")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-qm", f"newer {idx}")
+    tip = git(seed, "rev-parse", "HEAD").stdout.strip()
+    git(seed, "push", "-q", "origin", "feat-cmux-next")
+    return origin, fork, head, recorded, tip
+
+
+class FeatParityShallowMergeBaseTests(unittest.TestCase):
+    def _run_land_gates(self, work: Path, recorded: str) -> subprocess.CompletedProcess:
+        env = dict(clean_git_env(), CMUX_CI_STEP_KEY="test")
+        return subprocess.run(
+            ["bash", str(FEAT_PARITY), "land-gates", recorded],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    def test_land_gates_newer_tip_depth25_retruncation_recovers_and_merges_cleanly(self) -> None:
+        """Exact repro of #88482 / #88514: PR 28 commits behind recorded base, base moved 3 commits ahead.
+
+        required_base fetches recorded at --depth=50 (finds merge base), then lg_newer_tip fetches the moved
+        tip at --depth=25 (re-truncating .git/shallow above the merge base 31 commits back). Without deepening
+        before git merge, both lg_merge "$now" and fallback lg_merge "$tip" fail with
+        `fatal: refusing to merge unrelated histories` and falsely blame a clean PR.
+        """
+        with tempfile.TemporaryDirectory(prefix="shallow-parity-retrunc-") as d:
+            tmp = Path(d)
+            origin, fork, head, recorded, _tip = build_diverged_origin(
+                tmp, base_commits=28, newer_tip_commits=3, conflict=False
+            )
+            work = tmp / "pool"
+            git(tmp, "init", "-q", str(work))
+            git(work, "remote", "add", "origin", origin.as_uri())
+            git(work, "fetch", "--no-recurse-submodules", "-q", "--no-tags", "--depth=1", "origin", head)
+            git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
+
+            res = self._run_land_gates(work, recorded)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f"base: {fork} (merge base of {recorded})", res.stdout)
+            self.assertIn("feat-parity-check: green", res.stdout)
+            self.assertNotIn("unrelated histories", res.stderr)
+
+    def test_land_gates_shallow_depth2_clean_pr_deepens_and_merges(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-parity-d2-") as d:
+            tmp = Path(d)
+            origin, fork, head, recorded, _tip = build_diverged_origin(
+                tmp, base_commits=10, newer_tip_commits=0, conflict=False
+            )
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "pr", origin.as_uri(), str(work))
+            git(work, "fetch", "--no-recurse-submodules", "-q", "--no-tags", "--depth=2", "origin", "feat-cmux-next")
+            self.assertEqual(git(work, "rev-parse", "--is-shallow-repository").stdout.strip(), "true")
+            self.assertNotEqual(git(work, "merge-base", recorded, head, check=False).returncode, 0)
+
+            res = self._run_land_gates(work, recorded)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f"base: {fork} (merge base of {recorded})", res.stdout)
+            self.assertIn("feat-parity-check: green", res.stdout)
+            self.assertNotIn("unrelated histories", res.stderr)
+
+    def test_land_gates_shallow_depth2_real_conflict_still_fails_fast(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-parity-conflict-") as d:
+            tmp = Path(d)
+            origin, _fork, head, recorded, _tip = build_diverged_origin(
+                tmp, base_commits=28, newer_tip_commits=3, conflict=True
+            )
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "pr", origin.as_uri(), str(work))
+            git(work, "fetch", "--no-recurse-submodules", "-q", "--no-tags", "--depth=2", "origin", "feat-cmux-next")
+
+            res = self._run_land_gates(work, recorded)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn(f"error: {head} does not merge cleanly into {recorded}; update the branch", res.stderr)
+            self.assertNotIn("unrelated histories", res.stderr)
+
+
+class MergedCompileGateShallowTests(unittest.TestCase):
+    def test_merger_make_shallow_depth2_clean_pr_deepens_and_creates_merge(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-mcg-") as d:
+            tmp = Path(d)
+            origin, _fork, head, _recorded, tip = build_diverged_origin(tmp, base_commits=10, conflict=False)
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "feat-cmux-next", origin.as_uri(), str(work))
+            git(work, "config", "user.name", "t")
+            git(work, "config", "user.email", "t@t")
+
+            merger = merged_compile_gate.Merger(str(work))
+            commit = merger.make(7, "feat-cmux-next", tip, head)
+            self.assertRegex(commit, r"^[0-9a-f]{40}$")
+            parents = git(work, "rev-list", "--parents", "-n", "1", commit).stdout.split()[1:]
+            self.assertEqual(parents, [tip, head])
+
+    def test_merger_make_shallow_depth2_conflicting_pr_still_raises_conflict(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-mcg-conflict-") as d:
+            tmp = Path(d)
+            origin, _fork, head, _recorded, tip = build_diverged_origin(tmp, base_commits=10, conflict=True)
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "feat-cmux-next", origin.as_uri(), str(work))
+
+            merger = merged_compile_gate.Merger(str(work))
+            with self.assertRaises(merged_compile_gate.Conflict):
+                merger.make(7, "feat-cmux-next", tip, head)
+
+
+class CiReceiptAndFastGatesShallowTests(unittest.TestCase):
+    def test_ci_receipt_merge_worktree_shallow_depth2_local_unpushed_pr(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-receipt-") as d:
+            tmp = Path(d)
+            origin, _fork, _head, _recorded, tip = build_diverged_origin(tmp, base_commits=10, conflict=False)
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "pr", origin.as_uri(), str(work))
+            (work / "local_only.txt").write_text("local\n")
+            git(work, "add", "local_only.txt")
+            git(work, "commit", "-qm", "local unpushed commit")
+            local_head = git(work, "rev-parse", "HEAD").stdout.strip()
+
+            into = tmp / "merged"
+            base = ci_receipt.merge_worktree(work, "origin", local_head, into)
+            self.assertEqual(base, tip)
+            self.assertTrue((into / "local_only.txt").is_file())
+            self.assertTrue((into / "base_log.txt").is_file())
+
+    def test_ci_receipt_merge_worktree_shallow_depth2_conflicting_pr_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-receipt-conflict-") as d:
+            tmp = Path(d)
+            origin, _fork, head, _recorded, _tip = build_diverged_origin(tmp, base_commits=10, conflict=True)
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "pr", origin.as_uri(), str(work))
+            into = tmp / "merged"
+
+            with self.assertRaises(SystemExit) as ctx:
+                ci_receipt.merge_worktree(work, "origin", head, into)
+            msg = str(ctx.exception)
+            self.assertIn("does not merge cleanly into feat-cmux-next", msg)
+            self.assertNotIn("unrelated histories", msg)
+
+    def test_fast_gates_deepen_skips_unshallow_once_repo_is_complete(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="shallow-fg-complete-") as d:
+            tmp = Path(d)
+            origin = tmp / "origin.git"
+            seed = tmp / "seed"
+            git(tmp, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
+            git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            git(tmp, "clone", "-q", origin.as_uri(), str(seed))
+            git(seed, "checkout", "-q", "-b", "feat-cmux-next")
+            for i in range(4):
+                (seed / "a.txt").write_text(f"{i}\n")
+                git(seed, "add", "a.txt")
+                git(seed, "commit", "-qm", f"a {i}")
+            base = git(seed, "rev-parse", "HEAD").stdout.strip()
+            git(seed, "push", "-q", "origin", "feat-cmux-next")
+            git(seed, "checkout", "-q", "--orphan", "orphan")
+            git(seed, "rm", "-rf", "-q", ".")
+            (seed / "o.txt").write_text("orphan\n")
+            git(seed, "add", "o.txt")
+            git(seed, "commit", "-qm", "orphan")
+            orphan = git(seed, "rev-parse", "HEAD").stdout.strip()
+            git(seed, "push", "-q", "origin", "orphan")
+
+            work = tmp / "work"
+            git(tmp, "clone", "-q", "--no-local", "--depth=1", "--branch", "feat-cmux-next", origin.as_uri(), str(work))
+            git(work, "fetch", "--no-recurse-submodules", "-q", "--depth=1", "origin", orphan)
+            fast_gates.deepen(work, "origin", [base, orphan], orphan, base)
+            self.assertEqual(git(work, "rev-parse", "--is-shallow-repository").stdout.strip(), "false")
+
+
+if __name__ == "__main__":
+    unittest.main()

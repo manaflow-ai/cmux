@@ -681,7 +681,13 @@ def merge_worktree(repo: Path, remote: str, head: str, into: Path) -> str:
     git(repo, "fetch", "--no-tags", "--quiet", "--refmap=", *depth, remote, f"+refs/heads/{BRANCH}:{ref}")
     base = git(repo, "rev-parse", ref).stdout.strip()
     # The tested commit's own history is cut at depth 2 too: deepen both sides until they meet.
-    gates.deepen(repo, remote, [f"+refs/heads/{BRANCH}:{ref}", head], head, base)
+    # When HEAD is local-only (not yet pushed to REMOTE), fall back to deepening the base branch alone.
+    try:
+        gates.deepen(repo, remote, [f"+refs/heads/{BRANCH}:{ref}", head], head, base)
+    except SystemExit:
+        if gates.deep_enough(repo, head, base):
+            raise
+        gates.deepen(repo, remote, [f"+refs/heads/{BRANCH}:{ref}"], head, base)
     git(repo, "worktree", "prune")
     add_full_worktree(repo, into, base)
     merged = git(into, *MERGE_IDENTITY, "merge", "--no-ff", "--no-edit", "--quiet", head, check=False)

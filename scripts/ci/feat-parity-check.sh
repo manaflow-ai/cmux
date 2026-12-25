@@ -442,16 +442,56 @@ _git_fetch_negotiated() { # REMOTE REF NEGOTIATION_TIP [EXTRA_FETCH_ARGS...]
   fi
   git -C "$root" fetch --no-recurse-submodules --quiet --no-tags     ${extra[@]+"${extra[@]}"} "$remote" ${ref_args[@]+"${ref_args[@]}"}
 }
-required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
-  local base="$1" shallow=false remote head merged
-  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && shallow=true
-  # A pool worker's checkout is `git init` plus a depth-1 fetch of the head, so it has no origin remote. Use the
-  # worker's configured Git base when present, otherwise the public repository. A normal checkout keeps its origin.
+parity_remote() {
+  local remote
   remote="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
   if [[ -z "$remote" ]]; then
     remote="${CMUX_CI_STEP_GIT_BASE:-https://github.com}"
     [[ "$remote" == */cmux || "$remote" == */cmux.git ]] || remote="${remote%/}/manaflow-ai/cmux.git"
   fi
+  printf '%s\n' "$remote"
+}
+has_unobstructed_merge_base() { # BASE HEAD: 0 when BASE and HEAD share a merge base with no shallow cut above it
+  local bases shallow_file n_bases
+  bases="$(git -C "$root" merge-base --all "$1" "$2" 2>/dev/null)" || return 1
+  [[ -n "$bases" ]] || return 1
+  shallow_file="$(git -C "$root" rev-parse --path-format=absolute --git-path shallow 2>/dev/null || true)"
+  [[ -n "$shallow_file" && -s "$shallow_file" ]] || return 0
+  n_bases="$(printf '%s\n' "$bases" | wc -l | tr -d ' ')"
+  if [[ "$n_bases" -eq 1 ]]; then
+    ! git -C "$root" rev-list "$1" "$2" --not "$bases" 2>/dev/null | grep -qFxf "$shallow_file"
+  else
+    ! git -C "$root" rev-list "$1" "$2" 2>/dev/null | grep -qFxf "$shallow_file"
+  fi
+}
+deepen_merge_base() { # REMOTE BASE HEAD: progressively deepen shallow $root until BASE and HEAD meet
+  local remote="$1" base="$2" head="$3" flag
+  has_unobstructed_merge_base "$base" "$head" && return 0
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] || {
+    git -C "$root" merge-base "$base" "$head" >/dev/null 2>&1
+    return $?
+  }
+  for flag in --deepen=200 --deepen=1000 --unshallow; do
+    [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] || break
+    # Deepen both sides together first; if the remote lacks one SHA (e.g. a local-only commit or a server
+    # refusing arbitrary SHAs), fall back to deepening base (or base branch) and head individually.
+    if ! git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$base" "$head" 2>/dev/null; then
+      git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$base" 2>/dev/null ||
+        git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "refs/heads/$requiredChecksBranch" 2>/dev/null || true
+      if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+        git -C "$root" fetch --no-recurse-submodules --quiet --no-tags "$flag" "$remote" "$head" 2>/dev/null || true
+      fi
+    fi
+    has_unobstructed_merge_base "$base" "$head" && return 0
+  done
+  git -C "$root" merge-base "$base" "$head" >/dev/null 2>&1
+}
+required_base() { # BASE: fetch it when the checkout lacks it, then print the merge base (or BASE)
+  local base="$1" shallow=false remote head merged
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && shallow=true
+  # A pool worker's checkout is `git init` plus a depth-1 fetch of the head, so it has no origin remote. Use the
+  # worker's configured Git base when present, otherwise the public repository. A normal checkout keeps its origin.
+  remote="$(parity_remote)"
   head="$(git -C "$root" rev-parse HEAD)"
   have_base() { git -C "$root" cat-file -e "$base^{commit}" 2>/dev/null; }
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
@@ -482,10 +522,7 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
     _git_fetch_negotiated "$remote" "$head" "$base" --deepen=50 || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    _git_fetch_negotiated "$remote" "$base" "$head" --deepen=150 || true
-    _git_fetch_negotiated "$remote" "$head" "$base" --deepen=150 || true
-    merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
+    deepen_merge_base "$remote" "$base" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   fi
   echo "base: HEAD and $base share no history here; comparing with $base itself" >&2
@@ -694,6 +731,18 @@ if [[ "$mode" == land-gates ]]; then
     fi
   fi
   lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
+    # Ensure shallow clones have an unobstructed merge base before `git merge`: e.g. lg_newer_tip's --depth=25 fetch
+    # can re-truncate .git/shallow above HEAD's fork point, causing git merge to fail with "refusing to merge
+    # unrelated histories" and falsely blame a clean PR as a conflict.
+    if [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] \
+        && ! has_unobstructed_merge_base "$1" "$head"; then
+      deepen_merge_base "$(parity_remote)" "$1" "$head" || true
+      if ! git -C "$root" merge-base "$1" "$head" >/dev/null 2>&1 \
+          && [[ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+        echo "land-gates: could not deepen shallow clone to find merge-base of $head and $1" >&2
+        exit 3
+      fi
+    fi
     git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
     git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
     git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||

@@ -405,10 +405,12 @@ def deepen(repo: Path, remote: str, wants: list[str], head: str, base: str) -> N
     for depth in DEEPEN_STEPS:
         if deep_enough(repo, head, base):
             return
+        if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return
         started = time.monotonic()
         deepen_fetch(repo, remote, f"--deepen={depth}", wants)
         log(f"fast-gates: deepened by {depth} in {time.monotonic() - started:.1f}s")
-    if not deep_enough(repo, head, base):
+    if not deep_enough(repo, head, base) and git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
         started = time.monotonic()
         deepen_fetch(repo, remote, "--unshallow", wants)
         log(f"fast-gates: unshallowed in {time.monotonic() - started:.1f}s")
