@@ -79,7 +79,7 @@ final class HostPressurePopoverView: NSView {
         let title = level == .critical ? HostPressureStrings.criticalTitle : HostPressureStrings.warningTitle
         stack.addArrangedSubview(label(title, font: Typography.bodyEmphasized, ink: .primary))
         if gaugeStyle != .off, let gauges = verdict?.gauges, !gauges.isEmpty {
-            let view = HostPressureGaugesView(gauges: gauges, style: gaugeStyle, width: Self.width - 2 * Metrics.space3)
+            let view = HostPressureGaugesView(gauges: gauges, style: gaugeStyle, width: Self.width - 2 * Metrics.space3, theme: HostPressureGaugeTheme(space1: Metrics.space1, space2: Metrics.space2, captionFont: Typography.caption, captionDigitsFont: Typography.captionDigits, makeLabel: { text, font, ink, color in let l = ThemedLabel(labelWithString: text); l.font = font; l.ink = ink == .primary ? .primary : ink == .secondary ? .secondary : .tertiary; l.themeColor = color; return l }, barColors: { v, level in v.performWithTheme { (Palette.groupFill.cgColor, (level == "critical" ? Palette.danger : level == "warn" ? Palette.attention : Palette.success).cgColor) } }, chipFill: { $0.performWithTheme { Palette.groupFill.cgColor } }, levelColor: { $0 == "critical" ? Palette.danger : $0 == "warn" ? Palette.attention : Palette.success }))
             stack.addArrangedSubview(view)
             stack.setCustomSpacing(Metrics.space3, after: view)
         }

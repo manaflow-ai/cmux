@@ -1,7 +1,6 @@
 public import CmuxNextActions
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextSettings
-public import CmuxNextSidebar
 
 /// What the sidebar's Now Playing card (cx-ouoxo) shows and controls: the
 /// playing cmux browser tab today (`BrowserTabsNowPlaying`); system Now

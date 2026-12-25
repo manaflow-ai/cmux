@@ -1,0 +1,44 @@
+public import AppKit
+
+/// Theme hooks supplied by the composition root so `CmuxNextHostPressureUI` does not depend on `CmuxNextDesign`.
+@MainActor
+public struct HostPressureGaugeTheme {
+    public enum Ink { case primary, secondary, tertiary }
+    public var space1: CGFloat
+    public var space2: CGFloat
+    public var captionFont: NSFont
+    public var captionDigitsFont: NSFont
+    public var makeLabel: (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField
+    public var barColors: (NSView, String) -> (track: CGColor, fill: CGColor)
+    public var chipFill: (NSView) -> CGColor
+    public var levelColor: (String) -> NSColor
+
+    public init(space1: CGFloat = 4, space2: CGFloat = 8,
+                captionFont: NSFont = .systemFont(ofSize: NSFont.smallSystemFontSize),
+                captionDigitsFont: NSFont = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+                makeLabel: @escaping (String, NSFont, Ink, (() -> NSColor)?) -> NSTextField = Self.defaultLabel,
+                barColors: @escaping (NSView, String) -> (track: CGColor, fill: CGColor) = Self.defaultBarColors,
+                chipFill: @escaping (NSView) -> CGColor = { _ in NSColor.quaternaryLabelColor.cgColor },
+                levelColor: @escaping (String) -> NSColor = Self.defaultLevelColor) {
+        self.space1 = space1; self.space2 = space2; self.captionFont = captionFont; self.captionDigitsFont = captionDigitsFont
+        self.makeLabel = makeLabel; self.barColors = barColors; self.chipFill = chipFill; self.levelColor = levelColor
+    }
+
+    public static let `default` = HostPressureGaugeTheme()
+
+    private static func defaultLevelColor(_ level: String) -> NSColor {
+        switch level { case "critical": .systemRed; case "warn": .systemOrange; default: .systemGreen }
+    }
+
+    private static func defaultBarColors(_ view: NSView, _ level: String) -> (CGColor, CGColor) {
+        (NSColor.quaternaryLabelColor.cgColor, defaultLevelColor(level).cgColor)
+    }
+
+    private static func defaultLabel(_ text: String, _ font: NSFont, _ ink: Ink, _ color: (() -> NSColor)?) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = font
+        label.textColor = color?() ?? { switch ink { case .primary: .labelColor; case .secondary: .secondaryLabelColor; case .tertiary: .tertiaryLabelColor } }()
+        return label
+    }
+}
+

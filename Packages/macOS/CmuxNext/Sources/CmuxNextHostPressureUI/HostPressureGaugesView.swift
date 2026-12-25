@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesign
 public import CmuxNextHostPressure
 public import CmuxNextHostPressureTunables
 
@@ -8,26 +7,26 @@ public import CmuxNextHostPressureTunables
 /// (cmux-host-budget `gauges.rs`: percent, level and its numbers); this only draws them, in one of
 /// three design versions (`hostPressure.gauges`, off by default).
 public final class HostPressureGaugesView: NSStackView {
-    public init(gauges: [HostPressureGauge], style: HostPressureGaugeStyle, width: CGFloat) {
+    public init(gauges: [HostPressureGauge], style: HostPressureGaugeStyle, width: CGFloat, theme: HostPressureGaugeTheme = .default) {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = style == .compact ? Metrics.space1 : Metrics.space2
+        spacing = style == .compact ? theme.space1 : theme.space2
         setAccessibilityIdentifier("cmux.hostPressure.gauges")
         switch style {
         case .off: break
         case .bars, .meters:
             // Every row's percent column is as wide as the widest percent, so "1,217%" shows whole and the bars
             // still line up (a fixed 44 pt cut a CPU at 1,217% to "1,21…").
-            let percentWidth = max(gauges.map { Self.percentWidth($0.percent) }.max() ?? 0, 44)
+            let percentWidth = max(gauges.map { Self.percentWidth($0.percent, theme: theme) }.max() ?? 0, 44)
             for gauge in gauges {
-                addArrangedSubview(Self.row(gauge, segmented: style == .meters, width: width, percentWidth: percentWidth))
+                addArrangedSubview(Self.row(gauge, segmented: style == .meters, width: width, percentWidth: percentWidth, theme: theme))
             }
         case .compact:
             // Three chips a line: five gauges fit in two lines of the popover's width.
             for start in stride(from: 0, to: gauges.count, by: 3) {
-                let line = NSStackView(views: gauges[start ..< min(start + 3, gauges.count)].map(Self.chip))
-                line.spacing = Metrics.space1
+                let line = NSStackView(views: gauges[start ..< min(start + 3, gauges.count)].map { Self.chip($0, theme: theme) })
+                line.spacing = theme.space1
                 addArrangedSubview(line)
             }
         }
@@ -37,14 +36,14 @@ public final class HostPressureGaugesView: NSStackView {
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The name, the bar and its percent on one line; the numbers behind it under the bar.
-    private static func row(_ gauge: HostPressureGauge, segmented: Bool, width: CGFloat, percentWidth: CGFloat) -> NSView {
-        let name = label(HostPressureGaugeStrings.name(gauge.kind), font: Typography.caption, ink: .secondary)
-        let percent = label(percentText(gauge.percent), font: Typography.captionDigits, ink: .primary)
+    private static func row(_ gauge: HostPressureGauge, segmented: Bool, width: CGFloat, percentWidth: CGFloat, theme: HostPressureGaugeTheme) -> NSView {
+        let name = label(HostPressureGaugeStrings.name(gauge.kind), font: theme.captionFont, ink: .secondary, theme: theme)
+        let percent = label(percentText(gauge.percent), font: theme.captionDigitsFont, ink: .primary, theme: theme)
         percent.alignment = .right
-        let bar = HostPressureGaugeBar(gauge: gauge, segments: segmented ? 10 : 0)
-        let detail = label(gauge.detail, font: Typography.caption, ink: .tertiary)
+        let bar = HostPressureGaugeBar(gauge: gauge, segments: segmented ? 10 : 0, theme: theme)
+        let detail = label(gauge.detail, font: theme.captionFont, ink: .tertiary, theme: theme)
         let grid = NSGridView(views: [[name, bar, percent], [NSView(), detail, NSView()]])
-        grid.columnSpacing = Metrics.space2
+        grid.columnSpacing = theme.space2
         grid.rowSpacing = 0
         grid.rowAlignment = .none
         grid.row(at: 0).yPlacement = .center
@@ -61,12 +60,11 @@ public final class HostPressureGaugesView: NSStackView {
     }
 
     /// "CPU 80%": the name in secondary ink and the percent in its level's color.
-    private static func chip(_ gauge: HostPressureGauge) -> NSView {
-        let name = label(HostPressureGaugeStrings.name(gauge.kind), font: Typography.caption, ink: .secondary)
-        let value = label(percentText(gauge.percent), font: Typography.captionDigits, ink: .primary)
+    private static func chip(_ gauge: HostPressureGauge, theme: HostPressureGaugeTheme) -> NSView {
+        let name = label(HostPressureGaugeStrings.name(gauge.kind), font: theme.captionFont, ink: .secondary, theme: theme)
         let level = gauge.level
-        value.themeColor = { HostPressureGaugeBar.color(level) }
-        let chip = HostPressureGaugeChip(views: [name, value])
+        let value = label(percentText(gauge.percent), font: theme.captionDigitsFont, ink: .primary, theme: theme, color: { theme.levelColor(level) })
+        let chip = HostPressureGaugeChip(views: [name, value], theme: theme)
         chip.themedToolTip = gauge.detail
         chip.setAccessibilityElement(true)
         chip.setAccessibilityLabel("\(HostPressureGaugeStrings.name(gauge.kind)) \(percentText(gauge.percent)), \(gauge.detail)")
@@ -75,18 +73,16 @@ public final class HostPressureGaugesView: NSStackView {
     }
 
     /// The width the row's percent label needs for this percent, its text field insets included.
-    static func percentWidth(_ percent: Double) -> CGFloat {
-        ceil(label(percentText(percent), font: Typography.captionDigits, ink: .primary).fittingSize.width)
+    static func percentWidth(_ percent: Double, theme: HostPressureGaugeTheme = .default) -> CGFloat {
+        ceil(label(percentText(percent), font: theme.captionDigitsFont, ink: .primary, theme: theme).fittingSize.width)
     }
 
     static func percentText(_ percent: Double) -> String {
         (percent / 100).formatted(.percent.precision(.fractionLength(0)))
     }
 
-    private static func label(_ text: String, font: NSFont, ink: ThemeInk) -> ThemedLabel {
-        let label = ThemedLabel(labelWithString: text)
-        label.font = font
-        label.ink = ink
+    private static func label(_ text: String, font: NSFont, ink: HostPressureGaugeTheme.Ink, theme: HostPressureGaugeTheme, color: (() -> NSColor)? = nil) -> NSTextField {
+        let label = theme.makeLabel(text, font, ink, color)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
@@ -101,8 +97,10 @@ final class HostPressureGaugeBar: NSView {
     private let level: String
     private let segments: Int
     private let fills: [CALayer]
+    private let theme: HostPressureGaugeTheme
 
-    init(gauge: HostPressureGauge, segments: Int) {
+    init(gauge: HostPressureGauge, segments: Int, theme: HostPressureGaugeTheme) {
+        self.theme = theme
         fraction = CGFloat(min(max(gauge.percent / 100, 0), 1))
         level = gauge.level
         self.segments = segments
@@ -121,22 +119,13 @@ final class HostPressureGaugeBar: NSView {
 
     override var wantsUpdateLayer: Bool { true }
 
-    /// normal, warn, critical: the theme's success, attention and danger colors.
-    @MainActor static func color(_ level: String) -> NSColor {
-        switch level {
-        case "critical": Palette.danger
-        case "warn": Palette.attention
-        default: Palette.success
-        }
-    }
-
     override func layout() {
         super.layout()
         needsDisplay = true
     }
 
     override func updateLayer() {
-        let (track, fill) = performWithTheme { (Palette.groupFill.cgColor, Self.color(level).cgColor) }
+        let (track, fill) = theme.barColors(self, level)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -170,15 +159,13 @@ final class HostPressureGaugeBar: NSView {
 
 /// A compact gauge: its name and percent on the theme's group fill.
 final class HostPressureGaugeChip: NSStackView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-    }
-
-    convenience init(views: [NSView]) {
-        self.init(frame: .zero)
+    private let theme: HostPressureGaugeTheme
+    init(views: [NSView], theme: HostPressureGaugeTheme) {
+        self.theme = theme
+        super.init(frame: .zero)
         setViews(views, in: .leading)
-        spacing = Metrics.space1
-        edgeInsets = NSEdgeInsets(top: 2, left: Metrics.space2, bottom: 2, right: Metrics.space2)
+        spacing = theme.space1
+        edgeInsets = NSEdgeInsets(top: 2, left: theme.space2, bottom: 2, right: theme.space2)
         wantsLayer = true
     }
 
@@ -189,6 +176,6 @@ final class HostPressureGaugeChip: NSStackView {
 
     override func updateLayer() {
         layer?.cornerRadius = bounds.height / 2
-        layer?.backgroundColor = performWithTheme { Palette.groupFill.cgColor }
+        layer?.backgroundColor = theme.chipFill(self)
     }
 }

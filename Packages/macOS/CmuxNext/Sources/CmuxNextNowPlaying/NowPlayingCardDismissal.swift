@@ -1,5 +1,5 @@
+public import CmuxNextCompat
 public import Observation
-public import CmuxNextSidebar
 
 /// Whether the sidebar's Now Playing card is put away (u2437): its x and its
 /// menu's Hide hide it for the media it shows until other media starts; Hide
