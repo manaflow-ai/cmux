@@ -91,8 +91,16 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// in this turn. Begun at `sessionWillBegin`, after the lift, nothing stood under the finger between the menu
     /// preview going and the session beginning (the autoscroll clip at c761c8b7: the card gone about 100 ms, then
     /// shown a finger's move away; the UIKit list's cell went on at once).
+    ///
+    /// The system's lift is the row menu's too: under its menu's preview, or its menu, the row is the menu's, and the
+    /// drag lifts it when a move begins the session (`sessionWillBegin`). Lifted here, the drag source showed in its
+    /// slot at `dragSourceOpacity` under the menu for as long as the menu showed (the rename clip at f6e38116: the
+    /// row's time and the end of its line beside the platter at half contrast; at d6ef20ba the engine's lifted card),
+    /// where the collection view's slot is empty, and the owner held its models from that lift (`listCanDrag`). Since
+    /// the system draws the lifted row (`dragPreviewIsSystems`), nothing is missing under the finger until then.
     public func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating,
                                 session: UIDragSession) {
+        if let id = systemDragStart?.rowID, menuPreviewsShown[id] != nil || menusShown.contains(id) { return }
         beginSystemDrag(at: session.location(in: self))
         animator.addCompletion { [weak self] position in
             // A lift let go before any move: no session began, and the row goes back.
