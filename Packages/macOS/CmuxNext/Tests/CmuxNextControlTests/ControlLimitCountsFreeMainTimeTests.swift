@@ -73,9 +73,10 @@ import Testing
         let (busy, free) = AsyncStream.makeStream(of: Void.self)
         async let others: Void = time.counting { for await _ in busy {} }
         while !time.isRunning { await Task.yield() }
+        let call = ControlCall(request: ControlRequest(id: "1", method: "action.run", params: [:]), snapshot: router.snapshots.current,
+                               connection: ControlConnectionID(rawValue: 1), deadline: .now, engineStartMark: time.mark)
         let settled = await router.settle(ControlActionRun(outcome: .ran, work: [work]), scope: ControlCommandScope(idempotencyKey: nil),
-                                          action: "probe", method: "action.run", deadline: .now + .milliseconds(100),
-                                          uncounted: time, replyBy: { .now })
+                                          action: "probe", call: call, deadline: .now + .milliseconds(100))
         free.finish()
         await others
         if case .failure(let error) = settled { Issue.record("\(error)") }

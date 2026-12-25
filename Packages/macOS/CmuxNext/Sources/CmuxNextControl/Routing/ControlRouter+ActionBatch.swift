@@ -170,8 +170,7 @@ extension ControlRouter {
             if applied == 0, work.work.isEmpty { failure = failure.notRun() }
             if wait, applied > 0 {
                 // The ops before it ran: the reply comes once they settled, as a run's would.
-                _ = await settle(work, scope: scope, action: refused.action, method: call.method, deadline: call.deadline,
-                                 uncounted: call.engineStartMark.clock, replyBy: { call.movedDeadline })
+                _ = await settle(work, scope: scope, action: refused.action, call: call, deadline: call.deadline)
             }
             if let key { idempotency.finish(key, with: .failure(failure)) }
             throw failure
@@ -188,8 +187,7 @@ extension ControlRouter {
         // Unstructured on purpose (as `action.run`): a request that times out or does not wait
         // answers while the batch keeps settling; the key stays pending until it settled.
         let settling = Task { [self] () -> ControlIdempotencyCache.Outcome in
-            let settled = await settle(work, scope: scope, action: "action.batch", method: call.method, deadline: settleDeadline,
-                                       uncounted: call.engineStartMark.clock, replyBy: { call.movedDeadline })
+            let settled = await settle(work, scope: scope, action: "action.batch", call: call, deadline: settleDeadline)
             let value = await Self.resultValue(of: work.results)
             let result = settled.map { snapshot -> JSONValue in
                 var reply = reply
