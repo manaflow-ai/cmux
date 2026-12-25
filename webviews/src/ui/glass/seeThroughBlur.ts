@@ -610,14 +610,14 @@ function activateSeeThroughBlur(
       if (!entry) {
         const filter = createHoleFilter(doc, `cmux-see-through-blur-${++nextId}`);
         svg.append(filter);
-        entry = { filter, key: "" };
+        writeHoleFilter(filter, box, hole);
+        entry = { filter, key };
         covered.set(target, entry);
         let holes = holesOn.get(target);
         if (!holes) holesOn.set(target, (holes = new Map()));
         holes.set(self, { owner, filter: filter.id });
         writeHoles(target);
-      }
-      if (entry.key !== key) {
+      } else if (entry.key !== key) {
         writeHoleFilter(entry.filter, box, hole);
         entry.key = key;
       }
