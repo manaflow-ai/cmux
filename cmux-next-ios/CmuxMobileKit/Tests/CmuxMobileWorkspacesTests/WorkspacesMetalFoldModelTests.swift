@@ -179,6 +179,41 @@ import UIKit
         }
     }
 
+    /// A group whose every member needs you has no run in Recent: a fold of it builds the model whole (its header, if
+    /// any, is an empty group's), and the model is the one a whole build makes.
+    @Test func aFoldOfAGroupWithNoRunInRecentBuildsWhole() throws {
+        try Self.withMetalList {
+            let now = Date()
+            let store = AppStore.mock(now: now)
+            store.workspaces = Self.rows(400, now: now).map { row in
+                var row = row
+                if row.group?.id == "g7" { row.needsAttention = true }
+                return row
+            }
+            let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+            let host = Host(store: store, creator: creator)
+            let probe = ListApplyProbe.shared
+            probe.counting = true
+            defer {
+                host.close()
+                probe.counting = false
+                _ = probe.takeCounts()
+            }
+            _ = probe.takeCounts()
+            for collapsed in [true, false] {
+                let group = try #require(store.workspace(id: "w175")?.group)
+                creator.setGroupCollapsed(group, on: Self.macID, collapsed)
+                for _ in 0..<3 { Host.settle() }
+                let counts = probe.takeCounts()
+                #expect((counts["ws.model.fold"] ?? 0) == 0, "a group with no run in Recent was folded in place: \(counts)")
+                let after = try #require(host.model)
+                let whole = try #require(Self.wholeModel(store, creator))
+                #expect(Self.sameList(after, whole), "the model differs from a whole build (collapsed: \(collapsed))")
+                _ = probe.takeCounts()
+            }
+        }
+    }
+
     /// A workspace the Mac adds first in its order and then closes, at n5000 (the list bench's insert-remove): the
     /// Metal list's model makes the new row and the row whose Move Up it changes, no other, keeps every other row's
     /// item, and is the model a whole build makes each time.

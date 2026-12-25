@@ -17,12 +17,19 @@ enum WorkspacesListFoldPatch {
     /// Folds or opens, in `model`'s "recent" section, each run of `sections` with a changed row (`changed`) whose
     /// header shows another fold than its group now has. `row` makes an opened run's rows. Nil when the model is not
     /// the one a whole build made of these runs before the fold (a header or a run's rows not where they would be,
-    /// a window that is not the whole list): the caller builds it whole.
+    /// a window that is not the whole list), or when a changed row's group has no run in Recent (every member needs
+    /// you: its header is an empty group's, read from the Mac's groups): the caller builds it whole.
     @MainActor
     static func apply(to model: inout WorkspacesListModel, sections: [RecentSection], changed: Set<String>,
-                      row: (Workspace) -> WorkspaceRowModel) -> Change? {
+                      workspace: (String) -> Workspace?, row: (Workspace) -> WorkspaceRowModel) -> Change? {
         guard !model.hasMore, model.rowsBefore == 0, model.rowsAfter == 0,
               let recent = model.sections.firstIndex(where: { $0.id == "recent" }) else { return nil }
+        var runs: Set<String> = []
+        for section in sections { if let group = section.group { runs.insert("\(section.macID)\u{1F}\(group.id)") } }
+        for id in changed {
+            guard let ws = workspace(id) else { continue }
+            if let group = ws.group, !runs.contains("\(ws.macID)\u{1F}\(group.id)") { return nil }
+        }
         // Taken out while it changes: the last model holds the same array, so it is copied once, not per edit.
         var keys = model.sections[recent].items
         model.sections[recent].items = []

@@ -792,7 +792,8 @@ public struct WorkspacesList: View {
                 guard metalSwitch == "on" || WorkspacesMetalList.isOn, inbox.isMacOrder, !patch.moved,
                       pages.lowerBound == 0, pages.upperBound >= WorkspacesListPages.wholeListPages else { return false }
                 let canArchive = creator.archiveTest()
-                guard let change = WorkspacesListFoldPatch.apply(to: &model, sections: inbox.recentSections, changed: patch.rows, row: { ws in
+                guard let change = WorkspacesListFoldPatch.apply(to: &model, sections: inbox.recentSections, changed: patch.rows,
+                                                                   workspace: { inbox.workspace($0) }, row: { ws in
                     rowModel(ws, inbox, input.names, rights: input.rights[ws.macID] ?? .none, pending: input.pending,
                              tracks: input.tracks, canArchive: canArchive)
                 }) else { return false }
