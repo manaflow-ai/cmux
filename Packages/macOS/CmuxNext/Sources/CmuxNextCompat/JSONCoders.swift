@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 public import Foundation
 
 /// Thread-local cached `JSONEncoder` and `JSONDecoder` instances for hot IPC, FFI, and model paths.
@@ -43,7 +47,13 @@ public nonisolated struct JSONCoders {
 
     private static let tlsKey: pthread_key_t? = {
         var key = pthread_key_t()
-        let status = pthread_key_create(&key) { raw in Unmanaged<Storage>.fromOpaque(raw).release() }
+        let status = pthread_key_create(&key) { raw in
+            #if canImport(Darwin)
+            Unmanaged<Storage>.fromOpaque(raw).release()
+            #else
+            if let raw { Unmanaged<Storage>.fromOpaque(raw).release() }
+            #endif
+        }
         return status == 0 ? key : nil
     }()
 

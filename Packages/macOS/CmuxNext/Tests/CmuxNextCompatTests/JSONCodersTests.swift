@@ -5,22 +5,22 @@ import Testing
 /// Verifies that `JSONCoders` cached thread-local encoders and decoders match fresh `JSONEncoder`
 /// and `JSONDecoder` byte-for-byte across every formatting/strategy variant, concurrent tasks,
 /// short-lived pthreads, and re-entrant custom `Encodable` implementations.
-struct JSONCodersTests {
-    private struct Sample: Codable, Equatable, Sendable {
+nonisolated struct JSONCodersTests {
+    nonisolated private struct Sample: Codable, Equatable, Sendable {
         let zetaKey: String
         let alphaURL: String
         let count: Int
         let date: Date
     }
 
-    private struct FloatSample: Encodable, Sendable {
+    nonisolated private struct FloatSample: Encodable, Sendable {
         let pos: Double
         let neg: Double
         let nan: Double
         let ok: Double
     }
 
-    private struct ReentrantEnvelope: Encodable, Sendable {
+    nonisolated private struct ReentrantEnvelope: Encodable, Sendable {
         let rawInner: Data
 
         func encode(to encoder: any Encoder) throws {
