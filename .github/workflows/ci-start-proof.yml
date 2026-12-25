@@ -1,0 +1,91 @@
+name: ci lay build and start proof
+
+# A throwaway branch's proof for the lay order fix: one full release-shaped build of every shipped Unix target with
+# the current scripts/ci. It calls the build workflow alone and passes no secrets, so nothing it makes can be
+# published, signed or saved to a shared cache; its artifacts expire after one day. The two write rights are the ones
+# the called workflow declares for its attestation job, which attest_packages false keeps from running.
+on:
+  push:
+    branches:
+      - lane/ci-start-proof
+
+permissions: {}
+
+concurrency:
+  group: ci-start-proof
+  cancel-in-progress: false
+
+jobs:
+  build-linux:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    with:
+      version: 0.0.0-lay-proof.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: linux
+      lto: fat
+      release_profile: nightly
+      build_cmux_rd: true
+      darwin_builder: linux
+      linux_runner: cmux-linux
+      nightly_runner: true
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      attest_packages: false
+
+  build-darwin:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    with:
+      version: 0.0.0-lay-proof.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: macos
+      lto: fat
+      release_profile: nightly
+      build_cmux_rd: true
+      darwin_builder: linux
+      linux_runner: cmux-linux
+      nightly_runner: true
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      attest_packages: false
+
+  # Starts what the two jobs above built, from this same run's artifacts: version, one daemon, one terminal, acpmux.
+  start:
+    needs: [build-linux, build-darwin]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux, artifact: cmux-tui-aarch64-unknown-linux-musl}
+          - {runner: ubuntu-24.04, target: x86_64-unknown-linux, artifact: cmux-tui-x86_64-unknown-linux-musl}
+          - {runner: macos-15, target: aarch64-apple-darwin, artifact: cmux-tui-aarch64-apple-darwin}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci-start-proof
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: raw
+      - name: Start them
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p new; for f in raw/*; do b="$(basename "$f")"; cp "$f" "new/${b%-"$TARGET"*}"; done; chmod +x new/*; ls -l new
+          uname -sm; mkdir -p /tmp/smk; bash ci-start-proof/start.sh "$PWD/new" /tmp/smk | tee out.txt
+          echo "tailscale strings in cmux-tui: $(strings -a new/cmux-tui | grep -c 'tailscale.com/' || true)"
+          grep -q '^smk-42' out.txt; grep -q 'local server stopped' out.txt; grep -q 'acpmux rc 0' out.txt
