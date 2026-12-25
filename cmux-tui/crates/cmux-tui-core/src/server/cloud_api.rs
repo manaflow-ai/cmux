@@ -76,9 +76,6 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerSlackAwake
             | Op::CloudOwnerAccount
             | Op::CloudOwnerFlags
-            | Op::CloudOwnerTurnCheckpoint
-            | Op::CloudOwnerTurnRewind
-            | Op::CloudOwnerTurns
             | Op::CloudPreviewsRefresh
             | Op::CloudPreviewsCreateLink
             | Op::CloudPreviewsRevokeLink
