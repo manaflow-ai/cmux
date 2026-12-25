@@ -18,19 +18,22 @@ impl Hub {
             return;
         }
         let dir = agent_host::hosts_dir();
-        let Ok((good, _)) = agent_host::load_records(&dir) else { return };
         let off = self.off_latch();
-        let retry: Vec<_> =
-            good.into_iter().filter(|(_, r)| sessions.contains(&r.session_id)).collect();
-        tracing::info!(count = retry.len(), "retrying agent host adoptions whose hello was late");
-        futures_util::stream::iter(retry)
-            .for_each_concurrent(8, |(_, record)| {
+        tracing::info!(
+            count = sessions.len(),
+            "retrying agent host adoptions whose hello was late"
+        );
+        futures_util::stream::iter(sessions)
+            .for_each_concurrent(8, |session| {
                 let (dir, off) = (&dir, &off);
                 async move {
                     if self.shutting_down() {
                         return;
                     }
-                    let session = record.session_id.clone();
+                    // A host may have exited or changed since the first hello.
+                    let Ok(Some(Ok(record))) = agent_host::load_record(dir, &session) else {
+                        return;
+                    };
                     let late = agent_host::link::with_hello_budget(
                         agent_host::link::ADOPT_HELLO_BUDGET,
                         self.adopt_record(dir, record, off),
