@@ -1,7 +1,22 @@
 package import AppKit
 import CmuxNextDesign
-package import CmuxNextSettings
 package import WebKit
+
+package enum WindowSnapshotReport: Sendable {
+    package struct Native: Sendable {
+        package var path: String, width: Int, height: Int, kind: String, windowNumber: Int, method: String
+        package var childWindows: Int, childWindowsFailed: Int, floatingWindows: Int
+    }
+    package struct Pages: Sendable {
+        package var path: String, width: Int, height: Int, kind: String, windowNumber: Int, method: String
+        package var webviews: Int, webviewsComposited: Int, webviewsFailed: Int
+        package var childWindows: Int, childWindowsFailed: Int, floatingWindows: Int
+        package var chromiumPages: Int, chromiumPagesComposited: Int, chromiumPagesFailed: Int, devtoolsNotCaptured: Int
+    }
+    case native(Native)
+    case pages(Pages)
+    case error(String)
+}
 
 /// Captures a window with the window server when available, falling back to AppKit drawing. The server
 /// includes glass and Metal as drawn and can capture the app’s own windows without Screen Recording.
@@ -14,7 +29,7 @@ package import WebKit
 @MainActor
 package struct WindowSnapshotRenderer {
     package init() {}
-    package static func captureNative(window: NSWindow, kind: String, path: String) async -> JSONValue {
+    package static func captureNative(window: NSWindow, kind: String, path: String) async -> WindowSnapshotReport {
         do {
             // The window with its child windows and the app's menus, cards and popovers over it,
             // composited together as on screen; else AppKit drawing (no child windows).
@@ -24,15 +39,14 @@ package struct WindowSnapshotRenderer {
             let snapshot = try together.map { (image: $0.image, method: WindowSnapshotMethod.composited) } ?? window.snapshotImage()
             let output = snapshot.image
             try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(snapshot.method.rawValue),
-                "child_windows": JSONValue(snapshot.method == .composited ? children : 0),
-                "child_windows_failed": JSONValue(snapshot.method == .composited ? 0 : children),
-                "floating_windows": JSONValue(together?.floating ?? 0),
-            ])
+            return .native(.init(
+                path: path, width: output.width, height: output.height, kind: kind,
+                windowNumber: window.windowNumber, method: snapshot.method.rawValue,
+                childWindows: snapshot.method == .composited ? children : 0,
+                childWindowsFailed: snapshot.method == .composited ? 0 : children,
+                floatingWindows: together?.floating ?? 0))
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return .error("snapshot failed: \(error.localizedDescription)")
         }
     }
 
@@ -54,7 +68,7 @@ package struct WindowSnapshotRenderer {
     /// a background, non-key window.
     package static func capturePages(window: NSWindow, kind: String, path: String, includeChromiumPages: Bool,
                                      isSuspended: @MainActor (WKWebView) -> Bool,
-                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> JSONValue {
+                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> WindowSnapshotReport {
         do {
             let webViews = visibleWebViews(in: window)
             // The window server's image first: the window as on screen, WebKit
@@ -118,20 +132,16 @@ package struct WindowSnapshotRenderer {
             // The window server captures, the overlay mask, the paint, the PNG compression and
             // the file write run off the main actor; main reads only AppKit state.
             try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(base.method.rawValue),
-                "webviews": JSONValue(webViews.count), "webviews_composited": JSONValue(webViews.count - failed),
-                "webviews_failed": JSONValue(failed), "child_windows": JSONValue(childrenIncluded),
-                "child_windows_failed": JSONValue(children.count - childrenIncluded),
-                "floating_windows": JSONValue(base.method == .composited || painted != nil ? floatingCount : 0),
-                "chromium_pages": JSONValue(pages.pages),
-                "chromium_pages_composited": JSONValue(pages.pages - pagesFailed),
-                "chromium_pages_failed": JSONValue(pagesFailed),
-                "devtools_not_captured": JSONValue(layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed),
-            ])
+            return .pages(.init(
+                path: path, width: output.width, height: output.height, kind: kind,
+                windowNumber: window.windowNumber, method: base.method.rawValue,
+                webviews: webViews.count, webviewsComposited: webViews.count - failed, webviewsFailed: failed,
+                childWindows: childrenIncluded, childWindowsFailed: children.count - childrenIncluded,
+                floatingWindows: base.method == .composited || painted != nil ? floatingCount : 0,
+                chromiumPages: pages.pages, chromiumPagesComposited: pages.pages - pagesFailed, chromiumPagesFailed: pagesFailed,
+                devtoolsNotCaptured: layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed))
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return .error("snapshot failed: \(error.localizedDescription)")
         }
     }
 
