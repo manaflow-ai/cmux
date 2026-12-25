@@ -1,0 +1,101 @@
+# The green test targets of the cmux-tui workspace that no step ran (ci/rust-test-targets-unrun.txt, 2026-12-25), in one
+# cargo command after the merge. Measured on a 9-core Linux host after the daemon tests' build: 222 s of compile for all
+# crates and about 55 s of tests; most pushes run less, since a crate whose inputs passed before is not run again.
+# A crate is here when every target of it that the names below reach is green. To add one: its `-p`, its target's
+# name, and its line off that list.
+[step.cmux-tui-green-crates]
+job = "linux"
+tier = "push"
+alone = true
+pr_scope = false
+timeout = 1200
+title = "cmux-tui crates no other step tests"
+about = "the integration tests of 101 cmux-tui crates pass on Linux"
+needs = ["rust", "zig"]
+inputs = [
+  "ci/steps.d/cmux-tui-green-crates.toml",
+  "cmux-tui/**",
+  "schemas/**",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "scripts/ci/crate_results.py",
+  "ghostty-next",
+]
+ignore = ["**/*.md"]
+run = '''
+set -euo pipefail
+cd cmux-tui
+all=(
+  -p acpmux-team-space -p cmux-acpmux-remote-wire -p cmux-agent-customize -p cmux-api-compat
+  -p cmux-app-closed-tabs -p cmux-app-feed -p cmux-app-host -p cmux-app-manifest -p cmux-app-workspace-creation
+  -p cmux-apps -p cmux-auth-coordinator -p cmux-bookmarks-core -p cmux-bookmarks-ops -p cmux-bounded
+  -p cmux-browser-import -p cmux-browser-sync -p cmux-build-identity -p cmux-chat-index -p cmux-chat-markdown
+  -p cmux-classic-import -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-config -p cmux-cloud-environment
+  -p cmux-command-class -p cmux-computer-use -p cmux-conductor-import -p cmux-conversation -p cmux-cookie-sync
+  -p cmux-customize-recipes -p cmux-daemon-client -p cmux-daemon-conn-core -p cmux-daemon-launch-core
+  -p cmux-deadline -p cmux-embed -p cmux-extension-sdk -p cmux-feed-core -p cmux-feed-push-core
+  -p cmux-flow-trace -p cmux-focus-core -p cmux-follow-cam -p cmux-forum-hosted -p cmux-git -p cmux-git-cache
+  -p cmux-github-refs -p cmux-health-core -p cmux-history -p cmux-holder -p cmux-holder-v3 -p cmux-home-rules
+  -p cmux-host -p cmux-image-linear -p cmux-imessage -p cmux-intent -p cmux-keymap -p cmux-kitty-media
+  -p cmux-launch-image -p cmux-link -p cmux-mcp-connect -p cmux-message-preview -p cmux-mobile-host-core
+  -p cmux-mock-codex -p cmux-motion -p cmux-no-checkout -p cmux-palette-eval -p cmux-pane-pictures
+  -p cmux-pane-protocol -p cmux-panic-log -p cmux-phone-core -p cmux-presence -p cmux-process -p cmux-projection
+  -p cmux-rd-core -p cmux-rd-engine -p cmux-rd-proto -p cmux-relay -p cmux-remote-browser -p cmux-screen-stream
+  -p cmux-server-core -p cmux-session-pack -p cmux-signed-envelope -p cmux-source-scan -p cmux-stack-auth
+  -p cmux-sync -p cmux-tab-snapshots -p cmux-tailnet -p cmux-tailnet-front -p cmux-tailnet-local -p cmux-tasks
+  -p cmux-tasks-core -p cmux-team-messaging -p cmux-terminal-prediction -p cmux-theme-pack -p cmux-theme-tokens
+  -p cmux-transport -p cmux-tui-cdp -p cmux-update-prewarm-core -p cmux-vault-egress -p cmux-vnc
+  -p cmux-window-rules -p cmux-worktree-care
+  --test accept_partial_record --test account_build_space --test acpmux_build_id_git_watch --test api_compat
+  --test api_registry --test app_connection_live --test app_probe --test archive --test auth --test bookmarks
+  --test browser_sign_in --test build_space_dev --test build_space_nightly --test build_space_refused
+  --test cache --test care_bounds --test catalog --test catalog_queries --test cli --test client
+  --test client_vectors --test close_on_exec --test cmux_api --test conformance --test convergence --test corpus
+  --test cost --test crates --test customization --test customize --test daemon_attach --test daemon_attach_live
+  --test decode --test descriptor_exhaustion --test descriptors --test doc_room --test driver --test drop
+  --test editors_schema --test egress --test encode_workers --test end_to_end
+  --test engine_links_no_gui_framework --test eval --test exact_version_gates --test fake_cdp
+  --test fault_signin --test feed --test feed_push --test feed_stress --test ffi --test fixture
+  --test fixture_home --test flight --test flight_torn --test flows --test frame --test git_ops
+  --test git_watch_lint --test golden --test handlers_agentmisc --test hold --test holder_loop --test home_table
+  --test hook --test hostile_repository --test hub_scoreboard --test hub_vectors --test infer --test it
+  --test journey --test key_files_only_in_key_holder --test key_holder_processes --test keybindings_changed_live
+  --test knowledge --test lifecycle_types --test link --test link_suspend --test linux_agent --test load
+  --test logs --test machine_walk --test mcp_connect_rules --test memory --test ml_dsa_87_kat
+  --test move_keeps_open_connections --test native_hook --test navigator --test newer --test no_fresh_timeout
+  --test no_srgb_resize --test no_wildcard_wait --test off --test ops --test own_work_tree --test owned
+  --test packed_str --test pane_moves --test parity --test parse --test phase --test picker --test plain_preview
+  --test planner --test prediction_break_delete --test prediction_break_engine
+  --test prediction_break_render_race --test priming --test process --test profiles_sync --test props
+  --test protected --test publish --test query_list_alloc --test query_list_order --test raw_events_live
+  --test readers --test receiver_elapsed --test receiver_root --test recipes --test recording_parity
+  --test records --test remote --test restore --test rewrite --test router_spawn --test rules --test s3_push
+  --test samples --test schedule --test scheme --test screenshots --test script --test sdk
+  --test search_index_scale --test seeded_engine --test seeded_secret --test send --test server
+  --test server_bootstrap --test session --test session_info --test settings --test settings_rows
+  --test shared_doc --test sign_in --test sign_out --test simulation --test spawn --test spawn_race
+  --test speaks_v3 --test stack_client --test stale_answers --test stamp_decoupling_lint
+  --test stop_sharing_queries --test store --test streams --test swift_parity --test sync_barrier
+  --test tab_moves --test table --test tabs_envelope --test teams --test templates --test tenant
+  --test theme_queries --test traced --test traces --test two_way --test units_golden --test unreadable_source
+  --test upstream_failing --test vectors --test version_skew --test video_damage --test vm
+  --test wallpaper_memory --test watch --test within --test ws_auth
+)
+members=("${all[@]}")
+state="$(mktemp /tmp/cmux-green-crates.XXXXXX)"
+trap 'rm -f "$state"' EXIT
+# A crate whose own inputs passed before is not run again; an empty answer means the plan failed, and every crate runs.
+plan="$(python3 ../scripts/ci/crate_results.py plan "$state" -- "${all[@]}" || true)"
+if [ "$plan" = REUSED_ALL ]; then
+  echo "every crate reused; nothing to run"
+  exit 0
+fi
+[ -z "$plan" ] || read -r -a members <<<"$plan"
+# The environment of the build this restores (ci/steps.toml, cmux-next-daemon-tests).
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
+export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+unset CMUX_ZIG ZIG
+source ../scripts/ci/cargo-mem-env.sh
+../scripts/ci/cmux-tui-test-target.sh restore || true
+cargo test --locked --no-fail-fast "${members[@]}"
+python3 ../scripts/ci/crate_results.py post "$state" || true
+'''
