@@ -189,6 +189,19 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_idle_kept_names_the_rule_and_the_maker_in_fixed_words(self):
+        def kept(**more):
+            row = {"msg": "cloud.idle.kept", "team": TEAM, "machine": VM, "why": "recent", "running_s": 90_000, **more}
+            log = logs.window_totals([event(row)], ["cloud.idle.kept"])[1][0]["log"]
+            return {k: log[k] for k in ("rule", "made", "window") if k in log}
+
+        self.assertEqual(kept(rule="owner_window", window_s=604_800, made="claimed_spare"),
+                         {"rule": "owner_window", "window": "gt24h", "made": "claimed_spare"})
+        self.assertEqual(kept(rule="owner_window", window_s=86_400, made="person")["window"], "le24h")
+        self.assertEqual(kept(rule="never", made="workflow"), {"rule": "never", "made": "workflow"})
+        self.assertEqual(kept(rule="Jane's", made=VM, window_s="1"), {"rule": "other", "made": "other"})
+        self.assertEqual(kept(), {})
+
     def test_window_ranks_durable_object_cpu_by_rpc_method(self):
         # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
         # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
