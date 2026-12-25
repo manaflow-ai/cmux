@@ -310,7 +310,7 @@ CUT_SHORT = re.compile(r"cut short by (the stall rule|the test process ending be
 # The same line whatever ended the run, the whole-run limit too.
 ENDED_EARLY = re.compile(r"^::error title=cmux-next swift test cut short::", re.M)
 # Every suite and test the log shows started, ended or skipped, by the name it prints; and XCTest's classes.
-SEEN = re.compile(r"""^\S+ (?:Suite|Test) (?:"(.+)"|([A-Za-z_]\w*)(?:\(.*?\))?) (?:started\.|passed after |failed after |skipped)""", re.M)
+SEEN = re.compile(r"""^\S+ (?:Suite|Test) (?!run |case )(?:"(.+)"|([A-Za-z_]\w*)(?:\(.*?\))?) (?:started\.|passed after |failed after |skipped)""", re.M)
 SEEN_XCTEST = re.compile(r"^Test Suite '(?:\w+\.)?(\w+)' started", re.M)
 # How many suites of a shard the annotation names; the log lists them all.
 NAMED = 20
