@@ -4,6 +4,7 @@
 // skipped. A disk change reloads the page when there are no local edits and raises the conflict
 // banner when there are.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { userMessage } from "../shared/userMessage";
 import { markUnsavedEdits } from "../shared/pageHealth";
 import type { SourceMap } from "./sourceMap";
 import type { DiffViewerAppearance } from "../../appearance";
@@ -546,8 +547,7 @@ export class MarkdownStore {
       this.set({ config: nextConfig });
       return { ok: true, path: result.path };
     } catch (error) {
-      const message = isPageError(error) ? error.message : String(error);
-      return { ok: false, error: message };
+      return { ok: false, error: userMessage(error) };
     }
   }
 
