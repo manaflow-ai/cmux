@@ -286,6 +286,7 @@ OVERRUN_SWIFT_TEST = """#!/usr/bin/env bash
 # or a test helper that never exits.
 trap '' TERM
 echo "◇ Test run started."
+echo "◇ Suite EarlyTests started."
 echo "$$" >> "$FAKE_DIR/pids"
 sleep "${FAKE_SLEEP:-30}"
 """
@@ -321,12 +322,12 @@ class Overrun(unittest.TestCase):
         status, seconds = self.run_until(3, self.tmp / "spilled.json")
         self.assertLess(seconds, 20)
         self.assertEqual(status, 0)
-        self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
-                         ["shard 1"])
+        self.assertEqual([(s["name"], s["ran"]) for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         [("shard 1", ["EarlyTests"])], "what it got to counts as run in the next step too")
         self.gone()
 
     def test_the_spilled_step_ends_a_shard_past_its_deadline_and_fails_it(self) -> None:
-        self.plan[0]["suites"] = {"T1.LateTests": "LateTests"}
+        self.plan[0]["suites"] = {"T1.EarlyTests": "EarlyTests", "T1.LateTests": "LateTests"}
         with mock.patch.object(shards, "report_never_ran", return_value=0) as report:
             status, seconds = self.run_until(3, None)
         self.assertLess(seconds, 20)

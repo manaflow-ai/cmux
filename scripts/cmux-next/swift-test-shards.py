@@ -527,14 +527,15 @@ def _run(pending: list[dict], spilled: list[dict], running: list, failed: list[s
                     sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
                     print("::endgroup::", flush=True)
                     rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | ended at the deadline |")
+                    got_to = seen(log.read_text(encoding="utf-8", errors="replace"))
+                    shard = dict(shard, ran=sorted(got_to | set(shard.get("ran", []))))
                     if spill is not None:
                         spilled.append(shard)
                         print(f"::warning title=cmux-next swift test shard past the deadline::{shard['name']} ran "
                               f"{seconds:.0f} s, past the pass deadline; it runs again in the next step", flush=True)
                     else:
                         failed.append(shard["name"])
-                        got_to = seen(log.read_text(encoding="utf-8", errors="replace"))
-                        never[shard["name"]] = never_ran(dict(shard, ran=[*shard.get("ran", []), *got_to]), extra)
+                        never[shard["name"]] = never_ran(shard, extra)
                         print(f"::error title=cmux-next swift test shard past the deadline::{shard['name']} ran "
                               f"{seconds:.0f} s, past the step deadline: {shard['filter']}", flush=True)
             for item in [r for r in running if r[1].poll() is not None]:
