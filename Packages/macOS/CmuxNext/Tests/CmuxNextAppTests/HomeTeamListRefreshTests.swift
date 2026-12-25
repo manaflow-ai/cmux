@@ -1,6 +1,7 @@
 import AppKit
 import CmuxHomeCore
 @testable import CmuxNextApp
+import CmuxNextDesign
 @testable import CmuxNextHome
 @testable import CmuxNextHomeModel
 import CmuxNextTestSupport
@@ -13,6 +14,10 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .closesItsWindows) struct HomeTeamListRefreshTests {
     @Test func teammatesAppearInTheListWhenTheTeamIsRead() async throws {
         _ = NSApplication.shared
+        // Other people's rows are behind a Debug Settings switch, off by default (Lawrence 2026-12-05).
+        let people = HomeTunables.peopleMessaging.key, before = TunableStore.shared.override(people)
+        TunableStore.shared.set(people, .bool(true))
+        defer { TunableStore.shared.set(people, before) }
         let services = AppServices(environment: AppEnvironment.current([:]))
         let page = TopHomePageView(services: services, windowKey: { "team-list-refresh" })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
