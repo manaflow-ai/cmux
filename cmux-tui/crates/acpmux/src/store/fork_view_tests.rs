@@ -835,12 +835,9 @@ fn a_cold_commit_behind_a_long_read_leaves_the_log_and_queues_no_reader() {
 /// Every reader and writer goes through [`ForkView`] (`Hub::new`), so a [`Store`] method it
 /// does not forward answers with the trait's default for every store: under a view that did not
 /// forward them, a journal restore's cut never happened and what a chat kept while a restore held
-/// it was never on disk (review of #37284 at 4af5b562). Each method of the trait is forwarded,
-/// or named here with why the default stands.
+/// it was never on disk (review of #37284 at 4af5b562). Each method of the trait is forwarded.
 #[test]
 fn the_fork_view_forwards_every_store_method() {
-    // Not forwarded yet; each row is to be forwarded or given its reason.
-    const DEFAULT_STANDS: &[&str] = &["audit_dir"];
     let root = crate::manifest_path("/src");
     let fns = |text: &str, from: &str| -> Vec<String> {
         let body = text.split(from).nth(1).unwrap_or_default();
@@ -853,14 +850,50 @@ fn the_fork_view_forwards_every_store_method() {
     let methods = fns(&store, "pub trait Store: Send + Sync {");
     let forwarded = fns(&view, "impl Store for ForkView {");
     assert!(methods.len() > 20 && !forwarded.is_empty(), "the scan read no methods");
-    let missing: Vec<&String> = methods
-        .iter()
-        .filter(|m| !forwarded.contains(m) && !DEFAULT_STANDS.contains(&m.as_str()))
-        .collect();
+    let missing: Vec<&String> = methods.iter().filter(|m| !forwarded.contains(m)).collect();
     assert!(missing.is_empty(), "ForkView does not forward: {missing:?}");
-    let stale: Vec<&&str> =
-        DEFAULT_STANDS.iter().filter(|m| forwarded.iter().any(|f| f == *m)).collect();
-    assert!(stale.is_empty(), "forwarded now, take them out of DEFAULT_STANDS: {stale:?}");
+}
+
+/// A count that a shutdown may cancel answers as [`Store::tail_after`] does, for a fork across
+/// its chat's history and its own log, and answers nothing once cancelled in either part. A plain
+/// chat's goes to the store's own read, which starts at the log's end.
+#[test]
+fn a_cancellable_tail_counts_a_fork_as_the_plain_tail_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let view =
+        forked(Box::new(LocalStore::new(dir.path().to_path_buf(), 1 << 20).unwrap()), 30, 20, 4);
+    for id in ["chat", "fork"] {
+        for after in [0, 5, 19, 20, 21, 23, 24, 30, 99] {
+            assert_eq!(
+                view.tail_after_cancelled(id, after, &mut || false).unwrap(),
+                Some(view.tail_after(id, after).unwrap()),
+                "{id} after {after}"
+            );
+        }
+    }
+    let after_checks = |id: &str, n: u32| {
+        let mut left = n;
+        let mut cancelled = || {
+            let now = left == 0;
+            left = left.saturating_sub(1);
+            now
+        };
+        view.tail_after_cancelled(id, 0, &mut cancelled).unwrap()
+    };
+    // In the chat's part (20 records), in the fork's own (4 more), and past both.
+    for n in [0, 10, 20, 23] {
+        assert_eq!(after_checks("fork", n), None, "cancelled at check {n}");
+    }
+    assert_eq!(after_checks("fork", 24), Some(view.tail_after("fork", 0).unwrap()));
+    // The store's own read takes the newest record first and stops at `after`: two records to
+    // look at for a tail of one. The trait's default would read the log from its start.
+    let mut checks = 0;
+    let mut count = || {
+        checks += 1;
+        false
+    };
+    assert_eq!(view.tail_after_cancelled("chat", 29, &mut count).unwrap(), Some((1, 30)));
+    assert_eq!(checks, 2);
 }
 
 /// A delete that finds a fork of the chat reserved and not saved yet waits for that save (moments

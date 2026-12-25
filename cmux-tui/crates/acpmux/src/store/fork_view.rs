@@ -667,6 +667,32 @@ impl Store for ForkView {
         let (own, own_last) = self.inner.tail_after(id, after.max(r.through_seq))?;
         Ok((count + own, if own > 0 { own_last } else { last }))
     }
+    fn tail_after_cancelled(
+        &self,
+        id: &str,
+        after: u64,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let _held = self.shared();
+        let Some(r) = self.reference(id)? else {
+            return self.inner.tail_after_cancelled(id, after, cancelled);
+        };
+        let (mut count, mut last, mut stopped) = (0, after, false);
+        self.prefix(&r, after, &mut |rec| {
+            if cancelled() {
+                stopped = true;
+                return false;
+            }
+            count += 1;
+            last = last.max(rec.seq);
+            true
+        })?;
+        if stopped {
+            return Ok(None);
+        }
+        let own = self.inner.tail_after_cancelled(id, after.max(r.through_seq), cancelled)?;
+        Ok(own.map(|(own, own_last)| (count + own, if own > 0 { own_last } else { last })))
+    }
     /// A fork's own log alone takes its store's read; one that shows its chat's history reads
     /// the joined view back (`scan_back`).
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
@@ -1022,6 +1048,9 @@ impl Store for ForkView {
     }
     fn briefs_path(&self) -> Option<PathBuf> {
         self.inner.briefs_path()
+    }
+    fn audit_dir(&self) -> Option<PathBuf> {
+        self.inner.audit_dir()
     }
     fn usage_tracker_dir(&self) -> Option<PathBuf> {
         self.inner.usage_tracker_dir()
