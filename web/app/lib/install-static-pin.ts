@@ -12,7 +12,7 @@ export const INSTALL_STATIC_PINNED_URL = `https://cmux.com/tui/install-static/${
 export function pinnedInstallCommand(args = ""): string {
   return (
     `d="$(mktemp -d)" && curl -fsSL ${INSTALL_STATIC_PINNED_URL} -o "$d/install.sh"` +
-    ` && echo "${INSTALL_STATIC_SHA256}  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c` +
+    ` && echo "${INSTALL_STATIC_SHA256}  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c -` +
     ` && sh "$d/install.sh"${args}; rm -rf "$d"`
   );
 }

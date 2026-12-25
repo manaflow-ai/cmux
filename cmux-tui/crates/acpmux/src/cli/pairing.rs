@@ -183,7 +183,7 @@ fn install_command(ticket: &str) -> String {
 fn install_line(url: &str, sha256: &str, ticket: &str) -> String {
     format!(
         "(d=\"$(mktemp -d)\" && curl -fsSL {url} -o \"$d/install.sh\" \\
-         && echo \"{sha256}  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c \\
+         && echo \"{sha256}  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c - \\
          && sh \"$d/install.sh\"; s=$?; rm -rf \"$d\"; exit \"$s\") && {}",
         join_line("\"$HOME/.cmux/bin/cmux\"", " --serve", ticket)
     )
