@@ -105,15 +105,55 @@ pub(super) fn peer_permission_pending(
 pub fn event_value(session_id: &str, rec: &EventRecord) -> Value {
     let mut msg = rec.msg.clone();
     crate::hub::image_size::fill_record_sizes(&rec.kind, &mut msg);
-    let event = crate::protocol::events::SessionEvent {
-        session_id: session_id.to_owned(),
-        seq: rec.seq,
-        at: rec.at,
-        dir: rec.dir.clone(),
-        kind: rec.kind.clone(),
-        msg,
+    json!({
+        "sessionId": session_id,
+        "seq": rec.seq,
+        "at": rec.at,
+        "dir": rec.dir,
+        "kind": rec.kind,
+        "msg": msg,
+    })
+}
+
+/// Serializes one local `_acpmux/event` JSON-RPC notification line directly from `rec` without
+/// cloning `rec.msg` (except when missing image dimensions must be filled in) or building an
+/// intermediate `Value` tree. Returns `None` when the line exceeds `MAX_MESSAGE_BYTES`.
+pub(super) fn event_notification_line(session_id: &str, rec: &EventRecord) -> Option<String> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BorrowedEvent<'a> {
+        session_id: &'a str,
+        seq: u64,
+        at: u64,
+        dir: &'a str,
+        kind: &'a str,
+        msg: &'a Value,
+    }
+    #[derive(serde::Serialize)]
+    struct EventNotice<'a> {
+        jsonrpc: &'static str,
+        method: &'static str,
+        params: BorrowedEvent<'a>,
+    }
+    let filled = crate::hub::image_size::needs_record_sizes(&rec.kind, &rec.msg).then(|| {
+        let mut msg = rec.msg.clone();
+        crate::hub::image_size::fill_record_sizes(&rec.kind, &mut msg);
+        msg
+    });
+    let msg = filled.as_ref().unwrap_or(&rec.msg);
+    let notice = EventNotice {
+        jsonrpc: "2.0",
+        method: crate::rpc::method::MUX_EVENT,
+        params: BorrowedEvent {
+            session_id,
+            seq: rec.seq,
+            at: rec.at,
+            dir: &rec.dir,
+            kind: &rec.kind,
+            msg,
+        },
     };
-    serde_json::to_value(event).unwrap_or(Value::Null)
+    crate::rpc::Message::line_within_serializable(&notice, crate::rpc::MAX_MESSAGE_BYTES)
 }
 
 /// [`event_value`] that takes the record, so its message moves instead of being copied.

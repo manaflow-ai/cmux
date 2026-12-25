@@ -1621,7 +1621,7 @@ impl Hub {
             };
             let (record, stored) = self.append_logged(session, "mux", "queued", queued, None);
             if stored {
-                copies.push(record);
+                copies.push(Arc::unwrap_or_clone(record));
             }
         }
         copies

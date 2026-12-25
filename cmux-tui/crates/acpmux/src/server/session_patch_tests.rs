@@ -225,3 +225,135 @@ fn numbers_hash_by_their_value() {
     assert_eq!(roundtrip(json!({"a": 1}), json!({"a": 1.0})), json!({"a": 1.0}));
     assert_eq!(roundtrip(json!({"a": u64::MAX}), json!({"a": -1})), json!({"a": -1}));
 }
+
+/// Multiple watching connections sharing a `SharedRow` hash each row once total (not once per
+/// watcher), while still producing identical patches and preserving omitted `timeBreakdown`
+/// across multiple intermediate updates before splicing on reappearance.
+#[test]
+fn shared_row_shape_hashes_once_across_many_watchers() {
+    let watchers_n = 8;
+    let mut watchers: Vec<SentRows> = (0..watchers_n).map(|_| SentRows::default()).collect();
+    let r1 = json!({
+        "status": "running",
+        "seq": 1,
+        "title": "t",
+        "timeBreakdown": {"totalMs": 1, "spans": spans(0..64, 63)},
+        "tools": [{"name": "a"}, {"name": "b"}]
+    });
+    let r2 = json!({"status": "running", "seq": 2, "title": "t", "tools": [{"name": "a"}, {"name": "b"}]});
+    let r3 = json!({"status": "running", "seq": 3, "title": "t2", "tools": [{"name": "a"}, {"name": "b"}]});
+    let r4 = json!({
+        "status": "idle",
+        "seq": 4,
+        "title": "t2",
+        "timeBreakdown": {"totalMs": 4, "spans": spans(1..65, 64)},
+        "tools": [{"name": "a"}, {"name": "b"}]
+    });
+
+    let mut held: Vec<Value> = vec![r1.clone(); watchers_n];
+    for (step, row_val) in [r1, r2, r3, r4].into_iter().enumerate() {
+        let cell = crate::hub::SharedRow::default();
+        let shared_row = cell.get_or_build_for(watchers_n, || Some(row_val.clone())).unwrap();
+        let before = hashed();
+        let first_shape = cell.shape_for(&shared_row);
+        let first_hashes = hashed() - before;
+        assert!(first_hashes > 0, "first watcher hashes the row once");
+        for (idx, w) in watchers.iter_mut().enumerate() {
+            let before_w = hashed();
+            let shape = cell.shape_for(&shared_row);
+            assert!(
+                Arc::ptr_eq(&first_shape, &shape),
+                "watcher {idx} must reuse shared Arc<Shape>"
+            );
+            assert_eq!(hashed() - before_w, 0, "watcher {idx} must not re-hash shared row");
+            match w.change_with_shape("s", true, &shared_row, shape) {
+                Change::Whole { row_seq } => {
+                    assert_eq!(step, 0);
+                    assert_eq!(row_seq, 1);
+                }
+                Change::Patch { patch, row_seq } => {
+                    assert_eq!(row_seq as usize, step + 1);
+                    if step == 1 || step == 2 {
+                        assert!(
+                            patch.get("timeBreakdown").is_none(),
+                            "omitted chart stays held: {patch}"
+                        );
+                    }
+                    if step == 3 {
+                        assert_eq!(patch["timeBreakdown"]["spans"]["$splice"][0], 1, "{patch}");
+                    }
+                    apply(&mut held[idx], &patch);
+                    if step == 3 {
+                        assert_eq!(held[idx], row_val);
+                    }
+                }
+            }
+        }
+        cell.release();
+    }
+}
+
+/// Measures 8 watchers processing 200 updates to a 512-span row: per-watcher `change` (re-hashing
+/// each watcher) vs shared `SharedRow::shape_for` + `change_with_shape` (hashing once).
+#[test]
+#[ignore = "manual session_patch fan-out measurement"]
+fn session_patch_eight_watcher_fanout_cost() {
+    use std::time::Instant;
+    let watchers_n = 8;
+    let updates = 200u64;
+    let rows_data: Vec<Value> = (0..=updates)
+        .map(|u| {
+            json!({
+                "sessionId": "s",
+                "status": if u % 2 == 0 { "running" } else { "idle" },
+                "seq": u + 1,
+                "title": "Long running session",
+                "preview": format!("Step {u} output preview text"),
+                "timeBreakdown": {
+                    "totalMs": (u + 1) * 100,
+                    "spans": spans(u..u + 512, u + 511),
+                },
+                "tools": [{"name": "Bash"}, {"name": "Read"}, {"name": "Edit"}],
+                "mcpServers": [{"name": "cmux", "status": "ready"}],
+            })
+        })
+        .collect();
+
+    // Unshared (each watcher hashes the row independently)
+    let mut unshared_watchers: Vec<SentRows> =
+        (0..watchers_n).map(|_| SentRows::default()).collect();
+    for w in &mut unshared_watchers {
+        let _ = w.change("s", true, &rows_data[0]);
+    }
+    let started = Instant::now();
+    for row in &rows_data[1..] {
+        for w in &mut unshared_watchers {
+            let _ = std::hint::black_box(w.change("s", true, row));
+        }
+    }
+    let unshared_ms = started.elapsed().as_secs_f64() * 1e3;
+
+    // Shared (SharedRow::shape_for hashes once per row, shared across all 8 watchers)
+    let mut shared_watchers: Vec<SentRows> = (0..watchers_n).map(|_| SentRows::default()).collect();
+    let init_cell = crate::hub::SharedRow::default();
+    let init_row = init_cell.get_or_build_for(watchers_n, || Some(rows_data[0].clone())).unwrap();
+    for w in &mut shared_watchers {
+        let _ = w.change_with_shape("s", true, &init_row, init_cell.shape_for(&init_row));
+    }
+    init_cell.release();
+    let started = Instant::now();
+    for row in &rows_data[1..] {
+        let cell = crate::hub::SharedRow::default();
+        let shared_row = cell.get_or_build_for(watchers_n, || Some(row.clone())).unwrap();
+        for w in &mut shared_watchers {
+            let shape = cell.shape_for(&shared_row);
+            let _ = std::hint::black_box(w.change_with_shape("s", true, &shared_row, shape));
+        }
+        cell.release();
+    }
+    let shared_ms = started.elapsed().as_secs_f64() * 1e3;
+    eprintln!(
+        "SESSION-PATCH-FANOUT watchers={watchers_n} updates={updates} unshared_ms={unshared_ms:.1} shared_ms={shared_ms:.1} speedup={:.2}x",
+        unshared_ms / shared_ms
+    );
+}

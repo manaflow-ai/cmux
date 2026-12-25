@@ -233,3 +233,74 @@ fn a_shared_frame_carries_its_prev() {
         }
     }
 }
+
+/// The zero-clone local fast path (`frame_local_record` + `event_notification_line` +
+/// `splice_event_line`) produces the exact same JSON-RPC notifications as the `Value` path
+/// across first chunks, compact chunks (with escaping & unicode), segment resets, `prev`,
+/// non-chunk records, and disabled deltas.
+#[test]
+fn local_record_fast_path_matches_value_frame_json() {
+    for enabled in [true, false] {
+        let fast = ChunkDeltas::default();
+        let slow = ChunkDeltas::default();
+        fast.set_enabled(enabled);
+        slow.set_enabled(enabled);
+        let samples = [
+            (
+                1u64,
+                100u64,
+                "in",
+                "agent_message_chunk",
+                json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "a", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hello"}}}, "_meta": {"acpmux": {"segment": "s1"}}}),
+                0u64,
+            ),
+            (
+                2,
+                115,
+                "in",
+                "agent_message_chunk",
+                json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "a", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " \"quoted\" \n\\日本語"}}}, "_meta": {"acpmux": {"segment": "s1"}}}),
+                1,
+            ),
+            (
+                3,
+                140,
+                "in",
+                "agent_message_chunk",
+                json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "a", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "next seg"}}}, "_meta": {"acpmux": {"segment": "s2"}}}),
+                2,
+            ),
+            (4, 160, "mux", "status", json!({"status": "idle"}), 3),
+        ];
+        for (seq, at, dir, kind, msg, prev) in samples {
+            let rec = crate::store::EventRecord {
+                seq,
+                at,
+                dir: dir.into(),
+                kind: kind.into(),
+                msg,
+                host_seq: None,
+            };
+            let slow_params = crate::server::pending::event_value(CHAT, &rec);
+            let want_line = slow.frame_shared(CHAT, &slow_params, prev).to_line();
+            let got_line = match fast.frame_local_record(CHAT, &rec, prev) {
+                LocalFrame::CompactChunk(line) => line,
+                LocalFrame::ChunkTooLarge => panic!("sample chunk unexpectedly exceeded cap"),
+                LocalFrame::FullEvent { chunk_ref } => {
+                    let base = crate::server::pending::event_notification_line(CHAT, &rec)
+                        .expect("local line within cap");
+                    if prev == 0 && chunk_ref.is_none() {
+                        base
+                    } else {
+                        splice_event_line(&base, prev, chunk_ref)
+                            .expect("event line ends with closing braces")
+                    }
+                }
+            };
+            assert!(got_line.ends_with('\n'), "line must be newline-terminated: {got_line:?}");
+            let want_json: Value = serde_json::from_str(&want_line).unwrap();
+            let got_json: Value = serde_json::from_str(&got_line).unwrap();
+            assert_eq!(got_json, want_json, "enabled={enabled} seq={seq}");
+        }
+    }
+}
