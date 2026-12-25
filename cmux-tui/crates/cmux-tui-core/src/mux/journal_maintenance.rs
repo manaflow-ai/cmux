@@ -48,6 +48,12 @@ const REDUCER_RECORD_BACKFILL_SKIP: usize = 256;
 /// share of the file: it is the headroom between two seals, which follows
 /// the write rate, not the registry's age.
 const JOURNAL_VACUUM_KEPT_FREE_PAGES: u64 = 16_384;
+/// The longest a tick's vacuum step holds the workspace registry lock. A
+/// step of 256 pages was meant to be short, but on a registry with millions
+/// of free pages it held the lock for seconds (the largest share of the
+/// daemon's long registry holds), and every request behind it waited. The
+/// step returns what fits in this time; the rest waits for later ticks.
+const JOURNAL_VACUUM_STEP_BUDGET: Duration = Duration::from_millis(50);
 
 /// How long each step of one maintenance tick took.
 #[derive(Default)]
@@ -469,7 +475,10 @@ impl Mux {
                     self.workspace_registry
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .incremental_journal_vacuum(JOURNAL_VACUUM_KEPT_FREE_PAGES)
+                        .incremental_journal_vacuum_within(
+                            JOURNAL_VACUUM_KEPT_FREE_PAGES,
+                            JOURNAL_VACUUM_STEP_BUDGET,
+                        )
                 })?;
                 return Ok(if pages_remain || pruned {
                     TickOutcome::WorkRemains
@@ -522,7 +531,10 @@ impl Mux {
                 self.workspace_registry
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .incremental_journal_vacuum(JOURNAL_VACUUM_KEPT_FREE_PAGES)
+                    .incremental_journal_vacuum_within(
+                        JOURNAL_VACUUM_KEPT_FREE_PAGES,
+                        JOURNAL_VACUUM_STEP_BUDGET,
+                    )
             })?;
             // A checkpoint or seal changed the journal: the next tick checks
             // again, and settles once there is nothing left.
