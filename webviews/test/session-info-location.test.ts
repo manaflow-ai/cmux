@@ -91,22 +91,43 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
         await observe(place);
         await checkDraft("unsent draf!");
       }
-      // A wake on another device changes the machine list without a new message in this idle chat.
-      // The other machine has the same name. Only m1's status belongs on this card.
+      // Hold a wake across the panel's list refresh. The other machine has the same name.
+      const report = await page.evaluateHandle(async () => {
+        const url = "/cloudMachines.ts";
+        const machines = (await import(
+          /* @vite-ignore */ url
+        )) as typeof import("../src/agent-session/acpmux/cloudMachines");
+        let stage = "paused";
+        const wake = Promise.withResolvers<void>();
+        machines.routeCloudMachines(async (method) => {
+          if (method === "cloudMachine.resume") return wake.promise;
+          return {
+            signedIn: true,
+            loaded: true,
+            machines: [
+              { id: "m2", name: "Studio", stage: "ready" },
+              { id: "m1", name: "Studio", stage },
+            ],
+          };
+        });
+        return async (next: string) => {
+          stage = next;
+          await machines.refreshCloudMachines();
+          if (stage === "ready") wake.reject(new Error("late wake refusal"));
+        };
+      });
       const listed = async (stage: string, word: string) => {
-        await page.evaluate(async (stage) => {
-          const url = "/cloudMachines.ts";
-          const machines = (await import(
-            /* @vite-ignore */ url
-          )) as typeof import("../src/agent-session/acpmux/cloudMachines");
-          machines.setCloudMachinesForTest([
-            { id: "m2", name: "Studio", stage: "ready" },
-            { id: "m1", name: "Studio", stage },
-          ]);
-        }, stage);
+        await report.evaluate((refresh, next) => refresh(next), stage);
         await card.getByText(word, { exact: true }).waitFor({ timeout: 3000 });
       };
       await listed("paused", "Asleep");
+      const wake = card.getByRole("button", { name: "Wake machine" });
+      await wake.click();
+      await listed("paused", "Waking");
+      expect(await wake.count()).toBe(0);
+      await editor.focus();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Shift+ArrowLeft");
       await listed("booting", "Waking");
       await listed("failed", "Failed");
       await listed("ready", "Awake");

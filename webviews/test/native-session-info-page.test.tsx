@@ -9,7 +9,9 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { setCloudMachinesForTest } = await importWithDom(() => import("../src/agent-session/acpmux/cloudMachines"));
+const { refreshCloudMachines, runCloudMachine, setCloudMachinesForTest } = await importWithDom(
+  () => import("../src/agent-session/acpmux/cloudMachines"),
+);
 const { nativeSessionInfoDrawn, runNativeSessionInfoAction, setNativeSessionInfoHost } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/host"),
 );
@@ -337,9 +339,11 @@ test("a local chat's lone wakeup takes the action that shows its call", async ()
   expect(shown).toEqual(["toolu_heartbeat"]);
 });
 
-test("an idle chat's machine card follows its own wake request through a failure", async () => {
+async function wakeFromCard() {
   const wake = Promise.withResolvers<void>();
   const requested: unknown[] = [];
+  const studio = { id: "m1", name: "Studio", stage: "paused" };
+  let stage = "paused";
   setNativeHost(async (method, params) => {
     if (method === "pane.sessionInfo") sent.push(params.info as Model | null);
     if (method === "cloudMachine.list")
@@ -348,12 +352,13 @@ test("an idle chat's machine card follows its own wake request through a failure
         loaded: true,
         machines: [
           { id: "m2", name: "Studio", stage: "ready" },
-          { id: "m1", name: "Studio", stage: "paused" },
+          { ...studio, stage },
         ],
       };
     if (method === "cloudMachine.resume") {
       requested.push(params.id);
-      return wake.promise;
+      if (requested.length === 1) return wake.promise;
+      stage = "ready";
     }
     return {};
   });
@@ -379,9 +384,57 @@ test("an idle chat's machine card follows its own wake request through a failure
   expect(requested).toEqual(["m1"]);
   expect(row("machine-card-wake")).toBeUndefined();
   expect(row("machine-card")?.trailing).toBe("Waking");
+  const refresh = async (next: string) => {
+    stage = next;
+    await act(async () => refreshCloudMachines());
+    await flushFrame();
+  };
+  return { wake, requested, row, refresh, studio };
+}
+
+test("an idle chat's machine card follows its own wake request through a failure", async () => {
+  const { wake, row, refresh } = await wakeFromCard();
+  await refresh("paused");
+  expect(row("machine-card")?.trailing).toBe("Waking");
+  expect(row("machine-card-wake")).toBeUndefined();
   await act(async () => wake.reject(new Error("wake failed")));
   await flushFrame();
   expect(row("machine-card")).toMatchObject({ trailing: "Failed", tone: "failed" });
+});
+
+test("a cached pause cannot offer another wake or let an old refusal undo a later success", async () => {
+  const { wake, requested, row, refresh, studio } = await wakeFromCard();
+  await refresh("paused");
+  // Replay the original button's callback even if the row is gone.
+  let duplicate!: Promise<void>;
+  await act(async () => {
+    duplicate = runCloudMachine(studio);
+  });
+  await flushFrame();
+  const during = row("machine-card")?.trailing;
+  const attempts = requested.length;
+  await refresh("ready");
+  await act(async () => {
+    wake.reject(new Error("late refusal"));
+    await duplicate;
+  });
+  await flushFrame();
+  expect(row("machine-card")?.trailing).toBe("Awake");
+  expect(during).toBe("Waking");
+  expect(attempts).toBe(1);
+});
+
+test("an old wake cannot fail a later wake after a machine wakes and sleeps again", async () => {
+  const { wake, requested, row, refresh } = await wakeFromCard();
+  await refresh("ready");
+  await refresh("paused");
+  await act(async () => runNativeSessionInfoAction(row("machine-card-wake")!.action));
+  await flushFrame();
+  expect(requested).toEqual(["m1", "m1"]);
+  expect(row("machine-card")?.trailing).toBe("Awake");
+  await act(async () => wake.reject(new Error("first request refused")));
+  await flushFrame();
+  expect(row("machine-card")?.trailing).toBe("Awake");
 });
 
 test("bringing the same chat back replaces the Cloud machine, its tooltip and its status", async () => {

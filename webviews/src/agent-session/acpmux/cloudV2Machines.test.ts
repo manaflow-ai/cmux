@@ -116,6 +116,48 @@ test("the machine list is the bridge's machines in the app's reply shape, read o
   expect(p.reads()).toBe(3);
 });
 
+test("a slow list cannot put a machine back to sleep after a successful wake", async () => {
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  const p = page(undefined, {
+    told: async (heard) => {
+      if (++reads === 2) await release.promise;
+      heard(meta([sleeper]));
+    },
+    ask: async () => ({ _meta: meta([{ ...sleeper, stage: "ready" }]) }),
+  });
+  await p.call("cloudMachine.list");
+  p.tick(5_000);
+  await p.call("cloudMachine.list");
+  expect(reads).toBe(1);
+  p.tick(20_000);
+  const old = p.call("cloudMachine.list");
+  await p.call("cloudMachine.resume", { id: sleeper.id });
+  release.resolve();
+  expect(cloudMachinesFromReply(await old)[0]?.stage).toBe("ready");
+  expect(cloudV2MachineById(sleeper.id)?.stage).toBe("ready");
+  expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
+});
+
+test("a late wake answer cannot replace a newer machine list", async () => {
+  const first = Promise.withResolvers<unknown>();
+  let stage = "paused";
+  const p = page(undefined, {
+    told: async (heard) => {
+      heard(meta([{ ...sleeper, stage }]));
+    },
+    ask: () => first.promise,
+  });
+  await p.call("cloudMachine.list");
+  const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+  stage = "ready";
+  await p.call("cloudMachine.list", { fresh: true });
+  first.resolve({ _meta: meta([{ ...sleeper, stage: "booting" }]) });
+  await resume;
+  expect(cloudV2MachineById(sleeper.id)?.stage).toBe("ready");
+  expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
+});
+
 test("a bridge that says nothing leaves the app's own list", async () => {
   const p = page(undefined, {}, false);
   expect(await p.call("cloudMachine.list", {})).toMatchObject({ signedIn: false, machines: [{ id: "v1" }] });
