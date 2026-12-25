@@ -175,3 +175,11 @@ runs:
         [ -n "$r" ] && rm -rf "$r" || true
         echo "ref=$sha" >> "$GITHUB_OUTPUT"
         echo "ci-infra/stable ${sha:0:12} (cmux-infra $(head -c 12 "$cache/.cmux-infra-sha" 2>/dev/null)) $LAY_WHAT laid over $LAY_PATH"
+    - name: Throwaway proof, the two changed Darwin scripts over the laid ones
+      if: inputs.what == 'scripts'
+      shell: bash
+      env:
+        LAY_PATH: ${{ inputs.path }}
+      run: |
+        cp "$GITHUB_ACTION_PATH"/proof/*.sh "$LAY_PATH"/
+        grep -c acpmux_group "$LAY_PATH"/macos-cross.sh "$LAY_PATH"/cmux-tui-mac-cargo-builds.sh
