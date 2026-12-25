@@ -145,6 +145,8 @@ fn system_verifier(
     }
 }
 
+const MAX_INSPECTED_HOSTS: usize = 4096;
+
 /// Hosts whose last verified chain the OS trusted and the platform's public
 /// roots did not: a TLS-inspecting proxy (or a private CA) sits on the way.
 fn inspected_hosts() -> &'static Mutex<HashSet<String>> {
@@ -168,13 +170,21 @@ pub fn forget_inspected() {
 
 fn mark(host: &str, inspected: bool) {
     let Ok(mut hosts) = inspected_hosts().lock() else { return };
-    let changed = if inspected { hosts.insert(host.to_owned()) } else { hosts.remove(host) };
-    if changed && inspected {
-        tracing::info!(
-            host,
-            "TLS to this host is inspected: the OS trusts its chain, the platform's public roots do not"
-        );
+    if !inspected {
+        hosts.remove(host);
+        return;
     }
+    if hosts.contains(host) {
+        return;
+    }
+    if hosts.len() >= MAX_INSPECTED_HOSTS {
+        hosts.clear();
+    }
+    hosts.insert(host.to_owned());
+    tracing::info!(
+        host,
+        "TLS to this host is inspected: the OS trusts its chain, the platform's public roots do not"
+    );
 }
 
 /// The OS verifier, which decides; beside it the platform's public roots,

@@ -383,13 +383,13 @@ public struct DaemonLauncher: Sendable {
     /// (no login environment needed, about 50 ms), else `server ensure`,
     /// which spawns one with the provider's environment. The app's provider
     /// (`appEnvironment`) never waits for the login shell.
-    public func ensure() async throws -> EnsureResult {
+    @concurrent public func ensure() async throws -> EnsureResult {
         try await ensure(takingOverFrom: nil)
     }
 
     /// `ensure`, or with `takingOverFrom` a new owner that takes the session over warm from that
     /// running owner (`--take-over-from`, RFD 0082 path 4): never the running owner as the answer.
-    func ensure(takingOverFrom takeOver: DaemonIdentity?) async throws -> EnsureResult {
+    @concurrent func ensure(takingOverFrom takeOver: DaemonIdentity?) async throws -> EnsureResult {
         if configuration.attachOnly {
             guard takeOver == nil, let running = await runningOwner() else { throw DaemonError.notConnected }
             return running
@@ -464,7 +464,7 @@ public struct DaemonLauncher: Sendable {
     /// `server status`: the running owner, or nil when none runs (or the
     /// probe fails; `server ensure` then decides). It needs only the socket
     /// location (`TMPDIR`) and the state directory, never the login env.
-    func runningOwner() async -> EnsureResult? {
+    @concurrent func runningOwner() async -> EnsureResult? {
         var environment = ProcessInfo.processInfo.environment
         if let stateDirectory = configuration.stateDirectory { environment["CMUX_TUI_STATE_DIR"] = stateDirectory.path }
         if let configFile = configuration.configFile { environment["CMUX_TUI_CONFIG"] = configFile.path }

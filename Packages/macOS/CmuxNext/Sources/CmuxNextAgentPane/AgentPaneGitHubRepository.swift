@@ -8,7 +8,7 @@ import CmuxNextWakeups
 public nonisolated struct AgentPaneGitHubRepository {
     public init() {}
 
-    public static func read(at path: String?) async -> String? {
+    @concurrent public static func read(at path: String?) async -> String? {
         guard let path, path.hasPrefix("/"), !path.contains("\0") else { return nil }
         let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/git"), ["-C", path, "remote", "get-url", "origin"])
         guard let outcome = try? await AsyncProcess().run(request), outcome.succeeded else { return nil }
