@@ -7,7 +7,7 @@
 
 use crate::wire::{
     self, Anchor, Blob, BlobHead, ChatOp, ChatPageResult, ChatWindow, Cursor, Frame, FrameError,
-    FrameKind, Page, PageSide, RawJson, Request, Sub,
+    FrameKind, Page, PageSide, RawJson, ReadChatOp, Request, Sub,
 };
 use crate::{Change, Client, Phase};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -591,8 +591,8 @@ where
         let mut newest_seq = chat.cursor.0;
         let mut charged = false;
         for raw in delta.ops {
-            match serde_json::from_str::<ChatOp>(raw.get()) {
-                Ok(op) => {
+            let unknown_seq = match serde_json::from_str::<ReadChatOp>(raw.get()) {
+                Ok(ReadChatOp::Op(op)) => {
                     // Only a settled row and a patch carry a seq of their own. A row that begins
                     // carries the last record's, which the cursor already is at.
                     if let ChatOp::Row { seq, .. } | ChatOp::Patch { seq, .. } = &op {
@@ -606,14 +606,18 @@ where
                         frame_bytes,
                         charge,
                     );
+                    continue;
                 }
-                Err(_) => match serde_json::from_str::<OpSeq>(raw.get()).ok().and_then(|o| o.seq) {
-                    None => self.skips.missing_seq = self.skips.missing_seq.saturating_add(1),
-                    Some(seq) => {
-                        self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
-                        newest_seq = newest_seq.max(seq);
-                    }
-                },
+                Ok(ReadChatOp::Unknown { seq }) => seq,
+                // A malformed op: it is skipped, and the cursor passes it when its seq reads.
+                Err(_) => serde_json::from_str::<OpSeq>(raw.get()).ok().and_then(|o| o.seq),
+            };
+            match unknown_seq {
+                None => self.skips.missing_seq = self.skips.missing_seq.saturating_add(1),
+                Some(seq) => {
+                    self.skips.unknown_op = self.skips.unknown_op.saturating_add(1);
+                    newest_seq = newest_seq.max(seq);
+                }
             }
         }
         if let Some(chat) = self.chats.get_mut(&sid) {

@@ -889,12 +889,36 @@ fn is_zero(value: &usize) -> bool {
 // fields, which a `RawJson` cannot come through.
 impl<'de> Deserialize<'de> for ChatOp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Known::<ChatOp>::deserialize(deserializer)?
+        KnownChatOp::deserialize(deserializer)?
+            .op
             .into_op::<D::Error>(&["row", "text", "patch", "queue", "presence"])
     }
 }
 
-impl<'de> Deserialize<'de> for Known<ChatOp> {
+/// One op of a chat's delta as the client reads it: an op it knows, or one of a kind it does not
+/// know, with the seq it carries.
+pub(crate) enum ReadChatOp {
+    Op(ChatOp),
+    Unknown { seq: Option<u64> },
+}
+
+// One pass over the op's JSON: an unknown kind keeps the seq already read. Through `ChatOp` it
+// cost an error's text and a second parse for the seq (`acpmux`'s icount case
+// `chat_frame_unknown_op`).
+impl<'de> Deserialize<'de> for ReadChatOp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let KnownChatOp { op: Known(op), seq } = KnownChatOp::deserialize(deserializer)?;
+        Ok(op.map_or(Self::Unknown { seq }, Self::Op))
+    }
+}
+
+/// [`Known`] chat op, with the seq its JSON carries.
+struct KnownChatOp {
+    op: Known<ChatOp>,
+    seq: Option<u64>,
+}
+
+impl<'de> Deserialize<'de> for KnownChatOp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         type Op = ChatOp;
         #[derive(Deserialize)]
@@ -915,7 +939,7 @@ impl<'de> Deserialize<'de> for Known<ChatOp> {
         }
         let fields = Fields::deserialize(deserializer)?;
         let seq = fields.seq;
-        Ok(Known(match fields.op.as_str() {
+        let op = Known(match fields.op.as_str() {
             "row" => Ok(Op::Row {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
@@ -944,7 +968,14 @@ impl<'de> Deserialize<'de> for Known<ChatOp> {
                 trimmed: fields.trimmed.unwrap_or_default(),
             }),
             _ => Err(fields.op),
-        }))
+        });
+        Ok(Self { op, seq })
+    }
+}
+
+impl<'de> Deserialize<'de> for Known<ChatOp> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(KnownChatOp::deserialize(deserializer)?.op)
     }
 }
 
