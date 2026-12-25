@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextRemoteView
