@@ -261,6 +261,7 @@ export function EnvironmentSection({
   const parent = project && homePath(project.path.slice(0, project.path.lastIndexOf("/")) || "/");
   useEffect(() => {
     if (!cloudSession || !canUseCloudRepositories) {
+      setRepositoryPickerOpen(false);
       setAttachedRepos([]);
       setPendingRepos([]);
       return;
