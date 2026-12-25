@@ -22,6 +22,8 @@ public final class BrowserPopupWindows {
     /// tab's omnibar has); nil gives the popup a fresh engine.
     public var suggestionEngine: ((any BrowserTab) -> OmniboxSuggestionEngine?)?
 
+    public var makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
+
     public init(contextMenus: BrowserContextMenuBuilder = .shared, activeLook: ActiveLookScope?) {
         self.contextMenus = contextMenus
         self.activeLook = activeLook
@@ -81,7 +83,7 @@ public final class BrowserPopupWindows {
                                                      visibleFrame: visible, primaryHeight: primaryHeight,
                                                      chromeHeight: BrowserPopupWindow.chromeHeight)
         let window = BrowserPopupWindow(page: page, frame: frame, suggestionEngine: suggestionEngine?(page) ?? OmniboxSuggestionEngine(),
-                                        activeLook: activeLook)
+                                        activeLook: activeLook, makePageInfoWebContent: makePageInfoWebContent)
         let id = ObjectIdentifier(page)
         // A popup's own popups keep the cmux window of the first opener.
         let cmuxOpener = (opener as? BrowserPopupWindow).flatMap { entries[ObjectIdentifier($0.page)]?.opener } ?? opener

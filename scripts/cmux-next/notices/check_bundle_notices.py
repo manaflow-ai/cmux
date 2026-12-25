@@ -44,6 +44,7 @@ import fnmatch
 import gzip
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -133,43 +134,85 @@ def _thin_uuid(data: bytes, offset: int) -> bytes | None:
 
 def macho_uuids(path: Path) -> frozenset[bytes]:
     """The LC_UUID of every slice (empty when a slice has none or the file is
-    not a readable Mach-O)."""
-    data = path.read_bytes()
-    if len(data) < 8:
-        return frozenset()
-    magic, count = struct.unpack_from(">II", data, 0)
-    offsets = [0]
-    if magic in FAT_MAGICS:
-        width = 32 if magic == 0xCAFEBABF else 20
-        offsets = []
-        for index in range(count):
-            at = 8 + index * width
-            if at + width > len(data):
+    not a readable Mach-O), reading only headers and load commands."""
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        file_size = fh.tell()
+        if file_size < 8:
+            return frozenset()
+        fh.seek(0)
+        head = fh.read(8)
+        if len(head) < 8:
+            return frozenset()
+        magic, count = struct.unpack_from(">II", head, 0)
+        offsets = [0]
+        if magic in FAT_MAGICS:
+            width = 32 if magic == 0xCAFEBABF else 20
+            table_bytes = count * width
+            if 8 + table_bytes > file_size:
                 return frozenset()
-            if magic == 0xCAFEBABF:
-                offsets.append(struct.unpack_from(">Q", data, at + 8)[0])
+            table = fh.read(table_bytes)
+            if len(table) < table_bytes:
+                return frozenset()
+            offsets = []
+            for index in range(count):
+                at = index * width
+                if magic == 0xCAFEBABF:
+                    offsets.append(struct.unpack_from(">Q", table, at + 8)[0])
+                else:
+                    offsets.append(struct.unpack_from(">I", table, at + 8)[0])
+        uuids = []
+        for offset in offsets:
+            if offset + 32 > file_size:
+                return frozenset()
+            fh.seek(offset)
+            hdr = fh.read(32)
+            if len(hdr) < 32:
+                return frozenset()
+            order = "<" if struct.unpack_from("<I", hdr, 0)[0] in (0xFEEDFACE, 0xFEEDFACF) else ">"
+            smagic = struct.unpack_from(order + "I", hdr, 0)[0]
+            if smagic not in (0xFEEDFACE, 0xFEEDFACF):
+                return frozenset()
+            is_64 = smagic == 0xFEEDFACF
+            hdr_len = 32 if is_64 else 28
+            ncmds = struct.unpack_from(order + "I", hdr, 16)[0]
+            sizeofcmds = struct.unpack_from(order + "I", hdr, 20)[0]
+            rem = file_size - offset
+            want = (hdr_len + sizeofcmds) if (sizeofcmds or ncmds == 0) else rem
+            chunk_len = min(want, rem)
+            if chunk_len <= 32:
+                slice_head = hdr[:chunk_len]
             else:
-                offsets.append(struct.unpack_from(">I", data, at + 8)[0])
-    uuids = []
-    for offset in offsets:
-        if offset + 32 > len(data):
-            return frozenset()
-        uuid = _thin_uuid(data, offset)
-        if uuid is None:
-            return frozenset()
-        uuids.append(uuid)
-    return frozenset(uuids)
+                slice_head = hdr + fh.read(chunk_len - 32)
+            uuid = _thin_uuid(slice_head, 0)
+            if uuid is None:
+                return frozenset()
+            uuids.append(uuid)
+        return frozenset(uuids)
 
 
 def macho_files(app: Path) -> list[str]:
-    found = []
-    for path in sorted((app / "Contents").rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        if any(parent.is_symlink() for parent in path.relative_to(app).parents if parent != Path(".")):
-            continue
-        if is_macho(path):
-            found.append(path.relative_to(app).as_posix())
+    contents = app / "Contents"
+    if contents.is_symlink() or not contents.is_dir():
+        return []
+    found: list[str] = []
+    stack: list[tuple[str, str]] = [(os.fspath(contents), "Contents/")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                        elif entry.is_file(follow_symlinks=False):
+                            if is_macho(Path(entry.path)):
+                                found.append(f"{rel_prefix}{entry.name}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
     return found
 
 
