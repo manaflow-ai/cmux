@@ -92,7 +92,7 @@ export function useBesideStack(
       // A stack in the flow under the view (or with no box) reaches over no row.
       const over = stack.height > 0 && stack.top < box.bottom;
       let cardStyle: CSSStyleDeclaration | undefined;
-      const placed: Surface[] = [];
+      const placed: Parameters<typeof besideMask>[0][number][] = [];
       if (over) {
         for (const surface of surfaces()) {
           if (surface.classList.contains(ghostClass)) continue;
@@ -230,7 +230,8 @@ export function useBesideStack(
     // The asks stack scrolls inside its own height in a short pane: its parts move with no size changing.
     // Ignore composer textarea and popup scrolls inside the dock.
     const onDockScroll = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest(ASKS)) nextFrame();
+      const asks = dock.querySelector<HTMLElement>(ASKS);
+      if (asks && event.target instanceof Node && asks.contains(event.target)) nextFrame();
     };
     dock.addEventListener("scroll", onDockScroll, { capture: true, passive: true });
     // The person flips See-Through Dock in Settings: the mask follows at once.
