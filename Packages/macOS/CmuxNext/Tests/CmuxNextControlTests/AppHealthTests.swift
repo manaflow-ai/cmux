@@ -43,7 +43,7 @@ struct AppHealthTests {
             try await clock.waitForSleeper() // the timer sleeps again once the tick before it is in the snapshot
             let receipts = health.snapshot["receipts"]?.arrayValue ?? []
             if receipts.contains(where: { $0["action"]?.stringValue == repair.rawValue }) { return }
-            let next = try #require(clock.sleeperDeadlines.min())
+            guard let next = clock.sleeperDeadlines.min() else { continue } // the model set its timer again just now
             clock.advance(by: clock.now.duration(to: next))
         }
         try #require(Bool(false), "no \(repair.rawValue) after 32 deadlines, at \(clock.now.offset): \(health.snapshot.compactText)")
