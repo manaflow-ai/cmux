@@ -6,20 +6,6 @@ public import Foundation
 public import Observation
 import os
 
-/// The account's own plans, as cmux.com's `GET /api/billing/plan` says them. Classic sells and serves these machines, so
-/// it is asked, not NEXT Cloud: Cloud v1 stays while NEXT Cloud is down, or refuses this build (production, a dev build).
-nonisolated struct ClassicPlan: Decodable, Equatable, Sendable {
-    /// The personal plan (`free`, `go`, `pro`, `max`, `founders`, …).
-    var subscriptionPlanId: String?
-    /// The billing team's plan (`free`, `team`).
-    var teamPlanId: String?
-
-    /// Plus (`go`), Pro, Max and Team (Austin 2026-12-24). Free, Founders and NEXT-only plans see no Cloud v1.
-    var includesCloud: Bool {
-        [subscriptionPlanId, teamPlanId].contains { ["go", "plus", "pro", "max", "team"].contains($0?.lowercased()) }
-    }
-}
-
 /// The paid Classic account's machines: the sidebar's sections and the Cloud v1 pane read this one list. It follows the
 /// account's plan reads, independently of any open composer.
 @MainActor @Observable
@@ -75,7 +61,7 @@ public final class CloudClassicAppWiring {
         planTask = Task { [weak self] in
             do {
                 guard let reply = try await self?.planReply() else { return }
-                let plan = try JSONDecoder().decode(ClassicPlan.self, from: reply)
+                let plan = try await ClassicPlan.read(reply)
                 guard let self, !Task.isCancelled, auth.accountKey == scope else { return }
                 apply(plan, account: scope)
             } catch {

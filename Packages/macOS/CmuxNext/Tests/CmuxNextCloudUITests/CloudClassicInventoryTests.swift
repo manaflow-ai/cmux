@@ -16,12 +16,12 @@ import Testing
     }
 
     /// cmux.com's own reply decides, so NEXT Cloud refusing the build (production, a dev build) hides nothing.
-    @Test func thePlanIsReadFromClassicsBillingReply() throws {
+    @Test func thePlanIsReadFromClassicsBillingReply() async throws {
         let reply = Data(#"{"authenticated":true,"planId":"pro","subscriptionPlanId":"pro","teamPlanId":"free","isPro":true,"user":null}"#.utf8)
-        #expect(try JSONDecoder().decode(ClassicPlan.self, from: reply) == ClassicPlan(subscriptionPlanId: "pro", teamPlanId: "free"))
+        #expect(try await ClassicPlan.read(reply) == ClassicPlan(subscriptionPlanId: "pro", teamPlanId: "free"))
         // A Founders account is `planId: pro` to old clients; its exact plan has no Cloud v1.
         let founders = Data(#"{"planId":"pro","subscriptionPlanId":"founders","teamPlanId":"free"}"#.utf8)
-        #expect(try !JSONDecoder().decode(ClassicPlan.self, from: founders).includesCloud)
+        #expect(try await !ClassicPlan.read(founders).includesCloud)
     }
 
     @Test func aPaidPlanShowsCloudAndLosingItHidesIt() {

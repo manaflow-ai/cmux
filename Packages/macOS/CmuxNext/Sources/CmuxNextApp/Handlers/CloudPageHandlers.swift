@@ -19,6 +19,7 @@ enum CloudPageHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         context.services.pages.register(CloudPageService(services: context.services))
         context.services.pages.register(ClassicCloudPage(services: context.services))
+        context.services.machines.classicInventory.planReply = { [weak services = context.services] in try await services?.accounts.billingClient?.request("GET", "/api/billing/plan") }
         registry.bind("palette.openCloudPane", run: { invocation in
             try context.services.settingsWindow.show(section: nil, focus: invocation.allowsViewChange, route: "#/settings/cloud")
         })

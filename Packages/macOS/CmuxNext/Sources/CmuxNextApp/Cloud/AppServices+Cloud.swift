@@ -42,7 +42,6 @@ extension AppServices {
     /// Starts Cloud and keeps the registry context current.
     func startCloud() -> Task<Void, Never> {
         cloud.planObserved = { [weak self] in self?.paidPlanObserved($0) }
-        machines.classicInventory.planReply = { [weak self] in try await self?.accounts.billingClient?.request("GET", "/api/billing/plan") }
         cloud.start()
         iphone.pairedQuitRecord = agentPaneStateLoss
         iphone.wire(auth: cloud.auth, daemon: IPhoneHostDaemonBridge(applicationSupport: DaemonLauncher.applicationSupportDirectory(), socketPath: { [weak self] in guard let daemon = self?.daemon else { throw DaemonError.notConnected }; return try await daemon.endpoint().socketPath }, coldStart: { [weak self] in guard let daemon = self?.daemon else { return IPhoneHostDaemonColdStart() }; return IPhoneHostDaemonColdStart(firstConnectionPending: daemon.connection == nil && daemon.startup == .connecting && !daemon.policyBlock.isBlocked, expectedSocket: daemon.expectedSocket, restoringMs: daemon.recovery.restoring?.waitedMs, connected: daemon.connection != nil) }, workspaces: { [weak self] in self?.daemon.store.workspaces ?? [] }), acpmuxHost: { [weak self] in self?.agentTabs.host }, acpmuxEnvironment: QuitAgents.environment(self),
