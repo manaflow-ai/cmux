@@ -407,6 +407,39 @@ class Hangs(unittest.TestCase):
         self.assertEqual((status, ran), (1, ["A", "B"]))
         self.assertNotIn("suite hung", printed)
 
+    CUT = "cut short by the stall rule (swift test exited 143)"
+
+    def test_only_the_suite_of_the_test_that_never_ended_is_left_out(self) -> None:
+        # The suite around it is open too. Its other suites and tests run again.
+        log = "\n".join(["◇ Suite Done started.", "◇ Test a() started.", "✔ Test a() passed after 0.1 seconds.",
+                         "✔ Suite Done passed after 0.1 seconds.", "◇ Suite Outer started.", "◇ Suite Inner started.",
+                         "◇ Test b(_:) started.", "◇ Test case passing 1 argument x → 1 to b(_:) started.",
+                         "✔ Test b(_:) with 1 test case passed after 0.1 seconds.", "✔ Suite Inner passed after 0.1 seconds.",
+                         "◇ Suite Stuck started.", "◇ Test c() started.", self.CUT])
+        rest, how, lost = shards.after_cut({"name": "shard 1", "filter": "x", "tests": 9}, log)
+        self.assertEqual((how, lost), ("hung", ["Stuck"]))
+        skipped = [i for i in ("T.Done/a()", "T.Outer/Inner/b(_:)", "T.Outer/Stuck/c()", "T.Outer/d()", "T.StuckToo/e()")
+                   if re.search(rest["skip"][-1], i)]
+        self.assertEqual(skipped, ["T.Done/a()", "T.Outer/Inner/b(_:)", "T.Outer/Stuck/c()"])
+        self.assertIsNone(shards.after_cut(rest, log), "a suite left out once already is not run a third time")
+
+    def test_a_suite_name_two_targets_share_is_never_dropped_silently(self) -> None:
+        # The log names no target. A finished one runs again; a hung one is named with both targets.
+        twice = {"name": "shard 1", "filter": "x", "tests": 9, "twice": {"Same": ["T1", "T2"]}}
+        ended = f"◇ Suite Same started.\n✔ Suite Same passed after 0.1 seconds.\n◇ Suite B started.\n◇ Test b() started.\n{self.CUT}"
+        self.assertNotIn("Same", shards.after_cut(twice, ended)[0]["skip"][-1])
+        for target in ("T1", "T2"):
+            (self.sources(target)).write_text("@Suite struct Same {\n    @Test func a() {}\n}\n")
+        planned = shards.plan(self.root / "Tests", self.root / "Package.swift", "all", 1, measured={})
+        self.assertEqual(planned[0]["twice"], {"Same": ["T1", "T2"]})
+
+    def sources(self, target: str) -> Path:
+        if not hasattr(self, "root"):
+            self.root = Path(tempfile.mkdtemp())
+            (self.root / "Package.swift").write_text('.testTarget(name: "T1"), .testTarget(name: "T2")')
+        (self.root / "Tests" / target).mkdir(parents=True)
+        return self.root / "Tests" / target / "Same.swift"
+
     def test_a_cut_run_that_names_no_open_suite_is_not_run_again(self) -> None:
         cut = "cut short by the stall rule (swift test exited 143)"
         shard = {"name": "shard 1", "filter": "x", "tests": 1}
