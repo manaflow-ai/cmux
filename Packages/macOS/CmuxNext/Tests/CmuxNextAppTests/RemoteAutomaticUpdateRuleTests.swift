@@ -81,9 +81,10 @@ import Testing
     }
 
     /// A machine with `acpmux.v2` `start` restarts in place unless told not to, and the keyed start then refuses.
-    @Test func aCLIWithoutNoHandoffFallsBackToRestart() {
+    @Test func aCLIWithoutNoHandoffRestartsAndStopsADaemonThatStayed() {
         let command = RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: "~/.local/bin/cmux-tui")
-        #expect(command.contains(#"*"unexpected argument '--no-handoff'"*) ~/.local/bin/cmux-tui acp daemon shutdown --keep-agents --restart </dev/null ;;"#))
+        let stop = "~/.local/bin/cmux-tui acp daemon shutdown --keep-agents"
+        #expect(command.contains(#"*"unexpected argument '--no-handoff'"*) case "$(\#(stop) --restart </dev/null)" in *"restarted in place"*) \#(stop) </dev/null ;; esac ;;"#))
     }
 
     @Test func anOlderCLIWithoutRestartFallsBackToKeepAgents() {

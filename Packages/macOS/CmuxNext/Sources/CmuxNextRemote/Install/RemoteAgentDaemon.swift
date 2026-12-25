@@ -68,10 +68,12 @@ public struct RemoteAgentDaemonStatus: Sendable, Equatable {
     /// `acpmux.v2` `start` restarts in place, else the keyed start after it finds a daemon and refuses. An older CLI
     /// is asked again without the flag it does not know, as acpmux's own host update does
     /// (`SHUTDOWN_KEEPING_AGENTS` in acpmux `cli/hosts.rs`); any other failure is not retried.
+    /// One that restarted in place is then stopped plainly: its pending retries do not resume, but the key can be set.
     public static func shutdownKeepingAgents(binary: String) -> String {
         let stop = "\(binary) acp daemon shutdown --keep-agents"
         return "out=$(\(stop) --restart --no-handoff </dev/null 2>&1) || case \"$out\" in "
-            + "*\"unexpected argument '--no-handoff'\"*) \(stop) --restart </dev/null ;; "
+            + "*\"unexpected argument '--no-handoff'\"*) case \"$(\(stop) --restart </dev/null)\" in "
+            + "*\"restarted in place\"*) \(stop) </dev/null ;; esac ;; "
             + "*\"unexpected argument '--restart'\"*) \(stop) </dev/null ;; esac"
     }
 
