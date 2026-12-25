@@ -53,35 +53,33 @@ fn turns(hub: &Hub, s: &Session) -> usize {
 }
 
 /// The refusal names the thread and the way back, and nothing ran or started here.
-#[track_caller]
-fn refused<T: std::fmt::Debug>(hub: &Hub, s: &Session, answer: Result<T, RpcError>) {
+async fn refused<T: std::fmt::Debug>(hub: &Hub, s: &Session, answer: Result<T, RpcError>) {
     let e = answer.expect_err("a chat in Cloud ran here");
     let data = e.data.clone().unwrap_or_default();
     assert_eq!(data["reason"], "chat.in_cloud", "{e:?}");
     assert_eq!(data["threadId"], "th_1", "{e:?}");
     assert!(e.message.contains("th_1"), "{e:?}");
     assert!(e.message.contains(&format!("cmux chat move {} --on local", s.id)), "{e:?}");
-    still_away(hub, s);
+    still_away(hub, s).await;
 }
 
-#[track_caller]
-fn still_away(hub: &Hub, s: &Session) {
+async fn still_away(hub: &Hub, s: &Session) {
     assert_eq!(turns(hub, s), 1, "a turn ran here");
-    assert!(s.child.try_lock().is_ok_and(|c| c.is_none()), "an agent started here");
+    assert!(s.child.lock().await.is_none(), "an agent started here");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_prompt_is_refused() {
     let (hub, s) = chat_in_cloud().await;
     let answer = hub.prompt(&s, text("go on"), "test", false).await;
-    refused(&hub, &s, answer);
+    refused(&hub, &s, answer).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_steer_is_refused() {
     let (hub, s) = chat_in_cloud().await;
     let answer = hub.prompt(&s, text("not that"), "test", true).await;
-    refused(&hub, &s, answer);
+    refused(&hub, &s, answer).await;
 }
 
 /// An automation, another agent and a notice prompt as acpmux does.
@@ -98,7 +96,7 @@ async fn an_automation_an_agent_and_a_notice_are_refused() {
         },
     ] {
         let answer = hub.prompt_with(&s, text("do it"), "acpmux", false, opts).await;
-        refused(&hub, &s, answer);
+        refused(&hub, &s, answer).await;
     }
 }
 
@@ -106,11 +104,11 @@ async fn an_automation_an_agent_and_a_notice_are_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_start_is_refused() {
     let (hub, s) = chat_in_cloud().await;
-    refused(&hub, &s, hub.child_for(&s).await.map(|_| ()));
-    refused(&hub, &s, hub.wake(&s).await);
-    refused(&hub, &s, hub.reopen_to_start(&s, 0));
+    refused(&hub, &s, hub.child_for(&s).await.map(|_| ())).await;
+    refused(&hub, &s, hub.wake(&s).await).await;
+    refused(&hub, &s, hub.reopen_to_start(&s, 0)).await;
     hub.warm_sessions(std::slice::from_ref(&s.id), 1, false, true).await;
-    still_away(&hub, &s);
+    still_away(&hub, &s).await;
 }
 
 /// The person's answer to a question finds no question here and wakes nothing.
@@ -118,7 +116,7 @@ async fn an_agent_start_is_refused() {
 async fn an_answer_wakes_nothing() {
     let (hub, s) = chat_in_cloud().await;
     hub.approve_pending_tools(&s).await;
-    still_away(&hub, &s);
+    still_away(&hub, &s).await;
 }
 
 /// What a daemon update or a crash leaves: the mark comes back from the saved chat, past the
@@ -138,7 +136,7 @@ async fn a_daemon_restart_keeps_it_away() {
     next.session_log(&s).await;
     assert_eq!(s.moving().as_deref(), Some(IN_CLOUD));
     let answer = next.prompt(&s, text("go on"), "test", false).await;
-    refused(&next, &s, answer);
+    refused(&next, &s, answer).await;
     assert!(!s.move_under_way());
 }
 
@@ -202,7 +200,7 @@ async fn it_moves_once_at_a_time() {
     let dir = tempfile::tempdir().unwrap();
     let list = dir.path().join("moves.json");
     let (hub, s) = chat_in_cloud().await;
-    refused(&hub, &s, hub.pause_for_cloud(&s, Some(moving(&list, true))).await);
+    refused(&hub, &s, hub.pause_for_cloud(&s, Some(moving(&list, true))).await).await;
     assert_eq!(s.in_cloud(), Some(there()));
     // Told again where it is, as each bridge start may: no change.
     hub.pause_for_cloud(&s, Some(there())).await.unwrap();
@@ -237,7 +235,7 @@ async fn a_move_that_lost_its_mover_is_decided_by_the_list() {
         hub.pause_for_cloud(&s, Some(moving(&list, false))).await.unwrap();
         let answer = hub.prompt(&s, text("go on"), "test", false).await;
         if there {
-            refused(&hub, &s, answer);
+            refused(&hub, &s, answer).await;
         } else {
             answer.unwrap_or_else(|e| panic!("{name}: answers neither here nor there: {e:?}"));
             assert_eq!(s.in_cloud(), None, "{name}");
