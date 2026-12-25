@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51736850568",
+  "recorded_at": "2026-12-25T06:17:49Z",
+  "reason": "cmux-tui 09670c5aaa7a changes the image's cmux-tui (pinned 52795b097d37)",
+  "dry_run": false,
+  "cmux_tui": "09670c5aaa7a5a24c5e1e26bc35e6acffeef1372",
+  "fixes": [
+    {
+      "sha": "490db624027d0e3680537a6b01d56c7ed258fbef",
+      "mergedAt": "2026-12-25T05:32:11Z",
+      "subject": "perf(cmux-computer-use,mobile-host-core,message-preview): zero-alloc ASCII fast paths in policy, menus, pairing, and locale checks (#88715)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T06:17:49Z",
+    "snapshot_id": "sh-4f5fcd85f200417b839e3ff172ee6318",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51736850568): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "85dfbae9dbef24a2ae5d87803834e141064a160d",
+    "image": "cloud-native-auto-09670c5a-51736850568-1",
+    "revision": "ci-51736850568-1",
+    "at": "2026-12-25T06:17:49Z"
+  },
+  "rolled_back": false
+}
