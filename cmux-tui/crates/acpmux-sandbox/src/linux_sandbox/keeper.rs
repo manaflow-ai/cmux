@@ -728,6 +728,15 @@ async fn tries<S>(
 
 /// How often [`run`] plans the sandbox before it gives up.
 const TRIES: u32 = 5;
+/// How a plan's error starts when a file of the HOME came, went or was replaced while it was read.
+const CHANGED: [&str; 6] = [
+    "HOME child changed",
+    "cannot stat HOME child",
+    "cannot snapshot",
+    "bind source changed",
+    "cannot canonicalize bind source",
+    "cannot open bind source",
+];
 /// The line [`run`] writes to stderr before another try, followed by the kind of the replaced
 /// source ([`source_kind`]): a fixed word, never a name.
 pub const REPLACED: &str = "pinned source replaced before start: kind=";
@@ -828,7 +837,15 @@ async fn attempt_inner(
         return Err("mountinfo exceeds 4 MiB".into());
     }
     let mountinfo = String::from_utf8(mountinfo).map_err(|_| "mountinfo is not UTF-8")?;
-    let (mut argv, bind_fds) = bwrap::plan(paths, &denies, &mountinfo, &prefix)?;
+    let (mut argv, bind_fds) = match bwrap::plan(paths, &denies, &mountinfo, &prefix) {
+        Ok(plan) => plan,
+        Err(error) => {
+            if CHANGED.iter().any(|says| error.starts_with(says)) {
+                *retry = Some(("while_planning", signals));
+            }
+            return Err(error);
+        }
+    };
     let separator =
         argv.iter().position(|arg| arg == "--").ok_or("bwrap plan has no command separator")?;
     argv.splice(
