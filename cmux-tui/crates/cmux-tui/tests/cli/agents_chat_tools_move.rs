@@ -71,7 +71,7 @@ fn a_pinned_move_uses_its_owners_team_and_build_space() {
     check_move(true, true);
 }
 
-fn fake_app(socket: &std::path::Path, target: &'static str) {
+pub(super) fn fake_app(socket: &std::path::Path, target: &'static str) {
     let listener = UnixListener::bind(socket).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -99,6 +99,16 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
                         }
                         Some("agent.acpmux") => {
                             json!({"socket_path":format!("/{target}.sock")})
+                        }
+                        Some("action.run")
+                            if request["params"]["action"]
+                                .as_str()
+                                .is_some_and(|action| action.contains("list-machines")) =>
+                        {
+                            json!({"ran":true,"waited":true,"result":{"loaded":true,"count":1,"creating":[],
+                                "account":{"signed_in":true,"user":"user_test"},"last_error":null,
+                                "machines":[{"machine_id":"vm-1","target":"machine:vm-1","title":"dev",
+                                    "status":"running","workspace":"cv2-m_dev"}]}})
                         }
                         Some("auth.token") => {
                             let origin = if target == "switched" { "owner" } else { target };

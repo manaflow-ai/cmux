@@ -205,6 +205,8 @@ fn mcp(daemon: &Daemon, caller: &str, calls: &[(&str, Value)]) -> (Vec<Value>, V
 #[path = "agents_chat_tools_move.rs"]
 mod move_routing;
 use move_routing::mcp_command;
+#[path = "agents_chat_on_cloud.rs"]
+mod on_cloud;
 /// Reads a chat over MCP as `caller`'s agent until `done` holds for its
 /// items, for up to twenty seconds.
 fn read_until(
