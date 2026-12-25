@@ -130,7 +130,11 @@ pub enum Answer<T> {
 
 pub const FAILURE_GRACE_MS: u64 = 3_000;
 pub const APPROVAL_TIMEOUT_MS: u64 = 300_000;
-pub const TICKET_WAIT_MS: u64 = 8_000;
+/// How long an approved session waits for its `session.ticket` push before `/reattach`. A hub that
+/// approves at once answers the request with the ticket, so this is only an older hub's fallback
+/// for a push that never came (the viewer's socket reconnecting): 8 s of it was most of a
+/// connect's time on the fleet (2026-11-29, air-blue to hetzner-2).
+pub const TICKET_WAIT_MS: u64 = 2_000;
 
 /// What happened, from the person, the hub or the stream. `hub`: this app is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

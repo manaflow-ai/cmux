@@ -82,8 +82,9 @@ public final class MacScreenHubViewer {
     @ObservationIgnored var approvalTimeout: Duration = .seconds(300)
     /// The running expiry of the request on screen; tests give it a manual clock.
     @ObservationIgnored var approvalExpiry = DemandTimer(owner: "mac-screen.hub-request-expiry")
-    /// How long an approved session waits for its `session.ticket` push before asking the hub for it.
-    @ObservationIgnored var ticketWait: Duration = .seconds(8)
+    /// How long an approved session waits for its `session.ticket` push before asking the hub for it
+    /// (cmux-rd-core `TICKET_WAIT_MS`): a hub approving at once answers the request with the ticket.
+    @ObservationIgnored var ticketWait: Duration = .seconds(2)
     /// The running wait for the ticket on screen; tests give it a manual clock.
     @ObservationIgnored var ticketDeadline = DemandTimer(owner: "mac-screen.hub-ticket-wait")
     @ObservationIgnored private let rdID = UUID().uuidString
