@@ -261,6 +261,43 @@ pub(super) fn active_tree_selection(state: &State) -> ActiveTreeSelection {
     }
 }
 
+/// Whether a change from `before` to `after` moved the selection inside workspace `workspace`:
+/// its active screen, a kept screen's active pane, or a kept pane's active tab (its index or the
+/// tab at it) or focus stamp. That is what `selection-changed` carries, so a delta client learns it
+/// from that event alone. O(that workspace). A screen or pane that is gone is told by its close
+/// delta; a workspace that is gone has no selection.
+pub(super) fn workspace_selection_moved(
+    before: &State,
+    after: &State,
+    workspace: WorkspaceId,
+) -> bool {
+    let (Some(old), Some(new)) =
+        (before.workspace_by_id(workspace), after.workspace_by_id(workspace))
+    else {
+        return false;
+    };
+    let active_screen = |item: &Workspace| item.screens.get(item.active_screen).map(|s| s.id);
+    if active_screen(old) != active_screen(new) {
+        return true;
+    }
+    let pane_selection = |state: &State, id: &PaneId| {
+        state
+            .panes
+            .get(id)
+            .map(|pane| (pane.active_tab, pane.tabs.get(pane.active_tab).copied(), pane.focused_at))
+    };
+    new.screens.iter().any(|screen| {
+        let Some(previous) = old.screens.iter().find(|candidate| candidate.id == screen.id) else {
+            return false;
+        };
+        previous.active_pane != screen.active_pane
+            || screen.root.pane_ids_vec().iter().any(|pane| {
+                let kept = pane_selection(before, pane);
+                kept.is_some() && kept != pane_selection(after, pane)
+            })
+    })
+}
+
 pub(super) fn surface_screen_id(state: &State, surface: SurfaceId) -> Option<ScreenId> {
     let pane = state.pane_of(surface)?;
     let (wi, si) = state.screen_of(pane)?;
