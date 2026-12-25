@@ -80,15 +80,45 @@ run() { # NAME EXPECT_EXIT EXPECT_TEXT REPO
   fi
 }
 
-run "a pointer the fork has passes" 97 PAST_CHECK "$(superproject ok "$newer" "file://$fork")"
-run "a pointer the fork lacks fails before building" 3 "was never pushed to the fork" \
-  "$(superproject unpushed "$unpushed" "file://$fork")"
-run "an unreachable remote fails before building" 3 "cannot be reached from this host" \
-  "$(superproject gone "$newer" "file://$tmp/no-such.git")"
-git config --global "url.file://$mirror.insteadOf" "file://$fork"
-run "a stale mirror fails before building and names it" 3 "mirror file://$mirror lacks it" \
-  "$(superproject stale "$newer" "file://$fork")"
-run "a mirror that has the pointer passes" 97 PAST_CHECK "$(superproject fresh "$pushed" "file://$fork")"
+mirror_cfg="$home/.gitconfig.mirror"
+cp "$home/.gitconfig" "$mirror_cfg"
+GIT_CONFIG_GLOBAL="$mirror_cfg" git config --global "url.file://$mirror.insteadOf" "file://$fork"
+
+run_case() { # IDX USE_MIRROR NAME EXPECT_EXIT EXPECT_TEXT REPO_NAME POINTER URL
+  local idx="$1" use_mirror="$2" name="$3" want="$4" text="$5" rname="$6" ptr="$7" url="$8"
+  local cfg="$home/.gitconfig"
+  [[ "$use_mirror" == 1 ]] && cfg="$mirror_cfg"
+  local repo
+  repo="$(GIT_CONFIG_GLOBAL="$cfg" superproject "$rname" "$ptr" "$url")"
+  GIT_CONFIG_GLOBAL="$cfg" run "$name" "$want" "$text" "$repo"
+  return "$fails"
+}
+
+if [[ "${TAB_SWITCH_SUBMODULE_REFS_SERIAL:-0}" == "1" ]]; then
+  run_case 1 0 "a pointer the fork has passes" 97 PAST_CHECK ok "$newer" "file://$fork" || fails=$((fails + 1))
+  run_case 2 0 "a pointer the fork lacks fails before building" 3 "was never pushed to the fork" unpushed "$unpushed" "file://$fork" || fails=$((fails + 1))
+  run_case 3 0 "an unreachable remote fails before building" 3 "cannot be reached from this host" gone "$newer" "file://$tmp/no-such.git" || fails=$((fails + 1))
+  run_case 4 1 "a stale mirror fails before building and names it" 3 "mirror file://$mirror lacks it" stale "$newer" "file://$fork" || fails=$((fails + 1))
+  run_case 5 1 "a mirror that has the pointer passes" 97 PAST_CHECK fresh "$pushed" "file://$fork" || fails=$((fails + 1))
+else
+  pids=()
+  ( run_case 1 0 "a pointer the fork has passes" 97 PAST_CHECK ok "$newer" "file://$fork" ) >"$tmp/c1.out" 2>"$tmp/c1.err" & pids+=("$!")
+  ( run_case 2 0 "a pointer the fork lacks fails before building" 3 "was never pushed to the fork" unpushed "$unpushed" "file://$fork" ) >"$tmp/c2.out" 2>"$tmp/c2.err" & pids+=("$!")
+  ( run_case 3 0 "an unreachable remote fails before building" 3 "cannot be reached from this host" gone "$newer" "file://$tmp/no-such.git" ) >"$tmp/c3.out" 2>"$tmp/c3.err" & pids+=("$!")
+  ( run_case 4 1 "a stale mirror fails before building and names it" 3 "mirror file://$mirror lacks it" stale "$newer" "file://$fork" ) >"$tmp/c4.out" 2>"$tmp/c4.err" & pids+=("$!")
+  ( run_case 5 1 "a mirror that has the pointer passes" 97 PAST_CHECK fresh "$pushed" "file://$fork" ) >"$tmp/c5.out" 2>"$tmp/c5.err" & pids+=("$!")
+  for pid in "${pids[@]}"; do
+    set +e
+    wait "$pid"
+    rc=$?
+    set -e
+    (( rc != 0 )) && fails=$((fails + 1))
+  done
+  for i in 1 2 3 4 5; do
+    [[ -f "$tmp/c$i.out" ]] && cat "$tmp/c$i.out"
+    [[ -s "$tmp/c$i.err" ]] && cat "$tmp/c$i.err" >&2
+  done
+fi
 
 if [[ "$fails" -gt 0 ]]; then
   echo "$fails case(s) failed"

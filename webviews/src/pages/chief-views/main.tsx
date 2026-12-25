@@ -6,7 +6,7 @@ import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { ChiefViewsPage } from "./ChiefViewsPage";
 import { MockChiefViewsProvider } from "./mockProvider";
@@ -22,10 +22,12 @@ export function mountChiefViewsPage(
   options?: { holdPaint?: boolean },
 ): ChiefViewsStore {
   const store = new ChiefViewsStore(client, CHIEF_VIEWS);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("chiefViews.page.title");
-  createRoot(root).render(<ChiefViewsPage store={store} strings={strings} />);
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => <ChiefViewsPage store={store} strings={strings} />,
+    (strings) => strings.t("chiefViews.page.title"),
+  );
   const started = store.start();
   if (options?.holdPaint) void holdFirstPaint(started);
   return store;

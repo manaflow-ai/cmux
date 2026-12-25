@@ -10,14 +10,16 @@
 //! and HEAD are read again after the capture and right before the folder
 //! goes; any change stops the removal, and the archive stays.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use cmux_git::write_run::{Bound, WriteGit};
 
 use crate::git::{self, HASH, MAX_ARGUMENT_BYTES};
-use crate::inventory::{Facts, Repo, Worktree, now_ms};
+use crate::inventory::{Facts, Guarded, Repo, Worktree, now_ms};
 use crate::policy::Action;
 use crate::procs::{self, Open, Uses};
 use crate::store::{Manifest, Store, new_id};
@@ -25,6 +27,8 @@ use crate::store::{Manifest, Store, new_id};
 /// How long writing an archive's bundle may take. Past it the bundle is
 /// dropped and the archive is its ref alone.
 const BUNDLE: Duration = Duration::from_secs(120);
+/// How long one pass asks git about the archives past their age.
+const EXPIRE: Duration = Duration::from_secs(60);
 /// The most object bytes (as stored, `rev-list --disk-usage`) of what no
 /// remote has that an archive copies into a bundle. More stays in the
 /// repository under the archive ref only: streaming it into a bundle was a
@@ -425,11 +429,25 @@ fn chunks(paths: &[String]) -> Vec<&[String]> {
 }
 
 /// An empty hooks folder the store owns: git runs no hook from it.
-/// Drops the archives older than `keep_ms`: their refs, bundles and
-/// manifests. Returns the ids dropped.
-pub fn expire(store: &Store, now: u64, keep_ms: u64) -> Result<Vec<String>, String> {
+/// Drops the archives older than `keep_ms` (their refs, bundles and
+/// manifests) whose every file and commit is provably in the repository
+/// without them. Returns the ids dropped.
+///
+/// An archive that holds the only copy of something (a changed, staged,
+/// untracked or ignored file, a commit on no branch or tag) stays at any
+/// age, and so does one that cannot be told: its repository is gone or
+/// `guarded`, git does not answer, its records disagree, or the pass spent
+/// [`EXPIRE`] on this. A manifest that cannot be read is not listed, so its
+/// bundle and ref stay too.
+pub fn expire(
+    store: &Store,
+    now: u64,
+    keep_ms: u64,
+    guarded: &Guarded,
+) -> Result<Vec<String>, String> {
     let hooks = empty_hooks(store)?;
     let mut dropped = Vec::new();
+    let started = std::time::Instant::now();
     for manifest in store.list() {
         if (manifest.parked && manifest.restored_ms.is_none())
             || now.saturating_sub(manifest.created_ms) < keep_ms
@@ -437,6 +455,9 @@ pub fn expire(store: &Store, now: u64, keep_ms: u64) -> Result<Vec<String>, Stri
             continue;
         }
         let anchor = manifest.main_root.clone().unwrap_or_else(|| manifest.common_dir.clone());
+        if started.elapsed() >= EXPIRE || !in_git_without_it(store, &manifest, &anchor, guarded) {
+            continue;
+        }
         if anchor.exists() {
             let wt = WriteGit { root: &anchor, overrides: &[], hooks: &hooks };
             discard(&wt, store, &manifest);
@@ -447,6 +468,58 @@ pub fn expire(store: &Store, now: u64, keep_ms: u64) -> Result<Vec<String>, Stri
         dropped.push(manifest.id);
     }
     Ok(dropped)
+}
+
+/// Archives (their manifest files) seen to hold files no commit has. What an
+/// archive holds never changes, so this process does not ask git again.
+static ONLY_COPY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// Whether dropping `manifest`'s archive loses nothing; `false` when that
+/// cannot be told.
+fn in_git_without_it(store: &Store, manifest: &Manifest, anchor: &Path, guarded: &Guarded) -> bool {
+    let key = store.manifest_path(&manifest.id);
+    let mut seen = ONLY_COPY.lock().unwrap_or_else(|e| e.into_inner());
+    if guarded(anchor) || seen.as_ref().is_some_and(|seen| seen.contains(&key)) {
+        return false;
+    }
+    let bundled = manifest.bundle.is_some() || store.bundle_path(&manifest.id).exists();
+    let Some(commit) = manifest.archive_commit.as_deref() else {
+        // It was clean and pushed: the manifest is all there is, unless
+        // something else says otherwise.
+        let reference = format!("refs/cmux/archive/{}", manifest.id);
+        return !bundled
+            && manifest.archive_ref.is_none()
+            && (!anchor.exists() || no_ref(anchor, &["--count=1", &reference]) == Some(true));
+    };
+    if !anchor.exists() || !git::is_object_id(commit) {
+        return false;
+    }
+    // Its files, its index and the commit it was at, and that commit's files.
+    let [files, index, head, base] =
+        ["^{tree}", "^2^{tree}", "^1", "^1^{tree}"].map(|part| format!("{commit}{part}"));
+    let Ok(answer) = git::line(anchor, &[], &["rev-parse", &files, &index, &head, &base]) else {
+        return false;
+    };
+    let parts: Vec<&str> = answer.lines().collect();
+    let [files, index, head, base] = parts[..] else { return false };
+    if manifest.head.as_deref() != Some(head) {
+        return false;
+    }
+    if files != base || index != base {
+        seen.get_or_insert_with(HashSet::new).insert(key);
+        return false;
+    }
+    // Other archives' refs do not count: they may go in the same pass.
+    let contains = format!("--contains={head}");
+    let kept = ["--count=1", &contains, "refs/heads/", "refs/tags/", "refs/remotes/"];
+    no_ref(anchor, &kept) == Some(false)
+}
+
+/// Whether `git for-each-ref` with `args` lists nothing; `None` when git
+/// does not answer.
+fn no_ref(anchor: &Path, args: &[&str]) -> Option<bool> {
+    let args: Vec<&str> = std::iter::once("for-each-ref").chain(args.iter().copied()).collect();
+    git::line(anchor, &[], &args).ok().map(|refs| refs.is_empty())
 }
 
 pub(crate) fn empty_hooks(store: &Store) -> Result<PathBuf, String> {

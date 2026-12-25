@@ -1,6 +1,5 @@
 public import CmuxHomeCore
 import CmuxNextHomeModel
-import CmuxNextPages
 public import CmuxNextSettings
 
 /// Domain-package policy helpers for Home messaging visibility and `cmux.chief.profile.*`

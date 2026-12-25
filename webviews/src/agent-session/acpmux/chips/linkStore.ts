@@ -60,6 +60,7 @@ const asking = new Set<string>();
 let policy: ReplyPolicy = { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [] };
 let queuedPaths: string[] = [];
 let queuedUrls: string[] = [];
+const queuedUrlSet = new Set<string>();
 let scheduled = false;
 let inFlight = false;
 /// The policy is asked once, with the first chip or image (an empty inspect when there is none).
@@ -90,6 +91,7 @@ function flush() {
   policyAsked = true;
   const batchPaths = queuedPaths.splice(0, MAX_BATCH);
   const batchUrls = queuedUrls.splice(0, MAX_BATCH);
+  for (const url of batchUrls) queuedUrlSet.delete(url);
   inFlight = true;
   void callChipHost("link.inspect", { paths: batchPaths, urls: batchUrls })
     .then((reply) => {
@@ -120,6 +122,7 @@ function ask(path?: string, url?: string) {
     paths.clear();
     asking.clear();
     sites.clear();
+    siteAskedAt.clear();
     // Hooks that read a forgotten key re-render and ask for it again.
     changed();
   }
@@ -142,8 +145,9 @@ function ask(path?: string, url?: string) {
 }
 
 function queueSite(url: string) {
-  if (!sendable(url, MAX_URL_BYTES) || queuedUrls.includes(url)) return;
+  if (!sendable(url, MAX_URL_BYTES) || queuedUrlSet.has(url)) return;
   siteAskedAt.set(url, clock());
+  queuedUrlSet.add(url);
   queuedUrls.push(url);
 }
 
@@ -215,6 +219,7 @@ export function resetLinkStore(): void {
   siteAskedAt.clear();
   queuedPaths = [];
   queuedUrls = [];
+  queuedUrlSet.clear();
   scheduled = false;
   policy = { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [] };
   policyAsked = false;

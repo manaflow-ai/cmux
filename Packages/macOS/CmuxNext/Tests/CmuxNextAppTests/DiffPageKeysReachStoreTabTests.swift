@@ -82,6 +82,20 @@ struct DiffPageKeysReachStoreTabTests {
                         "\(action) on the targeted diff tab")
             }
             #expect(commands.filter { $0 != PageNativeOp.focusContent } == expected)
+            // Shared find actions (Cmd-F, Cmd-G, Opt-Cmd-G, hideFind) reach both focused and targeted diff tabs.
+            let findActions = ["find", "findNext", "findPrevious", "hideFind"]
+            commands.removeAll()
+            for action in findActions {
+                #expect(services.registry.perform(ActionID(rawValue: action), invocation: ActionInvocation(origin: .user)),
+                        "\(action) on the focused diff tab")
+            }
+            #expect(commands.filter { $0 != PageNativeOp.focusContent } == findActions)
+            commands.removeAll()
+            for action in findActions {
+                #expect(services.registry.perform(ActionID(rawValue: action), invocation: ActionInvocation(target: target, origin: .cli)),
+                        "\(action) on the targeted diff tab")
+            }
+            #expect(commands.filter { $0 != PageNativeOp.focusContent } == findActions)
         }
     }
 }

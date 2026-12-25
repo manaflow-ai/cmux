@@ -587,7 +587,7 @@ fn the_catalog_ops_answer_through_the_dispatch() {
     assert_eq!(pick.get("dayNumber"), Some(&json!(20_740 + daily::DAY_ONE_1970)));
     assert_eq!(pick.get("nextDay"), Some(&json!(1_792_018_800.0)));
     assert_eq!(pick.get("id"), Some(&json!(daily::daily(TODAY, &london()))));
-    assert_eq!(op("dailyRotation", json!({})).as_array().map(Vec::len), Some(151));
+    assert_eq!(op("dailyRotation", json!({})).as_array().map(Vec::len), Some(178));
     assert_eq!(op("dailyStride", json!({"count": 151})), json!(97));
     assert_eq!(op("rotationParse", json!({"rotation": "45"})), json!("45"));
     assert_eq!(op("rotationParse", json!({"rotation": 90.4})), json!("90"));
