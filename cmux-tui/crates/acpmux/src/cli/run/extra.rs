@@ -1165,9 +1165,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Shutdown { end_agents, keep_agents, restart, no_handoff } => {
-            crate::cli::shutdown::run(end_agents, keep_agents, restart, no_handoff, json_out).await
-        }
+        Command::Shutdown(args) => crate::cli::shutdown::run(args, json_out).await,
         Command::DaemonRestart => crate::cli::shutdown::restart(json_out).await,
         Command::DaemonExpectRelaunch { within, reason } => {
             let home = crate::config::home();

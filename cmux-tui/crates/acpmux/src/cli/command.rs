@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 pub use crate::cli::command_daemon::DaemonCmd;
-use crate::cli::command_daemon::DaemonRunArgs;
+use crate::cli::command_daemon::{DaemonRunArgs, ShutdownArgs};
 pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
@@ -1408,21 +1408,7 @@ pub enum Command {
     #[command(hide = true, name = "__clear-peer-snapshots")]
     ClearPeerSnapshots,
     #[command(hide = true, aliases = aliases::SHUTDOWN)]
-    Shutdown {
-        /// Accepted for callers of older builds; hosted agents keep running anyway.
-        #[arg(long, hide = true, conflicts_with = "end_agents")]
-        keep_agents: bool,
-        /// Signal service restart to clients while stopping for an external updater.
-        #[arg(long, conflicts_with = "end_agents")]
-        restart: bool,
-        /// With `--restart`: exit even where `acpmux.v2` `start` would restart in place, for a
-        /// caller that starts the next daemon itself (with its own person key).
-        #[arg(long, hide = true, requires = "restart")]
-        no_handoff: bool,
-        /// End every agent process too, hosted agents and their hosts included.
-        #[arg(long)]
-        end_agents: bool,
-    },
+    Shutdown(ShutdownArgs),
     #[command(hide = true)]
     Config {
         #[arg(long)]
@@ -1755,9 +1741,7 @@ pub fn flatten(c: Command) -> Command {
                 Command::DaemonStart { person_key_fd, show_token }
             }
             DaemonCmd::Enroll { person_key_fd } => Command::DaemonEnroll { person_key_fd },
-            DaemonCmd::Shutdown { keep_agents, end_agents, restart, no_handoff } => {
-                Command::Shutdown { keep_agents, end_agents, restart, no_handoff }
-            }
+            DaemonCmd::Shutdown(args) => Command::Shutdown(args),
             DaemonCmd::Restart => Command::DaemonRestart,
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }

@@ -221,22 +221,7 @@ pub enum DaemonCmd {
     /// every agent process too, agent hosts included, returns once they all
     /// exited, and fails naming any host left.
     #[command(visible_alias = "stop", alias = "kill-server")]
-    Shutdown {
-        /// Accepted for callers of older builds, where a plain shutdown ended
-        /// the agents; hosted agents keep running anyway.
-        #[arg(long, hide = true, conflicts_with = "end_agents")]
-        keep_agents: bool,
-        /// Signal service restart to clients while stopping for an external updater.
-        #[arg(long, conflicts_with = "end_agents")]
-        restart: bool,
-        /// With `--restart`: exit even where `acpmux.v2` `start` would restart in place, for a
-        /// caller that starts the next daemon itself (with its own person key).
-        #[arg(long, hide = true, requires = "restart")]
-        no_handoff: bool,
-        /// End every agent process too, hosted agents and their hosts included.
-        #[arg(long)]
-        end_agents: bool,
-    },
+    Shutdown(ShutdownArgs),
     /// Print the config path and contents (without its tokens).
     Config {
         /// Print the bearer tokens too (`--json` always has them).
@@ -275,6 +260,25 @@ pub enum DaemonCmd {
         #[arg(long)]
         refresh: bool,
     },
+}
+
+// The flags of `daemon shutdown` and its hidden top-level spelling.
+#[derive(Args, Clone, Copy)]
+pub struct ShutdownArgs {
+    /// Accepted for callers of older builds, where a plain shutdown ended
+    /// the agents; hosted agents keep running anyway.
+    #[arg(long, hide = true, conflicts_with = "end_agents")]
+    pub(crate) keep_agents: bool,
+    /// Signal service restart to clients while stopping for an external updater.
+    #[arg(long, conflicts_with = "end_agents")]
+    pub(crate) restart: bool,
+    /// With `--restart`: exit even where `acpmux.v2` `start` would restart in place, for a
+    /// caller that starts the next daemon itself (with its own person key).
+    #[arg(long, hide = true, requires = "restart")]
+    pub(crate) no_handoff: bool,
+    /// End every agent process too, hosted agents and their hosts included.
+    #[arg(long)]
+    pub(crate) end_agents: bool,
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

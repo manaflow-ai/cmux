@@ -9,6 +9,7 @@
 //! when none is left. `--keep-agents` is accepted and changes nothing.
 
 use crate::agent_host::{self, sweep};
+use crate::cli::command_daemon::ShutdownArgs;
 use crate::clock::{Clock, TokioClock};
 use crate::config::Config;
 use crate::daemon::connect;
@@ -23,16 +24,10 @@ use std::time::Duration;
 /// SIGKILL (and the SIGKILL until its lock drops).
 const HOST_GRACE: Duration = Duration::from_secs(3);
 
-pub(crate) async fn run(
-    end_agents: bool,
-    keep_agents: bool,
-    restart: bool,
-    no_handoff: bool,
-    json_out: bool,
-) -> Result<()> {
-    // `--keep-agents` is a compatibility no-op; only the explicit restart
+pub(crate) async fn run(args: ShutdownArgs, json_out: bool) -> Result<()> {
+    // `keep_agents` is a compatibility no-op; only the explicit restart
     // command or --restart updater flag requests service-restart signaling.
-    let _ = keep_agents;
+    let ShutdownArgs { keep_agents: _, restart, no_handoff, end_agents } = args;
     let clock = TokioClock::new();
     let stop = if !restart {
         Stop::Exit
