@@ -31,7 +31,7 @@ on:
         type: string
         default: ""
   push:
-    branches: ["pair-e2e/**", "lane/pair-e2e-**"]
+    branches: ["pair-e2e/**", "lane/pair-e2e-**", "!lane/pair-e2e-server-**"]  # -server-: cmux-next-server-pair-e2e.yml, no iPhone
   # The nightly reconnect run (main's cmux-next-pair-e2e-reconnect-nightly.yml, on a schedule): a schedule
   # fires only from the default branch, so main dispatches this file at feat-cmux-next with the ref and words (a call from main read the environment's secrets as empty).
   workflow_call:
