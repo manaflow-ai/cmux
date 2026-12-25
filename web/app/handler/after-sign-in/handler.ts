@@ -16,6 +16,7 @@ import {
 } from "../native-handoff-cookie";
 import { requestOrigin } from "../../lib/request-origin";
 import { hasAuthRateLimitSignal } from "../../../services/vms/authErrors";
+import { NATIVE_SESSION_EXPIRES_IN_MILLIS } from "../../lib/native-session";
 
 const ANONYMOUS_IF_EXISTS = "anonymous-if-exists[deprecated]" as const;
 
@@ -385,7 +386,7 @@ type FreshSession =
 
 /**
  * Read the signed-in (or anonymous) user, finish account promotion, billing
- * claims and admin grants, and mint a fresh 30-day session. A Stack throttle
+ * claims and admin grants, and mint a fresh native session. A Stack throttle
  * anywhere in this answers a retry page: continuing with the old cookie
  * tokens would skip the promotion and the claim this callback exists for.
  * Any other failure keeps the cookie tokens, as before.
@@ -411,7 +412,7 @@ async function mintFreshSession(
     if (user.id && user.primaryEmail && (promoted === "promoted" || isVerifiedAccount(user))) {
       await runVerifiedAccountSideEffects(user.id, user.primaryEmail, dependencies);
     }
-    const session = await user.createSession({ expiresInMillis: 30 * 24 * 60 * 60 * 1000 });
+    const session = await user.createSession({ expiresInMillis: NATIVE_SESSION_EXPIRES_IN_MILLIS });
     const tokens = await session.getTokens();
     return { kind: "tokens", refreshToken: tokens.refreshToken || undefined, accessToken: tokens.accessToken || undefined };
   } catch (error) {
