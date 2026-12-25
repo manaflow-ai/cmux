@@ -93,6 +93,7 @@ public enum BrowserTabIntent {
 }
 
 /// Receives intents from a tab.
+@MainActor
 public protocol BrowserTabDelegate: AnyObject {
     func browserTab(_ tab: any BrowserTab, didRequest intent: BrowserTabIntent)
 }

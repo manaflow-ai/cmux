@@ -41,7 +41,7 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
     }
 
     /// Chromium labels mark mnemonics with `&` and escape a literal one as `&&`.
-    static func stripMnemonics(_ label: String) -> String {
+    package static func stripMnemonics(_ label: String) -> String {
         var result = ""
         var iterator = label.makeIterator()
         while let character = iterator.next() {
@@ -56,7 +56,7 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
 
     /// Decodes the shim's JSON (`CMUX_SHIM_CONTEXT_MENU` items), keeping
     /// only the rows Chrome would show (``visibleItems(_:)``).
-    static func decodeList(_ json: String) -> [BrowserContextMenuItem] {
+    package static func decodeList(_ json: String) -> [BrowserContextMenuItem] {
         guard let data = json.data(using: .utf8), let items = try? JSONDecoder().decode([Wire].self, from: data) else {
             return []
         }
@@ -66,7 +66,7 @@ public nonisolated struct BrowserContextMenuItem: Hashable, Sendable {
     /// Pure: `items` as Chrome's menu shows them: no hidden row, no submenu
     /// without a visible child (Chromium's `HasVisibleItems`), and no
     /// leading, trailing or doubled separator at any level.
-    static func visibleItems(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
+    package static func visibleItems(_ items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
         var result: [BrowserContextMenuItem] = []
         for var item in items where item.isVisible {
             if item.kind == .submenu {

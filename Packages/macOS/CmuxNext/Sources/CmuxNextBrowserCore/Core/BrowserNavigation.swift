@@ -49,7 +49,7 @@ public nonisolated struct BrowserLoadError: Error, Hashable, Sendable {
     /// A TLS certificate the system does not trust (the interstitial with
     /// Go Back and Proceed): WebKit's URL errors, Chromium's ERR_CERT_* codes.
     public var isCertificateError: Bool {
-        if domain == ChromiumNetError.domain { return ChromiumNetError.certificateCodes.contains(code) }
+        if domain == "net" { return (-299 ... -200).contains(code) }
         return domain == NSURLErrorDomain && [
             NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,

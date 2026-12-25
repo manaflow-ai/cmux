@@ -98,7 +98,7 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
     /// The first name in `directory` for `suggestedFilename` that `probe`
     /// finds free and no running download holds (`held`, standardized
     /// paths). Runs off the main thread.
-    nonisolated static func firstFreeURL(in directory: URL, suggestedFilename: String, held: Set<String>,
+    package nonisolated static func firstFreeURL(in directory: URL, suggestedFilename: String, held: Set<String>,
                                          probe: (URL) -> DownloadDestination.Entry) -> Result<URL, PlaceFailure> {
         var denied = false
         let url = DownloadDestination.uniqueURL(in: directory, suggestedFilename: suggestedFilename) { candidate in
@@ -153,7 +153,7 @@ public nonisolated struct BrowserDownloadPolicy: Sendable {
 
     /// Runs every required step on the owned temporary file. A failure is
     /// propagated so the caller can discard it instead of publishing it.
-    static func prepareForLanding(_ file: URL, source: URL?, quarantine: (URL, URL?) throws -> Void) throws {
+    package static func prepareForLanding(_ file: URL, source: URL?, quarantine: (URL, URL?) throws -> Void) throws {
         for step in completionSteps(destination: file, source: source) {
             switch step {
             case .quarantine(let file, let source):

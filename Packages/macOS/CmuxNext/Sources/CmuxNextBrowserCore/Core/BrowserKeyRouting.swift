@@ -11,6 +11,7 @@ public nonisolated enum BrowserKeyDisposition: Hashable, Sendable {
 
 /// Hook that runs before the page sees a key equivalent, so app shortcuts
 /// win over page handlers. CEF implements it from its pre-key-event handler.
+@MainActor
 public protocol BrowserKeyRouting: AnyObject {
     func browserTab(_ tab: any BrowserTab, keyEquivalent event: NSEvent) -> BrowserKeyDisposition
     /// Browser focus mode: the page gets every key, extension shortcuts included.

@@ -18,16 +18,16 @@ public struct TarChromiumRuntimeUnpacker: ChromiumRuntimeUnpacking {
         self.tool = tool
     }
 
-    public func entries(of archive: URL) async throws(ChromiumRuntimeInstallError) -> [String] {
+    @concurrent public func entries(of archive: URL) async throws(ChromiumRuntimeInstallError) -> [String] {
         let output = try await run(["-tf", archive.path])
         return output.split(separator: "\n").map(String.init)
     }
 
-    public func unpack(_ archive: URL, into directory: URL) async throws(ChromiumRuntimeInstallError) {
+    @concurrent public func unpack(_ archive: URL, into directory: URL) async throws(ChromiumRuntimeInstallError) {
         _ = try await run(["-xf", archive.path, "-C", directory.path, "--no-same-owner"])
     }
 
-    private func run(_ arguments: [String]) async throws(ChromiumRuntimeInstallError) -> String {
+    @concurrent private func run(_ arguments: [String]) async throws(ChromiumRuntimeInstallError) -> String {
         let process = Process()
         process.executableURL = tool
         process.arguments = arguments
