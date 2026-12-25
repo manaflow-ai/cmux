@@ -466,6 +466,59 @@ fn native_owner_identify_lists_the_layout_sizes_batch() {
     assert!(capabilities.contains(&json!(LAYOUT_SIZES_BATCH_CAPABILITY)), "{identity}");
 }
 
+/// The two commands that only change how the owner's app draws a machine's rows, each behind the
+/// capability the app asks identify for: the sidebar name of a workspace, and a terminal's last
+/// line under it. A teammate's dial is refused both.
+#[test]
+fn native_owner_names_a_workspace_row_and_pins_a_terminals_last_line() {
+    let fake = FakeAcpmux::start("native-look-commands");
+    let entry = entry_with(true, Arc::new(FsGate), Some(true));
+    entry.mux.set_acpmux_socket(Some(fake.socket.clone()));
+    entry.mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let label = |workspace: u64| json!({"cmd":"set-workspace-label", "workspace":workspace, "label":"Shown name"});
+    let pin =
+        |surface: u64| json!({"cmd":"set-terminal-tail-pin", "surface":surface, "pinned":true});
+
+    let (mut stream, mut reader) = connect_as_link(&entry);
+    send(&mut stream, &native_stamp(Some(VmKind::Owner)));
+    let identity = ok(&mut stream, &mut reader, json!({"cmd":"identify"}));
+    let listed = identity["capabilities"].as_array().unwrap();
+    for capability in [capabilities::WORKSPACE_LABEL_CAPABILITY, TERMINAL_TAIL_PIN_CAPABILITY] {
+        assert!(listed.contains(&json!(capability)), "{capability}: {identity}");
+    }
+    let made = ok(&mut stream, &mut reader, json!({"cmd":"create-workspace", "name":"Given name"}));
+    let workspace = made["workspace"].as_u64().unwrap();
+    let terminal = ok(
+        &mut stream,
+        &mut reader,
+        json!({"cmd":"create-terminal", "workspace":workspace, "cols":80, "rows":24}),
+    );
+    let surface = terminal["surface"].as_u64().unwrap();
+    assert_eq!(ok(&mut stream, &mut reader, label(workspace))["label"], json!("Shown name"));
+    let rows = ok(&mut stream, &mut reader, json!({"cmd":"list-workspaces"}));
+    let row = rows["workspaces"].as_array().unwrap().iter().find(|w| w["id"] == json!(workspace));
+    assert_eq!(row.unwrap()["label"], json!("Shown name"), "{rows}");
+    ok(&mut stream, &mut reader, pin(surface));
+
+    let (mut stream, mut reader) = connect_as_link(&entry);
+    send(&mut stream, &native_stamp(Some(VmKind::Team)));
+    for frame in [label(workspace), pin(surface)] {
+        assert_eq!(call(&mut stream, &mut reader, frame)["error_code"], json!(REMOTE_DENIED));
+    }
+}
+
+/// Every command on the refused list is refused by the carrier's own check, and none is on both
+/// lists. A new command is on neither: refused, and `every_app_command_is_decided_for_the_owner_link`
+/// asks for the decision.
+#[test]
+fn a_command_on_the_refused_list_is_not_taken_from_the_owner_link() {
+    for command in NOT_OVER_NATIVE_OWNER {
+        assert!(!native_owner::commands().contains(command), "{command} is on both lists");
+        assert!(!native_owner::admits(&json!({"cmd":command}).to_string()), "{command}");
+    }
+    assert!(!native_owner::admits(&json!({"cmd":"a-command-added-tomorrow"}).to_string()));
+}
+
 /// The app's commands that the Native owner carrier does not take: each one is a decision, not an
 /// omission. A command the app adds must land in `native_owner::COMMANDS` or here, else
 /// `every_app_command_is_decided_for_the_owner_link` fails (2026-11-05: new-tab and
@@ -635,10 +688,57 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "update-tab-group",
     "wait-for",
     "ws-listen",
+    // The requests the build generates (2026-12-25). Stay refused: these read or change chats,
+    // tokens, files and Cloud sessions. An entry that
+    // admits chats answers `conversation-list`, `-snapshot`, `-history`, `-op` and `-typing` for
+    // the owner's own chats by its own path (`remote_relay::intercept`).
+    "chief-inspect",
+    "cloud-conversation-history",
+    "cloud-conversation-live",
+    "cloud-conversation-op",
+    "cloud-conversation-run",
+    "cloud-conversation-runs",
+    "cloud-conversation-snapshot",
+    "cloud-conversation-subscribe",
+    "cloud-conversation-thread",
+    "cloud-conversation-typing",
+    "cloud-conversation-unsubscribe",
+    "cloud-host-replica-clear",
+    "cloud-host-replica-set",
+    "cloud-host-replica-status",
+    "cloud-inbox-list",
+    "cloud-inbox-subscribe",
+    "cloud-inbox-unsubscribe",
+    "cloud-requests-list",
+    "cloud-selfhost-info",
+    "cloud-session-clear",
+    "cloud-session-set",
+    "cloud-session-status",
+    "conversation-agent-token",
+    "conversation-attachment-read",
+    "conversation-attachment-upload",
+    "conversation-bind",
+    "conversation-create",
+    "conversation-history",
+    "conversation-link-resolve",
+    "conversation-list",
+    "conversation-live",
+    "conversation-op",
+    "conversation-run",
+    "conversation-runs",
+    "conversation-search",
+    "conversation-snapshot",
+    "conversation-thread",
+    "conversation-typing",
+    "offer-link-to-phone",
+    "record-notification-delivery",
+    "set-personal-terminal",
 ];
 
 /// Contract: every command the app's daemon client declares (`static let command = "..."` under
-/// CmuxNextDaemon/Requests) is either taken by the owner carrier or listed above.
+/// CmuxNextDaemon/Requests, or a request the build generates from
+/// `bindings/codegen/swift_app/bindings.json`) is either taken by the owner carrier or listed
+/// above.
 #[test]
 fn every_app_command_is_decided_for_the_owner_link() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -650,6 +750,22 @@ fn every_app_command_is_decided_for_the_owner_link() {
     let mut stack = vec![root];
     let mut undecided = Vec::new();
     let mut seen = 0;
+    let decided = |command: &str| {
+        native_owner::commands().contains(&command)
+            || NOT_OVER_NATIVE_OWNER.contains(&command)
+            || command.starts_with("fs.")
+    };
+    let generated: Value =
+        serde_json::from_str(include_str!("../../../../bindings/codegen/swift_app/bindings.json"))
+            .unwrap();
+    for (family, requests) in generated["families"].as_object().unwrap() {
+        for command in requests["requests"].as_object().into_iter().flat_map(|all| all.keys()) {
+            seen += 1;
+            if !decided(command) {
+                undecided.push(format!("{command} (generated, {family})"));
+            }
+        }
+    }
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
             let path = entry.path();
@@ -665,10 +781,7 @@ fn every_app_command_is_decided_for_the_owner_link() {
                 let Some((_, rest)) = line.split_once("static let command = \"") else { continue };
                 let Some((command, _)) = rest.split_once('"') else { continue };
                 seen += 1;
-                let decided = native_owner::commands().contains(&command)
-                    || NOT_OVER_NATIVE_OWNER.contains(&command)
-                    || command.starts_with("fs.");
-                if !decided {
+                if !decided(command) {
                     undecided.push(format!("{command} ({})", path.display()));
                 }
             }

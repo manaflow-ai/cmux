@@ -103,6 +103,10 @@ const COMMANDS: &[&str] = &[
     "close-terminal",
     "rename-surface",
     "rename-workspace",
+    // How the owner's app draws this machine's rows, nothing else: a workspace's sidebar name and
+    // a terminal's last line under it.
+    "set-workspace-label",
+    "set-terminal-tail-pin",
     "rename-pane",
     "set-split-ratio",
     "set-divider-visible",
@@ -141,6 +145,9 @@ const CAPABILITIES: &[&str] = &[
     terminal_snapshot::TERMINAL_SNAPSHOT_HISTORY_CAPABILITY,
     terminal_snapshot::TERMINAL_SNAPSHOT_LOCAL_HISTORY_CAPABILITY,
     WORKSPACE_REGISTRY_CAPABILITY,
+    // The app sends `set-workspace-label` and `set-terminal-tail-pin` only where identify lists them.
+    capabilities::WORKSPACE_LABEL_CAPABILITY,
+    TERMINAL_TAIL_PIN_CAPABILITY,
     // The rest of what the app requires (`DaemonCapability.required`): the commands behind them
     // (`split`, `set-viewport-pane-width`, `undo-layout`) are in COMMANDS. A link that left them out
     // read as a refused daemon, and the app updated the machine on every reconnect, also one already
