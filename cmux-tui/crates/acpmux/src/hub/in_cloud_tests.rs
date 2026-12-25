@@ -321,3 +321,38 @@ async fn a_chat_that_never_moved_pays_nothing_measurable() {
     println!("gate, 50 runs: median {:?}, longest {:?}", took[25], took[49]);
     assert!(took[25] < std::time::Duration::from_millis(5));
 }
+
+/// Cloud never said whether it took the chat. It answers nothing here, also after its mover is
+/// gone, until the bridge has Cloud's word or the person takes it back with `force`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_cloud_never_answered_for_waits_for_its_word() {
+    let list = tempfile::tempdir().unwrap();
+    let list = list.path().join("moves.json");
+    let (hub, s) = chat().await;
+    hub.prompt(&s, text("hello"), "test", false).await.unwrap();
+    hub.pause_for_cloud(&s, Some(moving(&list, false))).await.unwrap();
+    // A move that ended without its mover, and the mover's own word that it does not know.
+    let asked = json!({"chats": {"mv_1": {"chatId": "mv_1", "local": s.id, "place": "cloud", "asked": {}}}});
+    std::fs::write(&list, asked.to_string()).unwrap();
+    for own in [false, true] {
+        if own {
+            let params = json!({"inCloud": {"chatId": "mv_1", "waiting": true}});
+            let mark = InCloud::asked(&params, true, SocketPeer::Unknown).unwrap();
+            hub.pause_for_cloud(&s, Some(mark)).await.unwrap();
+        } else {
+            hub.mark_in_cloud(&s, Some(moving(&list, false))).unwrap();
+        }
+        let e = hub.prompt(&s, text("go on"), "test", false).await.unwrap_err();
+        let data = e.data.clone().unwrap_or_default();
+        assert_eq!(data["reason"], "chat.waiting_for_cloud", "{e:?}");
+        assert_eq!(data["retryable"], false, "{e:?}");
+        assert!(e.message.contains("--on local --force"), "{e:?}");
+        assert!(e.message.contains("run twice"), "{e:?}");
+        still_away(&hub, &s).await;
+        assert!(!s.move_under_way());
+    }
+    hub.back_from_cloud(&s, SocketPeer::Unknown, false).unwrap_err();
+    hub.back_from_cloud(&s, SocketPeer::Unknown, true).unwrap();
+    hub.prompt(&s, text("go on"), "test", false).await.unwrap();
+    assert_eq!(turns(&hub, &s), 2);
+}

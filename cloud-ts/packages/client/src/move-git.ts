@@ -19,7 +19,7 @@ export const MOVE_MAX_UNTRACKED_BYTES = 50 * 1024 * 1024;
 
 export class MoveError extends Error {
   constructor(
-    readonly code: "not_a_repo" | "no_commits" | "unmerged" | "conflict" | "missing_objects" | "too_big" | "no_transcript" | "git_failed",
+    readonly code: "not_a_repo" | "no_commits" | "unmerged" | "conflict" | "missing_objects" | "too_big" | "no_transcript" | "git_failed" | "unclear",
     message: string,
     readonly files: string[] = [],
   ) {

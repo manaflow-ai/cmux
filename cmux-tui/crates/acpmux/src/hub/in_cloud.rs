@@ -14,6 +14,9 @@
 //!   that thread. When the mover is gone with no thread named, the bridge's list decides
 //!   ([`Hub::settle_in_cloud`]): it has a thread for the chat, and the chat runs there; else the
 //!   mark goes and the chat runs here.
+//! - Never by a guess. A mover whose request Cloud did not answer names the chat in its list with
+//!   `asked` and says `_acpmux/pause {inCloud: {chatId, waiting: true}}`: the chat is held until the
+//!   bridge has Cloud's word, or the person takes it back with `force`.
 //! - `_acpmux/wake {fromCloud: true}` clears it: the bring back, or a move that failed.
 //!
 //! Both parameters count from this machine's own socket only. A daemon without [`FEATURE`] ignores
@@ -40,9 +43,12 @@ pub struct InCloud {
     /// The chat's id in the bridge's list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
-    /// The thread it runs in. None: it is being moved, by `mover`.
+    /// The thread it runs in. None: it is being moved, by `mover`, or `waiting`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    /// Cloud was asked to take the chat and has not said whether it did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mover: Option<Mover>,
 }
@@ -65,7 +71,7 @@ impl Mover {
 
 impl InCloud {
     fn moving(&self) -> bool {
-        self.thread_id.is_none()
+        self.thread_id.is_none() && !self.waiting
     }
 
     /// The mark as every answer has it: no mover's pid or path.
@@ -80,16 +86,21 @@ impl InCloud {
         let text = |k: &str| asked.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
         let chat_id = text("chatId").map(str::to_owned);
         if let Some(thread) = text("threadId") {
-            return Some(Self { chat_id, thread_id: Some(thread.to_owned()), mover: None });
+            let thread_id = Some(thread.to_owned());
+            return Some(Self { chat_id, thread_id, ..Self::default() });
+        }
+        if chat_id.is_some() && asked.get("waiting").and_then(Value::as_bool) == Some(true) {
+            return Some(Self { chat_id, waiting: true, ..Self::default() });
         }
         let SocketPeer::Pid(pid) = peer else { return None };
         let started = crate::daemon::owner_exit::process_start(pid)?;
         let list = PathBuf::from(text("list")?);
-        Some(Self { chat_id, thread_id: None, mover: Some(Mover { pid, started, list }) })
+        Some(Self { chat_id, mover: Some(Mover { pid, started, list }), ..Self::default() })
     }
 }
 
-/// What the bridge's `list` says of the local chat `id`: the Cloud thread it runs in, if any. An
+/// What the bridge's `list` says of the local chat `id`: the Cloud thread it runs in, if any, or
+/// that Cloud was asked to take it and has not answered. An
 /// unreadable list is an error; none at all names no chat.
 fn listed(list: &Path, id: &str) -> std::io::Result<Option<InCloud>> {
     let raw = match std::fs::read(list) {
@@ -102,8 +113,14 @@ fn listed(list: &Path, id: &str) -> std::io::Result<Option<InCloud>> {
     Ok(doc.get("chats").and_then(Value::as_object).into_iter().flatten().find_map(|(_, chat)| {
         let here = text(chat, "local").as_deref() == Some(id);
         let cloud = text(chat, "place").as_deref() == Some("cloud");
-        let thread_id = text(chat, "threadId").filter(|_| here && cloud)?;
-        Some(InCloud { chat_id: text(chat, "chatId"), thread_id: Some(thread_id), mover: None })
+        let (chat_id, thread_id) = (text(chat, "chatId"), text(chat, "threadId"));
+        let waiting = thread_id.is_none() && chat.get("asked").is_some_and(Value::is_object);
+        (here && cloud && (thread_id.is_some() || waiting)).then_some(InCloud {
+            chat_id,
+            thread_id,
+            waiting,
+            mover: None,
+        })
     }))
 }
 
@@ -116,12 +133,21 @@ pub(super) fn refusal(session: &Session, mark: &InCloud) -> RpcError {
             "chat.in_cloud: this chat runs in Cloud now, in thread {thread}. Go on there in its \
              Cloud chat, or bring it back with `cmux chat move {id} --on local`"
         ),
+        None if mark.waiting => format!(
+            "chat.in_cloud: Cloud has not said yet whether it has this chat. It is asked again \
+             until it does. To go on from the copy here now, run `cmux chat move {id} --on local \
+             --force`; if Cloud has the chat, it may then run twice"
+        ),
         None => "chat.in_cloud: this chat is moving to Cloud. Send again when the move is done; \
                  if it fails, the chat goes on here"
             .to_owned(),
     };
     RpcError::new(-32000, text).with_data(json!({
-        "reason": if mark.moving() { "chat.moving_to_cloud" } else { "chat.in_cloud" },
+        "reason": match mark {
+            mark if mark.waiting => "chat.waiting_for_cloud",
+            mark if mark.moving() => "chat.moving_to_cloud",
+            _ => "chat.in_cloud",
+        },
         "sessionId": id,
         "chatId": mark.chat_id,
         "threadId": mark.thread_id,
@@ -258,7 +284,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let Some(mark) = self.settle_in_cloud(session) else { return Ok(()) };
         let own = mark.mover.as_ref().is_some_and(|m| peer == SocketPeer::Pid(m.pid));
-        if mark.moving() && !own && !force {
+        if (mark.moving() && !own || mark.waiting) && !force {
             return Err(refusal(session, &mark));
         }
         self.mark_in_cloud(session, None)

@@ -81,6 +81,10 @@ export type MoveToCloudOpts = {
   hostId?: string;
   /** The person's model login for the chat's agent, sent with the move as a start sends it. */
   credentials?: ModelCredentials;
+  /** Called with the chat right before Cloud is asked to take it: from here on Cloud may have it. */
+  asking?: (chat: MoveChat) => void;
+  /** When Cloud's answer is lost: the waits (ms) before each time it is asked where the chat is. */
+  askAgain?: number[];
 };
 
 export type MoveToCloudResult = {
@@ -133,6 +137,38 @@ export function blobs(client: CloudClient): BlobIO {
     },
   };
 }
+
+const ASK_AGAIN = [0, 1_000, 2_000, 4_000, 8_000, 15_000];
+
+/** Where Cloud says a chat runs. "unclear" is never a no: no answer, an error, or a chat it may be starting. */
+export type Whereabouts = { place: "cloud"; chat: MoveChat & { threadId: string } } | { place: "local"; chat: MoveChat } | { place: "unclear"; why: string };
+
+/**
+ * Asks Cloud where a chat runs. Only its own clear word counts: in Cloud with a thread, or here with no move of it
+ * running and no turn in its thread. A 404 is unclear too: another account's login reads the same.
+ */
+export async function whereabouts(client: CloudClient, id: string): Promise<Whereabouts> {
+  try {
+    const { chat, action } = await getChat(client, id);
+    if (chat.place === "cloud" && chat.threadId) return { place: "cloud", chat: { ...chat, threadId: chat.threadId } };
+    if (chat.place !== "local") return { place: "unclear", why: "Cloud names no thread for it" };
+    if (action.reason === "a move is running") return { place: "unclear", why: action.reason };
+    // Cloud makes the thread first and says "cloud" last: one that is at work may be this chat.
+    if (chat.threadId) {
+      const thread = await client.thread(chat.threadId).catch((e) => {
+        if (e instanceof CloudError && e.status === 404 && !e.noRoute) return undefined;
+        throw e;
+      });
+      if (thread && (thread.status === "starting" || thread.status === "working")) return { place: "unclear", why: "its thread in Cloud is at work" };
+    }
+    return { place: "local", chat };
+  } catch (e) {
+    return { place: "unclear", why: (e as Error).message };
+  }
+}
+
+/** Cloud itself turned the move down before it began: a refusal in its words, not one about a chat it has or takes now. */
+const turnedDown = (e: unknown): boolean => e instanceof CloudError && [400, 401, 402, 403, 404, 413, 422].includes(e.status);
 
 /** Tell Cloud about a local chat (idempotent), e.g. to set its policy before any move. */
 export function registerChat(client: CloudClient, s: LocalSession, policy?: MovePolicy) {
@@ -215,12 +251,20 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
     // client replaces one (a control plane that restarted holds none). A backend with no model route has no such call.
     if (o.credentials && o.activate !== false && chat.threadId)
       await step("login", () => client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined));
+    if (o.activate !== false) o.asking?.(chat);
     const r = await step("to_cloud", () =>
       client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body).catch(async (e) => {
         // The answer can be lost after Cloud took the chat over. Then the move is done: the caller would start the
         // local harness again, and the chat would go on in both places (bringBack asks the same way).
-        const now = o.activate === false ? null : await getChat(client, chat.id).catch(() => null);
-        if (now?.chat.place !== "cloud" || !now.chat.threadId) throw e;
+        if (o.activate === false || turnedDown(e)) throw e;
+        let now: Whereabouts = { place: "unclear", why: (e as Error).message };
+        for (const wait of o.askAgain ?? ASK_AGAIN) {
+          if (wait) await new Promise((r) => setTimeout(r, wait));
+          now = await whereabouts(client, chat.id);
+          if (now.place !== "unclear") break;
+        }
+        if (now.place === "local") throw e;
+        if (now.place === "unclear") throw new MoveError("unclear", `Cloud has not said whether it has this chat now (${now.why}). It is held here and Cloud is asked again until it says`);
         return { chat: now.chat, thread: await client.thread(now.chat.threadId) } satisfies ToCloudResponse;
       }),
     );

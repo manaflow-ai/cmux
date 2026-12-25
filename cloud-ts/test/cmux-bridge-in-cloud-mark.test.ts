@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
 import { type CloudClient, CloudError } from "@cloud-ts/client";
 import { AcpmuxSocket } from "../apps/cmux-bridge/src/acpmux.ts";
-import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place } from "../apps/cmux-bridge/src/moves.ts";
+import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place, settleAsked, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 
 // The agent daemon holds a chat that runs in Cloud, so nothing wakes its copy here (acpmux `hub/in_cloud.rs`). These
 // are the bridge's words to it, over a real socket: what it sends for a chat that moved, came home, or was left between.
@@ -13,7 +14,7 @@ const ends: (() => void)[] = [];
 afterEach(() => ends.splice(0).forEach((end) => end()));
 
 type Call = { method: string; params: Record<string, unknown> };
-type Mark = { chatId?: string; threadId?: string } | null;
+type Mark = { chatId?: string; threadId?: string; waiting?: boolean } | null;
 
 /** A daemon with the chats of `rows`; `held` is what it holds for Cloud. An `old` one knows no marks. */
 function daemon(rows: Record<string, unknown>[], o: { old?: boolean; held?: Record<string, Mark>; cloud?: (path: string) => unknown } = {}) {
@@ -157,4 +158,132 @@ test("a chat that was never in Cloud is not woken by asking for it back", async 
   const d = daemon([row("s1")]);
   await expect(place(d.deps, "s1", "local")).rejects.toThrow("this chat has not been in Cloud");
   expect(d.calls.every((c) => c.params.fromCloud === "ask")).toBe(true);
+});
+
+// Cloud's word on whether it has a chat. Everything but its own clear answer is unclear, and an unclear chat never wakes
+// here by itself: with a bad connection both the move's answer and the question after it are lost.
+
+const chat = (more: Record<string, unknown> = {}) => ({ id: "mv_s1", place: "local", policy: "here", threadId: null, ...more });
+const says = (c: Record<string, unknown>, reason = "set to run here") => ({ chat: c, action: { action: "none", reason } });
+const lost = () => Promise.reject(new Error("the connection dropped"));
+const waiting = { chatId: "mv_s1", waiting: true };
+const askedFor = (more: Partial<MoveEntry> = {}) => entry("s1", { threadId: undefined, asked: {}, ...more });
+
+/** A chat with a folder and a transcript, moved through the real client; `toCloudSays` and `reads` are Cloud's answers. */
+async function moving(toCloudSays: () => unknown, reads: () => unknown, o: { policy?: "cloud"; setPolicy?: () => unknown } = {}) {
+  const home = mkdtempSync("/tmp/cmux-move-");
+  ends.push(() => rmSync(home, { recursive: true, force: true }));
+  const cwd = join(home, "repo");
+  mkdirSync(cwd);
+  const git = (...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a]);
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  const dir = join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "a-s1.jsonl"), "{}\n");
+  const d = daemon([row("s1", { cwd })], {
+    cloud: (path) => {
+      if (path.endsWith("/ready")) return { machineId: "m1", agent: {} };
+      if (path === "/v1/move/chats") return says(chat({ localCwd: cwd }));
+      if (path.endsWith("/haves")) return { haves: [] };
+      if (path.endsWith("/to-cloud")) return toCloudSays();
+      if (path.endsWith("/policy")) return (o.setPolicy ?? lost)();
+      if (path === "/v1/move/chats/mv_s1") return reads();
+      return { missing: [] };
+    },
+  });
+  Object.assign(d.deps.client, { raw: async () => new Response("{}"), thread: async (id: string) => ({ id, status: "idle" }) });
+  Object.assign(d.deps, { home, askAgain: [0, 0, 0] });
+  const run = toCloud(d.deps, "s1", { policy: o.policy });
+  return { ...d, run };
+}
+const woken = (calls: Call[]) => calls.filter((c) => c.method === "_acpmux/wake" && c.params.fromCloud === true).length;
+
+test("the answer to a move is lost and so is the question after it: the chat waits here and does not wake", async () => {
+  const d = await moving(lost, lost);
+  await expect(d.run).rejects.toMatchObject({ code: "unclear" });
+  expect(woken(d.calls)).toBe(0);
+  expect(d.held.s1).toMatchObject(waiting);
+  expect(d.registry.find("s1")).toMatchObject({ place: "cloud", asked: { over: true } });
+});
+
+test("a move Cloud still works on is unclear, though it reads as here", async () => {
+  const d = await moving(lost, () => says(chat(), "a move is running"));
+  await expect(d.run).rejects.toMatchObject({ code: "unclear" });
+  expect(woken(d.calls)).toBe(0);
+});
+
+test("a move whose answer is lost wakes the chat here once Cloud clearly says it is not there", async () => {
+  let asks = 0;
+  const d = await moving(lost, () => (++asks < 3 ? lost() : says(chat())));
+  await expect(d.run).rejects.toThrow("the connection dropped");
+  expect(woken(d.calls)).toBe(1);
+  expect(d.registry.find("s1")).toMatchObject({ place: "local" });
+  expect(d.registry.find("s1")?.asked).toBeUndefined();
+});
+
+test("a move whose answer is lost is done when Cloud says the chat is there", async () => {
+  const d = await moving(lost, () => says(chat({ place: "cloud", threadId: "th_1" })));
+  expect((await d.run).thread.id).toBe("th_1");
+  expect(woken(d.calls)).toBe(0);
+  expect(d.held.s1).toMatchObject({ threadId: "th_1" });
+});
+
+test("a move Cloud turns down before it began wakes the chat here at once", async () => {
+  let asks = 0;
+  const d = await moving(() => Promise.reject(new CloudError(402, "the plan has no room", false, { code: "cloud.plan.required" })), () => (asks++, lost()));
+  await expect(d.run).rejects.toThrow("the plan has no room");
+  expect(woken(d.calls)).toBe(1);
+  expect(asks).toBe(0);
+});
+
+test("a policy that cannot be set after the move does not wake the chat here", async () => {
+  const d = await moving(() => ({ chat: chat({ place: "cloud", threadId: "th_1" }), thread: { id: "th_1" } }), lost, { policy: "cloud" });
+  expect((await d.run).thread.id).toBe("th_1");
+  expect(woken(d.calls)).toBe(0);
+  expect(d.held.s1).toMatchObject({ threadId: "th_1" });
+});
+
+test("a chat Cloud never answered for is asked about again: held for its thread, home, or as it is", async () => {
+  const there = daemon([row("s1")], { held: { s1: waiting }, cloud: () => says(chat({ place: "cloud", threadId: "th_1" })) });
+  there.registry.put(askedFor({ shown: "c1", session: "cv2_1" }));
+  await settleAsked(there.deps);
+  expect(there.held.s1).toMatchObject({ threadId: "th_1" });
+  expect(there.registry.find("s1")).toMatchObject({ place: "cloud", threadId: "th_1" });
+  expect(there.registry.find("s1")?.asked).toBeUndefined();
+
+  const home = daemon([row("s1")], { held: { s1: waiting }, cloud: () => says(chat()) });
+  home.registry.put(askedFor({ asked: { threadId: "th_0" } }));
+  await holdMoved(home.deps);
+  expect(home.held.s1).toBeNull();
+  expect(home.registry.find("s1")).toMatchObject({ place: "local", threadId: "th_0" });
+
+  for (const cloud of [lost, () => Promise.reject(new CloudError(404, "no such chat", false, { code: "not_found" })), () => says(chat(), "a move is running"), () => says(chat({ place: "cloud" }))]) {
+    const d = daemon([row("s1")], { held: { s1: waiting }, cloud });
+    d.registry.put(askedFor());
+    await settleAsked(d.deps);
+    expect(woken(d.calls)).toBe(0);
+    expect(d.registry.find("s1")?.asked).toBeDefined();
+  }
+});
+
+test("a chat another live process is moving now is not asked about", async () => {
+  let asks = 0;
+  const d = daemon([row("s1")], { held: { s1: {} }, cloud: () => (asks++, says(chat())) });
+  d.registry.put(askedFor());
+  await settleAsked(d.deps);
+  await expect(place(d.deps, "s1", "local")).rejects.toMatchObject({ code: "unclear" });
+  expect([asks, woken(d.calls)]).toEqual([0, 0]);
+});
+
+test("taking back a chat Cloud never answered for says it is unclear, and --force names the risk", async () => {
+  for (const listed of [true, false]) {
+    const d = daemon([row("s1")], { held: { s1: waiting }, cloud: lost });
+    if (listed) d.registry.put(askedFor());
+    await expect(place(d.deps, "s1", "local")).rejects.toThrow(/has not said yet.*--force.*run twice/);
+    expect(woken(d.calls)).toBe(0);
+    expect(await place(d.deps, "s1", "local", { force: true })).toMatchObject({ status: "moved", place: "local" });
+    expect(d.held.s1).toBeNull();
+    expect(d.registry.find("s1")?.asked).toBeUndefined();
+  }
 });
