@@ -197,9 +197,11 @@ import Testing
     }
 
     @Test func closeOthersKeepingSelectionSkipsUnclosableTabs() {
+        var home = TabItem(id: "home", title: "Home")
+        home.isClosable = false
         let strip = TabStripModel(
             tabs: [
-                TabItem(id: "home", title: "Home", isClosable: false),
+                home,
                 TabItem(id: "t1", title: "Tab 1"),
                 TabItem(id: "t2", title: "Tab 2"),
                 TabItem(id: "t3", title: "Tab 3"),
