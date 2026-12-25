@@ -133,6 +133,81 @@ for (const lost of ["toAgent", "toPlane"] as const)
     await settled(t.id, 2, "onetwo");
   }, 60_000);
 
+// Stop, an answer and a steer are lost the same way, and are sent again the same way.
+const told = async (id: string) => (await api.events(id)).map((e) => e.ev);
+/** What is sent from here on reaches nobody; `replace` ends that link, and the agent dials the next. */
+const losing = () => {
+  const link = links.findLast((l) => l.open)!;
+  link.lost = "toAgent";
+  return { replace: async () => (await Bun.sleep(200), link.socket.destroy()) };
+};
+
+test("a lost message that was then stopped does not start on the next link, and the next message does", async () => {
+  reset([]);
+  const t = await api.startThread({ prompt: "Reply with exactly: one" });
+  const l = losing();
+  await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
+  await api.call("POST", `/v1/threads/${t.id}/cancel`);
+  await l.replace();
+  await settled(t.id, 1, "one");
+  await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: three" });
+  await until(async () => (await count(t.id, "turn_end")) === 2, 15_000);
+  await settled(t.id, 2, "onethree");
+}, 60_000);
+
+test("a message stopped while its machine has no link does not start once it links", async () => {
+  reset([]);
+  const t = await api.startThread({ prompt: "Reply with exactly: one" });
+  modes = ["dead"]; // the next connection opens and carries nothing: no link until the one after it
+  links.findLast((l) => l.open)!.socket.destroy();
+  await until(() => links.length >= 2, 10_000);
+  const sent = api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
+  await Bun.sleep(200);
+  expect(await count(t.id, "user")).toBe(1); // it still waits for the machine
+  await api.call("POST", `/v1/threads/${t.id}/cancel`);
+  await sent;
+  await settled(t.id, 1, "one");
+  expect(await count(t.id, "user")).toBe(2); // the person's words stay in the chat
+}, 60_000);
+
+test("a lost Stop still ends the turn", async () => {
+  reset([]);
+  const t = await api.createThread({ prompt: `Reply with exactly: ${words(400)}` });
+  await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
+  const l = losing();
+  await api.call("POST", `/v1/threads/${t.id}/cancel`);
+  await l.replace();
+  await until(async () => (await count(t.id, "turn_end")) === 1, 30_000);
+  expect((await told(t.id)).find((e) => e.t === "turn_end")).toMatchObject({ stop: "cancelled" });
+}, 60_000);
+
+test("a lost answer to a permission card still reaches the agent", async () => {
+  reset([]);
+  const t = await api.createThread({ prompt: "Ask permission: write a file" });
+  const card = await until(async () => (await told(t.id)).find((e) => e.t === "permission") as { id: string } | undefined, 30_000);
+  const live = await api.live();
+  const l = losing();
+  live.send({ op: "permission", threadId: t.id, requestId: card.id, optionId: "allow" });
+  await l.replace();
+  await until(async () => (await count(t.id, "turn_end")) === 1, 15_000);
+  live.close();
+  await settled(t.id, 1, "allowed");
+}, 60_000);
+
+test("a lost steer still goes into the running turn, once", async () => {
+  reset([]);
+  const t = await api.createThread({ prompt: `Reply with exactly: ${words(400)}` });
+  await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
+  const l = losing();
+  await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: steered", steer: true });
+  await l.replace();
+  await until(async () => (await count(t.id, "turn_end")) === 2, 30_000);
+  const text = textOf(await api.events(t.id));
+  expect(text.endsWith("steered")).toBe(true);
+  expect(text.split("steered").length).toBe(2);
+  expect((await told(t.id)).filter((e) => e.t === "turn_end").map((e) => (e as { stop: string }).stop)).toEqual(["cancelled", "end_turn"]);
+}, 60_000);
+
 test("a link lost in the middle of a turn, then one that opens and carries nothing: no message is lost or doubled", async () => {
   reset([]);
   const said = words(150);

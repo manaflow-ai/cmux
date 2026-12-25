@@ -123,6 +123,13 @@ export type StartMarks = Partial<
   Record<"received" | "machine_claimed" | "machine_ready" | "session_sent" | "session_ready" | "prompt_sent" | "first_text" | "turn_end", number>
 > & { path?: "pool" | "warm" | "resume" | "cold" };
 
+/**
+ * What a person did in a chat reaches the machine once, also when its link is lost in that moment: the control plane
+ * names each such message (`mid`), the agent says it has it (`session.got`) and takes a name once, and what was not
+ * heard of goes again on the machine's next link. Only for an agent that says so in its hello (`takesOnce`).
+ */
+export type Named = { mid?: string };
+
 // ---- control plane -> machine agent ----
 export type ToMachine =
   | {
@@ -140,7 +147,7 @@ export type ToMachine =
       config?: Record<string, string>; // other harness settings by config id (e.g. fast mode)
       resume?: SessionResume; // load this harness session instead of creating one
     }
-  | {
+  | ({
       op: "session.prompt";
       sessionId: string;
       text: string;
@@ -148,10 +155,11 @@ export type ToMachine =
       promptId?: string;
       steer?: boolean; // inject into the running turn instead of queueing behind it
       resume?: SessionResume; // lets a machine that lost the session load it first
-    }
-  | { op: "session.cancel"; sessionId: string }
-  | { op: "session.permission"; sessionId: string; requestId: string; optionId: string }
-  | {
+    } & Named)
+  // `drop`: prompts (by `mid`) sent before this and not heard of: one that still arrives is not started.
+  | ({ op: "session.cancel"; sessionId: string; drop?: string[] } & Named)
+  | ({ op: "session.permission"; sessionId: string; requestId: string; optionId: string } & Named)
+  | ({
       op: "session.config"; // change pickers mid-thread
       sessionId: string;
       model?: string;
@@ -159,9 +167,9 @@ export type ToMachine =
       mode?: PermissionMode;
       config?: Record<string, string>;
       resume?: SessionResume;
-    }
-  | { op: "session.answer"; sessionId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
-  | { op: "session.unqueue"; sessionId: string; promptId: string }
+    } & Named)
+  | ({ op: "session.answer"; sessionId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> } & Named)
+  | ({ op: "session.unqueue"; sessionId: string; promptId: string } & Named)
   | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
   // `sessionId`: the chat the terminal belongs to. It opens where that chat's agent works (the session's own
   // folder on this machine), else in `cwd`, else at home: a chat's terminal and its agent are in one place.
@@ -185,9 +193,9 @@ export type LinkSeq = [epoch: string, n: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
-  // `promptOnce`: this agent takes a prompt id once and says so (`session.prompt.got`), so a prompt may be sent again.
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; promptOnce?: boolean }
-  | { op: "session.prompt.got"; promptId: string }
+  // `takesOnce`: this agent takes a named message once and says that it has it (`Named`).
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean }
+  | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
