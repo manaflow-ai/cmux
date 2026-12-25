@@ -22,8 +22,7 @@ extension AppServices {
         palette.onVisibilityChange = { [weak self] open, host in
             guard let self else { return }
             if open {
-                let over = host.flatMap { windows.owner(of: $0) } ?? windows.active
-                over?.focus.send(.overlayOpened(.palette))
+                (host.flatMap { windows.owner(of: $0) } ?? windows.active)?.focus.send(.overlayOpened(.palette))
             } else {
                 for controller in windows.controllers where controller.focus.state.overlays.contains(.palette) {
                     controller.focus.send(.overlayClosed(.palette))

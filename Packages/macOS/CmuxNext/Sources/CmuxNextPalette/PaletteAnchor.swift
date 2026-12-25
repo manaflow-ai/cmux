@@ -1,25 +1,16 @@
 import AppKit
 import CmuxNextDesign
 
-extension PaletteController {
-    /// Picks the window the palette parents to. An explicit on-screen `window` wins;
-    /// otherwise the key window, `defaultParentWindow`, and main window are checked
-    /// in order, skipping transient panels (such as Quick Agent Chat) and browser
-    /// popups so the palette stays anchored to a main cmux window.
-    func resolveParentWindow(relativeTo window: NSWindow?) -> NSWindow? {
-        let app = NSApplication.shared
-        return Self.resolveParentWindow(
-            explicit: window,
-            keyWindow: app.keyWindow,
-            mainWindow: app.mainWindow,
-            defaultParent: defaultParentWindow?()
-        )
-    }
-
+/// Resolves the window the palette parents to. An explicit on-screen `window` wins;
+/// otherwise the key window, fallback main window, and `NSApp.mainWindow` are checked
+/// in order, skipping transient panels (such as Quick Agent Chat) and browser popups
+/// so the palette stays anchored to a main cmux window.
+@MainActor
+enum PaletteAnchor {
     static func resolveParentWindow(
         explicit: NSWindow?,
-        keyWindow: NSWindow?,
-        mainWindow: NSWindow?,
+        keyWindow: NSWindow? = NSApplication.shared.keyWindow,
+        mainWindow: NSWindow? = NSApplication.shared.mainWindow,
         defaultParent: NSWindow?
     ) -> NSWindow? {
         if let anchor = topWindow(explicit), isOnAScreen(anchor) {

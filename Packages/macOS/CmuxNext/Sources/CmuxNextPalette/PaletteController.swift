@@ -298,7 +298,7 @@ public final class PaletteController {
         openStarted = nil
         modelReady = nil
         let createdPanel = panel == nil
-        let parent = resolveParentWindow(relativeTo: window)
+        let parent = PaletteAnchor.resolveParentWindow(explicit: window, defaultParent: defaultParentWindow?())
         let panel = self.panel ?? makePanel()
         let panelDone = ContinuousClock.now
         presentationGeneration += 1

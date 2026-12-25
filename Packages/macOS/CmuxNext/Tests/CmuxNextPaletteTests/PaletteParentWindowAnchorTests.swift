@@ -21,7 +21,7 @@ struct PaletteParentWindowAnchorTests {
             mainWindow.closeAfterTest()
         }
 
-        let resolved = PaletteController.resolveParentWindow(
+        let resolved = PaletteAnchor.resolveParentWindow(
             explicit: nil,
             keyWindow: quickPanel,
             mainWindow: nil,
@@ -44,7 +44,7 @@ struct PaletteParentWindowAnchorTests {
             mainWindow.closeAfterTest()
         }
 
-        let resolved = PaletteController.resolveParentWindow(
+        let resolved = PaletteAnchor.resolveParentWindow(
             explicit: nil,
             keyWindow: webChild,
             mainWindow: nil,
@@ -65,12 +65,12 @@ struct PaletteParentWindowAnchorTests {
             keyWin.closeAfterTest()
         }
 
-        let fromKey = PaletteController.resolveParentWindow(
+        let fromKey = PaletteAnchor.resolveParentWindow(
             explicit: nil, keyWindow: keyWin, mainWindow: fallbackWin, defaultParent: fallbackWin
         )
         #expect(fromKey === keyWin)
 
-        let fromExplicit = PaletteController.resolveParentWindow(
+        let fromExplicit = PaletteAnchor.resolveParentWindow(
             explicit: explicitWin, keyWindow: keyWin, mainWindow: fallbackWin, defaultParent: fallbackWin
         )
         #expect(fromExplicit === explicitWin)
