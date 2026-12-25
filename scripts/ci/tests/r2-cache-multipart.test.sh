@@ -111,7 +111,7 @@ cmp "$tmp/dir/blob" "$tmp/back2b/blob" || { echo "FAIL: 2-at-a-time object does 
 rm -rf "$tmp/bucket"/*
 FAKE_FAIL_PART=2 FAKE_PUT_LIMIT=1000 CI_CACHE_R2_MULTIPART_BYTES=1000 CI_CACHE_R2_PART_BYTES=5242880 \
   bash "$script" save "$tmp/dir" big-key-2c > "$tmp/out2c" 2>&1 || true
-grep -q 'part 2 got HTTP 503; aborting' "$tmp/out2c" || { cat "$tmp/out2c"; echo "FAIL: failed part not reported"; exit 1; }
+grep -q 'part 2 got HTTP 503 (etag=); aborting' "$tmp/out2c" || { cat "$tmp/out2c"; echo "FAIL: failed part not reported"; exit 1; }
 grep -q aborted "$tmp/bucket/log" || { echo "FAIL: upload not aborted"; exit 1; }
 ! ls "$tmp/bucket"/bkt_v1_Linux-X64_objects_big-key-2c.* >/dev/null 2>&1 || { echo "FAIL: object saved"; exit 1; }
 
