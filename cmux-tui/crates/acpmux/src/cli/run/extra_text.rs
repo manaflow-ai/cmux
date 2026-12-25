@@ -32,6 +32,18 @@ pub(super) fn status_json(mut v: Value, show_token: bool) -> Value {
     v
 }
 
+/// The `--json` of `daemon config`: config.json, or the defaults in force when none is written,
+/// without its bearer tokens unless `show_token` ([`config_text_without_tokens`]).
+pub(super) fn config_json(path: &std::path::Path, show_token: bool) -> Result<Value> {
+    let (written, text) = match std::fs::read_to_string(path) {
+        Ok(s) => (true, s),
+        Err(_) => (false, serde_json::to_string(&Config::load()?)?),
+    };
+    let text = if show_token { text } else { config_text_without_tokens(&text) };
+    let config = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+    Ok(json!({"path": path, "written": written, "config": config, "home": home()}))
+}
+
 /// What a hidden token reads as in `daemon config`.
 const HIDDEN_TOKEN: &str = "(token hidden: add --show-token)";
 
