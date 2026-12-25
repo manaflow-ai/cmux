@@ -71,3 +71,35 @@ describe("consent before sharing", () => {
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: KEY, value: false }]);
   });
 });
+
+describe("consent before moving the person's own files", () => {
+  for (const key of ["worktrees.cleanOldTranscripts", "worktrees.cleanUnusedVMs"]) {
+    const open = async (values: Record<string, boolean> = {}) => {
+      page = await renderPage({ path: "/settings/general", mock: { values } });
+      await click(page.container.querySelector('[data-phase1-action="local-storage"]')!);
+      return () => document.querySelector(`[role="dialog"] [data-row-key="${key}"]`)!;
+    };
+
+    test(`${key}: Cancel leaves the switch off and writes nothing; Turn On writes true`, async () => {
+      const row = await open();
+      await click(row().querySelector("[role=switch]")!);
+      const shown = row().querySelector(`[data-consent-prompt="${key}"]`)?.textContent ?? "";
+      expect(shown).toContain(text(rowsByKey.get(key)!.help));
+      expect(shown).toContain("cmux never empties that folder");
+      await click(row().querySelector('[data-consent-action="cancel"]')!);
+      expect(row().querySelector("[data-consent-prompt]")).toBeNull();
+      expect(row().querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("false");
+      expect(ops(page!.provider, "cmux.settings.set")).toEqual([]);
+      await click(row().querySelector("[role=switch]")!);
+      await click(row().querySelector('[data-consent-action="accept"]')!);
+      expect(ops(page!.provider, "cmux.settings.set")).toEqual([{ key, value: true }]);
+    });
+
+    test(`${key}: turning it off never asks`, async () => {
+      const row = await open({ [key]: true });
+      await click(row().querySelector("[role=switch]")!);
+      expect(row().querySelector("[data-consent-prompt]")).toBeNull();
+      expect(ops(page!.provider, "cmux.settings.set")).toEqual([{ key, value: false }]);
+    });
+  }
+});

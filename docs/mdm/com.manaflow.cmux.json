@@ -8865,13 +8865,13 @@
     },
     "worktrees.cleanOldTranscripts" : {
       "default" : false,
-      "description" : "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. cmux never empties that folder; you can delete it yourself.",
+      "description" : "Moves Claude and Codex chats unused for 90 days to ~/.cmux/worktree-archive/transcripts, compressed. cmux never empties that folder; you can delete it yourself.",
       "title" : "Clean Up Old Transcripts",
       "type" : "boolean"
     },
     "worktrees.cleanUnusedVMs" : {
       "default" : false,
-      "description" : "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms. cmux never empties that folder; you can delete it yourself.",
+      "description" : "Moves stopped Tart and Lume virtual machines unused for 30 days to ~/.cmux/worktree-archive/vms, compressed. cmux never empties that folder; you can delete it yourself.",
       "title" : "Clean Up Unused Virtual Machines",
       "type" : "boolean"
     },
