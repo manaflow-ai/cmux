@@ -199,6 +199,11 @@ impl Hub {
         cwd: PathBuf,
         model: Option<String>,
     ) {
+        // Never pooled (`pool_want_checked`), so never remembered: a remembered harness with no
+        // spare is asked for again and again.
+        if harness == crate::ollama::PROFILE {
+            return;
+        }
         let hub = self.clone();
         let entry =
             Remembered { harness: harness.to_owned(), preset, cwd, model, used_at_ms: now_ms() };
@@ -326,7 +331,7 @@ impl Hub {
             // A harness whose model probe failed here (not signed in on this machine) would
             // only start, take a core and fail "Authentication required". One being retried
             // (checking) is skipped too, as the base skipped it on its first failure.
-            if self.probe_bars_a_spare(&harness) {
+            if harness == crate::ollama::PROFILE || self.probe_bars_a_spare(&harness) {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }
