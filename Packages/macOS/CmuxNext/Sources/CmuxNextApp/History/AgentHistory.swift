@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextHistory
 import Foundation
@@ -60,8 +61,7 @@ final class AgentHistory {
         if let generation = result.generation, let known = generations[machine], known != generation {
             fold = AgentSessionFold(machine: machine)
         }
-        let decoder = JSONDecoder()
-        fold.apply(result.records.compactMap { try? decoder.decode(AgentJournalRecord.self, from: $0) })
+        fold.apply(JSONCoders.withDefaultDecoder { decoder in result.records.compactMap { try? decoder.decode(AgentJournalRecord.self, from: $0) } })
         folds[machine] = fold
         if let generation = result.generation { generations[machine] = generation }
     }

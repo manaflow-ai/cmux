@@ -56,7 +56,7 @@ public final class IncognitoWorkspaceLedger {
         return await Task.detached(priority: .userInitiated) {
             // concurrency-allow: runs in a detached task, off the main actor
             guard let data = try? Data(blockingContentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(Document.self, from: data)
+            return try? JSONCoders.decode(Document.self, from: data)
         }.value
     }
 
@@ -74,7 +74,7 @@ public final class IncognitoWorkspaceLedger {
             await previous?.value
             do {
                 // Encoded here, off the main actor (check-main-actor-work).
-                if !empty, let data = try? JSONEncoder().encode(document) {
+                if !empty, let data = try? JSONCoders.encode(document) {
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try data.write(to: url, options: .atomic)
                 } else if FileManager.default.fileExists(atPath: url.path) {
