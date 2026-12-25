@@ -14,7 +14,7 @@ import Testing
 /// hook-reported terminal refused (its id is `agent_session_id`) and Muse refused outright.
 @MainActor @Suite(.serialized)
 struct ForkConversationTests {
-    static let destinations: [(ActionID, AgentForkDestination)] = [
+    nonisolated static let destinations: [(ActionID, AgentForkDestination)] = [
         ("palette.forkAgentConversationRight", .right), ("palette.forkAgentConversationLeft", .left),
         ("palette.forkAgentConversationTop", .up), ("palette.forkAgentConversationBottom", .down),
         ("palette.forkAgentConversationNewColumnRight", .columnRight), ("palette.forkAgentConversationNewColumnLeft", .columnLeft),
