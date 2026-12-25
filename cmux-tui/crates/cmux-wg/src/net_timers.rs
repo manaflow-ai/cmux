@@ -384,7 +384,10 @@ impl Driver {
         }
     }
 
-    pub(super) fn register_handshake_waiter(&mut self, reply: oneshot::Sender<Duration>) {
+    pub(super) fn register_handshake_waiter(
+        &mut self,
+        reply: tokio::sync::oneshot::Sender<Duration>,
+    ) {
         if let Some(age) = self.tunn.time_since_last_handshake() {
             let _ = reply.send(age);
         } else {
