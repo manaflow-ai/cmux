@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { newId } from "@cloud-ts/protocol";
+import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
-import { readyForMove } from "../packages/client/src/move.ts";
+import { moveToCloud, readyForMove } from "../packages/client/src/move.ts";
 import { applySnapshot, makeBundle, snapshot } from "../packages/client/src/move-git.ts";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { Feature } from "../server/control/src/features/types.ts";
@@ -35,19 +36,57 @@ class SlowDriver extends LocalDriver {
   }
 }
 
-async function plane(pool: { sm?: number }, features: Feature[] = []) {
-  const dataDir = tempDir("move-spare");
+async function plane(pool: { sm?: number }, features: Feature[] = [], spareHoldMs?: number) {
+  const dataDir = realpathSync(tempDir("move-spare"));
+  const kept = process.env.CLOUD_TS_CLAUDE_ACP;
+  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
   const driver = new SlowDriver(join(dataDir, "machines"));
-  const app = await start({ port: 0, dataDir, pool, warmAgents: "", idlePauseMs: 0, development: false, driver: () => driver, features: [moveFeature({ sweepMs: 0 }), ...features] });
+  const app = await start({ port: 0, dataDir, pool, warmAgents: "", idlePauseMs: 0, development: false, driver: () => driver, spareHoldMs, features: [moveFeature({ sweepMs: 0 }), ...features] });
   stop = () => {
     app.stop();
+    if (kept === undefined) delete process.env.CLOUD_TS_CLAUDE_ACP;
+    else process.env.CLOUD_TS_CLAUDE_ACP = kept;
     removeDir(dataDir);
     stop = undefined;
   };
   const client = new CloudClient({ baseUrl: app.url });
+  const home = join(dataDir, "home");
+  /** A chat on "this computer", with a folder and a turn, that can be asked about and moved. */
+  const chat = async (name: string) => {
+    const cwd = join(dataDir, name);
+    makeRepo(cwd);
+    const host = new AcpHost("claude", join(home, "chats"), { ...process.env, CLOUD_TS_HOME: home });
+    const { session } = await host.start({ sessionId: newId("s"), cwd }, () => {});
+    await session.prompt("hello");
+    await session.close();
+    const s = { cwd, agent: "claude" as const, agentSessionId: session.agentSessionId!, title: name };
+    return { ready: () => readyForMove(client, s), move: async (machineId: string) => (await moveToCloud(client, s, { home, machineId })).thread! };
+  };
   const ready = () => readyForMove(client, { cwd: dataDir, agent: "claude", agentSessionId: newId("s"), title: "move" });
   const pooled = () => app.control.listMachines(null).find((m) => m.pooled);
-  return { app, driver, ready, pooled };
+  const linkedSpare = () => until(() => pooled() && app.control.isLinked(pooled()!.id) && pooled());
+  /** The machine and path a chat started here, not moved, gets. */
+  const other = async () => {
+    const t = app.control.createThread({ agent: "echo" }, null);
+    await until(() => t.marks.path && t.machineId);
+    return { machineId: t.machineId!, path: t.marks.path! };
+  };
+  return { app, driver, ready, pooled, linkedSpare, chat, other };
+}
+
+function makeRepo(cwd: string) {
+  mkdirSync(cwd, { recursive: true });
+  const git = (...a: string[]) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    return r.stdout;
+  };
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(cwd, "a.txt"), "one\n");
+  git("add", ".");
+  git("commit", "-qm", "one");
+  writeFileSync(join(cwd, "a.txt"), "two\n");
+  return git;
 }
 
 async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Promise<T> {
@@ -58,25 +97,71 @@ async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Pro
   }
 }
 
-test("a move takes the waiting spare, and its chat's start still says it did", async () => {
-  const { app, ready, pooled } = await plane({ sm: 1 });
-  const spare = await until(() => pooled() && app.control.isLinked(pooled()!.id) && pooled());
+test("a move takes the waiting spare, no machine is made for it, and its chat's start still says it did", async () => {
+  const { app, chat, linkedSpare } = await plane({ sm: 1 });
+  const c = await chat("one");
+  const spare = await linkedSpare();
   const t0 = performance.now();
-  const r = await ready();
-  const ms = Math.round(performance.now() - t0);
-  console.log(`ready with a spare waiting: ${ms} ms (a machine takes ${MAKE_MS} ms to make)`);
+  const r = await c.ready();
+  console.log(`ready with a spare waiting: ${Math.round(performance.now() - t0)} ms (a machine takes ${MAKE_MS} ms to make)`);
   expect(r.machineId).toBe(spare.id);
-  // No machine was made for the move: the only one that is not a spare is the one it was given.
-  expect(app.control.listMachines(null).filter((m) => !m.pooled).map((m) => m.id)).toEqual([spare.id]);
-  expect(app.control.getMachine(spare.id)!.pooled).toBe(false); // nobody else takes it
-  // The host hands a spare over to its person (plan, meter) at the start of a chat whose path is `pool`: once.
-  const path = async () => {
-    const t = app.control.createThread({ agent: "echo", machineId: spare.id }, null);
-    await until(() => t.marks.path);
-    return t.marks.path;
-  };
-  expect(await path()).toBe("pool");
-  expect(await path()).toBe("warm");
+  // No machine was made for the move: every one there is a spare, the held one too until the chat starts.
+  expect(app.control.listMachines(null).filter((m) => !m.pooled)).toEqual([]);
+  expect(JSON.stringify(app.control.listMachines(null))).not.toContain("held");
+  const t = await c.move(r.machineId);
+  expect(t).toMatchObject({ machineId: spare.id });
+  // The host hands a spare over to its person (plan, meter) at the start of a chat whose path is `pool`.
+  expect(app.control.getThread(t.id)!.marks.path).toBe("pool");
+  expect(app.control.getMachine(spare.id)!.pooled).toBe(false);
+}, 60_000);
+
+test("asked twice, at once or one after the other, a chat gets one machine: a spare, or its own", async () => {
+  const a = await plane({ sm: 2 });
+  await until(() => a.app.control.listMachines(null).filter((m) => m.pooled && a.app.control.isLinked(m.id)).length === 2);
+  const c = await a.chat("twice");
+  const [x, y] = await Promise.all([c.ready(), c.ready()]);
+  expect(y.machineId).toBe(x.machineId);
+  expect((await c.ready()).machineId).toBe(x.machineId);
+  // The second spare is still anybody's.
+  const o = await a.other();
+  expect(o.path).toBe("pool");
+  expect(o.machineId).not.toBe(x.machineId);
+  stop!();
+
+  const b = await plane({});
+  const d = await b.chat("own");
+  const own = await d.ready();
+  expect((await d.ready()).machineId).toBe(own.machineId);
+  expect(b.driver.makes).toBe(1);
+  expect((await d.move(own.machineId)).machineId).toBe(own.machineId);
+}, 90_000);
+
+test("a move that does not follow gives its spare back: held for a while, then any start takes it", async () => {
+  const { app, chat, linkedSpare, other } = await plane({ sm: 1 }, [], 4000);
+  const c = await chat("left");
+  const spare = await linkedSpare();
+  expect((await c.ready()).machineId).toBe(spare.id);
+  // While it is held another start does not get it.
+  expect((await other()).machineId).not.toBe(spare.id);
+  await Bun.sleep(4200);
+  expect(await other()).toEqual({ machineId: spare.id, path: "pool" });
+  // The person comes back to the move after all: it starts, and not on the machine that is another chat's now.
+  const t = await c.move(spare.id);
+  expect(t.machineId).not.toBe(spare.id);
+  expect(app.control.getThread(t.id)!.status).not.toBe("error");
+}, 90_000);
+
+test("a readiness step that fails gives its spare back at once", async () => {
+  const { app, chat, linkedSpare, other } = await plane({ sm: 1 });
+  const c = await chat("no");
+  const spare = await linkedSpare();
+  const ask = app.control.ctx.requestMachine;
+  app.control.ctx.requestMachine = (async () => ({ ok: false, code: "harness_unavailable", message: "not installed" })) as never;
+  await expect(c.ready()).rejects.toThrow("not installed");
+  app.control.ctx.requestMachine = (async () => Promise.reject(new Error("no answer"))) as never;
+  await expect(c.ready()).rejects.toThrow("no answer");
+  app.control.ctx.requestMachine = ask;
+  expect(await other()).toEqual({ machineId: spare.id, path: "pool" });
 }, 60_000);
 
 test("with no spare a move gets a machine of its own, and one whose spare was never made does too", async () => {
@@ -118,17 +203,7 @@ test("a move and a checkpoint of the same folder at once both write a whole bund
   const dir = tempDir("move-spare-git");
   try {
     const repo = join(dir, "repo");
-    mkdirSync(repo);
-    const git = (...a: string[]) => {
-      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, encoding: "utf8" });
-      expect(r.status).toBe(0);
-      return r.stdout;
-    };
-    git("init", "-q", "-b", "main");
-    writeFileSync(join(repo, "a.txt"), "one\n");
-    git("add", ".");
-    git("commit", "-qm", "one");
-    writeFileSync(join(repo, "a.txt"), "two\n");
+    const git = makeRepo(repo);
     const s = await snapshot(repo);
     // git says each change of a ref to this hook. Two written at once share the refs, and the first to end deletes
     // those the other is about to read ("ambiguous argument"): each must be gone before the next one's is written.

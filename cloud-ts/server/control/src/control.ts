@@ -62,8 +62,11 @@ type TermOwner = {
 export type ThreadConfig = { model?: string; effort?: string; mode?: string; config?: Record<string, string> };
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean };
 
-/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). Never sent to clients. */
-export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null };
+/** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
+ * chat a spare is kept for until then (`machineForChat`). Never sent to clients. */
+export type Machine = MachineInfo & { providerId: string; token: string; ownerId?: string | null; held?: { by: string; until: number } };
+/** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
+const SPARE_HOLD_MS = 3 * 60_000;
 
 export type ControlOpts = {
   store: Store;
@@ -74,6 +77,8 @@ export type ControlOpts = {
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
   /** How long a request for a thread waits for its machine to dial in before it is refused (default 60 s). */
   linkWaitMs?: number;
+  /** How long a spare is held for a chat about to start (`machineForChat`). */
+  spareHoldMs?: number;
   features?: Feature[];
   env?: Record<string, string | undefined>;
   /** Timers and keep-alive of the host runtime. Default: a long-lived process. */
@@ -487,7 +492,7 @@ export class Control {
   }
 
   machineInfo(m: Machine): MachineInfo {
-    const { providerId: _p, token: _t, ownerId: _o, ...info } = m;
+    const { providerId: _p, token: _t, ownerId: _o, held: _h, ...info } = m;
     return info;
   }
 
@@ -794,6 +799,16 @@ export class Control {
   private making = new Set<string>();
 
   private claimPooled(size: MachineSize, teamId: string | null, ownerId: string | null = null): Machine | null {
+    const m = this.freeSpare(size);
+    if (!m) return null;
+    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
+    this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), teamId, ownerId });
+    this.poolChanged();
+    return m;
+  }
+
+  /** The spare a start gets now, none held for another chat; for `by`, the one it holds already comes first. */
+  private freeSpare(size: MachineSize, by?: string): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     // One with no link is taken only while it can still be booting: a spare that has not dialed in for a minute
     // (its VM gone, or one this plane found in its store after a restart) would hold the chat on "machine" forever.
@@ -806,60 +821,78 @@ export class Control {
     // A spare that was paused is nobody's to take: its old link answers nothing, and what is sent on it would wake
     // it unasked. Whoever paused it wakes it, and it is taken once it has dialed in again.
     const asleep = (m: Machine) => m.state === "paused" || m.state === "pausing";
-    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && (this.links.has(m.id) || booting(m)));
-    cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
-    const m = cands[0];
-    if (!m) return null;
-    // A spare a chat took is that chat's machine: it is named as one made for the chat would be.
-    this.setMachine(m, { pooled: false, name: this.nextMachineName(), teamId, ownerId });
-    this.poolChanged();
-    return m;
+    /** Held for `by` (true), for another chat (false), or for nobody. */
+    const mine = (m: Machine) => (m.held && m.held.by === by ? true : m.held && m.held.until > now ? false : undefined);
+    const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted" && !asleep(m) && mine(m) !== false && (this.links.has(m.id) || booting(m)));
+    cands.sort((a, b) => Number(mine(b) ?? false) - Number(mine(a) ?? false) || Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
+    return cands[0] ?? null;
   }
 
   /**
-   * Spares a chat was given before its thread exists (`machineForChat`): its start says `pool`, as one that took the
-   * spare itself does, so whoever hands a spare over at that start (the host's plan, its meter) still does.
+   * Spares taken for a start that names them (`takeSpare`): that start says `pool`, as one that took the spare itself
+   * does, so whoever hands a spare over at a start (the host's plan, its meter) still does.
    */
-  private chatSpares = new Set<string>();
+  private startSpares = new Set<string>();
 
   /**
    * The machine a chat that is about to start will run on, for who must ask that machine something first (a move asks
    * whether its harness answers, before the chat stops here). It is the one `place` would take: a waiting spare, else a
    * new one. A move that made its own waited for a whole machine while a spare stood by (production 2026-12-25: 30 and
    * 33 s of a 45 s move, where a start on a waiting spare takes 4 s).
+   *
+   * The spare is held for `by`, not taken: it stays the pool's (nobody's plan, its own expiry), no other start gets it
+   * for `spareHoldMs`, and `takeSpare` takes it. A chat that never starts leaves nothing to give back.
    */
-  async machineForChat(o: { size?: MachineSize; agent: AgentKind; teamId: string | null }, principal: Principal | null): Promise<Machine> {
+  async machineForChat(
+    o: { by: string; size?: MachineSize; agent: AgentKind; teamId: string | null; ownerId: string | null },
+    principal: Principal | null,
+  ): Promise<{ machine: Machine; spare: boolean }> {
     const size = o.size ?? "sm";
-    const ownerId = principal?.userId ?? null;
     for (const f of this.features) {
       try {
         const r = await f.placeThread?.({ agent: o.agent, size }, principal && { ...principal, teamId: o.teamId ?? principal.teamId }, this.ctx);
         const m = r && this.machines.get(r.machineId);
-        if (m) return m;
+        if (m) return { machine: m, spare: false };
       } catch (e) {
         // "No model login": the chat brings the person's with its start, which asks again. Any other no is the answer.
         if (!(e instanceof Refused && e.code === "cloud_setup_required")) throw e;
       }
     }
-    const spare = this.claimPooled(size, o.teamId, ownerId);
+    const spare = this.freeSpare(size, o.by);
     if (spare) {
-      this.chatSpares.add(spare.id);
+      this.setMachine(spare, { held: { by: o.by, until: Date.now() + (this.o.spareHoldMs ?? SPARE_HOLD_MS) } });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("the machine did not connect")), this.o.linkWaitMs ?? 60_000);
       });
       try {
         await Promise.race([this.startLink(spare.id), late]);
-        return spare;
+        return { machine: spare, spare: true };
       } catch (e) {
-        // Taken while it was still being made, and its making failed: the chat gets its own, as in `place`.
+        this.releaseSpare(spare.id, o.by);
+        // Held while it was still being made, and its making failed: the chat gets its own, as in `place`.
         if (!(e instanceof NotMade)) throw e;
-        this.chatSpares.delete(spare.id);
       } finally {
         clearTimeout(timer);
       }
     }
-    return this.createMachine({ size, teamId: o.teamId, ownerId });
+    return { machine: await this.createMachine({ size, teamId: o.teamId, ownerId: o.ownerId }), spare: false };
+  }
+
+  /** Take the spare held for `by`, for the start that names it next. False: it is gone, going to sleep, or another's by now. */
+  takeSpare(id: string, by: string, to: { teamId: string | null; ownerId: string | null }): boolean {
+    const m = this.machines.get(id);
+    if (!m?.pooled || m.held?.by !== by || m.state === "deleted" || m.state === "error" || m.state === "pausing") return false;
+    this.setMachine(m, { pooled: false, held: undefined, name: this.nextMachineName(), ...to });
+    this.startSpares.add(id);
+    this.poolChanged();
+    return true;
+  }
+
+  /** `by` will not start on the spare it holds: any start may take it now. */
+  releaseSpare(id: string, by: string) {
+    const m = this.machines.get(id);
+    if (m?.pooled && m.held?.by === by) this.setMachine(m, { held: undefined });
   }
 
   /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
@@ -1520,7 +1553,7 @@ export class Control {
     } else if (req.machineId) {
       m = this.machines.get(req.machineId) ?? null;
       if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
-      path = this.chatSpares.delete(m.id) ? "pool" : m.state === "paused" ? "resume" : "warm";
+      path = this.startSpares.delete(m.id) ? "pool" : m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id, { timed: false });
     } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null))) {
       path = "pool";

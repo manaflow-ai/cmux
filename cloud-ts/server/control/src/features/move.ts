@@ -226,15 +226,51 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   }
 
   /** The machine a chat's thread runs on, linked and awake; a new one if the old one is gone. */
-  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], teamId: string | null): Promise<string> {
+  async function machineFor(t: ThreadInfo, size: ToCloudRequest["size"], chat: Row): Promise<string> {
     let m = t.machineId ? ctx.control.getMachine(t.machineId) : undefined;
     if (!m || m.state === "deleted" || m.state === "error") {
-      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId });
+      const made = await ctx.control.createMachine({ size: size ?? "sm", teamId: chat.team_id, ownerId: chat.owner_id });
       ctx.control.updateThread(t.id, { machineId: made.id });
       return made.id;
     }
     if (m.state === "paused") await ctx.control.resumeMachine(m.id);
     return m.id;
+  }
+
+  /** The machine a chat's readiness step found last, until its thread starts. `own`: made for it (else a spare it holds). */
+  const found = (chatId: string) => ctx.sql.get<{ machine_id: string; own: number }>("SELECT machine_id, own FROM move_ready WHERE chat_id = ?", chatId);
+  /** One question at a time per chat: a second one asked meanwhile gets the first one's machine. */
+  const readying = new Map<string, Promise<string>>();
+
+  /** The machine a chat with no thread yet will start on. Asked again it is the same one, whether a held spare or its own. */
+  function readyMachine(chat: Row, size: ToCloudRequest["size"], principal: Principal | null): Promise<string> {
+    const asked = readying.get(chat.id);
+    if (asked) return asked;
+    const p = (async () => {
+      const had = found(chat.id);
+      const m = had?.own ? ctx.control.getMachine(had.machine_id) : undefined;
+      if (m && m.state !== "deleted" && m.state !== "error" && m.size === (size ?? "sm")) {
+        if (m.state === "paused") await ctx.control.resumeMachine(m.id);
+        return m.id;
+      }
+      const got = await ctx.control.machineForChat({ by: chat.id, size, agent: chat.agent, teamId: chat.team_id, ownerId: chat.owner_id }, principal);
+      ctx.sql.run("INSERT OR REPLACE INTO move_ready (chat_id, machine_id, own) VALUES (?, ?, ?)", chat.id, got.machine.id, got.spare ? 0 : 1);
+      return got.machine.id;
+    })().finally(() => readying.delete(chat.id));
+    readying.set(chat.id, p);
+    return p;
+  }
+
+  /**
+   * The machine a chat's start names. One its readiness step found is taken now if it is a spare still held for it; if
+   * it is gone, or another start has it, the start names none and gets what any start gets, not the other chat's machine.
+   */
+  function startMachine(chat: Row, asked: string | undefined): string | undefined {
+    const had = asked ? found(chat.id) : undefined;
+    if (!asked || had?.machine_id !== asked) return asked;
+    if (!had.own) return ctx.control.takeSpare(asked, chat.id, { teamId: chat.team_id, ownerId: chat.owner_id }) ? asked : undefined;
+    const m = ctx.control.getMachine(asked);
+    return m && m.state !== "deleted" && m.state !== "error" ? asked : undefined;
   }
 
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
@@ -251,7 +287,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           title: chat.title,
           model: req.model,
           size: req.size,
-          machineId: req.machineId,
+          machineId: startMachine(chat, req.machineId),
           ...(req.prompt ? { prompt: req.prompt } : {}),
           ...(req.credentials ? { credentials: req.credentials } : {}),
         };
@@ -261,12 +297,13 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       }
       chat.thread_id = t.id;
       save(chat);
+      ctx.sql.run("DELETE FROM move_ready WHERE chat_id = ?", chat.id);
       // The first prompt rides with session.start. Returning while that start loads keeps the
       // move request bounded by transfer time instead of the cold machine and harness startup.
       pipelined = !!req.prompt;
       if (!pipelined) await waitStarted(t.id);
     } else {
-      const machineId = await machineFor(t, req.size, chat.team_id);
+      const machineId = await machineFor(t, req.size, chat);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
       const r = await ctx.requestMachine<MachineRestoreResponse>(machineId, MOVE_NS, "restore", body, startTimeoutMs);
       ctx.control.updateThread(t.id, { cwd: r.cwd, status: "starting" });
@@ -405,21 +442,25 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         let machineId: string;
         const t = r.thread_id ? ctx.control.getThread(r.thread_id) : undefined;
         if (t) {
-          machineId = await machineFor(t, b.size, r.team_id);
-        } else if (b.machineId) {
+          machineId = await machineFor(t, b.size, r);
+        } else if (b.machineId && b.machineId !== found(r.id)?.machine_id) {
           const m = ctx.control.getMachine(b.machineId);
           if (m && !visibleTo(rc.principal, m.teamId)) throw new Error(`no machine ${b.machineId}`); // same check as to-cloud
           if (!m || m.state === "deleted" || m.state === "error") {
-            machineId = (await ctx.control.machineForChat({ size: b.size, agent: r.agent, teamId: r.team_id }, rc.principal)).id;
+            machineId = await readyMachine(r, b.size, rc.principal);
           } else {
             if (m.state === "paused") await ctx.control.resumeMachine(m.id);
             machineId = m.id;
           }
         } else {
           // The machine a start would take: a waiting spare first. This step is most of what a person waits for.
-          machineId = (await ctx.control.machineForChat({ size: b.size, agent: r.agent, teamId: r.team_id }, rc.principal)).id;
+          machineId = await readyMachine(r, b.size, rc.principal);
         }
-        const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
+        const probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000).catch((e: unknown) => {
+          ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
+          throw e;
+        });
+        if (!probe.ok) ctx.control.releaseSpare(machineId, r.id);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
         return json({ machineId, agent: probe.agent } satisfies ReadyResponse);
       } catch (e) {
@@ -473,7 +514,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           if (existing) {
             return json({ transferId: existing.id, manifest: JSON.parse(existing.manifest) as MoveManifest, chat: toChat(r) } satisfies BackBeginResponse);
           }
-          const machineId = await machineFor(t, undefined, r.team_id);
+          const machineId = await machineFor(t, undefined, r);
           const out = await ctx.requestMachine<MachineExportResponse>(
             machineId, MOVE_NS, "export", { chatId: r.id, sessionId: t.sessionId, haves: (b.haves ?? []).slice(0, 64) }, startTimeoutMs,
           ); // prettier-ignore
@@ -583,6 +624,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           title TEXT NOT NULL, policy TEXT NOT NULL, place TEXT NOT NULL, epoch INTEGER NOT NULL, owner_id TEXT, team_id TEXT,
           local_cwd TEXT, host_id TEXT, checkpoint TEXT, working INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS move_chats_thread ON move_chats (thread_id);
+        CREATE TABLE IF NOT EXISTS move_ready (chat_id TEXT PRIMARY KEY, machine_id TEXT NOT NULL, own INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_blobs (sha TEXT PRIMARY KEY, data BLOB NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_transfers (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, direction TEXT NOT NULL, state TEXT NOT NULL,
           manifest TEXT NOT NULL, opts TEXT, guard INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
