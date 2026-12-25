@@ -1,7 +1,8 @@
 public import Foundation
 
 /// Chooses where a download is written.
-public nonisolated enum DownloadDestination {
+public nonisolated struct DownloadDestination {
+    public nonisolated init() {}
     /// File names are at most this many UTF-8 bytes (APFS), counted in the
     /// decomposed form Foundation writes (`fileSystemBytes`).
     public static let maxNameBytes = 255
