@@ -6,6 +6,7 @@ fn only_zigs_own_cache_failures_count_as_a_broken_cache() {
     for broken in [
         format!("error: checking cache failed: file_open FileNotFound {entry}/uucode_generate"),
         format!("error: failed to spawn and capture stdio from ./{entry}/translate-c: InvalidExe"),
+        format!("error: failed to spawn and capture stdio from ./../../{entry}/x: InvalidExe"),
     ] {
         assert!(zig_cache_broken(&format!("install\n  {broken}\n\nBuild Summary")), "{broken}");
     }

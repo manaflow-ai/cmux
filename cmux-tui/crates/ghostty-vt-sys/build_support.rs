@@ -333,7 +333,9 @@ pub fn zig_cache_broken(stderr: &str) -> bool {
                 line.strip_prefix("error: failed to spawn and capture stdio from ")?
                     .strip_suffix(": InvalidExe")
             });
-        let mut parts = path.unwrap_or_default().trim_start_matches("./").split('/');
+        // relative to the step's own folder: `./.zig-cache/..`, `./../../.zig-cache/..`
+        let mut parts =
+            path.unwrap_or_default().split('/').skip_while(|part| matches!(*part, "." | ".."));
         parts.next() == Some(".zig-cache")
             && parts.next() == Some("o")
             && parts
