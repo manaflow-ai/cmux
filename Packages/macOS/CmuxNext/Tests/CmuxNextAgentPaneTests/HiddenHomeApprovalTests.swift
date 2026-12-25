@@ -29,7 +29,9 @@ import Testing
         #expect(await answerer.answerOnce(pending.approval, allow: allow, through: { bytes in bytes(); return true }))
         #expect(server.responses == [allow ? "once" : "no"])
         #expect((server.info["pending"] as? [[String: Any]])?.isEmpty == true)
-        #expect(server.methods.filter { $0 == "_acpmux/person_prove" }.count == 2)
+        // Every connection proves the person once. The read and the answer share one since #88811.
+        #expect(server.connections >= 1)
+        #expect(server.methods.filter { $0 == "_acpmux/person_prove" }.count == server.connections)
     }
 
     @Test func changedSnapshotIsNeverAnswered() async throws {
