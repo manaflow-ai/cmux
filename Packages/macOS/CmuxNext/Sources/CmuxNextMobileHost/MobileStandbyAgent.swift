@@ -1,4 +1,5 @@
 import CmuxNextCompat
+public import CmuxNextWakeups
 public import Foundation
 public import ServiceManagement
 
@@ -23,16 +24,20 @@ public struct MobileStandbyAgent {
         /// This build carries no helper plist.
         case notInBuild
         case failed(String)
+        /// macOS was asked and has not answered yet.
+        case checking
+        /// macOS did not answer in time: nothing was changed, and whether the login item is there is not known.
+        case unknown
     }
 
-    /// The `SMAppService` calls, as a seam.
-    public struct Service {
-        var status: @MainActor () -> SMAppService.Status
-        var register: @MainActor () throws -> Void
-        var unregister: @MainActor () throws -> Void
+    /// The `SMAppService` calls, as a seam. Each may never return (``SystemServiceCall``), so none runs on the main thread.
+    public struct Service: Sendable {
+        var status: @Sendable () -> SMAppService.Status
+        var register: @Sendable () throws -> Void
+        var unregister: @Sendable () throws -> Void
 
-        public init(status: @escaping @MainActor () -> SMAppService.Status, register: @escaping @MainActor () throws -> Void,
-                    unregister: @escaping @MainActor () throws -> Void) {
+        public init(status: @escaping @Sendable () -> SMAppService.Status, register: @escaping @Sendable () throws -> Void,
+                    unregister: @escaping @Sendable () throws -> Void) {
             self.status = status
             self.register = register
             self.unregister = unregister
@@ -41,10 +46,13 @@ public struct MobileStandbyAgent {
 
     var isBundled: @MainActor () -> Bool
     var service: Service
+    let call: SystemServiceCall
 
-    public init(isBundled: @escaping @MainActor () -> Bool, service: Service) {
+    public init(isBundled: @escaping @MainActor () -> Bool, service: Service,
+                call: SystemServiceCall = SystemServiceCall(owner: "iphone.standbyAgentCall")) {
         self.isBundled = isBundled
         self.service = service
+        self.call = call
     }
 
     public static func app(bundle: Bundle = .main) -> MobileStandbyAgent {
@@ -60,30 +68,35 @@ public struct MobileStandbyAgent {
 
     /// Registers the login item when `on`, removes it when not. Idempotent. Removing it stops the helper at
     /// once (launchd ends the job), so turning the setting off never waits on hostd.
+    ///
+    /// macOS is asked off the main thread and with a limit (``SystemServiceCall``): while its login item service
+    /// does not answer, this changes nothing and says ``Status/unknown``.
     @MainActor
-    public func apply(_ on: Bool) -> Status {
-        guard on else {
-            switch service.status() {
-            case .enabled, .requiresApproval:
-                do { try service.unregister() } catch { return .failed(String(describing: error)) }
+    public func apply(_ on: Bool) async -> Status {
+        if on, !isBundled() { return .notInBuild }
+        do {
+            guard let status = try await call.ask(service.status) else { return .unknown }
+            guard on else {
+                switch status {
+                case .enabled, .requiresApproval:
+                    guard try await call.ask(service.unregister) != nil else { return .unknown }
+                default:
+                    break
+                }
+                return .off
+            }
+            switch status {
+            case .enabled:
+                return .on
+            case .requiresApproval:
+                return .needsApproval
             default:
-                break
+                guard try await call.ask(service.register) != nil,
+                      let registered = try await call.ask(service.status) else { return .unknown }
+                return registered == .requiresApproval ? .needsApproval : .on
             }
-            return .off
-        }
-        guard isBundled() else { return .notInBuild }
-        switch service.status() {
-        case .enabled:
-            return .on
-        case .requiresApproval:
-            return .needsApproval
-        default:
-            do {
-                try service.register()
-            } catch {
-                return .failed(String(describing: error))
-            }
-            return service.status() == .requiresApproval ? .needsApproval : .on
+        } catch {
+            return .failed(String(describing: error))
         }
     }
 }
