@@ -27,20 +27,18 @@ public struct TarChromiumRuntimeUnpacker: ChromiumRuntimeUnpacking {
         _ = try await run(["-xf", archive.path, "-C", directory.path, "--no-same-owner"])
     }
 
-    /// Runs `tool` and returns its standard output alone: a listing is read as entry names, so a warning
-    /// `tar` prints would refuse a good pack as an unsafe entry. What it prints to standard error says why it failed.
     @concurrent private func run(_ arguments: [String]) async throws(ChromiumRuntimeInstallError) -> String {
         let process = Process()
         process.executableURL = tool
         process.arguments = arguments
-        let pipe = Pipe(), errors = Pipe()
+        let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = errors
+        process.standardError = pipe
         process.standardInput = FileHandle.nullDevice
-        let descriptor = pipe.fileHandleForReading.fileDescriptor, errorDescriptor = errors.fileHandleForReading.fileDescriptor
-        // Drain the pipes beside the process, keyed by the raw descriptors, so a
-        // long listing cannot fill one and stall tar.
-        let reader = Task.detached { readAll(descriptor) }, errorReader = Task.detached { readAll(errorDescriptor) }
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        // Drain the pipe beside the process, keyed by the raw descriptor, so a
+        // long listing cannot fill the pipe and stall tar.
+        let reader = Task.detached { readAll(descriptor) }
         let status: Int32
         do {
             status = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32, any Error>) in
@@ -52,16 +50,12 @@ public struct TarChromiumRuntimeUnpacker: ChromiumRuntimeUnpacking {
             }
         } catch {
             try? pipe.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
             reader.cancel()
-            errorReader.cancel()
             throw .unpack(error.localizedDescription)
         }
         try? pipe.fileHandleForWriting.close()
-        try? errors.fileHandleForWriting.close()
         let output = String(decoding: await reader.value, as: UTF8.self)
-        let errorText = String(decoding: await errorReader.value, as: UTF8.self)
-        guard status == 0 else { throw .unpack((errorText + output).trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard status == 0 else { throw .unpack(output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return output
     }
 }
