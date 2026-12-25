@@ -3256,6 +3256,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_warm_where_used.py
 
+      - name: Validate the iOS live keeper builds nothing when its inputs are unchanged
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_warm_same_app.py
+
       - name: Validate iOS live supervise reads a running app from the host's process list
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_app_running.py

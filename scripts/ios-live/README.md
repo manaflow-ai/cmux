@@ -128,6 +128,10 @@ cache stay. `lease take` asks the warm hosts for a built slot first and comes to
 that take counts as a use, so the slot's iPhone boots and the host is warm from then on. The first `up` there builds
 what changed since the host went quiet, which takes a real build, not seconds.
 
+When nothing the build reads changed between the slot's last warm build and the new tip (the app, its local packages, the
+FFI's recorded input paths, the scripts that build them), the keeper builds nothing: the last app is stored and installed
+as the tip's, and the slot is at the tip in seconds. A slot whose last test build failed is always built.
+
 ## App cache: one build per commit per host
 
 A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an
