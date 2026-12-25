@@ -8,6 +8,8 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/work/cmux-tui"
 cat > "$TMP/bin/cargo" <<STUB
 #!/bin/bash
+# cmux-tui-fmt.sh asks which packages are members before it names one; the stub tree has none.
+if [[ "\$1" == metadata ]]; then echo '{"packages": []}'; exit 0; fi
 echo "\$(umask) \${CARGO_TARGET_DIR:-unset} \$*" >> "$TMP/calls"
 if [[ -n "\${CLIPPY_FAIL:-}" && "\$1" == clippy ]]; then
   echo '{"reason":"compiler-message","message":{"level":"error","rendered":"error[E0425]: cannot find value x (stub)\\n"}}'
