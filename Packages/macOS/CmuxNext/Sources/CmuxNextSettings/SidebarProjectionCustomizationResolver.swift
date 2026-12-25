@@ -25,7 +25,7 @@ enum SidebarProjectionCustomizationResolver {
         let sections = root.value(at: ["sidebar", "sections"]) ?? .null
         let workspaces = root["sidebar.workspaces"] ?? root.value(at: ["sidebar", "workspaces"]) ?? .null
         let request = JSONValue.object(["sections": sections, "workspaces": workspaces])
-        guard let data = try? JSONEncoder().encode(request), let reply: Reply = call(data) else { return .defaults }
+        guard let data = try? JSONCoders.encode(request), let reply: Reply = call(data) else { return .defaults }
         for problem in reply.problems {
             diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: problem.path,
                                                   message: "sidebar projection \(problem.why)"))
@@ -49,7 +49,7 @@ enum SidebarProjectionCustomizationResolver {
             }
             if code == -3, length > capacity { capacity = length; continue }
             guard code == 0, length >= 0, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

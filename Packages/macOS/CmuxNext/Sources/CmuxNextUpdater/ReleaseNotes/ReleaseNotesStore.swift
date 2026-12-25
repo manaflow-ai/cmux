@@ -28,7 +28,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
     @concurrent
     public func notes(for build: String) async -> ReleaseNotes? {
         guard Self.isSafeName(build), let data = await verified("\(build).json", cacheFirst: true),
-              var notes = try? JSONDecoder().decode(ReleaseNotes.self, from: data), notes.build == build else { return nil }
+              var notes = try? JSONCoders.decode(ReleaseNotes.self, from: data), notes.build == build else { return nil }
         // Older notes carry only commit subjects: readers (the changelog page) get titles with PRs.
         notes.items = notes.changeItems
         return notes
@@ -53,14 +53,14 @@ nonisolated public struct ReleaseNotesStore: Sendable {
 
     private static func builds(in data: Data) -> [ReleaseNotesIndexEntry] {
         struct Index: Decodable { var builds: [ReleaseNotesIndexEntry] }
-        return (try? JSONDecoder().decode(Index.self, from: data))?.builds ?? []
+        return (try? JSONCoders.decode(Index.self, from: data))?.builds ?? []
     }
 
     /// The verified announcement cards (`notes/announcements.json`), fresh or cached.
     @concurrent
     public func announcements() async -> [Announcement] {
         struct Feed: Decodable { var items: [Announcement] }
-        guard let data = await verified("announcements.json"), let feed = try? JSONDecoder().decode(Feed.self, from: data) else { return [] }
+        guard let data = await verified("announcements.json"), let feed = try? JSONCoders.decode(Feed.self, from: data) else { return [] }
         return feed.items
     }
 
@@ -151,7 +151,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             let schema: Int
             let armed: [String]
         }
-        guard let parsed = try? JSONDecoder().decode(RatchetFile.self, from: data), parsed.schema == 1 else { return nil }
+        guard let parsed = try? JSONCoders.decode(RatchetFile.self, from: data), parsed.schema == 1 else { return nil }
         return Set(parsed.armed)
     }
 
@@ -168,7 +168,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             let schema: Int
             let armed: [String]
         }
-        guard let payload = try? JSONEncoder().encode(RatchetOut(schema: 1, armed: scopes.sorted())),
+        guard let payload = try? JSONCoders.encode(RatchetOut(schema: 1, armed: scopes.sorted())),
               payload.count <= Self.maxRatchetBytes else { return false }
         do {
             try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -183,7 +183,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
     private func verifiedFlagsEnvelope(_ data: Data, now: Date = Date()) -> (KillSwitchDocument, Data)? {
         guard data.count <= WebUpdatePointer.maximumEnvelopeBytes,
               let keyRaw = WebUpdatePointer.canonicalBase64Decode(publicKey), keyRaw.count == 32,
-              let envelope = try? JSONDecoder().decode(WebUpdatePointer.Envelope.self, from: data),
+              let envelope = try? JSONCoders.decode(WebUpdatePointer.Envelope.self, from: data),
               envelope.schema == 1,
               envelope.signatures.count <= 32,
               let payload = WebUpdatePointer.canonicalBase64Decode(envelope.payload)
@@ -212,7 +212,7 @@ nonisolated public struct ReleaseNotesStore: Sendable {
             let schema: Int
             let purpose: String
         }
-        guard let header = try? JSONDecoder().decode(EnvelopeHeader.self, from: payload),
+        guard let header = try? JSONCoders.decode(EnvelopeHeader.self, from: payload),
               header.schema == 1, header.purpose == Self.flagsEnvelopePurpose,
               let doc = KillSwitchDocument(data: payload, now: now)
         else { return nil }

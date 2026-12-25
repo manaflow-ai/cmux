@@ -133,7 +133,6 @@ pub(crate) fn observe(session: &str, msg: &mut Value, now_ms: u64, on: bool) {
 }
 
 /// Forgets `session`'s baseline (its session ended).
-#[allow(dead_code)]
 pub(crate) fn forget(session: &str) {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }

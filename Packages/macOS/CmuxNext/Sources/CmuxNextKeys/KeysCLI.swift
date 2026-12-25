@@ -1,4 +1,3 @@
-import CmuxNextDaemon
 import CmuxNextSettings
 import Foundation
 
@@ -33,11 +32,9 @@ nonisolated struct KeysCLI: Sendable {
 
     let binary: URL
     var timeout: Duration = .seconds(60)
-    /// Runs the CLI (tests pass a fake): arguments and stdin in, `(status, stdout, stderr)` out.
-    var run: @Sendable (_ binary: URL, _ arguments: [String], _ stdin: Data?, _ timeout: Duration) async throws -> Output = { binary, arguments, stdin, timeout in
-        let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil, stdin: stdin, timeout: timeout,
-                                                 outputTailBytes: 4 * 1024 * 1024, clock: ContinuousClock())
-        return Output(status: result.status, stdout: result.stdout, stderr: result.stderr)
+    /// Runs the CLI: arguments and stdin in, `(status, stdout, stderr)` out.
+    var run: @Sendable (_ binary: URL, _ arguments: [String], _ stdin: Data?, _ timeout: Duration) async throws -> Output = { _, _, _, _ in
+        Output(status: 1, stdout: Data(), stderr: Data())
     }
 
     /// `cmux keys ls --json`: `{version, providers, keys}`.

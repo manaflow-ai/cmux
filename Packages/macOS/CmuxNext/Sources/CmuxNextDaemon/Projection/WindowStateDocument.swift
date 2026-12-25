@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// The personal window-state document.
 public struct WindowStateDocument: Codable, Sendable, Hashable {
@@ -102,11 +103,11 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     }
 
     func jsonValue() throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(self))
     }
 
     init(jsonValue: JSONValue) throws {
-        self = try JSONDecoder().decode(WindowStateDocument.self, from: JSONEncoder().encode(jsonValue))
+        self = try JSONCoders.decode(WindowStateDocument.self, from: JSONCoders.encode(jsonValue))
     }
 
     /// Decodes a projection written by this or an older NEXT build.  Projection schemas are

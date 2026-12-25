@@ -51,11 +51,48 @@ def emit(arm, stage, **fields):
     print(json.dumps({"arm": arm, "stage": stage, **fields}), flush=True)
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_rss_kib(pids, proc: str = "/proc") -> int:
+    total = 0
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/statm", "r", encoding="ascii") as fh:
+                parts = fh.read().split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                total += int(parts[1]) * _PAGE_KIB
+        except OSError:
+            pass
+    return total
+
+
+def _linux_cpu_s(pids, proc: str = "/proc") -> float:
+    total = 0.0
+    for pid in pids:
+        try:
+            with open(f"{proc}/{pid}/stat", "rb") as fh:
+                raw = fh.read()
+            rparen = raw.rfind(b")")
+            if rparen < 0:
+                continue
+            fields = raw[rparen + 2:].split()
+            if len(fields) >= 13:
+                total += (int(fields[11]) + int(fields[12])) / _CLK_TCK
+        except (OSError, ValueError):
+            pass
+    return total
+
+
 def rss_kib(pids):
     if not pids:
         return 0
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_rss_kib(pids)
     out = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=10).stdout
     return sum(int(x) for x in out.split() if x.isdigit())
 
 
@@ -78,8 +115,10 @@ def cpu_s(pids):
     """CPU seconds (user + system) the processes used so far."""
     if not pids:
         return 0.0
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_cpu_s(pids)
     out = subprocess.run(["ps", "-o", "time=", "-p", ",".join(map(str, pids))],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=10).stdout
     total = 0.0
     for t in out.split():
         days, _, hms = t.rpartition("-")

@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// Wire shapes of the sidebar document (`sidebar.get`, the batches on
 /// `session.events`). Tagged values are read in each form serde writes
@@ -26,7 +27,7 @@ nonisolated enum SidebarDocWire {
 
         /// The idempotency key of the change a batch echoes, or nil.
         static func key(of data: Data) -> String? {
-            (try? JSONDecoder().decode(Key.self, from: data))?.idempotencyKey
+            (try? JSONCoders.decode(Key.self, from: data))?.idempotencyKey
         }
 
         private struct Key: Decodable {

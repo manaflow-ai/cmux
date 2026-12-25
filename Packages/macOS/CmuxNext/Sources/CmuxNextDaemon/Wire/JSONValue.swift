@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Lossless JSON value for opaque payloads: frontend projections, unknown
 /// events, and fields this client does not model yet.
@@ -50,6 +50,12 @@ public enum JSONValue: Sendable, Hashable, Codable {
         return nil
     }
 
+    /// An object's string members (other members are left out); nil for anything else.
+    public var stringFields: [String: String]? {
+        guard case .object(let members) = self else { return nil }
+        return members.compactMapValues(\.stringValue)
+    }
+
     public var boolValue: Bool? {
         if case .bool(let value) = self { return value }
         return nil
@@ -63,5 +69,29 @@ public enum JSONValue: Sendable, Hashable, Codable {
     public var arrayValue: [JSONValue]? {
         if case .array(let items) = self { return items }
         return nil
+    }
+
+    public init(_ value: Int) { self = .number(Double(value)) }
+
+    public var objectValue: [String: JSONValue]? {
+        if case .object(let members) = self { return members }
+        return nil
+    }
+
+    public static func parse(_ data: Data) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+}
+
+extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,
+    ExpressibleByFloatLiteral, ExpressibleByNilLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
+    public init(stringLiteral value: String) { self = .string(value) }
+    public init(booleanLiteral value: Bool) { self = .bool(value) }
+    public init(integerLiteral value: Int) { self = .number(Double(value)) }
+    public init(floatLiteral value: Double) { self = .number(value) }
+    public init(nilLiteral: ()) { self = .null }
+    public init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
+    public init(dictionaryLiteral elements: (String, JSONValue)...) {
+        self = .object(Dictionary(elements, uniquingKeysWith: { _, last in last }))
     }
 }
