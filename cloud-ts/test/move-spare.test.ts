@@ -85,7 +85,7 @@ function makeRepo(cwd: string) {
   writeFileSync(join(cwd, "a.txt"), "one\n");
   git("add", ".");
   git("commit", "-qm", "one");
-  writeFileSync(join(cwd, "a.txt"), "two\n");
+  writeFileSync(join(cwd, "a.txt"), "two, not committed\n");
   return git;
 }
 
@@ -213,7 +213,7 @@ test("a move and a checkpoint of the same folder at once both write a whole bund
     for (const [i, path] of made.entries()) {
       const copy = join(dir, `copy-${i}`);
       await applySnapshot(copy, { ...s, bundle: null }, path);
-      expect(await Bun.file(join(copy, "a.txt")).text()).toBe("two\n");
+      expect(await Bun.file(join(copy, "a.txt")).text()).toBe("two, not committed\n");
     }
     expect(git("for-each-ref", "refs/cmux/move/out")).toBe("");
     const heads = (await Bun.file(log).text()).split("\n").filter((l) => l.endsWith(" refs/cmux/move/out/head"));
