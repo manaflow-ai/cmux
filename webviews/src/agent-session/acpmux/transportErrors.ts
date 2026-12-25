@@ -72,6 +72,10 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   "terminal.not_agent": "error.terminalNotAgent",
   // The terminal's idle agent still runs a process it started, and nobody agreed to end it.
   "terminal.works_below": "error.terminalWorksBelow",
+  // The copy here of a chat that runs in Cloud, or is on its way there (hub/in_cloud.rs): acpmux's
+  // message names the thread and a command, for its CLI.
+  "chat.in_cloud": "error.inCloud",
+  "chat.moving_to_cloud": "error.movingToCloud",
 };
 
 // What a malformed-request refusal blocked, by the method the host names (`data.method`): the
