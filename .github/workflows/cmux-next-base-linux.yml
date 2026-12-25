@@ -3,12 +3,12 @@ name: cmux-next base linux
 on:
   push:
     branches:
-    - lane/base-linux-drill-batch-leg
+    - lane/base-linux-drill-batch-leg-cold
 permissions:
   contents: read
 jobs:
   drill:
-    name: batch leg 7/7 (drill)
+    name: batch leg 7/7 (drill, cold)
     runs-on: cmux-need-build-l
     timeout-minutes: 160
     env:
