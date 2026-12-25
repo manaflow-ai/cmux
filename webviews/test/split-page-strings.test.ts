@@ -10,7 +10,10 @@ import {
   parseSplitPages,
 } from "../scripts/pages/splitStringsPlugin.mjs";
 import { setAppLanguage } from "../src/pages/shared/appLanguage";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
 import { createStrings } from "../src/pages/shared/i18n";
+import { renderLocalized } from "../src/pages/shared/localizedRoot";
 
 describe("splitStringsPlugin", () => {
   test("parseSplitPages intersects with built pages and deduplicates", () => {
@@ -137,6 +140,47 @@ describe("followDocumentLanguage with split string tables", () => {
       await setAppLanguage("ar");
       expect(win.document.documentElement.lang).toBe("ar");
       expect(win.document.documentElement.dir).toBe("rtl");
+    } finally {
+      await setAppLanguage(null);
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+      await win.close();
+    }
+  });
+
+  test("renderLocalized rebuilds rendered text when a locale pack arrives after mount", async () => {
+    const win = new HappyWindow();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = win.document as unknown as Document;
+    globalThis.window = win as unknown as Window & typeof globalThis;
+    const rendered: ReactNode[] = [];
+    const fakeRoot: Root = {
+      render(node: ReactNode) {
+        rendered.push(node);
+      },
+      unmount() {},
+    };
+    try {
+      await setAppLanguage(null);
+      const liveTable: Record<string, Record<string, string>> = {
+        en: { heading: "Pull Request", title: "GitHub" },
+      };
+      renderLocalized(
+        fakeRoot,
+        liveTable,
+        (strings) => strings.t("heading"),
+        (strings) => strings.t("title"),
+      );
+      expect(rendered).toEqual(["Pull Request"]);
+      expect(win.document.title).toBe("GitHub");
+
+      // Language pack downloads after mount, populates the live table, and notifies the page.
+      liveTable.de = { heading: "Pull-Request", title: "GitHub DE" };
+      await setAppLanguage("de");
+      expect(rendered).toEqual(["Pull Request", "Pull-Request"]);
+      expect(win.document.title).toBe("GitHub DE");
+      expect(win.document.documentElement.lang).toBe("de");
     } finally {
       await setAppLanguage(null);
       globalThis.document = prevDoc;

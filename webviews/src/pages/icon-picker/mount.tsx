@@ -50,9 +50,10 @@ export function symbolImageURL(name: string, mode: SymbolMode, style = ""): stri
 export function mountIconPicker(
   root: HTMLElement,
   client: PageClient | null,
-  strings: Strings = createStrings(table),
+  initialStrings?: Strings,
   makeRoot: typeof createRoot = createRoot,
 ): MountedPicker {
+  let strings = initialStrings ?? createStrings(table);
   const emoji = decodeEmojiTable(rawEmoji as RawEmojiTable);
   const store = new PickerStore({
     emoji,
@@ -121,9 +122,17 @@ export function mountIconPicker(
     flushSync(render);
     root.querySelector<HTMLInputElement>(".icon-picker-search")?.focus();
   };
-  document.documentElement.lang = strings.language;
   document.title = strings.t("iconPicker.title");
   flushSync(render);
+  if (!initialStrings) {
+    root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
+      const next = createStrings(table);
+      if (next.language === strings.language) return;
+      strings = next;
+      document.title = strings.t("iconPicker.title");
+      flushSync(render);
+    });
+  }
   // The search text is built after the first frame, so it is ready before the first keystroke
   // without slowing the page's first paint.
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(() => warmSearch(emoji), 0));
