@@ -66,12 +66,6 @@ reason = "one palette event: a session id, a page name and an id or the typed qu
 bound = "unmeasured"
 
 [[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift"
-site = "let json = try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))"
-reason = "the report is at most ClickTrace.capacity (200) presses per window, fewer with `limit`."
-bound = "unmeasured"
-
-[[exemption]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/UIPointerNativeElement.swift"
 site = "let inPane = chain.contains { $0.accessibilityIdentifier().hasPrefix(Self.paneID) }"
 reason = "walks one hit-test's superview chain (tens of views) for identifiers, on a picking move only."

@@ -45,24 +45,57 @@ impl Item {
 /// Compares names as Foundation's `compare(_:options: [.caseInsensitive, .numeric])` does: runs of
 /// digits by their value, everything else case-insensitively.
 pub fn compare_names(lhs: &str, rhs: &str) -> Ordering {
-    let mut a = lhs.chars().peekable();
-    let mut b = rhs.chars().peekable();
+    if lhs.is_ascii() && rhs.is_ascii() {
+        return compare_names_ascii(lhs.as_bytes(), rhs.as_bytes());
+    }
+    compare_names_unicode(lhs, rhs)
+}
+
+fn compare_names_ascii(mut a: &[u8], mut b: &[u8]) -> Ordering {
+    while let (Some((&x, rest_a)), Some((&y, rest_b))) = (a.split_first(), b.split_first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let da = take_ascii_digits(&mut a);
+            let db = take_ascii_digits(&mut b);
+            let order = da.len().cmp(&db.len()).then_with(|| da.cmp(db));
+            if order != Ordering::Equal {
+                return order;
+            }
+        } else {
+            a = rest_a;
+            b = rest_b;
+            let order = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+fn compare_names_unicode(mut a: &str, mut b: &str) -> Ordering {
     loop {
-        match (a.peek().copied(), b.peek().copied()) {
+        let ab = a.as_bytes();
+        let bb = b.as_bytes();
+        match (ab.first().copied(), bb.first().copied()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let da = digits(&mut a);
-                let db = digits(&mut b);
-                let order = da.len().cmp(&db.len()).then_with(|| da.cmp(&db));
+                let da = take_ascii_digits_str(&mut a);
+                let db = take_ascii_digits_str(&mut b);
+                let order = da.len().cmp(&db.len()).then_with(|| da.cmp(db));
                 if order != Ordering::Equal {
                     return order;
                 }
             }
-            (Some(x), Some(y)) => {
-                a.next();
-                b.next();
+            (Some(_), Some(_)) => {
+                let mut ac = a.chars();
+                let mut bc = b.chars();
+                let (Some(x), Some(y)) = (ac.next(), bc.next()) else {
+                    return Ordering::Equal;
+                };
+                a = ac.as_str();
+                b = bc.as_str();
                 let order = x.to_lowercase().cmp(y.to_lowercase());
                 if order != Ordering::Equal {
                     return order;
@@ -72,21 +105,66 @@ pub fn compare_names(lhs: &str, rhs: &str) -> Ordering {
     }
 }
 
-/// A run of ASCII digits without its leading zeros.
-fn digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut run = String::new();
-    while let Some(c) = chars.peek().copied().filter(char::is_ascii_digit) {
-        chars.next();
-        if !(run.is_empty() && c == '0') {
-            run.push(c);
-        }
-    }
-    run
+/// Consumes a run of ASCII digits and returns the slice with leading zeros stripped.
+fn take_ascii_digits<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
+    let n = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    let (run, rest) = bytes.split_at_checked(n).unwrap_or((*bytes, b""));
+    *bytes = rest;
+    let zeros = run.iter().take_while(|&&b| b == b'0').count();
+    run.get(zeros..).unwrap_or_default()
+}
+
+/// Consumes a run of ASCII digits from `text` and returns the digit bytes without leading zeros.
+fn take_ascii_digits_str<'a>(text: &mut &'a str) -> &'a [u8] {
+    let n = text.bytes().take_while(u8::is_ascii_digit).count();
+    let (run, rest) = text.split_at_checked(n).unwrap_or((*text, ""));
+    *text = rest;
+    let bytes = run.as_bytes();
+    let zeros = bytes.iter().take_while(|&&b| b == b'0').count();
+    bytes.get(zeros..).unwrap_or_default()
 }
 
 /// Case and diacritic folding for the search box: `É` and `e` match.
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     text.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
+}
+
+/// Zero-allocation ASCII case-insensitive substring check (`needle_lower` is already lowercase).
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    let Some(limit) = haystack.len().checked_sub(needle_lower.len()) else {
+        return false;
+    };
+    let upper = first.to_ascii_uppercase();
+    for (i, &b) in haystack.iter().take(limit + 1).enumerate() {
+        if (b == first || b == upper)
+            && haystack
+                .get(i + 1..i + 1 + rest.len())
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `fold(name)` contains the already-folded `needle`.
+fn contains_folded(name: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if name.is_ascii() {
+        if !needle.is_ascii() {
+            return false;
+        }
+        return contains_ascii_ci(name.as_bytes(), needle.as_bytes());
+    }
+    fold(name).contains(needle)
 }
 
 /// The grid's order: `lhs` shows before `rhs`.
@@ -121,8 +199,10 @@ impl Listing {
     }
 
     fn resort(&mut self) {
-        self.items = self.by_path.values().cloned().collect();
-        self.items.sort_by(order);
+        self.items.clear();
+        self.items.reserve(self.by_path.len().saturating_sub(self.items.capacity()));
+        self.items.extend(self.by_path.values().cloned());
+        self.items.sort_unstable_by(order);
     }
 
     /// Every item, newest first.
@@ -156,7 +236,8 @@ impl Listing {
 
     /// Drops every item of `source`.
     pub fn remove_source(&mut self, source: &str) {
-        self.replace(source, []);
+        self.by_path.retain(|_, item| item.source != source);
+        self.items.retain(|item| item.source != source);
     }
 
     /// Adds the item, or moves it to its new place when its path is listed.
@@ -186,28 +267,40 @@ impl Listing {
     /// diacritic-insensitive) and whose source is in `sources` (None: every source).
     pub fn filtered_indices(&self, query: &str, sources: Option<&HashSet<String>>) -> Vec<usize> {
         let needle = fold(query.trim());
+        if needle.is_empty() && sources.is_none() {
+            return (0..self.items.len()).collect();
+        }
         self.items
             .iter()
             .enumerate()
             .filter(|(_, item)| sources.is_none_or(|s| s.contains(&item.source)))
-            .filter(|(_, item)| needle.is_empty() || fold(&item.name).contains(&needle))
+            .filter(|(_, item)| contains_folded(&item.name, &needle))
             .map(|(index, _)| index)
             .collect()
     }
 
     /// The items [`Self::filtered_indices`] keeps, newest first.
     pub fn filtered(&self, query: &str, sources: Option<&HashSet<String>>) -> Vec<&Item> {
-        self.filtered_indices(query, sources)
-            .into_iter()
-            .filter_map(|i| self.items.get(i))
+        let needle = fold(query.trim());
+        if needle.is_empty() && sources.is_none() {
+            return self.items.iter().collect();
+        }
+        self.items
+            .iter()
+            .filter(|item| sources.is_none_or(|s| s.contains(&item.source)))
+            .filter(|item| contains_folded(&item.name, &needle))
             .collect()
     }
 
     /// The number of items of each source.
     pub fn counts_by_source(&self) -> HashMap<String, usize> {
-        let mut counts = HashMap::new();
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for item in &self.items {
-            *counts.entry(item.source.clone()).or_insert(0) += 1;
+            if let Some(count) = counts.get_mut(&item.source) {
+                *count += 1;
+            } else {
+                counts.insert(item.source.clone(), 1);
+            }
         }
         counts
     }

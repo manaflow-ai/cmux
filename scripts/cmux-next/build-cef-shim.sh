@@ -39,8 +39,12 @@ CXX="$(xcrun --sdk macosx --find clang++)"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 CXX_VERSION="$("$CXX" --version | head -n 1)"
 
+# -Oz + -DNDEBUG (matching CEF Release CMake): libcef_dll_wrapper is C/C++ ABI
+# glue linked into libcmux_cef_shim.dylib and copied into 10 helper apps; -Oz
+# cuts code size across all 11 binaries and -DNDEBUG strips wrapper DCHECKs and
+# absolute build-host __FILE__ paths from __cstring.
 wrapper_common=(
-  -arch "$ARCH" -mmacosx-version-min="$MIN_OS" -O2
+  -arch "$ARCH" -mmacosx-version-min="$MIN_OS" -Oz -DNDEBUG
   -std=c++20 -fno-exceptions -fno-rtti -fno-strict-aliasing -fstack-protector -funwind-tables
   -fvisibility=hidden -fvisibility-inlines-hidden -fobjc-call-cxx-cdtors
   -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS
@@ -197,8 +201,12 @@ export OUT_DIR SHIM_DIR SHIM_HEADER_DIR ABI_ID
       -c "$SHIM_DIR/src/$base" -o "$OUT_DIR/obj/shim/$base.o"
   ' _ {} "${common[@]}" || { echo "error: CEF shim compile failed" >&2; exit 1; }
 
+# CEFShimLibrary.swift resolves only cmux_shim_* symbols via dlsym. Restricting
+# exports to _cmux_shim_* + -dead_strip lets ld drop unreferenced CEF wrapper
+# objects and ~240 unused _cef_* dynamic-loader thunks from libcmux_cef_shim.dylib.
 link_pids=()
 "$CXX" -arch "$ARCH" -isysroot "$SDK" -mmacosx-version-min="$MIN_OS" -dynamiclib \
+  -Wl,-dead_strip -Wl,-exported_symbol,_cmux_shim_* \
   -install_name "@rpath/libcmux_cef_shim.dylib" \
   -o "$OUT_DIR/libcmux_cef_shim.dylib" \
   "$OUT_DIR/obj/shim/shim_process.mm.o" "$OUT_DIR/obj/shim/shim_client.mm.o" "$OUT_DIR/obj/shim/shim_browser.mm.o" \
@@ -226,7 +234,7 @@ link_pids+=("$!")
 link_exe() {
   local out="$1" main="$2"
   shift 2
-  "$CXX" -arch "$ARCH" -isysroot "$SDK" -mmacosx-version-min="$MIN_OS" -Wl,-dead_strip \
+  "$CXX" -arch "$ARCH" -isysroot "$SDK" -mmacosx-version-min="$MIN_OS" -Wl,-dead_strip -Wl,-no_exported_symbols \
     -o "$OUT_DIR/$out" "$OUT_DIR/obj/shim/$main.o" \
     "$WRAPPER_LIB" -framework AppKit -framework Cocoa -framework IOSurface "$@"
 }

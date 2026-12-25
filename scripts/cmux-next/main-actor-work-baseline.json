@@ -405,7 +405,7 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFVerificationBridge.swift": {
   "JSON / property-list decode": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserDownloadPlacement.swift": {
+ "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserDownloadPlacement.swift": {
   "synchronous file write or file-system change": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserPageBusy.swift": {

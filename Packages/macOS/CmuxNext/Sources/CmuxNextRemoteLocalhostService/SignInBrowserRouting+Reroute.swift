@@ -1,4 +1,4 @@
-package import CmuxNextBrowser
+package import CmuxNextBrowserCore
 package import Foundation
 
 extension SignInBrowserRouting {
@@ -7,20 +7,20 @@ extension SignInBrowserRouting {
     @MainActor
     package struct RerouteHooks {
         package let hasTab: @MainActor () -> Bool
-        package let entry: @MainActor () -> BrowserEntry?
+        package let entry: @MainActor () -> (any BrowserLiveTabEntry)?
         package let setPending: @MainActor (Bool) -> Bool
         package let dropEntry: @MainActor () -> Void
         package let make: @MainActor (URL?) async throws -> (any BrowserTab)?
-        package let install: @MainActor (_ page: any BrowserTab, _ hadOld: Bool) -> BrowserEntry?
+        package let install: @MainActor (_ page: any BrowserTab, _ hadOld: Bool) -> (any BrowserLiveTabEntry)?
         package let ready: @MainActor () -> Void
 
         package init(
             hasTab: @escaping @MainActor () -> Bool,
-            entry: @escaping @MainActor () -> BrowserEntry?,
+            entry: @escaping @MainActor () -> (any BrowserLiveTabEntry)?,
             setPending: @escaping @MainActor (Bool) -> Bool,
             dropEntry: @escaping @MainActor () -> Void,
             make: @escaping @MainActor (URL?) async throws -> (any BrowserTab)?,
-            install: @escaping @MainActor (_ page: any BrowserTab, _ hadOld: Bool) -> BrowserEntry?,
+            install: @escaping @MainActor (_ page: any BrowserTab, _ hadOld: Bool) -> (any BrowserLiveTabEntry)?,
             ready: @escaping @MainActor () -> Void
         ) {
             self.hasTab = hasTab
@@ -82,8 +82,8 @@ extension SignInBrowserRouting {
                     return
                 }
                 if let held {
-                    installed.state.holdAddress(whileWaking: held)
-                    installed.state.onPageURLChange?(held.url)
+                    installed.egressChromeState.holdAddress(whileWaking: held)
+                    installed.egressChromeState.onPageURLChange?(held.url)
                 }
                 hooks.ready()
                 old?.close()
@@ -94,6 +94,6 @@ extension SignInBrowserRouting {
     private static func heldAddress(url: URL?, previous: BrowserTabState) -> BrowserTabState? {
         guard let url, !BrowserNewTabPage.isNewTabPage(url) else { return nil }
         if previous.url == url, previous.loadError == nil, previous.processExit == nil { return previous }
-        return BrowserTabState(url: url, title: nil, security: BrowserTabStateMachine.security(for: url))
+        return BrowserTabState(url: url, title: nil, security: BrowserSecurityState.security(for: url))
     }
 }

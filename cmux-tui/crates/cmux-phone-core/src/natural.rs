@@ -2,33 +2,19 @@
 //! digit runs compared as numbers ("iPhone 9" before "iPhone 17").
 use std::cmp::Ordering;
 
-enum Chunk<'a> {
-    Digits(&'a str),
-    Text(String),
-}
-
-fn chunks(text: &str) -> Vec<Chunk<'_>> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut digits: Option<bool> = None;
-    for (index, ch) in text.char_indices() {
-        let is_digit = ch.is_ascii_digit();
-        if let Some(previous) = digits
-            && previous != is_digit
-        {
-            out.push(chunk(text.get(start..index).unwrap_or(""), previous));
-            start = index;
-        }
-        digits = Some(is_digit);
-    }
-    if let Some(previous) = digits {
-        out.push(chunk(text.get(start..).unwrap_or(""), previous));
-    }
-    out
-}
-
-fn chunk(text: &str, digits: bool) -> Chunk<'_> {
-    if digits { Chunk::Digits(text) } else { Chunk::Text(text.to_lowercase()) }
+fn next_chunk<'a>(rest: &mut &'a str) -> Option<(bool, &'a str)> {
+    let first = rest.as_bytes().first()?;
+    let is_digit = first.is_ascii_digit();
+    // ASCII digits (0x30..=0x39) are single-byte UTF-8 and never appear as
+    // multi-byte continuation bytes, so transitions always land on char boundaries.
+    let split = rest
+        .as_bytes()
+        .iter()
+        .position(|byte| byte.is_ascii_digit() != is_digit)
+        .unwrap_or(rest.len());
+    let head = rest.get(..split)?;
+    *rest = rest.get(split..).unwrap_or("");
+    Some((is_digit, head))
 }
 
 fn compare_digits(lhs: &str, rhs: &str) -> Ordering {
@@ -37,21 +23,37 @@ fn compare_digits(lhs: &str, rhs: &str) -> Ordering {
     lhs_trim.len().cmp(&rhs_trim.len()).then_with(|| lhs_trim.cmp(rhs_trim))
 }
 
+fn compare_text(lhs: &str, rhs: &str) -> Ordering {
+    if lhs.is_ascii() && rhs.is_ascii() {
+        lhs.bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(rhs.bytes().map(|byte| byte.to_ascii_lowercase()))
+    } else {
+        lhs.to_lowercase().cmp(&rhs.to_lowercase())
+    }
+}
+
 /// `lhs` against `rhs` in the Finder's order; exact text breaks a tie.
 pub(crate) fn compare(lhs: &str, rhs: &str) -> Ordering {
-    let (left, right) = (chunks(lhs), chunks(rhs));
-    for (l, r) in left.iter().zip(right.iter()) {
-        let order = match (l, r) {
-            (Chunk::Digits(a), Chunk::Digits(b)) => compare_digits(a, b),
-            (Chunk::Text(a), Chunk::Text(b)) => a.cmp(b),
-            (Chunk::Digits(_), Chunk::Text(_)) => Ordering::Less,
-            (Chunk::Text(_), Chunk::Digits(_)) => Ordering::Greater,
-        };
-        if order != Ordering::Equal {
-            return order;
+    let (mut l_rest, mut r_rest) = (lhs, rhs);
+    loop {
+        match (next_chunk(&mut l_rest), next_chunk(&mut r_rest)) {
+            (Some((l_dig, l)), Some((r_dig, r))) => {
+                let order = match (l_dig, r_dig) {
+                    (true, true) => compare_digits(l, r),
+                    (false, false) => compare_text(l, r),
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return lhs.cmp(rhs),
         }
     }
-    left.len().cmp(&right.len()).then_with(|| lhs.cmp(rhs))
 }
 
 #[cfg(test)]

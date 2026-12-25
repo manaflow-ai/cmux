@@ -115,6 +115,10 @@ impl ClockWatch {
         Self { last: (mono, wall) }
     }
 
+    pub(crate) fn last_mono(&self) -> Instant {
+        self.last.0
+    }
+
     /// Both clocks' steps since the last look.
     pub(crate) fn look(&mut self, mono: Instant, wall: SystemTime) -> Look {
         let (last_mono, last_wall) = self.last;
@@ -229,9 +233,13 @@ impl Liveness {
 
     /// The VM pauses: send nothing until `mono + bound`, or sooner once the VM ran again
     /// (`_acpmux/watchdog_hold`, `announce_registrations_pausing`).
-    pub(crate) fn hold(&mut self, mono: Instant, bound: Duration) {
+    ///
+    /// Resets the clock baseline to `(mono, wall)` so steady-state idle time elapsed before the
+    /// hold arrived is not mistaken for a post-pause resume on the first held check.
+    pub(crate) fn hold(&mut self, mono: Instant, wall: SystemTime, bound: Duration) {
         self.held_until = Some(mono + bound);
         self.awaiting_since = None;
+        self.clocks = ClockWatch::new(mono, wall);
     }
 
     /// Whether heartbeats are currently held for a VM pause ([`Self::hold`]).
@@ -242,6 +250,25 @@ impl Liveness {
     /// Any control message arrived: the registration is alive.
     pub(crate) fn on_inbound(&mut self) {
         self.awaiting_since = None;
+    }
+
+    /// Earliest instant [`Self::check`] needs to run in the absence of an OS wake.
+    ///
+    /// Keeps the exact [`CHECK_INTERVAL`] (1 s) cadence while young (`< YOUNG`), held for a VM
+    /// pause (`held_until`), or awaiting a Pong (`awaiting_since`). Once steady-state and idle,
+    /// sleeps straight to `last_ping + heartbeat` (capped below [`RELAY_RETIRES_SILENT`]),
+    /// avoiding 1 Hz idle polling wakeups.
+    pub(crate) fn next_check_at(&self) -> Instant {
+        let last = self.clocks.last_mono();
+        if self.held_until.is_some() || self.awaiting_since.is_some() {
+            return last + CHECK_INTERVAL;
+        }
+        let young_end = self.ready_at + self.young;
+        if last < young_end {
+            return (last + CHECK_INTERVAL.min(self.heartbeat)).min(young_end);
+        }
+        let max_deadline = last + RELAY_RETIRES_SILENT.saturating_sub(CHECK_INTERVAL);
+        (self.last_ping + self.heartbeat).min(max_deadline)
     }
 }
 

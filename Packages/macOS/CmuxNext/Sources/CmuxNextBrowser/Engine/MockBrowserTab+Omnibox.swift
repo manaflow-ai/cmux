@@ -1,4 +1,5 @@
-import Foundation
+public import AppKit
+public import Foundation
 
 /// Extension omnibox keywords of a fake page: `omniboxKeywordsFake` are
 /// offered, Enter is recorded in `enteredOmniboxKeywords`.
@@ -10,4 +11,8 @@ extension MockBrowserTab: BrowserOmniboxKeywordProviding {
         enteredOmniboxKeywords.append((extensionID, text))
     }
     public func omniboxKeywordEnded(_ extensionID: String) {}
+}
+
+extension MockBrowserTab {
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID) }
 }

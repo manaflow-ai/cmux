@@ -15,8 +15,14 @@ const SMALLEST_INTEGER: &str = "A00000000000000000000000000";
 /// Longest key the owner commits.
 pub const MAX_LEN: usize = 128;
 
-fn digit(byte: u8) -> Option<usize> {
-    DIGITS.iter().position(|d| *d == byte)
+#[inline]
+const fn digit(byte: u8) -> Option<usize> {
+    match byte {
+        b'0'..=b'9' => Some((byte - b'0') as usize),
+        b'A'..=b'Z' => Some((byte - b'A') as usize + 10),
+        b'a'..=b'z' => Some((byte - b'a') as usize + 36),
+        _ => None,
+    }
 }
 
 fn integer_length(head: u8) -> Option<usize> {
@@ -65,8 +71,9 @@ fn increment_integer(x: &[u8]) -> Option<Vec<u8>> {
         }
     }
     if !carry {
-        let mut out = vec![head];
-        out.extend(digs);
+        let mut out = Vec::with_capacity(1 + digs.len());
+        out.push(head);
+        out.extend_from_slice(&digs);
         return Some(out);
     }
     match head {
@@ -103,8 +110,9 @@ fn decrement_integer(x: &[u8]) -> Option<Vec<u8>> {
         }
     }
     if !borrow {
-        let mut out = vec![head];
-        out.extend(digs);
+        let mut out = Vec::with_capacity(1 + digs.len());
+        out.push(head);
+        out.extend_from_slice(&digs);
         return Some(out);
     }
     match head {
