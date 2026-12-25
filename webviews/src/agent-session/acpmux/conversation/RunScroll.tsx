@@ -19,20 +19,36 @@ function useScrollFades(follow: boolean) {
   useLayoutEffect(() => {
     following.current = follow;
   }, [follow]);
+  const scrollFrame = useRef(0);
   const mark = useCallback(() => {
     const node = box.current;
     if (!node) return;
+    const top = node.scrollTop;
     const end = node.scrollHeight - node.clientHeight;
-    node.toggleAttribute("data-fade-top", node.scrollTop > 1);
-    node.toggleAttribute("data-fade-bottom", node.scrollTop < end - 1);
-    atEnd.current = node.scrollTop >= end - 1;
+    const fadeTop = top > 1;
+    const fadeBottom = top < end - 1;
+    if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
+    if (node.hasAttribute("data-fade-bottom") !== fadeBottom) node.toggleAttribute("data-fade-bottom", fadeBottom);
+    atEnd.current = top >= end - 1;
   }, []);
+  const scheduleMark = useCallback(() => {
+    if (scrollFrame.current) return;
+    const win = box.current?.ownerDocument.defaultView;
+    if (win?.requestAnimationFrame) {
+      scrollFrame.current = win.requestAnimationFrame(() => {
+        scrollFrame.current = 0;
+        mark();
+      });
+    } else {
+      mark();
+    }
+  }, [mark]);
   // Lines arrive, or one inside opens, without a scroll: the content's size says so.
   useLayoutEffect(() => {
     const node = box.current;
     const inner = content.current;
     if (!node || !inner) return;
-    return observeElementResize(inner, () => {
+    const stopResize = observeElementResize(inner, () => {
       const scrollHeight = node.scrollHeight;
       const end = scrollHeight - node.clientHeight;
       if (following.current && atEnd.current) {
@@ -40,17 +56,27 @@ function useScrollFades(follow: boolean) {
         atEnd.current = true;
         return () => {
           node.scrollTop = scrollHeight;
-          node.toggleAttribute("data-fade-top", nextTop > 1);
-          node.toggleAttribute("data-fade-bottom", false);
+          const fadeTop = nextTop > 1;
+          if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
+          if (node.hasAttribute("data-fade-bottom")) node.toggleAttribute("data-fade-bottom", false);
         };
       }
       const top = node.scrollTop;
       atEnd.current = top >= end - 1;
       return () => {
-        node.toggleAttribute("data-fade-top", top > 1);
-        node.toggleAttribute("data-fade-bottom", top < end - 1);
+        const fadeTop = top > 1;
+        const fadeBottom = top < end - 1;
+        if (node.hasAttribute("data-fade-top") !== fadeTop) node.toggleAttribute("data-fade-top", fadeTop);
+        if (node.hasAttribute("data-fade-bottom") !== fadeBottom) node.toggleAttribute("data-fade-bottom", fadeBottom);
       };
     });
+    return () => {
+      stopResize();
+      if (scrollFrame.current) {
+        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+        scrollFrame.current = 0;
+      }
+    };
   }, []);
   // A click inside (a call or its output opened) is the reader at work there: the box stops following
   // the end, so the line they opened stays in sight, until they scroll back to the end (`mark`).
@@ -74,15 +100,15 @@ function useScrollFades(follow: boolean) {
     node.scrollTop = Math.max(0, top - node.clientHeight / 3);
     mark();
   }, [mark, toolId]);
-  return { box, content, mark, hold };
+  return { box, content, scheduleMark, hold };
 }
 
 export function RunScroll({ running = false, children }: { running?: boolean; children: ReactNode }) {
-  const { box, content, mark, hold } = useScrollFades(running);
+  const { box, content, scheduleMark, hold } = useScrollFades(running);
   if (experimentArm(runScroll) !== "box")
     return <ShimmerEnabledContext value={false}>{children}</ShimmerEnabledContext>;
   return (
-    <div ref={box} className="cv-run-scroll" onScroll={mark} onClickCapture={hold}>
+    <div ref={box} className="cv-run-scroll" onScroll={scheduleMark} onClickCapture={hold}>
       <div ref={content}>
         <ShimmerEnabledContext value={false}>{children}</ShimmerEnabledContext>
       </div>
