@@ -26,13 +26,17 @@ struct BrowserUIQuirksWave2Tests {
             let findNext: Bool
         }
 
-        let state = BrowserTabState()
-        let contentView: NSView = FocusableView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        let id = BrowserTabID.random()
         let engineKind: BrowserEngineKind = .cef
-        let profileID = "test"
-        weak var delegate: (any BrowserTabDelegate)?
+        let profileID: BrowserProfileID = .default
+        var presentation: BrowserPresentation = .inView
+        let contentView: NSView = FocusableView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        var state = BrowserTabState()
+        var favicon: NSImage?
         var pendingPrompts: [BrowserPrompt] = []
-        var presentation: BrowserTabPresentation = .embedded
+        var linkStatus: String?
+        weak var delegate: (any BrowserTabDelegate)?
+        weak var keyRouter: (any BrowserKeyRouting)?
         var onFindResult: ((BrowserFindResult) -> Void)?
 
         var findCalls: [FindCall] = []
@@ -43,15 +47,14 @@ struct BrowserUIQuirksWave2Tests {
         func load(_ url: URL) {}
         func goBack() {}
         func goForward() {}
-        func go(to entry: BrowserHistoryEntry) {}
         func reload() {}
         func stop() {}
         func setFocused(_ focused: Bool) {}
-        func setOccluded(_ occluded: Bool) {}
+        func setContentVisible(_ visible: Bool) {}
+        func snapshot() async throws -> CGImage { throw BrowserTabError.snapshotUnavailable }
         func setZoom(_ zoom: Double) {}
         func exitContentFullscreen() {}
         func showDevTools() {}
-        func thumbnail() async throws -> CGImage { throw BrowserTabError.snapshotUnavailable }
         func evaluate(_ script: String, world: BrowserScriptWorld, gesture: BrowserScriptGesture) async throws -> BrowserJSValue { .null }
         func close() {}
 
