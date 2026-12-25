@@ -90,6 +90,7 @@ fn open_at_launch_is_a_persons_and_no_command_or_agent_reaches_it() {
     assert!(action.request.is_none(), "no control request either");
     assert!(!action.is_palette_visible());
     assert_eq!(action.targets, ["tab"], "the helper pane's own tab");
+    assert_eq!(action.category, "settings", "a switch, and no `pane` row waits without an App handler");
 }
 
 /// `helper tree` tells its caller where it answers: the app refuses it from outside cmux.
