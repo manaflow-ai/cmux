@@ -18,6 +18,7 @@
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { sameButRows } from "./liveToolOutput";
 import { streamingRowBlocked, textOnlyRow } from "./streamingRow";
+import { isQuietReply } from "./conversation/backgroundTurns";
 import { isVisiblyEmptyMessage } from "./conversation/visibleMessage";
 
 /// The rows the pane went around, by id: where the newest snapshot held each and its text there.
@@ -83,7 +84,13 @@ export function hiddenReplyOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): nu
   const at = textOnlyRow(drawn.rows, next.rows);
   if (at < 0) return -1;
   const before = drawn.rows[at]!;
-  if (before.inBackground === undefined || isVisiblyEmptyMessage(before) || drawnTail.has(before.id)) return -1;
+  if (
+    before.inBackground === undefined ||
+    isVisiblyEmptyMessage(before) ||
+    drawnTail.has(before.id) ||
+    !isQuietReply(next.rows[at]!.text ?? "")
+  )
+    return -1;
   for (let index = next.rows.length - 1; index > at; index -= 1) if (next.rows[index]!.kind === "user") return -1;
   return at;
 }

@@ -103,3 +103,19 @@ async fn an_exit_with_no_background_turn_logs_none() {
     .await;
     assert!(marks(&hub, &session, seq).is_empty());
 }
+
+#[tokio::test]
+async fn antigravity_reactive_updates_do_not_open_an_unbounded_background_turn() {
+    let (hub, session) = chat().await;
+    session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness = "antigravity".to_owned();
+    let seq = last_seq(&hub, &session);
+    start_background(&hub, &session);
+    hub.background_turn_update(
+        &session,
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "gh pr view"}),
+    );
+    assert!(
+        marks(&hub, &session, seq).is_empty(),
+        "antigravity has no background-turn terminator and must not open a zombie bracket"
+    );
+}

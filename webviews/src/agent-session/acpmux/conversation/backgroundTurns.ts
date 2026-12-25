@@ -18,6 +18,7 @@ import type { Translate } from "../i18n";
 import { backgroundReactionLook, reactsOnCall } from "./backgroundReaction.experiment";
 import { backgroundTurnLook, backgroundTurnsInline } from "./backgroundTurnLook.experiment";
 import { isQuietThought, isThought } from "./thoughts";
+import { isVisiblyEmptyMessage } from "./visibleMessage";
 
 /// The line of one background turn (direct.ts makes it at the turn's started record). Its rows are
 /// the rows an event between its started and ended record made (`inBackground`).
@@ -243,6 +244,13 @@ const inlineWork = (row: AcpmuxRow): "thought" | "call" | undefined => {
 /// content and its quiet reply hidden (backgroundTurnInline.test.ts), and one that only replied
 /// still draws nothing but its line. `folded` itself when nothing changes (no allocation on the
 /// common path).
+const CHANGING_TOOL_KINDS = new Set(["edit", "delete", "move"]);
+
+function hasChangingTool(row: AcpmuxRow): boolean {
+  if (row.kind !== "activity" || !row.items) return false;
+  return row.items.some((item) => item.tool?.kind !== undefined && CHANGING_TOOL_KINDS.has(item.tool.kind));
+}
+
 export function foldedWithoutWork(
   rows: readonly AcpmuxRow[],
   start: number,
@@ -250,22 +258,44 @@ export function foldedWithoutWork(
   folded: ReadonlySet<string>,
 ): ReadonlySet<string> {
   if (folded.size === 0 || !backgroundTurnsInline(experimentArm(backgroundTurnLook))) return folded;
-  // Per ended turn whose line this stretch holds (a running turn's reply still waits for acpmux's
-  // word on whether it is quiet; a turn whose line is elsewhere keeps the line's disclosure): the
-  // most its rows draw inline, a call outranking a thought.
+  // Per ended turn whose line this stretch holds: the most its rows draw inline, a call outranking
+  // a thought. Per running turn whose line this stretch holds: once it has already produced
+  // anything that can never end as `quiet: true` (a non-quiet reply, a second non-empty reply, a
+  // tool call after a reply, or a file-changing tool call), reveal its replies immediately rather
+  // than hiding them behind a running bracket that may stay open for hours.
   let work: Map<string, "thought" | "call" | undefined> | undefined;
+  let running: Map<string, { replies: number; loud: boolean }> | undefined;
   for (let at = start; at < end; at += 1) {
     const row = rows[at]!;
-    if (row.kind === BACKGROUND_TURN && row.background && !row.background.running && folded.has(row.background.id))
-      (work ??= new Map()).set(row.background.id, undefined);
+    if (row.kind === BACKGROUND_TURN && row.background && folded.has(row.background.id)) {
+      if (row.background.running) (running ??= new Map()).set(row.background.id, { replies: 0, loud: false });
+      else (work ??= new Map()).set(row.background.id, undefined);
+      continue;
+    }
     const id = row.inBackground;
-    if (id === undefined || !work?.has(id) || work.get(id) === "call") continue;
+    if (id === undefined) continue;
+    const live = running?.get(id);
+    if (live && !live.loud) {
+      if (row.kind === "assistant" && !isVisiblyEmptyMessage(row)) {
+        live.replies += 1;
+        if (live.replies > 1 || !isQuietReply(row.text ?? "")) live.loud = true;
+      } else if (hasChangingTool(row) || (live.replies > 0 && inlineWork(row) === "call")) {
+        live.loud = true;
+      }
+      continue;
+    }
+    if (!work?.has(id) || work.get(id) === "call") continue;
     const drawn = inlineWork(row);
     if (drawn) work.set(id, drawn);
   }
   let out: Set<string> | undefined;
   for (const [id, drawn] of work ?? []) {
     if (drawn !== "thought") continue;
+    out ??= new Set(folded);
+    out.delete(id);
+  }
+  for (const [id, state] of running ?? []) {
+    if (!state.loud) continue;
     out ??= new Set(folded);
     out.delete(id);
   }

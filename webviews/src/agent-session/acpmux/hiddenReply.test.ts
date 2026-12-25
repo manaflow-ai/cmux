@@ -37,8 +37,11 @@ test("a hidden background reply's chunk keeps the pane's snapshot", () => {
   drewHiddenRows([user, line]);
   const next = snapshot([user, line, reply("Checking the", 2)]);
   expect(hiddenReplyOnly(drawn, next)).toBe(2);
-  // Chunks keep coming against the same drawn snapshot.
+  // Chunks keep coming against the same drawn snapshot while still quiet.
   expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Checking the logs", 3)]))).toBe(2);
+  // Once the streaming reply crosses the quiet threshold (e.g. a link or newline), the pane redraws.
+  expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Merged https://example.com/pr/1", 4)]))).toBe(-1);
+  expect(hiddenReplyOnly(drawn, snapshot([user, line, reply("Line one\nLine two", 5)]))).toBe(-1);
 });
 
 test("a reply the transcript draws, an empty one, a prompt after it or another change redraws", () => {
