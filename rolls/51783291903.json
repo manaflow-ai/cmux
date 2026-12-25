@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51783291903",
+  "recorded_at": "2026-12-25T12:36:52Z",
+  "reason": "cmux-tui 9a388cd24ae6 changes the image's cmux-tui (pinned fb6a1b4f1dfc)",
+  "dry_run": false,
+  "cmux_tui": "9a388cd24ae6fb58b19995524901c6d9519d7c66",
+  "fixes": [
+    {
+      "sha": "9a388cd24ae6fb58b19995524901c6d9519d7c66",
+      "mergedAt": "2026-12-25T11:50:45Z",
+      "subject": "fix(cmux-tui): a remote terminal adopted after a crash is running only with its public id (#88824)"
+    },
+    {
+      "sha": "52abb4ffd40390cb7273356bb9bd51b8a484c0f3",
+      "mergedAt": "2026-12-25T03:50:40-08:00",
+      "subject": "perf(acpmux): eliminate toolCall deep clone in rules and per-frame allocations in stream and turn_frames (#88906)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T12:36:52Z",
+    "snapshot_id": "sh-645edc0f0fbc463197c362ba9c15b801",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51783291903): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "236ecaf039c71ba16a6909f539514139812f32f1",
+    "image": "cloud-native-auto-9a388cd2-51783291903-1",
+    "revision": "ci-51783291903-1",
+    "at": "2026-12-25T12:36:52Z"
+  },
+  "rolled_back": false
+}
