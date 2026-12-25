@@ -3,6 +3,7 @@
 # depends on no cmux crate at run time (an outside author could not).
 [package]
 name = "ssh-terminal"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -30,3 +31,7 @@ unused_qualifications = "warn"
 uninlined_format_args = "warn"
 semicolon_if_nothing_returned = "warn"
 redundant_clone = "warn"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 package import Foundation
 
 /// The saved sidebars of this app's windows (`sidebar-snapshot-v1.json`),
@@ -73,18 +74,17 @@ package nonisolated struct SidebarSnapshotDocument: Codable, Hashable, Sendable 
     /// bottom of the most recent window, the part its first frame shows least. The reader never sees a
     /// file it would refuse (`SidebarSnapshotFile.read`). At most windowLimit + 4 encodes.
     package func fitted(limit: Int) throws -> (data: Data, compaction: Compaction?) {
-        let encoder = JSONEncoder()
-        var data = try encoder.encode(self)
+        var data = try JSONCoders.encode(self)
         guard data.count > limit else { return (data, nil) }
         var compaction = Compaction(bytesBefore: data.count, bytesAfter: data.count, limit: limit)
         var document = self
         document.windows = windows.map { Entry(windowID: $0.windowID, snapshot: $0.snapshot.compactingRows()) }
         compaction.droppedRowDetail = true
-        data = try encoder.encode(document)
+        data = try JSONCoders.encode(document)
         while data.count > limit, document.windows.count > 1 {
             document.windows.removeLast()
             compaction.droppedWindows += 1
-            data = try encoder.encode(document)
+            data = try JSONCoders.encode(document)
         }
         // Rows cost about the same each: keep the share that fits, with a margin, so this ends in a pass or two.
         var passes = 0
@@ -94,12 +94,12 @@ package nonisolated struct SidebarSnapshotDocument: Codable, Hashable, Sendable 
             let keep = min(rows - 1, Int(Double(rows) * Double(limit) / Double(data.count) * 0.95))
             document.windows[0].snapshot = first.snapshot.keepingFirstRows(keep)
             compaction.droppedRows += rows - document.windows[0].snapshot.rowCount
-            data = try encoder.encode(document)
+            data = try JSONCoders.encode(document)
         }
         if data.count > limit {
             // Nothing row-sized is left to give up (a huge space bar): save no sidebar rather than one the reader refuses.
             compaction.droppedWindows += document.windows.count
-            data = try encoder.encode(SidebarSnapshotDocument())
+            data = try JSONCoders.encode(SidebarSnapshotDocument())
         }
         compaction.bytesAfter = data.count
         return (data, compaction)

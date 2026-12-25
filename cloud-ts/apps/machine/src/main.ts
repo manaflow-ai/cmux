@@ -282,7 +282,12 @@ const linkTouched = () => {
 // A boot-file rewrite of the same identity comes only after a resume (the host's bind). A link or dial newer than
 // this is the resume's own (the clock check dialed already) and is kept; an older one is from before the pause.
 const REWRITE_FRESH_MS = Number(process.env.CLOUD_TS_REWRITE_FRESH_MS ?? 5_000);
-const linkFresh = () => Date.now() - linkWall < REWRITE_FRESH_MS && performance.now() - linkMono < REWRITE_FRESH_MS;
+// When the link closed for a pause (`park`) was last dialed again. A machine woken from disk has its clock set forward
+// by the host a moment after it runs again, often after this dial. That step looks like a second pause, and the link
+// was dropped for another within 50 ms: what the control plane had just sent on it reached nobody.
+let wokeMono = -Infinity;
+const justWoke = () => performance.now() - wokeMono < REWRITE_FRESH_MS;
+const linkFresh = () => (justWoke() || Date.now() - linkWall < REWRITE_FRESH_MS) && performance.now() - linkMono < REWRITE_FRESH_MS;
 /** The current link takes messages from here on: it answered, or HELLO_TRIES links did not. */
 const answered = () => {
   helloAt = null;
@@ -309,6 +314,7 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   backoff = 50;
   const wasParked = parked;
   parked = false;
+  if (wasParked) wokeMono = performance.now();
   if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
   linkTouched();
@@ -395,6 +401,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           warm: warmCounts(),
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
+          takesOnce: true,
         } satisfies FromMachine),
       );
       helloAt = performance.now();
@@ -613,7 +620,23 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   });
 }
 
+/** The last named messages this process took (`Named`), oldest first. */
+const taken = new Set<string>();
+const TAKEN_MAX = 500;
+/** False when it was taken before. */
+function take(mid: string): boolean {
+  if (taken.has(mid)) return false;
+  taken.add(mid);
+  if (taken.size > TAKEN_MAX) taken.delete(taken.values().next().value!);
+  return true;
+}
+
 async function handle(m: ToMachine) {
+  if ("mid" in m && m.mid) {
+    // Said at once, before the session is even up. One that comes again was taken: only the word for it was lost.
+    send({ op: "session.got", mid: m.mid });
+    if (!take(m.mid)) return;
+  }
   switch (m.op) {
     case "ping":
       pinged = true;
@@ -658,6 +681,7 @@ async function handle(m: ToMachine) {
       return remember(m.sessionId);
     }
     case "session.cancel": {
+      for (const mid of m.drop ?? []) take(mid);
       // A cancel that arrives while the session is still starting is for its pipelined first
       // prompt: wait for the start (its handler sends that prompt first), then cancel.
       const live = sessions.get(m.sessionId) ?? (await opening.get(m.sessionId)?.p);
@@ -675,6 +699,7 @@ async function handle(m: ToMachine) {
     case "session.answer":
       return sessions.get(m.sessionId)?.answerQuestion?.(m.requestId, m.action, m.content);
     case "session.unqueue":
+      take(m.promptId); // one that still arrives is not queued
       return sessions.get(m.sessionId)?.unqueue?.(m.promptId);
     case "harness.probe":
       hosts[m.agent]?.probe?.();
@@ -770,7 +795,9 @@ if (bootFile) {
   // does. The identity is checked against the host while the socket connects.
   watchResume(
     () => (parked ? 400 : 5000),
-    (gap) => {
+    (gap, monoGap) => {
+      // Only the clock that can be set moved, and this wake's link is there or on its way: the clock was set.
+      if (!parked && monoGap <= 5000 && justWoke() && (ws || connecting)) return dbg(`clock set ${Math.round(gap)} ms ahead`);
       dbg(`resume gap ${Math.round(gap)} ms`);
       modelProxy?.woke();
       if (id) dial(soon(id));

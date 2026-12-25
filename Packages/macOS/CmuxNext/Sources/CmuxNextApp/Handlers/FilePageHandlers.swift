@@ -130,11 +130,13 @@ enum FilePageHandlers {
         }.first
     }
 
-    /// Sends a shared find action to a code editor or markdown page tab; false for any other page.
+    /// Sends a shared find action to a code editor, markdown, or diff page tab; false for any other page.
     static func sendFind(_ action: String, _ id: String, _ services: AppServices, text: String? = nil) -> Bool {
         let key = providerKey(id, services)
-        guard let command = EditorPageCommand.forAction[action], let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }),
-              let page = service(kind, services).pageView(key) else { return false }
-        return page.send(command: command, arguments: text.map { ["text": .string($0)] } ?? [:])
+        guard let command = EditorPageCommand.forAction[action] else { return false }
+        let page = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page })
+            .flatMap { service($0, services).pageView(key) }
+            ?? (DiffPageCommand.findCommands.contains(command) ? services.viewers.diffPages.pageView(key) : nil)
+        return page?.send(command: command, arguments: text.map { ["text": .string($0)] } ?? [:]) ?? false
     }
 }

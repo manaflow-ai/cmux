@@ -7,7 +7,7 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import { holdFirstPaint } from "../shared/paintGate";
 import table from "./generated/strings.json";
 import { IssuesStore } from "./issuesStore";
@@ -20,9 +20,12 @@ import "./styles.css";
 export function mountGitHubPage(root: HTMLElement, client: PageClient | null = defaultClient()): GitHubStore {
   const store = new GitHubStore(client);
   const issues = new IssuesStore(client);
-  const strings = createStrings(table);
-  document.title = strings.t("github.page.title");
-  createRoot(root).render(<GitHubRoot store={store} issues={issues} strings={strings} />);
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => <GitHubRoot store={store} issues={issues} strings={strings} />,
+    (strings) => strings.t("github.page.title"),
+  );
   // The first frame shown is the pull request the cache has, not "Loading…".
   void holdFirstPaint(Promise.all([store.route(location.hash), issues.route(location.hash)]));
   window.addEventListener("hashchange", () => {

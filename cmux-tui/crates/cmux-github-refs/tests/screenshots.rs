@@ -357,3 +357,294 @@ fn long_chat_cost() {
         linked / 6000
     );
 }
+
+/// Multi-workload release benchmark with deterministic checksums (run with
+/// `cargo test --release -p cmux-github-refs --test screenshots perf_suite -- --ignored --nocapture`).
+#[test]
+#[ignore = "timing; run by hand for BEFORE/AFTER perf measurements"]
+fn perf_suite() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    // 1) Mixed chat + CLI tool output with markdown `---`, CLI `--flags`, `-R`, URLs, and `#N`.
+    let mixed_rows: Vec<Vec<u16>> = (0..1_500)
+        .map(|i| {
+            utf16(&format!(
+                "---\n### Step {i}: check PR status\n\
+                 $ gh pr list -R manaflow-ai/cmux --state open --limit 50 --json number,title\n\
+                 Stuck: cmux#78652 (open, approved, all checks green), cmux#78659, and cmux-infra #3580 and #3095.\n\
+                 Other PRs: #52790, #52509, PR #12, ISSUE #99, hq#52828, see https://github.com/manaflow-ai/cmuxterm-hq/pull/52790.\n\
+                 Also ran: cargo test --release -- --nocapture && git diff --stat -- cmux-tui/crates/cmux-github-refs/src/lib.rs\n\
+                 Row marker: #{}\n",
+                10_000 + i
+            ))
+        })
+        .collect();
+
+    // 2) Long plain build/CLI log with `---` and `--flags` and NO GitHub references.
+    let log_chunk = "2026-12-25T17:00:00Z INFO compiling crate --edition=2024 --opt-level=z --cfg feature=\"std\" \
+                     --- target/release/deps/libexample.rlib (ok, 42ms) --- checking lints --deny warnings\n";
+    let mut big_log = String::with_capacity(log_chunk.len() * 24);
+    for _ in 0..24 {
+        big_log.push_str(log_chunk);
+    }
+    let log_rows: Vec<Vec<u16>> = (0..600).map(|_| utf16(&big_log)).collect();
+
+    // 3) Dense reference replies with mixed-case prose prefixes (`PR #12`, `CMUX#78652`, `Issue #44`).
+    let dense_rows: Vec<Vec<u16>> = (0..3_000)
+        .map(|i| {
+            utf16(&format!(
+                "PR #12 and Issue #44: Landed CMUX#78652, cmux#78659, and CMUX-INFRA #3580 and #3095. \
+                 Check HQ#52828, cmux-ci#899, leo-workspace#7, acme/widgets#9, e.g. #3, and/or #6, row #{}.",
+                20_000 + i
+            ))
+        })
+        .collect();
+
+    // 4) Long plain prose / code blocks with zero `#` characters.
+    let prose_chunk = "The daemon keeps each workspace layout and terminal projection synchronized across devices \
+                       using deterministic state snapshots, incremental deltas, and bounded reconnect windows. ";
+    let mut big_prose = String::with_capacity(prose_chunk.len() * 24);
+    for _ in 0..24 {
+        big_prose.push_str(prose_chunk);
+    }
+    let prose_rows: Vec<Vec<u16>> = (0..800).map(|_| utf16(&big_prose)).collect();
+
+    fn run_bench(name: &str, mut f: impl FnMut() -> u64) {
+        const RUNS: usize = 7;
+        let mut times_us = Vec::with_capacity(RUNS);
+        let mut checksum = 0u64;
+        for run in 0..RUNS {
+            let t0 = Instant::now();
+            let c = black_box(f());
+            let dt = t0.elapsed().as_micros() as u64;
+            if run == 0 {
+                checksum = c;
+            } else {
+                assert_eq!(c, checksum, "{name}: nondeterministic checksum");
+            }
+            times_us.push(dt);
+        }
+        times_us.sort_unstable();
+        let median = times_us[RUNS / 2];
+        let min = times_us[0];
+        println!(
+            "BENCH {name:28} median={median:8} us  min={min:8} us  checksum={checksum:#018x}  all={times_us:?}"
+        );
+    }
+
+    run_bench("observe_mixed_cli_1500", || {
+        let mut store = seen(&[CMUX, HQ, INFRA, CI, LW]);
+        let cid = store.chat_id("bench");
+        store.set_folder_id(cid, Some(CMUX));
+        for (i, row) in mixed_rows.iter().enumerate() {
+            store.observe_in(Some(cid), black_box(row), i as u32);
+        }
+        let mut h = u64::from(store.chat_version(cid)) ^ (store.repo_count() as u64);
+        for n in [78652u64, 52790, 3580, 10_500, 12] {
+            h = h.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ u64::from(store.resolve_in(cid, n, u32::MAX).unwrap_or(u32::MAX));
+        }
+        h
+    });
+
+    run_bench("observe_plain_log_600", || {
+        let mut store = seen(&[CMUX, HQ, INFRA, CI, LW]);
+        let cid = store.chat_id("log");
+        for (i, row) in log_rows.iter().enumerate() {
+            store.observe_in(Some(cid), black_box(row), i as u32);
+        }
+        u64::from(store.chat_version(cid)) ^ (store.repo_count() as u64)
+    });
+
+    run_bench("scan_text_dense_3000", || {
+        let mut store = seen(&[CMUX, HQ, INFRA, CI, LW]);
+        let mut h = 0u64;
+        for row in &dense_rows {
+            for link in store.scan_text(black_box(row)) {
+                h = h.wrapping_mul(0x517c_c1b7_2722_0a95)
+                    ^ (link.start as u64)
+                    ^ ((link.end as u64) << 16)
+                    ^ (link.number << 24)
+                    ^ (u64::from(link.bare) << 56)
+                    ^ u64::from(link.repo.unwrap_or(u32::MAX));
+            }
+        }
+        h
+    });
+
+    run_bench("scan_text_plain_800", || {
+        let mut store = seen(&[CMUX, HQ, INFRA, CI, LW]);
+        let mut total = 0u64;
+        for row in &prose_rows {
+            total += store.scan_text(black_box(row)).len() as u64;
+        }
+        total
+    });
+
+    run_bench("resolve_and_export", || {
+        let mut store = seen(&[CMUX, HQ, INFRA, CI, LW]);
+        let cid = store.chat_id("res");
+        store.set_folder_id(cid, Some(CMUX));
+        for k in 0..40u32 {
+            let repo = format!("org-{k}/repo-{k}");
+            if let Some(id) = store.add_repo(&repo) {
+                store.remember(Some("res"), id, u64::from(k) * 100 + 50);
+            }
+        }
+        let mut h = 0u64;
+        for q in 0..50_000u64 {
+            let r = store.resolve_in(cid, black_box(q % 5000), black_box(u32::MAX));
+            h = h.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(r.unwrap_or(u32::MAX));
+        }
+        for _ in 0..200 {
+            let exported = store.export();
+            h ^= exported.len() as u64;
+        }
+        h
+    });
+}
+
+#[test]
+fn swar_alignment_and_multi_trigger_chunks() {
+    for pad in 0..16usize {
+        let prefix = "x".repeat(pad);
+        let mut store = seen(&[CMUX, HQ, INFRA]);
+        let msg = format!(
+            "{prefix}gh pr view -R manaflow-ai/cmux-ci --repo=org/alpha \
+             https://GITHUB.COM/org/beta/pull/77 and cmux#42, #43, hq#9, beta#77"
+        );
+        let units = utf16(&msg);
+        store.observe(Some("c"), &units);
+        assert_eq!(store.resolve("c", 77).map(|id| store.repo(id)), Some("org/beta"));
+        assert_eq!(store.resolve("c", 42).map(|id| store.repo(id)), Some(CMUX));
+        assert!(store.alias("alpha").is_some(), "pad={pad}: --repo=org/alpha registered");
+        assert!(store.alias("cmux-ci").is_some(), "pad={pad}: -R manaflow-ai/cmux-ci registered");
+        let got = links(&mut store, "c", &msg);
+        assert_eq!(
+            got,
+            pairs(&[
+                ("cmux#42", "manaflow-ai/cmux#42"),
+                ("#43", "manaflow-ai/cmux#43"),
+                ("hq#9", "manaflow-ai/cmuxterm-hq#9"),
+                ("beta#77", "org/beta#77"),
+            ]),
+            "pad={pad}"
+        );
+    }
+}
+
+#[test]
+fn repo_flags_and_github_address_edge_cases() {
+    let mut store = Store::new();
+    // `-R` consumes `--repo` as its argument, so `a/b` is NOT bound.
+    store.observe(Some("c"), &utf16("-R --repo a/b foo-R c/d -Re/f --repoX g/h"));
+    assert_eq!(store.repo_count(), 0);
+
+    // Empty `--repo=` does not consume the following `--repo`.
+    store.observe(Some("c"), &utf16("--repo= --repo owner/first.git. -R\u{00a0}owner/second."));
+    assert_eq!(store.alias("first").map(|id| store.repo(id)), Some("owner/first"));
+    assert_eq!(store.alias("second").map(|id| store.repo(id)), Some("owner/second"));
+
+    // Late URL in the same text registers short names before earlier `#N` in that text are bound.
+    let mut late = Store::new();
+    late.observe(
+        Some("c"),
+        &utf16("See hq#123 and https://github.com/manaflow-ai/cmuxterm-hq/pull/456"),
+    );
+    assert_eq!(late.resolve("c", 123).map(|id| late.repo(id)), Some(HQ));
+    assert_eq!(late.resolve("c", 456).map(|id| late.repo(id)), Some(HQ));
+
+    // Boundary checks on `github.com/` URLs: `agithub.com/` skips host and still sees second URL;
+    // nested `github.com/a/b/github.com/c/d` consumes the whole path so `c/d` is not added.
+    let mut urls = Store::new();
+    urls.observe(
+        Some("u"),
+        &utf16("agithub.com/github.com/o/ok/issues/88 github.com/a/b/github.com/c/d"),
+    );
+    assert_eq!(urls.resolve("u", 88).map(|id| urls.repo(id)), Some("o/ok"));
+    assert!(urls.alias("b").is_some());
+    assert!(urls.alias("d").is_none());
+
+    // All 29 github.com non-owner top-level paths are ignored.
+    const NOT_OWNERS: &[&str] = &[
+        "about",
+        "apps",
+        "codespaces",
+        "collections",
+        "contact",
+        "customer-stories",
+        "enterprise",
+        "enterprises",
+        "explore",
+        "features",
+        "issues",
+        "join",
+        "login",
+        "logout",
+        "marketplace",
+        "new",
+        "notifications",
+        "orgs",
+        "organizations",
+        "pricing",
+        "pulls",
+        "search",
+        "security",
+        "settings",
+        "site",
+        "sponsors",
+        "topics",
+        "trending",
+        "users",
+    ];
+    let mut non_owners = Store::new();
+    for &seg in NOT_OWNERS {
+        let upper = seg.to_ascii_uppercase();
+        non_owners.observe(
+            Some("n"),
+            &utf16(&format!(
+                "https://github.com/{seg}/repo/pull/1 https://github.com/{upper}/repo/pull/2"
+            )),
+        );
+    }
+    assert_eq!(non_owners.repo_count(), 0);
+
+    // Unpaired UTF-16 surrogates around flags/URLs/refs never panic and keep exact matching.
+    let mut raw: Vec<u16> = vec![0xD800, b' ' as u16];
+    raw.extend(utf16("-R sur/repo "));
+    raw.push(0xDFFF);
+    raw.extend(utf16(" sur/repo#55"));
+    let mut sur = Store::new();
+    sur.observe(Some("s"), &raw);
+    assert_eq!(sur.resolve("s", 55).map(|id| sur.repo(id)), Some("sur/repo"));
+}
+
+#[test]
+fn alias_precedence_folder_switches_and_out_of_order_rows() {
+    // Shared home_name blocks fallback to derived.
+    let mut store = Store::new();
+    store.add_home_repo("org1/tools");
+    store.add_home_repo("org2/tools");
+    store.add_repo("org3/my-tools");
+    assert_eq!(store.alias("tools"), None);
+    assert_eq!(links(&mut store, "c", "tools #7"), pairs(&[]));
+
+    // Folder switching recomputes earliest_other accurately across out-of-order rows.
+    let mut chat = Store::new();
+    let a = chat.add_home_repo("o/alpha").unwrap();
+    let b = chat.add_home_repo("o/beta").unwrap();
+    chat.set_folder("c", Some("o/alpha"));
+    chat.observe_at(Some("c"), &utf16("o/beta#10"), 8);
+    chat.observe_at(Some("c"), &utf16("o/alpha#10"), 4);
+    chat.observe_at(Some("c"), &utf16("o/alpha#10"), 4); // duplicate at same row
+    chat.observe_at(Some("c"), &utf16("o/beta#10"), 4); // second repo at same row
+    assert_eq!(chat.resolve_upto("c", 99, 3), Some(a));
+    assert_eq!(chat.resolve_upto("c", 99, 4), None); // beta named at row 4
+    assert_eq!(chat.resolve_upto("c", 10, 4), Some(b)); // beta came after alpha at row 4
+
+    // Switching folder to beta makes alpha the "other" repo (first named at row 4).
+    chat.set_folder("c", Some("o/beta"));
+    assert_eq!(chat.resolve_upto("c", 99, 3), Some(b));
+    assert_eq!(chat.resolve_upto("c", 99, 4), None);
+}

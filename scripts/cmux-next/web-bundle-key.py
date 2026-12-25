@@ -581,6 +581,10 @@ def named_paths(rel, text, tops):
     found = set()
     for m in NAMED_PATH.finditer(text):
         spec = m.group(1)
+        # `webviews/src/../../README.md` is a path rule's sample, not a read: a reader climbs at the start only. Taken
+        # as README.md, it ran every web check on each README change (from #87573 on).
+        if "/../" in re.sub(r"^(?:\.{1,2}/)+", "", spec):
+            continue
         target = os.path.normpath(os.path.join(os.path.dirname(rel), spec) if spec.startswith(".") else spec)
         if target.startswith("..") or target.startswith("webviews/") or target.split("/", 1)[0] not in tops:
             continue
