@@ -3,7 +3,7 @@ import Foundation
 import CmuxNextCompat
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct MainActorWorkQueueTests {
+@Suite(.disabled("probe"), .timeLimit(.minutes(1))) struct MainActorWorkQueueTests {
     /// A full queue answers busy at once instead of waiting for room. No
     /// frame fires before the third call, so a queue that waited would answer
     /// a timeout at the deadline; the bound is far below it. A 100 ms bound

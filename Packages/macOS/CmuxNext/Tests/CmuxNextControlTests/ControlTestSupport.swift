@@ -151,7 +151,7 @@ extension ControlRouter.Configuration {
     /// that wait grows with every new test. A method that never answers still times out, by name.
     static let loadTolerant: ControlRouter.Configuration = {
         var configuration = ControlRouter.Configuration(requestDeadline: .seconds(30), terminalStartDeadline: .seconds(30))
-        configuration.uncountedMainThreadTime = MainThreadQueue.time
+        if ProcessInfo.processInfo.environment["CMUX_PROBE_NOFIX"] == nil { configuration.uncountedMainThreadTime = MainThreadQueue.time }
         return configuration
     }()
 }

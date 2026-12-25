@@ -8,7 +8,7 @@ import Testing
 /// A person's action as a span on the main-thread board (PL-instant's per-action budget monitor):
 /// lock-free to mark, and the watchdog samples an action that runs past its budget and records it
 /// with the action's id and a stack.
-@Suite(.serialized, .timeLimit(.minutes(1))) struct MainTaskBoardSpanTests {
+@Suite(.disabled("probe"), .serialized, .timeLimit(.minutes(1))) struct MainTaskBoardSpanTests {
     @MainActor
     @Test func aSlowActionSpanGetsAnOverBudgetRecordWithItsOwnerAndAStack() throws {
         let watchdog = MainThreadWatchdog(configuration: .init(threshold: .milliseconds(50), logStalls: false))

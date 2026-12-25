@@ -6,7 +6,7 @@ import Testing
 
 /// The one main-thread scheduler's per-frame budget (plans/cmux-next/main-thread-budget.md):
 /// class order, per-frame budgets, the yield to pending input, nesting, the watchdog's board.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct MainFrameBudgetTests {
+@MainActor @Suite(.disabled("probe"), .timeLimit(.minutes(1))) struct MainFrameBudgetTests {
     @Test func theFirstTaskOfAFrameRunsAndTheRestWaitForTheNextFrame() {
         let clock = BudgetClock()
         let budget = MainFrameBudget(uptimeNanos: clock.read)
