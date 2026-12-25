@@ -105,6 +105,9 @@ def own_starts(workflows: Path = WORKFLOWS, plan_callees: set[str] | None = None
         branches = config.get("branches")
         if branches is not None and not branch_admits(branches):
             continue
+        ignored = config.get("branches-ignore")
+        if ignored is not None and branch_admits(ignored):
+            continue  # its checks run elsewhere for this base (a step of ci/steps.d)
         out[path.name] = config
     return out
 

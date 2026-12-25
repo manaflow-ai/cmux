@@ -268,7 +268,10 @@ def check(root: Path, config: dict) -> list[str]:
             errors += wiring_errors(name, workflows[name], entry.get("host", ""), job_id)
     for name, entries in deny.items():
         if name not in workflows:
-            errors.append(f"deny: {name} is not a pull-request workflow (remove it)")
+            # A deleted workflow's entry denies nothing; `check --write` drops it. An error here would turn red
+            # between cmux's deletion and this list's edit, which land in two repositories.
+            if (root / ".github/workflows" / name).exists():
+                errors.append(f"deny: {name} is not a pull-request workflow (remove it)")
             continue
         for job_id, reason in entries.items():
             if job_id not in (workflows[name].get("jobs") or {}):
