@@ -264,9 +264,11 @@ pub(super) async fn run_read(
     }
     // Whether the sender reads an answer in parts: only when a smallest page still does not fit.
     let in_parts = body.get("parts").and_then(Value::as_bool) == Some(true);
-    for key in crossing(m) {
-        if let Some(value) = asked.and_then(|p| p.get(*key)) {
-            params[*key] = value.clone();
+    if let Some(obj) = params.as_object_mut() {
+        for key in crossing(m) {
+            if let Some(value) = asked.and_then(|p| p.get(*key)) {
+                obj.insert((*key).to_owned(), value.clone());
+            }
         }
     }
     // A carrier stream takes the page the asker asked for, up to [`DIRECT_PAGE_BYTES`].
@@ -282,19 +284,24 @@ pub(super) async fn run_read(
     if m == method::MUX_INFO
         && params.get(crate::server::peer_forward::ROW_WILL_DO).and_then(Value::as_bool)
             != Some(true)
+        && let Some(obj) = params.as_object_mut()
     {
-        params[MESH_FIT_PARAM] = json!(true);
+        obj.insert(MESH_FIT_PARAM.to_owned(), json!(true));
     }
     let mut ephemeral = if m == method::MUX_ATTACH {
         // Seen by no one here: it neither wakes the agent nor shows as a viewer.
-        params["visible"] = json!(false);
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("visible".to_owned(), json!(false));
+        }
         Some(relay_conn::open_ephemeral(hub).await.map_err(failure)?)
     } else {
         None
     };
     for id in 2.. {
-        if pages(m) {
-            params["maxBytes"] = json!(budget);
+        if pages(m)
+            && let Some(obj) = params.as_object_mut()
+        {
+            obj.insert("maxBytes".to_owned(), json!(budget));
         }
         let mut reply = match ephemeral.as_mut() {
             Some((tx, rx)) => {
