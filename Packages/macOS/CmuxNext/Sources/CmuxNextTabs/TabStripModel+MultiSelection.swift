@@ -33,10 +33,10 @@ extension TabStripModel {
         [id] + actingTabs(for: id).filter { $0 != id }
     }
 
-    /// The tabs Close Other Tabs closes when `keep` (a selection) stays: every unpinned tab outside it.
+    /// The tabs Close Other Tabs closes when `keep` (a selection) stays: every closable unpinned tab outside it.
     public func closedByCloseOthers(keepingAll keep: [TabID]) -> [TabID] {
         let kept = Set(keep)
-        return orderedTabs.filter { !kept.contains($0.id) && !$0.isPinned }.map(\.id)
+        return orderedTabs.filter { !kept.contains($0.id) && !$0.isPinned && $0.isClosable }.map(\.id)
     }
 
     /// Pin for `ids` pins them all unless every one is pinned already, which unpins them (Chrome's

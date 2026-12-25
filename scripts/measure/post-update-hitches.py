@@ -985,11 +985,29 @@ def is_fleet_acpmux_pipe_host(command: str, bundle=None, home=None) -> bool:
     return any(norm_sock == os.path.join(acpmux_dir, name) for name in CANONICAL_ACPMUX_PIPE_HOST_SOCKETS)
 
 
+def is_fleet_nightly_cloud_plugin(command: str, bundle=None) -> bool:
+    """Canonical stdio cloud plugin child spawned on demand by the fleet Computer Use headless daemon
+    (`cmux --headless --session cmux-app-nightly`, `cmux-tui/crates/cmux-tui/src/main.rs`): exact bare
+    `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux-cloud-plugin` with no extra flags.
+    Serves stdio JSON-RPC for its parent headless daemon and never touches AppKit, WindowServer, defaults, or
+    private-HOME sockets. Ephemeral / non-canonical bundle copies and invocations with extra arguments are NOT
+    excluded."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    return " ".join(rel.split()) == "Contents/Resources/bin/cmux-cloud-plugin"
+
+
 def is_non_interfering_bundled_daemon(command: str, bundle=None, home=None) -> bool:
     """Fleet-managed non-GUI bundled daemons that do not share WindowServer, defaults, or private-HOME sockets."""
     bundle = bundle_of(command) if bundle is None else bundle
     return (is_non_gui_bundled_cli(command, bundle)
             or is_fleet_nightly_cu_daemon(command, bundle)
+            or is_fleet_nightly_cloud_plugin(command, bundle)
             or is_fleet_acpmux_launch_agent(command, bundle)
             or is_fleet_acpmux_pipe_host(command, bundle, home=home))
 
