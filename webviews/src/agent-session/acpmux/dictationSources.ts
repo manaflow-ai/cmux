@@ -11,6 +11,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { callHost } from "./composer/attachmentSources";
 import type { DictationSource } from "./composerSettings";
+import type { DictationUpdate } from "./dictationText";
 import type { StringKey, Translate } from "./i18n";
 
 /// A dictation app this Mac has, as the host lists it.
@@ -105,6 +106,13 @@ export function handoffFailure(code: string | undefined, source: DictationSource
         ? "dictation.handoff.accessibility"
         : code === "dictation.bad_shortcut"
           ? "dictation.handoff.badShortcut"
-          : "dictation.handoff.failed";
+          : code === "dictation.not_configured"
+            ? "dictation.handoff.notConfigured"
+            : "dictation.handoff.failed";
   return t(key, { name });
+}
+
+/// The composer notice for a refused hand-off.
+export function handoffNotice(code: string | undefined, source: DictationSource, t: Translate): DictationUpdate {
+  return { state: "failed", text: "", level: 0, cancelled: false, message: handoffFailure(code, source, t) };
 }
