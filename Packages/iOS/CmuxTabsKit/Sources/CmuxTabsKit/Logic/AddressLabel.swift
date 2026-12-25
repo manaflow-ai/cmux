@@ -3,6 +3,7 @@ import Foundation
 
 // Safari's address label rules: one short, single-line label per page, and
 // a width cap so a long label never widens the toolbar.
+// Validation mock: this comment exists so a pull request can show its checks.
 
 extension TabsKitAddress {
     /// The capsule label for a page URL, as Safari shows it: the host without
