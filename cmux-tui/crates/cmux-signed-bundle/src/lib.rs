@@ -196,7 +196,7 @@ pub fn team_requirement(id: &str, team: &str) -> String {
 pub fn parse_designated(output: &str) -> Option<String> {
     output
         .lines()
-        .find_map(|line| line.trim().strip_prefix("designated =>"))
+        .find_map(|line| line.trim().trim_start_matches("# ").strip_prefix("designated =>"))
         .map(|requirement| requirement.trim().to_owned())
         .filter(|requirement| !requirement.is_empty())
 }
