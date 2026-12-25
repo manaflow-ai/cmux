@@ -314,6 +314,9 @@ export type ComposerQueueHandle = {
 };
 
 /// Memoised: the composer renders on every key; unchanged props draw and lay out nothing.
+const restoredWireText = (original: string, clean: string, skills: SkillWords) =>
+  withRequest(original, withSkillDollars(clean, skills, pickedSkillsOf(original, skills)));
+
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
@@ -658,7 +661,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const row = queueNow.current.find((entry) => entry.id === id && entry.author === undefined);
       if (row && leavingNow.current.has(id)) continue;
       recovered.current.delete(id);
-      if (!row) onLost?.(waiting.text, id);
+      if (!row) onLost?.(restoredWireText(waiting.original, waiting.text, skills), id);
       else if (saveGeneration.current.get(id) === waiting.generation) {
         editingNow.current = id;
         draft.current = { id, original: waiting.original, initial: waiting.initial, text: waiting.text };
@@ -710,14 +713,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
       if (open?.id === editing && open.text.trim() && open.text !== (open.initial ?? open.original))
-        onLost?.(open.text.trim(), editing);
+        onLost?.(restoredWireText(open.original, open.text.trim(), skills), editing);
       draft.current = undefined;
       setDropped(new Set());
       setEditingId(undefined);
       editingNow.current = undefined;
       reopenRecoveredRef.current();
     }
-  }, [queue, editing, onLost]);
+  }, [queue, editing, onLost, skills]);
   // Whole rows only: fit the list height after every draw, on width change, and on row height change
   // (prompt opened fully, images read).
   const watched = useRef<{
@@ -1201,7 +1204,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const open = draft.current;
     const initial = open?.id === entry.id ? (open.initial ?? editableText(entry.prompt)) : editableText(entry.prompt);
     if (entry.author !== undefined || entry.previewOnly || (open?.id === entry.id && open.original !== entry.prompt)) {
-      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original)) onLost?.(text, entry.id);
+      if (open?.id === entry.id && text.trim() && text !== (open.initial ?? open.original))
+        onLost?.(restoredWireText(open.original, text.trim(), skills), entry.id);
       return cancel(shown.indexOf(entry));
     }
     const images = entry.images ?? [];
@@ -1217,7 +1221,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     // skill the prompt named keeping its name where a command shares it.
     // Its response annotations block (annotationModel.ts) is kept: the editor showed the words alone.
     const clean = text.trim();
-    const next = withRequest(entry.prompt, withSkillDollars(clean, skills, pickedSkillsOf(entry.prompt, skills)));
+    const next = restoredWireText(entry.prompt, clean, skills);
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     const keepsMedia =
@@ -1242,7 +1246,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       (ok) => {
         settleSave(entry.id);
         // A superseded Save's answer is stale: the newer save's text counts.
-        if (!ok && latest()) onLost?.(clean, entry.id);
+        if (!ok && latest()) onLost?.(next, entry.id);
       },
       (error: unknown) => {
         settleSave(entry.id);

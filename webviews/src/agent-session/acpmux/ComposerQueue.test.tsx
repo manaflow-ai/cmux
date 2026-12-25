@@ -1929,9 +1929,13 @@ test("transcript-rendered Stop & send omits the clashing steer arrow and uses un
   }
 });
 
-test("failed and refused saves on annotated + skill prompts restore clean display text and never duplicate annotations on retry", async () => {
+test("failed saves reopen clean display text without duplicating annotations, while refused saves preserve annotations and skill identity for Composer.restore", async () => {
   const { withAnnotations, parseAnnotatedPrompt } = await import("./annotations/annotationModel");
-  const commands = [{ name: "$commit", description: "Commit changes" }];
+  // Include both a slash command and a Codex skill sharing the name `commit` so skill identity matters.
+  const commands = [
+    { name: "commit", description: "Slash command" },
+    { name: "$commit", description: "Commit changes" },
+  ];
   const annotations = [
     {
       id: "ann-1",
@@ -2006,10 +2010,16 @@ test("failed and refused saves on annotated + skill prompts restore clean displa
   expect(retriedText.match(/<response-annotations>/g)?.length).toBe(1);
   expect(parseAnnotatedPrompt(retriedText)?.request).toBe("/$commit fix the queue cleanly");
 
-  // 2. Refused save (`resolve(false)`, already started) hands clean display text to `onLost`.
+  // 2. Refused save (`resolve(false)`, already started) hands the wire prompt to `onLost` so
+  //    `Composer.restore` rebuilds the annotation chip and preserves the `/$commit` skill choice
+  //    (instead of dropping annotations or turning the skill into the `/commit` command).
   await act(async () => {
     calls[1]!.resolve(false);
   });
   await settle();
-  expect(lost).toEqual([["p-ann", "/commit fix the queue cleanly"]]);
+  expect(lost).toHaveLength(1);
+  expect(lost[0]![0]).toBe("p-ann");
+  expect(lost[0]![1]).toBe(retriedText);
+  expect(parseAnnotatedPrompt(lost[0]![1])?.request).toBe("/$commit fix the queue cleanly");
+  expect(parseAnnotatedPrompt(lost[0]![1])?.annotations).toHaveLength(1);
 });
