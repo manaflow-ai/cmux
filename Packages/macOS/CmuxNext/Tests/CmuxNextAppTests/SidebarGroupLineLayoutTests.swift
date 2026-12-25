@@ -105,7 +105,7 @@ import Testing
             #expect(line.width == 2, "\(layout): the line is \(line.width) pt")
             view.layoutSubtreeIfNeeded()
             #expect(view.layer?.cornerRadius == 1
-                    && view.layer?.maskedCorners == SidebarGroupLineShape.capCorners(flipped: view.layer?.contentsAreFlipped() == true,
+                    && view.layer?.maskedCorners == SidebarGroupLineShape.capCorners(flipped: view.isFlipped,
                                                                                     joined: GroupLineView.joinsBar)
                     && view.layer?.masksToBounds == true && view.railShape.path != nil,
                     "\(layout): the line is a clipped capsule")
@@ -168,7 +168,7 @@ import Testing
             let open = try #require(sidebar.list.rowViews[.group(Self.group)] as? GroupHeaderRowView)
             let folded = try #require(sidebar.list.rowViews[.group(Self.closed)] as? GroupHeaderRowView)
             let all = SidebarGroupLine.barCorners(open: false, flipped: false)
-            let bottomLeft: CACornerMask = open.pill.contentsAreFlipped() ? .layerMinXMaxYCorner : .layerMinXMinYCorner
+            let bottomLeft: CACornerMask = open.isFlipped ? .layerMinXMaxYCorner : .layerMinXMinYCorner
             #expect(all.contains(bottomLeft) && all.contains(.layerMaxXMaxYCorner))
             #expect(open.pill.maskedCorners == (layout == .joined ? all.subtracting(bottomLeft) : all), "\(layout): \(open.pill.maskedCorners)")
             #expect(folded.pill.maskedCorners == all, "\(layout): a collapsed group has no line to join")

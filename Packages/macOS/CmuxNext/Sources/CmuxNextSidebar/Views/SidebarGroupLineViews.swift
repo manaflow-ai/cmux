@@ -380,9 +380,9 @@ final class GroupLineView: NSView {
             return
         }
         // The clipping layer owns both caps, so they follow the presentation bounds through a fold; rounding the
-        // oversized body instead would clip the bottom cap off the visible rail (`SidebarGroupLineShape`).
+        // oversized body instead would clip the bottom cap off the visible rail (`SidebarGroupLineShape`). Bottom: this view's flip, never the tree's.
         layer?.cornerRadius = SidebarGroupLineShape.cornerRadius(width: bounds.width)
-        layer?.maskedCorners = SidebarGroupLineShape.capCorners(flipped: layer?.contentsAreFlipped() == true, joined: Self.joinsBar)
+        layer?.maskedCorners = SidebarGroupLineShape.capCorners(flipped: isFlipped, joined: Self.joinsBar)
         let height = max(bounds.height, railShape.frame.height, Self.shapeCoverageHeight)
         railShape.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
         railShape.path = SidebarGroupLineShape.body(width: bounds.width, height: height)
