@@ -8875,5 +8875,99 @@
         ]
       }
     }
+  },
+  "cloud.classic.title": {
+    "class": "brand",
+    "source": "Cloud v1"
+  },
+  "sidebar.cloudV1": {
+    "class": "brand",
+    "source": "Cloud v1"
+  },
+  "cloud.classic.size": {
+    "source": "%1$d GB, %2$d vCPU",
+    "identityLocales": {
+      "ar": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "de": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "es": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "fr": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "ja": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "ko": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "zh-Hans": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      },
+      "zh-Hant": {
+        "values": [
+          "%1$d GB, %2$d vCPU"
+        ],
+        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+      }
+    }
+  },
+  "cloud.classic.pause": {
+    "source": "Pause",
+    "identityLocales": {
+      "fr": {
+        "values": [
+          "Pause"
+        ],
+        "reason": "« Pause » is the French word for this action."
+      }
+    }
+  },
+  "cloud.classic.name": {
+    "source": "Name",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Name"
+        ],
+        "reason": "„Name“ is the German word for this field."
+      }
+    }
+  },
+  "cloud.classic.optional": {
+    "source": "Optional",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Optional"
+        ],
+        "reason": "„Optional“ is the German word for this field hint."
+      }
+    }
   }
 }

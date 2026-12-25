@@ -7,8 +7,8 @@ import Testing
         let kept: Set<ActionID> = ["newCloudWorkspace", "newCloudMachine"]
         let registry = ActionRegistry.standard()
         registry.addReleaseGates(cloudOpen: { classic && kept.contains($0) }, pricingOpen: { true })
-        for id in kept { #expect((registry.settingOffReason(for: id) == nil) == classic) }
-        #expect(registry.settingOffReason(for: "cloudExec") != nil)
-        #expect(registry.settingOffReason(for: "palette.openCloudPane") != nil)
+        for id in kept { #expect((registry.settingOffReason(id) == nil) == classic) }
+        #expect(registry.settingOffReason("cloudExec") != nil)
+        #expect(registry.settingOffReason("palette.openCloudPane") != nil)
     }
 }
