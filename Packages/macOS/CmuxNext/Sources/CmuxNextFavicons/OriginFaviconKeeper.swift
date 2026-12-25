@@ -1,7 +1,6 @@
 import AppKit
 public import CmuxNextBrowserCore
-import CmuxNextCompat
-public import CmuxNextTabs
+public import CmuxNextCompat
 import CryptoKit
 public import Foundation
 import ImageIO

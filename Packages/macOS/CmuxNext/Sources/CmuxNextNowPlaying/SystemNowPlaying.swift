@@ -3,7 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import CmuxNextWakeups
-public import CmuxNextSidebar
+public import CmuxNextCompat
 public import Foundation
 public import Observation
 

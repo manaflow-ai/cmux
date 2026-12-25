@@ -1,6 +1,5 @@
 public import CmuxNextAgentPane
 import CmuxNextSettings
-public import CmuxNextDaemonService
 public import Foundation
 import CmuxNextCompat
 
@@ -42,7 +41,7 @@ public final class DiffPageRuntime {
     /// The runtime of the running app: `git.status` through the agent pane's
     /// git link (its own daemon connection, so a slow read never holds
     /// terminal commands).
-    public convenience init(git: AgentPaneGitLink) {
+    public convenience init(git: any DiffGitLink) {
         self.init(sidecar: Self.sidecarArgument(isLocal: git.isLocal), status: { directory in
             let data = try await git.read(.status(cwd: directory))
             return try JSONValue.parse(data)
