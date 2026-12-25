@@ -69,6 +69,8 @@ pub(crate) struct MeshBook {
     beats: BTreeMap<String, u64>,
     /// The machines a read listed that the newest one does not: `peers` keeps them, offline.
     away: super::mesh_away::Away,
+    /// The hosts of `away` as the last read left them, each a `Down` origin of the v2 list.
+    down: std::collections::BTreeSet<String>,
     /// Whether a hub read has filled `machines` since this daemon started: before it, an empty
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
@@ -218,6 +220,9 @@ struct Bare {
     read: u64,
     /// The `updatedAt` its row lists.
     stamped: u64,
+    /// Whether the row says its machine stopped answering (`peer_cache::mark_stale`): a read that
+    /// lists it again builds it again.
+    last_known: bool,
 }
 
 impl Bare {
@@ -243,6 +248,7 @@ impl Bare {
             roles: fields.roles.to_vec(),
             read,
             stamped,
+            last_known: false,
         }
     }
 
@@ -270,7 +276,7 @@ impl Bare {
 
     /// Whether `fields` build the row this was built from.
     fn builds(&self, fields: &Fields<'_>) -> bool {
-        self.fields() == *fields
+        !self.last_known && self.fields() == *fields
     }
 }
 
@@ -742,7 +748,7 @@ impl Hub {
         let rows = book
             .rows
             .iter()
-            .filter(|(_, (bare, _))| !bare.roles.is_empty())
+            .filter(|(_, (bare, _))| !bare.roles.is_empty() && !bare.last_known)
             .map(|(key, (bare, row))| {
                 let id = key.split_once('/').map_or(key.as_str(), |(_, id)| id);
                 json!({"host": row.peer, "sessionId": id, "name": bare.name, "roles": bare.roles})
@@ -795,7 +801,10 @@ impl Hub {
                 // is now, kept for a row that left the book and came back unchanged (`left`); a
                 // restart of this daemon still moves every such row at once.
                 let back = book.left.remove(key.as_str()).filter(|was| was.builds(&fields));
-                let updated_at = fields.updated_at.or(back.map(|was| was.stamped)).unwrap_or(now);
+                let slept = book.rows.get(key.as_str()).map(|(was, _)| was);
+                let slept = slept.filter(|was| was.last_known && was.fields() == fields);
+                let stamped = back.map(|was| was.stamped).or(slept.map(|was| was.stamped));
+                let updated_at = fields.updated_at.or(stamped).unwrap_or(now);
                 let bare = Bare::of(&fields, read, updated_at);
                 let mut fields = row_of(&s.session_id, &fields);
                 fields.set("updatedAt", json!(updated_at));
@@ -816,12 +825,22 @@ impl Hub {
                 });
                 book.rows.insert(key.clone(), (bare, row));
             }
-            let went: Vec<String> = book
-                .rows
-                .iter()
-                .filter(|(_, (bare, _))| bare.read != read)
-                .map(|(key, _)| key.clone())
-                .collect();
+            let mut went: Vec<String> = Vec::new();
+            let MeshBook { rows, away, .. } = &mut *book;
+            for (key, (bare, row)) in rows.iter_mut().filter(|(_, (bare, _))| bare.read != read) {
+                // Its machine sleeps: the chat stays, as last known.
+                let Some(seen) = away.seen(&row.peer) else {
+                    went.push(key.clone());
+                    continue;
+                };
+                if !std::mem::replace(&mut bare.last_known, true) {
+                    let mut marked = RemoteSession::clone(row);
+                    if marked.summary.mark_stale(Some(seen)) {
+                        changed.push((marked.peer.clone(), marked.summary.value()));
+                        *row = Arc::new(marked);
+                    }
+                }
+            }
             let mut gone: Vec<(String, Value)> = Vec::with_capacity(went.len());
             for key in went {
                 if let Some((bare, r)) = book.rows.remove(&key) {
@@ -853,6 +872,19 @@ impl Hub {
             book.hosts = hosts;
             let pushed_changed = book.pushed != pushed;
             book.pushed = pushed;
+            // A sleeping machine is a `Down` origin; one no longer kept leaves the list.
+            let down = book.away.hosts();
+            let was_down = std::mem::replace(&mut book.down, down.clone());
+            let left: Vec<(String, OriginState)> = left
+                .into_iter()
+                .chain(was_down.into_iter().filter(|h| !down.contains(h)))
+                .filter(|host| !book.hosts.contains_key(host))
+                .map(|host| {
+                    let state =
+                        if down.contains(&host) { OriginState::Down } else { OriginState::Removed };
+                    (host, state)
+                })
+                .collect();
             (gone, changed, moved, came, left, pushed_changed)
         };
         if pushed_changed {
@@ -868,13 +900,13 @@ impl Hub {
             self.announce_remote(&peer, summary, "status");
         }
         // Each machine is an origin of the v2 list, as an ssh peer is (`list_tee.rs`): connected
-        // while the book lists it, removed with its rows when it leaves. A machine that left
+        // while the book lists it, down while it sleeps, else removed with its rows. A machine that left
         // because it is an ssh peer now keeps its one origin, which the peer's link states.
         if !came.is_empty() || !left.is_empty() {
             let ssh: std::collections::HashSet<String> =
                 self.peers.load().keys().cloned().collect();
-            for host in left.iter().filter(|host| !ssh.contains(*host)) {
-                self.events.origin_tee(host, OriginState::Removed, now);
+            for (host, state) in left.into_iter().filter(|(host, _)| !ssh.contains(host)) {
+                self.events.origin_tee(&host, state, now);
             }
             for host in &came {
                 self.events.origin_tee(host, OriginState::Connected, now);
@@ -882,11 +914,13 @@ impl Hub {
         }
     }
 
-    /// The machines the book lists and the `(host, id)` of each of its rows, copied under its
+    /// The machines the book lists or keeps and the `(host, id)` of each of its rows, copied under its
     /// lock: what the v2 list's reconcile compares its rows to (`list_tee.rs`).
-    pub(super) fn mesh_book_keys(&self) -> (Vec<String>, Vec<(String, String)>) {
+    pub(super) fn mesh_book_keys(&self) -> (Vec<(String, OriginState)>, Vec<(String, String)>) {
         let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-        let hosts = book.hosts.keys().cloned().collect();
+        let up = book.hosts.keys().map(|host| (host.clone(), OriginState::Connected));
+        let down = book.away.hosts().into_iter().map(|host| (host, OriginState::Down));
+        let hosts = up.chain(down).collect();
         let keys = book
             .rows
             .values()
@@ -974,7 +1008,8 @@ impl Hub {
                     row
                 })
                 .collect();
-            (up, book.away.rows().collect())
+            let sessions = |host: &str| counts.get(host).copied().unwrap_or(0);
+            (up, book.away.rows(sessions).collect())
         };
         // Taken after the book's lock is let go: the two are never held together.
         let health = self.hub_health.lock().unwrap_or_else(|e| e.into_inner());
@@ -983,6 +1018,38 @@ impl Hub {
         }
         rows.extend(away);
         rows
+    }
+
+    /// The hosts of the machines kept while they sleep (`mesh_away.rs`).
+    pub(super) fn mesh_book_down(&self) -> std::collections::BTreeSet<String> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).away.hosts()
+    }
+
+    /// Takes sleeping machine `host` and its chats out of the lists, until the hub lists it again
+    /// (`host rm`): whether it was one.
+    pub(super) fn forget_away_machine(&self, host: &str) -> bool {
+        let gone: Vec<Value> = {
+            let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            if !book.away.forget(host) {
+                return false;
+            }
+            book.down.remove(host);
+            let mut gone = Vec::new();
+            book.rows.retain(|_, (_, row)| {
+                let keep = row.peer != host;
+                if !keep {
+                    gone.push(row.summary.value());
+                }
+                keep
+            });
+            gone
+        };
+        self.remote_sessions.write().writes += 1;
+        for summary in gone {
+            self.announce_remote(host, summary, "purged");
+        }
+        self.events.origin_tee(host, OriginState::Removed, now_ms());
+        true
     }
 
     /// Members and machines due for a pull, taken from the same book revision.

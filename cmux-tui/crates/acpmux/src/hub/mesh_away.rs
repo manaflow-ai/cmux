@@ -1,17 +1,15 @@
 //! Part of `Hub`; see `hub/mod.rs`. The person's machines the mesh hub listed and lists no more: a
 //! computer or VM that sleeps stops its heartbeats, and the hub forgets it 30 s later. It is still
 //! that person's machine, so `peers` keeps it as `offline` with when it was last heard from
-//! (cmux#86695), as an ssh peer that does not answer is kept.
+//! (cmux#86695), and its chats stay listed as last known (`mesh_book.rs`), as an ssh peer's do. No
+//! time ends that. The hub does not say when a machine is gone for good (a deleted Cloud machine
+//! only falls silent), so `host rm` takes one out (`Hub::forget_away_machine`).
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// The most kept, the longest gone dropped first.
 const MAX_AWAY: usize = 64;
-
-/// How long a Cloud machine is kept: the Cloud list has each one, asleep or not, until it is
-/// deleted, and nothing tells this daemon of a delete.
-const CLOUD_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
 
 struct Machine {
     host: String,
@@ -57,10 +55,7 @@ impl Away {
         // One installed again has a new id on its old host.
         let hosts: std::collections::HashSet<&String> = self.listed.values().collect();
         self.machines.retain(|id, m| {
-            !self.listed.contains_key(id)
-                && !hosts.contains(&m.host)
-                && !skip(&m.host)
-                && !(m.cloud && now.saturating_sub(m.since) > CLOUD_KEPT_MS)
+            !self.listed.contains_key(id) && !hosts.contains(&m.host) && !skip(&m.host)
         });
         while self.machines.len() > MAX_AWAY {
             let oldest =
@@ -70,9 +65,25 @@ impl Away {
         }
     }
 
-    /// Their `peers` rows, as `mesh_book_hosts` lists a machine that is up.
-    pub(super) fn rows(&self) -> impl Iterator<Item = Value> + '_ {
-        self.machines.values().map(|m| {
+    /// When machine `host` was last heard from, if it is one of these.
+    pub(super) fn seen(&self, host: &str) -> Option<u64> {
+        self.machines.values().find(|m| m.host == host).map(|m| m.seen)
+    }
+
+    pub(super) fn hosts(&self) -> std::collections::BTreeSet<String> {
+        self.machines.values().map(|m| m.host.clone()).collect()
+    }
+
+    /// Takes machine `host` out until the hub lists it again: whether it was one of these.
+    pub(super) fn forget(&mut self, host: &str) -> bool {
+        let before = self.machines.len();
+        self.machines.retain(|_, m| m.host != host);
+        self.machines.len() != before
+    }
+
+    /// Their `peers` rows, as `mesh_book_hosts` lists a machine that is up; `sessions` counts one's.
+    pub(super) fn rows(&self, sessions: impl Fn(&str) -> usize) -> impl Iterator<Item = Value> {
+        self.machines.values().map(move |m| {
             json!({
                 "name": m.host,
                 "connected": false,
@@ -80,7 +91,7 @@ impl Away {
                 "via": "hub",
                 "where": super::mesh_book::where_of(m.cloud),
                 "lastSeen": m.seen,
-                "sessions": 0,
+                "sessions": sessions(&m.host),
             })
         })
     }

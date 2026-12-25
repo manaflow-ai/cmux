@@ -522,6 +522,10 @@ impl Hub {
         let mut cfg = self.config.write().await;
         let gone = {
             if self.peer(name).is_none() {
+                // A machine only the hub listed, asleep or gone for good.
+                if self.forget_away_machine(name) {
+                    return Ok(());
+                }
                 return Err(RpcError::not_found(format!("no peer {name:?}")));
             }
             let writer = self.peer_cache_writer(name);
@@ -1717,7 +1721,10 @@ impl Hub {
     /// Each peer's link state by its name: what a listed peer row says as `peerState`
     /// ([`listed_remote_row`]).
     pub(super) fn peer_link_states(&self) -> HashMap<String, &'static str> {
-        self.peers.load().values().map(|p| (p.name.clone(), p.state().as_str())).collect()
+        let mut states: HashMap<String, &'static str> =
+            self.mesh_book_down().into_iter().map(|host| (host, "offline")).collect();
+        states.extend(self.peers.load().values().map(|p| (p.name.clone(), p.state().as_str())));
+        states
     }
 
     /// This daemon's own sessions' summaries, without retaining the JSON trees: each closed row
