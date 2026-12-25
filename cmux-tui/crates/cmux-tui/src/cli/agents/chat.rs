@@ -32,6 +32,11 @@ use super::super::mcp::{self, CallFailure, FailureKind};
 use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
+mod route;
+use route::scoped_chat_on;
+pub(super) use route::{ChatRoute, ChatTarget};
+pub(in crate::cli) use route::{app_acpmux, required_app_acpmux, same_socket};
+
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
 pub(in crate::cli) const MAX_READ_LIMIT: usize = 200;
@@ -70,11 +75,33 @@ pub(in crate::cli) enum ChatCommand {
     Interrupt {
         target: String,
     },
+    /// Change a chat's active model.
+    SetModel {
+        target: String,
+        model: String,
+    },
+    /// Change a chat's active mode.
+    SetMode {
+        target: String,
+        mode: String,
+    },
+    /// Change a chat's thinking effort.
+    SetEffort {
+        target: String,
+        effort: String,
+    },
+    /// Change an arbitrary ACP session config option.
+    SetConfig {
+        target: String,
+        config: String,
+        value: String,
+    },
 }
 
 /// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
-/// <chat>` and `chat continue <chat> [[--] <text>]` (the words after `chat`).
+/// <chat>`, `chat continue <chat> [[--] <text>]` and live setting commands (the words after
+/// `chat`).
 pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
     match words {
         ["new", rest @ ..] => {
@@ -82,6 +109,23 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         }
         ["state", target] => Ok(ChatCommand::State { target: chat_word(target)? }),
         ["interrupt", target] => Ok(ChatCommand::Interrupt { target: chat_word(target)? }),
+        ["set-model", target, model] => Ok(ChatCommand::SetModel {
+            target: chat_word(target)?,
+            model: setting_word(model, "model")?,
+        }),
+        ["set-mode", target, mode] => Ok(ChatCommand::SetMode {
+            target: chat_word(target)?,
+            mode: setting_word(mode, "mode")?,
+        }),
+        ["set-effort", target, effort] => Ok(ChatCommand::SetEffort {
+            target: chat_word(target)?,
+            effort: setting_word(effort, "effort")?,
+        }),
+        ["set-config", target, config, value] => Ok(ChatCommand::SetConfig {
+            target: chat_word(target)?,
+            config: setting_word(config, "config id")?,
+            value: setting_word(value, "config value")?,
+        }),
         // A nudge: a send whose text defaults to "Continue.".
         ["continue", target] => Ok(ChatCommand::Send {
             target: chat_word(target)?,
@@ -166,7 +210,9 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
         _ => Err(UsageError::new(
             "agents chat: use `chat new [flags] [<prompt>]`, `chat send <chat> <text>`, \
              `chat read <chat> [--after N] [--limit N]`, `chat state <chat>`, \
-             `chat interrupt <chat>` or `chat continue <chat> [<text>]`",
+             `chat interrupt <chat>`, `chat continue <chat> [<text>]`, `chat set-model <chat> \
+             <model>`, `chat set-mode <chat> <mode>`, `chat set-effort <chat> <effort>` or \
+             `chat set-config <chat> <config> <value>`",
         )),
     }
 }
@@ -176,6 +222,13 @@ fn chat_word(target: &str) -> Result<String, UsageError> {
         return Err(UsageError::new("agents chat: name the chat (its acpmux session id or name)"));
     }
     Ok(target.strip_prefix("acp:").unwrap_or(target).to_owned())
+}
+
+fn setting_word(value: &str, name: &str) -> Result<String, UsageError> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(UsageError::new(format!("agents chat: {name} must be a nonempty value")));
+    }
+    Ok(value.to_owned())
 }
 
 /// Runs one chat verb for the CLI and the MCP tools alike. `origin` names
@@ -197,6 +250,18 @@ pub(in crate::cli) fn run(
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
         ChatCommand::State { target } => super::chat_control::state(global, target),
         ChatCommand::Interrupt { target } => super::chat_control::interrupt(global, target, origin),
+        ChatCommand::SetModel { target, model } => {
+            super::chat_control::set_model(global, target, model, origin)
+        }
+        ChatCommand::SetMode { target, mode } => {
+            super::chat_control::set_mode(global, target, mode, origin)
+        }
+        ChatCommand::SetEffort { target, effort } => {
+            super::chat_control::set_effort(global, target, effort, origin)
+        }
+        ChatCommand::SetConfig { target, config, value } => {
+            super::chat_control::set_config(global, target, config, value, origin)
+        }
     }
 }
 
@@ -254,52 +319,11 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 
 /// The chat `target` names (an id, a name or a unique prefix), when it is a chat of this cmux
 /// session: its acpmux session runs in one of the session's workspaces (`sessionEnv.
-/// CMUX_WORKSPACE_ID`). It is looked up in the caller's own acpmux, then in the cmux app's own
-/// (`agent.acpmux`) when that is another one, as a Chief turn's is (its home's; its `cmux`
-/// calls reach the app's daemon session, #23026). Either way the same scope check applies.
+/// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
+/// the lookup uses that app's acpmux and the scope check uses the paired daemon.
 pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
-    let not_found = |error: String| {
-        not_run(
-            "selector.not_found",
-            format!("no agent chat matches {target:?}: {error}"),
-            json!({"scope": "chat", "selector": target}),
-        )
-    };
-    let ((chat, info), app) = match acp::lookup(target, None) {
-        Ok(found) => (found, None),
-        Err(error) => {
-            let Some(app) = app_acpmux(global) else { return Err(not_found(error)) };
-            (acp::lookup(target, Some(&app)).map_err(not_found)?, Some(app))
-        }
-    };
-    let workspace =
-        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
-    let snapshot = session_snapshot(global)?;
-    let in_workspace =
-        workspace.as_ref().is_some_and(|key| session_workspace_keys(&snapshot).contains(key));
-    // A chat that came here by a move (Bring Back Local, `cmux link agent move`) runs with no
-    // workspace in its env: the move's guard clears the env it brought (`transfer_guard.rs`), and
-    // the app shows it in a workspace it opened for it. Its tab there puts it in this session.
-    if !in_workspace && !shown_in_session(global, &snapshot, &chat) {
-        return Err(not_run(
-            "chat.out_of_scope",
-            format!("chat {chat} does not run in a workspace of this cmux session"),
-            json!({"scope": "chat", "selector": target, "chat": chat}),
-        ));
-    }
-    Ok(Chat { id: chat, app })
-}
-
-/// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
-/// answers and it is not the one `cmux acp` reaches from here; None otherwise.
-pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
-    let answer =
-        mcp::agent_app(global, "agent.acpmux", json!({}), super::super::app::READ_TIMEOUT, None)
-            .ok()?;
-    let app = PathBuf::from(answer["socket_path"].as_str().filter(|path| !path.is_empty())?);
-    // One daemon can be named two ways (`/tmp` and `/private/tmp`, a relative path).
-    let same = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    (same(&acp::own_socket()) != same(&app)).then_some(app)
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    scoped_chat_on(&route, target)
 }
 
 /// The peers of the acpmux `chat new` starts chats in (the app's own, else the one `cmux acp`
@@ -419,6 +443,19 @@ fn own_sender_name() -> Option<String> {
     let own = own_chat()?;
     let (_, info) = acp::lookup(&own, None).ok()?;
     sender_name_of(&info)
+}
+
+/// Who a prompt this CLI sends straight to a chat (`chat new`'s first) names as its sender: the
+/// caller's own chat ([`own_sender_name`]: a Chief's turn by the Chief's name), else what an
+/// `acpmux send` from this shell would name (`ACPMUX_FROM`, a harness's shell: `acpmux::sender::
+/// of_this_process`). `None` from the person's own terminal, whose prompt stays theirs.
+///
+/// A chat this caller starts runs in the app's acpmux, which is not the caller's own when it runs
+/// in a Chief's turn: the caller token in its env proves nothing there (`acpmux::client`
+/// presents it only to the daemon that issued it), so an unnamed first prompt drew as
+/// "Unverified sender". Named, it presents that acpmux's host sender token and shows verified.
+pub(in crate::cli) fn caller_sender_name() -> Option<String> {
+    own_sender_name().or_else(acpmux::sender::of_this_process)
 }
 
 /// The longest sender name the daemon stores (cmux-tui-core `MAX_SENDER_NAME_CHARS`) and acpmux
@@ -573,7 +610,9 @@ fn send(
     idempotency_key: Option<&str>,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    let found = scoped_chat(global, target)?;
+    let route = ChatRoute::resolve(global, ChatTarget::ExistingChat)?;
+    let global = &route.global;
+    let found = scoped_chat_on(&route, target)?;
     refuse_own_chat(&found.id, target)?;
     let socket = found.socket().map(Path::to_path_buf);
     let chat = found.id;
@@ -1207,36 +1246,27 @@ pub(in crate::cli) mod acp {
         block_on(async { client(socket).await?.request("_acpmux/peers", json!({})).await })
     }
 
-    /// Queues `text` as a prompt of `session` and returns once acpmux accepted it (started, or
-    /// queued behind a running turn), as `acpmux send --no-wait` does. With no `provenance` it
-    /// is the chat's own prompt, as a person types it; with one, another agent's message
-    /// (`prompt_provenance.rs`). `id` is the prompt id: a resend with it runs once.
+    /// Queues `text` as a prompt of `session`, with the files at `paths` (`acpmux::attach::
+    /// blocks_for`, as `acpmux send --attach` adds them; the uploads' progress lines go to
+    /// stderr), and returns once acpmux accepted it (started, or queued behind a running turn),
+    /// as `acpmux send --no-wait` does. `id` is the prompt id: a resend with it runs once.
+    ///
+    /// `from` names its sender ([`super::caller_sender_name`]: the caller's own chat, a Chief's
+    /// turn, a harness's shell), and the prompt then presents the host sender token of the acpmux
+    /// it reached by itself (`acpmux::deliver::deliver_from`), so the chat shows its sender
+    /// verified. `None` (the person's own terminal) is the chat's own prompt, as a person types it.
     pub(in crate::cli) fn prompt(
         session: &str,
         text: &str,
         id: &str,
-        provenance: Option<&Value>,
-        socket: Option<&Path>,
-    ) -> Result<Value, String> {
-        block_on(async {
-            let client = client(socket).await?;
-            acpmux::deliver::deliver(client, session, text, id, false, provenance).await
-        })
-    }
-
-    /// [`prompt`] with the files at `paths` (`acpmux::attach::blocks_for`, as `acpmux send
-    /// --attach` adds them); the uploads' progress lines go to stderr.
-    pub(in crate::cli) fn prompt_attached(
-        session: &str,
-        text: &str,
-        id: &str,
+        from: Option<&str>,
         paths: &[std::path::PathBuf],
         socket: Option<&Path>,
     ) -> Result<Value, String> {
         block_on(async {
             let client = client(socket).await?;
             let say = |line: &str| eprintln!("{line}");
-            acpmux::deliver::deliver_attached(client, session, text, id, false, None, paths, &say)
+            acpmux::deliver::deliver_from(client, session, text, id, false, None, from, paths, &say)
                 .await
         })
     }
@@ -1263,6 +1293,58 @@ pub(in crate::cli) mod acp {
                 .request(acpmux::rpc::method::SESSION_CANCEL, json!({"sessionId": session}))
                 .await?;
             Ok(())
+        })
+    }
+
+    /// Changes the chat's active model (`session/set_model`).
+    pub(in crate::cli) fn set_model(
+        session: &str,
+        model: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODEL,
+                    json!({"sessionId": session, "modelId": model}),
+                )
+                .await
+        })
+    }
+
+    /// Changes the chat's active mode (`session/set_mode`).
+    pub(in crate::cli) fn set_mode(
+        session: &str,
+        mode: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_MODE,
+                    json!({"sessionId": session, "modeId": mode}),
+                )
+                .await
+        })
+    }
+
+    /// Changes an arbitrary ACP session config option (`session/set_config_option`).
+    pub(in crate::cli) fn set_config_option(
+        session: &str,
+        config: &str,
+        value: &str,
+        socket: Option<&Path>,
+    ) -> Result<Value, String> {
+        block_on(async {
+            client(socket)
+                .await?
+                .request(
+                    acpmux::rpc::method::SESSION_SET_CONFIG_OPTION,
+                    json!({"sessionId": session, "configId": config, "value": value}),
+                )
+                .await
         })
     }
 

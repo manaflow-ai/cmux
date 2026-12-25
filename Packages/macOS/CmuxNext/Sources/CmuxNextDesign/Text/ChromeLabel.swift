@@ -91,8 +91,8 @@ open class ChromeLabel: NSView {
     /// The width a wrapping label measures its height at; 0: its current width.
     open var preferredMaxLayoutWidth: CGFloat = 0 { didSet { if preferredMaxLayoutWidth != oldValue { textDidChange() } } }
 
-    open var drawsBackground = false { didSet { needsDisplay = true } }
-    open var backgroundColor: NSColor? { didSet { needsDisplay = true } }
+    open var drawsBackground = false { didSet { if drawsBackground != oldValue { needsDisplay = true } } }
+    open var backgroundColor: NSColor? { didSet { if backgroundColor != oldValue { needsDisplay = true } } }
 
     /// Select and copy (a mouse down starts a selection).
     open var isSelectable = false {
@@ -185,7 +185,7 @@ open class ChromeLabel: NSView {
     private var measured: [CGFloat: LabelText.Metrics] = [:]
 
     /// Pixels per point for rounding widths, as the field rounds them.
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    private var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     /// The text laid out with `width` points for its lines (nil: unbounded).
     func metrics(width: CGFloat?) -> LabelText.Metrics {

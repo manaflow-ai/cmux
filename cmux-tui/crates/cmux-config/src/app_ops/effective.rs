@@ -90,8 +90,11 @@ struct MergeKeys {
 }
 
 /// A policy layer with its legacy keys resolved and its credential-sharing permissions limited.
+/// Its retired keys answer for the row that replaced them in that layer (retired-keys.json
+/// `replaced_by`), as in the native merge ([`crate::EffectiveSettings::merge`]): a profile that
+/// still forces `updates.checkAutomatically: false` forces and locks `updates.automatic: "off"`.
 fn policy_layer(values: &BTreeMap<String, Value>, keys: &MergeKeys) -> BTreeMap<String, Value> {
-    let mut values = values.clone();
+    let mut values = crate::schema::aliasing_replaced(values);
     for (old, new) in &keys.legacy {
         if !values.contains_key(new)
             && let Some(value) = values.get(old).cloned()
@@ -102,9 +105,17 @@ fn policy_layer(values: &BTreeMap<String, Value>, keys: &MergeKeys) -> BTreeMap<
     crate::managed::limit_github_login_policy(values)
 }
 
-/// `root` with each older key's value at its new path when the new path is unset.
+/// `root` with each older key's value at its new path when the new path is unset, a retired
+/// key's too (as the native merge reads the file), so a lower layer never fills over it.
 fn aliasing_root(root: Value, keys: &MergeKeys) -> Value {
     let mut root = root;
+    for replaced in crate::schema::replaced_keys() {
+        if value_at(&root, &replaced.row).is_none()
+            && let Some(to) = crate::schema::replaced_value(&replaced.row, &root).cloned()
+        {
+            root = with_value(&root, to, &replaced.row);
+        }
+    }
     for (old, new) in &keys.legacy {
         let new_path = key_path(new);
         if value_at(&root, &new_path).is_none()
@@ -188,7 +199,8 @@ fn merge(request: &Value) -> Result<Value, OpError> {
     let team_name = team_in.get("teamName").and_then(Value::as_str).unwrap_or_default().to_owned();
     let team_defaults = policy_layer(&members(team_in, "defaults")?, &keys);
     let team_enforced = policy_layer(&members(team_in, "enforced")?, &keys);
-    let forced = policy_layer(&members(managed_in, "forced")?, &keys);
+    let forced =
+        crate::managed::forced_settings(policy_layer(&members(managed_in, "forced")?, &keys));
     let recommended = policy_layer(&members(managed_in, "recommended")?, &keys);
 
     let mut root =

@@ -15,7 +15,7 @@ use std::path::Path;
 const DELAY: u64 = 270_000;
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -117,7 +117,12 @@ async fn a_pending_loop_timer_keeps_its_machine_up_until_it_fires() {
     let child = session.child.lock().await.clone().unwrap();
     session
         .inbound_tx()
-        .send(Inbound::Exited { pid: child.pid, code: None, host_seq: None })
+        .send(Inbound::Exited {
+            agent: child.generation,
+            pid: child.pid,
+            code: None,
+            host_seq: None,
+        })
         .await
         .unwrap();
     let (done, applied) = tokio::sync::oneshot::channel();

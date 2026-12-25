@@ -23,8 +23,8 @@ struct WebDevOverrideEngineRepickTests {
         try Data(page.utf8).write(to: root.appendingPathComponent("index.html"))
     }
 
-    /// A page shown in Chromium, in a window, at `hash` and scrolled to `scrollY` (what its state
-    /// capture answers).
+    /// A page shown in Chromium, in a window, loaded, at `hash` and scrolled to `scrollY` (what its
+    /// state capture answers).
     private func shownInChromium(_ hosting: FakeChromiumHosting, scrollY: Int, hash: String = "#/start") async throws -> (PageWebView, FakeChromiumPage, NSWindow) {
         hosting.onMade = { page in
             page.answer = { method, params in
@@ -42,7 +42,26 @@ struct WebDevOverrideEngineRepickTests {
         await view.chromiumStart?.value
         let page = try #require(hosting.made.first)
         try #require(view.chromiumPage != nil)
+        // The host reports the document's load event, as Chromium does for a shown page; a page
+        // still loading waits out its safe point (PageGracefulReload's "page.loading", 10 s).
+        page.onEvent?(.finished)
+        try #require(view.loaded)
         return (view, page, window)
+    }
+
+    /// Runs `change` with a watcher and returns at the reload of `page` that it starts.
+    ///
+    /// The pages' first look runs on a task that holds the watcher's reload weakly (``PageGracefulReload/reload(_:)``;
+    /// the app's watcher lives as long as the app). A watcher made in the call's arguments was gone before that look,
+    /// so no page reloaded and the test read 0.
+    private func untilReload(of page: FakeChromiumPage, _ change: (WebDevOverrideWatcher) -> Void) async {
+        let watcher = WebDevOverrideWatcher()
+        let _: Bool? = await PageTestWait.value("reload") { done in
+            page.onNavigate = { done(true) }
+            change(watcher)
+        }
+        page.onNavigate = nil
+        withExtendedLifetime(watcher) {}
     }
 
     @Test(.timeLimit(.minutes(1))) func aChromiumPageMovesToWebKitAtItsRouteAndScrollWhenTheLoopTurnsOn() async throws {
@@ -138,7 +157,7 @@ struct WebDevOverrideEngineRepickTests {
                 "the fragment changed: \(view.webKitView.url?.absoluteString ?? "-")")
     }
 
-    @Test func aPageChromiumCanServeLiveStaysInChromium() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPageChromiumCanServeLiveStaysInChromium() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let hosting = FakeChromiumHosting()
         hosting.servesLivePages = true
@@ -148,7 +167,9 @@ struct WebDevOverrideEngineRepickTests {
             view.close()
         }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: WebDevOverrideWatcher())?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: watcher)
+        }
 
         #expect(view.chromiumPage === page)
         #expect(page.reloads == 1, "Chromium serves the loop: the page reloads in place")
@@ -195,8 +216,10 @@ struct WebDevOverrideEngineRepickTests {
         let deferred = WebSwapDeferred()
         deferred.inSight = { _ in false }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
-                                                watcher: WebDevOverrideWatcher(), background: true, deferred: deferred)?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
+                                              watcher: watcher, background: true, deferred: deferred)
+        }
 
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
@@ -215,8 +238,10 @@ struct WebDevOverrideEngineRepickTests {
         let deferred = WebSwapDeferred()
         deferred.inSight = { _ in true }
 
-        await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
-                                                watcher: WebDevOverrideWatcher(), deferred: deferred)?.value
+        await untilReload(of: page) { watcher in
+            WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
+                                              watcher: watcher, deferred: deferred)
+        }
 
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)

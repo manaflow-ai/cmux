@@ -11,7 +11,7 @@
 // The registry wins: a transcript task whose call started a listed process is that process.
 import { acpmuxSend } from "../conversation/acpmuxSends";
 import type { Translate } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SummaryBackgroundTask } from "../summary/sessionSummary";
 import { replayProcessUpdates } from "./processUpdateReplay";
 import { commandWorkLabel } from "./commandWorkLabel";
@@ -39,6 +39,8 @@ export type SessionInfoProcess = {
   /// The page it serves: a loopback address its own output printed that accepted a connect
   /// (hub/processes.rs). Only while it runs.
   preview?: ProcessPreview;
+  /// `false`: `_acpmux/process/kill` cannot stop it (an ACP agent's command, hub/acp_background.rs).
+  stoppable?: false;
 };
 
 /// A dev server's page: `http://localhost:5173/` and its port.
@@ -78,6 +80,7 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
     ...(typeof raw.endedAt === "number" ? { endedAt: raw.endedAt } : {}),
     state: raw.state,
     ...(preview ? { preview } : {}),
+    ...(raw.stoppable === false ? { stoppable: false as const } : {}),
   };
 }
 
@@ -99,8 +102,17 @@ export function mergeProcess(
 ): readonly SessionInfoProcess[] {
   const process = processOf(value, sessionId);
   if (!process) return processes;
-  const index = processes.findIndex((known) => known.id === process.id);
-  return index < 0 ? [...processes, process] : processes.map((known, at) => (at === index ? process : known));
+  let index = -1;
+  for (let i = 0; i < processes.length; i += 1) {
+    if (processes[i]!.id === process.id) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return [...processes, process];
+  const next = processes.slice();
+  next[index] = process;
+  return next;
 }
 
 /// What the pane's acpmux client offers for them.
@@ -112,6 +124,7 @@ export type ProcessSource = {
   /// Absent or failing, the registry holds the whole list.
   listProcessCalls?(sessionId: string, calls: readonly string[]): Promise<readonly unknown[]>;
   /// Registers the `process_update` listener; returns its removal.
+  listFinishedPage?(sessionId: string, limit: number, cursor?: string): Promise<unknown>;
   watchProcesses(listener: (process: unknown) => void): () => void;
 };
 
@@ -119,7 +132,16 @@ export type ProcessSource = {
 /// updates since subscription are known). `omitted`: ended processes not held and started by no
 /// call of the window's `calls` (`RegistryWindow`); whole-history count is held plus `omitted`
 /// (`backgroundRowCount`). None while the whole list is held.
-export type ProcessRegistry = { processes: readonly SessionInfoProcess[]; listed: boolean; omitted?: number };
+export type ProcessRegistry = {
+  processes: readonly SessionInfoProcess[];
+  listed: boolean;
+  omitted?: number; /// True while additional older finished processes remain on the daemon.
+  hasMoreFinished?: boolean;
+  /// True while a finished-process page fetch is in flight.
+  loadingMoreFinished?: boolean;
+  /// Fetch the next newest-first page of finished processes on demand.
+  loadMoreFinished?: () => void;
+};
 
 const NO_PROCESSES: ProcessRegistry = { processes: [], listed: false };
 
@@ -150,23 +172,32 @@ const leftOut = (record: SessionInfoProcess, endedBefore: number | undefined) =>
 /// `records` arrived for chat `state` (updates or a calls read): each replaces its old record or is
 /// added last; one the recent reply left out leaves `omitted`. Same state if nothing changed.
 export function arriveProcesses(state: RegistryState, records: readonly SessionInfoProcess[]): RegistryState {
-  let processes = state.processes;
+  if (records.length === 0) return state;
+  let next: SessionInfoProcess[] | undefined;
   let omitted = state.omitted ?? 0;
   let index: Map<string, number> | undefined;
-  for (const record of records) {
-    index ??= new Map(processes.map((process, at) => [process.id, at]));
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
+    if (!index) {
+      index = new Map<string, number>();
+      const base = state.processes;
+      for (let j = 0; j < base.length; j += 1) index.set(base[j]!.id, j);
+    }
     const at = index.get(record.id);
     if (at !== undefined) {
-      if (processes[at] === record) continue;
-      processes = processes.map((known, slot) => (slot === at ? record : known));
+      const current = next ? next[at] : state.processes[at];
+      if (current === record) continue;
+      next ??= state.processes.slice();
+      next[at] = record;
       continue;
     }
     if (state.partial && leftOut(record, state.endedBefore)) omitted = Math.max(0, omitted - 1);
-    index.set(record.id, processes.length);
-    processes = [...processes, record];
+    next ??= state.processes.slice();
+    index.set(record.id, next.length);
+    next.push(record);
   }
-  if (processes === state.processes) return state;
-  return { ...state, processes, ...(state.partial ? { omitted } : {}) };
+  if (!next) return state;
+  return { ...state, processes: next, ...(state.partial ? { omitted } : {}) };
 }
 
 /// The state a recent reply makes: its records, then updates since it was asked (`pending`, newer),
@@ -426,9 +457,87 @@ export function useProcessRegistry(
       },
     );
   }, [partial, source, sessionId, shownCalls]);
+  // Progressive newest-first finished-process paging when `omitted > 0`: never drains tens of
+  // thousands of finished commands up front; fetches one lightweight page on demand as the user
+  // scrolls near the end of the loaded finished list.
+  const finishedCursorRef = useRef<{ sessionId?: string; cursor?: string; exhausted: boolean; inflight: boolean }>({
+    exhausted: false,
+    inflight: false,
+  });
+  const [loadingMoreFinished, setLoadingMoreFinished] = useState(false);
+  if (finishedCursorRef.current.sessionId !== sessionId) {
+    finishedCursorRef.current = { sessionId, cursor: undefined, exhausted: false, inflight: false };
+  }
+  const hasMoreFinished =
+    state.sessionId === sessionId &&
+    (state.omitted ?? 0) > 0 &&
+    !finishedCursorRef.current.exhausted &&
+    source?.listFinishedPage !== undefined;
+  const loadMoreFinished = useCallback(() => {
+    if (!source?.listFinishedPage || !sessionId) return;
+    const book = finishedCursorRef.current;
+    if (book.sessionId !== sessionId || book.inflight || book.exhausted) return;
+    // Start paging from the oldest finished process already held in `state` when no cursor is set.
+    let cursor = book.cursor;
+    if (!cursor && state.sessionId === sessionId) {
+      let oldest: SessionInfoProcess | undefined;
+      for (const proc of state.processes) {
+        if (proc.state === "running") continue;
+        if (!oldest || (proc.endedAt ?? proc.startedAt) < (oldest.endedAt ?? oldest.startedAt)) oldest = proc;
+      }
+      cursor = oldest?.id;
+    }
+    book.inflight = true;
+    setLoadingMoreFinished(true);
+    void source
+      .listFinishedPage(sessionId, 100, cursor)
+      .then((raw) => {
+        if (finishedCursorRef.current.sessionId !== sessionId) return;
+        const reply = (raw ?? {}) as {
+          processes?: unknown;
+          nextCursor?: unknown;
+          hasMore?: unknown;
+          totalFinished?: unknown;
+        };
+        const page = processesOf(reply, sessionId);
+        const nextCursor =
+          typeof reply.nextCursor === "string" && reply.nextCursor.length > 0 ? reply.nextCursor : undefined;
+        const more = reply.hasMore === true || nextCursor !== undefined;
+        finishedCursorRef.current.cursor = nextCursor ?? page.at(-1)?.id ?? cursor;
+        finishedCursorRef.current.exhausted = !more || page.length === 0;
+        if (page.length > 0) {
+          setState((known) => {
+            if (known.sessionId !== sessionId) return known;
+            const merged = arriveProcesses(known, page);
+            const loadedFinished = merged.processes.filter((proc) => proc.state !== "running").length;
+            const nextOmitted =
+              typeof reply.totalFinished === "number"
+                ? Math.max(0, reply.totalFinished - loadedFinished)
+                : Math.max(0, (known.omitted ?? 0) - (merged.processes.length - known.processes.length));
+            return { ...merged, omitted: nextOmitted };
+          });
+        } else if (!more) {
+          setState((known) => (known.sessionId === sessionId ? { ...known, omitted: 0 } : known));
+        }
+      })
+      .catch(() => {
+        // Leave state intact so scrolling can retry cleanly later.
+      })
+      .finally(() => {
+        if (finishedCursorRef.current.sessionId === sessionId) {
+          finishedCursorRef.current.inflight = false;
+          setLoadingMoreFinished(false);
+        }
+      });
+  }, [source, sessionId, state.sessionId, state.processes]);
+
   if (state.sessionId !== sessionId) return NO_PROCESSES;
-  // The whole list read after a window: no count is added.
-  return state;
+  return {
+    ...state,
+    hasMoreFinished,
+    loadingMoreFinished,
+    ...(hasMoreFinished ? { loadMoreFinished } : {}),
+  };
 }
 
 /// Rows Session Info's Background tasks lists for these processes and transcript tasks
@@ -473,12 +582,20 @@ export type BackgroundCommand = {
   toolCallId?: string;
   /// The registry's id, which Stop (`_acpmux/process/kill`) takes; none for transcript-only.
   processId?: string;
+  /// `false`: the registry lists it, but nothing can stop it on its own (an ACP agent's command):
+  /// no Stop (`stopId`).
+  stoppable?: false;
   /// Epoch ms, for its elapsed time.
   startedAt?: number;
   endedAt?: number;
   /// The page it serves, from the registry (`SessionInfoProcess.preview`).
   preview?: ProcessPreview;
 };
+
+/// The id a command's Stop sends (`_acpmux/process/kill`): its registry id, unless acpmux says it
+/// cannot stop it. Undefined: no Stop.
+export const stopId = (command: BackgroundCommand): string | undefined =>
+  command.stoppable === false ? undefined : command.processId;
 
 /// The key a command enters its list under (ui/presence.ts `useArrivals`): the starting call, which
 /// stays when the registry lists a command only the transcript knew.
@@ -510,28 +627,44 @@ export function backgroundCommands(
   listed: boolean,
   now: number = Date.now(),
 ): BackgroundCommand[] {
-  const described = new Map(transcript.flatMap((task) => (task.description ? [[task.id, task.description]] : [])));
-  const fromRegistry = processes.map((process): BackgroundCommand => ({
-    id: process.id,
-    command: process.command,
-    ...(process.toolCallId && described.has(process.toolCallId)
-      ? { description: described.get(process.toolCallId) }
-      : process.description
-        ? { description: process.description }
-        : {}),
-    ...(process.subagent ? { subagent: process.subagent } : {}),
-    ...(process.workflowAgent ? { workflowAgent: process.workflowAgent } : {}),
-    state: PROCESS_STATE[process.state] ?? "stopped",
-    processId: process.id,
-    startedAt: process.startedAt,
-    ...(process.toolCallId ? { toolCallId: process.toolCallId } : {}),
-    ...(process.endedAt !== undefined ? { endedAt: process.endedAt } : {}),
-    ...(process.preview ? { preview: process.preview } : {}),
-  }));
-  const known = new Set(processes.flatMap((process) => (process.toolCallId ? [process.toolCallId] : [])));
-  const fromTranscript = transcript
-    .filter((task) => !known.has(task.id) && !(listed && task.state === "running"))
-    .map((task): BackgroundCommand => ({
+  let described: Map<string, string> | undefined;
+  for (let i = 0; i < transcript.length; i += 1) {
+    const task = transcript[i]!;
+    if (task.description) {
+      described ??= new Map();
+      described.set(task.id, task.description);
+    }
+  }
+  const out: BackgroundCommand[] = [];
+  let known: Set<string> | undefined;
+  for (let i = 0; i < processes.length; i += 1) {
+    const process = processes[i]!;
+    const toolCallId = process.toolCallId;
+    if (toolCallId) {
+      known ??= new Set();
+      known.add(toolCallId);
+    }
+    const transcriptDesc = toolCallId && described ? described.get(toolCallId) : undefined;
+    const description = transcriptDesc ?? (process.description || undefined);
+    out.push({
+      id: process.id,
+      command: process.command,
+      ...(description !== undefined ? { description } : {}),
+      ...(process.subagent ? { subagent: process.subagent } : {}),
+      ...(process.workflowAgent ? { workflowAgent: process.workflowAgent } : {}),
+      state: PROCESS_STATE[process.state] ?? "stopped",
+      processId: process.id,
+      startedAt: process.startedAt,
+      ...(toolCallId ? { toolCallId } : {}),
+      ...(process.endedAt !== undefined ? { endedAt: process.endedAt } : {}),
+      ...(process.preview ? { preview: process.preview } : {}),
+      ...(process.stoppable === false ? { stoppable: false as const } : {}),
+    });
+  }
+  for (let i = 0; i < transcript.length; i += 1) {
+    const task = transcript[i]!;
+    if ((known && known.has(task.id)) || (listed && task.state === "running")) continue;
+    out.push({
       id: task.id,
       command: task.command,
       ...(task.description ? { description: task.description } : {}),
@@ -541,8 +674,9 @@ export function backgroundCommands(
           : task.state,
       toolCallId: task.id,
       ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
-    }));
-  return [...fromRegistry, ...fromTranscript];
+    });
+  }
+  return out;
 }
 
 /// A command's leading shell words, each with its end, and where the first part ends at `&&` or `;`.
@@ -626,10 +760,16 @@ export function splitCommands(commands: readonly BackgroundCommand[]): {
   running: BackgroundCommand[];
   finished: BackgroundCommand[];
 } {
-  return {
-    running: commands.filter((command) => command.state === "running").sort(newestFirst),
-    finished: commands.filter((command) => command.state !== "running").sort(newestFirst),
-  };
+  const running: BackgroundCommand[] = [];
+  const finished: BackgroundCommand[] = [];
+  for (let i = 0; i < commands.length; i += 1) {
+    const command = commands[i]!;
+    if (command.state === "running") running.push(command);
+    else finished.push(command);
+  }
+  if (running.length > 1) running.sort(newestFirst);
+  if (finished.length > 1) finished.sort(newestFirst);
+  return { running, finished };
 }
 
 /// A command that serves: a dev server, static file server or backend.
@@ -644,17 +784,24 @@ const SERVER_COMMAND = new RegExp(
 );
 /// A port the command names: `--port 3000`, `--port=3000`, `PORT=3000`, `localhost:3000`, `-p 3000`
 /// (server commands only), `http.server 8000`, `runserver 8000`.
-const PORTS = [
-  /(?:^|\s)--port[= ](\d{2,5})\b/g,
-  /\bPORT=(\d{2,5})\b/g,
-  /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})\b/g,
-  /\b(?:http\.server|runserver)\s+(?:[\w.]+:)?(\d{2,5})\b/g,
-];
+const PORT_FLAG = /(?:^|\s)--port[= ](\d{2,5})\b/g;
+const PORT_ENV = /\bPORT=(\d{2,5})\b/g;
+const PORT_HOST = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})\b/g;
+const PORT_PY = /\b(?:http\.server|runserver)\s+(?:[\w.]+:)?(\d{2,5})\b/g;
 const SHORT_PORT = /(?:^|\s)-p\s+(\d{2,5})\b/g;
+
+const PORT_FLAG_TEST = /(?:^|\s)--port[= ]\d{2,5}\b/;
+const PORT_ENV_TEST = /\bPORT=\d{2,5}\b/;
+const PORT_HOST_TEST = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d{2,5}\b/;
+const PORT_PY_TEST = /\b(?:http\.server|runserver)\s+(?:[\w.]+:)?\d{2,5}\b/;
 
 /// Whether `command` serves: a server command or one naming a port (see `serverOf`).
 export const servesCommand = (command: string): boolean =>
-  SERVER_COMMAND.test(command) || PORTS.some((pattern) => command.match(pattern) !== null);
+  SERVER_COMMAND.test(command) ||
+  (command.includes("--port") && PORT_FLAG_TEST.test(command)) ||
+  (command.includes("PORT=") && PORT_ENV_TEST.test(command)) ||
+  (command.includes(":") && PORT_HOST_TEST.test(command)) ||
+  (command.includes("server") && PORT_PY_TEST.test(command));
 
 export type SessionInfoServer = SessionInfoProcess & {
   /// The port acpmux saw served first (`preview`), then named ports in order; empty if none (the
@@ -662,18 +809,56 @@ export type SessionInfoServer = SessionInfoProcess & {
   readonly ports: readonly number[];
 };
 
+function collectPorts(pattern: RegExp, command: string, ports: number[], seen?: Set<number>): Set<number> | undefined {
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let portSet = seen;
+  while ((match = pattern.exec(command)) !== null) {
+    const port = Number(match[1]);
+    if (port > 0 && port < 65536) {
+      if (portSet) {
+        if (!portSet.has(port)) {
+          portSet.add(port);
+          ports.push(port);
+        }
+      } else if (!ports.includes(port)) {
+        ports.push(port);
+        if (ports.length >= 16) portSet = new Set(ports);
+      }
+    }
+  }
+  return portSet;
+}
+
 /// `process` as a server, else undefined. A process acpmux saw serve a page is one whatever its command.
 export function serverOf(process: SessionInfoProcess): SessionInfoServer | undefined {
   const command = process.command;
-  const server = SERVER_COMMAND.test(command) || process.preview !== undefined;
-  const ports = new Set<number>(process.preview ? [process.preview.port] : []);
-  for (const pattern of server ? [...PORTS, SHORT_PORT] : PORTS)
-    for (const match of command.matchAll(pattern)) {
-      const port = Number(match[1]);
-      if (port > 0 && port < 65536) ports.add(port);
-    }
-  if (!server && ports.size === 0) return undefined;
-  return { ...process, ports: [...ports] };
+  const server = process.preview !== undefined || SERVER_COMMAND.test(command);
+  let ports: number[] | undefined;
+  let seen: Set<number> | undefined;
+  if (process.preview) ports = [process.preview.port];
+  if (command.includes("--port")) {
+    ports ??= [];
+    seen = collectPorts(PORT_FLAG, command, ports, seen);
+  }
+  if (command.includes("PORT=")) {
+    ports ??= [];
+    seen = collectPorts(PORT_ENV, command, ports, seen);
+  }
+  if (command.includes(":")) {
+    ports ??= [];
+    seen = collectPorts(PORT_HOST, command, ports, seen);
+  }
+  if (command.includes("server")) {
+    ports ??= [];
+    seen = collectPorts(PORT_PY, command, ports, seen);
+  }
+  if (server && command.includes("-p")) {
+    ports ??= [];
+    collectPorts(SHORT_PORT, command, ports, seen);
+  }
+  if (!server && (!ports || ports.length === 0)) return undefined;
+  return { ...process, ports: ports ?? [] };
 }
 
 /// The address of `port` on `server`: the page acpmux saw served when it matches (scheme and path
@@ -698,10 +883,6 @@ export function splitServers(processes: readonly SessionInfoProcess[]): {
   return { servers, tasks };
 }
 
-/// Ids of running servers: Session Info lists them under Servers, never Background tasks.
-const servingIds = (processes: readonly SessionInfoProcess[]): ReadonlySet<string> =>
-  new Set(splitServers(processes).servers.map((server) => server.id));
-
 const served = (command: BackgroundCommand, serving: ReadonlySet<string>) =>
   command.processId !== undefined && serving.has(command.processId);
 
@@ -713,11 +894,16 @@ export function sessionInfoLists(
   listed: boolean,
 ): { servers: SessionInfoServer[]; tasks: BackgroundCommand[] } {
   const servers = splitServers(processes).servers;
-  const serving = servingIds(processes);
-  return {
-    servers,
-    tasks: backgroundCommands(processes, transcript, listed).filter((command) => !served(command, serving)),
-  };
+  const all = backgroundCommands(processes, transcript, listed);
+  if (servers.length === 0) return { servers, tasks: all };
+  const serving = new Set<string>();
+  for (let i = 0; i < servers.length; i += 1) serving.add(servers[i]!.id);
+  const tasks: BackgroundCommand[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const command = all[i]!;
+    if (!served(command, serving)) tasks.push(command);
+  }
+  return { servers, tasks };
 }
 
 /// Session Info section a background command opens (App.tsx `openCommands`, `openTrayCommand`):

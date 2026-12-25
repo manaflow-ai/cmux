@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 420
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // Jump to latest holds still while the reader scrolls up (Leo 2026-10-28: "when I scroll up, I don't
-// want to see that fucking, like, jump to bottom button be jumping around jittering and flickering
+// want to see that like, jump to bottom button be jumping around jittering and flickering
 // like that"). In the real agent pane, the reader wheels up for two seconds in small trackpad steps
 // while a reply streams below and, in the second case, older history pages in above. Every painted
 // frame records the control's drawn box, whether it is shown, and its opacity. Once it starts to

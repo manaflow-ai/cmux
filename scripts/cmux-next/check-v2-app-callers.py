@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
@@ -35,23 +38,62 @@ def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _source_files(root: Path) -> Iterable[Path]:
+_METHOD_BYTES = tuple(method.encode("ascii") for method in METHODS)
+_V2_SCAN_CTX: tuple[str, list[str]] | None = None
+
+
+def _source_rel_paths(root: Path) -> list[str]:
     source = root / SOURCE_ROOT
     if not source.is_dir():
-        return ()
-    return sorted(path for path in source.rglob("*.swift") if path.is_file())
-
-
-def _counts(root: Path) -> tuple[Counter[tuple[str, str]], list[str]]:
-    counts: Counter[tuple[str, str]] = Counter()
-    errors: list[str] = []
-    for path in _source_files(root):
-        relative = _relative(path, root)
+        return []
+    src_rel = os.path.relpath(str(source), str(root)).replace(os.sep, "/").strip("/")
+    init_prefix = "" if not src_rel or src_rel == "." else f"{src_rel}/"
+    found: list[str] = []
+    stack = [(os.fspath(source), init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
         try:
-            text = path.read_text(encoding="utf-8")
+            with os.scandir(cur) as it:
+                for entry in it:
+                    fname = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{fname}/"))
+                        elif fname.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                            found.append(f"{rel_prefix}{fname}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort(key=lambda rel: rel.split("/"))
+    return found
+
+
+def _source_files(root: Path) -> Iterable[Path]:
+    return [root / rel for rel in _source_rel_paths(root)]
+
+
+def _scan_v2_slice(args: tuple[int, int]) -> tuple[list[tuple[tuple[str, str], int]], list[tuple[int, str]]]:
+    assert _V2_SCAN_CTX is not None
+    start, stride = args
+    root_str, work = _V2_SCAN_CTX
+    hits: list[tuple[tuple[str, str], int]] = []
+    errors: list[tuple[int, str]] = []
+    for pos in range(start, len(work), stride):
+        relative = work[pos]
+        full = os.path.join(root_str, relative)
+        try:
+            with open(full, "rb") as stream:
+                raw = stream.read()
         except OSError as error:
-            errors.append(f"{relative}: cannot read source: {error}")
+            errors.append((pos, f"{relative}: cannot read source: {error}"))
             continue
+        if not any(needle in raw for needle in _METHOD_BYTES):
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        file_counts: dict[str, int] = {}
         for line in text.splitlines():
             # Remove only the exact excluded method token.  The surrounding comment or JSON
             # remains visible, while the prefix `_acpmux/watch` is not counted as a watch call.
@@ -60,8 +102,46 @@ def _counts(root: Path) -> tuple[Counter[tuple[str, str]], list[str]]:
             for method, pattern in METHOD_RE.items():
                 found = len(pattern.findall(line))
                 if found:
-                    counts[(relative, method)] += found
-    return counts, errors
+                    file_counts[method] = file_counts.get(method, 0) + found
+        for method, count in file_counts.items():
+            hits.append(((relative, method), count))
+    return hits, errors
+
+
+def _counts(root: Path, rels: list[str] | None = None) -> tuple[Counter[tuple[str, str]], list[str]]:
+    global _V2_SCAN_CTX
+    work = _source_rel_paths(root) if rels is None else rels
+    prev_ctx = _V2_SCAN_CTX
+    _V2_SCAN_CTX = (str(root), work)
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_v2_slice", None) is _scan_v2_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_v2_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_v2_slice((0, 1))]
+        else:
+            parts = [_scan_v2_slice((0, 1))]
+    finally:
+        _V2_SCAN_CTX = prev_ctx
+    counts: Counter[tuple[str, str]] = Counter()
+    ordered_errors: list[tuple[int, str]] = []
+    for hits, part_errors in parts:
+        for key, count in hits:
+            counts[key] += count
+        ordered_errors.extend(part_errors)
+    ordered_errors.sort(key=lambda item: item[0])
+    return counts, [err for _, err in ordered_errors]
 
 
 def _manifest_entries(value: Any, manifest_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -104,7 +184,8 @@ def check_inventory(root: Path, manifest_path: Path) -> list[str]:
     except (OSError, json.JSONDecodeError) as error:
         return [f"{manifest_path}: cannot read manifest: {error}"]
     entries, errors = _manifest_entries(manifest, manifest_path)
-    actual, read_errors = _counts(root)
+    source_rels = _source_rel_paths(root)
+    actual, read_errors = _counts(root, source_rels)
     errors.extend(read_errors)
 
     expected: Counter[tuple[str, str]] = Counter()
@@ -130,7 +211,7 @@ def check_inventory(root: Path, manifest_path: Path) -> list[str]:
             errors.append(f"stale app caller count: {path} ({method}, manifest {listed}, observed {observed})")
 
     # A path in the manifest must remain in the source tree even if its method count is malformed.
-    source_paths = {_relative(path, root) for path in _source_files(root)}
+    source_paths = set(source_rels)
     for entry in entries:
         if entry["path"] not in source_paths:
             errors.append(f"stale app caller path: {entry['path']}")

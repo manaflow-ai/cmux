@@ -13,6 +13,30 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         didSet { if oldValue != indicator { apply() } }
     }
 
+    /// The bar has no room for the label (a narrow pane, ``OmnibarNarrowFit``): the chip shows its icon alone, as
+    /// Chrome's location icon drops its "Not secure" text, and the label stays in its accessibility label and tooltip.
+    var collapsesLabel = false {
+        didSet { if oldValue != collapsesLabel { apply() } }
+    }
+
+    /// The chip's width with its label shown (its icon's width when it has no label), whether or not it is collapsed.
+    var labeledWidth: CGFloat {
+        let side = OmnibarStyle.chipSize
+        guard labelText != nil else { return side }
+        let padding = (side - OmnibarStyle.iconPointSize) / 2
+        return ceil(side + text.intrinsicContentSize.width + padding)
+    }
+
+    /// Site icon previewed for the highlighted suggestion row while input is in progress
+    /// (Leo 2026-12-18: "preview the favicons !!!"). Shown in place of the input globe only.
+    var previewFavicon: NSImage? {
+        didSet { if oldValue !== previewFavicon { applyIcon() } }
+    }
+
+    private var displayedFavicon: NSImage? {
+        !indicator.isTriggerable && indicator.symbol == "globe" ? previewFavicon : nil
+    }
+
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
@@ -50,7 +74,6 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         case .notSecure: PageInfoStrings.notSecure
         case .dangerous: PageInfoStrings.dangerous
         case .file: PageInfoStrings.file
-        case .product: PageInfoStrings.product
         case .keyword(let name): name
         case nil: nil
         }
@@ -62,18 +85,31 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     private func applyTint() {
         performWithTheme {
             let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
-            icon.contentTintColor = indicator.tone == .danger ? tint : OmnibarStyle.iconInk
+            let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
+            let iconTint = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
+            icon.contentTintColor = displayedFavicon == nil ? iconTint : nil
             text.textColor = tint
         }
     }
 
-    private func apply() {
-        icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
+    private func applyIcon() {
+        let side = OmnibarStyle.iconSide
+        icon.image = displayedFavicon.map { image in
+            if image.size == NSSize(width: side, height: side) { return image }
+            let sized = image.copy() as? NSImage ?? image
+            sized.size = NSSize(width: side, height: side)
+            return sized
+        } ?? NSImage.icon(symbol: indicator.symbol, size: side)
         applyTint()
+    }
+
+    private func apply() {
+        applyIcon()
         text.font = OmnibarStyle.font
         text.stringValue = labelText ?? ""
-        text.isHidden = labelText == nil
-        themedToolTip = indicator.isTriggerable ? PageInfoStrings.viewSiteInformation : nil
+        text.isHidden = labelText == nil || collapsesLabel
+        themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
+            .compactMap(\.self).joined(separator: ", ") : nil
         setAccessibilityLabel([PageInfoStrings.viewSiteInformation, labelText].compactMap(\.self).joined(separator: ", "))
         setAccessibilityEnabled(indicator.isTriggerable)
         hover?.refresh()
@@ -85,8 +121,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override var intrinsicContentSize: NSSize {
         let side = OmnibarStyle.chipSize
         guard !text.isHidden else { return NSSize(width: side, height: side) }
-        let padding = (side - OmnibarStyle.iconPointSize) / 2
-        return NSSize(width: ceil(side + text.intrinsicContentSize.width + padding), height: side)
+        return NSSize(width: labeledWidth, height: side)
     }
 
     override func layout() {
@@ -94,7 +129,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
         layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
-        let iconSize = icon.intrinsicContentSize
+        let iconSize = NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide)
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
         // The label's frame holds its text and its 2 pt padding on each side
         // (`naturalSize`); `intrinsicContentSize` is the text alone, and a

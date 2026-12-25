@@ -1,5 +1,5 @@
 // The App draws a floating surface's glass under a see-through Chromium page (ui/glass/hostGlass.ts;
-// Leo, 2026-11-06: "why the f*** is this not glass? Like the way the native menus are"). A marked
+// Leo, 2026-11-06: "why is this not glass? Like the way the native menus are"). A marked
 // surface is reported with its box, level, radius and opacity, shows its content in the frame it
 // mounts (Leo, 2026-11-09: "it loads the placeholder, THEN the content... every single time"), keeps
 // the page's own glass past the deadline or when the App refuses, and its report is withdrawn in the
@@ -14,6 +14,7 @@ const {
   HOST_GLASS_DEADLINE_MS,
   HOST_GLASS_DRAWN_ATTRIBUTE,
   HOST_GLASS_HOLD_FRAMES,
+  HOST_GLASS_INERT_ATTRIBUTE,
   HOST_GLASS_MAX,
   HOST_GLASS_ROOT_ATTRIBUTE,
   HOST_GLASS_ENGINES_ATTRIBUTE,
@@ -893,7 +894,7 @@ test("a restyled tooltip is never reported, and turning the look on withdraws an
   expect(late.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
 });
 
-// Leo, 2026-11-22 (ask-a7634d63c7): "our shitty multi layer glass + web view. we need to properly do
+// Leo, 2026-11-22 (ask-a7634d63c7): "our poor multi layer glass + web view. we need to properly do
 // that once and for all." The App draws one native glass per reported box, all under the page, so two
 // reported boxes that overlap were two native glasses on top of each other: a hover card, a menu or a
 // tooltip over Session Info, a tooltip over a menu. The detector, for every surface at once: no two
@@ -1020,4 +1021,55 @@ test("paint order: a holder is under what it holds, the hit test names the upper
     })),
   );
   expect([...stacked]).toEqual([late]);
+});
+
+test("unrelated transition and animation events outside tracked surfaces do not restart the rAF loop", async () => {
+  const doc = page();
+  const win = doc.defaultView!;
+  let scheduled = 0;
+  const origRaf = win.requestAnimationFrame.bind(win);
+  win.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    scheduled += 1;
+    return origRaf(cb);
+  }) as typeof win.requestAnimationFrame;
+  stop = reportHostGlass(doc, () => Promise.resolve());
+  const popup = surface(doc);
+  place(popup, 10, 20, 120, 80);
+  const unrelated = doc.createElement("button");
+  doc.getElementById("root")!.append(unrelated);
+  await frames(8);
+  await settled();
+  const afterSettle = scheduled;
+
+  // Unrelated button hover / shimmer outside the popup must not wake the follow loop.
+  for (const type of ["transitionrun", "transitionend", "animationstart"]) {
+    unrelated.dispatchEvent(new win.Event(type, { bubbles: true }));
+  }
+  expect(scheduled).toBe(afterSettle);
+
+  // A transition on the tracked surface itself (or its ancestor) still wakes it.
+  popup.dispatchEvent(new win.Event("transitionrun", { bubbles: true }));
+  expect(scheduled).toBeGreaterThan(afterSettle);
+});
+
+test("added nodes inside a data-host-glass-inert subtree skip querySelectorAll scans", async () => {
+  const doc = page();
+  stop = reportHostGlass(doc, () => Promise.resolve());
+  const inert = doc.createElement("div");
+  inert.setAttribute(HOST_GLASS_INERT_ATTRIBUTE, "");
+  doc.getElementById("root")!.append(inert);
+  await Promise.resolve();
+
+  let scans = 0;
+  const row = doc.createElement("div");
+  row.append(doc.createElement("span"));
+  const origQsa = row.querySelectorAll.bind(row);
+  row.querySelectorAll = ((selector: string) => {
+    scans += 1;
+    return origQsa(selector);
+  }) as typeof row.querySelectorAll;
+
+  inert.append(row);
+  await Promise.resolve();
+  expect(scans).toBe(0);
 });

@@ -106,49 +106,83 @@ function tokens(text: string): Token[] {
   return out;
 }
 
+const WS_SEMI_PIPE_RE = /[\s;|]/;
+
+function isWordBreak(char: string): boolean {
+  const code = char.charCodeAt(0);
+  if (code < 128) {
+    return (
+      code === 32 ||
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      code === 11 ||
+      code === 12 ||
+      code === 59 ||
+      code === 124
+    );
+  }
+  return WS_SEMI_PIPE_RE.test(char);
+}
+
 /// Reads one word from `start`, pushes it, and returns where it ended.
 function readWord(text: string, start: number, out: Token[]): number {
   let word = "";
   let index = start;
+  let segStart = start;
   let depth = 0;
   const length = text.length;
   while (index < length) {
     const char = text[index]!;
-    if (depth === 0 && /[\s;|]/.test(char)) break;
+    if (depth === 0 && isWordBreak(char)) break;
     // `&` ends a word unless it is part of a redirection (`2>&1`, `&>`).
     if (depth === 0 && char === "&" && !(index === start || text[index - 1] === ">")) break;
     if (char === "'") {
+      if (index > segStart) word += text.slice(segStart, index);
       const close = text.indexOf("'", index + 1);
       const stop = close < 0 ? length : close;
-      word += text.slice(index + 1, stop);
+      if (stop > index + 1) word += text.slice(index + 1, stop);
       index = stop + 1;
+      segStart = index;
       continue;
     }
     if (char === '"') {
+      if (index > segStart) word += text.slice(segStart, index);
       index += 1;
-      while (index < length && text[index] !== '"') {
-        if (text[index] === "\\" && index + 1 < length) index += 1;
-        word += text[index];
+      let qStart = index;
+      while (index < length) {
+        const qChar = text[index]!;
+        if (qChar === '"') break;
+        if (qChar === "\\" && index + 1 < length) {
+          if (index > qStart) word += text.slice(qStart, index);
+          word += text[index + 1]!;
+          index += 2;
+          qStart = index;
+          continue;
+        }
         index += 1;
       }
+      if (index > qStart) word += text.slice(qStart, index);
       index += 1;
+      segStart = index;
       continue;
     }
     if (char === "\\" && index + 1 < length) {
-      word += text[index + 1];
+      if (index > segStart) word += text.slice(segStart, index);
+      word += text[index + 1]!;
       index += 2;
+      segStart = index;
       continue;
     }
     if (char === "$" && text[index + 1] === "(") {
       depth += 1;
-      word += "$(";
       index += 2;
       continue;
     }
     if (char === ")" && depth > 0) depth -= 1;
-    word += char;
     index += 1;
   }
+  if (index > segStart) word = word ? word + text.slice(segStart, index) : text.slice(segStart, index);
   out.push({ word });
   return Math.max(index, start + 1);
 }
@@ -171,32 +205,56 @@ const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 /// A redirection, alone (`>`, `2>`) or with its target (`2>&1`, `>/dev/null`, `&>log`).
 const REDIRECT = /^(?:\d*|&)(?:>>?|<|>&|<&)(.*)$/;
 
+const EMPTY_VALUED: ReadonlySet<string> = new Set();
+const ENV_VALUED = new Set(["-u", "-C", "-S"]);
+const CAFFEINATE_VALUED = new Set(["-t", "-w"]);
+const NICE_VALUED = new Set(["-n"]);
+const TIMEOUT_VALUED = new Set(["-k", "-s", "--kill-after", "--signal"]);
+const LEADING_DIGIT_RE = /^\d/;
+
 /// A step that only sets the stage for the next: `cd X`, `export X=1`, `set -e`, assignments.
-const STAGING = (words: readonly string[]) =>
-  (words[0] === "cd" && words.length <= 2) ||
-  (words[0] === "export" && words.slice(1).every((word) => ASSIGNMENT.test(word))) ||
-  (words[0] === "set" && words.slice(1).every((word) => /^[-+]/.test(word) || word === "pipefail")) ||
-  ((words[0] === "source" || words[0] === ".") && words.length === 2) ||
-  words.every((word) => ASSIGNMENT.test(word));
+function isStaging(words: readonly string[]): boolean {
+  const first = words[0];
+  if (first === "cd" && words.length <= 2) return true;
+  if (first === "export") {
+    for (let i = 1; i < words.length; i += 1) {
+      if (!ASSIGNMENT.test(words[i]!)) return false;
+    }
+    return true;
+  }
+  if (first === "set") {
+    for (let i = 1; i < words.length; i += 1) {
+      const w = words[i]!;
+      const c = w.charCodeAt(0);
+      if (c !== 45 && c !== 43 && w !== "pipefail") return false;
+    }
+    return true;
+  }
+  if ((first === "source" || first === ".") && words.length === 2) return true;
+  for (let i = 0; i < words.length; i += 1) {
+    if (!ASSIGNMENT.test(words[i]!)) return false;
+  }
+  return true;
+}
 
 /// Words in front of a program that only run it another way, and how many arguments each takes.
 const WRAPPERS: Record<string, (words: readonly string[], at: number) => number> = {
-  env: (words, at) => skipFlags(words, at + 1, new Set(["-u", "-C", "-S"])),
+  env: (words, at) => skipFlags(words, at + 1, ENV_VALUED),
   nohup: (_, at) => at + 1,
   time: (words, at) => skipFlags(words, at + 1),
   exec: (_, at) => at + 1,
   command: (_, at) => at + 1,
-  caffeinate: (words, at) => skipFlags(words, at + 1, new Set(["-t", "-w"])),
-  nice: (words, at) => skipFlags(words, at + 1, new Set(["-n"])),
+  caffeinate: (words, at) => skipFlags(words, at + 1, CAFFEINATE_VALUED),
+  nice: (words, at) => skipFlags(words, at + 1, NICE_VALUED),
   timeout: (words, at) => {
-    const next = skipFlags(words, at + 1, new Set(["-k", "-s", "--kill-after", "--signal"]));
+    const next = skipFlags(words, at + 1, TIMEOUT_VALUED);
     // Its duration.
-    return /^\d/.test(words[next] ?? "") ? next + 1 : next;
+    return LEADING_DIGIT_RE.test(words[next] ?? "") ? next + 1 : next;
   },
 };
 
 /// The first word at or after `at` that is not a flag (or a flag's value, for those in `valued`).
-function skipFlags(words: readonly string[], at: number, valued: ReadonlySet<string> = new Set()): number {
+function skipFlags(words: readonly string[], at: number, valued: ReadonlySet<string> = EMPTY_VALUED): number {
   let index = at;
   while (index < words.length && words[index]!.startsWith("-")) {
     index += valued.has(words[index]!) ? 2 : 1;
@@ -218,7 +276,7 @@ function mainProgram(command: string): { words: string[]; setup: string } {
   // A staging step joined by `&&` or `;` sets the stage for the next one.
   while (
     step < list.length - 1 &&
-    STAGING(list[step]!.words) &&
+    isStaging(list[step]!.words) &&
     (list[step]!.joiner === "&&" || list[step]!.joiner === ";")
   )
     step += 1;
@@ -260,7 +318,11 @@ export function flag(words: readonly string[], ...names: string[]): string | und
 
 /// The arguments that are not flags, after the program and `skip` subcommand words. A flag in
 /// `valued` takes the next word as its value.
-export function positionals(words: readonly string[], skip: number, valued: ReadonlySet<string> = new Set()): string[] {
+export function positionals(
+  words: readonly string[],
+  skip: number,
+  valued: ReadonlySet<string> = EMPTY_VALUED,
+): string[] {
   const out: string[] = [];
   for (let index = 1 + skip; index < words.length; index += 1) {
     const word = words[index]!;
@@ -279,17 +341,110 @@ export const github = (owner: string, repo: string, path: string): CommandLink =
   url: `https://github.com/${owner}/${repo}/${path}`,
 });
 
+const PR_URL_RE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
+const PR_FULL_RE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+const PR_NUM_RE = /^#?(\d+)$/;
+const SLEEP_SECONDS_RE = /^(\d+(?:\.\d+)?)([smhd]?)$/;
+const SLEEP_SCALE: Readonly<Record<"" | "s" | "m" | "h" | "d", number>> = {
+  "": 1,
+  s: 1,
+  m: 60,
+  h: 3600,
+  d: 86400,
+};
+const SHORT_COLON_RE = /::.*$/;
+const SHORT_TEST_EXT_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const SHORT_SRC_EXT_RE = /\.(?:[cm]?[jt]sx?|py)$/;
+const HOST_OF_RE = /^(?:[a-z][\w+.-]*:\/\/)?(?:[^@/]*@)?([^/:?#]+)/i;
+const PY_SLEEP_TIME_RE = /\btime\.sleep\(\s*(\d+(?:\.\d+)?)\s*\)/;
+const PY_SLEEP_ONLY_RE = /^\s*(?:import time\s*[;\n]\s*)?time\.sleep\([^)]*\)\s*;?\s*$/;
+const DIGITS_RE = /^\d+$/;
+const REFS_HEADS_RE = /^refs\/heads\//;
+const GIT_SUFFIX_RE = /\.git$/;
+const FILE_TEST_FLAG_RE = /^-[efsd]$/;
+const HTTP_URL_RE = /^https?:\/\//i;
+const USER_AT_RE = /^[^@]*@/;
+const WHITESPACE_RE = /\s+/;
+
+const GH_VALUED = new Set(["-R", "--repo", "--match-head-commit", "-t", "--title", "-b", "--body", "-B", "--base"]);
+const GIT_PUSH_VALUED = new Set(["-o", "--push-option", "--repo"]);
+const GIT_CLONE_VALUED = new Set(["-b", "--branch", "--depth", "--filter", "-o", "--origin"]);
+const JS_TEST_VALUED = new Set(["--timeout", "-t", "--test-name-pattern"]);
+const PYTEST_VALUED = new Set(["-k", "-m", "-n", "--maxfail", "-p"]);
+const PIP_VALUED = new Set(["-r"]);
+const INSTALL_VALUED = new Set(["-r", "--requirement", "-c"]);
+const GO_VALUED = new Set(["-run", "-o", "-tags", "-timeout", "-count", "-p"]);
+const MAKE_VALUED = new Set(["-C", "-f", "-j"]);
+const XCODEBUILD_VALUED = new Set([
+  "-scheme",
+  "-project",
+  "-workspace",
+  "-destination",
+  "-configuration",
+  "-derivedDataPath",
+  "-only-testing",
+  "-skip-testing",
+  "-sdk",
+  "-resultBundlePath",
+  "-testPlan",
+]);
+const XCODEBUILD_KNOWN = new Set(["build", "test", "test-without-building", "build-for-testing"]);
+const DOCKER_VALUED = new Set([
+  "-t",
+  "--tag",
+  "-f",
+  "--file",
+  "-e",
+  "--env",
+  "-v",
+  "--volume",
+  "-p",
+  "--publish",
+  "--name",
+  "-w",
+  "--workdir",
+  "--network",
+  "--platform",
+  "--entrypoint",
+  "-u",
+  "--user",
+  "--build-arg",
+]);
+const SSH_VALUED = new Set([
+  "-p",
+  "-i",
+  "-o",
+  "-l",
+  "-F",
+  "-J",
+  "-L",
+  "-R",
+  "-D",
+  "-W",
+  "-E",
+  "-b",
+  "-c",
+  "-m",
+  "-S",
+  "-O",
+  "-Q",
+  "-w",
+  "-e",
+  "-I",
+  "-B",
+]);
+
 /// A pull request named as `N`, `#N`, `owner/repo#N` or its URL, with the repo `-R` names.
 export function pullRequest(
   target: string | undefined,
   repoFlag: string | undefined,
 ): { number: string; owner?: string; repo?: string } | undefined {
   if (!target) return undefined;
-  const url = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(target);
+  const url = PR_URL_RE.exec(target);
   if (url) return { owner: url[1], repo: url[2], number: url[3]! };
-  const full = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(target);
+  const full = PR_FULL_RE.exec(target);
   if (full) return { owner: full[1], repo: full[2], number: full[3]! };
-  const number = /^#?(\d+)$/.exec(target)?.[1];
+  const number = PR_NUM_RE.exec(target)?.[1];
   if (!number) return undefined;
   const repo = repoFlag ? OWNER_REPO.exec(repoFlag) : null;
   return repo ? { owner: repo[1], repo: repo[2], number } : { number };
@@ -302,9 +457,9 @@ export const prLink = (pr: { number: string; owner?: string; repo?: string }) =>
 
 /// Seconds in a `sleep` duration: `90`, `1.5`, `5m`, `2h`, `1d`.
 function sleepSeconds(text: string | undefined): number | undefined {
-  const match = /^(\d+(?:\.\d+)?)([smhd]?)$/.exec(text ?? "");
+  const match = SLEEP_SECONDS_RE.exec(text ?? "");
   if (!match) return undefined;
-  const scale = { "": 1, s: 1, m: 60, h: 3600, d: 86400 }[match[2] as "" | "s" | "m" | "h" | "d"];
+  const scale = SLEEP_SCALE[match[2] as "" | "s" | "m" | "h" | "d"];
   return Number(match[1]) * scale;
 }
 
@@ -316,15 +471,17 @@ const waiting = (seconds: number | undefined): RuleRead | undefined =>
 /// A file or path as its short name: `test/composer-quiet.test.tsx` is `composer-quiet`,
 /// `tests/test_api.py` is `test_api`.
 const shortName = (path: string) =>
-  (path.split("/").filter(Boolean).pop() ?? path)
-    .replace(/::.*$/, "")
-    .replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/, "")
-    .replace(/\.(?:[cm]?[jt]sx?|py)$/, "");
+  lastPathSegment(path).replace(SHORT_COLON_RE, "").replace(SHORT_TEST_EXT_RE, "").replace(SHORT_SRC_EXT_RE, "");
 
 export const titleCase = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /// The program `words` run (a path's basename).
-export const programOf = (words: readonly string[]) => (words[0] ?? "").split("/").pop() ?? "";
+export function programOf(words: readonly string[]): string {
+  const first = words[0];
+  if (!first) return "";
+  const slash = first.lastIndexOf("/");
+  return slash >= 0 ? first.slice(slash + 1) : first;
+}
 
 const testOrBuild = (testing: boolean, target: string | undefined): RuleRead =>
   target
@@ -335,8 +492,18 @@ const installing = (target: string | undefined): RuleRead =>
   target ? { key: "commandRules.installing", values: { target } } : { key: "commandRules.installingDeps" };
 
 /// A URL's host: `https://api.example.com/x` is `api.example.com`.
-const hostOf = (url: string | undefined) =>
-  url ? /^(?:[a-z][\w+.-]*:\/\/)?(?:[^@/]*@)?([^/:?#]+)/i.exec(url)?.[1] : undefined;
+const hostOf = (url: string | undefined) => (url ? HOST_OF_RE.exec(url)?.[1] : undefined);
+
+function cloneRepoName(source: string): string {
+  let end = source.length;
+  while (end > 0 && source.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return "";
+  const slash = source.lastIndexOf("/", end - 1);
+  const colon = source.lastIndexOf(":", end - 1);
+  const cut = slash > colon ? slash : colon;
+  const tail = cut >= 0 ? source.slice(cut + 1, end) : end === source.length ? source : source.slice(0, end);
+  return tail.endsWith(".git") ? tail.replace(GIT_SUFFIX_RE, "") : tail;
+}
 
 // ---- The rules -----------------------------------------------------------------------------------
 
@@ -349,13 +516,15 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     id: "sleep",
     program: "sleep",
     icon: "history",
-    read: (words) =>
-      waiting(
-        words.slice(1).reduce<number | undefined>((sum, word) => {
-          const seconds = sleepSeconds(word);
-          return seconds === undefined || sum === undefined ? undefined : sum + seconds;
-        }, 0),
-      ),
+    read: (words) => {
+      let sum = 0;
+      for (let i = 1; i < words.length; i += 1) {
+        const seconds = sleepSeconds(words[i]);
+        if (seconds === undefined) return undefined;
+        sum += seconds;
+      }
+      return waiting(sum);
+    },
   },
   {
     // `python3 -c "import time; time.sleep(560)"`, as agents wait without a shell `sleep`.
@@ -364,10 +533,8 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     icon: "history",
     read: (words) => {
       const code = flag(words, "-c");
-      const seconds = code ? /\btime\.sleep\(\s*(\d+(?:\.\d+)?)\s*\)/.exec(code)?.[1] : undefined;
-      return seconds && /^\s*(?:import time\s*[;\n]\s*)?time\.sleep\([^)]*\)\s*;?\s*$/.test(code!)
-        ? waiting(Number(seconds))
-        : undefined;
+      const seconds = code ? PY_SLEEP_TIME_RE.exec(code)?.[1] : undefined;
+      return seconds && PY_SLEEP_ONLY_RE.test(code!) ? waiting(Number(seconds)) : undefined;
     },
   },
   {
@@ -376,25 +543,27 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: "gh",
     icon: "git.pullrequest",
     read: (words) => {
-      const repo = flag(words, "-R", "--repo");
-      const valued = new Set(["-R", "--repo", "--match-head-commit", "-t", "--title", "-b", "--body", "-B", "--base"]);
-      if (words[1] === "pr" && (words[2] === "merge" || words[2] === "checks")) {
-        const pr = pullRequest(positionals(words, 2, valued)[0], repo);
+      const w1 = words[1];
+      const w2 = words[2];
+      if (w1 === "pr" && (w2 === "merge" || w2 === "checks")) {
+        const repo = flag(words, "-R", "--repo");
+        const pr = pullRequest(positionals(words, 2, GH_VALUED)[0], repo);
         if (!pr) return undefined;
-        return words[2] === "merge"
+        return w2 === "merge"
           ? { key: "commandRules.merging", values: { target: prName(pr) }, link: prLink(pr) }
           : words.includes("--watch")
             ? { key: "commandRules.waitChecks", values: { target: prName(pr) }, link: prLink(pr) }
             : undefined;
       }
-      if (words[1] === "pr" && words[2] === "create") return { key: "commandRules.openingPr" };
-      if (words[1] === "run" && words[2] === "watch") {
-        const id = positionals(words, 2, valued)[0];
+      if (w1 === "pr" && w2 === "create") return { key: "commandRules.openingPr" };
+      if (w1 === "run" && w2 === "watch") {
+        const repo = flag(words, "-R", "--repo");
+        const id = positionals(words, 2, GH_VALUED)[0];
         const owner = repo ? OWNER_REPO.exec(repo) : null;
         return {
           key: "commandRules.waitChecks",
           values: { target: owner ? owner[2]! : "CI" },
-          link: owner && id && /^\d+$/.test(id) ? github(owner[1]!, owner[2]!, `actions/runs/${id}`) : undefined,
+          link: owner && id && DIGITS_RE.test(id) ? github(owner[1]!, owner[2]!, `actions/runs/${id}`) : undefined,
         };
       }
       return undefined;
@@ -411,11 +580,11 @@ export const COMMAND_RULES: readonly CommandRule[] = [
       const at = words[1] === "-C" ? 3 : 1;
       const sub = words[at];
       if (sub === "push") {
-        const args = positionals(words, at, new Set(["-o", "--push-option", "--repo"]));
-        const ref = args[1]
-          ?.split(":")
-          .pop()
-          ?.replace(/^refs\/heads\//, "");
+        const args = positionals(words, at, GIT_PUSH_VALUED);
+        const rawRef = args[1];
+        const colon = rawRef ? rawRef.lastIndexOf(":") : -1;
+        const tail = rawRef ? (colon >= 0 ? rawRef.slice(colon + 1) : rawRef) : undefined;
+        const ref = tail ? tail.replace(REFS_HEADS_RE, "") : undefined;
         return ref && ref !== "HEAD" && !ref.startsWith("+")
           ? { key: "commandRules.pushingBranch", values: { branch: ref } }
           : { key: "commandRules.pushing" };
@@ -424,12 +593,8 @@ export const COMMAND_RULES: readonly CommandRule[] = [
       if (sub === "fetch") return { key: "commandRules.fetching" };
       if (sub === "commit") return { key: "commandRules.committing" };
       if (sub === "clone") {
-        const source = positionals(words, at, new Set(["-b", "--branch", "--depth", "--filter", "-o", "--origin"]))[0];
-        const name = source
-          ?.replace(/\/+$/, "")
-          .split(/[/:]/)
-          .pop()
-          ?.replace(/\.git$/, "");
+        const source = positionals(words, at, GIT_CLONE_VALUED)[0];
+        const name = source ? cloneRepoName(source) : "";
         return name ? { key: "commandRules.cloning", values: { target: name } } : undefined;
       }
       return undefined;
@@ -442,12 +607,25 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["until", "while"],
     icon: "history",
     read: (words) => {
-      const test = words.findIndex((word) => word === "[" || word === "[[" || word === "test");
+      let test = -1;
+      for (let i = 0; i < words.length; i += 1) {
+        const w = words[i];
+        if (w === "[" || w === "[[" || w === "test") {
+          test = i;
+          break;
+        }
+      }
       if (test < 0) return undefined;
-      const at = words.findIndex((word, index) => index > test && /^-[efsd]$/.test(word));
+      let at = -1;
+      for (let i = test + 1; i < words.length; i += 1) {
+        if (FILE_TEST_FLAG_RE.test(words[i]!)) {
+          at = i;
+          break;
+        }
+      }
       const file = at < 0 ? undefined : words[at + 1];
       if (!file || file === "]" || file === "]]") return undefined;
-      return { key: "commandRules.waitingForFile", values: { file: file.split("/").filter(Boolean).pop() ?? file } };
+      return { key: "commandRules.waitingForFile", values: { file: lastPathSegment(file) } };
     },
   },
   {
@@ -456,7 +634,15 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: "cargo",
     icon: "mode.build",
     read: (words) => {
-      const sub = words.find((word, index) => index > 0 && !word.startsWith("-") && !word.startsWith("+"));
+      let sub: string | undefined;
+      for (let i = 1; i < words.length; i += 1) {
+        const word = words[i]!;
+        const c = word.charCodeAt(0);
+        if (c !== 45 && c !== 43) {
+          sub = word;
+          break;
+        }
+      }
       if (sub === "install") return installing(positionals(words, 1).find((word) => word !== "install"));
       const testing = sub === "test" || sub === "nextest";
       if (!testing && sub !== "build" && sub !== "check" && sub !== "clippy") return undefined;
@@ -470,10 +656,10 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["bun", "npm", "pnpm", "yarn"],
     icon: "mode.build",
     read: (words) => {
-      const [sub, script] = [words[1], words[2]];
+      const sub = words[1];
+      const script = words[2];
       if (sub === "test" || ((sub === "run" || sub === "run-script") && script === "test")) {
-        const file =
-          sub === "test" ? positionals(words, 1, new Set(["--timeout", "-t", "--test-name-pattern"]))[0] : undefined;
+        const file = sub === "test" ? positionals(words, 1, JS_TEST_VALUED)[0] : undefined;
         return testOrBuild(true, file ? shortName(file) : undefined);
       }
       if (sub === "build" || (sub === "run" && script === "build")) return testOrBuild(false, undefined);
@@ -481,7 +667,7 @@ export const COMMAND_RULES: readonly CommandRule[] = [
         return installing(sub === "ci" ? undefined : positionals(words, 1)[0]);
       }
       // `yarn` alone installs.
-      if (programOf(words) === "yarn" && words.length === 1) return installing(undefined);
+      if (words.length === 1 && programOf(words) === "yarn") return installing(undefined);
       return undefined;
     },
   },
@@ -491,14 +677,16 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["pytest", "python", "python3"],
     icon: "mode.build",
     read: (words) => {
-      const module = programOf(words) === "pytest" ? "pytest" : flag(words, "-m");
-      const from = programOf(words) === "pytest" ? 0 : words.indexOf("-m") + 1;
-      const rest = words.slice(from);
+      const isPytest = programOf(words) === "pytest";
+      const module = isPytest ? "pytest" : flag(words, "-m");
+      if (module !== "pytest" && module !== "pip") return undefined;
+      const from = isPytest ? 0 : words.indexOf("-m") + 1;
+      const rest = from === 0 ? words : words.slice(from);
       if (module === "pytest") {
-        const file = positionals(rest, 0, new Set(["-k", "-m", "-n", "--maxfail", "-p"]))[0];
+        const file = positionals(rest, 0, PYTEST_VALUED)[0];
         return testOrBuild(true, file ? shortName(file) : undefined);
       }
-      if (module === "pip" && rest[1] === "install") return installing(positionals(rest, 1, new Set(["-r"]))[0]);
+      if (rest[1] === "install") return installing(positionals(rest, 1, PIP_VALUED)[0]);
       return undefined;
     },
   },
@@ -508,9 +696,10 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["pip", "pip3", "brew", "apt", "apt-get", "uv"],
     icon: "package",
     read: (words) => {
-      const at = programOf(words) === "uv" && words[1] === "pip" ? 2 : 1;
-      if (words[at] !== "install" && !(programOf(words) === "uv" && words[1] === "sync")) return undefined;
-      return installing(positionals(words, at, new Set(["-r", "--requirement", "-c"]))[0]);
+      const isUv = programOf(words) === "uv";
+      const at = isUv && words[1] === "pip" ? 2 : 1;
+      if (words[at] !== "install" && !(isUv && words[1] === "sync")) return undefined;
+      return installing(positionals(words, at, INSTALL_VALUED)[0]);
     },
   },
   {
@@ -520,7 +709,7 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     icon: "mode.build",
     read: (words) => {
       if (words[1] !== "test" && words[1] !== "build") return undefined;
-      const target = positionals(words, 1, new Set(["-run", "-o", "-tags", "-timeout", "-count", "-p"]))[0];
+      const target = positionals(words, 1, GO_VALUED)[0];
       const named = target && !target.startsWith("./...") && target !== "." ? shortName(target) : undefined;
       return testOrBuild(words[1] === "test", named);
     },
@@ -541,7 +730,14 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["make", "gmake"],
     icon: "mode.build",
     read: (words) => {
-      const target = positionals(words, 0, new Set(["-C", "-f", "-j"])).find((word) => !word.includes("="));
+      const pos = positionals(words, 0, MAKE_VALUED);
+      let target: string | undefined;
+      for (let i = 0; i < pos.length; i += 1) {
+        if (!pos[i]!.includes("=")) {
+          target = pos[i];
+          break;
+        }
+      }
       if (target === "test" || target === "check") return testOrBuild(true, undefined);
       return testOrBuild(false, target && target !== "all" ? target : undefined);
     },
@@ -552,29 +748,19 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: "xcodebuild",
     icon: "mode.build",
     read: (words) => {
-      if (words.includes("-version") || words.includes("-showsdks") || words.includes("-list")) return undefined;
-      const valued = new Set([
-        "-scheme",
-        "-project",
-        "-workspace",
-        "-destination",
-        "-configuration",
-        "-derivedDataPath",
-        "-only-testing",
-        "-skip-testing",
-        "-sdk",
-        "-resultBundlePath",
-        "-testPlan",
-      ]);
-      const actions = positionals(words, 0, valued);
+      for (let i = 0; i < words.length; i += 1) {
+        const w = words[i]!;
+        if (w === "-version" || w === "-showsdks" || w === "-list" || w.startsWith("-export")) return undefined;
+      }
+      const actions = positionals(words, 0, XCODEBUILD_VALUED);
       // Only a build or test reads as one; `clean`, `archive` or `-exportArchive` fall back.
-      const known = ["build", "test", "test-without-building", "build-for-testing"];
-      if (actions.some((action) => !known.includes(action))) return undefined;
-      if (words.some((word) => word.startsWith("-export"))) return undefined;
-      return testOrBuild(
-        actions.some((action) => action === "test" || action === "test-without-building"),
-        flag(words, "-scheme"),
-      );
+      let testing = false;
+      for (let i = 0; i < actions.length; i += 1) {
+        const action = actions[i]!;
+        if (!XCODEBUILD_KNOWN.has(action)) return undefined;
+        if (action === "test" || action === "test-without-building") testing = true;
+      }
+      return testOrBuild(testing, flag(words, "-scheme"));
     },
   },
   {
@@ -583,7 +769,13 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["curl", "wget"],
     icon: "link.web",
     read: (words) => {
-      const url = words.slice(1).find((word) => /^https?:\/\//i.test(word));
+      let url: string | undefined;
+      for (let i = 1; i < words.length; i += 1) {
+        if (HTTP_URL_RE.test(words[i]!)) {
+          url = words[i];
+          break;
+        }
+      }
       const host = hostOf(url);
       return host ? { key: "commandRules.fetchingFrom", values: { host } } : undefined;
     },
@@ -594,37 +786,20 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["docker", "podman", "docker-compose"],
     icon: "package",
     read: (words) => {
-      const valued = new Set([
-        "-t",
-        "--tag",
-        "-f",
-        "--file",
-        "-e",
-        "--env",
-        "-v",
-        "--volume",
-        "-p",
-        "--publish",
-        "--name",
-        "-w",
-        "--workdir",
-        "--network",
-        "--platform",
-        "--entrypoint",
-        "-u",
-        "--user",
-        "--build-arg",
-      ]);
-      if (words[1] === "build" || (words[1] === "buildx" && words[2] === "build")) {
+      const w1 = words[1];
+      if (w1 === "build" || (w1 === "buildx" && words[2] === "build")) {
         const tag = flag(words, "-t", "--tag");
-        return testOrBuild(false, tag ? tag.split(":")[0] : undefined);
+        const colon = tag ? tag.indexOf(":") : -1;
+        return testOrBuild(false, tag ? (colon >= 0 ? tag.slice(0, colon) : tag) : undefined);
       }
-      if (words[1] === "run") {
-        const image = positionals(words, 1, valued)[0];
-        return image ? { key: "commandRules.runningImage", values: { image: image.split("@")[0]! } } : undefined;
+      if (w1 === "run") {
+        const image = positionals(words, 1, DOCKER_VALUED)[0];
+        if (!image) return undefined;
+        const at = image.indexOf("@");
+        return { key: "commandRules.runningImage", values: { image: at >= 0 ? image.slice(0, at) : image } };
       }
-      if (words[1] === "pull") return positionals(words, 1)[0] ? { key: "commandRules.pulling" } : undefined;
-      if ((words[1] === "compose" && words[2] === "up") || (programOf(words) === "docker-compose" && words[1] === "up"))
+      if (w1 === "pull") return positionals(words, 1)[0] ? { key: "commandRules.pulling" } : undefined;
+      if ((w1 === "compose" && words[2] === "up") || (w1 === "up" && programOf(words) === "docker-compose"))
         return { key: "commandRules.startingContainers" };
       return undefined;
     },
@@ -635,38 +810,18 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     program: ["ssh", "mosh"],
     icon: "machine.remote",
     read: (words) => {
-      const valued = new Set([
-        "-p",
-        "-i",
-        "-o",
-        "-l",
-        "-F",
-        "-J",
-        "-L",
-        "-R",
-        "-D",
-        "-W",
-        "-E",
-        "-b",
-        "-c",
-        "-m",
-        "-S",
-        "-O",
-        "-Q",
-        "-w",
-        "-e",
-        "-I",
-        "-B",
-      ]);
       let index = 1;
-      while (index < words.length && words[index]!.startsWith("-")) index += valued.has(words[index]!) ? 2 : 1;
+      while (index < words.length && words[index]!.startsWith("-")) index += SSH_VALUED.has(words[index]!) ? 2 : 1;
       const target = words[index];
       if (!target) return undefined;
-      const host = target.replace(/^[^@]*@/, "");
-      const inner = words
-        .slice(index + 1)
-        .join(" ")
-        .trim();
+      const host = target.includes("@") ? target.replace(USER_AT_RE, "") : target;
+      const inner =
+        index + 1 < words.length
+          ? words
+              .slice(index + 1)
+              .join(" ")
+              .trim()
+          : "";
       return inner
         ? { key: "commandRules.onHost", values: { host }, inner }
         : { key: "commandRules.ssh", values: { host } };
@@ -677,15 +832,25 @@ export const COMMAND_RULES: readonly CommandRule[] = [
 /// The rules by program, and those that read every program, in order.
 type RuleIndex = { byProgram: Map<string, CommandRule[]>; any: CommandRule[] };
 
+function addProgramRule(byProgram: Map<string, CommandRule[]>, program: string, rule: CommandRule): void {
+  const list = byProgram.get(program);
+  if (list) list.push(rule);
+  else byProgram.set(program, [rule]);
+}
+
 function indexRules(rules: readonly CommandRule[]): RuleIndex {
   const index: RuleIndex = { byProgram: new Map(), any: [] };
-  for (const rule of rules) {
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i]!;
     if (rule.program === undefined) {
       index.any.push(rule);
       continue;
     }
-    for (const program of typeof rule.program === "string" ? [rule.program] : rule.program)
-      index.byProgram.set(program, [...(index.byProgram.get(program) ?? []), rule]);
+    if (typeof rule.program === "string") {
+      addProgramRule(index.byProgram, rule.program, rule);
+    } else {
+      for (let j = 0; j < rule.program.length; j += 1) addProgramRule(index.byProgram, rule.program[j]!, rule);
+    }
   }
   return index;
 }
@@ -701,10 +866,17 @@ const indexOf = (rules: readonly CommandRule[]) => {
 /// The first rule of `index` that reads `words`. Rules for this program and rules for every program
 /// keep their listed order between them.
 function firstRead(index: RuleIndex, words: readonly string[]): { rule: CommandRule; read: RuleRead } | undefined {
-  const candidates = index.any.length
-    ? [...(index.byProgram.get(programOf(words)) ?? []), ...index.any]
-    : (index.byProgram.get(programOf(words)) ?? []);
-  for (const rule of candidates) {
+  const byProgram = index.byProgram.get(programOf(words));
+  if (byProgram) {
+    for (let i = 0; i < byProgram.length; i += 1) {
+      const rule = byProgram[i]!;
+      const read = rule.read(words);
+      if (read) return { rule, read };
+    }
+  }
+  const any = index.any;
+  for (let i = 0; i < any.length; i += 1) {
+    const rule = any[i]!;
     const read = rule.read(words);
     if (read) return { rule, read };
   }
@@ -715,20 +887,39 @@ function firstRead(index: RuleIndex, words: readonly string[]): { rule: CommandR
 const WORD_MAX = 32;
 const clip = (word: string) => (word.length > WORD_MAX ? `${word.slice(0, WORD_MAX - 1)}…` : word);
 
+function lastPathSegment(word: string): string {
+  let end = word.length;
+  while (end > 0 && word.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return word;
+  const slash = word.lastIndexOf("/", end - 1);
+  return slash >= 0 ? word.slice(slash + 1, end) : end === word.length ? word : word.slice(0, end);
+}
+
 /// A command no rule knows: its program and its main argument (`npm run lint`, `python3 script.py`,
 /// `make`), a path shortened to its last part.
 export function fallbackLabel(words: readonly string[]): string | undefined {
   const program = programOf(words);
   if (!program) return undefined;
-  const parts = [program];
-  for (const word of words.slice(1)) {
-    if (word.startsWith("-") || ASSIGNMENT.test(word) || parts.length >= 3) break;
-    parts.push(word.includes("/") ? (word.split("/").filter(Boolean).pop() ?? word) : word);
+  let out = clip(program);
+  let count = 1;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (count >= 3 || word.charCodeAt(0) === 45 || ASSIGNMENT.test(word)) break;
+    const part = word.indexOf("/") >= 0 ? lastPathSegment(word) : word;
+    out += " " + clip(part);
+    count += 1;
     // A subcommand runner names what it runs next (`npm run lint`, `bun run dev`); anything else
     // stops at its main argument.
-    if (!["run", "exec", "x"].includes(word)) break;
+    if (word !== "run" && word !== "exec" && word !== "x") break;
   }
-  return parts.map(clip).join(" ");
+  return out;
+}
+
+function matchProgram(
+  words: readonly string[],
+  configured: readonly CommandRule[],
+): { rule: CommandRule; read: RuleRead } | undefined {
+  return (configured.length ? firstRead(indexOf(configured), words) : undefined) ?? firstRead(BUILT_IN, words);
 }
 
 /// What a rule makes of a command's program, if one knows it: the configured rules (`configured`,
@@ -738,7 +929,7 @@ export function ruleOf(
   configured: readonly CommandRule[] = [],
 ): { rule: CommandRule; read: RuleRead; setup: string } | undefined {
   const { words, setup } = mainProgram(command);
-  const match = (configured.length ? firstRead(indexOf(configured), words) : undefined) ?? firstRead(BUILT_IN, words);
+  const match = matchProgram(words, configured);
   return match ? { ...match, setup } : undefined;
 }
 
@@ -748,11 +939,11 @@ const TERSE_WORDS = 2;
 
 /// A description, or, when it is only a word or two (Claude's Monitor calls, which an agent names
 /// "hold" or "review result"), what the command does first and the agent's name for it after:
-/// "Waiting 14m · hold" (Leo, 2026-11-04, on a tray of lines reading "Command hold": "wtf are these
+/// "Waiting 14m · hold" (Leo, 2026-11-04, on a tray of lines reading "Command hold": "what are these
 /// holds"). A long description stays as it is; so does a short one when the command says no more
 /// (Claude named the task only by its description, which then stands for the command too).
 function describedLabel(description: string, command: string, reading: string | undefined): string {
-  if (description.split(/\s+/).length > TERSE_WORDS) return description;
+  if (description.split(WHITESPACE_RE).length > TERSE_WORDS) return description;
   if (!reading || command.trim() === description) return description;
   if (reading.toLowerCase() === description.toLowerCase()) return reading;
   return `${reading} · ${description}`;
@@ -770,7 +961,8 @@ export function commandRead(
   configured: readonly CommandRule[] = [],
   depth = 0,
 ): CommandRead {
-  const match = ruleOf(command.command, configured);
+  const { words, setup } = mainProgram(command.command);
+  const match = matchProgram(words, configured);
   const description = command.description?.trim();
   // A command run inside this one (`ssh HOST CMD`) is named by the same rules.
   const inner: CommandRead | undefined =
@@ -782,7 +974,7 @@ export function commandRead(
   // A setup step's substitution runs work (`SHA=$(git rev-parse HEAD); cmux-ci run …`): it stays
   // named before the rule's words, as commandWorkLabel.ts names it (#34679). One in the program's
   // own arguments (`--key x-$(date +%s)`) is part of what the rule reads.
-  const setupWork = match?.setup ? commandWorkLabel(match.setup) : undefined;
+  const setupWork = match && setup ? commandWorkLabel(setup) : undefined;
   const ruled = !match
     ? undefined
     : "text" in match.read
@@ -791,7 +983,7 @@ export function commandRead(
   const reading =
     (ruled && setupWork ? `${setupWork} · ${ruled}` : ruled) ||
     commandWorkLabel(command.command.trim()) ||
-    fallbackLabel(programWords(command.command));
+    fallbackLabel(words);
   const label = description ? describedLabel(description, command.command, reading) : reading || command.command;
   const link = match?.read.link ?? inner?.link;
   return {

@@ -72,6 +72,7 @@ use tokio::time::Instant;
 
 use crate::pacing::Priority;
 use crate::ultra_auto::{LossMeter, LossSample};
+use crate::ultra_loss::InboundLoss;
 use crate::underlay::{DueProbes, Origin, Received, Underlay};
 
 /// First byte of a parity datagram. WireGuard messages start with 1 to 4 and
@@ -184,7 +185,7 @@ pub const MEDIA_REPAIR_ENV: &str = "CMUX_WG_ULTRA_MEDIA_REPAIR";
 
 /// Whether media follows its class's repair rule ([`MEDIA_REPAIR_ENV`]). Read
 /// once per process.
-fn media_follows_class() -> bool {
+pub(crate) fn media_follows_class() -> bool {
     static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CLASS.get_or_init(|| media_follows_class_from(std::env::var(MEDIA_REPAIR_ENV).ok().as_deref()))
 }
@@ -437,6 +438,20 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
+    /// Segments the stack sent again that Auto was told of, and those of them taken back as
+    /// not loss after all; counters skipped and known lost on the way in. All since the
+    /// tunnel started ([`UltraUnderlay::note_pass`]).
+    pub resent: AtomicU64,
+    pub taken_back: AtomicU64,
+    pub lost: AtomicU64,
+    pub gaps: AtomicU64,
+    /// The connection with the most data queued behind its delay window, as of the last
+    /// pass: that window, its bytes on the wire and its segments queued (zero with none).
+    pub held_window: AtomicU64,
+    pub held_flight: AtomicU64,
+    pub held_queued: AtomicU64,
+    /// The repair data's turns, on or off, numbered and kept ([`RepairState`]).
+    pub repair: tokio::sync::watch::Sender<pass::RepairTurns>,
 }
 
 /// A snapshot of [`UltraCounters`].
@@ -449,6 +464,13 @@ pub struct UltraStats {
     pub overhead_bytes: u64,
     pub data_bytes: u64,
     pub auto_on: u64,
+    pub resent: u64,
+    pub taken_back: u64,
+    pub lost: u64,
+    pub gaps: u64,
+    pub held_window: u64,
+    pub held_flight: u64,
+    pub held_queued: u64,
 }
 
 impl UltraCounters {
@@ -461,6 +483,13 @@ impl UltraCounters {
             overhead_bytes: self.overhead_bytes.load(Ordering::Relaxed),
             data_bytes: self.data_bytes.load(Ordering::Relaxed),
             auto_on: self.auto_on.load(Ordering::Relaxed),
+            resent: self.resent.load(Ordering::Relaxed),
+            taken_back: self.taken_back.load(Ordering::Relaxed),
+            lost: self.lost.load(Ordering::Relaxed),
+            gaps: self.gaps.load(Ordering::Relaxed),
+            held_window: self.held_window.load(Ordering::Relaxed),
+            held_flight: self.held_flight.load(Ordering::Relaxed),
+            held_queued: self.held_queued.load(Ordering::Relaxed),
         }
     }
 
@@ -488,33 +517,6 @@ pub(crate) fn data_id(datagram: &[u8]) -> Option<([u8; 4], u64)> {
 /// handshake, and the responder cannot send until it arrives.
 fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
-}
-
-/// Datagrams the loss window spans before it halves.
-const LOSS_WINDOW: u64 = 2000;
-
-/// Loss on the way in over a recent window of datagrams: `lost` of `total`,
-/// both halved when `total` passes [`LOSS_WINDOW`].
-#[derive(Debug, Default, Clone, Copy)]
-struct LossWindow {
-    lost: u64,
-    total: u64,
-}
-
-impl LossWindow {
-    fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
-        if self.total > LOSS_WINDOW {
-            self.lost /= 2;
-            self.total /= 2;
-        }
-    }
-
-    /// Measured loss is above 1 %.
-    fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
-    }
 }
 
 /// The data datagrams of the group being sent.
@@ -569,9 +571,12 @@ fn parity_datagrams(group: &Group, k: u8, m: u8) -> Vec<Vec<u8>> {
 /// keeps the group's datagrams and parity within that many times its data
 /// bytes by sending fewer parities, at least one. XOR parity needs no cap:
 /// each member is in one subgroup, so it is at most 2x the bytes.
-fn rs_parity_datagrams(group: &Group, k: u8, m: u8, cap: Option<u32>) -> Vec<Vec<u8>> {
+///
+/// `most`: no more parities than that (none at 0: the bulk class's budget,
+/// [`UltraUnderlay::bulk_parities`]).
+fn rs_parity_datagrams(group: &Group, k: u8, m: u8, cap: Option<u32>, most: usize) -> Vec<Vec<u8>> {
     let members = group.ciphertexts.len();
-    let mut parities = UltraMode::rs_parities_for(k, m, members);
+    let mut parities = UltraMode::rs_parities_for(k, m, members).min(most);
     if let Some(cap) = cap {
         parities = parities.min(rs_parity_budget(&group.ciphertexts, cap));
     }
@@ -835,10 +840,15 @@ pub(crate) struct UltraUnderlay {
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
-    window: LossWindow,
+    /// It also holds the loss reports each way (RFD 0164 B6).
+    window: InboundLoss,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
+    /// The pacer holds data it will release on its own clock ([`UltraUnderlay::hold_bulk`]).
+    holding: bool,
+    /// Repair bytes the bulk class may still send ([`UltraUnderlay::bulk_parities`]).
+    bulk_credit: i64,
     received: Kept,
     /// Rebuild from parity: on when this side sends FEC or the peer does.
     /// While off, only datagrams Auto's floor protects are kept.
@@ -871,6 +881,7 @@ impl UltraUnderlay {
         counters: Arc<UltraCounters>,
     ) -> Self {
         let mode = mode.normalized();
+        let reorders = inner.reorders();
         Self {
             inner,
             decoding: matches!(mode, UltraMode::Fec { .. } | UltraMode::Rs { .. }),
@@ -878,10 +889,12 @@ impl UltraUnderlay {
             configured: mode,
             metered: false,
             floor: false,
-            meter: LossMeter::default(),
-            window: LossWindow::default(),
+            meter: LossMeter::on_carrier(reorders),
+            window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
+            holding: false,
+            bulk_credit: 0,
             received: Kept::default(),
             pending: VecDeque::new(),
             trusted: Vec::new(),
@@ -894,15 +907,10 @@ impl UltraUnderlay {
         }
     }
 
-    /// Measurement only: the parity datagrams `poll_recv` consumed since the
-    /// last call, by wire size (empty unless a receive tap is set).
-    pub(crate) fn take_tapped_parity(&mut self) -> Vec<usize> {
-        std::mem::take(&mut self.tapped_parity)
-    }
-
     /// Carry on over a new carrier after a network change; the mode stays.
     pub(crate) fn replace(&mut self, inner: Box<dyn Underlay>) {
         self.close_group();
+        self.meter.set_reorders(inner.reorders());
         self.inner = inner;
         self.rebuilt.clear();
         self.pending.clear();
@@ -946,11 +954,24 @@ impl UltraUnderlay {
             // (49.5 on-time fps) against 2 (59.4) for 1.8x to 2x parity bytes.
             None => true,
             Some(Priority::Media) if !media_follows_class() => true,
-            Some(priority) => priority.braid_class().repairs_at(|| {
-                self.fold_loss();
-                self.window.above_one_percent()
-            }),
+            Some(priority) => priority.braid_class().repairs_at(|| self.class_loss(priority)),
         }
+    }
+
+    /// The loss a class's repair rule reads: above 1 % on the way in, and
+    /// for media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report.
+    fn class_loss(&mut self, priority: Priority) -> bool {
+        self.fold_loss();
+        self.window.lossy_for(priority == Priority::Media)
+    }
+
+    /// Take the peer's latest report of its loss on the way in, and return
+    /// whether to tell the peer this side loses media on the way in (media's line)
+    /// ([`InboundLoss::report`]).
+    pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
+        self.fold_loss();
+        self.window.set_peer(peer_lossy);
+        self.window.report()
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
@@ -1035,6 +1056,40 @@ impl UltraUnderlay {
     }
 
     fn close_group(&mut self) {
+        self.close_group_at(false);
+    }
+
+    /// The most parities a bulk group cut short by another class may send, and the charge
+    /// for them.
+    ///
+    /// A group holds consecutive datagrams of one class, so a transfer whose datagrams leave
+    /// between others (the ACKs of what the peer sends, keystrokes) is cut into groups of one
+    /// or two, and each was sent the two parities a short group gets: twice a lone
+    /// datagram's bytes. Measured on a 1.5 Mbit/s path with nothing lost: 5.07 MB of repair
+    /// beside 3.57 MB of an upload, which took 79.8 s for 27 s. So a group another class cut
+    /// pays its parity from what the transfer's data earned, the mode's `parity / group` of
+    /// its bytes (a half): a full group still gets its two parities, a lone datagram one every
+    /// second time.
+    ///
+    /// A group that closes at the end of a pass with nothing held by the pacer is not one of
+    /// those and is not charged ([`Self::close_group_at`]).
+    fn bulk_parities(&mut self, group: &Group, k: u8, m: u8) -> usize {
+        let parity = (PARITY_HEADER + group.ciphertexts.iter().map(Vec::len).max().unwrap_or(0))
+            .max(1) as i64;
+        let earned: usize =
+            group.ciphertexts.iter().map(|member| PARITY_HEADER + member.len()).sum();
+        self.bulk_credit += (earned * usize::from(m) / usize::from(k).max(1)) as i64;
+        let most = usize::try_from(self.bulk_credit / parity).unwrap_or(0).min(usize::from(m));
+        self.bulk_credit = (self.bulk_credit - most as i64 * parity).min(2 * parity);
+        most
+    }
+
+    /// [`Self::close_group`]; `end`: the pass ended with nothing more of the flow held. Such a
+    /// group gets the parities a group of its size always got, outside the bulk class's budget:
+    /// they are the last of a flight, where a loss otherwise waits for a timeout. Paid from
+    /// the budget instead (one parity, lent), a download through a link it fills took 1.98
+    /// times as long as with repair off where it had taken 1.38 (`tests/ultra_saturated.rs`).
+    fn close_group_at(&mut self, end: bool) {
         let Some(group) = self.group.take() else { return };
         let mode = if self.mode == UltraMode::Off && self.floor { FLOOR_MODE } else { self.mode };
         let mode = if group.priority == Some(Priority::Bulk) { mode.for_bulk() } else { mode };
@@ -1046,7 +1101,12 @@ impl UltraUnderlay {
                 } else {
                     (self.mode != self.configured).then_some(MAX_AGREED_OVERHEAD)
                 };
-                rs_parity_datagrams(&group, k, m, cap)
+                let most = if group.priority == Some(Priority::Bulk) && !end {
+                    self.bulk_parities(&group, k, m)
+                } else {
+                    usize::MAX
+                };
+                rs_parity_datagrams(&group, k, m, cap, most)
             }
             UltraMode::Off | UltraMode::Duplicate { .. } => return,
         };
@@ -1078,7 +1138,7 @@ impl UltraUnderlay {
     /// True when this turned repair on (the mode was off): the tunnel's TCP
     /// then stops counting losses of what was already in flight as
     /// congestion ([`crate::tcp_stack::TcpStack::link_repairs_losses`]).
-    pub(crate) fn set_mode(&mut self, mode: UltraMode) -> bool {
+    pub(super) fn switch_mode(&mut self, mode: UltraMode) -> bool {
         let mode = mode.normalized();
         if mode == self.mode {
             return false;
@@ -1119,11 +1179,6 @@ impl UltraUnderlay {
         if let Some((index, _)) = self.staged {
             self.meter.off_path(index, counters);
         }
-    }
-
-    /// Auto turned the repair data on.
-    pub(crate) fn count_auto_on(&self) {
-        UltraCounters::add(&self.counters.auto_on, 1);
     }
 
     fn on_parity(&mut self, datagram: &[u8], origin: Origin) {
@@ -1295,7 +1350,7 @@ impl Underlay for UltraUnderlay {
     /// The driver flushes at the end of every pass: a pass's datagrams are
     /// one group, so its parity leaves right behind them.
     fn flush(&mut self) {
-        self.close_group();
+        self.end_pass();
         self.inner.flush();
     }
 
@@ -1384,10 +1439,22 @@ impl Underlay for UltraUnderlay {
         self.inner.take_path_change()
     }
 
+    fn moved_to_new_route(&self) -> bool {
+        self.inner.moved_to_new_route()
+    }
+
+    fn reorders(&self) -> bool {
+        self.inner.reorders()
+    }
+
     fn peer_hint(&self) -> Option<SocketAddr> {
         self.inner.peer_hint()
     }
 }
+
+#[path = "ultra_pass.rs"]
+mod pass;
+pub use pass::{RepairState, RepairWatch, RepairWhy};
 
 #[cfg(test)]
 #[path = "ultra_tests.rs"]

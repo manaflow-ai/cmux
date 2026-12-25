@@ -24,13 +24,8 @@ pub(super) async fn run(
     let src = connect(true).await?;
     // A move this machine began whose client went away is ended first (`move_end.rs`).
     super::move_end::reclaim_dead_moves(&journal_dir()).await;
-    let dst = Client::connect(to).await?;
-    let dst_init = dst
-        .request(
-            method::INITIALIZE,
-            json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer"}}),
-        )
-        .await?;
+    let dst = Client::connect_named(to, "acpmux-transfer").await?;
+    let dst_init = dst.init_reply();
     let id = resolve_id(&src, session).await?;
     // The source asks the target itself if this client goes away midway (`hub/transfer_watch.rs`).
     let socket = std::path::absolute(to)?;
@@ -74,6 +69,10 @@ pub(super) struct Begun {
     /// (`tool_in_flight`, `compacting`): the move receipt names them, so a turn that ended while
     /// the move waited reads apart from one the move lost.
     pub(super) waits: Vec<&'static str>,
+    /// True when the caller's peer config or fleet registry marks the move target as a dedicated
+    /// VM boundary (`vmBoundary: true`). Sent on `_acpmux/transfer_receive` so a Linux Home VM
+    /// preserves `full-access` / `approve-all` on arrival without loosening macOS or Web guards.
+    pub(super) vm_boundary: bool,
 }
 
 /// A prefix of the chat staged on the target before the freeze (`hub/transfer_precopy.rs`).
@@ -146,7 +145,7 @@ pub(super) const TOOL_WAIT: std::time::Duration = std::time::Duration::from_secs
 const TOOL_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// [`begin_move`] for a chat whose turn may be running, which moves with it (Leo, 2026-11-21:
-/// "you're supposed to be able to move shit while it's running. that's teh whole point."). The
+/// "you're supposed to be able to move stuff while it's running. that's teh whole point."). The
 /// begin stops the turn only between its tool calls (`atToolBoundary`, `hub/transfer_out.rs`
 /// `TurnCut`): every tool result is then in the agent's transcript, which the bundle carries,
 /// and the turn's continuation goes on from there on the target. While a call runs (a build, a
@@ -254,6 +253,7 @@ async fn begin_with(
         history_after,
         begun_at,
         waits: Vec::new(),
+        vm_boundary: false,
     })
 }
 
@@ -337,12 +337,6 @@ pub(super) async fn whole_freeze_refusal(src: &mut MoveEnd<'_>, id: &str) -> Res
 
 pub(super) fn refused_as(e: &anyhow::Error, code: &str) -> bool {
     format!("{e:#}").contains(code)
-}
-
-/// Whether a daemon's `initialize` or `_acpmux/status` reply lists pre-copy.
-pub(super) fn lists_precopy(reply: &Value, pointer: &str) -> bool {
-    let ids = reply.pointer(pointer).and_then(Value::as_array);
-    ids.is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_PRECOPY))
 }
 
 /// The chat's history as of now staged on `dst`, with no freeze, when both daemons list
@@ -595,6 +589,9 @@ async fn finish_noted(
     if let Some(name) = &begun.as_harness {
         receive_params.set("asHarness", json!(name));
     }
+    if begun.vm_boundary {
+        receive_params.set("vmBoundary", json!(true));
+    }
     let receive = dst.call("_acpmux/transfer_receive", receive_params, Wait::Page, false);
     let receive = match receive.await {
         Ok(receive) => receive,
@@ -731,18 +728,17 @@ async fn abort_end(src: &mut MoveEnd<'_>, id: &str, begun: &Begun, e: anyhow::Er
     }
 }
 
-/// Whether the target took this move (its log has the `transferred_in` of `transfer_id`); `None`
-/// when it cannot say.
+/// Whether the target took this move (its log has a daemon-authored `transferred_in` of
+/// `transfer_id`); `None` when it cannot say.
 async fn landed(dst: &mut MoveEnd<'_>, id: &str, transfer_id: &str) -> Option<bool> {
     let kinds = json!({"sessionId": id, "afterSeq": 0, "kinds": ["transferred_in"]});
     match dst.call(method::MUX_EVENTS, kinds, Wait::Page, true).await {
-        Ok(page) => Some(
-            field(&page, "events")
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|e| *field(field(e, "msg"), "transferId") == transfer_id),
-        ),
+        Ok(page) => Some(field(&page, "events").as_array().into_iter().flatten().any(|e| {
+            // The daemon's own records only: an agent's update may carry any kind.
+            *field(e, "dir") == "mux"
+                && *field(e, "kind") == "transferred_in"
+                && *field(field(e, "msg"), "transferId") == transfer_id
+        })),
         Err(e) => {
             let m = e.to_string().to_lowercase();
             (m.contains("no session") || m.contains("not found")).then_some(false)
@@ -808,14 +804,13 @@ pub(super) async fn connect_target(
     socket: &str,
 ) -> Result<(Option<crate::ssh_forward::Forward>, std::sync::Arc<Client>, Value)> {
     let (forward, dst) = if ssh.is_empty() {
-        (None, Client::connect(std::path::Path::new(socket)).await?)
+        (None, Client::connect_named(std::path::Path::new(socket), "acpmux-move").await?)
     } else {
         let forward = crate::ssh_forward::Forward::open(ssh, socket).await?;
-        let dst = Client::connect(&forward.local).await?;
+        let dst = Client::connect_named(&forward.local, "acpmux-move").await?;
         (Some(forward), dst)
     };
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}});
-    let dst_init = dst.request(method::INITIALIZE, init).await?;
+    let dst_init = dst.init_reply();
     Ok((forward, dst, dst_init))
 }
 

@@ -26,6 +26,10 @@ pub struct Engine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_model: Option<String>,
@@ -88,6 +92,10 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective: Option<Engine>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_harness: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compactor_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_model: Option<String>,
@@ -115,6 +123,15 @@ pub struct Titles {
     pub default_harness: String,
     pub default_model: String,
     pub default_effort: String,
+    /// The model row that stands for what runs while no model is chosen, so a picker selects it
+    /// instead of a "Default" item: the row of the release Default runs. Never infer it
+    /// from menu order, which groups releases by family.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing_model: Option<String>,
+    /// The effort level that stands for what runs while no effort is chosen: the brain's, else the
+    /// model's default, else Medium, else the first level. None when one is chosen or none is offered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing_effort: Option<String>,
     pub offers_fast: bool,
 }
 
@@ -146,21 +163,38 @@ pub fn titles(
         }
     }
     let engine = snapshot.effective.as_ref();
-    let default_runs: Option<String> =
-        engine.and_then(|engine| engine.model.clone()).or_else(|| {
+    let default_runs: Option<String> = engine
+        .and_then(|engine| engine.model.clone())
+        .filter(|id| !id.is_empty() && id != "default")
+        .or_else(|| {
             snapshot
                 .models
                 .iter()
                 .find(|model| model.id == "default")
                 .and_then(|model| model.resolved_model.clone())
+                .filter(|id| !id.is_empty() && id != "default")
         });
     let running = snapshot
         .model
         .clone()
         .or_else(|| default_runs.clone())
         .and_then(|id| release_of(&id, &snapshot.models));
+    // Default on a harness whose list names no default release (Claude Code's): the efforts of
+    // the first model the menu lists that takes any, as Meet Chief does for a harness it does
+    // not run yet, never every level acpmux maps ("minimal" is no Claude level). A model the
+    // brain names but the list lacks keeps the brain's list.
+    let takes_from = running.or_else(|| {
+        let names_none = default_runs.as_deref().is_none_or(|id| id == "default");
+        if snapshot.model.is_some() || !names_none {
+            return None;
+        }
+        menu.items.iter().find_map(|item| {
+            release_of(&item.value, &snapshot.models)
+                .filter(|release| release.efforts.as_ref().is_some_and(|levels| !levels.is_empty()))
+        })
+    });
     let takes: Option<Vec<String>> =
-        running.and_then(|running| running.efforts.clone()).map(|levels| {
+        takes_from.and_then(|running| running.efforts.clone()).map(|levels| {
             if snapshot.efforts.is_empty() {
                 levels
             } else {
@@ -169,7 +203,7 @@ pub fn titles(
         });
     let levels =
         takes.filter(|levels| !levels.is_empty()).unwrap_or_else(|| snapshot.efforts.clone());
-    let efforts = levels
+    let efforts: Vec<Pick> = levels
         .into_iter()
         .map(|level| Pick { title: strings.effort_title(&level), value: level })
         .collect();
@@ -202,6 +236,31 @@ pub fn titles(
     let level_default = engine
         .and_then(|engine| engine.effort.clone())
         .or_else(|| running.and_then(|running| running.default_effort.clone()));
+    let standing_model = if snapshot.model.is_some() {
+        None
+    } else {
+        default_runs.as_deref().map(|id| {
+            row_of(id, &models, &snapshot.models).unwrap_or_else(|| {
+                // A running release missing from a stale catalog still needs its own row.
+                models.push(Pick {
+                    value: id.to_owned(),
+                    title: display_name_of(id, &snapshot.models, strings),
+                });
+                id.to_owned()
+            })
+        })
+    };
+    let standing_effort = if snapshot.effort.is_some() {
+        None
+    } else {
+        let offered = |level: &str| efforts.iter().any(|pick| pick.value == level);
+        level_default
+            .clone()
+            .or_else(|| takes_from.and_then(|model| model.default_effort.clone()))
+            .filter(|level| offered(level))
+            .or_else(|| offered("medium").then(|| "medium".to_owned()))
+            .or_else(|| efforts.first().map(|pick| pick.value.clone()))
+    };
     let effort_default = if snapshot.effort.is_none() { level_default } else { None }
         .map(|level| strings.effort_title(&level));
     Titles {
@@ -212,8 +271,23 @@ pub fn titles(
         default_harness: default_titled(harness_default.as_deref(), strings),
         default_model: default_titled(model_default.as_deref(), strings),
         default_effort: default_titled(effort_default.as_deref(), strings),
+        standing_model,
+        standing_effort,
         offers_fast,
     }
+}
+
+/// The row of `models` for model `id`: the row with that value, else the row of the same release
+/// (`opus` for `claude-opus-5-5`).
+fn row_of(id: &str, models: &[Pick], catalog: &[Model]) -> Option<String> {
+    if let Some(pick) = models.iter().find(|pick| pick.value == id) {
+        return Some(pick.value.clone());
+    }
+    let release = release_of(id, catalog)?;
+    models
+        .iter()
+        .find(|pick| release_of(&pick.value, catalog).is_some_and(|row| row.id == release.id))
+        .map(|pick| pick.value.clone())
 }
 
 // MARK: Errors
@@ -504,6 +578,8 @@ pub fn engine_choice(choice: &Value, profile: &Value, route_configured: bool) ->
         speed: text(choice, "speed"),
         avatar: filled(text(profile, "avatar")),
         route_configured,
+        compactor_harness: text(choice, "compactor_harness"),
+        compactor_model: text(choice, "compactor_model"),
         classifier_harness: text(choice, "classifier_harness"),
         classifier_model: text(choice, "classifier_model"),
         classifier_prompt: text(choice, "classifier_prompt"),
@@ -520,7 +596,15 @@ pub fn snapshot_offering(snapshot: &Snapshot, report: &Report) -> Snapshot {
     out.efforts = report.offered.efforts.clone();
     out.speeds = report.offered.speeds.clone();
     out.effective = Some(report.engine.clone());
+    // The local file was read before the round trip and may already be stale.
+    // Keep an inherited model implicit so opening the picker never pins it.
     let choice = &report.choice;
+    out.model = choice.model.clone();
+    out.harness = choice.harness.clone();
+    out.effort = choice.effort.clone();
+    out.speed = choice.speed.clone();
+    out.compactor_harness = choice.compactor_harness.clone();
+    out.compactor_model = choice.compactor_model.clone();
     if choice.classifier_harness.is_some()
         || choice.classifier_model.is_some()
         || choice.classifier_prompt.is_some()

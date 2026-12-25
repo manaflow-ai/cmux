@@ -191,6 +191,7 @@ const PROFILES: Extract<ImportRow, { kind: "profile" }>[] = [
   {
     kind: "profile",
     id: "meridian/Default",
+    browser: "safari",
     browserName: "Meridian",
     profileName: null,
     icon: appIcon("#0f9d9a", "M"),
@@ -232,11 +233,14 @@ const importer = (over: Partial<ImportState> = {}): ImportState => ({
 export type ImportFixture =
   | "idle"
   | "crowded"
+  | "chromeProfiles"
   | "detecting"
   | "ready"
   | "noBrowsers"
   | "importing"
   | "finished"
+  | "signInsFailed"
+  | "emptyImport"
   | "failed"
   | "access"
   | "accessRefused"
@@ -255,6 +259,18 @@ function importStateFor(kind: ImportFixture): { importer: ImportState; footer: O
       };
     case "ready":
       return { importer: importer(), footer: footer({ primary: "import" }) };
+    case "chromeProfiles":
+      return {
+        importer: importer({
+          rows: ["Personal", "Work (Profile 1)", "Work (Profile 2)", "School"].map((profileName, index) => ({
+            ...PROFILES[0]!,
+            id: `chrome/${index}`,
+            browserName: "Google Chrome",
+            profileName,
+          })),
+        }),
+        footer: footer({ primary: "import" }),
+      };
     case "crowded":
       // The worst list: a Full Disk Access row first, a long profile name, more rows than fit, one
       // kind checked, and the passwords CSV offered (the footer's menu).
@@ -342,6 +358,27 @@ function importStateFor(kind: ImportFixture): { importer: ImportState; footer: O
         }),
         footer: footer({ primary: "done" }),
       };
+    case "signInsFailed":
+    case "emptyImport": {
+      const partial = kind === "signInsFailed";
+      const counts = { ...zero, bookmarks: partial ? 42 : 0 };
+      return {
+        importer: importer({
+          phase: "finished",
+          editable: false,
+          rows: [{ ...PROFILES[0]!, state: { kind: "done", counts } }],
+          summary: {
+            counts,
+            passwordsSkipped: 0,
+            passwordsConflicts: 0,
+            passwordsNotRead: false,
+            cookiesNotRead: partial,
+            someFailed: false,
+          },
+        }),
+        footer: footer({ primary: "done" }),
+      };
+    }
     case "failed":
       return {
         importer: importer({ phase: "failed", failure: "The import stopped: the disk is full.", editable: true }),

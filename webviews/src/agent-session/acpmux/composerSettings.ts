@@ -5,19 +5,17 @@
 // composer's button row offers Show. The page sets the value at once and asks the host to write it
 // (`pane.showContextUsage`, `pane.showDictation`), which pushes it back, also on the next launch.
 // `agentPane.attachmentView` rides the same event as `attachmentView`: how pictures and files show
-// in every composer and in sent messages, "strip" (in a row over the text, the default: one place for
-// an attachment, Leo 2026-11-25) or "inline" (in the text where each was added, chosen from the
-// composer's right-click). "both" (text and row, which showed each attachment twice) reads as "strip".
-// It is only a look: a draft's text, its attachment marks and their order are the same in every
-// view, so switching never changes what is sent. Anything else reads as "strip".
-// One value, three writers, no precedence: Settings' Attachment View, the composer's right-click
-// (composer/attachmentViewMenu.ts) and a sent prompt's right-click (Swift AgentPaneContextMenu
-// `attachmentViewRows`, `chat.menu.attachmentView`) each write `agentPane.attachmentView`, so the
-// last pick wins and every composer, New Tab and every sent message follow it at once. No view
-// keeps one per message. Each view puts an attachment in one place (Leo, 2026-11-27: inline was
-// showing "inline + top bar"): "inline", in the text where it was placed, and one with no recorded
-// place at the end of its message, never in a row over it; "strip", in the row over the text and
-// never in it. A message of attachments alone draws them alone in either.
+// in every composer and in sent messages, "inline" (in the text where each was added, the default)
+// or "strip" (in a row over the text, chosen in Settings). "both" (text and
+// row, which showed each attachment twice) reads as "inline". It is only a look: a draft's text,
+// its attachment marks and their order are the same in every view, so switching never changes what
+// is sent. Anything else reads as "inline".
+// One writer: Settings' Attachment View (General > Agent Chat; the right-click menus no longer offer
+// it, #76346) writes `agentPane.attachmentView`, and every composer, New Tab and every sent message
+// follow it at once. No view keeps one per message. Each view puts an attachment in one place
+// (Leo, 2026-11-27: inline was showing "inline + top bar"): "inline", in the text where it was
+// placed, and one with no recorded place at the end of its message, never in a row over it; "strip",
+// in the row over the text and never in it. A message of attachments alone draws them alone in either.
 // `agentPane.composerVimKeys` (`composerVimKeys`) is off by default: on, the chat's prompt takes the minimal
 // modal vim of composer/vimKeys.ts (Esc for normal mode); off, the composer never reads those keys.
 // `agentPane.scrollToBottomOnSend` is on by default and preserves the existing send-to-latest
@@ -34,6 +32,9 @@
 // `harnessSwitch` is Debug Settings' "Allow switching harness in a started chat" (Swift
 // AgentPaneTunables.harnessSwitchInStartedChat, off by default; no cmux.json key): off, a chat with
 // a message keeps its harness and its model menu lists that harness's models alone (ComposerPickers).
+// `boundedChatWindow` is an optional agent-chat history window (off by default; no cmux.json key):
+// when enabled, a daemon offering `turn-window-v1` serves older history in whole-turn windows and
+// the scrollbar follows the loaded window. The host may set it through the same composer event.
 // `showMachineLoadWarnings` is the user setting for the Computer menu's cached host-health detail.
 // `composerRing` is `agentPane.composerRing` ("context" by default): what the ring at the end of the
 // quiet row shows, the chat's context window or the account's plan usage limits (5-hour, weekly;
@@ -57,15 +58,13 @@
 // every chat; empty keeps cmux's own. A profile sets its reference app's (examples/looks/t3code).
 // `followUpMode` is `agentPane.followUpMode` ("steer" by default): what Return and Send do with a
 // message sent while an agent that steers is mid-turn, "steer" it into the turn or "queue" it for after
-// (followUpMode.ts); ⌘Return does the other. Anything else reads as "steer".
+// (followUpMode.ts); ⌘Return does the other. The composer and Send right-click menus ask the host to
+// write it (`pane.setFollowUpMode {mode}`). Anything else reads as "steer".
 // `cloudEnvironments` is the launch flag CLOUD_ENVIRONMENTS_ENABLED (Swift
 // AgentPaneCloudEnvironmentsFlag, read from the bundle's LSEnvironment, else the launch
 // environment; no cmux.json key): on, a Cloud start names the environment Settings > Cloud > Default
 // Image picked (chatCloudEnvironment.ts). On by default, as the host's flag is: only the host's
 // `false` (CLOUD_ENVIRONMENTS_ENABLED=0 or false) turns it off, and every Cloud start runs on Auto.
-// `cloudLeaseOnOpen` is the launch flag CLOUD_LEASE_ON_OPEN (Swift AgentPaneCloudLeaseOnOpenFlag): on, a
-// composer that opens with Cloud already its target leases its machine at open (cloudComposeReservation.ts
-// `opened`). On by default, as the host's flag is: only the host's `false` (CLOUD_LEASE_ON_OPEN=0) turns it off.
 import { useSyncExternalStore } from "react";
 
 // `symbols`: one row of harness symbols atop the model picker, names on hover (Leo 2026-10-30: "honestly we had a pretty good thing going with teh symbols of the harneses at the top :("). Others stay as choices.
@@ -94,6 +93,7 @@ export type ComposerSettings = {
   plainFooter: boolean;
   harnessPlacement: HarnessPlacement;
   harnessSwitch: boolean;
+  boundedChatWindow: boolean;
   showMachineLoadWarnings: boolean;
   newChatsIn: NewChatPlace;
   composerRing: ComposerRing;
@@ -102,7 +102,6 @@ export type ComposerSettings = {
   composerPlaceholder: string;
   followUpMode: FollowUpMode;
   cloudEnvironments: boolean;
-  cloudLeaseOnOpen: boolean;
 };
 
 export const DEFAULT_COMPOSER: ComposerSettings = {
@@ -112,13 +111,14 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   dictationShortcut: "",
   spellChecking: false,
   composerVimKeys: false,
-  attachmentView: "strip",
+  attachmentView: "inline",
   scrollToBottomOnSend: true,
   reasoningSlider: false,
   reasoningSliderStyle: "accent",
   plainFooter: true,
   harnessPlacement: "symbols",
   harnessSwitch: false,
+  boundedChatWindow: false,
   showMachineLoadWarnings: true,
   newChatsIn: "local",
   composerRing: "context",
@@ -127,7 +127,6 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   composerPlaceholder: "",
   followUpMode: "steer",
   cloudEnvironments: true,
-  cloudLeaseOnOpen: true,
 };
 const KEYS = Object.keys(DEFAULT_COMPOSER) as (keyof ComposerSettings)[];
 type ComposerFlag =
@@ -138,18 +137,18 @@ type ComposerFlag =
   | "reasoningSlider"
   | "plainFooter"
   | "harnessSwitch"
+  | "boundedChatWindow"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
-  | "cloudEnvironments"
-  | "cloudLeaseOnOpen";
+  | "cloudEnvironments";
 
 export function readComposerSettings(value: unknown): ComposerSettings {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const flag = (key: ComposerFlag) => (typeof raw[key] === "boolean" ? raw[key] : DEFAULT_COMPOSER[key]);
   const reasoningSliderStyle: ReasoningSliderStyle = raw.reasoningSliderStyle === "minimal" ? "minimal" : "accent";
   // "both" drew every attachment twice, in the text and in the tray (Leo, 2026-11-25: "why are there
-  // both"): it reads as the tray.
-  const attachmentView: AttachmentView = raw.attachmentView === "inline" ? "inline" : "strip";
+  // both"): it reads as the default inline view, one place only.
+  const attachmentView: AttachmentView = raw.attachmentView === "strip" ? "strip" : "inline";
   return {
     showContextUsage: flag("showContextUsage"),
     showDictation: flag("showDictation"),
@@ -170,6 +169,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
         ? raw.harnessPlacement
         : "symbols",
     harnessSwitch: flag("harnessSwitch"),
+    boundedChatWindow: flag("boundedChatWindow"),
     showMachineLoadWarnings: flag("showMachineLoadWarnings"),
     newChatsIn: raw.newChatsIn === "cloud" ? "cloud" : "local",
     composerRing: raw.composerRing === "planUsage" ? "planUsage" : "context",
@@ -177,16 +177,13 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     emptyChatComposerPosition: raw.emptyChatComposerPosition === "center" ? "center" : "bottom",
     followUpMode: readFollowUpMode(raw.followUpMode),
     cloudEnvironments: flag("cloudEnvironments"),
-    cloudLeaseOnOpen: flag("cloudLeaseOnOpen"),
   };
 }
 
 let current = DEFAULT_COMPOSER;
 const listeners = new Set<() => void>();
-let confirmedAttachmentView = current.attachmentView;
-let attachmentWrite = 0;
-let confirmedWrite = 0;
-let pendingWrite = 0;
+const attachment = composerChoice("attachmentView");
+const followUp = composerChoice("followUpMode");
 let confirmedScrollToBottomOnSend = current.scrollToBottomOnSend;
 let scrollWrite = 0;
 
@@ -204,11 +201,9 @@ export function setComposerSettings(value: unknown) {
     // Host snapshot is authoritative: invalidate older bridge replies so a late success can't overwrite it (the legacy bridge has no call context).
     scrollWrite += 1;
   }
-  if (value && typeof value === "object" && "attachmentView" in value) {
-    confirmedAttachmentView = readComposerSettings(value).attachmentView;
-    // A host push is authoritative over older writes' replies.
-    confirmedWrite = ++attachmentWrite;
-    pendingWrite = 0;
+  if (value && typeof value === "object") {
+    if ("attachmentView" in value) attachment.confirm(readComposerSettings(value).attachmentView);
+    if ("followUpMode" in value) followUp.confirm(readComposerSettings(value).followUpMode);
   }
   publishComposerSettings(value);
 }
@@ -263,29 +258,49 @@ export function registerAttachmentViewHost(write: ((view: AttachmentView) => unk
 
 /// Sets inline or strip in every composer and sent message, and asks the host to persist it. Look only; no draft or message changes.
 export function setAttachmentView(view: AttachmentView) {
-  if (!attachmentViewHost) {
-    setComposerSettings({ attachmentView: view });
-    return;
-  }
-  const write = ++attachmentWrite;
-  pendingWrite = write;
-  publishComposerSettings({ attachmentView: view });
-  const settle = (accepted: boolean) => {
-    if (accepted && write > confirmedWrite) {
-      confirmedAttachmentView = view;
-      confirmedWrite = write;
-    }
-    if (pendingWrite === write) pendingWrite = 0;
-    if (!pendingWrite) publishComposerSettings({ attachmentView: confirmedAttachmentView });
+  attachment.set(view, attachmentViewHost);
+}
+
+/// Display the selection immediately. A host snapshot supersedes pending replies, and
+/// a refusal rolls back to the last accepted selection, even if writes settled out of order.
+function composerChoice<K extends "attachmentView" | "followUpMode">(key: K) {
+  type Choice = ComposerSettings[K];
+  let confirmed = current[key];
+  let sequence = 0;
+  let confirmedWrite = 0;
+  let pendingWrite = 0;
+  return {
+    confirm(value: Choice) {
+      confirmed = value;
+      confirmedWrite = ++sequence;
+      pendingWrite = 0;
+    },
+    set(value: Choice, host?: (value: Choice) => unknown) {
+      if (!host) {
+        setComposerSettings({ [key]: value });
+        return;
+      }
+      const write = ++sequence;
+      pendingWrite = write;
+      publishComposerSettings({ [key]: value });
+      const settle = (accepted: boolean) => {
+        if (accepted && write > confirmedWrite) {
+          confirmed = value;
+          confirmedWrite = write;
+        }
+        if (pendingWrite === write) pendingWrite = 0;
+        if (!pendingWrite) publishComposerSettings({ [key]: confirmed });
+      };
+      try {
+        void Promise.resolve(host(value)).then(
+          () => settle(true),
+          () => settle(false),
+        );
+      } catch {
+        settle(false);
+      }
+    },
   };
-  try {
-    void Promise.resolve(attachmentViewHost(view)).then(
-      () => settle(true),
-      () => settle(false),
-    );
-  } catch {
-    settle(false);
-  }
 }
 
 /// Shows or hides a composer control everywhere and asks the host to persist it.
@@ -353,4 +368,17 @@ export function setDictationSource(source: DictationSource) {
   } catch {
     // The page keeps its choice (above).
   }
+}
+
+/// Host write of `agentPane.followUpMode` (`pane.setFollowUpMode {mode}`).
+let followUpModeHost: ((mode: FollowUpMode) => unknown) | undefined;
+
+/// App's route to the host; with none (gallery, test) the choice stays in the page.
+export function registerFollowUpModeHost(write: ((mode: FollowUpMode) => unknown) | undefined) {
+  followUpModeHost = write;
+}
+
+/// Sets whether Return mid-turn steers or queues in every composer.
+export function setFollowUpMode(mode: FollowUpMode) {
+  followUp.set(mode, followUpModeHost);
 }

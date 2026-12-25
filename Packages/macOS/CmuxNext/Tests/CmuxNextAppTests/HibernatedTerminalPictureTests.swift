@@ -165,7 +165,9 @@ import Testing
         let drew = WindowDrawPolicy.drawsWhenOccluded
         WindowDrawPolicy.drawsWhenOccluded = true
         let services = AppServices(environment: AppEnvironment.current([:]))
-        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 7), title: "~"))
+        // A public tab id, as the daemon gives: a picture is saved in a file named by it, and the "surface:7" of a tab with
+        // no public id is not a safe file name.
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 7), tabResourceID: ResourceID(rawValue: "tab_7"), title: "~"))
         let scripted = ScriptedTerminalIO()
         let session = TerminalSession(io: scripted)
         try #require(session.surfaceView.surface != nil, "libghostty created no surface")
@@ -173,7 +175,6 @@ import Testing
         let io = DaemonTerminalIO(target: .init(attachment: attachment, initialSize: CellSize(cols: 80, rows: 24)), resizes: ResizeCoordinator(), visible: false,
                                   endpoint: { throw CancellationError() })
         services.cache.terminals[tab.id] = TerminalEntry(validity: "test", session: session, io: io,
-                                                         themeKey: TerminalThemeKey(machine: services.daemon.machineID, tab: tab),
                                                          store: services.daemon.store, surface: tab.surface)
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 240), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

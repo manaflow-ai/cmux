@@ -5,10 +5,11 @@
 // the daemon answered. Reset to Default (the row's right-click menu) sends `null`, the manifest's
 // default. The card reads when it mounts and again whenever the installed extensions change
 // (`cmux.settings.extensions.changed`: an install, a removal, or a manifest saved and hot reloaded).
+import { sameJson } from "../../../sameJson";
 import { useEffect, useId, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore } from "../context";
+import { useDevBuild, useStore } from "../context";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { NumberField } from "../editors/NumberField";
@@ -16,7 +17,7 @@ import type { ExtensionSetting, ExtensionSettings } from "../extensionSettings";
 import type { NumberRange } from "../schema";
 import { t } from "../strings";
 
-const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+const same = sameJson;
 
 /** Editable text, whose right-click keeps WebKit's Cut, Copy and Paste (as SettingRow). */
 const TEXT_FIELDS = 'input:not([type="checkbox"]):not([type="radio"]), textarea';
@@ -48,7 +49,7 @@ export function ExtensionsCard() {
     };
   }, [store]);
   // A DEV-only setting (`x-cmux-devOnly`, a prototype's switch) shows only in DEV builds.
-  const devBuild = useSettingsState().host?.dev_build === true;
+  const devBuild = useDevBuild();
   const shown = apps?.flatMap((app) => {
     const settings = devBuild ? app.settings : app.settings.filter((setting) => !setting.devOnly);
     return settings.length === 0 ? [] : [{ ...app, settings }];

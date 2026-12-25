@@ -43,40 +43,61 @@ trap 'rm -rf "$work"' EXIT
 ditto -x -k "$zip" "$work"
 app="$work/cmux Remote (dev).app"
 [[ -d "$app" ]] || { echo "error: $zip has no cmux Remote (dev).app" >&2; exit 1; }
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == com.cmuxterm.remote.dev ]] ||
+IFS=$'\t' read -r app_bundle_id tree < <(
+  /usr/bin/python3 -I - "$app/Contents/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    d = plistlib.load(f)
+print(f"{d.get('CFBundleIdentifier', '')}\t{d.get('CmuxRemoteSourceTree', '')}")
+PY
+)
+[[ "$app_bundle_id" == com.cmuxterm.remote.dev ]] ||
   { echo "error: unexpected bundle id" >&2; exit 1; }
-sign() { codesign --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$@"; }
+# codesign-retry.sh: with --timestamp, Apple's timestamp service fails for a moment now and then.
+sign() { "$SCRIPT_DIR/../codesign-retry.sh" --force --options runtime "$timestamp" ${keychain[@]+"${keychain[@]}"} --sign "$identity" "$@"; }
 sign "$app/Contents/Frameworks/libcmux_computer_use.dylib"
 sign "$app/Contents/Frameworks/libWebRTC.dylib"
 sign "$app/Contents/Frameworks/libcmux_rd_screen.dylib"
 sign "$app"
-team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+cs_info="$(codesign -dvv "$app" 2>&1)"
+team="$(printf '%s\n' "$cs_info" | sed -n 's/^TeamIdentifier=//p')"
 codesign --verify --strict --deep -R="identifier \"com.cmuxterm.remote.dev\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app"
 [[ "$team" == 7WLXT3NR37 ]] || { echo "error: signed by team $team, not cmux's" >&2; exit 1; }
-signing="$(codesign -dvv "$app" 2>&1 | sed -nE 's/^Authority=(Developer ID Application|Apple Development):.*/\1/p' | head -1)"
+signing="$(printf '%s\n' "$cs_info" | sed -nE 's/^Authority=(Developer ID Application|Apple Development):.*/\1/p' | head -1)"
 [[ -n "$signing" ]] || { echo "error: the leaf certificate is neither Developer ID Application nor Apple Development" >&2; exit 1; }
 mkdir -p "$out"
 signed="$out/cmux-remote-dev-macos-arm64.zip"
 rm -f "$signed"
 ditto -c -k --keepParent --sequesterRsrc "$app" "$signed"
-sha="$(shasum -a 256 "$signed" | awk '{print $1}')"
-tree="$(/usr/libexec/PlistBuddy -c 'Print :CmuxRemoteSourceTree' "$app/Contents/Info.plist")"
-/usr/bin/python3 -I - "$SCRIPT_DIR/cmux-remote-dev.pin.json" "$sha" "$tree" "$team" "$signing" "$(shasum -a 256 "$zip" | awk '{print $1}')" <<'PY'
-import json, sys
-path, sha, tree, team, signing, unsigned = sys.argv[1:]
-json.dump({
-    "asset": "cmux-remote-dev-macos-arm64.zip",
-    "arch": "arm64",
-    "sha256": sha,
-    "r2_bucket": "cmux-cef",
-    "r2_key": f"cua-helper-dev/{sha}/cmux-remote-dev-macos-arm64.zip",
-    "bundle_id": "com.cmuxterm.remote.dev",
-    "remote_source_tree": tree,
-    "signing": signing,
-    "team_id": team,
-    "unsigned_sha256": unsigned,
-}, open(path, "w"), indent=2)
-open(path, "a").write("\n")
+sha="$(/usr/bin/python3 -I - "$SCRIPT_DIR/cmux-remote-dev.pin.json" "$signed" "$zip" "$tree" "$team" "$signing" <<'PY'
+import hashlib, json, sys
+
+def sha_file(p: str) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+path, signed_zip, unsigned_zip, tree, team, signing = sys.argv[1:7]
+sha = sha_file(signed_zip)
+unsigned = sha_file(unsigned_zip)
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump({
+        "asset": "cmux-remote-dev-macos-arm64.zip",
+        "arch": "arm64",
+        "sha256": sha,
+        "r2_bucket": "cmux-cef",
+        "r2_key": f"cua-helper-dev/{sha}/cmux-remote-dev-macos-arm64.zip",
+        "bundle_id": "com.cmuxterm.remote.dev",
+        "remote_source_tree": tree,
+        "signing": signing,
+        "team_id": team,
+        "unsigned_sha256": unsigned,
+    }, handle, indent=2)
+    handle.write("\n")
+print(sha)
 PY
+)"
 echo "$signed"
 echo "sha256 $sha"

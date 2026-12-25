@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// The one id format of the R96 quit hook: `file:<host id>:<canonical path>`.
 /// The host id is "local" for this Mac, else the Cloud or remote host id (not

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A pane's Sandboxed send (hq#3367), kept here rather than only in the page: a page reload (a web
 /// update) loses the page's own state while the Cloud run goes on, so the reloaded page asks
@@ -99,5 +99,28 @@ public final class AgentPaneSandboxRuns {
         // the answer (its prompt then lives in the composer's own kept draft). Only a run is reported.
         guard let last, !Self.isDefiniteRefusal(last.reply) else { return AgentPaneReply.success() }
         return AgentPaneReply.success(["task": last.task, "key": last.key, "reply": last.reply])
+    }
+}
+
+extension AgentPaneModel {
+    /// `sandbox.run`: drains the send line, guards against concurrent/spent runs, consumes the person's gesture,
+    /// and executes `onSandboxRun` while holding `transport.replacements`.
+    func runSandbox(task: String, agent: String?, key: String) async -> [String: Any] {
+        guard let run = onSandboxRun, sessionId == nil else { return Self.unsupported("sandbox.run") }
+        let incognito = sendIsIncognito?() ?? true
+        let notNow = AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
+        let gesture = transport.gestures.consume()
+        guard await transport.lineDrained(quiet: .seconds(5), limit: .seconds(60)) else { return notNow }
+        if let refusal = sandboxRuns.refusal { return AgentPaneReply.failure(code: refusal, message: refusal) }
+        let replacements = transport.replacements
+        guard replacements.beginSandbox(replacingOpened: false) else { return notNow }
+        guard gesture else {
+            replacements.endSandbox()
+            return Self.transportFailure(.gestureRequired)
+        }
+        return await sandboxRuns.run(task: task, key: key) {
+            defer { replacements.endSandbox() }
+            return await run(task, agent, key, incognito)
+        }
     }
 }

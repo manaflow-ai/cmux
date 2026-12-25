@@ -33,6 +33,53 @@ import Testing
         #expect(request.header("X-Stack-Refresh-Token") == "refresh-token")
     }
 
+    /// cmux.com before the web deploy that adds the list route answers `GET /api/teams` with 405: each team's
+    /// role comes from its own detail instead of staying unknown ("Role unknown" on every team in Settings).
+    @Test func aMissingListRouteReadsEachTeamsRoleFromItsDetail() async throws {
+        let stub = TeamsStub.make()
+        stub.answer("GET /api/teams", 405, "")
+        stub.answer("GET /api/teams/t1", 200, """
+        {"team":{"id":"t1","displayName":"Acme"},"viewer":{"userId":"u1","role":"admin","permissions":{"updateTeam":true}},
+         "members":[],"invitations":[]}
+        """)
+        stub.answer("GET /api/teams/t2", 200, """
+        {"team":{"id":"t2","displayName":"Research"},"viewer":{"userId":"u1","role":"member","permissions":{}},
+         "members":[],"invitations":[]}
+        """)
+
+        let list = try await stub.api.memberships(
+            orEachOf: { [CMUXAuthTeam(id: "t1", displayName: "Acme"), CMUXAuthTeam(id: "t2", displayName: "Research"),
+                         CMUXAuthTeam(id: "t3", displayName: "Gone")] },
+            selectedTeamID: { "t2" })
+
+        #expect(list.teams.map(\.id) == ["t1", "t2", "t3"])
+        #expect(list.teams.map(\.role) == [.admin, .member, nil])
+        #expect(list.teams.first?.canRename == true)
+        #expect(list.selectedTeamID == "t2")
+    }
+
+    /// The list route answering wins: no per-team reads.
+    @Test func aListThatAnswersIsUsedAsIs() async throws {
+        let stub = TeamsStub.make()
+        stub.answer("GET /api/teams", 200, #"{"teams":[{"id":"t1","displayName":"Acme","role":"member"}],"selectedTeamId":"t1"}"#)
+
+        let list = try await stub.api.memberships(orEachOf: { [] }, selectedTeamID: { nil })
+
+        #expect(list.teams.map(\.role) == [.member])
+        #expect(stub.requests.map(\.line) == ["GET /api/teams"])
+    }
+
+    /// A signed-out session is not retried team by team.
+    @Test func aSignedOutListIsNotRetriedPerTeam() async {
+        let stub = TeamsStub.make()
+        stub.answer("GET /api/teams", 401, #"{"error":{"code":"unauthorized"}}"#)
+
+        await #expect(throws: CMUXTeamError.signedOut) {
+            try await stub.api.memberships(orEachOf: { [CMUXAuthTeam(id: "t1", displayName: "Acme")] }, selectedTeamID: { nil })
+        }
+        #expect(stub.requests.map(\.line) == ["GET /api/teams"])
+    }
+
     @Test func detailReadsMembersInvitationsAndBilling() async throws {
         let stub = TeamsStub.make()
         stub.answer("GET /api/teams/t1", 200, """

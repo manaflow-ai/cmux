@@ -2,14 +2,14 @@ import Foundation
 
 /// What a new agent chat starts with. Both nil is the Mac's choice, as the Mac's
 /// New Agent Chat: its default agent and that agent's default model.
-public struct AgentChatStart: Hashable, Sendable {
+public struct AgentChatStart: Hashable, Sendable, Codable {
     /// The acpmux harness id (`claude`, `claude-cr`), or nil for the Mac's default.
     public var harness: String?
     /// The model id, or nil for the harness's default model.
     public var model: String?
     /// The effort level (`low`, `high`), or nil for the model's own default.
     public var effort: String?
-    /// The mode the chat starts in (one the Mac lets a phone start), or nil for the first.
+    /// The mode the chat starts in (one its agent reports), or nil for the Mac's own start mode.
     public var mode: String?
     /// The agent's other options (`fast-mode: on`), by option id; set before the first prompt.
     public var options: [String: String]
@@ -25,6 +25,28 @@ public struct AgentChatStart: Hashable, Sendable {
 
     /// The Mac's default agent and model.
     public static let macDefault = AgentChatStart()
+
+    /// This start with what nobody picked filled from the Mac's last New Tab picks in `folder`
+    /// (`catalog.lastPicks`), as the Mac's composer opens on them and the phone's picker shows them
+    /// (``AgentNewChatChoices``): the agent (after `tabHarness`, the agent the tab itself names), that
+    /// agent's last model, and its last mode when the agent still reports it. The filled mode comes
+    /// back apart (`mode`), since nobody picked it: a Mac that refuses it says nothing on the chat.
+    /// The start itself when the catalog holds no last picks.
+    public func fillingMacsLastPicks(catalog: AgentCatalog?, folder: String?, tabHarness: String? = nil)
+        -> (start: AgentChatStart, mode: String?) {
+        guard let catalog, let last = catalog.lastPicks else { return (self, nil) }
+        var start = self
+        if start.harness == nil, let tabHarness, !tabHarness.isEmpty { start.harness = tabHarness }
+        if start.harness == nil, start.model == nil, let picked = catalog.resolve(.macDefault, folder: folder) {
+            start.harness = picked.harness.id
+            start.model = picked.model
+        } else if start.model == nil, let id = start.harness, let picked = catalog.resolve(AgentChatStart(harness: id), folder: folder) {
+            start.model = picked.model
+        }
+        guard start.mode == nil, let id = start.harness, let mode = last.modes[id],
+              catalog.harness(id)?.reportedModes.contains(where: { $0.id == mode }) == true else { return (start, nil) }
+        return (start, mode)
+    }
 }
 
 /// One model of an agent, as the Mac's model picker lists it.
@@ -108,24 +130,21 @@ public struct AgentConfigChoice: Identifiable, Hashable, Sendable, Codable {
     public var isEffort: Bool { category == "thought_level" || id == "effort" || id == "reasoning_effort" }
 }
 
-/// One agent (acpmux harness) of a Mac, as a phone may start it.
+/// One agent (acpmux harness) of a Mac, as its New Agent Chat lists it.
 public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
     public var id: String
     public var name: String
     public var family: String
     /// The Mac's default agent (acpmux `defaultHarness`).
     public var isDefault: Bool
-    /// Why a phone can't start it, in the Mac's words; nil when it can.
+    /// Why it can't start now (its launcher can't run), in the Mac's words; nil when it can.
     public var unavailableReason: String?
     public var models: [AgentModelChoice]
     /// The model a new chat starts on (acpmux `start.model`), if the Mac said.
     public var defaultModel: String?
-    /// The modes a chat this phone starts may run in, the start mode first (acpmux's
-    /// `remote.modes`: modes that ask before each change); empty when the Mac didn't say.
-    public var askingModes: [String]
     /// The effort a new chat starts at (acpmux `start.effort`), if the Mac said.
     public var startEffort: String?
-    /// The modes its chats report, named (acpmux `reported.modes`): names for ``askingModes``.
+    /// The modes its chats report, named (acpmux `reported.modes`), in the Mac's order.
     public var reportedModes: [AgentSettingChoice]
     /// Its effort option as its chats report it (`reported.configOptions`), for the levels'
     /// names and for an agent whose models list none.
@@ -135,7 +154,7 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
     public var configOptions: [AgentConfigChoice]
 
     public init(id: String, name: String, family: String, isDefault: Bool = false, unavailableReason: String? = nil,
-                models: [AgentModelChoice] = [], defaultModel: String? = nil, askingModes: [String] = [],
+                models: [AgentModelChoice] = [], defaultModel: String? = nil,
                 startEffort: String? = nil, reportedModes: [AgentSettingChoice] = [], effortOption: AgentConfigChoice? = nil,
                 configOptions: [AgentConfigChoice] = []) {
         self.id = id
@@ -145,7 +164,6 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
         self.unavailableReason = unavailableReason
         self.models = models
         self.defaultModel = defaultModel
-        self.askingModes = askingModes
         self.startEffort = startEffort
         self.reportedModes = reportedModes
         self.effortOption = effortOption
@@ -158,51 +176,26 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
         return models.first { $0.id == id } ?? models.first { $0.answers(to: id) }
     }
 
-    /// The modes a phone may start a chat in, the start mode first, by the names its chats use.
-    public var modes: [AgentSettingChoice] {
-        askingModes.map { id in
-            reportedModes.first { $0.id == id } ?? AgentSettingChoice(id: id, name: AgentSettingChoice.name(for: id))
-        }
-    }
+    /// Every mode a new chat of it can start in, as the Mac's pickers list them: the modes its
+    /// chats report, Bypass permissions and Accept edits included. The phone hides none (T45,
+    /// Aziz: "Everything should be allowed by default").
+    public var modes: [AgentSettingChoice] { reportedModes }
 
     /// The effort levels `model` (nil: the agent's default model) takes: the model's own list,
-    /// else its effort option's; named as its chats name them. With neither, the start model
-    /// still takes the Mac's start effort (`start.effort`), so the effort the chat is set to is
-    /// named before the first send, also when `start.model` is absent (Leo, 2026-11-22: "it
-    /// shouldnt just show plain opus 5.5 if it's going to go to medium by default").
+    /// else its effort option's; named as its chats name them.
     public func efforts(model: String?) -> [AgentSettingChoice] {
         let listed = self.model(model ?? offeredDefaultModel)?.efforts ?? []
-        guard !listed.isEmpty else {
-            if let options = effortOption?.choices, !options.isEmpty { return options }
-            guard let startEffort, startsOn(model) else { return [] }
-            return [AgentSettingChoice(id: startEffort, name: AgentSettingChoice.name(for: startEffort))]
-        }
+        guard !listed.isEmpty else { return effortOption?.choices ?? [] }
         return listed.map { level in
             effortOption?.choices.first { $0.id == level } ?? AgentSettingChoice(id: level, name: AgentSettingChoice.name(for: level))
         }
     }
 
-    /// The level a chat on `model` starts at, among the levels it takes: on the start model the
-    /// Mac's start effort (`start.effort`: its saved pick, else the model's default), else the
-    /// model's default; on another model its default, else the start effort. Nil only when the
-    /// Mac named none of them for this model.
+    /// The level a chat on `model` starts at: the model's default, else the agent's start effort.
     public func defaultEffort(model: String?) -> String? {
+        let level = self.model(model ?? offeredDefaultModel)?.defaultEffort ?? startEffort
         let offered = efforts(model: model)
-        let taken: (String?) -> String? = { level in
-            guard let level, offered.contains(where: { $0.id == level }) else { return nil }
-            return level
-        }
-        let own = self.model(model ?? offeredDefaultModel)?.defaultEffort
-        return startsOn(model) ? taken(startEffort) ?? taken(own) : taken(own) ?? taken(startEffort)
-    }
-
-    /// Whether `model` (nil: the agent's default) is the model a new chat starts on (acpmux
-    /// `start.model`, an alias naming its release); nil is, also when the Mac named no model
-    /// (a profile that passes its own model to the agent).
-    public func startsOn(_ model: String?) -> Bool {
-        guard let model else { return true }
-        guard let defaultModel else { return false }
-        return (self.model(model)?.id ?? model) == (self.model(defaultModel)?.id ?? defaultModel)
+        return offered.contains { $0.id == level } ? level : nil
     }
 
     public var canStart: Bool { unavailableReason == nil }
@@ -217,23 +210,45 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-/// The agents a Mac offers a phone: the Mac's catalog (`_acpmux/harnesses`, `_acpmux/models`)
-/// with the remote rules applied, so the menu says what a phone can start and why not.
+/// The agents a Mac offers: the Mac's catalog (`_acpmux/harnesses`, `_acpmux/models`), as its own
+/// New Agent Chat lists them. The phone applies no rules of its own (T45); the Mac decides each start.
 public struct AgentCatalog: Hashable, Sendable, Codable {
     public var harnesses: [AgentHarnessChoice]
     /// The agent and model the Mac's New Tab page picked last (acpmux `lastPicks`), so the
     /// phone's New Agent Chat starts where the Mac's does; nil when the Mac didn't say.
     public var lastPicks: AgentLastPicks?
+    /// The New Agent Chat buttons' trio (acpmux `newChatTrio`): up to three harness ids, the most
+    /// used first, padded and deduplicated by the daemon. Empty: the Mac says show none (the
+    /// buttons keep their glyph). Nil: an older Mac that does not say (``newChatAgents`` fills it).
+    public var newChatTrio: [String]?
 
-    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil) {
+    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil, newChatTrio: [String]? = nil) {
         self.harnesses = harnesses
         self.lastPicks = lastPicks
+        self.newChatTrio = newChatTrio
     }
 
     public static let empty = AgentCatalog(harnesses: [])
 
-    /// What New Agent Chat starts: the Mac's default agent when a phone can start it, else
-    /// the first agent a phone can start (Claude before others, as acpmux asks only there).
+    /// The agents New Agent Chat's trio shows for this Mac, the most used first: the daemon's
+    /// ``newChatTrio``; from an older Mac that does not send one, the agent it picked last, its
+    /// default, then the others it can start, one per family.
+    public var newChatAgents: [String] {
+        if let newChatTrio { return Array(newChatTrio.prefix(3)) }
+        var out: [String] = []
+        func add(_ id: String?) {
+            guard let id, !id.isEmpty else { return }
+            let family = harness(id)?.family ?? id
+            if !out.contains(family) { out.append(family) }
+        }
+        add(lastPicks?.lastAgent ?? lastPicks?.global?.harness)
+        add(defaultChoice?.id)
+        for choice in harnesses where choice.canStart { add(choice.id) }
+        return Array(out.prefix(3))
+    }
+
+    /// What New Agent Chat starts: the Mac's default agent when it can start, else the first
+    /// agent that can (Claude before others).
     public var defaultChoice: AgentHarnessChoice? {
         if let mac = harnesses.first(where: { $0.isDefault && $0.canStart }) { return mac }
         let startable = harnesses.filter(\.canStart)
@@ -259,19 +274,15 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
         guard let harness = start.harness.map({ harness($0) }) ?? defaultChoice, harness.canStart else { return nil }
         guard let model = start.model, model != "default" else {
             // Default on a named agent: the Mac's own pick for that agent (in `folder`, else
-            // anywhere), so a phone's chat runs the model the Mac's chats do (full verify D4).
+            // anywhere, else the model last picked on it, cmux#74125), so a phone's chat runs the
+            // model the Mac's chats do (full verify D4).
             let picked = lastPicks?.picks(in: folder).first { $0.harness == harness.id }?.model
+                ?? lastPicks?.harnesses[harness.id]
             return (harness, picked.flatMap { $0 == harness.defaultModel || $0 == "default" ? nil : $0 })
         }
         guard model != harness.defaultModel else { return (harness, nil) }
         return (harness, model)
     }
-
-    /// The remote start rule a phone mirrors from acpmux (`web_modes.rs` `REFUSED_FAMILIES`):
-    /// families with no mode that asks before each change are never started over the link.
-    public static let refusedFamilies: Set<String> = ["codex", "opencode"]
-    /// The Mac's own words for them on a remote device (`composer.remoteUnavailable`).
-    public static let refusedReason = "Not available from here: this agent has no mode that asks before each change"
 
     /// Why New Agent Chat can't start anything, in one line; nil when it can.
     public var unavailableReason: String? {
@@ -300,11 +311,44 @@ public struct AgentLastPicks: Hashable, Sendable, Codable {
     public var global: Pick?
     /// Keyed by absolute folder.
     public var folders: [String: Pick]
+    /// The model last picked on each harness, keyed by harness (cmux#74125): an agent picked here
+    /// starts on it even after another agent was picked on the Mac since.
+    public var harnesses: [String: String]
+    /// The folder of the chat the Mac last picked and started (its `newTab.startedProject`): a phone's
+    /// New Agent Chat opens there, as the Mac's New Tab does.
+    public var startedFolder: String?
+    /// The permission mode the Mac's next new chat on each harness starts in (its This Mac
+    /// `newChatModes`), keyed by harness: a phone's new chat shows and starts in it too.
+    public var modes: [String: String]
 
-    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:]) {
+    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:],
+                startedFolder: String? = nil, modes: [String: String] = [:]) {
         self.lastAgent = lastAgent
         self.global = global
         self.folders = folders
+        self.harnesses = harnesses
+        self.startedFolder = startedFolder
+        self.modes = modes
+    }
+
+    private enum CodingKeys: String, CodingKey { case lastAgent, global, folders, harnesses, startedFolder, modes }
+
+    /// A catalog this phone kept from before `startedFolder` and `modes` (``AgentCatalogCache``) still reads.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lastAgent = try c.decodeIfPresent(String.self, forKey: .lastAgent)
+        global = try c.decodeIfPresent(Pick.self, forKey: .global)
+        folders = try c.decodeIfPresent([String: Pick].self, forKey: .folders) ?? [:]
+        harnesses = try c.decodeIfPresent([String: String].self, forKey: .harnesses) ?? [:]
+        startedFolder = try c.decodeIfPresent(String.self, forKey: .startedFolder)
+        modes = try c.decodeIfPresent([String: String].self, forKey: .modes) ?? [:]
+    }
+
+    /// The model the Mac last picked on `harness`: in `folder`, else anywhere, else the model last
+    /// picked on it (cmux#74125); nil for none or its default.
+    public func model(harness: String, folder: String?) -> String? {
+        let picked = picks(in: folder).first { $0.harness == harness }?.model ?? harnesses[harness]
+        return picked.flatMap { $0 == "default" ? nil : $0 }
     }
 
     /// The pick in `folder`, then the pick anywhere, then the agent picked last.

@@ -206,12 +206,28 @@ pub fn local_time(ms: u64) -> String {
 }
 
 fn clip(text: &str, max: usize) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one_line.chars().count() <= max {
-        return one_line;
+    let mut out = String::new();
+    let mut chars = 0;
+    let mut first = true;
+    for word in text.split_whitespace() {
+        if !first {
+            if chars == max {
+                out.push('…');
+                return out;
+            }
+            out.push(' ');
+            chars += 1;
+        }
+        first = false;
+        for ch in word.chars() {
+            if chars == max {
+                out.push('…');
+                return out;
+            }
+            out.push(ch);
+            chars += 1;
+        }
     }
-    let mut out: String = one_line.chars().take(max).collect();
-    out.push('…');
     out
 }
 
@@ -782,5 +798,39 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["au2"]
         );
+    }
+
+    #[test]
+    fn clip_collapses_whitespace_and_limits_unicode_chars() {
+        assert_eq!(clip("  hello\n\tworld  ", 20), "hello world");
+        assert_eq!(clip("  hello\n\tworld  ", 5), "hello…");
+        assert_eq!(clip("éclair", 1), "é…");
+        assert_eq!(clip("éclair", 2), "éc…");
+        assert_eq!(clip("hello", 0), "…");
+        assert_eq!(clip(" \n\t", 0), "");
+    }
+
+    #[test]
+    fn clip_matches_pre_optimization_output() {
+        for text in [
+            "",
+            " \t\n",
+            "hello world",
+            "éclair",
+            "a\u{2003}😀 b",
+            "cafe\u{301}  世界",
+        ] {
+            let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            for max in 0..=normalized.chars().count() + 1 {
+                let expected = if normalized.chars().count() <= max {
+                    normalized.clone()
+                } else {
+                    let mut prefix: String = normalized.chars().take(max).collect();
+                    prefix.push('…');
+                    prefix
+                };
+                assert_eq!(clip(text, max), expected, "text={text:?}, max={max}");
+            }
+        }
     }
 }

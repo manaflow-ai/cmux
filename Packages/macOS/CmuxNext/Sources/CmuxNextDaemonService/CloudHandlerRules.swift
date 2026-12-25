@@ -1,6 +1,7 @@
 public import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextCloud
-public import Foundation
+import Foundation
 
 /// The Cloud handlers' rules, asked of Rust (cmux-tui/crates/cmux-cloud-handlers, with their tests)
 /// over the app FFI's JSON channel (ops `cloud_handler_*`, ``CloudStartCore``). The handlers read
@@ -106,7 +107,7 @@ public nonisolated struct CloudHandlerRules: Sendable {
 
     /// An encodable value (a daemon's JSON) as the rules' JSON.
     public static func any(_ value: some Encodable) -> Any {
-        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) } ?? NSNull()
+        (try? JSONCoders.encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) } ?? NSNull()
     }
 
     /// A JSON value as an ``ActionResultValue``: a number written with a fraction stays a double.

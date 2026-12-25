@@ -254,10 +254,10 @@ pub(super) fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
         .filter(|row| text(row, "title").as_deref() == Some(named))
         .filter_map(|row| text(row, "machine_id"))
         .collect();
-    if titled.is_empty() {
-        if let Some(refused) = being_made(named, listed) {
-            return refused;
-        }
+    if titled.is_empty()
+        && let Some(refused) = being_made(named, listed)
+    {
+        return refused;
     }
     match titled.as_slice() {
         [only] => Resolved::Id(only.clone()),
@@ -349,15 +349,23 @@ fn refusal(code: &str, message: &str, next: &str, mut details: Value) -> Value {
 }
 
 /// The app's `cloud list-machines` answer (`read`) when the app can run `short`: it answers only
-/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, where an
-/// API token (CMUX_VM_API_KEY, its config) may still reach the VM; `Err(Some(refusal))` for one
-/// it has not.
-pub(super) fn app_list(short: &Short, read: Result<Value, Value>) -> Result<Value, Option<Value>> {
+/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, when
+/// `api_credential` says the VM API has a key to reach the VM with (CMUX_VM_API_KEY, its config,
+/// a stored token); `Err(Some(refusal))` for one it has not, or with no key: the app's own error.
+///
+/// 2026-12-06 (a1184): a `cmux vm exec` whose app read failed ("Couldn't reach cmux Cloud") went to
+/// the VM API with no key and printed only "no API key: run `cmux vm token create`", which hid the
+/// app's error behind a fix that does not apply (the app, signed in, was what ran these verbs).
+pub(super) fn app_list(
+    short: &Short,
+    read: Result<Value, Value>,
+    api_credential: bool,
+) -> Result<Value, Option<Value>> {
     match read {
         Ok(listed) if listed.pointer("/account/signed_in") != Some(&Value::Bool(false)) => {
             Ok(listed)
         }
-        _ if short.api_verb => Err(None),
+        _ if short.api_verb && api_credential => Err(None),
         Ok(_) => {
             Err(Some(refusal("cloud.signed_out", "cmux is signed out", "cmux login", json!({}))))
         }
@@ -520,11 +528,92 @@ fn disk_cell(disk: Option<&Value>) -> String {
     std::iter::once(label.to_owned()).chain(split).collect::<Vec<_>>().join(" ")
 }
 
+/// Cleanup reads the selected app's machine list through its daemon
+/// and submits actions through its control socket. Bind both before
+/// the first read. A missing selection must never mean "already gone".
+pub(super) fn pin_cleanup(global: &mut GlobalArgs) -> Result<bool, i32> {
+    let source = global.clone();
+    if !pin_owner(global)? {
+        return Ok(false);
+    }
+    let response = super::mcp::agent_app(
+        global,
+        "agent.acpmux",
+        serde_json::json!({"include_daemon": true}),
+        super::app::READ_TIMEOUT,
+        None,
+    )
+    .map_err(|error| super::wire::print_local_error(&error, global.output, 1))?;
+    let daemon = response
+        .get("daemon_socket_path")
+        .and_then(serde_json::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| usage(global, "the selected cmux app has no connected local daemon"))?;
+    if source.socket.is_some() || source.session.is_some() || source.paired_daemon_socket.is_some()
+    {
+        let (named, _) = super::wire::resolve_socket_or_report(&source)?;
+        let same = super::agents::chat::same_socket;
+        // A single --socket may itself name the control socket.
+        let control = source.socket.is_some()
+            && source.paired_daemon_socket.is_none()
+            && global.app_socket.as_deref().is_some_and(|app| same(&named, app));
+        if !control && !same(&named, &daemon) {
+            return Err(usage(global, "the selected app and daemon belong to different sessions"));
+        }
+    }
+    let daemon = daemon.canonicalize().map_err(|error| usage(global, &error.to_string()))?;
+    cmux_tui_core::server::verify_session_socket_directory(&daemon)
+        .map_err(|error| usage(global, &error.to_string()))?;
+    // The runner's children receive socket flags, not the session
+    // selector or the parent's internal paired_daemon_socket.
+    global.socket = Some(super::agent_move_v2::connection_path(daemon));
+    global.session = None;
+    Ok(true)
+}
+
+/// All steps of a Chief VM action belong to one app. A child process
+/// only receives socket flags, so resolve a named daemon here, before
+/// looking at the owner default. A signed-out or missing app cannot
+/// authorize a retry against a separately stored VM API account.
+pub(super) fn pin_owner(global: &mut GlobalArgs) -> Result<bool, i32> {
+    if !std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty()) {
+        return Ok(false);
+    }
+    *global = super::agent_move_v2::pin_source(global)
+        .map_err(|error| super::wire::print_local_error(&error, global.output, 1))?;
+    Ok(true)
+}
+
 /// `Some(exit code)` when `args` is a short `vm` verb and the cmux app is here; `None` leaves
 /// it to the VM API (vm.rs).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (mut global, command) = super::parse_globals(args).ok()?;
-    let mut short = parse(&command)?;
+    let (mut global, mut command) = super::parse_globals(args).ok()?;
+    // The MCP launcher may use an older CLI. Put the required marker
+    // before the verb, so that CLI sees no valid VM API command.
+    let required = matches!(command.as_slice(), [noun, flag, ..] if noun=="vm" && flag=="--require-app-socket");
+    if required {
+        if global.app_socket.is_none() {
+            return Some(usage(&global, "--require-app-socket requires --app-socket"));
+        }
+        command.remove(1);
+        if let [_, verb, tail @ ..] = command.as_slice()
+            && verb == "new"
+        {
+            return Some(run(&global, "cloud new-machine", tail));
+        }
+    }
+    let mut short = match parse(&command) {
+        Some(short) => short,
+        None if required => return Some(usage(&global, "expected an app VM command")),
+        None => return None,
+    };
+    match pin_owner(&mut global) {
+        Ok(true) => short.api_verb = false,
+        Ok(false) if required => short.api_verb = false,
+        Ok(false) => {}
+        Err(code) => return Some(code),
+    }
     if short.cloud_verb == "move" {
         restore_machine(&mut short, global.machine.take());
     }
@@ -544,18 +633,25 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(message) = pause_all_misuse(&short) {
         return Some(usage(&global, &message));
     }
-    let listed = match app_list(&short, super::cloud_start_chat::app_machines(&global)) {
-        Ok(listed) => listed,
-        // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
-        Err(None) if pause_all_requested(&short) => {
-            return Some(usage(
-                &global,
-                "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
-            ));
-        }
-        Err(None) => return None,
-        Err(Some(error)) => return Some(super::wire::print_local_error(&error, global.output, 1)),
-    };
+    let env = |name: &str| std::env::var(name).ok();
+    let api_credential = short.api_verb
+        && (super::vm::has_own_credential(&env)
+            || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some()));
+    let listed =
+        match app_list(&short, super::cloud_start_chat::app_machines(&global), api_credential) {
+            Ok(listed) => listed,
+            // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
+            Err(None) if pause_all_requested(&short) => {
+                return Some(usage(
+                    &global,
+                    "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
+                ));
+            }
+            Err(None) => return None,
+            Err(Some(error)) => {
+                return Some(super::wire::print_local_error(&error, global.output, 1));
+            }
+        };
     if pause_all_requested(&short) {
         if short.named.is_some() || short.targeted {
             return Some(usage(&global, "`--all` pauses every VM; it takes no name or --target"));

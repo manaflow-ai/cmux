@@ -54,12 +54,18 @@ impl AgentSource {
     }
 }
 
-/// Title, body, and level for the notification an agent hook event earns,
-/// or `None` for transitions that need no attention (session start, turn
-/// start, child lifecycle, session end).
+pub(super) struct AgentHookNotification {
+    pub(super) title: String,
+    pub(super) body: String,
+    pub(super) level: NotificationLevel,
+    /// Whether the user's delivery settings may produce a desktop banner.
+    pub(super) allow_banner: bool,
+}
+
+/// The notification an agent hook earns, or `None` for transitions that need no attention.
 pub(super) fn agent_hook_notification(
     ingress: &crate::JournalIngress,
-) -> Option<(String, String, NotificationLevel)> {
+) -> Option<AgentHookNotification> {
     const BODY_MAX_CHARS: usize = 512;
     let (verb, level) = match ingress.kind.as_str() {
         "agent.turn.completed" => ("finished", NotificationLevel::Info),
@@ -94,7 +100,20 @@ pub(super) fn agent_hook_notification(
         .find(|text| !text.is_empty() && *text != "[redacted]")
         .map(|text| text.chars().take(BODY_MAX_CHARS).collect::<String>())
         .unwrap_or_default();
-    Some((format!("{agent} {verb}"), body, level))
+    // PostToolUseFailure and StopFailure share a kind. Only the former
+    // can be retried within the turn, so keep it in the feed without a banner.
+    let tool_failure = ingress.kind == "agent.error.reported"
+        && ingress
+            .payload
+            .get("native_event")
+            .and_then(Value::as_str)
+            .is_some_and(crate::agent_hooks::is_tool_completion);
+    Some(AgentHookNotification {
+        title: format!("{agent} {verb}"),
+        body,
+        level,
+        allow_banner: !tool_failure,
+    })
 }
 
 /// A stored projection state string as its typed form; unknown spellings
@@ -120,19 +139,18 @@ pub(super) struct AgentRosterHost {
     pub(super) cursor: u64,
 }
 
+/// The CLI that sent hook `ingress` (`claude`, `codex`, ...): its adapter.
+/// The terminal's harness, which a respawn resumes, comes only from it. A
+/// hook's `agent_type` is the role of the agent that fired it inside that
+/// CLI (a Claude subagent's `general-purpose`, a `--agent` name), not a CLI:
+/// read as the harness, it renamed the terminal's harness, and a respawn
+/// after a crash or reboot found no CLI by that name and resumed nothing.
 pub(super) fn agent_provider_identity(ingress: &crate::JournalIngress) -> Option<String> {
     ingress
         .payload
-        .get("normalized")
-        .and_then(|normalized| normalized.get("agent_type"))
+        .get("adapter")
+        .and_then(|adapter| adapter.get("id"))
         .and_then(Value::as_str)
-        .or_else(|| {
-            ingress
-                .payload
-                .get("adapter")
-                .and_then(|adapter| adapter.get("id"))
-                .and_then(Value::as_str)
-        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase)

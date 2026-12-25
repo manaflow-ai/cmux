@@ -31,6 +31,7 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     /// of its own (an AppKit placeholder set on the cell, if any, then draws as AppKit does).
     public var drawnPlaceholder: NSAttributedString? {
         didSet {
+            guard oldValue != drawnPlaceholder else { return }
             setAccessibilityPlaceholderValue(drawnPlaceholder?.string)
             controlView?.needsDisplay = true
         }
@@ -60,6 +61,10 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     /// at every width change of its bar, each divider or window resize step.
     private var laidOut: (text: NSAttributedString, padding: CGFloat, mode: NSLineBreakMode, width: CGFloat)?
 
+    static func shouldDrawPlaceholder(for editor: NSTextView) -> Bool {
+        editor.string.isEmpty && !editor.hasMarkedText()
+    }
+
     public override init(textCell string: String) {
         super.init(textCell: string)
         configureRestLayout()
@@ -80,9 +85,10 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     open override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let editor = (controlView as? NSTextField)?.currentEditor() as? NSTextView
         if let editor {
-            // The editor draws typed text; the cell draws the placeholder under an empty editor.
+            // The editor draws typed or marked text; the cell draws the placeholder only when
+            // the editor has neither.
             super.drawInterior(withFrame: cellFrame, in: controlView)
-            if editor.string.isEmpty, let drawnPlaceholder, drawnPlaceholder.length > 0 {
+            if Self.shouldDrawPlaceholder(for: editor), let drawnPlaceholder, drawnPlaceholder.length > 0 {
                 drawLine(drawnPlaceholder, at: editor.convert(editor.textContainerOrigin, to: controlView),
                          in: textBox(cellFrame, of: controlView), padding: editor.textContainer?.lineFragmentPadding)
             }
@@ -93,11 +99,18 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
         guard let text, text.length > 0 else {
             return super.drawInterior(withFrame: cellFrame, in: controlView)
         }
-        let editorPadding = (fieldEditor(for: controlView) ?? controlView.window?.fieldEditor(false, for: controlView) as? NSTextView)?
-            .textContainer?.lineFragmentPadding
         // The control's own bounds, not `cellFrame`: in a field taller than its line AppKit passes a
         // vertically centered frame, but puts the editor at the top.
-        drawLine(text, at: titleRect(forBounds: controlView.bounds).origin, in: textBox(cellFrame, of: controlView), padding: editorPadding)
+        drawLine(text, at: titleRect(forBounds: controlView.bounds).origin, in: textBox(cellFrame, of: controlView),
+                 padding: restLinePadding(for: controlView))
+    }
+
+    /// The line fragment padding of the field editor used by `controlView`.
+    /// Cells with a private editor made on first use override this without
+    /// constructing that editor while the resting field is drawn.
+    open func restLinePadding(for controlView: NSView) -> CGFloat? {
+        (fieldEditor(for: controlView) ?? controlView.window?.fieldEditor(false, for: controlView) as? NSTextView)?
+            .textContainer?.lineFragmentPadding
     }
 
     /// Where a line may draw: across the title rect of the control's bounds (where AppKit puts the field editor's

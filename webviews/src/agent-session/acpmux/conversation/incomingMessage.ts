@@ -118,7 +118,7 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
 export type IncomingContext = { isThisChat?: (name: string) => boolean; isChat?: (name: string) => boolean };
 
 /// Who wrote a user line in a Claude Code turn, by its `origin.kind` (acpmux adopt_replay.rs `LineOrigin`, `_meta.lineOrigin`): a task notification or another session's message. Either is the turn's work like a tool call, never the person's prompt (Leo, 2026-11-24: "we can indeed treat them as tool calls, even though they're bursted at the end/start of turns").
-export type LineOrigin = "task-notification" | "peer";
+export type LineOrigin = "task-notification" | "peer" | "subagent";
 
 /// The origin acpmux marked a replayed or watched Claude Code line with, when it is the harness's.
 export function lineOriginOf(msg: { _meta?: { lineOrigin?: unknown } } | undefined): LineOrigin | undefined {
@@ -148,48 +148,112 @@ function digestReply(messages: unknown[]): Pick<IncomingMessage, "sessionId" | "
   return { sessionId: from.slice(4), msgId: last.msgId, ...threadId };
 }
 
-/// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
-export function messagePreview(text: string): string {
-  const lines = text.split("\n");
-  // Labels the message defines outside code, which references (`[docs]`, `[text][docs]`) name.
+const EMPTY_LINK_DEFS: ReadonlySet<string> = new Set();
+const AUTOLINK_RE = /<((?:https?|mailto):[^>\s]+)>/g;
+const INLINE_MARK_RE = /(\*\*|__|~~|`)/g;
+const ITALIC_STAR_RE = /(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g;
+const ITALIC_UNDER_RE = /(^|[^\w])_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)/g;
+
+function collectLinkDefinitions(text: string): ReadonlySet<string> {
+  let nextDef = text.indexOf("]:");
+  if (nextDef < 0) return EMPTY_LINK_DEFS;
+  let nextTick = text.indexOf("```");
+  let nextTilde = text.indexOf("~~~");
   const defined = new Set<string>();
-  let fence: Fence | undefined;
-  for (const raw of lines) {
-    const code = fenceStep(raw, fence);
-    fence = code.fence;
-    const definition = code.marker || code.inside ? null : LINK_DEFINITION.exec(raw);
-    if (definition) defined.add(linkLabel(definition[1]!));
-  }
-  fence = undefined;
-  for (const raw of lines) {
-    const code = fenceStep(raw, fence);
-    fence = code.fence;
-    if (code.marker) continue;
-    if (code.inside) {
-      if (raw.trim()) return clip(raw);
-      continue;
+  let fenceMark = 0;
+  let fenceLen = 0;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (nextTick >= 0 && nextTick < start) nextTick = text.indexOf("```", start);
+    if (nextTilde >= 0 && nextTilde < start) nextTilde = text.indexOf("~~~", start);
+    if (nextDef >= 0 && nextDef < start) nextDef = text.indexOf("]:", start);
+    const lineHasFence = (nextTick >= start && nextTick + 3 <= end) || (nextTilde >= start && nextTilde + 3 <= end);
+    if (fenceLen > 0) {
+      if (lineHasFence) {
+        const closing = FENCE_CLOSE.exec(text.slice(start, end));
+        if (closing && closing[1]!.charCodeAt(0) === fenceMark && closing[1]!.length >= fenceLen) {
+          fenceMark = 0;
+          fenceLen = 0;
+        }
+      }
+    } else {
+      let opened = false;
+      if (lineHasFence) {
+        const opening = FENCE.exec(text.slice(start, end));
+        if (opening) {
+          fenceMark = opening[1]!.charCodeAt(0);
+          fenceLen = opening[1]!.length;
+          opened = true;
+        }
+      }
+      if (!opened && nextDef >= start && nextDef + 2 <= end) {
+        const definition = LINK_DEFINITION.exec(text.slice(start, end));
+        if (definition) defined.add(linkLabel(definition[1]!));
+      }
     }
-    if (LINK_DEFINITION.test(raw) || THEMATIC_BREAK.test(raw)) continue;
-    const line = inlineText(raw.replace(LINE_LEAD, ""), defined);
-    if (line) return clip(line);
+    if (nl < 0 || nextDef < 0) break;
+    start = nl + 1;
   }
-  return "";
+  return defined;
 }
 
-/// An open code fence: its marker's character and length.
-type Fence = { mark: string; length: number };
-
-/// `raw` against the open `fence`: whether it is a fence `marker`, a line of code (`inside`), and the fence open after it.
-function fenceStep(raw: string, fence: Fence | undefined): { fence?: Fence; marker: boolean; inside: boolean } {
-  if (fence) {
-    const closing = FENCE_CLOSE.exec(raw);
-    if (closing && closing[1]![0] === fence.mark && closing[1]!.length >= fence.length)
-      return { marker: true, inside: false };
-    return { fence, marker: false, inside: true };
+/// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
+export function messagePreview(text: string): string {
+  const hasFences = text.includes("```") || text.includes("~~~");
+  const hasDefs = text.includes("]:");
+  let defined: ReadonlySet<string> | undefined = hasDefs ? undefined : EMPTY_LINK_DEFS;
+  let fenceMark = 0;
+  let fenceLen = 0;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const raw = text.slice(start, end);
+    if (fenceLen > 0) {
+      if (raw.includes("```") || raw.includes("~~~")) {
+        const closing = FENCE_CLOSE.exec(raw);
+        if (closing && closing[1]!.charCodeAt(0) === fenceMark && closing[1]!.length >= fenceLen) {
+          fenceMark = 0;
+          fenceLen = 0;
+          if (nl < 0) break;
+          start = nl + 1;
+          continue;
+        }
+      }
+      if (raw.trim()) return clip(raw);
+      if (nl < 0) break;
+      start = nl + 1;
+      continue;
+    }
+    if (hasFences && (raw.includes("```") || raw.includes("~~~"))) {
+      const opening = FENCE.exec(raw);
+      if (opening) {
+        fenceMark = opening[1]!.charCodeAt(0);
+        fenceLen = opening[1]!.length;
+        if (nl < 0) break;
+        start = nl + 1;
+        continue;
+      }
+    }
+    if ((hasDefs && raw.includes("]:") && LINK_DEFINITION.test(raw)) || THEMATIC_BREAK.test(raw)) {
+      if (nl < 0) break;
+      start = nl + 1;
+      continue;
+    }
+    const stripped = raw.replace(LINE_LEAD, "");
+    if (stripped.length > 0) {
+      const defs = stripped.includes("[") ? (defined ??= collectLinkDefinitions(text)) : EMPTY_LINK_DEFS;
+      const line = inlineText(stripped, defs);
+      if (line) return clip(line);
+    }
+    if (nl < 0) break;
+    start = nl + 1;
   }
-  const opening = FENCE.exec(raw);
-  if (opening) return { fence: { mark: opening[1]![0]!, length: opening[1]!.length }, marker: true, inside: false };
-  return { marker: false, inside: false };
+  return "";
 }
 
 /// A code fence's opening line: 3+ backticks or tildes, then an info string.
@@ -211,13 +275,15 @@ const GITHUB_REF_URL =
 
 /// A line's words without inline Markdown: links/images as labels; emphasis (never a snake_case word's underscores) and code ticks dropped.
 function inlineText(line: string, defined: ReadonlySet<string>): string {
-  return withoutLinks(line, defined)
-    .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
-    .replace(GITHUB_REF_URL, "$1#$2")
-    .replace(/(\*\*|__|~~|`)/g, "")
-    .replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g, "$1$2")
-    .replace(/(^|[^\w])_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)/g, "$1$2")
-    .trim();
+  let out = line.includes("[") ? withoutLinks(line, defined) : line;
+  if (out.includes("<")) out = out.replace(AUTOLINK_RE, "$1");
+  if (out.includes("https://github.com/")) out = out.replace(GITHUB_REF_URL, "$1#$2");
+  if (out.includes("*") || out.includes("_") || out.includes("~") || out.includes("`")) {
+    out = out.replace(INLINE_MARK_RE, "");
+    if (out.includes("*")) out = out.replace(ITALIC_STAR_RE, "$1$2");
+    if (out.includes("_")) out = out.replace(ITALIC_UNDER_RE, "$1$2");
+  }
+  return out.trim();
 }
 
 /// `line` with links and images as their labels: `[label](url "title")` (balanced parentheses in the URL), and `[label][id]`, `[label][]`, `[label]` only when the message defines the id or label; undefined references stay as written.
@@ -856,7 +922,7 @@ const AGENT_NAME = /^[\w.@/:-]+(?: [\w.@/:-]+){0,3}$/;
 const NOT_A_NAME = /^(?:Request interrupted|Subagent hand-back|cmux agent message)/;
 
 /// A one-word sender name then a colon, `merge-timeout: please deploy …`; `unsigned` drops it only
-/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "wtf these tool
+/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "these tool
 /// call spacing things are still weird").
 const COLON_PREFIX = /^([\w.@/-]+):\s+(\S[\s\S]*)$/;
 function colonFirst(text: string): { name: string; text: string } | undefined {
@@ -1085,12 +1151,34 @@ function trimmed(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+const XML_REGEX_CACHE_LIMIT = 64;
+const ATTRIBUTE_PATTERNS = new Map<string, RegExp>();
+const TAG_PATTERNS = new Map<string, RegExp>();
+
+function cachedXmlRegex(cache: Map<string, RegExp>, name: string, make: () => RegExp): RegExp {
+  const existing = cache.get(name);
+  if (existing !== undefined) {
+    cache.delete(name);
+    cache.set(name, existing);
+    return existing;
+  }
+  const built = make();
+  if (cache.size >= XML_REGEX_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(name, built);
+  return built;
+}
+
 function attribute(attributes: string, name: string): string {
-  return decodeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "").trim();
+  const pattern = cachedXmlRegex(ATTRIBUTE_PATTERNS, name, () => new RegExp(`(?:^|\\s)${name}="([^"]*)"`));
+  return decodeXml(pattern.exec(attributes)?.[1] ?? "").trim();
 }
 
 function tag(text: string, name: string): string {
-  return decodeXml(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1] ?? "").trim();
+  const pattern = cachedXmlRegex(TAG_PATTERNS, name, () => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+  return decodeXml(pattern.exec(text)?.[1] ?? "").trim();
 }
 
 function decodeXml(text: string): string {

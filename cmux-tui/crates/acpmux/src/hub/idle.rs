@@ -48,6 +48,11 @@
 //! session has a live child, and ends with the hub (its weak reference) or
 //! for good once shutdown starts (`stop_idle_reaper`).
 
+/// How long a session's harness may sit unused (no turn, nothing queued, no
+/// question waiting, no activity) before it hibernates: it exits and the
+/// session resumes on its next prompt (this file).
+pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 use super::*;
 use cmux_json::JsonSet as _;
 use futures::StreamExt as _;
@@ -288,7 +293,7 @@ impl Hub {
         let Some(sid) = meta.agent_session_id.clone() else { return };
         let profile = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            super::resolve::session_profile_for_meta(&cfg, &meta)
         };
         let Ok(profile) = profile else { return };
         let store = meta.claude_store(&profile.env);
@@ -344,20 +349,19 @@ impl Hub {
         })
     }
 
-    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, then
-    /// `shutdown_all`): the idle reaper never stops a harness again.
+    /// The daemon is stopping (`_acpmux/shutdown`, SIGTERM, `shutdown_all`).
     pub fn stop_idle_reaper(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.shutdown.notify_waiters();
         self.peer_notices_stop.send_replace(true);
-        // Reads of peer chats ahead of an open end too, before the last flush (`peer_snapshot/warm.rs`).
         self.peer_snapshots.stop_warming();
         self.idle_wake.notify_one();
+        self.owner_return_wake.notify_one();
+        self.live_session_wake.notify_waiters();
     }
 
-    /// The agent of `session` restarts once nothing runs in it (`Session::respawn_when_quiet`):
-    /// its host moves as a host below this build's level does (`host_level.rs` `host_moves`),
-    /// after [`quiet_respawn`] with nothing logged, under every gate an idle exit has, the census
-    /// of what runs under it included, and its next prompt starts it again.
+    /// Marks `session` to restart once quiet (`Session::respawn_when_quiet`, `host_level.rs`),
+    /// after [`quiet_respawn`] under every idle-exit gate; its next prompt starts it again.
     pub(super) fn respawn_when_quiet(self: &Arc<Self>, session: &Session) {
         if !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
             session.state_seq.fetch_add(1, Ordering::SeqCst);
@@ -420,8 +424,13 @@ impl Hub {
                 hub.settle_stalled_turns(stalled);
             }
             hub.stop_idle_children().await;
-            hub.evict_idle_chats();
-            hub.evict_over_cap();
+            // Eviction waits on each chat's store flush barrier (`meta_barrier`) and packs rows
+            // synchronously: run off the async runtime workers so `idle-reaper` never stalls RPCs.
+            let _ = tokio::task::spawn_blocking(move || {
+                hub.evict_idle_chats();
+                hub.evict_over_cap();
+            })
+            .await;
         }
     }
 
@@ -466,7 +475,9 @@ impl Hub {
         futures::stream::iter(due)
             .for_each_concurrent(IDLE_EXITS_AT_ONCE, |session| {
                 let moving = self.host_moves(&session);
-                let pressed = !moving && self.pool_pressure_sleeps(&session);
+                let pressed = !moving
+                    && !self.rss_recycle_armed(&session)
+                    && self.pool_pressure_sleeps(&session);
                 let idle = period(&session);
                 self.idle_exit(session, idle, now, moving, pressed)
             })
@@ -514,6 +525,9 @@ impl Hub {
         }
         // Its MCP servers, read before the leases: the configs are files (`idle_census.rs`).
         let Some(child) = session.child.lock().await.clone() else { return };
+        let Some(rss_recycle) = self.check_idle_rss_recycle(&session, &child, moving, now) else {
+            return;
+        };
         let sidecars = self.sidecars(&session, &child).await;
         // Held until the harness is ended: no turn, start, mode change, fork or stop
         // begins meanwhile, and one that already began keeps the harness up.
@@ -575,12 +589,26 @@ impl Hub {
             self.touch(&session);
             return;
         }
-        if !self.hibernate_held(&session, link_lost, Some(seen), None).await {
-            return;
+        // Arm daemon-owned replacement waits BEFORE ending the harness so a crash or restart while
+        // the harness is stopping cannot lose them (`wait_handoff.rs`). If arming fails or
+        // hibernation aborts, cancel the armed waits quietly and keep the harness running.
+        match self
+            .hibernate_with_handoffs(
+                &session,
+                ready.unwrap_or_default(),
+                link_lost,
+                Some(seen),
+                None,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(()) => {
+                self.touch(&session);
+                return;
+            }
         }
-        // Its waits run on in the daemon, started once the harness is gone: their ends prompt the
-        // chat, which wakes it (`wait_handoff.rs`).
-        self.start_handoffs(&session, ready.unwrap_or_default()).await;
         if moving {
             self.host_move_settled(&session);
         }
@@ -589,15 +617,7 @@ impl Hub {
         self.idle_digest(&session, super::idle_digest::Moment::Sleep);
         tracing::info!(
             session = %session.id,
-            cause = if pressed {
-                "pool-pressure"
-            } else if !moving {
-                "idle"
-            } else if quiet {
-                "restart-when-quiet"
-            } else {
-                "host-level"
-            },
+            cause = antigravity_rss::idle_exit_cause(pressed, moving, quiet, rss_recycle),
             idle_secs = idle_for / 1_000_000_000,
             policy = self.idle_policy().name(),
             exit_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -692,25 +712,37 @@ impl Hub {
         record
     }
 
-    /// A start of `session`'s agent begins (`ensure_child`): a wake when the idle exit hibernated
-    /// it, timed from here.
-    pub(super) fn wake_began(&self, session: &Session) -> Option<(std::time::Instant, u64)> {
+    /// A start of `session`'s agent begins (`ensure_child`): timed for hibernation wakes and for
+    /// resuming existing sessions (`idle_governor::SLOW_RESUME_THRESHOLD_MS`).
+    pub(super) fn wake_began(&self, session: &Session) -> WakeSpan {
         // Wall time (Unix ms) it hibernated at, kept across a restart; 0 when not stored yet.
-        let at = session.read_meta(|m| m.hibernated_ms);
-        (session.hibernated_at.load(Ordering::SeqCst) != 0).then(|| (std::time::Instant::now(), at))
+        let (at, has_session) =
+            session.read_meta(|m| (m.hibernated_ms, m.agent_session_id.is_some()));
+        let hibernated = session.hibernated_at.load(Ordering::SeqCst) != 0;
+        WakeSpan {
+            began: std::time::Instant::now(),
+            hibernated_at: hibernated.then_some(at),
+            resuming: hibernated || has_session,
+        }
     }
 
-    /// The start `wake_began` timed ended: logs the wake with its cause and duration. A failed
-    /// one stays hibernated, so the next try is logged as a wake again.
+    /// The start `wake_began` timed ended: records resume duration for slow-resume idle retention,
+    /// and logs hibernation wakes with their cause and duration. A failed wake stays hibernated.
     pub(super) fn wake_ended(
-        &self,
+        self: &Arc<Self>,
         session: &Session,
-        began: Option<(std::time::Instant, u64)>,
+        span: WakeSpan,
         failed: Option<&RpcError>,
     ) {
+        let took_ms = u64::try_from(span.began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if failed.is_none() && span.resuming {
+            session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).record_resume_ms(took_ms);
+            if took_ms >= super::idle_governor::SLOW_RESUME_THRESHOLD_MS {
+                self.wake_idle_reaper();
+            }
+        }
         // `at`: the mark when the wake began (a stop meanwhile clears the session's).
-        let Some((began, at)) = began else { return };
-        let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let Some(at) = span.hibernated_at else { return };
         let slept_secs = (at != 0).then(|| crate::store::now_ms().saturating_sub(at) / 1000);
         let cause = *session.wake_cause.lock().unwrap_or_else(|e| e.into_inner());
         let cause = cause.unwrap_or("request");
@@ -924,6 +956,13 @@ impl Hub {
     }
 }
 
+/// Timing context for one `ensure_child` start ([`Hub::wake_began`], [`Hub::wake_ended`]).
+pub(super) struct WakeSpan {
+    began: std::time::Instant,
+    hibernated_at: Option<u64>,
+    resuming: bool,
+}
+
 /// One session at work and what holds it ([`Hub::sessions_at_work_detail`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SessionAtWork {
@@ -954,5 +993,7 @@ fn on_loopback(listen: &str) -> bool {
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.
+#[path = "antigravity_rss.rs"]
+pub(super) mod antigravity_rss;
 #[path = "cache_compact.rs"]
 pub(super) mod cache_compact;

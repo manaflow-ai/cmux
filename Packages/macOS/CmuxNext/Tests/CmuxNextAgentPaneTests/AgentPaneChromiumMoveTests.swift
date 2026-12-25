@@ -62,7 +62,7 @@ struct AgentPaneChromiumMoveTests {
         var launchImageView: NSView?
         var launchImageInvokesResizeCallback = true
         var onLaunchImageCleared: (() -> Void)?
-        func showLaunchImage(_ image: NSImage, limit _: Duration) {
+        func showLaunchImage(_ image: NSImage, at _: CGRect?, limit _: Duration) {
             let cover = NSImageView(frame: bounds)
             cover.image = image
             addSubview(cover)
@@ -177,7 +177,11 @@ struct AgentPaneChromiumMoveTests {
         #expect(view.pageContent.frame == final)
     }
 
+    /// The window can run its own layout pass at any turn after the pane's width changed (on a Mac with a display it
+    /// does), and that pass asks the page for a frame at the new width. So the test reads each move of the page as it
+    /// happens: which frames the page had been asked for, and where it lay.
     @Test func aFrameAtThePreviousWidthCannotRevealAPageBeforeItsNextLayout() async throws {
+        struct Move { let sizeWaits: Int, away: Bool, paneWidth: CGFloat, frame: NSRect }
         let (view, page) = try await parkedChromiumPage()
         var resized = false
         page.answer = { method, params in
@@ -188,26 +192,29 @@ struct AgentPaneChromiumMoveTests {
             view.frame.size.width = 1400
             return nil
         }
-        var moves = 0
-        view.placeMovedChromiumPage { moves += 1 }
+        var moves: [Move] = []
+        view.placeMovedChromiumPage { [unowned view] in
+            moves.append(Move(sizeWaits: self.sizeWaits(page), away: view.holdsPageAway, paneWidth: view.bounds.width, frame: view.pageContent.frame))
+        }
         let window = pane(NSSize(width: 1000, height: 700))
         defer { window.close() }
         window.contentView?.addSubview(view)
         view.frame = window.contentView!.bounds
         view.layoutSubtreeIfNeeded()
-        try #require(view.holdsPageAway)
+        try #require(view.holdsPageAway && moves.count == 1 && moves[0].away)
 
         let deadline = Date().addingTimeInterval(5)
-        while !resized, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while view.holdsPageAway, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            // The window's next pass, for a window that gets none of its own (no display).
+            if resized { view.layoutSubtreeIfNeeded() }
+        }
         try #require(resized, "the page never answered the first size wait")
-        try await Task.sleep(for: .milliseconds(200)) // let the fake's old-size answer return before the next layout
-        #expect(view.holdsPageAway, "the old-width frame revealed the page at the workspace's new width")
-        #expect(moves == 1, "the page moved into view before it drew at the new width")
-
-        view.layoutSubtreeIfNeeded()
-        let final = pagePlace(view, in: view.bounds)
-        #expect(view.pageContent.frame == AgentPaneView.awayFrame(of: final))
-        while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(moves.count == 2, "the page moved \(moves.count) times, want out of the window and back")
+        let back = moves[1], final = pagePlace(view, in: view.bounds)
+        #expect(!back.away && back.paneWidth == 1400)
+        #expect(back.sizeWaits == 2, "the old-width frame revealed the page at the workspace's new width: it was asked for \(back.sizeWaits) frames")
+        #expect(back.frame == final, "the page came back at \(back.frame), not at its place at the new width \(final)")
         #expect(sizeWaits(page) == 2)
         #expect(!view.holdsPageAway)
         #expect(view.pageContent.frame == final)

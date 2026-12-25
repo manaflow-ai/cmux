@@ -1,5 +1,4 @@
 public import CmuxAgentCursor
-import CmuxNextDesign
 public import CoreGraphics
 
 /// The host's lease state as the cursor needs it (automation-lease.md).
@@ -12,9 +11,8 @@ public enum AgentCursorLeaseState: Sendable, Equatable {
 /// call `leaseDidChange`.
 @MainActor
 public final class AgentCursorOverlayModel: AgentCursorRendering {
-    /// The resting heading of the arrow (tip up-left): the direction from its
-    /// tip to its body's center, 63° below the x axis for the leaning arrow
-    /// (``AgentCursorLayer/arrowPath``), so a glide turns it along travel.
+    /// The heading every plan carries. The shared cursor never turns (as on
+    /// the desktop), so it is a constant: the old arrow's resting heading.
     public static let restingHeading = 63 * Double.pi / 180
 
     /// A move this soon (ms) after the session's previous move is a sample
@@ -50,7 +48,7 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
         self.resolver = resolver
         self.host = host
         self.motion = motion
-        self.animatesMovement = animatesMovement ?? { Motion.cursor.animatesMovement }
+        self.animatesMovement = animatesMovement ?? { true }
     }
 
     public func render(_ event: AutomationInputEvent) {
@@ -110,21 +108,25 @@ public final class AgentCursorOverlayModel: AgentCursorRendering {
                         fromX: from.x, fromY: from.y, toX: target.x, toY: target.y,
                         duration: min(gap, Self.maxFollowSeconds), heading: Self.restingHeading
                     )))
+                } else {
+                    host.apply(.touch(session: session))
                 }
             } else if let from = cursor.point {
                 var plan: GlidePlan?
                 if from != target {
-                    plan = motion.plan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
+                    plan = motion.codexPlan(fromX: from.x, fromY: from.y, toX: target.x, toY: target.y, endHeading: Self.restingHeading)
                 }
                 if let drop, drop != target {
-                    let carry = motion.plan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
+                    let carry = motion.codexPlan(fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading)
                     if plan == nil { plan = carry } else { plan?.samples += carry.samples }
                 }
-                if let plan { host.apply(.glide(session: session, plan: plan)) }
+                // An input where the cursor already is still shows it: a faded cursor came back
+                // only with travel, so a second click on one button drew nothing (its ripple too).
+                if let plan { host.apply(.glide(session: session, plan: plan)) } else { host.apply(.touch(session: session)) }
             } else {
                 host.apply(.place(session: session, point: target))
                 if let drop, drop != target {
-                    host.apply(.glide(session: session, plan: motion.plan(
+                    host.apply(.glide(session: session, plan: motion.codexPlan(
                         fromX: target.x, fromY: target.y, toX: drop.x, toY: drop.y, endHeading: Self.restingHeading
                     )))
                 }

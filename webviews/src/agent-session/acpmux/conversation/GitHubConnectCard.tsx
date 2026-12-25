@@ -118,6 +118,8 @@ export function GitHubConnectCardView({
         </div>
       </section>
     );
+  const showLocalLoginHint =
+    phase.kind === "idle" && (need.reason === "not-covered" || need.reason === "not-installed");
   return (
     <div
       className={`cv-turn-note cv-turn-error cv-turn-error--${arm}${arm === "card" ? " ui-glass" : ""} cv-github-connect`}
@@ -128,7 +130,14 @@ export function GitHubConnectCardView({
     >
       <span className="cv-turn-error__cause">
         {arm !== "note" && <GitHubMark size={arm === "card" ? 16 : 14} className="cv-turn-error__icon" />}
-        <span className="text-fg">{line}</span>
+        <span className="cv-github-connect__text">
+          <span className="text-fg">{line}</span>
+          {showLocalLoginHint && (
+            <span className="cv-github-connect__hint" data-local-login-hint="">
+              {t("githubConnect.localLoginHint")}
+            </span>
+          )}
+        </span>
       </span>
       {offer && phase.kind !== "continuing" && (
         <span className="cv-turn-error__actions">
@@ -144,9 +153,27 @@ export function GitHubConnectCardView({
   );
 }
 
+const MAX_SHOWN_ASKS = 256;
 /// Asks whose popover has opened by itself already (or was put away): a redraw, or the transcript
 /// drawing the turn again, keeps it as the person left it.
 const shownAsks = new Set<string>();
+
+function hasShownAsk(key: string): boolean {
+  if (!shownAsks.has(key)) return false;
+  shownAsks.delete(key);
+  shownAsks.add(key);
+  return true;
+}
+
+function markShownAsk(key: string): void {
+  if (shownAsks.has(key)) {
+    shownAsks.delete(key);
+  } else if (shownAsks.size >= MAX_SHOWN_ASKS) {
+    const oldest = shownAsks.keys().next().value;
+    if (oldest !== undefined) shownAsks.delete(oldest);
+  }
+  shownAsks.add(key);
+}
 
 /// The settings-ask-card experiment's `popover` arm (Leo, 2026-11-25: "what about just a simple
 /// styled consistently popover for that specific setting? a la something similar to needs you or
@@ -171,10 +198,10 @@ function SettingsAskPopover({
 }) {
   const t = useT();
   const done = phase.kind === "continuing";
-  const [open, setOpenState] = useState(() => !done && !(askKey !== undefined && shownAsks.has(askKey)));
+  const [open, setOpenState] = useState(() => !done && !(askKey !== undefined && hasShownAsk(askKey)));
   const [chip, setChip] = useState<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (askKey !== undefined) shownAsks.add(askKey);
+    if (askKey !== undefined) markShownAsk(askKey);
   }, [askKey]);
   const setOpen = (next: boolean) => setOpenState(next && !done);
   const trigger = usePopoverTrigger(open && !done, setOpen);

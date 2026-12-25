@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 
 /// `layout.centerFocusedColumn` in cmux.json: "never" (default), "always" or
 /// "on-overflow" (plans/cmux-next/column-scroll.md).

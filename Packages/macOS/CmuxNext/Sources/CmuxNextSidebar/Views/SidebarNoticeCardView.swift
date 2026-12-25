@@ -27,7 +27,7 @@ final class SidebarNoticeCardView: NSView {
     let eyebrowLabel = ChromeLabel(labelWithString: "")
     /// The title and detail wrap in full at the card's width (Leo 2026-11-05: the hang-reports card's detail ended in "…").
     let titleLabel = SidebarNoticeCardView.wrappingLabel()
-    private let detailLabel = SidebarNoticeCardView.wrappingLabel()
+    let detailLabel = SidebarNoticeCardView.wrappingLabel()
     private let shortcutLabel = ChromeLabel(labelWithString: "")
     /// List lines under the detail (a changelog), one label each.
     private var lineLabels: [ChromeLabel] = []
@@ -304,7 +304,7 @@ final class SidebarNoticeCardView: NSView {
     }
 
     /// Where the card draws its symbol (``GlyphPlacement``).
-    var glyphPlacement = GlyphPlacement.above { didSet { needsLayout = true } }
+    var glyphPlacement = GlyphPlacement.above { didSet { if glyphPlacement != oldValue { needsLayout = true } } }
 
     /// Every row's frame for a notice in a card `width` wide, and the card's height: the one measure
     /// that sizes the card (``height(for:width:)``) and places its views (`layout()`), so the
@@ -589,9 +589,9 @@ final class SidebarNoticeCardView: NSView {
             let target = CGRect(x: 0, y: 0, width: frame.width * CGFloat(min(1, max(0.03, value))), height: frame.height)
             bar.anchorPoint = .zero
             bar.position = .zero
-            if let shown = shownFraction, shown != value, motionPolicy().animatesFades, !isHidden {
-                // Fills toward the new value instead of jumping (a download reports often and unevenly).
-                Motion.overlays.set(bar, "bounds.size.width", to: target.width, fade: .highlight)
+            if let shown = shownFraction, motionPolicy().animatesFades, !isHidden,
+               shown != value || (bar.animation(forKey: "bounds.size.width") != nil && bar.bounds.size.width == target.width) {
+                if shown != value { Motion.overlays.set(bar, "bounds.size.width", to: target.width, fade: .highlight) } // fill smoothly on uneven ticks
                 bar.bounds.size.height = target.height
             } else {
                 bar.removeAnimation(forKey: "bounds.size.width")

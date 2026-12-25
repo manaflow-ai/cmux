@@ -24,6 +24,36 @@ class DerivedNeverCommittedTest(unittest.TestCase):
     stale on every pull request that added a display test (generated_files_guard.py refuses a new committed
     generated file, so the PR autofix could not write it) and stayed stale until the post-merge base autofix."""
 
+    @classmethod
+    def setUpClass(cls):
+        # Overlap the read-only CLI subprocess run with the in-process derivation.
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        def _cleanup_cli():
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
+            finally:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        stream.close()
+
+        cls.addClassCleanup(_cleanup_cli)
+        cls._cli_proc = proc
+        cls._cli_result = None
+        cls.derived_rows = display_suites.display_suites(ROOT)
+
     def test_no_committed_list(self):
         self.assertFalse((ROOT / "scripts/ci/display-suites.txt").exists(),
                          "scripts/ci/display-suites.txt is committed: derive it with scripts/ci/display_suites.py")
@@ -54,14 +84,19 @@ class DerivedNeverCommittedTest(unittest.TestCase):
                              f"display_suites.py {mode} wrote a file")
 
     def test_the_derived_list_prints_the_rows(self):
-        done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
-                              capture_output=True, text=True, check=True)
+        if self._cli_result is None:
+            stdout, stderr = self._cli_proc.communicate(timeout=120)
+            type(self)._cli_result = subprocess.CompletedProcess(
+                self._cli_proc.args, self._cli_proc.returncode, stdout, stderr
+            )
+        done = self._cli_result
+        self.assertEqual(done.returncode, 0, done.stderr)
         rows = [line for line in done.stdout.splitlines() if line and not line.startswith("#")]
-        self.assertEqual(rows, display_suites.display_suites(ROOT))
+        self.assertEqual(rows, self.derived_rows)
         self.assertTrue(all(len(row.split()) == 2 and "." in row.split()[1] for row in rows), rows)
 
     def test_the_list_names_the_known_display_suites(self):
-        rows = display_suites.display_suites(ROOT)
+        rows = self.derived_rows
         for row in ("Packages/macOS/CmuxNext CmuxNextAppTests.SidebarMultiViewHomeTests",
                     "Packages/macOS/CmuxNext CmuxNextAppTests.SidebarRowsMoveOnRenderServerTests"):
             self.assertIn(row, rows)
@@ -192,6 +227,7 @@ class DerivationTest(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file()),
                          ["Packages/macOS/Loose/Tests/LooseTests/B.swift", "Packages/macOS/Pkg/Package.swift",
                           "Packages/macOS/Pkg/Tests/PkgTests/A.swift"], "deriving the list writes no file")
+
 
 if __name__ == "__main__":
     unittest.main()

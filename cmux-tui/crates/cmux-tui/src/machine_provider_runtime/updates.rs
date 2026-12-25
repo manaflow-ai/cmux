@@ -25,7 +25,7 @@ impl ProviderMachineRuntime {
             self.open.as_ref().map(|open| (open.connection_id.clone(), open.machine_id.clone()));
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = stop.clone();
-        let (sender, receiver) = mpsc::sync_channel(PROVIDER_REFRESH_QUEUE_CAPACITY);
+        let (sender, receiver) = crossbeam_channel::bounded(PROVIDER_REFRESH_QUEUE_CAPACITY);
         let mut last_snapshot = self.snapshot.clone();
         let mut last_machine_lifecycle_snapshot = self.machine_lifecycle_snapshot.clone();
         let mut last_workspace_snapshot = self.workspace_snapshot.clone();
@@ -64,7 +64,7 @@ impl ProviderMachineRuntime {
                         let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
                         break;
                     }
-                    let event = match refresh_receiver.recv_timeout(Duration::from_millis(250)) {
+                    let event = match refresh_receiver.recv() {
                         Ok(ProviderRefreshSignal::Refresh(event)) => {
                             if matches!(&event, Some(protocol::ProviderEvent::SnapshotChanged(_))) {
                                 // Permit one follow-up invalidation while this authoritative
@@ -93,8 +93,7 @@ impl ProviderMachineRuntime {
                             let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
                             break;
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        Err(_) => {
                             if worker_refresh_overflowed.load(Ordering::Acquire) {
                                 let mut ui = machine_ui_state(
                                     &last_snapshot,
@@ -268,30 +267,37 @@ impl ProviderMachineRuntime {
                         };
                     last_snapshot_notice = snapshot.notice.clone();
                     last_snapshot = snapshot.clone();
-                    last_machine_lifecycle_snapshot =
-                        match load_machine_lifecycle_snapshot(&client, &snapshot) {
-                            Ok(snapshot) => snapshot,
-                            Err(error) => {
-                                let mut ui = machine_ui_state(
-                                    &last_snapshot,
-                                    &last_machine_lifecycle_snapshot,
-                                    last_workspace_snapshot.as_ref(),
-                                    &keys,
-                                    false,
-                                    false,
-                                );
-                                ui.notice = Some(format!(
-                                    "{}: {error}",
-                                    localization::catalog()
-                                        .sidebar
-                                        .machine_provider_lifecycle_update_failed
-                                ));
-                                ui.request = Some(MachineRequest::ReconnectProvider);
-                                let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
-                                break;
-                            }
-                        };
-                    last_workspace_snapshot = match load_workspace_snapshot(&client, &snapshot) {
+                    last_machine_lifecycle_snapshot = match load_machine_lifecycle_snapshot(
+                        &client,
+                        &snapshot,
+                        Some(&last_machine_lifecycle_snapshot),
+                    ) {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => {
+                            let mut ui = machine_ui_state(
+                                &last_snapshot,
+                                &last_machine_lifecycle_snapshot,
+                                last_workspace_snapshot.as_ref(),
+                                &keys,
+                                false,
+                                false,
+                            );
+                            ui.notice = Some(format!(
+                                "{}: {error}",
+                                localization::catalog()
+                                    .sidebar
+                                    .machine_provider_lifecycle_update_failed
+                            ));
+                            ui.request = Some(MachineRequest::ReconnectProvider);
+                            let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
+                            break;
+                        }
+                    };
+                    last_workspace_snapshot = match load_workspace_snapshot(
+                        &client,
+                        &snapshot,
+                        last_workspace_snapshot.as_ref(),
+                    ) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
                             let mut ui = machine_ui_state(
@@ -358,11 +364,12 @@ impl ProviderMachineRuntime {
                 }
             })?;
         refresh_sender.send(ProviderRefreshSignal::Refresh(None))?;
+        let closer = events.closer();
         let worker = std::thread::Builder::new().name("machine-provider-events".into()).spawn(
             move || {
                 while !thread_stop.load(Ordering::Acquire) {
-                    match events.recv_timeout(Duration::from_millis(250)) {
-                        Ok(received) => {
+                    match events.recv() {
+                        Some(received) => {
                             let crate::machine_provider_client::ReceivedProviderEvent {
                                 event,
                                 delivery,
@@ -422,10 +429,10 @@ impl ProviderMachineRuntime {
                                 Err(mpsc::TrySendError::Disconnected(_)) => break,
                             }
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            if let Err(mpsc::TrySendError::Full(_)) =
-                                refresh_sender.try_send(ProviderRefreshSignal::Disconnected)
+                        None => {
+                            if !thread_stop.load(Ordering::Acquire)
+                                && let Err(mpsc::TrySendError::Full(_)) =
+                                    refresh_sender.try_send(ProviderRefreshSignal::Disconnected)
                             {
                                 refresh_overflowed.store(true, Ordering::Release);
                             }
@@ -437,6 +444,6 @@ impl ProviderMachineRuntime {
                 let _ = refresh_worker.join();
             },
         )?;
-        Ok(MachineUpdateStream::new(receiver, stop, worker))
+        Ok(MachineUpdateStream::new(receiver, stop, worker).with_on_stop(closer))
     }
 }

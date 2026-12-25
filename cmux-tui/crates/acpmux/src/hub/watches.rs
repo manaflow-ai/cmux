@@ -65,6 +65,23 @@ impl Watch {
 struct Saved {
     watches: BTreeMap<String, Watch>,
     pending: BTreeMap<String, Delivery>,
+    /// Peers a watcher session has been told are offline: watcher session -> peer -> when the
+    /// peer was first seen online again (None while it is offline or flapping). One notice per
+    /// watcher per peer per offline episode, not one per watch per flap.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    peer_notes: BTreeMap<String, BTreeMap<String, Option<u64>>>,
+}
+/// A peer must stay online this long before an offline notice counts as over: a flap shorter
+/// than this is the same episode, so it makes no second notice.
+const PEER_STABLE_MS: u64 = 60_000;
+impl Saved {
+    /// A watcher with no active watch left owes no episode state: a later watch for it starts
+    /// a fresh episode and is told.
+    fn prune_peer_notes(&mut self) {
+        let live: BTreeSet<&String> =
+            self.watches.values().filter(|w| w.active).map(|w| &w.to).collect();
+        self.peer_notes.retain(|to, _| live.contains(to));
+    }
 }
 #[derive(Default)]
 struct Inner {
@@ -72,6 +89,7 @@ struct Inner {
     path: Option<PathBuf>,
 }
 const REMOTE_WORKERS: usize = 8;
+
 #[cfg(test)]
 type ReadHook = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<bool, RpcError>> + Send>> + Send + Sync,
@@ -121,6 +139,8 @@ impl Jobs {
 #[derive(Default)]
 pub struct Watches {
     inner: Mutex<Inner>,
+    /// Held by a change through its save (`change`), never by a reader.
+    saving: Mutex<()>,
     wake: Notify,
     /// Wakes the timer task to re-arm after an add or remove (`watch_timers.rs`).
     timers: Notify,
@@ -185,15 +205,29 @@ impl Watches {
     // Do not acknowledge a mutation that could not be saved; keep the previous
     // checkpoint so a later event/restart can retry without losing the wake.
     fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, RpcError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = inner.saved.clone();
+        // The copy, its bytes and the synced write (two fsyncs) wait outside `inner`, which
+        // `list`, `snapshot` and `drain` read under: holding it through the disk stalled every
+        // worker that read the watches behind each save, and under the duress bench's bigchat
+        // leg a watch_add spent 570 ms there ("whatever we need to cut, we cut"). `saving`
+        // keeps the changes in order: every one of them goes through here, so none lands
+        // between the copy and its install.
+        let _saving = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut next, path) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (inner.saved.clone(), inner.path.clone())
+        };
         let result = f(&mut next);
-        if let Some(path) = &inner.path {
-            let bytes = serde_json::to_vec(&next).map_err(|e| RpcError::internal(e.to_string()))?;
-            crate::config::write_atomic(path, &bytes)
-                .map_err(|e| RpcError::internal(format!("cannot save watches: {e}")))?;
+        if let Some(path) = path {
+            // Off this worker (`qos::off_worker`): an accept or a hello queued behind a save
+            // does not wait out its fsyncs.
+            crate::qos::off_worker(|| {
+                let bytes =
+                    serde_json::to_vec(&next).map_err(|e| RpcError::internal(e.to_string()))?;
+                crate::config::write_atomic(&path, &bytes)
+                    .map_err(|e| RpcError::internal(format!("cannot save watches: {e}")))
+            })?;
         }
-        inner.saved = next;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).saved = next;
         Ok(result)
     }
     pub fn add(&self, watch: Watch) -> Result<Value, RpcError> {
@@ -218,6 +252,7 @@ impl Watches {
     pub fn remove(&self, id: &str) -> Result<Option<usize>, RpcError> {
         let removed = self.change(|s| {
             s.watches.remove(id)?;
+            s.prune_peer_notes();
             Some(s.pending.values().filter(|d| watch_of(d) == Some(id)).count())
         })?;
         self.timers.notify_one();
@@ -281,7 +316,7 @@ impl Watches {
             let weak = weak.clone();
             async move {
                 let Some(hub) = weak.upgrade() else { return };
-                let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
+                let mut events = hub.subscribe_control(); // Subscribe before startup/reconciliation.
                 hub.wait_logs().await;
                 hub.wait_startup().await;
                 let mut refresh = true;
@@ -321,7 +356,7 @@ fn concerns(hub: &Hub, e: &HubEvent) -> bool {
     }
     let key = match &e.remote {
         Some(r) => format!("{}/{}", r.peer, e.session_id),
-        None => e.session_id.clone(),
+        None => e.session_id.as_str().to_owned(),
     };
     let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
     inner.saved.watches.values().any(|w| w.active && w.sessions.contains(&key))
@@ -374,9 +409,14 @@ fn commit(
     next: &Watch,
     key: &str,
     lines: Vec<String>,
+    offline_notice: Option<String>,
     resolved: bool,
 ) -> Result<(), RpcError> {
-    if old.cursors == next.cursors && old.offline == next.offline && lines.is_empty() {
+    if old.cursors == next.cursors
+        && old.offline == next.offline
+        && lines.is_empty()
+        && offline_notice.is_none()
+    {
         return Ok(());
     }
     hub.watches.change(|saved| {
@@ -404,10 +444,38 @@ fn commit(
         if resolved {
             w.active = false;
         }
+        let mut lines = lines;
+        if let (Some(notice), Some((peer, _))) = (&offline_notice, key.split_once('/')) {
+            let now = crate::store::now_ms();
+            let notes = saved.peer_notes.entry(w.to.clone()).or_default();
+            let new_episode = match notes.get(peer) {
+                None => true,
+                Some(None) => false,
+                Some(Some(back)) => now.saturating_sub(*back) >= PEER_STABLE_MS,
+            };
+            notes.insert(peer.into(), None);
+            if new_episode {
+                lines.push(notice.clone());
+            }
+        }
         if !lines.is_empty() {
             let id = uuid::Uuid::now_v7().to_string();
             let text = format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"));
             saved.pending.insert(id.clone(), timers::delivery(w, id, text, resolved));
+        }
+        saved.prune_peer_notes();
+    })
+}
+/// The peer answered for one of watch `id`'s sources: stamp when it was first seen back, so the
+/// next drop at least `PEER_STABLE_MS` later is a new episode (`commit`) and a flap inside the
+/// window is the same one. No message: a quiet peer never pages again, so any "back online" line
+/// would depend on a read that may not come. One change under one lock, so no race with a drop.
+fn note_online(hub: &Hub, id: &str, peer: &str) -> Result<(), RpcError> {
+    let now = crate::store::now_ms();
+    hub.watches.change(|saved| {
+        let Some(w) = saved.watches.get(id).filter(|w| w.active) else { return };
+        if let Some(back) = saved.peer_notes.get_mut(&w.to).and_then(|n| n.get_mut(peer)) {
+            back.get_or_insert(now);
         }
     })
 }
@@ -438,9 +506,10 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
                 &old,
                 &next,
                 key,
-                vec![format!(
+                Vec::new(),
+                Some(format!(
                     "Peer {peer} is offline; this does not resolve the watch. Run acpmux machine doctor {peer} --json."
-                )],
+                )),
                 false,
             )?;
         }
@@ -448,10 +517,11 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     }
     if let Some((peer, _)) = key.split_once('/') {
         next.offline.remove(peer);
+        note_online(hub, id, peer)?;
     }
     let (rows, more) = watch_events::collect(hub, &mut next, key).await?;
     let resolved = !rows.is_empty();
-    commit(hub, &old, &next, key, rows, resolved)?;
+    commit(hub, &old, &next, key, rows, None, resolved)?;
     Ok(more && !resolved)
 }
 // Called before local deletion too: no peer I/O can delay saving an owed wake.

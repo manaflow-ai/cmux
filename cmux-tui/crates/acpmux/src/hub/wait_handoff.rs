@@ -2,7 +2,7 @@
 //! to the daemon and hibernates.
 //!
 //! An agent that waits on CI, a PR or a process starts a background shell in its harness
-//! (`sleep 600`, `tail --pid=P -f /dev/null`, `glaeda-gh wait ...`): that shell is in the chat's
+//! (`sleep 600`, `tail --pid=P -f /dev/null`, `cmux-gh wait ...`): that shell is in the chat's
 //! process table (`processes.rs`), and a running one kept the harness up for the whole wait
 //! (`idle.rs` `holds_work_below`), however long. A wait the daemon runs (`bg_tasks.rs`, notify)
 //! is what `adaptive-v1` already hibernates after `SHORT` (`residency.rs`): its end prompts the
@@ -28,7 +28,8 @@ pub(super) struct Handoff {
 
 /// Programs a handed-off wait may run besides the shell: the census lets a process under the
 /// harness whose argv names one of these by (`covers`), while the handoff is planned.
-const WAIT_PROGRAMS: &[&str] = &["sleep", "tail", "timeout", "glaeda-gh", "acpmux", "gh"];
+const WAIT_PROGRAMS: &[&str] =
+    &["sleep", "tail", "timeout", "cmux-gh", "glaeda-gh", "acpmux", "gh"];
 /// Commands that only print or set nothing, allowed around a wait (`sleep 60; echo done`).
 const HARMLESS: &[&str] = &["echo", "printf", "true", ":", "date"];
 /// What a wait's output may be piped through.
@@ -201,7 +202,7 @@ fn simple(words: &mut [String], elapsed_ms: u64) -> Option<bool> {
             rest.iter().any(|w| w.starts_with("--pid="))
                 && rest.iter().any(|w| w == "-f" || w == "-F" || w == "--follow")
         }
-        "glaeda-gh" => rest.first().is_some_and(|w| w == "wait"),
+        "cmux-gh" | "glaeda-gh" => rest.first().is_some_and(|w| w == "wait"),
         "acpmux" => rest.first().is_some_and(|w| w == "pr-wait" || w == "run-wait"),
         "gh" => match &*rest {
             [run, watch, ..] if run == "run" && watch == "watch" => true,
@@ -223,7 +224,7 @@ fn quote(word: &str) -> String {
 }
 
 /// `command`, a harness background shell that ran `elapsed_ms`, as the daemon would run the rest
-/// of it: exactly one wait (`sleep`, `tail --pid=P -f`, `glaeda-gh wait`, `acpmux pr-wait` or
+/// of it: exactly one wait (`sleep`, `tail --pid=P -f`, `cmux-gh wait`, `acpmux pr-wait` or
 /// `run-wait`, `gh run watch`, `gh pr checks --watch`, each maybe under `timeout`), with only
 /// harmless commands around it and filters after it. `None` for anything else, or a wait about to
 /// end on its own.
@@ -273,7 +274,7 @@ pub(super) fn plan(command: &str, elapsed_ms: u64) -> Option<String> {
 }
 
 /// Whether `args`, a process under an idle harness that is none of its own, can be part of a
-/// planned wait: a shell, or a program a wait runs (`python3 /x/glaeda-gh wait` by its script).
+/// planned wait: a shell, or a program a wait runs (`python3 /x/cmux-gh wait` by its script).
 pub(super) fn covers(args: &str) -> bool {
     let mut words = args.split_whitespace();
     let Some(first) = words.next() else { return false };
@@ -306,12 +307,52 @@ impl Hub {
             .collect()
     }
 
-    /// Starts each of `handoffs` as a notify task of `session`, once its harness hibernated.
-    pub(super) async fn start_handoffs(&self, session: &Arc<Session>, handoffs: Vec<Handoff>) {
-        if handoffs.is_empty() {
-            return;
+    /// Arms `handoffs` as daemon-owned notify tasks before ending `session`'s harness via
+    /// [`Self::hibernate_held`]. Returns `Ok(true)` when hibernated, `Ok(false)` when hibernation
+    /// aborted after arming (cancelling the armed tasks quietly), and `Err(())` when starting a
+    /// handoff failed (rolling back any earlier armed tasks and leaving the harness untouched).
+    pub(super) async fn hibernate_with_handoffs(
+        &self,
+        session: &Arc<Session>,
+        handoffs: Vec<Handoff>,
+        link_lost: bool,
+        seen: Option<u64>,
+        firing_retry: Option<u64>,
+    ) -> Result<bool, ()> {
+        let armed = match self.start_handoffs(session, handoffs).await {
+            Ok(armed) => armed,
+            Err(started) => {
+                self.cancel_handoffs(session, &started).await;
+                return Err(());
+            }
+        };
+        if !self.hibernate_held(session, link_lost, seen, firing_retry).await {
+            self.cancel_handoffs(session, &armed).await;
+            return Ok(false);
         }
-        let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
+        Ok(true)
+    }
+
+    /// Arms each of `handoffs` as a daemon-owned notify task of `session` before its harness
+    /// hibernates. Returns `Ok(task_ids)` when every replacement wait started, or `Err(started)`
+    /// with the ids of any tasks already started before a failure so the caller can cancel them
+    /// quietly and keep the harness running.
+    pub(super) async fn start_handoffs(
+        &self,
+        session: &Arc<Session>,
+        handoffs: Vec<Handoff>,
+    ) -> Result<Vec<String>, Vec<String>> {
+        if handoffs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else {
+            tracing::warn!(
+                session = %session.id,
+                "cannot hand off harness waits: hub handle unavailable"
+            );
+            return Err(Vec::new());
+        };
+        let mut started = Vec::with_capacity(handoffs.len());
         for h in handoffs {
             let description =
                 Some(h.description.unwrap_or_else(|| "a wait its harness ran".into()));
@@ -327,17 +368,54 @@ impl Hub {
                     None,
                     None,
                     crate::session_budget::TaskClass::Task,
+                    None,
                 )
                 .await
             {
-                Ok(_) => tracing::info!(
-                    session = %session.id, command = %h.command,
-                    "handed a harness wait to the daemon: it notifies the chat when it ends"
-                ),
-                Err(e) => tracing::warn!(
-                    session = %session.id, command = %h.command, error = %e.message,
-                    "a harness wait could not be handed to the daemon"
-                ),
+                Ok(view) => {
+                    if let Some(id) = view.get("id").and_then(Value::as_str) {
+                        started.push(id.to_owned());
+                        tracing::info!(
+                            session = %session.id, task = %id, command = %h.command,
+                            "armed daemon replacement wait before hibernation: it notifies the chat when it ends"
+                        );
+                    } else {
+                        tracing::warn!(
+                            session = %session.id, command = %h.command,
+                            "armed harness wait returned no task id; aborting handoff"
+                        );
+                        return Err(started);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        session = %session.id, command = %h.command, error = %e.message,
+                        "a harness wait could not be handed to the daemon; rolling back armed waits"
+                    );
+                    return Err(started);
+                }
+            }
+        }
+        Ok(started)
+    }
+
+    /// Quietly cancels daemon-owned handoff tasks that were armed before an aborted hibernation
+    /// or partial handoff failure: marks each notified and strips any queued wakeup prompt before
+    /// stopping the runner so cancelling a duplicate wait never wakes the still-running harness.
+    pub(super) async fn cancel_handoffs(&self, session: &Arc<Session>, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let dir = self.bg_dir(session);
+        for id in ids {
+            self.bg_end_told(session, &dir, id);
+            if let Some(record) = crate::bg_run::read_record(&dir, id)
+                && crate::bg_run::request_stop(&dir, id, &record.generation)
+            {
+                super::bg_tasks::bg_wait_gone(&dir, id).await;
+            }
+            if let Some(record) = crate::bg_run::read_record(&dir, id) {
+                self.bg_publish(session, &dir, &record);
             }
         }
     }

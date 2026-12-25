@@ -14,14 +14,27 @@ public nonisolated struct AcpmuxHarnessRow: Sendable, Equatable {
     public var source: String
     /// Why it cannot start, when acpmux knows (a failed launcher or model probe).
     public var problem: String?
+    /// It runs Particle's inference (acpmux `byo_endpoint::is_particle`, or a Particle id or family): every list hides
+    /// it while Particle's release gate is closed (``hiddenByReleaseGate(particleOpen:)``; cmux issue
+    /// https://github.com/manaflow-ai/cmux/issues/82812).
+    public var particle: Bool
 
-    public init(id: String, name: String? = nil, kind: String, source: String, problem: String? = nil) {
+    /// cmux's Cloud bridge (`cloud-v2`, the harness a Cloud chat runs through on this Mac): no agent a person
+    /// sets up, so no agent list shows it (Leo, of a row named "Cloud v2": "why is it called cloud v2?").
+    /// Cloud shows as cmux Cloud in its own place.
+    public var isCloudBridge: Bool { id.lowercased() == AgentCloudToolCommand.harness }
+
+    public init(id: String, name: String? = nil, kind: String, source: String, problem: String? = nil, particle: Bool = false) {
         self.id = id
         self.name = name
         self.kind = kind
         self.source = source
         self.problem = problem
+        self.particle = particle
     }
+
+    /// Whether a list leaves this row out now: it is Particle's and Particle's release gate (`particleOpen`) is closed.
+    public func hiddenByReleaseGate(particleOpen: Bool) -> Bool { !particleOpen && particle }
 
     /// The rows of a `_acpmux/harnesses` reply, sorted by id.
     static func rows(from reply: [String: Any]) -> [AcpmuxHarnessRow] {
@@ -43,7 +56,12 @@ public nonisolated struct AcpmuxHarnessRow: Sendable, Equatable {
             }
             let name = (profile["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let problem = (profile["unavailable"] as? String) ?? (profile["probeError"] as? String)
-            return AcpmuxHarnessRow(id: id, name: name, kind: kind, source: source, problem: problem)
+            let named = { (value: Any?) -> Bool in
+                guard let value = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
+                return value == "particle" || value.hasPrefix("particle-")
+            }
+            let particle = (profile["particle"] as? Bool) == true || named(id) || named(profile["family"])
+            return AcpmuxHarnessRow(id: id, name: name, kind: kind, source: source, problem: problem, particle: particle)
         }.sorted { $0.id < $1.id }
     }
 }
@@ -57,14 +75,14 @@ extension AcpmuxStatusClient {
 
 extension AcpmuxEnvironment {
     /// The daemon's harnesses (Settings > Agents). Throws when the daemon does not answer.
-    public nonisolated func harnessRows() async throws -> [AcpmuxHarnessRow] {
+    @concurrent public nonisolated func harnessRows() async throws -> [AcpmuxHarnessRow] {
         AcpmuxHarnessRow.rows(from: try await AcpmuxStatusClient.harnesses(socketPath: socketPath).value)
     }
 
     /// The daemon's `_acpmux/harnesses` answer as JSON (cmux-cloud-start-core `hybrid_gui` reads
     /// it); nil when the daemon does not answer within `deadline`.
     // timeout: a start-path probe; past it the chat starts the plain way (catalog nil), it never fails.
-    public nonisolated func harnessCatalog(deadline: Duration = .seconds(1)) async -> Data? {
+    @concurrent public nonisolated func harnessCatalog(deadline: Duration = .seconds(1)) async -> Data? {
         guard let answer = try? await AcpmuxStatusClient.harnesses(socketPath: socketPath, deadline: deadline) else { return nil }
         return try? JSONSerialization.data(withJSONObject: answer.value)
     }

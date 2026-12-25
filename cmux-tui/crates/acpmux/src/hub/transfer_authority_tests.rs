@@ -96,7 +96,7 @@ impl Store for HeldRead {
 /// `transfer_authority_survives_restart_and_abort_restores_the_live_root` under load).
 #[test]
 fn the_startup_watch_leaves_a_move_whose_begin_is_making_its_bundle() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -202,7 +202,7 @@ fn transfer_authority_is_cached_and_old_replay_cannot_undo_a_new_append() {
 /// still read the chat as local while its bundle is out.
 #[tokio::test]
 async fn a_begin_whose_move_is_not_logged_fails() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -308,7 +308,7 @@ impl Store for AbortOrderStore {
 /// `transfer_out`.
 #[tokio::test]
 async fn an_abort_is_logged_before_the_chat_can_move_again() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -378,7 +378,7 @@ fn an_agent_record_named_like_a_move_freezes_or_moves_nothing() {
 /// prompts while its durable `transfer_out` says it is leaving.
 #[tokio::test]
 async fn an_abort_whose_record_is_not_logged_keeps_the_chat_frozen() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -421,7 +421,7 @@ async fn an_import_whose_receipt_is_not_logged_fails() {
     let dir = std::env::temp_dir().join(format!("acpmux-import-receipt-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let hub_with = |refuse: &'static [&'static str]| {
         let mut config: Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -461,7 +461,7 @@ async fn an_import_whose_receipt_is_not_logged_fails() {
 /// chat as local because no move was ever offered.
 #[tokio::test]
 async fn a_failed_bundle_whose_abort_is_not_logged_keeps_the_chat_frozen() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -489,4 +489,71 @@ async fn a_failed_bundle_whose_abort_is_not_logged_keeps_the_chat_frozen() {
     assert!(begun.is_err(), "the bundle was made: {begun:?}");
     assert_eq!(session.transfer_blocked(), Some(false));
     assert!(session.moving().is_some(), "it unfroze without a logged abort");
+}
+
+/// Only the daemon's own records (`dir: "mux"`) carry fencing epochs: an agent's update
+/// (`dir: "in"`) may carry any kind and arbitrary payload, so malformed or max epochs on
+/// agent-authored records must neither fail `restore_ownership_epoch` nor poison the epoch.
+#[test]
+fn ownership_epoch_after_ignores_agent_authored_transfer_records() {
+    let mut config = Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "agent-epoch", "name": "agent-epoch",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+
+    // Poisoning attempt: u64::MAX on an agent-authored record must not advance the epoch.
+    hub.append(&session, "in", "transferred", json!({"epoch": u64::MAX}));
+    assert_eq!(
+        hub.ownership_epoch_after(&session.id, 0, 0).unwrap(),
+        0,
+        "agent-authored transferred record with u64::MAX must not poison epoch"
+    );
+
+    // DoS attempt: malformed epoch on an agent-authored record must not fail restore.
+    hub.append(&session, "in", "transferred", json!({"epoch": "bad"}));
+    assert_eq!(
+        hub.ownership_epoch_after(&session.id, 0, 0).unwrap(),
+        0,
+        "agent-authored transferred record with malformed epoch must not fail restore"
+    );
+
+    for kind in ["transfer_out", "transferred_in", "transfer_aborted"] {
+        hub.append(&session, "in", kind, json!({"epoch": "bad"}));
+        hub.append(&session, "in", kind, json!({"epoch": u64::MAX}));
+    }
+    assert_eq!(hub.ownership_epoch_after(&session.id, 0, 0).unwrap(), 0);
+    assert_eq!(hub.restore_ownership_epoch_after(&session, None).unwrap(), 0);
+
+    hub.append(&session, "mux", "transfer_out", json!({"epoch": 3}));
+    hub.append(&session, "mux", "transferred_in", json!({"epoch": 7}));
+    assert_eq!(hub.ownership_epoch_after(&session.id, 0, 0).unwrap(), 7);
+    assert_eq!(hub.restore_ownership_epoch_after(&session, None).unwrap(), 7);
+}
+
+/// Daemon-authored transfer records (`dir: "mux"`) with a malformed epoch still fail closed.
+#[test]
+fn ownership_epoch_after_fails_closed_on_malformed_mux_epoch() {
+    let mut config = Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "mux-epoch-bad", "name": "mux-epoch-bad",
+        "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+
+    hub.append(&session, "mux", "transfer_out", json!({"epoch": 2}));
+    hub.append(&session, "mux", "transferred", json!({"epoch": "bad"}));
+    assert!(hub.ownership_epoch_after(&session.id, 0, 0).is_err());
+    assert!(hub.restore_ownership_epoch(&session).is_err());
 }

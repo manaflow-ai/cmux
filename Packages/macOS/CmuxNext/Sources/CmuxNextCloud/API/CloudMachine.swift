@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// One Cloud machine as the app shows it: cmux-cloud-machine's record (cmux-tui
 /// `crates/cmux-cloud-machine/src/record.rs`), which reads either server shape and holds every
@@ -189,15 +190,13 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     /// When the server deletes the machine if it stays paused (the record's `evict_at`); nil when
     /// the record does not say (an older server, or one not deleting paused machines yet).
     public var evictAt: Date?
-    /// The auto-size pick a create with `autosize` answered.
-    public var sizePick: CloudSizePick?
     /// The guest's disk use as the record carries it (cmux-cloud-disk `DiskReport`, read from
     /// `disk_health`): JSON the app passes to the Cloud rules unread; nil before the first sample.
     public var disk: JSONValue?
     /// ``disk`` as the Cloud rules' list and status facts take it (cmux-tui `Listed.disk`, `Status.disk`):
     /// its JSON as it came, as Foundation values; nil without a sample.
     public var diskFacts: Any? {
-        guard let disk, let data = try? JSONEncoder().encode(disk) else { return nil }
+        guard let disk, let data = try? JSONCoders.encode(disk) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
     /// Why the last pause, resume or resize failed; nil when it did not.
@@ -218,7 +217,7 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     enum CodingKeys: String, CodingKey {
         case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, environmentId, address, size
         case declaredCapabilities = "capabilities"
-        case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, sizePick, disk
+        case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, disk
         case lastChangeFailure = "error"
         case pendingError
         case pendingChange, pendingMutationID, failedMutationID, servesDesktop

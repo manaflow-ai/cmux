@@ -131,6 +131,7 @@ pub(super) struct ConversationMark {
     claude_unstored: bool,
     claude_unstored_work: bool,
     claude_profile: Option<String>,
+    fork_start: Option<crate::store::ForkStart>,
     rehydrate: bool,
 }
 
@@ -145,6 +146,7 @@ impl ConversationMark {
             claude_unstored: m.claude_unstored,
             claude_unstored_work: m.claude_unstored_work,
             claude_profile: m.claude_profile.clone(),
+            fork_start: m.fork_start.clone(),
             rehydrate: session.rehydrate.load(std::sync::atomic::Ordering::SeqCst),
         }
     }
@@ -160,6 +162,7 @@ impl ConversationMark {
             m.claude_unstored = self.claude_unstored;
             m.claude_unstored_work = self.claude_unstored_work;
             m.claude_profile = self.claude_profile;
+            m.fork_start = self.fork_start;
         }
         session.rehydrate.store(self.rehydrate, std::sync::atomic::Ordering::SeqCst);
     }

@@ -1,6 +1,6 @@
 #if os(iOS)
-import CmuxScreenKit
-import UIKit
+public import CmuxScreenKit
+public import UIKit
 
 /// Applies an `OrientationLock`. iOS asks the app delegate which
 /// orientations are allowed, so the app returns `shared.allowed` from

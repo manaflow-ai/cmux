@@ -6,6 +6,7 @@ use crate::server::remote_relay::MuxRemoteRelayExt;
 mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
+mod creation_refusals;
 #[cfg(unix)]
 mod machine_catalog;
 
@@ -122,6 +123,12 @@ fn handle_frame(
     // Settings > Agents > Agents Can Change cmux on Read Only: an agent's app-changing line is
     // refused before any owner sees it (server/agent_app_control.rs).
     if let Some(keep_open) = agent_app_control::refuse_line(mux, client, message, writer) {
+        return keep_open;
+    }
+    // A helper app's line that its grant does not allow is refused before any owner sees it
+    // (server/origin_gate/helper_control.rs).
+    if let Some(keep_open) = origin_gate::helper_control::refuse_line(mux, client, message, writer)
+    {
         return keep_open;
     }
     // A host proxy's link for a teammate reaches the shared chat's verbs and nothing else the
@@ -370,11 +377,21 @@ fn handle_request_uncounted(
         _ => None,
     };
     let shutdown_daemon = matches!(&cmd, Command::ShutdownDaemon { .. });
+    // Its wire name, for the log line of a refused creation (creation_refusals.rs).
+    let wire_name = cmd.wire_name();
     let (mut reason, mut retryable, mut details) = (None, None, None);
     let result = if matches!(
         cmd,
-        Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
-    ) && reads_the_built_tree(mux, client)
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+            have: None
+        }
+    ) && writer.row_shape() == tree_json::RowShape::Full
+        && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or
         // `limit` request answers from its own reply (cmd_workspaces::list_workspaces).
@@ -405,7 +422,9 @@ fn handle_request_uncounted(
             details = renderer_grant::error_details(&error)
                 .or_else(|| conversations::error_details(&error))
                 .or_else(|| stop_if_idle::error_details(&error));
-            let error_code = response_error_code(&error);
+            let error_code = response_error_code(&error)
+                .or_else(|| creation_refusals::code(wire_name, &error).map(str::to_owned));
+            creation_refusals::log(wire_name, client, error_code.as_deref(), &error.to_string());
             let error_delivery =
                 error.downcast_ref::<DeliveryClassifiedError>().map(|error| error.delivery);
             Response {

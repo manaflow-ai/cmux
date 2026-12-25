@@ -113,7 +113,29 @@ pub fn clone_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The folders cmux makes worktrees in on this machine, as `subsession_worktree.rs` and the
+/// app's `git.worktree.create` lay them out.
+pub fn made_in(
+    home: &Path,
+    settings: &crate::user_settings::Settings,
+) -> cmux_worktree_care::made::MadeIn {
+    use cmux_config::worktree_names::{LOCATION_KEY, location};
+    let location = match settings {
+        crate::user_settings::Settings::Parsed(doc) => {
+            location(crate::user_settings::value(doc, LOCATION_KEY).as_ref(), home)
+        }
+        _ => None,
+    };
+    cmux_worktree_care::made::MadeIn {
+        own: cmux_git::worktree_root::worktree_root_path(home),
+        location,
+    }
+}
+
 pub struct Ask {
+    /// Nobody asked for this pass (the daemon's worker, the timer): it acts only on worktrees
+    /// cmux made (`cmux_worktree_care::made`).
+    pub automatic: bool,
     pub apply: bool,
     pub only: Vec<PathBuf>,
     pub only_families: Vec<String>,
@@ -151,6 +173,7 @@ pub fn config(
         pressure: ask.pressure,
         only: ask.only,
         measure: true,
+        made: ask.automatic.then(|| made_in(home, &crate::user_settings::read())),
     };
     Config {
         pass,
@@ -203,6 +226,7 @@ pub fn tick(force: bool) -> Result<Tick, String> {
         Vec::new(),
         None,
         Ask {
+            automatic: true,
             apply: true,
             only: Vec::new(),
             only_families: Vec::new(),
@@ -211,7 +235,8 @@ pub fn tick(force: bool) -> Result<Tick, String> {
         },
     );
     let report = care::run(&config, Some(&look));
-    if let Err(error) = claim.finish(now_ms()) {
+    let freed = report.as_ref().ok().map(|r| r.freed);
+    if let Err(error) = claim.finish_freed(now_ms(), freed) {
         eprintln!("acpmux: could not record the care pass: {error}");
     }
     report.map(|r| Tick::Ran(Box::new(r)))

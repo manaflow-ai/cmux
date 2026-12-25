@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 import Foundation
 
 public nonisolated enum HomeEngineStrings {
@@ -62,9 +63,14 @@ public nonisolated enum HomeEngineStrings {
         String(localized: "home.engine.error.refused", defaultValue: "The change failed: %@", table: "Home", bundle: .localizedModule)
     }
     static var harness: String { String(localized: "home.engine.harness", defaultValue: "Harness", table: "Home", bundle: .localizedModule) }
+    static var savedUnavailable: String { String(localized: "home.engine.savedUnavailable", defaultValue: "Saved model unavailable", table: "Home", bundle: .localizedModule) }
+    static var memorySummaries: String { String(localized: "home.engine.memorySummaries", defaultValue: "Memory summaries", table: "Home", bundle: .localizedModule) }
+    static var automaticModel: String { String(localized: "home.engine.automaticModel", defaultValue: "Automatic", table: "Home", bundle: .localizedModule) }
     static var model: String { String(localized: "home.engine.model", defaultValue: "Model", table: "Home", bundle: .localizedModule) }
     static var effort: String { String(localized: "home.engine.effort", defaultValue: "Effort", table: "Home", bundle: .localizedModule) }
     static var speed: String { String(localized: "home.engine.speed", defaultValue: "Speed", table: "Home", bundle: .localizedModule) }
+    /// The Speed menu's item for the harness's own tier: what runs while Fast is off.
+    static var speedStandard: String { String(localized: "home.engine.speed.standard", defaultValue: "Standard", table: "Home", bundle: .localizedModule) }
     /// The Speed row's fast tier (codex's priority processing: faster, more usage).
     static var speedFast: String { String(localized: "home.engine.speed.fast", defaultValue: "Fast", table: "Home", bundle: .localizedModule) }
     /// The Model menu's sections (``HomeChiefModelMenu``).
@@ -112,7 +118,7 @@ public nonisolated enum HomeEngineStrings {
     static var reactionModel: String { String(localized: "home.engine.reactions.model", defaultValue: "Classifier Model", table: "Home", bundle: .localizedModule) }
     static var reactionPrompt: String { String(localized: "home.engine.reactions.prompt", defaultValue: "Instructions", table: "Home", bundle: .localizedModule) }
     /// The harness field's placeholder while neither this Chief nor cmux.json names one.
-    static var reactionHarnessDefault: String { String(localized: "home.engine.reactions.harnessDefault", defaultValue: "Default (Claude route)", table: "Home", bundle: .localizedModule) }
+    static var reactionHarnessClaudeRoute: String { String(localized: "home.engine.reactions.harnessClaudeRoute", defaultValue: "Claude route", table: "Home", bundle: .localizedModule) }
     static var reactionPromptBuiltIn: String { String(localized: "home.engine.reactions.promptBuiltIn", defaultValue: "Built-in instructions", table: "Home", bundle: .localizedModule) }
     /// A picker's "Default" item naming what it runs: "Default (claude)", "Default (Opus 5.5)".
     static var defaultNamedFormat: String {
@@ -163,15 +169,6 @@ public nonisolated enum HomeEngineStrings {
     }
     static var useDefaultPicture: String {
         String(localized: "home.engine.useDefaultPicture", defaultValue: "Use Default Picture", table: "Home", bundle: .localizedModule)
-    }
-    /// "%@ did not pass its check…" (the harness's name).
-    static var harnessCheckFailedFormat: String {
-        String(localized: "home.engine.harnessCheckFailed", defaultValue: "%@ did not pass its check, so the Chief stays on what it runs now.",
-               table: "Home", bundle: .localizedModule)
-    }
-    /// "Checking %@…" (the harness's name) while its backend check runs.
-    static var harnessCheckingFormat: String {
-        String(localized: "home.engine.harnessChecking", defaultValue: "Checking %@…", table: "Home", bundle: .localizedModule)
     }
     static var renameRefused: String {
         // retry-prompt-ok: a rename is the person's edit, refused by the brain
@@ -232,10 +229,27 @@ public nonisolated enum HomeEngineStrings {
     static var cropSave: String {
         String(localized: "home.engine.cropSave", defaultValue: "Save", table: "Home", bundle: .localizedModule)
     }
+    static var gifTooLarge: String {
+        String(localized: "home.engine.gifTooLarge", defaultValue: "Choose a GIF up to 1 MB.", table: "Home", bundle: .localizedModule)
+    }
+    static var pictureSaveFailed: String {
+        String(localized: "home.engine.pictureSaveFailed", defaultValue: "Could not save the picture.", table: "Home", bundle: .localizedModule)
+    }
     static var pictureUnreadable: String {
-        String(localized: "home.engine.pictureUnreadable", defaultValue: "That picture could not be used. Choose a PNG, JPEG, HEIC, WebP, or a GIF up to 1 MB.",
+        String(localized: "home.engine.pictureReadFailed", defaultValue: "Could not read the picture.",
                table: "Home", bundle: .localizedModule)
     }
+
+    static func pictureWriteError(_ error: any Error) -> String {
+        switch error {
+        case CocoaError.fileReadTooLarge: gifTooLarge
+        case CocoaError.fileReadCorruptFile: pictureUnreadable
+        case DaemonChiefAvatarRegistry.Failure.unreachable, DaemonError.notConnected, DaemonError.connectionClosed:
+            errorLocalUnreachable
+        default: pictureSaveFailed
+        }
+    }
+
     static var answeredBy: String { String(localized: "home.engine.answeredBy", defaultValue: "Recent replies, answered by:", table: "Home", bundle: .localizedModule) }
 
     /// "“Both subagents are done…” claude-sr, claude-opus-5-5", or the engine

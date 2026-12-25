@@ -33,6 +33,13 @@ public nonisolated struct LRUCache<Key: Hashable, Value> {
         }
     }
 
+    @discardableResult
+    public mutating func removeValue(forKey key: Key) -> Value? {
+        guard let removed = values.removeValue(forKey: key) else { return nil }
+        if let index = order.firstIndex(of: key) { order.remove(at: index) }
+        return removed
+    }
+
     public mutating func removeAll(where shouldRemove: (Key) -> Bool) {
         order.removeAll(where: shouldRemove)
         values = values.filter { !shouldRemove($0.key) }

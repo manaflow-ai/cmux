@@ -15,6 +15,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/cmux-next/media/whats-new-clips.py"
 spec = importlib.util.spec_from_file_location("whats_new_clips", SCRIPT)
 clips = importlib.util.module_from_spec(spec)
@@ -1364,11 +1371,9 @@ class WorkflowTests(unittest.TestCase):
     """cmux-next-media.yml's clip steps: planned before the Mac pick, recorded past a failed tour."""
 
     def setUp(self):
-        try:
-            import yaml
-        except ImportError:
+        if importlib.util.find_spec("yaml") is None:
             self.skipTest("PyYAML is not installed")
-        self.jobs = yaml.safe_load((SCRIPT.parents[3] / ".github/workflows/cmux-next-media.yml").read_text())["jobs"]
+        self.jobs = _safe_load_yaml((SCRIPT.parents[3] / ".github/workflows/cmux-next-media.yml").read_text())["jobs"]
 
     def step(self, job, step_id):
         return next(s for s in self.jobs[job]["steps"] if s.get("id") == step_id)
@@ -1398,17 +1403,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("|| echo", run.split("media/tour.py --app", 1)[1].split("}", 1)[0])
 
     def test_iphone_clips_have_their_own_nightly_workflow_with_no_pull_request_job(self):
-        import yaml
         # The media workflow plans only Mac clips; a pull request starts no iPhone job.
         self.assertIn("plan --app mac", self.step("route", "clips")["run"])
         self.assertNotIn("iphone-clips", self.jobs)
-        doc = yaml.safe_load((SCRIPT.parents[3] / ".github/workflows/cmux-next-iphone-clips.yml").read_text())
+        doc = _safe_load_yaml((SCRIPT.parents[3] / ".github/workflows/cmux-next-iphone-clips.yml").read_text())
         on = doc.get("on", doc.get(True))
         self.assertEqual(on, {"push": {"branches": ["nightly-next"]}})
         jobs = doc["jobs"]
         self.assertIn("plan --app iphone", next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")["run"])
-        self.assertEqual(jobs["record"]["needs"], "plan")
-        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}")
+        # record lays cmux-infra's ci-stable scripts/ci (RFD 0284, #78543), so it waits for the overlay job too.
+        needs = jobs["record"]["needs"]
+        # It lays ci-stable itself (.github/actions/ci-infra-lay) and needs only plan.
+        self.assertEqual(sorted(set([needs] if isinstance(needs, str) else needs)), ["plan"])
+        # A thin gateway client: a packed controller slot since #78954 (RFD 0030), never a whole gateway Mac.
+        self.assertEqual(jobs["record"]["runs-on"],
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}")
         run = next(s for s in jobs["record"]["steps"] if s.get("id") == "record")["run"]
         self.assertTrue(run.startswith("set +e\n"))
         self.assertIn("--class simulator --script scripts/ci/cmux-next-ios-sim.sh", run)

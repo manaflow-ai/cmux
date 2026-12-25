@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// One line of the device audit (`cmux device audit --json`): an add, an invite, a remove, or an
 /// admission decision of remote hosting.
@@ -35,6 +36,6 @@ public nonisolated struct DeviceActivity: Equatable, Sendable, Decodable {
 
     /// The entries of `cmux device audit --json`, newest first.
     public static func parse(_ data: Data) throws -> [DeviceActivity] {
-        try JSONDecoder().decode(Page.self, from: data).entries
+        try JSONCoders.decode(Page.self, from: data).entries
     }
 }

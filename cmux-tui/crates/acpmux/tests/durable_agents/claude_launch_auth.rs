@@ -3,6 +3,28 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+const PERSON_KEY: &str = "5e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f";
+
+async fn person_rpc(daemon: &Daemon) -> Rpc {
+    let mut rpc = daemon.rpc().await;
+    let init = rpc.call("initialize", json!({"protocolVersion": 1})).await;
+    let challenge = &init["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        PERSON_KEY,
+        acpmux::hub::person::TRANSPORT_UNIX,
+        challenge["nonce"].as_str().unwrap_or_else(|| panic!("{init}")),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let proven = rpc.call("_acpmux/person_prove", json!({"proof": proof})).await;
+    assert_eq!(proven["person"], true, "{proven}");
+    rpc
+}
+
+/// A launcher that picks Claude's provider itself (here a fake, as `claude-sr` or `claude-cr`):
+/// the machine's own login cannot be applied to it, so that choice is refused; a team route choice
+/// (every Claude Cloud start names one) leaves it on the provider it picks, with no team pair and
+/// no team marker (`hub/spawn.rs` `claude_wrapper`, `spawn_claude_cloud_tests.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explicit_claude_auth_refuses_a_launcher_that_can_pick_another_provider() {
     let mut daemon = Daemon::new("claude-auth", "approve-all");
@@ -24,15 +46,28 @@ async fn explicit_claude_auth_refuses_a_launcher_that_can_pick_another_provider(
     .unwrap();
     daemon.start();
     let mut rpc = daemon.rpc().await;
-    for meta in [json!({"claudeTeamRoute": true}), json!({"claudeMachineLogin": true})] {
-        let refused = rpc
-            .reply(
-                "session/new",
-                json!({"cwd": daemon.home, "mcpServers": [], "_meta": {"acpmux": meta}}),
-            )
-            .await;
-        assert_eq!(refused["error"]["data"]["reason"], "route.unavailable");
-        assert!(refused.get("result").is_none());
+    let refused = rpc
+        .reply(
+            "session/new",
+            json!({"cwd": daemon.home, "mcpServers": [],
+                "_meta": {"acpmux": {"claudeMachineLogin": true}}}),
+        )
+        .await;
+    assert_eq!(refused["error"]["data"]["reason"], "route.unavailable");
+    assert_eq!(refused["error"]["data"]["gate"], "claude.login.not_claude_launch");
+    assert!(refused.get("result").is_none());
+
+    let started = rpc
+        .call(
+            "session/new",
+            json!({"cwd": daemon.home, "mcpServers": [],
+                "_meta": {"acpmux": {"claudeTeamRoute": true}}}),
+        )
+        .await;
+    let session = started["sessionId"].as_str().unwrap();
+    assert_eq!(agent_env(&daemon, session, "CMUX_CLAUDE_AUTH").await, "own");
+    for key in ["ACPMUX_CLAUDE_TEAM_REQUIRED", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"] {
+        assert_eq!(agent_env(&daemon, session, key).await, "", "{key}");
     }
 }
 
@@ -43,6 +78,7 @@ fn claude_account_daemon(tag: &str, pin_harness_home: bool) -> Daemon {
         &[("FIXTURE_ROUTE_KEY", "route-key"), ("CLAUDE_CODE_OAUTH_TOKEN", "inherited-token")],
     );
     daemon.sigterm();
+    daemon.key = Some(PERSON_KEY.to_owned());
     let launcher = daemon.home.join("claude");
     let own = daemon.home.join("signed-in-account");
     std::fs::create_dir(&own).unwrap();
@@ -71,7 +107,7 @@ case "$1 $2" in
     echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s1 '
     read -r code
     [ "$code" = fixture-code ] || exit 1
-    echo '{{"claudeAiOauth":{{}}}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+    echo '{{"claudeAiOauth":{{"accessToken":"fixture"}}}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
     exit
     ;;
   "auth logout") rm -f "$CLAUDE_CONFIG_DIR/.credentials.json"; exit ;;
@@ -130,7 +166,7 @@ async fn guest_api_route(rpc: &mut Rpc) {
 async fn explicit_machine_login_uses_the_ready_account_despite_guest_routes_and_keys() {
     let daemon = claude_account_daemon("claude-own", false);
     let own = daemon.home.join("signed-in-account");
-    let mut rpc = daemon.rpc().await;
+    let mut rpc = person_rpc(&daemon).await;
     let status = rpc.call("_acpmux/agent_login/status", json!({"agent": "claude"})).await;
     assert_eq!(status["signedIn"], true);
     guest_api_route(&mut rpc).await;
@@ -210,6 +246,7 @@ async fn a_claude_fork_through_a_turn_keeps_the_explicit_machine_account() {
     let mut daemon =
         Daemon::with_env("own-fork", "approve-all", &[("FIXTURE_ROUTE_KEY", "route-key")]);
     daemon.sigterm();
+    daemon.key = Some(PERSON_KEY.to_owned());
     let launcher = daemon.home.join("claude");
     let own = daemon.home.join("signed-in-account");
     let other = daemon.home.join("harness-account");
@@ -233,7 +270,7 @@ async fn a_claude_fork_through_a_turn_keeps_the_explicit_machine_account() {
     )
     .unwrap();
     daemon.start();
-    let mut rpc = daemon.rpc().await;
+    let mut rpc = person_rpc(&daemon).await;
     guest_api_route(&mut rpc).await;
     rpc.call(
         "_acpmux/route/default.set",
@@ -281,7 +318,7 @@ async fn recovered_claude_uses_the_machine_login_over_profile_and_project_provid
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_owner_fork_of_recovered_claude_keeps_the_machine_login() {
     let daemon = claude_account_daemon("rec-fork", true);
-    let mut rpc = daemon.rpc().await;
+    let mut rpc = person_rpc(&daemon).await;
     guest_api_route(&mut rpc).await;
     rpc.call(
         "_acpmux/route/default.set",
@@ -308,7 +345,7 @@ async fn an_owner_fork_of_recovered_claude_keeps_the_machine_login() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovered_claude_keeps_the_machine_login_on_a_cold_start_with_a_new_guest_default() {
     let mut daemon = claude_account_daemon("recovery-cold", true);
-    let mut rpc = daemon.rpc().await;
+    let mut rpc = person_rpc(&daemon).await;
     let session = setup_token_chat(&daemon, &mut rpc).await;
     recover_token_chat(&mut rpc, &session).await;
     assert_eq!(agent_env(&daemon, &session, "CMUX_CLAUDE_AUTH").await, "own");
@@ -340,7 +377,7 @@ async fn recovered_claude_keeps_the_machine_login_on_a_cold_start_with_a_new_gue
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_account_actions_follow_the_chat_launch_when_a_guest_default_exists() {
     let daemon = claude_account_daemon("login-scope", true);
-    let mut rpc = daemon.rpc().await;
+    let mut rpc = person_rpc(&daemon).await;
     guest_api_route(&mut rpc).await;
     rpc.call("_acpmux/route/default.set", json!({"scope": "global", "routeId": "guest-api"})).await;
     let recovered = setup_token_chat(&daemon, &mut rpc).await;

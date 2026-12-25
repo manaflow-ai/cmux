@@ -24,7 +24,7 @@ public nonisolated struct PinnedTLSTransport: RemoteFetchTransport {
         public let underlying: any Error
     }
 
-    public func send(_ request: RemoteFetchRequest, maximumBytes: Int) async throws -> RemoteFetchResponse {
+    @concurrent public func send(_ request: RemoteFetchRequest, maximumBytes: Int) async throws -> RemoteFetchResponse {
         let host: NWEndpoint.Host
         switch request.address {
         case .v4(let bytes):
@@ -59,7 +59,12 @@ public nonisolated struct PinnedTLSTransport: RemoteFetchTransport {
     static func encode(_ request: RemoteFetchRequest) -> Data {
         var text = "GET \(request.target) HTTP/1.1\r\n"
         for name in request.headers.keys.sorted() {
-            guard let value = request.headers[name], !value.contains("\r"), !value.contains("\n") else { continue }
+            // Inspect unicodeScalars rather than Character: Swift merges CRLF ("\r\n")
+            // into a single Character grapheme cluster that equals neither "\r" nor "\n".
+            guard !name.isEmpty,
+                  !name.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" || $0 == ":" }),
+                  let value = request.headers[name],
+                  !value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) else { continue }
             text += "\(name): \(value)\r\n"
         }
         text += "\r\n"

@@ -39,8 +39,12 @@ export function focusSearch(doc: Document): void {
 
 export function focusControl(row: Element): boolean {
   const control = row.querySelector<HTMLElement>(`.row-control :is(${controlSelector})`);
-  control?.focus();
-  return control !== null;
+  if (!control) return false;
+  // Enter a radio group on the current choice, as Tab does.
+  const group = control.matches('input[type="radio"]') ? control.closest('[role="radiogroup"]') : null;
+  const checked = group?.querySelector<HTMLInputElement>(`input[type="radio"]:checked:is(${controlSelector})`);
+  (checked ?? control).focus();
+  return true;
 }
 
 /** Callback-ref target for the row named by `?focus=`: scroll to it and focus its control. */
@@ -57,11 +61,15 @@ function isTextField(element: Element): boolean {
 }
 
 /// The rows Up and Down step through, in order. Rows a narrower query filtered out, and rows of a
-/// closed More Options, stay mounted but inert: they are not stops.
+/// closed More Options, stay mounted but inert: they are not stops. A search result not drawn yet
+/// (its slot's sketch, or its whole group's box, GroupList) is one: focused, it draws its rows and
+/// hands the focus on.
 function stopRows(root: ParentNode): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(".content [data-row-key], .content [data-action-row]")].filter(
-    (row) => !row.matches("[data-filtered]") && !row.closest("[data-filtered], [inert]"),
-  );
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      ".content [data-row-key], .content [data-action-row], .content .search-slot[data-sketch], .content [data-group-sketch]",
+    ),
+  ].filter((row) => !row.matches("[data-filtered]") && !row.closest("[data-filtered], [inert]"));
 }
 
 /** The first row takes the keyboard (Down in the search field); false when there is none. */
@@ -109,7 +117,9 @@ export function installKeyboard(root: HTMLElement, actions: KeyboardActions): ()
       }
     }
     if (event.metaKey || event.altKey || event.ctrlKey) return;
-    const list = rows();
+    // Only Up and Down read the rows: a letter typed into the search field reads none (every row
+    // of a search's results, each one's ancestors walked, on each key).
+    const list = event.key === "ArrowDown" || event.key === "ArrowUp" ? rows() : [];
     if (event.key === "ArrowDown" && onSearch) list[0]?.focus();
     else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && onRow) {
       const index = list.indexOf(target as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1);

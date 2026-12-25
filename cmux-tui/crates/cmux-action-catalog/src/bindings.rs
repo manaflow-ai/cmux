@@ -7,6 +7,8 @@ use crate::model::*;
 
 #[rustfmt::skip]
 pub static TAB_CYCLE_ALIASES: &[Binding] = &[
+    Binding { keys: &[Shortcut { key: "]", modifiers: CMD }], command: "nextSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
+    Binding { keys: &[Shortcut { key: "[", modifiers: CMD }], command: "prevSurface", argument: None, arguments: &[], when: Some("focus == content && !browserFocused"), source: "default" },
     Binding { keys: &[Shortcut { key: "]", modifiers: SHIFT | CMD }], command: "nextSurface", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "[", modifiers: SHIFT | CMD }], command: "prevSurface", argument: None, arguments: &[], when: None, source: "default" },
 ];
@@ -51,6 +53,7 @@ pub static PANE_RESIZE_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "\u{f703}", modifiers: CTRL | CMD }], command: "resizePaneRight", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f700}", modifiers: CTRL | CMD }], command: "resizePaneUp", argument: None, arguments: &[], when: None, source: "default" },
     Binding { keys: &[Shortcut { key: "\u{f701}", modifiers: CTRL | CMD }], command: "resizePaneDown", argument: None, arguments: &[], when: None, source: "default" },
+    Binding { keys: &[Shortcut { key: "=", modifiers: CTRL | CMD }], command: "equalizeSplits", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
 #[rustfmt::skip]
@@ -61,10 +64,12 @@ pub static PANE_FOCUS_ALIASES: &[Binding] = &[
     Binding { keys: &[Shortcut { key: "l", modifiers: CTRL | CMD }], command: "focusRight", argument: None, arguments: &[], when: None, source: "default" },
 ];
 
+/// Go Back / Go Forward's keys beside their catalog Opt-Cmd-, / Opt-Cmd-. (Lawrence 2026-12-02:
+/// "get rid of cmd[] shortcuts for navigating history, only allow cmd opt <>"). Cmd-[ / Cmd-] are
+/// not here: they are a web page's and the Markdown viewer's own Back / Forward, and do nothing
+/// elsewhere. Opt-Cmd-[ / ] are Previous / Next Space ([`SPACE_ALIASES`]).
 #[rustfmt::skip]
 pub static FOCUS_HISTORY_ALIASES: &[Binding] = &[
-    Binding { keys: &[Shortcut { key: "[", modifiers: CMD }], command: "focusHistoryBack", argument: None, arguments: &[], when: Some("surfaceKind != page && !codeEditorFocused"), source: "default" },
-    Binding { keys: &[Shortcut { key: "]", modifiers: CMD }], command: "focusHistoryForward", argument: None, arguments: &[], when: Some("surfaceKind != page && !codeEditorFocused"), source: "default" },
     Binding { keys: &[Shortcut { key: "-", modifiers: CTRL }], command: "focusHistoryBack", argument: None, arguments: &[], when: Some("surfaceKind != terminal"), source: "default" },
     Binding { keys: &[Shortcut { key: "-", modifiers: CTRL | SHIFT }], command: "focusHistoryForward", argument: None, arguments: &[], when: Some("surfaceKind != terminal"), source: "default" },
 ];

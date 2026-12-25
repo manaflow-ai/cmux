@@ -1,6 +1,5 @@
 public import CmuxNextAgentPane
 import CmuxNextSettings
-public import CmuxNextDaemonService
 public import Foundation
 import CmuxNextCompat
 
@@ -42,7 +41,7 @@ public final class DiffPageRuntime {
     /// The runtime of the running app: `git.status` through the agent pane's
     /// git link (its own daemon connection, so a slow read never holds
     /// terminal commands).
-    public convenience init(git: AgentPaneGitLink) {
+    public convenience init(git: any DiffGitLink) {
         self.init(sidecar: Self.sidecarArgument(isLocal: git.isLocal), status: { directory in
             let data = try await git.read(.status(cwd: directory))
             return try JSONValue.parse(data)
@@ -85,6 +84,44 @@ public final class DiffPageRuntime {
             return DiffTabReady(grant: grant, config: DiffPageConfig.make(repository: repository, source: source, token: grant.token, turn: turn),
                                 turn: turn)
         }
+    }
+
+    /// A tab's grant: of `source` (a chat patch) or `repository`, else of the route it came back on (`restored`), read
+    /// again first; or, when nothing can show, why (``DiffTabLost``, the page's empty state says so; #76283).
+    public func prepare(tab repository: DiffRepository?, source: DiffOpenSource, turn: DiffTurn?, restored: DiffTabRoute?,
+                        patches: DiffChatPatchStore, machineName: (String) -> String) -> (ready: Task<DiffTabReady, any Error>?, lost: DiffTabLost?) {
+        if let patch = source.chatPatch { return (prepare(chatPatch: patch), nil) }
+        if let lost = DiffTabRoute.lost(restored, shows: repository != nil, machineName: machineName) { return (nil, lost) }
+        if let restored, let ready = prepare(restored: restored, repository: repository, patches: patches) { return (ready, nil) }
+        return (repository.map { prepare(repository: $0, source: source, turn: turn) }, nil)
+    }
+
+    /// The grant of a tab restored on `route` (#76283): its repository or chat patch read again
+    /// first. A folder of this Mac that is gone, or a patch whose saved copy is, fails with
+    /// ``DiffTabLost`` (the page's empty state says so). Nil for a route with nothing to show.
+    func prepare(restored route: DiffTabRoute, repository: DiffRepository?, patches: DiffChatPatchStore) -> Task<DiffTabReady, any Error>? {
+        switch route {
+        case .chatPatch(let title, let saved?):
+            // task-owner: the tab's grant; its provider holds it as `ready` and cancels it on close
+            return Task {
+                guard let patch = await patches.load(saved) else { throw DiffTabLost(.chatPatch, path: title) }
+                return try await self.prepare(chatPatch: patch).value
+            }
+        case .repository(let root):
+            guard let repository else { return nil }
+            // task-owner: the tab's grant; its provider holds it as `ready` and cancels it on close
+            return Task {
+                guard await Self.isFolder(root) else { throw DiffTabLost(.missing, path: root) }
+                return try await self.prepare(repository: repository, source: .default).value
+            }
+        case .machine, .chatPatch:
+            return repository.map { prepare(repository: $0, source: .default) }
+        }
+    }
+
+    @concurrent nonisolated static func isFolder(_ path: String) async -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.checked.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
     }
 
     /// The grant and config of a tab that shows only `patch` (``DiffChatPatch``). No

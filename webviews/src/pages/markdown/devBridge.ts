@@ -9,7 +9,7 @@
 import "../shared/desktop";
 import { PAGE_COMMAND } from "../shared/pageStreams";
 import { RECEIVE_NAME } from "../shared/pageClient";
-import { MARKDOWN_CHANGES, MARKDOWN_LOOK } from "./host";
+import { MARKDOWN_ANNOTATE_OP, MARKDOWN_ANNOTATIONS_STREAM, MARKDOWN_CHANGES, MARKDOWN_LOOK } from "./host";
 import { devOp, showDevPicker } from "../../viewer-empty/dev";
 import { MARKDOWN_CHOOSE_FILE_OP, MARKDOWN_OPEN_OP, MARKDOWN_RECENTS_OP } from "../../viewer-empty/ops";
 // Bun's types also declare import.meta.hot (with argument-less listeners); these listeners are Vite's.
@@ -20,6 +20,7 @@ type Envelope = { t: string; id?: number; op?: string; params?: unknown; stream?
 // The file the page shows: the `?file=` it opened with, then each file it opens or follows a link to.
 let file = new URLSearchParams(location.search).get("file") ?? "";
 const picking = new URLSearchParams(location.search).has("pick");
+const MAX_DEV_STREAMS = 256;
 const streams = new Map<string, number>();
 const seqs = new Map<number, number>();
 let nextSub = 1;
@@ -28,6 +29,10 @@ function emit(stream: string, data: unknown): void {
   const sub = streams.get(stream);
   if (sub === undefined) return;
   const seq = (seqs.get(sub) ?? 0) + 1;
+  if (!seqs.has(sub) && seqs.size >= MAX_DEV_STREAMS) {
+    const oldestSub = seqs.keys().next().value;
+    if (oldestSub !== undefined) seqs.delete(oldestSub);
+  }
   seqs.set(sub, seq);
   const receive = (globalThis as unknown as Record<string, (message: unknown) => void>)[RECEIVE_NAME];
   receive?.({ t: "ev", sub, seq, data });
@@ -44,11 +49,33 @@ async function op(name: string, params: unknown): Promise<{ ok: boolean; body: R
 
 async function postMessage(message: Envelope): Promise<unknown> {
   if (message.t === "sub" && message.stream) {
+    const prevSub = streams.get(message.stream);
+    if (prevSub !== undefined) {
+      streams.delete(message.stream);
+      seqs.delete(prevSub);
+    } else if (streams.size >= MAX_DEV_STREAMS) {
+      const oldest = streams.entries().next().value;
+      if (oldest !== undefined) {
+        streams.delete(oldest[0]);
+        seqs.delete(oldest[1]);
+      }
+    }
     const sub = nextSub++;
     streams.set(message.stream, sub);
     return { t: "ok", id: message.id, value: { sub } };
   }
-  if (message.t === "unsub") return null;
+  if (message.t === "unsub") {
+    if (typeof message.sub === "number") {
+      seqs.delete(message.sub);
+      for (const [name, id] of streams) {
+        if (id === message.sub) {
+          streams.delete(name);
+          break;
+        }
+      }
+    }
+    return null;
+  }
   if (message.t !== "call" || !message.op) return null;
   if (picking && !file && message.op === "cmux.markdown.config")
     return { t: "ok", id: message.id, value: { pick: true } };
@@ -60,6 +87,7 @@ async function postMessage(message: Envelope): Promise<unknown> {
       value: await showDevPicker("file", { start: typeof start === "string" ? start : null }),
     };
   }
+  if (message.op === MARKDOWN_ANNOTATE_OP) return { t: "ok", id: message.id, value: playChat(message.params) };
   if (message.op === MARKDOWN_RECENTS_OP) {
     try {
       return { t: "ok", id: message.id, value: await devOp("/__cmux-viewer/op", MARKDOWN_RECENTS_OP, {}) };
@@ -79,6 +107,22 @@ async function postMessage(message: Envelope): Promise<unknown> {
     window.open(body.url, "_blank", "noopener");
   }
   return { t: "ok", id: message.id, value: body };
+}
+
+// The chat that opened the file: it keeps the page's annotations as its draft does and sends them
+// back on the annotations stream after each change. A send drops one, as the chat takes it.
+let chatDraft: { id: string }[] = [];
+function playChat(params: unknown): Record<string, never> {
+  const change = (params as { change?: { op?: string; id?: string; annotation?: { id: string } } } | null)?.change;
+  const id = change?.op === "remove" ? change.id : change?.annotation?.id;
+  if (!change || !id) return {};
+  const put = change.op === "put" ? change.annotation : undefined;
+  if (!put) chatDraft = chatDraft.filter((item) => item.id !== id);
+  else if (chatDraft.some((item) => item.id === id)) chatDraft = chatDraft.map((item) => (item.id === id ? put : item));
+  else chatDraft = [...chatDraft, put];
+  const list = { annotations: chatDraft };
+  queueMicrotask(() => emit(MARKDOWN_ANNOTATIONS_STREAM, list));
+  return {};
 }
 
 (window as unknown as { webkit: unknown }).webkit = { messageHandlers: { cmuxPage: { postMessage } } };

@@ -35,7 +35,7 @@ name: gallery visual evidence (advisory)
 # A direct push to feat-cmux-next skips every pull request check, so it gets the
 # same receipt right after it lands: before is the tip the push replaced
 # (`github.event.before`), after is the pushed tip, and each changed, removed or
-# broken state is a warning on the push run (Leo, 2026-11-12: "like run some shit
+# broken state is a warning on the push run (Leo, 2026-11-12: "like run some stuff
 # right after a direct push/some direct pushes potentially"; "ugh we can just
 # warn/pre-whatever/quarantine stuff idk"). It warns only: no merge, revert or
 # post reads it, and a capture that breaks on a push never reddens the base. A pull
@@ -94,11 +94,12 @@ permissions:
 # never cancels a capture in flight; every job then skips.
 concurrency:
   group: gallery-advisory-${{ github.event.pull_request.number || github.sha }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) && format('-noop-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # Drafts skip until they are marked ready, and CI_QUOTA_HOLD=1 pauses the
@@ -111,7 +112,7 @@ jobs:
     # concurrency group and can cancel a synchronize run, so it must mark stale
     # too. stale() writes nothing when the section already shows this head.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     timeout-minutes: 5
     permissions:
@@ -129,7 +130,13 @@ jobs:
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Pending until the comment job judges this head, so nothing lands it mid-capture.
       - name: Hold the baseline check
         env:
@@ -149,17 +156,57 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MARK_STALE_WAIT_MAX_S: "150"
+        # A spent API hour is infrastructure, not the pull request: a quota 403 here went red under
+        # continue-on-error and land-judge refused cmux#84305 on it (run 49540938104, 2026-12-15). The step waits
+        # for a reset that comes within MARK_STALE_WAIT_MAX_S (inside timeout-minutes: 5) and retries once, else
+        # skips with a warning; the next run writes the line. Any other error still fails
+        # (tests/test_ci_gallery_mark_stale_quota.py).
         run: |
           set -euo pipefail
           test -f scripts/ci/gallery_select.py || exit 0  # a base before this workflow change
           python3 - <<'PY'
-          import os, sys
+          import os, re, sys, time
           sys.path.insert(0, "scripts/ci")
           import gallery_select, pr_status
           repo, pr = os.environ["REPOSITORY"], int(os.environ["PR"])
-          text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
-          if text is not None:
-              print(pr_status.upsert(repo, pr, "gallery", text))
+          spent = getattr(pr_status, "QuotaSpent", None) or type("NoQuotaSpent", (Exception,), {})
+          budget = float(os.environ.get("MARK_STALE_WAIT_MAX_S") or 150)
+
+          def mark():
+              text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
+              if text is not None:
+                  print(pr_status.upsert(repo, pr, "gallery", text))
+
+          def reset_in(error):
+              """Seconds until the 'spent until HH:MM:SSZ' in QuotaSpent's message, or None."""
+              m = re.search(r"until (\d\d):(\d\d):(\d\d)Z", str(error))
+              if not m:
+                  return None
+              now = time.time()
+              h, mi, s = (int(x) for x in m.groups())
+              at = now - now % 86400 + h * 3600 + mi * 60 + s
+              if at < now - 60:
+                  at += 86400  # the reset is past midnight UTC
+              return max(0.0, at - now)
+
+          def skip(error):
+              print(f"::warning title=gallery mark-stale::#{pr} quota spent, skipped: {str(error)[:300]}"
+                    " (advisory; the next run writes the stale line)")
+              sys.exit(0)
+
+          try:
+              mark()
+          except spent as error:
+              wait = reset_in(error)
+              if wait is None or wait + 5 > budget:
+                  skip(error)
+              print(f"#{pr}: the API quota resets in {wait:.0f}s; waiting once, then retrying", flush=True)
+              time.sleep(wait + 5)
+              try:
+                  mark()
+              except spent as again:
+                  skip(again)
           PY
 
   capture:
@@ -167,7 +214,7 @@ jobs:
     # The capture step may fail (a browser or gallery build unavailable); the
     # frame check after it decides the job's result, and the artifact step
     # always runs.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     steps:
       - name: Initialize evidence directory
@@ -194,6 +241,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /webviews/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
@@ -218,13 +267,13 @@ jobs:
             scripts/ci/toolchain-archives.sha256
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
-            scripts/ci/toolchain-r2.sh
-            scripts/ci/toolchain-archives.sha256
-            scripts/ci/r2-cache.sh
-            scripts/ci/lan_cache_fetch.py
             /.gitmodules
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -234,7 +283,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
@@ -247,8 +296,14 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -311,25 +366,45 @@ jobs:
             exit 0
           fi
 
-          # Pair the default dark/light themes at one compact width. The cap is
-          # intentional: the manifests list every touched state; the sample
-          # below picks the 16 most relevant.
-          bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
-            --frame component --out "$RUNNER_TEMP/head-all.json"
+          # Each gallery build peaks at several GiB. Two at once, with their bun installs and the browser
+          # setup, are more than an 8 GiB runner holds: on every Namespace 4x8 overflow runner the kernel
+          # killed the head build (exit 137) and the receipt rendered no frame (2026-12-07: cmux#76688),
+          # while a 16 GiB runner passed. Read the smaller of MemTotal and the job's cgroup limit: under
+          # GALLERY_PARALLEL_MIN_GIB the parts and renders run one after another.
+          mem_kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+          mem_kib=${mem_kib:-0}
+          for limit_file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+            limit=$(cat "$limit_file" 2>/dev/null || true)
+            case "$limit" in
+              ''|max|*[!0-9]*) ;;
+              *) [ $(( limit / 1024 )) -lt "$mem_kib" ] && mem_kib=$(( limit / 1024 )) ;;
+            esac
+          done
+          mem_gib=$(( mem_kib / 1048576 ))
+          cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+          GALLERY_PARALLEL_MIN_GIB=14
+          if [ "$mem_gib" -ge "$GALLERY_PARALLEL_MIN_GIB" ]; then
+            one_at_a_time=
+            echo "gallery: ${mem_gib} GiB of memory (${cpus} CPUs); manifests, builds and browser setup run in parallel"
+          else
+            one_at_a_time=1
+            echo "gallery: ${mem_gib} GiB of memory, under ${GALLERY_PARALLEL_MIN_GIB}; the builds, the browser setup and the renders run one after another"
+          fi
 
-          # The head build, the base build and the browser setup share nothing, so they run at
-          # once on the runner's 8 CPUs instead of one after another: in series they were ~2.4,
-          # ~1.7 and ~0.4 minutes of a 7-minute job (#41952, 2026-11-12). Each logs to its own
-          # file, printed in a group when it ends; the step waits for all three before it goes on.
-          head_build() {
+          # Prepare the manifests BEFORE building so we select the <=16 sampled states first and pass
+          # CMUX_GALLERY_ENTRIES + CMUX_GALLERY_FRAME_ONLY to both builds instead of compiling all ~960
+          # gallery entries and ~1,700 diff-worker Shiki chunks twice.
+          head_manifest() {
             cd "$GITHUB_WORKSPACE/webviews"
-            CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-head" bun run gallery:build
+            bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
+              --frame component --out "$RUNNER_TEMP/head-all.json"
           }
-          base_build() {
+          base_prep() {
+            cd "$GITHUB_WORKSPACE"
             # Only what a gallery build reads, as the checkout above: the whole tree was ~47,000
             # files to write for one build.
             git worktree add -f -f -q --no-checkout --detach "$RUNNER_TEMP/base" "$base_sha"
-            # The patterns file actions/checkout wrote, not `git sparse-checkout list`: on a reused
+            # The patterns file the checkout step wrote, not `git sparse-checkout list`: on a reused
             # runner a `core.sparseCheckout=false` an earlier job left in config.worktree masks
             # checkout's `true`, and `list` then exits 128 "this worktree is not sparse" (cmux#46599
             # job 140195097506; hq docs/handbook/sparse-checkout-left-on-a-reused-runner.md).
@@ -337,11 +412,23 @@ jobs:
             git -C "$RUNNER_TEMP/base" checkout -q --detach "$base_sha"
             if [ -f "$RUNNER_TEMP/base/webviews/vite.config.gallery.ts" ] && [ -f "$RUNNER_TEMP/base/webviews/scripts/gallery/manifest.ts" ]; then
               cd "$RUNNER_TEMP/base/webviews"
-              bun install --frozen-lockfile
+              # Reuse head's installed node_modules via hardlinks when lockfile and package.json match
+              # (saves ~18 s of redundant bun install); fall back to bun install whenever they differ.
+              if git -C "$GITHUB_WORKSPACE" diff --quiet "$base_sha" HEAD -- bun.lock webviews/package.json 2>/dev/null \
+                && cp -al "$GITHUB_WORKSPACE/webviews/node_modules" "$RUNNER_TEMP/base/webviews/node_modules" 2>/dev/null; then
+                echo "base_prep: reused webviews/node_modules via hardlinks (lockfile unchanged)"
+                # Drop hardlinked .cache so base and head never share writable cache files (gen-strings/vite)
+                # and postinstall emits fresh untracked generated files (designTokens.generated.ts, strings, wasm).
+                rm -rf "$RUNNER_TEMP/base/webviews/node_modules/.cache"
+                if jq -e '.scripts.postinstall' package.json >/dev/null 2>&1; then
+                  bun run postinstall
+                fi
+              else
+                rm -rf "$RUNNER_TEMP/base/webviews/node_modules"
+                bun install --frozen-lockfile
+              fi
               bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
                 --frame component --out "$RUNNER_TEMP/base-all.json"
-              # A translation the base lacked (a later push added it) must not fail the base build.
-              CMUX_STRINGS_BEST_EFFORT=1 CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-base" bun run gallery:build
             else
               echo '[]' > "$RUNNER_TEMP/base-all.json"
             fi
@@ -353,21 +440,45 @@ jobs:
             # The Mac's UI face on Linux: Inter, not DejaVu Sans (pin-browser-test-font.sh, as gallery-health).
             "$GITHUB_WORKSPACE/scripts/ci/pin-browser-test-font.sh"
           }
-          for part in head_build base_build browser_setup; do
+
+          declare -A prep_rc=()
+          first_failed=
+          # Start browser_setup right away in parallel mode so it overlaps with manifests AND builds.
+          pid_browser_setup=
+          if [ -z "$one_at_a_time" ]; then
+            ( set -euo pipefail; browser_setup ) > "$RUNNER_TEMP/browser_setup.log" 2>&1 &
+            pid_browser_setup=$!
+          fi
+          for part in head_manifest base_prep; do
+            if [ -n "$one_at_a_time" ] && [ -n "$first_failed" ]; then
+              echo "skipped: $first_failed failed first" > "$RUNNER_TEMP/$part.log"
+              prep_rc[$part]=skipped
+              continue
+            fi
             ( set -euo pipefail; "$part" ) > "$RUNNER_TEMP/$part.log" 2>&1 &
             eval "pid_$part=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$part")" || rc=$?
+              prep_rc[$part]=$rc
+              [ "$rc" = 0 ] || first_failed=$part
+            fi
           done
           failed=
-          for part in head_build base_build browser_setup; do
-            rc=0
-            pid_var="pid_$part"
-            wait "${!pid_var}" || rc=$?
+          for part in head_manifest base_prep; do
+            rc=${prep_rc[$part]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$part"
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::$part (exit $rc)"
             cat "$RUNNER_TEMP/$part.log"
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed="$failed $part"
           done
           if [ -n "$failed" ]; then
+            [ -n "$pid_browser_setup" ] && wait "$pid_browser_setup" || true
             echo "::error::gallery advisory:$failed failed; see its group above" >&2
             exit 1
           fi
@@ -381,11 +492,83 @@ jobs:
             --cap 16 --out-dir "$RUNNER_TEMP"
           cp "$RUNNER_TEMP/selection.json" "$evidence/selection.json"
 
+          head_count=$(jq length "$RUNNER_TEMP/head.json")
+          base_count=$(jq length "$RUNNER_TEMP/base.json")
+          head_entries=$(jq -r '[.[].params.entry // empty] | unique | join(",")' "$RUNNER_TEMP/head.json")
+          base_entries=$(jq -r '[.[].params.entry // empty] | unique | join(",")' "$RUNNER_TEMP/base.json")
+          head_frame_only=0
+          [ "$head_count" -gt 0 ] && jq -e 'all(.[]; .path_or_url == "frame.html")' "$RUNNER_TEMP/head.json" >/dev/null 2>&1 && head_frame_only=1
+          base_frame_only=0
+          [ "$base_count" -gt 0 ] && jq -e 'all(.[]; .path_or_url == "frame.html")' "$RUNNER_TEMP/base.json" >/dev/null 2>&1 && base_frame_only=1
+          echo "gallery: building subset head=[${head_entries:-none}] (frame_only=$head_frame_only) base=[${base_entries:-none}] (frame_only=$base_frame_only)"
+
+          head_build() {
+            if [ "$head_count" = 0 ]; then
+              echo "gallery: no head states selected; skipping head build"
+              return 0
+            fi
+            cd "$GITHUB_WORKSPACE/webviews"
+            CMUX_GALLERY_ENTRIES="$head_entries" CMUX_GALLERY_FRAME_ONLY="$head_frame_only" \
+              CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-head" bun run gallery:build
+          }
+          base_build() {
+            if [ "$base_count" = 0 ] || [ ! -f "$RUNNER_TEMP/base/webviews/vite.config.gallery.ts" ]; then
+              echo "gallery: no base states selected; skipping base build"
+              return 0
+            fi
+            cd "$RUNNER_TEMP/base/webviews"
+            # A translation the base lacked (a later push added it) must not fail the base build.
+            CMUX_STRINGS_BEST_EFFORT=1 CMUX_GALLERY_ENTRIES="$base_entries" CMUX_GALLERY_FRAME_ONLY="$base_frame_only" \
+              CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-base" bun run gallery:build
+          }
+          # A part runs in the background and is waited for (never `( ... ) || rc=$?`, which turns off
+          # set -e inside the part). In one-at-a-time mode each is waited for before the next starts.
+          declare -A part_rc=()
+          first_failed=
+          build_parts=(head_build base_build)
+          [ -n "$one_at_a_time" ] && build_parts+=(browser_setup)
+          for part in "${build_parts[@]}"; do
+            if [ -n "$one_at_a_time" ] && [ -n "$first_failed" ]; then
+              echo "skipped: $first_failed failed first" > "$RUNNER_TEMP/$part.log"
+              part_rc[$part]=skipped
+              continue
+            fi
+            ( set -euo pipefail; "$part" ) > "$RUNNER_TEMP/$part.log" 2>&1 &
+            eval "pid_$part=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$part")" || rc=$?
+              part_rc[$part]=$rc
+              [ "$rc" = 0 ] || first_failed=$part
+            fi
+          done
+          failed=
+          for part in head_build base_build browser_setup; do
+            rc=${part_rc[$part]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$part"
+              wait "${!pid_var}" || rc=$?
+            fi
+            echo "::group::$part (exit $rc)"
+            cat "$RUNNER_TEMP/$part.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || failed="$failed $part"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::gallery advisory:$failed failed; see its group above" >&2
+            exit 1
+          fi
+
           cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"
+          render_concurrency=4
+          if [ -z "$one_at_a_time" ] && [ "$mem_gib" -ge 28 ] && [ "$cpus" -ge 8 ]; then
+            render_concurrency=8
+          fi
           # Each stage renders its own states: a state the PR adds has no base
           # variant to render (the base reports it not ready), and one it removes
-          # has no head variant. Both stages render at once, four cases each: one
-          # at a time they were ~1 s a case, 64 cases in a row (#41952).
+          # has no head variant. Both stages render at once on runners with >=14 GiB;
+          # under GALLERY_PARALLEL_MIN_GIB the head render starts when the base one ends.
           render_stage() {
             local stage=$1 gallery="$RUNNER_TEMP/gallery-$1" out="$evidence/$1"
             mkdir -p "$out"
@@ -400,22 +583,31 @@ jobs:
               # images and results.json are still written and pr.ts reports the
               # failure, so only a missing results.json ends the receipt.
               bun runner.ts --manifest "$RUNNER_TEMP/$stage.json" --gallery-dir "$gallery" \
-                --output-dir "$out" --engines chromium --shard-count 1 --shard-index 0 --concurrency 4 \
+                --output-dir "$out" --engines chromium --shard-count 1 --shard-index 0 --concurrency "$render_concurrency" \
                 || echo "::warning::the $stage render exited $? (a failed play check or an unready state); see results.json"
             else
               echo "Missing $stage gallery build; advisory capture failed." >&2
               return 1
             fi
           }
+          declare -A stage_rc=()
           for stage in base head; do
             ( set -euo pipefail; render_stage "$stage" ) > "$RUNNER_TEMP/render-$stage.log" 2>&1 &
             eval "pid_$stage=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$stage")" || rc=$?
+              stage_rc[$stage]=$rc
+            fi
           done
           failed=
           for stage in base head; do
-            rc=0
-            pid_var="pid_$stage"
-            wait "${!pid_var}" || rc=$?
+            rc=${stage_rc[$stage]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$stage"
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::render $stage (exit $rc)"
             cat "$RUNNER_TEMP/render-$stage.log"
             echo "::endgroup::"
@@ -522,7 +714,7 @@ jobs:
   measure:
     needs: capture
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     continue-on-error: true
     timeout-minutes: 20
     permissions:
@@ -552,6 +744,10 @@ jobs:
         with:
           name: gallery-advisory-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/receipt
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Count changed pairs
         id: pairs
         env:
@@ -595,11 +791,12 @@ jobs:
   # base-branch scripts, no pull request code, plain ids (gallery_select.py).
   # Then the `cmux/visual-baseline` status from the measure job's numbers and the PR body.
   comment:
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [capture, measure]
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
     timeout-minutes: 10
@@ -627,6 +824,8 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Download the receipt
         continue-on-error: true
@@ -640,6 +839,11 @@ jobs:
         with:
           name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/baseline
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event.pull_request.head.repo.full_name == github.repository"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The gallery section reads the pull request's head over the API when git could not; pr_status.py's write keeps github.token.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
       # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/

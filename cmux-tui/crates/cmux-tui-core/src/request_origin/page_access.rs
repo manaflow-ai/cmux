@@ -387,6 +387,8 @@ const fn access(operation: Op) -> Access {
         | Op::CredentialVerify
         | Op::CredentialMint
         | Op::CredentialRotate
+        // Nor asks where a tab is by its id: the app does, for a helper's own.
+        | Op::ClosedLookup
         // A page never controls the Chief (including owner-only Continue and
         // Retry turn actions).
         | Op::ChiefEngineGet
@@ -480,6 +482,8 @@ const fn access(operation: Op) -> Access {
         | Op::CloudOwnerGithubCloneToken
         | Op::CloudOwnerSlack
         | Op::CloudOwnerSlackAwake
+        | Op::CloudOwnerAccount
+        | Op::CloudOwnerFlags
         | Op::CloudOwnerTurnCheckpoint
         | Op::CloudOwnerTurnRewind
         | Op::CloudOwnerTurns

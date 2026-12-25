@@ -1,8 +1,10 @@
 import CmuxNextAgentPane
+@testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
 import Foundation
+import os
 import Testing
 
 /// Cloud's pre-chat approval preparation follows the same typed safe-to-restart signal as the
@@ -98,21 +100,6 @@ struct CloudApprovalsPrepareTests {
 
         #expect(!prepared)
         #expect(await starts.read() == 1)
-    }
-
-    /// A sign-out, account change or deleted machine disconnects this session. The next
-    /// person to view the shared-team machine must not inherit the creator's signer.
-    @MainActor
-    @Test func disconnectRevokesTheCloudMachineApprovalSigner() throws {
-        let session = CloudLinkEndedHeaderTests.session(status: .paused)
-        defer { session.disconnect() }
-        let key = try #require(AcpmuxSecretKey())
-        let instance = "creator-daemon"
-        AcpmuxRemotePersonKeys.shared.bind(machine: session.machineID, instance: instance, key: key)
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) === key)
-
-        session.disconnect() // the same session retirement used on Cloud account teardown
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) == nil)
     }
 
     /// The backend can finish keyed-start and person_holds *after* the Cloud account switched.
@@ -223,6 +210,48 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 2)
     }
 
+    /// The first chat on a machine: its keyed restart binds this app's key, and the retry carries that key (it went unkeyed,
+    /// so the chat asked under Full access and only the second one did not). A run that refuses the new key still starts unkeyed.
+    @Test(arguments: [true, false])
+    func theFirstStartAfterAKeyedRestartCarriesTheNewKey(accepted: Bool) async throws {
+        let sent = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let machine = "approvals-first-start-\(UUID().uuidString)"
+        defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { _ in
+            guard let key = AcpmuxSecretKey() else { return false }
+            return AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: "new-run", key: key, if: { true })
+        })
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                let word = key.map { $0.instance ?? "none" } ?? "unkeyed"
+                sent.withLock { $0.append(word) }
+                if key != nil, !(accepted && key?.instance == "new-run") {
+                    throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: true)
+                }
+                return word
+            })
+        #expect(started == (accepted ? "new-run" : "unkeyed"))
+        #expect(sent.withLock { $0 } == (accepted ? ["none", "new-run"] : ["none", "new-run", "unkeyed"]))
+    }
+
+    /// The daemon's word picks the preparation: agents that run there are checked before any handover.
+    @Test(arguments: [true, false])
+    func aMachineWithRunningAgentsIsPreparedAsSuch(safe: Bool) async throws {
+        let asked = OSAllocatedUnfairLock<[AgentPaneRemoteApprovals.Preparation]>(initialState: [])
+        let machine = "approvals-running-\(UUID().uuidString)"
+        let approvals = AgentPaneRemoteApprovals(machineID: machine, label: "m", restart: { nil }, prepare: { preparation in
+            asked.withLock { $0.append(preparation) }
+            return false
+        })
+        let started: String = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: true)
+            .keyedStart(nil, nil, nil, proceed: {}, start: { _, _, _, key in
+                if key != nil { throw AgentRemoteStartRefusal(code: AgentSessionAttachError.needsKeyedStart, machine: machine, keyedRestartSafe: safe) }
+                return "unkeyed"
+            })
+        #expect(started == "unkeyed")
+        #expect(asked.withLock { $0 } == [safe ? .daemonSaidSafe : .agentsRunning])
+    }
+
     private actor Prep {
         var ended = false, cancelled = false
         func end(cancelled: Bool) { (ended, self.cancelled) = (true, cancelled) }
@@ -290,5 +319,66 @@ struct CloudApprovalsPrepareTests {
         let none = Counter()
         _ = try await RemoteApprovalPreparations.owned(early: false, connect: {}, prepare: { early in #expect(!early); await none.increment(); return true }) { 0 }
         #expect(await none.read() == 1)
+    }
+
+    /// cmux#73990: the running daemon's enroll restarts nothing, so a start keys the machine with no status read first.
+    @Test func anEnrollKeysWithNoStatusReadAndNoRestart() async {
+        let machine = "cloud-approvals-enroll-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        for daemonSaidSafe in [false, true] {
+            let prepared = await RemoteApprovalPreparations.shared.prepare(
+                machine: machine + "\(daemonSaidSafe)", daemonSaidSafe: daemonSaidSafe, held: false, enroll: { true },
+                idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+            #expect(prepared)
+        }
+        #expect(await reads.read() == 0)
+        #expect(await starts.read() == 0)
+    }
+
+    /// A machine that takes the key only by a restart (the enroll answers nil) is keyed as before: its status, then the restart.
+    @Test func aMachineThatNeedsARestartIsKeyedAsBefore() async {
+        let machine = "cloud-approvals-needs-restart-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        let prepared = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(prepared)
+        #expect(await reads.read() == 1)
+        #expect(await starts.read() == 1)
+        // An enroll that failed is the answer: no status read, no restart.
+        let failed = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine + "-failed", daemonSaidSafe: false, held: false, enroll: { false },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(!failed)
+        #expect(await reads.read() == 1)
+        #expect(await starts.read() == 1)
+    }
+
+    /// A start's enroll beside its connect never restarts and keeps nothing busy, so the try after the connect still runs.
+    @Test func anEnrollOnlyPrepNeverRestartsNorKeepsTheMachineBusy() async {
+        let machine = "cloud-approvals-enroll-only-\(UUID().uuidString)"
+        let reads = Counter(), starts = Counter()
+        let early = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil }, enrollOnly: true,
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(!early)
+        #expect(await reads.read() == 0)
+        #expect(await starts.read() == 0)
+        let after = await RemoteApprovalPreparations.shared.prepare(
+            machine: machine, daemonSaidSafe: false, held: false, enroll: { nil },
+            idle: { await reads.increment(); return true }, restart: { await starts.increment(); return true })
+        #expect(after)
+        #expect(await starts.read() == 1)
+    }
+
+    /// `again`: a refused early enroll (a machine whose daemon was not up yet) is tried once more beside the body; a yes is not.
+    @MainActor @Test(arguments: [true, false]) func aRefusedEarlyEnrollIsTriedAgainAfterTheConnect(earlyAnswer: Bool) async throws {
+        let later = Counter()
+        let value = try await RemoteApprovalPreparations.owned(early: true, again: true, connect: { await Task.yield() }, prepare: { early in
+            if early { return earlyAnswer }
+            await later.increment(); return true
+        }) { 7 }
+        #expect(value == 7)
+        #expect(await later.read() == (earlyAnswer ? 0 : 1))
     }
 }

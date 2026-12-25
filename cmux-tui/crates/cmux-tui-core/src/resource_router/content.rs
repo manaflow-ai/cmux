@@ -212,22 +212,34 @@ fn terminal_output_read(
     request: &ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
     let terminal_id = resolve_terminal_wait_exit_id(mux, &request.selectors)?;
-    let after = optional_decimal(&request.fields, "after")?;
+    // `after: "end"` starts at the stream's end: only new output follows.
+    let from_end = request.fields.get("after").and_then(Value::as_str) == Some("end");
+    let after = if from_end { None } else { optional_decimal(&request.fields, "after")? };
     // The catalog injects the default and enforces the 1..=4 MiB bounds.
     let max_bytes = required_u64(&request.fields, "max_bytes")?;
     let recovery = super::optional_string(&request.fields, "recovery")?;
-    mux.terminal_output_read_with_recovery(&terminal_id, after, max_bytes, recovery.as_deref())
-        .map_err(|error| {
-            // Journal failures can contain SQLite paths, trigger text, and other
-            // host diagnostics. Keep those details in daemon logs; this resource
-            // is user-facing and must return a stable, non-sensitive error.
-            eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
-            ResourceError::operation_failed(
-                "terminal.output_read",
-                "could not read terminal output",
-                json!({}),
-            )
-        })
+    let read = if from_end {
+        if recovery.is_some() {
+            return Err(validation_error(
+                "after \"end\" cannot be combined with recovery",
+                json!({"field":"after"}),
+            ));
+        }
+        mux.terminal_output_read_from_end(&terminal_id)
+    } else {
+        mux.terminal_output_read_with_recovery(&terminal_id, after, max_bytes, recovery.as_deref())
+    };
+    read.map_err(|error| {
+        // Journal failures can contain SQLite paths, trigger text, and other
+        // host diagnostics. Keep those details in daemon logs; this resource
+        // is user-facing and must return a stable, non-sensitive error.
+        eprintln!("cmux-tui: terminal output read failed for {terminal_id}: {error:#}");
+        ResourceError::operation_failed(
+            "terminal.output_read",
+            "could not read terminal output",
+            json!({}),
+        )
+    })
 }
 
 fn terminal_wait(mux: &Arc<Mux>, request: &ParsedResourceRequest) -> Result<Value, ResourceError> {
@@ -393,12 +405,29 @@ fn terminal_effect(mux: &Arc<Mux>, request: ParsedResourceRequest) -> Result<Val
         } else {
             resolve_terminal_surface(mux, &request.selectors)?.0
         };
+        // A terminal whose tab, pane, screen or workspace was closed keeps its shell for the reap
+        // grace (a reopen shows it again), but input to it reached nothing anyone sees and answered
+        // a success: refuse it and name the way back.
+        if is_terminal_input(request.envelope.operation) && mux.terminal_awaiting_reap(&terminal_id)
+        {
+            return Err(ResourceError::terminal_tab_closed(&terminal_id));
+        }
         Ok(json!({"terminal_id":terminal_id,"fields":fields}))
     })?;
     match preparation {
         EffectPreparation::Complete(result) => result,
         EffectPreparation::Execute(prepared) => execute_terminal_effect(mux, prepared),
     }
+}
+
+fn is_terminal_input(operation: ResourceOperation) -> bool {
+    matches!(
+        operation,
+        ResourceOperation::TerminalInputWrite
+            | ResourceOperation::TerminalInputKeys
+            | ResourceOperation::TerminalInputMouse
+            | ResourceOperation::TerminalInputFocus
+    )
 }
 
 fn execute_terminal_effect(
@@ -471,6 +500,9 @@ fn execute_terminal_effect(
 
     // Bytes queued for this terminal while it was being created go first.
     mux.wait_for_creating_input_flush(&surface);
+    if matches!(prepared.operation.as_str(), "terminal.input.write" | "terminal.input.keys") {
+        surface.note_input_starts();
+    }
     let action = match prepared.operation.as_str() {
         "terminal.input.write" => terminal_write(&surface, &fields),
         "terminal.input.keys" => terminal_keys(&surface, &fields),

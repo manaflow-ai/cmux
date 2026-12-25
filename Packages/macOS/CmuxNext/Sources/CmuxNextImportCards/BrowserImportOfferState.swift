@@ -38,12 +38,12 @@ public struct BrowserImportOfferState: Codable, Equatable, Sendable {
     /// The saved record in `defaults`; a fresh one when absent or unreadable.
     public static func load(from defaults: UserDefaults) -> BrowserImportOfferState {
         guard let data = defaults.data(forKey: defaultsKey) else { return BrowserImportOfferState() }
-        return (try? JSONDecoder().decode(BrowserImportOfferState.self, from: data)) ?? BrowserImportOfferState()
+        return (try? JSONCoders.decode(BrowserImportOfferState.self, from: data)) ?? BrowserImportOfferState()
     }
 
     /// Saves the record in `defaults`.
     public func save(to defaults: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(self) else { return }
+        guard let data = try? JSONCoders.encode(self) else { return }
         defaults.set(data, forKey: Self.defaultsKey)
     }
 
@@ -75,11 +75,13 @@ public struct BrowserImportOfferState: Codable, Equatable, Sendable {
     }
 
     /// Whether this launch offers the card by itself: a normal launch, or one forced
-    /// (`CMUX_NEXT_BROWSER_IMPORT_OFFER=1`). Never a launch that does not activate (a test), and never a
-    /// `cmux app try` copy: each try is a new app with fresh defaults, so it would ask again on every try
+    /// (`CMUX_NEXT_BROWSER_IMPORT_OFFER=1`). Never a launch that does not activate (a test), a `cmux app try` copy,
+    /// or a DEV/tagged-staging build: each starts with fresh defaults, so it would ask again on every dev build or try
     /// (Leo 2026-11-22: "the whole import sign in to google chrome fires too often").
     public static func launchOffers(noActivate: Bool?, bundleID: String?, forced: Bool) -> Bool {
-        forced || (noActivate == false && !OtherAppContainers.isSideInstance(bundleID: bundleID))
+        forced || (noActivate == false
+            && !OtherAppContainers.isSideInstance(bundleID: bundleID)
+            && !BuildIdentity(bundleID: bundleID, bundledTag: nil).needsBuildSpace)
     }
 
     /// Whether a Not Now still keeps the card away at `now`.

@@ -2,10 +2,12 @@
 // bridge (pageClient.ts) and relays `cmux.tasks.*` to the daemon, which relays to the local Tasks
 // owner; in the browser dev loop (`/tasks/?mock`) the in-memory mock owner stands in.
 // DESKTOP-FEEL (R139): the shared desktop layer loads first.
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import "../shared/desktop";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import { MockTasksProvider } from "./mockProvider";
@@ -23,9 +25,7 @@ const CLIPBOARD_WRITE = "cmux.app.clipboard.write";
 
 /** `<html data-tasks-layout>`, live: the host sets it from the `tasks.layout` setting. */
 function subscribeLayout(listener: () => void): () => void {
-  const observer = new MutationObserver(listener);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-tasks-layout"] });
-  return () => observer.disconnect();
+  return observeRootAttributes(document, ["data-tasks-layout"], listener);
 }
 const readLayout = () => parseLayout(document.documentElement.dataset.tasksLayout);
 
@@ -78,4 +78,6 @@ function defaultClient(): PageClient | null {
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "tasks") mountTasksPage(root);
+if (root && document.documentElement.dataset.cmuxPage === "tasks") {
+  void holdFirstPaint(mountTasksPage(root).start());
+}

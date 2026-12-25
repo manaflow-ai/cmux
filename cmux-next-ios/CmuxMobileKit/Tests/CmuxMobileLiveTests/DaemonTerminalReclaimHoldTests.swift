@@ -60,10 +60,10 @@ import Testing
         #expect(box.events.isEmpty)
         // Still hidden, the stream ends (the Mac closed the terminal): what
         // was held is shown, in order, before the end.
-        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7, "reason": "closed"]))
+        session.handle(FakeTerminalDaemon.line(["event": "detached", "surface": 7]))
         let gridAt = box.events.firstIndex(of: .hostGrid(columns: 120, rows: 40))
         let wideAt = box.events.firstIndex(of: .output(Self.wide))
-        let exitedAt = box.events.firstIndex(of: .exited(code: 0))
+        let exitedAt = box.events.firstIndex(of: .closedOnMac)
         #expect(gridAt != nil && wideAt != nil && exitedAt != nil)
         #expect(gridAt! < wideAt! && wideAt! < exitedAt!)
     }
@@ -140,13 +140,6 @@ import Testing
         _ = hold.take(.output(Data("vim".utf8)), claims: false, phoneGrid: phone, alternate: true)
         #expect(hold.release() == [.hostGrid(columns: 120, rows: 40), .alternateScreen(true),
                                    .output(TerminalReclaimHold.reset), .output(Data("vim".utf8))])
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
     }
 
     @Test func aPageThatIsShownNeverHoldsTheMacsGrid() {

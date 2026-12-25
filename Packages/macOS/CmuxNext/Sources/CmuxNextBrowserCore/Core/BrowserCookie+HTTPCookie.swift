@@ -5,11 +5,13 @@ public import Foundation
 /// header, as the old app's `BrowserCookieBuilder` did (#10530). Parsing
 /// caps its expiry at 400 days from now (RFC 6265bis), as Chromium does.
 nonisolated extension BrowserCookie {
+    private static let dotSet = CharacterSet(charactersIn: ".")
+
     /// Nil when a field cannot be a cookie (or HttpOnly did not survive).
     public var httpCookie: HTTPCookie? {
         if let sameSite, !["lax", "strict", "none"].contains(sameSite) { return nil }
         guard Self.isHeaderSafe(name), Self.isHeaderSafe(value), Self.isHeaderSafe(domain), Self.isHeaderSafe(path) else { return nil }
-        let host = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let host = domain.trimmingCharacters(in: Self.dotSet)
         guard !host.isEmpty, let url = URL(string: (secure ? "https://" : "http://") + host + "/") else { return nil }
         guard httpOnly else {
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: path, .originURL: url]
@@ -35,12 +37,15 @@ nonisolated extension BrowserCookie {
         !text.unicodeScalars.contains { $0.value == 0x3B || $0.value < 0x20 || $0.value == 0x7F }
     }
 
-    /// An RFC 1123 date (a formatter is not Sendable, so one per call).
+    private static let makeHTTPDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"; return f
+    }
+
+    /// An RFC 1123 date (cached per thread since DateFormatter is not Sendable).
     package static func httpDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let dict = Thread.current.threadDictionary, key = "cmux.BrowserCookie.httpDate"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeHTTPDateFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
     }
 }

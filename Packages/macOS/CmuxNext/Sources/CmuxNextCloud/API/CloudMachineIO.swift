@@ -75,7 +75,7 @@ public struct CloudMachineIO: Sendable {
 
     /// `cmux cloud web-session` (cmux-tui `cli/cloud_web_session.rs`): a page of the sign-in web origin opened signed in.
     /// `input` is its request JSON (the tokens go on stdin, never in argv); its answer line back.
-    public func webSession(_ input: Data) async throws -> Data {
+    @concurrent public func webSession(_ input: Data) async throws -> Data {
         try await Self.run(binary, arguments: ["cloud", "web-session"], stdin: input, timeout: .seconds(15), work: work)
     }
 
@@ -225,11 +225,14 @@ extension CloudDaemon {
     public static func workerMachines(baseURL: URL, accessToken: @escaping @Sendable () async throws -> String,
                                       teamID: @escaping TeamID, appVersion: String = "cmux-next", machineIO: CloudMachineIO? = nil,
                                       installToken: (@Sendable () async throws -> String)? = nil,
-                                      buildSpace: CMUXBuildSpaceState = .nightly) -> CloudDaemon {
+                                      buildSpace: CMUXBuildSpaceState = .nightly,
+                                      cloudBackend: CloudBackendSelection? = nil,
+                                      cloudBackendDiagnostics: CloudBackendDiagnosticState = CloudBackendDiagnosticState()) -> CloudDaemon {
         var daemon = CloudDaemon(baseURL: baseURL, tokens: { (try await accessToken(), "") }, teamID: teamID, appVersion: appVersion,
-                                 sendsStackSession: false, buildSpace: buildSpace)
+                                 sendsStackSession: false, buildSpace: buildSpace, cloudBackend: cloudBackend)
         daemon.machineIO = machineIO
         daemon.installToken = installToken
+        daemon.cloudBackendDiagnostics = cloudBackendDiagnostics
         return daemon
     }
 
@@ -238,7 +241,7 @@ extension CloudDaemon {
 
     /// The daemon's `machine.io` exec (`POST /v1/cloud/machines/{id}/exec`): runs `command` in the machine's shell.
     /// The route caps `timeoutMs` at 5 minutes.
-    public func exec(_ id: String, command: String, timeoutMs: Int = 30_000) async throws -> CloudExecResult {
+    @concurrent public func exec(_ id: String, command: String, timeoutMs: Int = 30_000) async throws -> CloudExecResult {
         try await machine("exec", id, ["command": command, "timeout_ms": timeoutMs], timeout: .milliseconds(timeoutMs) + .seconds(5))
     }
 
@@ -248,7 +251,7 @@ extension CloudDaemon {
     /// `cloud_model_github_setup_retry`); any other refusal is thrown as it came. These refusals come before the command
     /// runs, so each try runs it once. Set Up GitHub during boot (Leo, 2026-12-01: "expect that new VMs on creation
     /// already have that sort of thing there").
-    public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
+    @concurrent public func execWhileComingUp(_ id: String, command: String, timeoutMs: Int) async throws -> CloudExecResult {
         struct Ask: Encodable { var code: String, attempt: Int, elapsedMs: Int }
         struct Wait: Decodable { var retryAfterMs: Int? }
         let clock = ContinuousClock(), began = clock.now
@@ -282,7 +285,7 @@ extension CloudDaemon {
     }
 
     /// Lists a guest directory.
-    public func listFiles(_ id: String, path: String) async throws -> [CloudFileEntry] {
+    @concurrent public func listFiles(_ id: String, path: String) async throws -> [CloudFileEntry] {
         struct List: CloudServerModel {
             static var cloudModelKind: String { "file_entries" }
             var entries: [CloudFileEntry]
@@ -292,54 +295,38 @@ extension CloudDaemon {
     }
 
     /// Reads a guest file; its bytes come back base64 in the JSON answer.
-    public func readFile(_ id: String, path: String) async throws -> CloudFileContents {
+    @concurrent public func readFile(_ id: String, path: String) async throws -> CloudFileContents {
         try await machine("read", id, ["path": path], timeout: .seconds(120))
     }
 
     /// Writes a guest file atomically.
-    public func writeFile(_ id: String, path: String, data: Data, mode: Int? = nil) async throws {
+    @concurrent public func writeFile(_ id: String, path: String, data: Data, mode: Int? = nil) async throws {
         var request: [String: any Sendable] = ["path": path, "data_base64": data.base64EncodedString()]
         if let mode { request["mode"] = mode }
         _ = try await machine("write", id, request, timeout: .seconds(120), as: Ignored.self)
     }
 
-    public func makeDirectory(_ id: String, path: String) async throws {
+    @concurrent public func makeDirectory(_ id: String, path: String) async throws {
         _ = try await machine("mkdir", id, ["path": path], timeout: .seconds(20), as: Ignored.self)
     }
 
-    public func removeFile(_ id: String, path: String) async throws {
+    @concurrent public func removeFile(_ id: String, path: String) async throws {
         _ = try await machine("remove", id, ["path": path], timeout: .seconds(120), as: Ignored.self)
     }
 
-    public func statFile(_ id: String, path: String) async throws -> CloudFileStat {
+    @concurrent public func statFile(_ id: String, path: String) async throws -> CloudFileStat {
         try await machine("stat", id, ["path": path], timeout: .seconds(20))
     }
 
     /// Mints a short-lived private SCP route: the daemon's `vm.scp_endpoint` (cmux-platform's
     /// `POST /v1/cloud/machines/{id}/ssh-endpoint`). The public key is the only key material sent; the caller owns the secret.
-    public func prepareSCP(_ id: String, publicKey: String) async throws -> CloudSCPEndpoint {
+    @concurrent public func prepareSCP(_ id: String, publicKey: String) async throws -> CloudSCPEndpoint {
         // Rust answers only a safe route (port 22, user cmux, an ed25519 host key, not expired) and
         // cmux-cloud-machine reads it again; any other answer throws ``CloudAPIError/decoding(_:)``.
         try requireWorker()
         // The route's own deadline is 100 s in Rust; this one only bounds a child that hangs.
         let body = try await daemon("vm.scp_endpoint", ["id": id, "publicKey": publicKey], timeout: .seconds(130))
         return try CloudMachineRules().answer(body, as: CloudSCPEndpoint.self, context: "\(machinePath)/\(id)/ssh-endpoint")
-    }
-
-    /// The team's Cloud network: the daemon's `vm.networks` (cmux-platform's `GET /v1/host/network/target`)
-    /// on a Worker machines daemon, sent as this Mac's install (`installToken`, auth `worker`; the route
-    /// refuses a Stack session), never classic Cloud. A team has one network, named by its team id (what
-    /// tunnel attach takes), with its provider mesh as `meshId`; a team with no mesh yet (404) has none.
-    public func listNetworks() async throws -> [CloudNetwork] {
-        guard !sendsStackSession, let installToken else { throw CloudAPIError.transport("the Cloud network list is a cmux API Worker route") }
-        var install = self
-        install.tokens = { (try await installToken(), "") }
-        let body = try await install.daemon("vm.networks", [:], timeout: .seconds(50), auth: "worker")
-        do {
-            return try JSONDecoder().decode([CloudNetwork].self, from: body)
-        } catch {
-            throw CloudAPIError.decoding("cloud.vm.networks: \(error)")
-        }
     }
 
     /// Machine, file, SCP and preview calls are cmux-platform's: the sign-in daemon refuses them with a

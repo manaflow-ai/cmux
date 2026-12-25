@@ -25,7 +25,7 @@ import CmuxNextWakeups
 final class SSHService {
     @ObservationIgnored let machines: MachineRegistry
     @ObservationIgnored let paths: SSHPaths
-    @ObservationIgnored private let binary: URL?
+    @ObservationIgnored let binary: URL?
     @ObservationIgnored private let installer: RemoteInstaller
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.ssh")
@@ -40,7 +40,7 @@ final class SSHService {
     /// Saved hosts on the home daemon's current connection (`SSHService+SavedHosts`).
     @ObservationIgnored var savedHosts: (connection: ObjectIdentifier, store: SavedHostsStore)?
     /// Machines with an install (and its handoffs) running from this app: one at a time (cx-3r9mt).
-    @ObservationIgnored private var installing: Set<String> = []
+    @ObservationIgnored var installing: Set<String> = []
     /// Automatic updates tried in this app run (``RemoteAutoUpdateLedger``).
     @ObservationIgnored private var autoUpdated = RemoteAutoUpdateLedger()
 
@@ -128,7 +128,7 @@ final class SSHService {
     /// seen; those the user left connected connect again.
     private func restore(_ records: [SessionRecord]) {
         for record in records {
-            guard let fields = record.transport.flatMap(Self.fields) else { continue }
+            guard let fields = record.transport.flatMap(\.stringFields) else { continue }
             restore(fields)
         }
     }
@@ -209,11 +209,7 @@ final class SSHService {
     /// (a part left out matches only a saved entry that left it out too, so `host` never picks
     /// `root@host` or `host:2222`); host names compare without case. The default session wins.
     private func existing(_ destination: SSHDestination) -> SSHMachineSession? {
-        let matches = machines.ssh.filter { session in
-            let saved = session.host.destination
-            return saved.host.caseInsensitiveCompare(destination.host) == .orderedSame
-                && saved.user == destination.user && saved.port == destination.port
-        }
+        let matches = machines.ssh.filter { $0.host.destination.namesSameMachine(as: destination) }
         return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
     }
 
@@ -258,7 +254,7 @@ final class SSHService {
     func hide(_ session: SSHMachineSession) -> SSHPeerForgets.Pending {
         forgotten.insert(session.machineID)
         let pending = peerForgets.hide(machineID: session.machineID, label: session.host.label, destination: session.host.destination,
-                                       fields: Self.fields(Self.transport(session)) ?? [:],
+                                       fields: Self.transport(session).stringFields ?? [:],
                                        sessionID: session.daemon.identity?.sessionID ?? recordID(for: session.host))
         session.close()
         _ = machines.removeSSH(session.machineID)
@@ -313,7 +309,7 @@ final class SSHService {
     /// The registry record's session id for `host`, when it was saved.
     private func recordID(for host: SSHHost) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(Self.fields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
+            record.transport.flatMap(\.stringFields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
         }?.id
     }
 
@@ -325,6 +321,7 @@ final class SSHService {
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText
         session.onStatusChange = { [weak self] session, status in self?.statusChanged(session, status) }
+        session.onRemoteFailure = { [weak self, weak session] in if let self, let session { await updateToConnect(session) } else { false } }
         machines.add(session)
         return session
     }
@@ -339,7 +336,7 @@ final class SSHService {
             for await level in ObservationStream({ session.flatMap { machines.compatibility(of: $0.daemon)?.level } }) {
                 guard let session, session.offersInstall, machines.sshSession(session.machineID) === session else { return }
                 guard let level else { continue }
-                if level != .current {
+                if level == .incompatible { // `.limited` (missing optional caps like remote-egress-v1) works as-is
                     session.offersInstall = false
                     self?.offerInstall?(session)
                 }
@@ -367,22 +364,16 @@ final class SSHService {
         guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
               let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
         let tried = session.machineID + "|" + commit
-        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID),
-              let checked = await session.host.updateCheck(binary: binary, environment: await Self.environment())
-        else { return }
-        let (probe, answer) = checked
-        logger.info("update check for \(session.host.destination.description, privacy: .public): \(answer.need, privacy: .public) (\(answer.reason, privacy: .public))")
-        guard answer.need == "older" else { session.updateOffered = false; return }
+        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
         // By itself also while agents run (the daemon update never waits for idle); a machine whose
         // agent daemon holds another client's person key is left to the person (Update available).
-        guard await agentDaemonAllowsAutomaticUpdate(session) else {
-            logger.info("update of \(session.host.destination.description, privacy: .public) offered: another client holds its person key, or its agent daemon status is unreadable")
-            session.updateOffered = true
-            autoUpdated.done(tried)
-            return
-        }
-        autoUpdated.done(tried)
-        do { try await install(session, automatic: probe.buildIdentity ?? "") } catch {
+        let update = await automaticUpdate(session, binary: binary)
+        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
+        if update == .unreadable { return }
+        session.updateOffered = update == .offer
+        if update != .none { autoUpdated.done(tried) }
+        guard case .install(let identity) = update else { return }
+        do { try await install(session, automatic: identity) } catch {
             autoUpdated.retry(tried, after: .seconds(120))
             logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -393,7 +384,11 @@ final class SSHService {
     /// Installs the app's cmux-tui build on the machine and reconnects.
     /// `automatic` (cx-3r9mt): the remote `build_identity` the update was decided for; that build
     /// is skipped, a changed binary refused, and the link never shown as failed.
-    func install(_ session: SSHMachineSession, automatic: String? = nil) async throws {
+    /// `toConnect`: an automatic update of a machine that cannot connect, shown as a person's install is.
+    /// False when it installed nothing (the machine already runs the build).
+    @discardableResult
+    func install(_ session: SSHMachineSession, automatic: String? = nil, toConnect: Bool = false) async throws -> Bool {
+        let quiet = automatic != nil && !toConnect
         if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
         guard let binary else { throw ActionFailure(message: RemoteStrings.noClient) }
         guard let commit = await BundledCmuxTUI.commit(binary: binary) else { throw ActionFailure(message: RemoteStrings.noPinnedBuild) }
@@ -421,9 +416,13 @@ final class SSHService {
                 session.installPhase = nil
                 guard plan.commit != automatic.lowercased() else {
                     logger.info("update of \(host.destination.description, privacy: .public) skipped: it already runs \(plan.commit, privacy: .public), the build this app installs")
-                    return
+                    return false
                 }
                 plan.expectedRemoteIdentity = automatic
+            }
+            if toConnect {
+                guard await link.startInstallToConnect() else { return false }
+                session.lastError = nil
             }
             // Turned off while planning: refuse before the remote work starts (never mid-install).
             if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
@@ -435,20 +434,23 @@ final class SSHService {
             session.installPhase = nil
             logger.info("installed cmux-tui \(plan.commit, privacy: .public) on \(host.destination.description, privacy: .public)")
             session.updateOffered = false
-            if automatic == nil { await link.handle(.installFinished(.success)) }
+            if !quiet { await link.handle(.installFinished(.success)) }
             // The machine's agent daemon still runs the replaced binary (cx-brq9m): hand it over to
             // the new one, keeping its agents, before the next chat needs it.
             await handOffAgentDaemonAfterInstall(session)
             await installer.releaseLock(plan, on: host, environment: environment)
-            reconnect(session)
+            // Disconnected, forgotten or replaced while its update to connect ran: it stays so.
+            if !toConnect || (session.autoConnect && machines.sshSession(session.machineID) === session) { reconnect(session) }
+            return true
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
             session.installPhase = nil
-            if automatic != nil {
+            if quiet {
                 // The machine keeps its old build and its link; the restart may have run, so link again.
                 reconnect(session)
                 throw error
             }
+            if toConnect, await link.status != .installing { throw error } // never began: the link goes on redialing
             let message = RemoteStrings.installFailure(error)
             session.lastError = message
             await link.handle(.installFinished(.failure(message)))
@@ -477,11 +479,4 @@ final class SSHService {
         return .object(fields)
     }
 
-    static func fields(_ transport: JSONValue) -> [String: String]? {
-        guard case .object(let object) = transport else { return nil }
-        return object.compactMapValues { value in
-            if case .string(let text) = value { return text }
-            return nil
-        }
-    }
 }

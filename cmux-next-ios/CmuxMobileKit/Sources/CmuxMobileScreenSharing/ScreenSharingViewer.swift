@@ -1,7 +1,5 @@
 #if os(iOS)
 public import CmuxDeviceHub
-public import CmuxMobileBrowserStream
-import CmuxMobileTransport
 public import CmuxScreenKit
 public import Foundation
 public import Observation
@@ -11,19 +9,6 @@ public enum ScreenSharingEndReason: String, Sendable {
     case viewerDisconnected = "viewer_disconnected"
     case signedOut = "signed_out"
     case failed
-}
-
-/// A `cmux://mac-screen` link's session: the joined Mac's share host speaks `cmux.rd/1`
-/// (it refuses WebRTC offers), on the display the link names, view-only unless it asked for control.
-public struct MacScreenRdTarget: Equatable, Sendable {
-    /// The link's `CGDirectDisplayID`; nil streams the Mac's main display.
-    public var displayID: UInt32?
-    public var control: Bool
-
-    public init(displayID: UInt32?, control: Bool) {
-        self.displayID = displayID
-        self.control = control
-    }
 }
 
 /// One Screen Sharing session from this phone to a Mac, as the viewer: it
@@ -64,16 +49,6 @@ public final class ScreenSharingViewer: Identifiable {
     /// The stream while approved (nil before the ticket and after the end).
     public private(set) var screen: ScreenSession?
     public private(set) var lastScope: SessionScope = .full
-    /// Set: this session streams over `cmux.rd/1`, not WebRTC: a `cmux://mac-screen` link, a
-    /// Linux desktop, or a Mac whose share host answered WebRTC with cmux.rd/1 (its app is
-    /// closed and its acpmux daemon serves the phone, ``hostServes(_:sessionID:)``).
-    @ObservationIgnored var rd: MacScreenRdTarget?
-    /// The `cmux.rd/1` stream while approved (``rd`` set), instead of ``screen``.
-    public private(set) var rdScreen: StreamedBrowserModel?
-    /// Whether ``rdScreen`` sends this phone's touches and keys (control asked and granted).
-    public private(set) var rdControl = false
-    /// The ticket's signaling for the next `cmux.rd/1` open: once per ticket.
-    @ObservationIgnored private var pendingRd: MacScreenRdPending?
 
     @ObservationIgnored let hub: DeviceHub
     @ObservationIgnored let preferences: ScreenSharingPreferences
@@ -98,29 +73,18 @@ public final class ScreenSharingViewer: Identifiable {
     /// Every session this viewer ended or left on the hub (the service ignores later tickets for them).
     @ObservationIgnored var sessionLeft: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private var pendingSignaling: (any ScreenSignaling)?
+    /// The stream's start, fps, drops and freezes for the latency surfaces (OBSERVABILITY.md).
+    @ObservationIgnored private let streamLatency = ScreenStreamLatency()
     @ObservationIgnored private var requestTask: Task<Void, Never>?
     @ObservationIgnored private var reattachTask: Task<Void, Never>?
     /// A denial or end the hub pushed before the request's HTTP answer named its session.
     @ObservationIgnored private var earlyOutcomes: [String: Phase] = [:]
 
-    /// `hostPlatform`: a Linux desktop serves `cmux.rd/1` viewers only, so its sessions open
-    /// cmux.rd/1 from the start (control with a Full Control grant); a Mac starts on WebRTC.
-    init(hostID: String, hostName: String, hostPlatform: DevicePlatform? = nil, hub: DeviceHub,
-         preferences: ScreenSharingPreferences) {
+    init(hostID: String, hostName: String, hub: DeviceHub, preferences: ScreenSharingPreferences) {
         self.hostID = hostID
         self.hostName = hostName
         self.hub = hub
         self.preferences = preferences
-        if Self.servesRdOnly(hostPlatform) { rd = MacScreenRdTarget(displayID: nil, control: true) }
-    }
-
-    /// Whether a host of `platform` serves `cmux.rd/1` viewers only (its host refuses WebRTC).
-    /// Exhaustive, so a new platform says which it speaks.
-    nonisolated static func servesRdOnly(_ platform: DevicePlatform?) -> Bool {
-        switch platform {
-        case .linux?, .windows?: true
-        case .macos?, .ios?, nil: false
-        }
     }
 
     private func phaseChanged() {
@@ -159,6 +123,9 @@ public final class ScreenSharingViewer: Identifiable {
     /// Asks the Mac for a session (Connect, Try Again).
     public func request(_ scope: SessionScope) {
         droppedSessionID = nil
+        // A person's request starts the reattach backoff over.
+        reattachAttempts = 0
+        streamCameUpAt = nil
         reattachTask?.cancel()
         reattachTask = nil
         cancelPending(endingSession: true)
@@ -293,20 +260,8 @@ public final class ScreenSharingViewer: Identifiable {
         phase = .streaming(sessionID: ticket.sessionId, scope: ticket.scope)
         reattachTask?.cancel()
         reattachTask = nil
-        if rd == nil, let signaling = pendingSignaling as? any ScreenHostTransportSignaling {
-            // A Mac whose app is closed: its acpmux daemon serves this phone over cmux.rd/1, and
-            // says so in answer to the WebRTC offer (cmuxterm-hq#18912).
-            let id = ticket.sessionId
-            signaling.onHostTransport { [weak self] transport in
-                // task-owner: hops one host frame to the main actor
-                Task { @MainActor [weak self] in self?.hostServes(transport, sessionID: id) }
-            }
-        }
-        if let rd {
-            acceptRd(ticket, target: rd)
-            return
-        }
         if let screen {
+            streamLatency.connecting()
             screen.reconnect()
             watch(screen, sessionID: ticket.sessionId)
             return
@@ -315,8 +270,6 @@ public final class ScreenSharingViewer: Identifiable {
                                     signaling: { [weak self] in self?.takeSignaling() })
         session.reconnectLimit = 0
         session.vncRules = ScreenSharingVNCRules.rules
-        // Follow mode: the Follow button shows once the Mac sends focus signals.
-        ScreenSharingFollowCamera().attach(to: session)
         // A drop goes straight to the reattach (no failed card first, over the last frame).
         session.onDropped = { [weak self, weak session] in
             // Taken only while this viewer streams this screen's session: then it reattaches.
@@ -327,7 +280,9 @@ public final class ScreenSharingViewer: Identifiable {
         }
         stopStream()
         screen = session
+        session.onStreamStats = { [streamLatency] stats in streamLatency.stats(stats) }
         watch(session, sessionID: ticket.sessionId)
+        streamLatency.connecting()
         startStream(session)
     }
 
@@ -344,8 +299,9 @@ public final class ScreenSharingViewer: Identifiable {
                 case .failed, .ended:
                     self.streamDropped(sessionID)
                 case .connected:
-                    // A stream that came up: its next drop starts the backoff over (first try at once).
-                    self.reattachAttempts = 0
+                    // Coming up is no proof the stream holds: only how long it held, read at its
+                    // drop, starts the backoff over (`streamDropped`).
+                    self.streamCameUp()
                     self.watch(session, sessionID: sessionID)
                 case .connecting:
                     self.watch(session, sessionID: sessionID)
@@ -354,89 +310,20 @@ public final class ScreenSharingViewer: Identifiable {
         }
     }
 
-    // MARK: cmux.rd/1
-
-    /// Approved for a `cmux.rd/1` session: the ticket's signaling goes to the next open of the
-    /// streamed-surface model (a new one, or the dropped one opening again).
-    private func acceptRd(_ ticket: SessionTicket, target: MacScreenRdTarget) {
-        guard let signaling = takeSignaling() else { return }
-        pendingRd = MacScreenRdPending(signaling: signaling, sessionID: ticket.sessionId)
-        // A view-scope grant never sends input, whatever the link asked.
-        let control = target.control && ticket.scope == .full
-        // A reattach reuses the model only while the grant is the same: a ticket that narrows the
-        // scope gets a new view-only model, never the old control surface.
-        if let rdScreen, rdControl == control {
-            rdScreen.reconnect()
-            return
-        }
-        let signalingKept = pendingRd
-        let displayID = target.displayID
-        let model = StreamedBrowserModel(tab: "mac-screen", url: nil) { [weak self] sink, _, _ in
-            try await Self.openRd(self, sink: sink, control: control, displayID: displayID)
-        }
-        stopStream()
-        pendingRd = signalingKept
-        rdControl = control
-        rdScreen = model
-    }
-
-    #if canImport(CmuxMobileLinkFFI)
-    private nonisolated static func openRd(_ viewer: ScreenSharingViewer?, sink: any BrowserStreamSink, control: Bool,
-                                           displayID: UInt32?) async throws -> any BrowserStreamConnection {
-        guard let pending = await viewer?.takeRd() else { throw MacScreenRdOpenError.noTicket }
-        let sessionID = pending.sessionID
-        let watched = MacScreenRdSink(sink) { [weak viewer] code, reason in
-            viewer?.rdClosed(sessionID: sessionID, code: code, reason: reason)
-        }
-        let connection = try MacScreenRdConnection(control: control, signaling: pending.signaling,
-                                                   sessionID: sessionID, displayID: displayID)
-        connection.start(sink: watched)
-        return connection
-    }
-    #else
-    private nonisolated static func openRd(_ viewer: ScreenSharingViewer?, sink: any BrowserStreamSink, control: Bool,
-                                           displayID: UInt32?) async throws -> any BrowserStreamConnection {
-        throw MacScreenRdOpenError.unsupported
-    }
-    #endif
-
-    /// The model opens: the current ticket's signaling, once. An open with none (the model's own
-    /// stall reconnect) asks the hub for a fresh ticket instead.
-    private func takeRd() -> MacScreenRdPending? {
-        defer { pendingRd = nil }
-        if pendingRd == nil, let id = sessionID { streamDropped(id) }
-        return pendingRd
-    }
-
-    /// The host answered this viewer's WebRTC offer with the protocol it serves: `cmux.rd/1`
-    /// from a Mac whose app is closed (its acpmux daemon serves the share) or a Linux desktop.
-    /// The WebRTC stream goes, and the session reattaches (a fresh ticket, at once) and opens
-    /// cmux.rd/1 from then on, in control with a Full Control grant (taps are the host's clicks).
-    func hostServes(_ transport: String, sessionID id: String) {
-        guard transport == TicketSignaling.rdTransport, rd == nil, case .streaming(id, _) = phase else { return }
-        rd = MacScreenRdTarget(displayID: nil, control: true)
-        streamDropped(id)
-        stopStream()
-    }
-
-    /// The `cmux.rd/1` stream closed: the host's end or refusal ends the session; a link that
-    /// failed or closed reattaches like a dropped WebRTC stream.
-    func rdClosed(sessionID id: String, code: String, reason: String) {
-        guard rdScreen != nil, sessionID == id else { return }
-        switch code {
-        case "ended":
-            // The Mac ended it: the hub hears that from the Mac.
-            ended(reason: reason.isEmpty ? code : reason)
-        case "refused":
-            end(id, reason: ScreenSharingEndReason.failed.rawValue)
-            ended(reason: reason.isEmpty ? code : reason)
-        default:
-            streamDropped(id)
-        }
+    /// The stream connected: when, so its drop can tell whether it held (tests call it directly).
+    func streamCameUp() {
+        streamCameUpAt = now()
     }
 
     func streamDropped(_ id: String) {
         guard case let .streaming(current, scope) = phase, current == id else { return }
+        // A stream that held at least `streamHeldAfter` proved the link works: its drop starts the
+        // backoff over (first try at once). One that connects and drops at once keeps counting, so
+        // a connect-then-drop loop backs off instead of asking the hub again at once forever.
+        if let cameUpAt = streamCameUpAt, now() - cameUpAt >= Self.streamHeldAfter {
+            reattachAttempts = 0
+        }
+        streamCameUpAt = nil
         screen?.prepareForReconnect()
         phase = .reconnecting(sessionID: id, scope: scope)
         droppedSessionID = id
@@ -457,10 +344,17 @@ public final class ScreenSharingViewer: Identifiable {
         scheduleReattach(id)
     }
 
-    /// Reattach tries since the stream last came up: kept across tickets, so a stream that fails
-    /// again before it connects (or a ticket whose signaling can't start) backs off instead of
-    /// asking the hub again at once, over and over.
+    /// Reattach tries since a stream last held (``streamHeldAfter``) or a person's event (request,
+    /// foreground): kept across tickets, so a stream that fails again before it connects, connects
+    /// and drops at once, or gets a ticket whose signaling can't start backs off instead of asking
+    /// the hub again at once, over and over.
     @ObservationIgnored private var reattachAttempts = 0
+    /// When the current stream connected (nil before it did, and once its drop was read).
+    @ObservationIgnored private var streamCameUpAt: ContinuousClock.Instant?
+    /// How long a stream holds before its drop starts the reattach backoff over.
+    nonisolated static let streamHeldAfter: Duration = .seconds(10)
+    /// The clock the drop reads how long the stream held by; tests replace it.
+    @ObservationIgnored var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// A reattach call is waiting on the hub's answer.
     @ObservationIgnored private var reattachInFlight = false
 
@@ -542,13 +436,9 @@ public final class ScreenSharingViewer: Identifiable {
     }
 
     private func stopStream() {
-        pendingRd = nil
-        if let rdScreen {
-            rdScreen.close()
-            self.rdScreen = nil
-        }
         guard let screen else { return }
         preferences.save(screen.preferences, for: hostID)
+        streamLatency.flush()
         screen.close()
         self.screen = nil
     }
@@ -557,7 +447,6 @@ public final class ScreenSharingViewer: Identifiable {
         requestTask?.cancel()
         requestTask = nil
         pendingSignaling = nil
-        pendingRd = nil
         if endingSession, let id = sessionID { end(id, reason: ScreenSharingEndReason.viewerDisconnected.rawValue) }
     }
 
@@ -636,43 +525,5 @@ extension DeviceIdentity: @retroactive ScreenTicketSigner {
 extension DeviceHubICEServer {
     /// The WebRTC form of this ICE server.
     var config: ICEServerConfig { ICEServerConfig(urls: urls, username: username, credential: credential) }
-}
-/// A ticket's signaling waiting for the `cmux.rd/1` open.
-struct MacScreenRdPending: Sendable {
-    let signaling: any ScreenSignaling
-    let sessionID: String
-}
-
-enum MacScreenRdOpenError: Error, CustomStringConvertible {
-    case noTicket
-    case unsupported
-
-    var description: String {
-        switch self {
-        case .noTicket: String(localized: "Reconnecting to the Mac…")
-        case .unsupported: String(localized: "This build can't show a Mac's screen.")
-        }
-    }
-}
-
-/// Passes a `cmux.rd/1` stream to the model and tells the viewer how it closed.
-final class MacScreenRdSink: BrowserStreamSink, Sendable {
-    private let inner: any BrowserStreamSink
-    private let closed: @MainActor @Sendable (String, String) -> Void
-
-    init(_ inner: any BrowserStreamSink, closed: @escaping @MainActor @Sendable (String, String) -> Void) {
-        self.inner = inner
-        self.closed = closed
-    }
-
-    func browserFrame(_ frame: BrowserStreamFrame) { inner.browserFrame(frame) }
-    func browserMessage(_ json: Data) { inner.browserMessage(json) }
-
-    func browserClosed(code: String, reason: String) {
-        inner.browserClosed(code: code, reason: reason)
-        let closed = closed
-        // task-owner: hops one close to the main actor
-        Task { @MainActor in closed(code, reason) }
-    }
 }
 #endif

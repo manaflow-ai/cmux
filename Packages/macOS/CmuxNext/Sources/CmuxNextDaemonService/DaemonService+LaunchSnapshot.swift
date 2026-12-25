@@ -1,7 +1,8 @@
-import CmuxNextApps
+import CmuxNextAgentPane
 import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
+import CmuxNextFirstPartyPages
 public import Foundation
 import os
 
@@ -80,7 +81,7 @@ extension DaemonService {
     public nonisolated static func prestart(launch: LaunchIdentity, terminalEnvironment: [String: String],
                                      terminalEnvironmentProvider: @escaping @Sendable () async -> [String: String],
                                      resolvesShellIntegration: Bool = false,
-                                     echoesPlacementShift: Bool = false) -> Task<DaemonPrestart?, Never> {
+                                     echoesPlacementShift: Bool = false, secondCopy: Bool = false) -> Task<DaemonPrestart?, Never> {
         DevBuildReaper.current()?.start()
         // task-owner: AppDelegate.finishLaunching awaits this task and forwards cancellation from cloudBootstrap.
         return Task.detached(priority: .userInitiated) {
@@ -91,8 +92,8 @@ extension DaemonService {
             let health = DaemonHealthSink()
             guard let launcher = try? DaemonLauncher.forApp(build: launch.build,
                                                     terminalEnvironment: terminalEnvironment,
-                                                    daemonEnvironment: firstPartyAppsEnvironment,
-                                                    webSocketPageOrigins: pageOrigins, health: health), !Task.isCancelled else { return nil }
+                                                    daemonEnvironment: daemonEnvironment(build: launch.build),
+                                                    webSocketPageOrigins: pageOrigins, health: health, secondCopy: secondCopy), !Task.isCancelled else { return nil }
             return DaemonPrestart(launcher: launcher, configuration: launcher.handingOffIncompatibleOwners(localConfiguration(
                 terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
                 installKey: launcher.configuration.installKey, echoesPlacementShift: echoesPlacementShift,
@@ -100,19 +101,23 @@ extension DaemonService {
         }
     }
 
+    nonisolated static func daemonEnvironment(build: BuildIdentity) -> [String: String] {
+        firstPartyAppsEnvironment.merging(AcpmuxEnvironment.daemonRouteEnvironment(build: build)) { _, route in route }
+    }
+
     /// What the local daemon's supervisor needs from this app at launch: the
     /// first-party app packages shipped in the app bundle (its default apps) and the App Store
     /// packages in `AppPlatform/store` (`CMUX_APPS_DIRS`). The daemon puts cmux's own store apps
     /// (`cmux/` ids: the clock, weather, calendar and to-do widgets) on Discover and the SDK samples
     /// on the developers-only Examples shelf (apps/store.rs `Shelf`; Leo, 2026-11-16: "stop shipping
-    /// these into the app store if they're f***ing busted").
+    /// these into the app store if they're busted").
     /// Also the page bundle the daemon serves on its loopback listener (`CMUX_TUI_PAGES_DIR`,
     /// cmux-tui spec/transports.md "App listener and page files").
     /// Plus the app's diagnostic launch knobs under the daemon's names (``DaemonDiagnosticKnobs``).
     nonisolated static var firstPartyAppsEnvironment: [String: String] {
-        var environment = ["CMUX_APPS_FIRST_PARTY_DIR": AppPlatformResources.firstParty.path,
+        var environment = ["CMUX_APPS_FIRST_PARTY_DIR": DaemonAppPlatformBundle.firstParty.path,
                            // App Store packages: cmux's store apps on Discover, samples under Examples.
-                           "CMUX_APPS_DIRS": AppPlatformResources.storeExamples.path]
+                           "CMUX_APPS_DIRS": DaemonAppPlatformBundle.storeExamples.path]
         if let pages = pageBundleDirectory { environment["CMUX_TUI_PAGES_DIR"] = pages.path }
         let process = ProcessInfo.processInfo.environment
         environment.merge(DaemonDiagnosticKnobs(processEnvironment: process).daemonEnvironment) { own, _ in own }
@@ -208,4 +213,23 @@ extension DaemonService {
         connectionWaiters.removeAll()
         for waiter in waiters { waiter.resume() }
     }
+}
+
+/// Locates `AppPlatform/{first-party,store}` inside `CmuxNext_CmuxNextApps.bundle` without linking `CmuxNextApps`.
+private nonisolated enum DaemonAppPlatformBundle {
+    private static var root: URL {
+        let name = "CmuxNext_CmuxNextApps.bundle"
+        let candidates = [
+            Bundle.main.resourceURL?.appending(path: name),
+            Bundle.main.bundleURL.appending(path: name),
+            Bundle(for: DaemonService.self).resourceURL?.appending(path: name),
+            Bundle(for: DaemonService.self).bundleURL.deletingLastPathComponent().appending(path: name),
+        ].compactMap { $0 }
+        let bundle = candidates.lazy.compactMap(Bundle.init(url:)).first
+        let base = bundle?.resourceURL ?? bundle?.bundleURL ?? (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+        return base.appending(path: "AppPlatform", directoryHint: .isDirectory)
+    }
+
+    static var firstParty: URL { root.appending(path: "first-party", directoryHint: .isDirectory) }
+    static var storeExamples: URL { root.appending(path: "store", directoryHint: .isDirectory) }
 }

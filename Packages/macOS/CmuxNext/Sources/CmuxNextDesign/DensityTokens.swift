@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Foundation
+import Foundation
 
 /// One density: the single token set that sizes chrome (rows, tabs, insets, radii, icons and
 /// text) together (plans/cmux-next/density-DESIGN.md).

@@ -161,7 +161,7 @@ COMMIT's tree), so a host with no app can plan or dry-run.
 metadata, the cmux build and its companions, and the web bundles, each under the state folder by
 content (a key, a commit or a sha256), each checked when it is fetched. A later `apply SHA` then reads
 them from there, checks each against the sha256 it was fetched with, and only swaps. Run it once CI
-has published SHA (`glaeda-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
+has published SHA (`cmux-gh wait run` on the publish run, then `prefetch`); try-pr.sh and an agent
 that merges can run it right away. A part the app already runs is skipped: a `bin/cmux` (and its
 companions) that already hash to SHA's build, and an overlay whose commit has SHA's web key. The
 receipt names it under `unchanged`. A build file the cache lacks but the app's bin/ already has (same
@@ -222,9 +222,8 @@ DEFAULT_APP = "/Applications/cmux NIGHTLY.app"
 BIN = "Contents/Resources/bin"
 APP_ABI = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/web-abi.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# What a temporary checkout of SHA needs to compute its web source key (web-bundle-key.py reads
-# the files): everything but the large folders no web bundle imports.
-WEB_KEY_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/"]
+WEB_KEY_BOOTSTRAP = ["/webviews/", "/scripts/cmux-next/web-bundle-key.py", "/scripts/cmux-next/build-web-bundles.sh",
+                     "/scripts/webviews_bun_version.py", "/.node-version"]
 
 
 class Phases:
@@ -1442,15 +1441,66 @@ def keep(state: Path, path: Path) -> tuple[Path, str]:
 DAEMON_NAMES = ("cmux", "cmux-tui")
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_app_pids(app: Path, names: tuple[str, ...] | None = None, proc: str = "/proc") -> list[str]:
+    prefixes = {str(app / BIN) + "/", str((app / BIN).resolve()) + "/"}
+    bin_dir = os.path.realpath(app / BIN)
+    marker = f"/{BIN}/"
+    marker_tail = len(BIN) + 1
+    found: list[str] = []
+    seen: set[str] = set()
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid = entry.name
+                if not pid.isdigit() or pid in seen:
+                    continue
+                matched = False
+                argv0 = ""
+                try:
+                    with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    raw = b""
+                if raw:
+                    argv0 = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+                    if argv0.startswith("/") and marker in argv0:
+                        cut = -1
+                        while (cut := argv0.find(marker, cut + 1)) >= 0:
+                            if os.path.realpath(argv0[:cut + marker_tail]) == bin_dir:
+                                prog = argv0[cut + marker_tail + 1:]
+                                if names is None or prog in names:
+                                    matched = True
+                                break
+                if not matched:
+                    try:
+                        exe = os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+                    except OSError:
+                        exe = ""
+                    if exe and any(exe.startswith(prefix) for prefix in prefixes):
+                        if names is None or (argv0 and os.path.basename(argv0) in names):
+                            matched = True
+                if matched:
+                    seen.add(pid)
+                    found.append(pid)
+    except OSError:
+        return []
+    return found
+
+
 def app_pids(app: Path, names: tuple[str, ...] | None = None) -> list[str]:
     """The processes running an executable from APP's bin folder: by the executable's path (`comm`,
     as side-instance.sh finds a copy's), or by argv[0] for a process whose comm is cut short. With
     NAMES, only those that run as one of them (the program name after the bin folder)."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_app_pids(app, names)
     prefixes = {str(app / BIN) + "/", str((app / BIN).resolve()) + "/"}
     bin_dir = os.path.realpath(app / BIN)
     found = []
     for field in ("comm", "command"):
-        ps = subprocess.run(["ps", "-axww", "-o", f"pid=,{field}="], capture_output=True, text=True).stdout
+        ps = subprocess.run(["ps", "-axww", "-o", f"pid=,{field}="], capture_output=True, text=True, timeout=10).stdout
         for line in ps.splitlines():
             pid, _, rest = line.strip().partition(" ")
             rest = rest.strip()
@@ -1466,28 +1516,10 @@ def app_pids(app: Path, names: tuple[str, ...] | None = None) -> list[str]:
             # Program names have no spaces, so the name ends at the first one (the app path may have some).
             if names is None or rest[cut + len(BIN) + 2:].split(" ", 1)[0] in names:
                 found.append(pid)
-    # Linux: a daemon re-run through /proc/self/exe shows only its basename in comm and argv, but
-    # /proc/PID/exe still names the file (" (deleted)" once a swap renamed a build over it).
-    proc = Path("/proc")
-    if proc.is_dir():
-        for entry in proc.iterdir():
-            if not entry.name.isdigit() or entry.name in found:
-                continue
-            try:
-                exe = os.readlink(entry / "exe").removesuffix(" (deleted)")
-            except OSError:
-                continue
-            if not any(exe.startswith(prefix) for prefix in prefixes):
-                continue
-            if names is not None:
-                # exe resolves the acpmux link to cmux: the name it runs as is argv[0]'s.
-                try:
-                    argv0 = (entry / "cmdline").read_bytes().split(b"\0", 1)[0].decode(errors="replace")
-                except OSError:
-                    continue
-                if os.path.basename(argv0) not in names:
-                    continue
-            found.append(entry.name)
+    if sys.platform == "linux" and os.path.isdir("/proc"):
+        for pid in _linux_app_pids(app, names):
+            if pid not in found:
+                found.append(pid)
     return found
 
 
@@ -1512,6 +1544,8 @@ def find_sockets(app: Path, cli: Path) -> list[str]:
                 by_pid[current].add(entry[1:])
     import concurrent.futures
     asked = {pid: sorted(names) for pid, names in by_pid.items() if names}
+    if asked:
+        cli = load("rust_live", "rust-live.py").terminal_cli(cli)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(16, len(asked)))) as pool:
         answers = {pid: pool.submit(first_status, cli, names, pid) for pid, names in asked.items()}
     for pid in pids:
@@ -1572,18 +1606,6 @@ def find_socket(app: Path, cli: Path) -> str | None:
     return found[0] if found else None
 
 
-def owner_state_dir(pid) -> str | None:
-    """The CMUX_TUI_STATE_DIR daemon PID was started with (`ps eww`, this user's processes), or None."""
-    try:
-        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=10).stdout
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-    # The environment follows the argv, space-separated: the value runs to the next ` KEY=`.
-    found = re.search(r"(?:^|\s)CMUX_TUI_STATE_DIR=(.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|$)", out.strip())
-    return found.group(1) if found and found.group(1) else None
-
-
 def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict]:
     """Each other session's daemon running from the app's bin (a Chief's) restarted onto `target`, the build
     now in place: `server restart` by its socket stops the owner the way an update hands it off (its
@@ -1603,18 +1625,7 @@ def restart_sessions(target: Path, sockets: list[str], state: Path) -> list[dict
         with PHASES("find"):
             before = swapper.owner(target, timeout=10)
         with PHASES("sessions"):
-            # The cmux-tui surface keeps `server` for the daemon's lifecycle in every build (the nightly's too, for
-            # the rollback); on `cmux`, `server` is the machine server and refuses --socket (cmux 7a6e6fb, a Chief's).
-            surface = target.with_name("cmux-tui") if target.with_name("cmux-tui").exists() else target
-            # The restart's own ensure checks the owner against the CLI's state root; a Chief's daemon keeps
-            # its session in its own (CMUX_TUI_STATE_DIR, which the restart does not carry), so without it
-            # the check read the default root and refused (server.different_state, Leo's NIGHTLY 8568ebc).
-            env = dict(os.environ)
-            state_dir = owner_state_dir(before[0]) if before else None
-            if state_dir:
-                env["CMUX_TUI_STATE_DIR"] = state_dir
-            ran = subprocess.run([str(surface), "--socket", name, "--json", "server", "restart"],
-                                 capture_output=True, text=True, timeout=180, env=env)
+            ran = swapper.restart_app_owner(target, before[0] if before else None, timeout=180)
             now = swapper.owner(target, timeout=30)
         step = {"socket": name, "old_pid": before[0] if before else None, "new_pid": now[0] if now else None,
                 "seconds": round(time.monotonic() - t0, 3)}
@@ -1870,13 +1881,12 @@ def _web_key(repo: Path, sha: str) -> str:
     tree = scratch / "tree"
     try:
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), sha)
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP)
         git(tree, "checkout", "-q", sha)
-        # The inputs the key names outside those folders (web/data, a cmux-tui binding) come back.
         named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                               capture_output=True, text=True, check=True).stdout.split()
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE,
-            *[f"/{p.rstrip('/')}" for p in named if not p.startswith(":")])
+                               capture_output=True, text=True, check=True).stdout.splitlines()
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_BOOTSTRAP,
+            *[f"/{name.removeprefix(':(glob)').strip('/')}" for name in named if name])
         done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--source"],
                               capture_output=True, text=True)
         key = done.stdout.strip()
@@ -2087,7 +2097,7 @@ def web_unchanged(live, key: str) -> bool:
 def apply_web(key: str, sha: str, live) -> dict:
     bundles = web_bundles(key, state_dir())
     with PHASES("swap"):
-        installed = subprocess.run([str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
+        installed = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/web-overlay.sh"), "install", str(bundles),
                                     "--commit", sha], stdout=sys.stderr, stderr=sys.stderr)
     if installed.returncode != 0:
         raise RuntimeError(f"web-overlay.sh install exited {installed.returncode}")

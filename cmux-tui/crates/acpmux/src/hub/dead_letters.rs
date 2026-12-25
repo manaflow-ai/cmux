@@ -14,8 +14,8 @@
 //!   [`FOLD_MS`] wakes it; the rest of that burst go to its inbox as FYIs. One host's dead letters,
 //!   2026-11-26..29: 130 bounces with a sender, 88 of them within 10 minutes of a waking bounce
 //!   to the same session about the same target (one benchmark chat took 84 wake turns in 6
-//!   minutes, 81 with no tool call); folded, 42 wake. Leo, 2026-11-28: "us not getting fucking
-//!   swamped by our own fucking wake-ups, our own tool calls".
+//!   minutes, 81 with no tool call); folded, 42 wake. Leo, 2026-11-28: "us not getting
+//!   swamped by our own wake-ups, our own tool calls".
 //!
 //! The outbox reports every change into `failed` (`OutboxState::change`) on a channel this
 //! module drains ([`Hub::start_bounces`]), so every path that fails a delivery bounces it.
@@ -26,6 +26,9 @@ use cmux_json::JsonSet as _;
 
 /// The file's name beside `outbox.json`.
 pub(crate) const FILE: &str = "dead-letters.jsonl";
+/// Size past which the next line rotates `dead-letters.jsonl` to `dead-letters.jsonl.1`
+/// (matching `cross-host-audit.jsonl` and `titles.jsonl`), keeping at most two caps' worth on disk.
+pub(crate) const CAP: u64 = 4 << 20;
 /// The most of the message's text the waking bounce notice quotes; the dead letter keeps it all.
 const TEXT_CHARS: usize = 400;
 /// The prompt id prefix of a bounce notice.
@@ -120,14 +123,14 @@ pub(crate) fn line(d: &Delivery) -> Value {
     line
 }
 
-/// Appends `line` to `path`, created private.
-fn append(path: &std::path::Path, line: &Value) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut file =
-        crate::home_fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
-    let mut bytes = serde_json::to_vec(line).map_err(std::io::Error::other)?;
-    bytes.push(b'\n');
-    file.write_all(&bytes)
+/// Appends `line` to `path` (owner-only), rotating to `dead-letters.jsonl.1` past `cap` bytes.
+pub(crate) fn append_capped(path: &std::path::Path, line: &Value, cap: u64) -> anyhow::Result<()> {
+    crate::xhost_audit::append_capped(path, line, cap)
+}
+
+/// Appends `line` to `path`, created private, rotating past [`CAP`].
+fn append(path: &std::path::Path, line: &Value) -> anyhow::Result<()> {
+    append_capped(path, line, CAP)
 }
 
 /// The hub fields a refused post asked for its recipient by, as words: `session id X on host H`.
@@ -221,9 +224,14 @@ impl Hub {
         let kept_in = kept.as_ref().map_or_else(|| FILE.to_owned(), |p| p.display().to_string());
         if let Some(path) = kept {
             let entry = entry.clone();
-            let wrote = tokio::task::spawn_blocking(move || append(&path, &entry)).await;
-            if let Ok(Err(e)) | Err(e) = wrote.map_err(std::io::Error::other) {
-                tracing::warn!(delivery = %d.id, "a dead letter was not written: {e}");
+            match tokio::task::spawn_blocking(move || append(&path, &entry)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::warn!(delivery = %d.id, "a dead letter was not written: {e:#}");
+                }
+                Err(e) => {
+                    tracing::warn!(delivery = %d.id, "a dead letter was not written: {e}");
+                }
             }
         }
         let reason = entry.get("reason").and_then(Value::as_str).unwrap_or("failed");

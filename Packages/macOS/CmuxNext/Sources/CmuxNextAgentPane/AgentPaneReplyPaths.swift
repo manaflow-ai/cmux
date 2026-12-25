@@ -1,3 +1,4 @@
+import CmuxEgress
 import Foundation
 
 /// Where a path that a reply names is, for its chip (decision D4). The path is untrusted reply
@@ -36,7 +37,7 @@ nonisolated struct AgentPaneReplyPaths {
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
         self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
         self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.home = AcpmuxPathPolicy.stableCanonical(home) ?? home
         self.base = base
     }
 
@@ -58,7 +59,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let home = AcpmuxPathPolicy.stableCanonical(NSHomeDirectory()) ?? NSHomeDirectory()
         let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {
@@ -94,13 +95,11 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Folders under the home folder that hold credentials, and file names that are secrets. A
-    /// path in one of them, or a name that matches, is never a chip (D4).
-    static let deniedFolders = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"]
+    /// path in one of them, or a name that matches, is never a chip (D4). The shared rule's
+    /// (CmuxEgress `WebMedia`, schemas/web-media/policy.json `local`), the Chief pane's too.
+    static let deniedFolders = WebMedia.deniedFolders
 
-    static func isDeniedName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix(".pem") || lower.hasSuffix(".key") || lower.hasPrefix(".env")
-    }
+    static func isDeniedName(_ name: String) -> Bool { WebMedia.isDeniedName(name) }
 
     /// The absolute path `text` names, before symlinks: `~/` from home, a relative path from
     /// ``base``, `file://` URLs decoded, `..` and `.` removed. Nil for text that is not a path.
@@ -112,6 +111,26 @@ nonisolated struct AgentPaneReplyPaths {
     /// not a path. Nil for text that is not one.
     static func machinePath(_ text: String, cwd: String?) -> String? {
         expand(text, home: nil, base: cwd, onThisMac: false)
+    }
+
+    /// Extracts a 1-based line number from a `#L<n>` or `#L<n>-L<m>` fragment in `text`, accepting
+    /// ASCII digits only and bounded to `1...10_000_000` (matching `link.openPath`).
+    static func lineFragment(of text: String) -> Int? {
+        guard let hash = text.lastIndex(of: "#") else { return nil }
+        let fragment = text[text.index(after: hash)...]
+        guard fragment.first == "L" || fragment.first == "l" else { return nil }
+        let isASCIIDigit: (Character) -> Bool = { $0.isASCII && $0.isNumber }
+        let digits = fragment.dropFirst().prefix(while: isASCIIDigit)
+        guard !digits.isEmpty else { return nil }
+        let rest = fragment.dropFirst(1 + digits.count)
+        if !rest.isEmpty {
+            guard rest.first == "-" else { return nil }
+            let end = rest.dropFirst()
+            let endDigits = (end.first == "L" || end.first == "l") ? end.dropFirst() : end
+            guard !endDigits.isEmpty, endDigits.allSatisfy(isASCIIDigit) else { return nil }
+        }
+        guard let line = Int(digits), (1...10_000_000).contains(line) else { return nil }
+        return line
     }
 
     /// Whether a path of another machine is on the deny list, by its spelling: a secret's name, or
@@ -206,7 +225,8 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Movies AVFoundation reads (``AgentPaneVideoInfo``); the page's `isVideoAttachment` names the same.
-    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+    /// The shared rule's (``WebMedia/localVideoExtensions``), which the Chief pane plays by too.
+    static let videoExtensions = WebMedia.localVideoExtensions
 
     static func isVideoPath(_ text: String) -> Bool {
         guard let path = imagePath(text) else { return false }
@@ -218,5 +238,29 @@ nonisolated struct AgentPaneReplyPaths {
     func resolveVideo(_ text: String) -> Resolved? {
         guard Self.isVideoPath(text) else { return nil }
         return resolve(text, inside: roots + imageRoots)
+    }
+
+    static let htmlExtensions: Set<String> = ["html", "htm"]
+
+    static func isHTMLPath(_ text: String) -> Bool {
+        guard let path = imagePath(text) else { return false }
+        return htmlExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// Resolves a local HTML file for a path-backed `render` card (`render.load`) with the
+    /// read-only image roots (workspace/session, `/tmp`, home) while keeping deny-list checks.
+    func resolveRenderHTML(_ text: String) -> Resolved? {
+        guard Self.isHTMLPath(text) else { return nil }
+        return resolve(text, inside: roots + imageRoots)
+    }
+
+    /// Resolves a path a reply names the way the pane shows it: an image with ``resolveImage(_:)``, a
+    /// video with ``resolveVideo(_:)`` (it plays from there), anything else inside the roots. One
+    /// answer for `link.inspect`'s place, Open, Reveal and a drag, so a chip the page draws as
+    /// inside never opens as outside.
+    func resolveShown(_ text: String) -> Resolved? {
+        if Self.isImagePath(text) { return resolveImage(text) }
+        if Self.isVideoPath(text) { return resolveVideo(text) }
+        return resolve(text)
     }
 }

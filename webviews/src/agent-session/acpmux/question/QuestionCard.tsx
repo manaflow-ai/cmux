@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
@@ -857,15 +858,11 @@ function OtherRow({
     };
     resize();
     let width = node.clientWidth;
-    const observer = view?.ResizeObserver
-      ? new view.ResizeObserver(() => {
-          if (node.clientWidth === width) return;
-          width = node.clientWidth;
-          resize();
-        })
-      : undefined;
-    observer?.observe(node);
-    return () => observer?.disconnect();
+    return observeElementResize(node, () => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      resize();
+    });
   }, [draft, editing]);
 
   const key = row < 9 ? String(row + 1) : undefined;
@@ -874,10 +871,10 @@ function OtherRow({
       <div
         className="acpmux-question-row acpmux-question-other"
         data-row-editing="true"
-        data-highlighted
+        data-highlighted={highlighted || undefined}
         onMouseEnter={onHover}
       >
-        <EditMark />
+        <EditMark chosen={chosen} />
         <textarea
           ref={field}
           rows={1}
@@ -905,7 +902,7 @@ function OtherRow({
       onClick={onChoose}
       onMouseEnter={onHover}
     >
-      <EditMark />
+      <EditMark chosen={chosen} />
       <span className="acpmux-question-text">
         <span className="acpmux-question-label">{t("question.otherPlaceholder")}</span>
         {chosen && <span className="acpmux-question-detail">{draft.trim()}</span>}
@@ -915,9 +912,9 @@ function OtherRow({
 }
 
 /// The custom answer's mark: a pencil in the number square, aligned with the rows above.
-function EditMark() {
+function EditMark({ chosen }: { chosen?: boolean }) {
   return (
-    <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+    <span className="acpmux-question-number" data-edit="" data-chosen={chosen || undefined} aria-hidden="true">
       <Icon name="action.edit" size={12} />
     </span>
   );

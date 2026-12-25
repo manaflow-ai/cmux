@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import { use, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { naturalHeight } from "../../ui/popupHost";
@@ -40,17 +41,32 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     const node = layer.current;
     if (!box || !node) return;
     const parent = node.offsetParent instanceof HTMLElement ? node.offsetParent : null;
+    let lastRoom = "";
+    let lastRadius = "";
+    let radiusDirty = true;
+    let frame = 0;
     const place = () => {
+      frame = 0;
       const at = box.getBoundingClientRect();
-      const origin = parent?.getBoundingClientRect() ?? { left: 0, top: 0, width: 0, height: 0 };
-      // A zoomed page (the pane's text size) scales the parent's box: its CSS pixels are what we write.
-      const scaleX = parent && parent.offsetWidth ? origin.width / parent.offsetWidth || 1 : 1;
-      const scaleY = parent && parent.offsetHeight ? origin.height / parent.offsetHeight || 1 : 1;
-      const left = (at.left - origin.left) / scaleX - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0);
-      const top = (at.top - origin.top) / scaleY - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0);
+      // Where the layer lands and how much its CSS pixels are scaled, read off the layer itself rather
+      // than derived from its offset parent. New Tab's `.nt-composer` carries the density's zoom
+      // (`--cmux-composer-zoom`) and `.nt-screen` around it does not, and WebKit names `.nt-screen` (a
+      // size container) the offset parent while it places the layer against a box further up. So at
+      // Compact the `@` and `/` lists drew 0.9 times the box's size, left of it and far over it.
+      // One frame at the last place (or the origin) and the box's size measures both; the second is it.
+      const was = { left: Number.parseFloat(node.style.left) || 0, top: Number.parseFloat(node.style.top) || 0 };
       Object.assign(node.style, {
-        left: `${left}px`,
-        top: `${top}px`,
+        left: `${was.left}px`,
+        top: `${was.top}px`,
+        width: `${at.width}px`,
+        height: `${at.height}px`,
+      });
+      const drawn = node.getBoundingClientRect();
+      const scaleX = at.width > 0 && drawn.width > 0 ? drawn.width / at.width : 1;
+      const scaleY = at.height > 0 && drawn.height > 0 ? drawn.height / at.height : scaleX;
+      Object.assign(node.style, {
+        left: `${was.left + (at.left - drawn.left) / scaleX}px`,
+        top: `${was.top + (at.top - drawn.top) / scaleY}px`,
         // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
         width: `${at.width / scaleX}px`,
         height: `${at.height / scaleY}px`,
@@ -61,47 +77,70 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
         // Window pixels to the layer's CSS pixels (a zoomed page).
         const placed = listPlacement(at, view.innerHeight, naturalHeight(list) * scaleY);
         if (node.dataset.side !== placed.side) node.dataset.side = placed.side;
-        node.style.setProperty("--composer-list-room", `${Math.max(0, placed.room / scaleY)}px`);
+        const room = `${Math.max(0, placed.room / scaleY)}px`;
+        if (room !== lastRoom) {
+          lastRoom = room;
+          node.style.setProperty("--composer-list-room", room);
+        }
       }
-      const corners = view?.getComputedStyle(box);
-      const radius = corners
-        ? Math.max(
-            ...[
-              corners.borderTopLeftRadius,
-              corners.borderTopRightRadius,
-              corners.borderBottomLeftRadius,
-              corners.borderBottomRightRadius,
-            ].map((value) => Number.parseFloat(value) || 0),
-          )
-        : 0;
-      if (radius > 0) node.style.setProperty("--composer-list-radius", `${radius}px`);
+      if (radiusDirty) {
+        radiusDirty = false;
+        const corners = view?.getComputedStyle(box);
+        const radius = corners
+          ? Math.max(
+              Number.parseFloat(corners.borderTopLeftRadius) || 0,
+              Number.parseFloat(corners.borderTopRightRadius) || 0,
+              Number.parseFloat(corners.borderBottomLeftRadius) || 0,
+              Number.parseFloat(corners.borderBottomRightRadius) || 0,
+            )
+          : 0;
+        if (radius > 0) {
+          const nextRadius = `${radius}px`;
+          if (nextRadius !== lastRadius) {
+            lastRadius = nextRadius;
+            node.style.setProperty("--composer-list-radius", nextRadius);
+          }
+        }
+      }
+    };
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        place();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(place);
+    };
+    const scheduleWithRadius = () => {
+      radiusDirty = true;
+      schedule();
     };
     place();
     // A scroller around the box but not the layer moves one without the other; the transcript's
     // scroll and the list's own rows move neither.
     const onScroll = (event: Event) => {
       const scroller = event.target;
-      if (scroller instanceof Node && scroller.contains(box) && !scroller.contains(node)) place();
+      if (scroller instanceof Node && scroller.contains(box) && !scroller.contains(node)) schedule();
     };
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
-    observer?.observe(box);
-    if (parent) observer?.observe(parent);
     // A notice over the box (New Tab's sign-in note, a start error, cloud status) moves it down and
     // resizes neither it nor the layer's parent: it grows a box between them (`.nt-composer`). So
     // each one from the box up to the layer's host is watched too, a short fixed chain.
-    for (let node = box.parentElement; node && node !== parent; node = node.parentElement) {
-      observer?.observe(node);
-      if (node === host) break;
+    const resizeTargets: Element[] = [box];
+    if (parent) resizeTargets.push(parent);
+    for (let ancestor = box.parentElement; ancestor && ancestor !== parent; ancestor = ancestor.parentElement) {
+      resizeTargets.push(ancestor);
+      if (ancestor === host) break;
     }
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", onScroll, true);
+    const stopResize = observeElementsResize(resizeTargets, scheduleWithRadius);
+    window.addEventListener("resize", scheduleWithRadius);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // The list's rows change as the query narrows it: its natural height decides the side.
-    const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(place);
+    const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(schedule);
     rows?.observe(node, { childList: true, subtree: true });
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       rows?.disconnect();
-      observer?.disconnect();
-      window.removeEventListener("resize", place);
+      stopResize();
+      window.removeEventListener("resize", scheduleWithRadius);
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [box, host]);

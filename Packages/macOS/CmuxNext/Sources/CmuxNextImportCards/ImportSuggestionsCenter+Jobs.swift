@@ -1,6 +1,5 @@
 import CmuxNextBrowserImport
 import CmuxNextImportSuggestions
-import CmuxNextOnboarding
 import Foundation
 
 /// The jobs a card's button runs, each saved after every step: a browser's
@@ -49,12 +48,11 @@ extension ImportSuggestionsCenter {
     }
 
     func runSteps(_ id: String, browser: ImportBrowser, host: ImportCardsHost) async {
-        let access = BrowserFolderAccess()
-        // The per-browser folder grant: asked for once.
-        if await access.awaiting().contains(browser), !(await access.request(browser)) {
-            return fail(id, .declined)
+        let source: BrowserSource
+        switch await host.prepareBrowserSource(browser) {
+        case .ready(let found): source = found
+        case .failed(let reason): return fail(id, reason)
         }
-        guard let source = await access.detect().first(where: { $0.browser == browser }) else { return fail(id, .sourceGone) }
         // One job's Keychain reads, shared by its plans: macOS asks once for the browser's key, not
         // once per profile, and a Deny is not asked again. Dropped (and zeroed) when the job's run ends.
         let keys = OneReadSafeStorage(SafeStorageKeys().live())
@@ -102,19 +100,6 @@ extension ImportSuggestionsCenter {
     func runClassic(_ id: String) {
         guard let host else { return }
         runWorkspaces(id, through: host.importClassic)
-    }
-
-    /// Runs Import from Conductor as card `id`'s job, as ``runClassic(_:)`` runs Classic's.
-    func runConductor(_ id: String) {
-        guard let host else { return }
-        runWorkspaces(id, through: host.importConductor)
-    }
-
-    /// Runs Move this Mac to AutoCloud as card `id`'s job, as ``runClassic(_:)`` runs Classic's:
-    /// it ends done with how many projects moved.
-    func runMoveToAutoCloud(_ id: String) {
-        guard let host else { return }
-        runWorkspaces(id, through: host.autoCloud?.move ?? { _ in nil })
     }
 
     private func runWorkspaces(_ id: String, through run: @escaping (@escaping @MainActor (Double) -> Void) async throws -> Int?) {

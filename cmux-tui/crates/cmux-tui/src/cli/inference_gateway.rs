@@ -47,6 +47,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use super::cloud_client_session::secure_origin;
 use super::inference_gateway_mac::{ClaudeBorrow, Login, MacLogins, login_for, oauth_beta};
 
+#[path = "inference_gateway_watch.rs"]
+mod deadline_watch;
+use deadline_watch::{expired, next_watch_deadline};
+
 const PROTOCOL: &str = "cmux.inference-gateway/1";
 const CONNECT_PATH: &str = "/v1/cloud/inference-gateway/connect";
 /// The person's own gateway: it serves every machine they created, in any team (a shared chat spends its owner's login).
@@ -828,12 +832,12 @@ async fn session(
     let mut held = 0usize;
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<String>();
     let mut heard = tokio::time::Instant::now();
-    let mut watch = tokio::time::interval(Duration::from_secs(10));
     // Asked to stop: no new call starts, and the socket closes once the running ones end (or DRAIN_FOR runs out).
     let mut draining = false;
     let drain = tokio::time::sleep(DRAIN_FOR);
     tokio::pin!(drain);
     let ended = loop {
+        let watch_at = next_watch_deadline(heard, &pending_at, SILENT_FOR, PENDING_FOR);
         let message = tokio::select! {
             m = source.next() => m,
             Some(id) = done_rx.recv() => {
@@ -853,6 +857,7 @@ async fn session(
                     DRAIN_FOR.as_secs()
                 ));
                 // A call still arriving would outlive the drain: the caller retries it, on the next gateway.
+                pending_at.clear();
                 for (id, call) in pending.drain() {
                     held -= call.body.len();
                     send(&tx, &restarting(&id)).await;
@@ -864,8 +869,8 @@ async fn session(
                 continue
             }
             () = &mut drain, if draining => break Ended::Shutdown,
-            _ = watch.tick() => {
-                if heard.elapsed() > SILENT_FOR {
+            () = tokio::time::sleep_until(watch_at) => {
+                if heard.elapsed() >= SILENT_FOR {
                     break Ended::Closed(format!("nothing heard for {} s", SILENT_FOR.as_secs()));
                 }
                 pending_at.retain(|id, _| pending.contains_key(id));
@@ -978,6 +983,7 @@ async fn session(
                         call.body.extend(bytes);
                     }
                     _ => {
+                        pending_at.remove(&id);
                         if let Some(call) = pending.remove(&id) {
                             held -= call.body.len();
                         }
@@ -994,6 +1000,7 @@ async fn session(
                 }
             }
             Some("body_end") => {
+                pending_at.remove(&id);
                 let Some(call) = pending.remove(&id) else { continue };
                 let bytes = call.body.len();
                 let (tx, done, upstream) = (tx.clone(), done_tx.clone(), upstream.clone());
@@ -1006,6 +1013,7 @@ async fn session(
                 running.insert(id, (task.abort_handle(), bytes));
             }
             Some("cancel") => {
+                pending_at.remove(&id);
                 if let Some(call) = pending.remove(&id) {
                     held -= call.body.len();
                 }
@@ -1026,18 +1034,6 @@ async fn session(
 }
 
 /// The pending calls (by `request` frame time) older than `limit` at `now`. Pure, for the tests.
-fn expired(
-    since: &HashMap<String, tokio::time::Instant>,
-    now: tokio::time::Instant,
-    limit: Duration,
-) -> Vec<String> {
-    since
-        .iter()
-        .filter(|(_, at)| now.duration_since(**at) >= limit)
-        .map(|(id, _)| id.clone())
-        .collect()
-}
-
 /// Whether a call with `headers` (lowercase names) is taken while `in_flight` calls run: an interactive
 /// one up to [`MAX_CALLS`], any other up to [`MAX_CALLS`] less [`INTERACTIVE_RESERVE`].
 #[cfg(test)]
@@ -1283,6 +1279,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         }
     }
     send(tx, &json!({"v": 1, "t": "head", "id": id, "status": status, "headers": headers})).await;
+    let refusal = refusal_note(status, response.headers());
     let mut body = response.bytes_stream();
     loop {
         let chunk = match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, body.next()).await {
@@ -1332,7 +1329,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
     }
     let timing =
         CallTiming { total_ms: started.elapsed().as_millis(), head_ms, first_ms, taken_at };
-    log(&call_line(&machine, &call.method, &path, status, &timing));
+    log(&format!("{}{refusal}", call_line(&machine, &call.method, &path, status, &timing)));
     send(tx, &json!({"v": 1, "t": "end", "id": id})).await;
 }
 
@@ -1352,6 +1349,7 @@ fn start_warm(
 /// An answered call's times: the whole call, the provider's head and first body bytes (ms from `taken_at`), and
 /// `taken_at` itself, the wall clock (unix ms) when the gateway took the call.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 struct CallTiming {
     total_ms: u128,
     head_ms: u128,
@@ -1370,6 +1368,22 @@ fn call_line(machine: &str, method: &str, path: &str, status: u16, timing: &Call
         "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at})",
         printable(method)
     )
+}
+
+/// A refused answer's (4xx, 5xx) Retry-After, as the provider sent it, for the end of its call line: how long the
+/// machine's agent will wait before it sends again (unbounded for a 429). A Cloud chat's first reply waited about 60 s
+/// per fast 429 with no Retry-After on its line. Empty for any other answer or one without the header. It goes after
+/// the line's closing paren so the `-> STATUS (TOTAL ms` readers are unchanged, cut to 8 characters so a vm_
+/// machine's line stays within the 200 characters the Cloud probe keeps.
+fn refusal_note(status: u16, headers: &reqwest::header::HeaderMap) -> String {
+    if status < 400 {
+        return String::new();
+    }
+    headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| format!(" retry-after {}", printable(v).chars().take(8).collect::<String>()))
+        .unwrap_or_default()
 }
 
 /// The login this gateway holds, and how a call reaches the provider with it.

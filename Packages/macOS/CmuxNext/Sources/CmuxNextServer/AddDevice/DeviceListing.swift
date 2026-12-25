@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The output of `cmux device list --json` (plans/cmux-next/add-device-DESIGN.md 2.4): every
 /// device that can reach this computer, merged from every store, plus the network's computers
@@ -129,6 +130,8 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
 
     public var network: Network
     public var devices: [Device]
+    /// Cloud screen hosts excluded from the CLI list. Older CLIs omit this field.
+    public var cloudHubDeviceIDs: Set<String>?
     public var available: [Available]
     public var invites: [Invite]
 
@@ -141,6 +144,6 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
 
     /// Parses the CLI's JSON; throws when it is not a listing.
     public static func parse(_ data: Data) throws -> DeviceListing {
-        try JSONDecoder().decode(DeviceListing.self, from: data)
+        try JSONCoders.decode(DeviceListing.self, from: data)
     }
 }

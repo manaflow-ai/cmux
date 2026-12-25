@@ -118,6 +118,29 @@ def _acpmux_socket(ctx) -> str | None:
         return None
 
 
+def _remove_harness(ctx) -> dict:
+    """Take the proof's harness back out of the user harness folder once the row is read.
+
+    The profile names a script in this step's work folder, and the folder outlives the step: on a display worker the
+    next step's side copy still listed `rows-chat-widget-drawn`, and the Chat move readback (run 47391950709) failed
+    every chat start on "can't open file .../ext-rows-nightly/work/chat-widget-agent.py" (a folder already gone).
+    `agent.harness.remove` moves the profile to the copy's harness backups (recoverable)."""
+    try:
+        return ctx.rpc("action.run", {"action": "agent.harness.remove", "args": {"id": HARNESS_ID}, "focus": False},
+                       timeout=30)
+    except Exception as error:  # noqa: BLE001 - cleanup is best effort; the reply is kept as evidence
+        return {"error": f"{type(error).__name__}: {error}"}
+
+
+def _head_and_tail(text: str, keep: int = 1000) -> str:
+    """TEXT's first and last KEEP/2 characters. An acpmux refusal opens with its reason and ends with a list of every
+    known id: capmatrix step 2b96f3887bc726157c477ed7 kept only the last 1000 characters, 29 `optchat-*` ids, and lost
+    the reason the composer row was red for."""
+    if len(text) <= keep:
+        return text
+    return text[:keep // 2] + " ... " + text[-(keep // 2):]
+
+
 def _start_transcript(ctx) -> dict:
     if not ctx.app:
         return {"ok": False, "error": "chat-widget drawing needs the running NIGHTLY app copy"}
@@ -146,7 +169,7 @@ def _start_transcript(ctx) -> dict:
                           capture_output=True, text=True, timeout=180, env=env)
     if made.returncode:
         return {"ok": False, "harness": added, "socket": sock, "exit": made.returncode,
-                "error": "acpmux session creation failed", "detail": (made.stdout + made.stderr)[-1000:]}
+                "error": "acpmux session creation failed", "detail": _head_and_tail(made.stdout + made.stderr)}
     try:
         session = json.loads(made.stdout)["sessionId"]
     except (ValueError, KeyError):
@@ -255,15 +278,18 @@ def row_chat_widget_drawn(ctx, base) -> dict:
                       f"  return VStack([Text({json.dumps(marker)})])\n"
                       "}\n"
                       "globalThis.__cmuxAppExports = { renderCard }\n")})
-    transcript = _start_transcript(ctx)
-    views = []
-    deadline = time.monotonic() + 45
-    while transcript.get("ok") is True and time.monotonic() < deadline:
-        views = _chat_views(ctx, base, marker)
-        if views:
-            break
-        time.sleep(0.5)
-    capture = base.capture_marker(ctx, "chat-widget", marker) if views else {"drawn": False, "error": "no ready chat-widget view to capture"}
+    try:
+        transcript = _start_transcript(ctx)
+        views = []
+        deadline = time.monotonic() + 45
+        while transcript.get("ok") is True and time.monotonic() < deadline:
+            views = _chat_views(ctx, base, marker)
+            if views:
+                break
+            time.sleep(0.5)
+        capture = base.capture_marker(ctx, "chat-widget", marker) if views else {"drawn": False, "error": "no ready chat-widget view to capture"}
+    finally:
+        transcript_removed = _remove_harness(ctx)
     checks = {
         "installed": install.get("installed") is True,
         "experiment_enabled_in_copy": enabled.get("ok") is True,
@@ -272,7 +298,7 @@ def row_chat_widget_drawn(ctx, base) -> dict:
         "drawn_capture": capture.get("drawn") is True and bool(capture.get("captures")),
     }
     return {"checks": checks, "marker": marker, "install": install, "experiment": enabled,
-            "transcript": transcript, "views": views[:8], "capture": capture,
+            "transcript": transcript, "harness_removed": transcript_removed, "views": views[:8], "capture": capture,
             "evidence": "apps.views plus same-window PNG OCR; routing alone cannot pass"}
 
 

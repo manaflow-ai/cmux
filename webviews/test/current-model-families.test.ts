@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
 import { retryModelSections } from "../src/agent-session/acpmux/conversation/retryModelSections";
 import { topModelsFor } from "../src/agent-session/acpmux/topModels";
@@ -7,7 +8,7 @@ import { topModelsFor } from "../src/agent-session/acpmux/topModels";
 // Leo's requested releases are an independent behavioral oracle, not a copy of the source being tested.
 const requested = {
   claude: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
-  codex: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-luna", "gpt-6.2-astra"],
+  codex: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-luna", "gpt-6.3-astra"],
 };
 const ids = (models: readonly { id: string }[]) => models.map((model) => model.id);
 
@@ -24,8 +25,13 @@ for (const [harnessId, expected] of Object.entries(requested)) {
   });
 }
 
+// The account's list sets which lines show and in which order; one line's versions order themselves
+// (relevant-models.test.ts), so each model here is its own line.
 test("all model menus preserve the account's explicit list and order without a fixed count", () => {
-  const models = Array.from({ length: 7 }, (_, index) => ({ id: `account-model-${index}`, name: `Account ${index}` }));
+  const models = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"].map((name, index) => ({
+    id: `account-model-${index}`,
+    name,
+  }));
   for (const top of [[models[1]!.id, models[0]!.id], ids(models).reverse()]) {
     const catalog = buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,

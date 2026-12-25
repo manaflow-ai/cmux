@@ -4,22 +4,19 @@ import CmuxMobileTransport
 import CoreTransferable
 import UIKit
 import UniformTypeIdentifiers
-import os
 
 /// A video picked in Photos, copied out of the picker's temporary file into this app's own
 /// temporary folder (the picker deletes its copy when the load returns). The composer keeps it
 /// by URL, as a large file from Files: it streams to the Mac at send.
-struct PickedMovie: Transferable {
-    /// The pick hop's timing (`pick ms=`), next to LinkUpload's per-hop line in the same subsystem.
-    static let log = os.Logger(subsystem: "dev.cmux.mobile", category: "upload")
-    let url: URL
+public struct PickedMovie: Transferable {
+    public let url: URL
 
     /// Where picked videos are copied: the app's temporary folder, which iOS empties.
     static var root: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("cmux-composer-videos", isDirectory: true)
     }
 
-    static var transferRepresentation: some TransferRepresentation {
+    public static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .movie) { received in
             let folder = PickedMovie.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

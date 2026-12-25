@@ -68,12 +68,37 @@ public nonisolated final class BackdropShaderRenderer: Sendable {
         }
     }
 
+    /// Maximum 2D Metal texture dimension supported across Apple Silicon / macOS GPUs.
+    static let maxTextureDimension = 16_384
+
+    /// Returns a finite, positive, Metal-safe drawable size for `resolution`, or nil when zero,
+    /// negative, non-finite, or above `maxTextureDimension` (avoiding CAMetalLayer/Metal aborts).
+    static func validatedDrawableSize(_ resolution: SIMD2<Float>) -> CGSize? {
+        let width = resolution.x, height = resolution.y
+        let limit = Float(maxTextureDimension)
+        guard width.isFinite, height.isFinite, width > 0, height > 0, width <= limit, height <= limit else {
+            return nil
+        }
+        return CGSize(width: CGFloat(width), height: CGFloat(height))
+    }
+
+    /// Returns validated still dimensions and checked BGRA buffer sizes, or nil when non-positive,
+    /// above `maxTextureDimension`, or overflowing integer byte counts.
+    static func validatedStillDimensions(width: Int, height: Int) -> (width: Int, height: Int, bytesPerRow: Int, byteCount: Int)? {
+        guard width > 0, height > 0, width <= maxTextureDimension, height <= maxTextureDimension else { return nil }
+        let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: 4)
+        guard !rowOverflow else { return nil }
+        let (byteCount, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+        guard !totalOverflow, byteCount > 0 else { return nil }
+        return (width, height, bytesPerRow, byteCount)
+    }
+
     /// Encodes one frame of `shader` into `layer`'s next drawable and presents it. On ``queue``.
-    /// Returns false when no frame was drawn (no pipeline, no drawable within the layer's timeout).
+    /// Returns false when no frame was drawn (invalid size, no pipeline, or no drawable).
     @discardableResult
     func draw(_ shader: BackdropShader, uniforms: BackdropShaderUniforms, into target: BackdropShaderTarget) -> Bool {
+        guard let size = Self.validatedDrawableSize(uniforms.resolution) else { return false }
         let layer = target.layer
-        let size = CGSize(width: CGFloat(uniforms.resolution.x), height: CGFloat(uniforms.resolution.y))
         if layer.drawableSize != size {
             // An explicit transaction: this queue has no run loop to commit an implicit one.
             CATransaction.begin()
@@ -92,9 +117,10 @@ public nonisolated final class BackdropShaderRenderer: Sendable {
     /// One still of `shader` at `size` pixels: what ``preparePoster(at:)`` writes. Waits for the
     /// GPU, so it runs off the main thread only (image decodes, thumbnails).
     func still(_ shader: BackdropShader, width: Int, height: Int, dark: Bool) -> CGImage? {
-        guard width > 0, height > 0, let pipeline = pipeline(shader) else { return nil }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: width,
-                                                                  height: height, mipmapped: false)
+        guard let dims = Self.validatedStillDimensions(width: width, height: height),
+              let pipeline = pipeline(shader) else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: dims.width,
+                                                                  height: dims.height, mipmapped: false)
         descriptor.usage = [.renderTarget]
         descriptor.storageMode = .managed
         guard let texture = device.makeTexture(descriptor: descriptor),
@@ -117,8 +143,8 @@ public nonisolated final class BackdropShaderRenderer: Sendable {
         // decode, the settings thumbnail's detached read); the wait is one small offscreen frame.
         commands.waitUntilCompleted()
         guard commands.status == .completed else { return nil }
-        let bytesPerRow = width * 4
-        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let bytesPerRow = dims.bytesPerRow
+        var pixels = [UInt8](repeating: 0, count: dims.byteCount)
         pixels.withUnsafeMutableBytes { buffer in
             guard let base = buffer.baseAddress else { return }
             texture.getBytes(base, bytesPerRow: bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
@@ -126,9 +152,11 @@ public nonisolated final class BackdropShaderRenderer: Sendable {
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info, provider: provider, decode: nil,
+                       space: Self.deviceRGBColorSpace, bitmapInfo: info, provider: provider, decode: nil,
                        shouldInterpolate: true, intent: .defaultIntent)
     }
+
+    private nonisolated static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
 
     private func encode(_ pipeline: any MTLRenderPipelineState, uniforms: BackdropShaderUniforms,
                         target: any MTLTexture, commands: any MTLCommandBuffer) {

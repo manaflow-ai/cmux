@@ -1,4 +1,5 @@
-public import AppKit
+public import CmuxNextBrowserCore
+import AppKit
 
 /// Ties the omnibar (`AddressBarView`) to one page shown outside a browser
 /// pane: a popup window (`window.open`, OAuth, extension and sign-in windows).
@@ -14,8 +15,9 @@ public final class OmnibarTabBinding {
     private var observation: ObservationLoop?
     /// The typed-address http fallback (`HTTPSUpgradeFallback`), as a tab's toolbar has.
     private var httpsFallback = HTTPSUpgradeFallback()
+    private let makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     private lazy var pageInfo: PageInfoController = {
-        let controller = PageInfoController(tab: { [weak self] in self?.tab }, anchor: { [weak self] in self?.addressBar.pageInfoAnchor })
+        let controller = PageInfoController(tab: { [weak self] in self?.tab }, anchor: { [weak self] in self?.addressBar.pageInfoAnchor }, makeWebContent: self.makePageInfoWebContent)
         controller.onReturnFocus = { [weak self] in self?.tab.setFocused(true) }
         return controller
     }()
@@ -25,9 +27,10 @@ public final class OmnibarTabBinding {
     /// - Parameters:
     ///   - addressBar: The omnibar to drive (usually an `OmnibarToolbarView`'s bar).
     ///   - tab: The page whose URL the bar shows and loads.
-    public init(addressBar: AddressBarView, tab: any BrowserTab) {
+    public init(addressBar: AddressBarView, tab: any BrowserTab, makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil) {
         self.addressBar = addressBar
         self.tab = tab
+        self.makePageInfoWebContent = makePageInfoWebContent
         addressBar.allowsChromiumSchemes = tab.engineKind == .cef
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
         addressBar.onEvent = { [weak self] event in self?.handle(event) }
@@ -80,12 +83,16 @@ public final class OmnibarTabBinding {
             // window, asked of the page's host as a link's new tab is (a
             // popup's host opens it beside the opener's tab).
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, Self.newTabDisposition(disposition)))
+        case .didOpenInBackground(let url):
+            tab.delegate?.browserTab(tab, didRequest: .openURL(url, .backgroundTab))
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
         case .didEndEditing(.keyword(let extensionID, let text, let disposition)):
             // Enter in an extension keyword session: the text goes to the extension.
             (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: disposition)
             tab.setFocused(true)
+        case .didEnterKeywordInBackground(let extensionID, let text):
+            (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: .newBackgroundTab)
         case .didEndEditing(.cancel):
             tab.setFocused(true)
         case .didBeginEditing, .didEndEditing(.blur):

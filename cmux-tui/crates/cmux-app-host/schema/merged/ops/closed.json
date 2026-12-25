@@ -4,12 +4,17 @@
     "closed.delete": {
       "source": "local",
       "class": "mutation",
-      "digest": "a2a2c686355e5f48"
+      "digest": "6d4f5fdc9d8adb54"
     },
     "closed.list": {
       "source": "local",
       "class": "read",
       "digest": "9c8ec77e21e8c684"
+    },
+    "closed.lookup": {
+      "source": "local",
+      "class": "read",
+      "digest": "1f33d79cc6832f8b"
     },
     "closed.reopen": {
       "source": "local",

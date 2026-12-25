@@ -1,5 +1,6 @@
 // Only the launcher: CmuxNextDaemon has a JSONValue of its own, and this file speaks the page's.
 import class CmuxNextDaemon.BundledExecutable
+import CmuxNextCompat
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
@@ -16,7 +17,7 @@ public import Foundation
 @MainActor
 public final class CustomizeChatPage: PageProvider {
     /// The ops' namespace on the agent page (``PageDescriptor/agent``).
-    public static let namespace = "cmux.customize."
+    public static let namespace = PagePanelsConstants.customizeNamespace
     /// The one op.
     public static let op = "cmux.customize.run"
     /// What the bar may run, and what each takes after the verb.
@@ -35,11 +36,11 @@ public final class CustomizeChatPage: PageProvider {
     }()
 
     private let cli: @MainActor () async -> URL?
-    private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
 
     /// - Parameter cli: The CLI to run; nil (a build with no bundled CLI) answers `cmux.page.unavailable`.
     public init(cli: @escaping @MainActor () async -> URL?,
-                runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = CustomizeTryOnPage.run) {
         self.cli = cli
         self.runCLI = runCLI
     }
@@ -78,7 +79,7 @@ public final class CustomizeChatPage: PageProvider {
         guard let cli = await cli() else {
             throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI")
         }
-        let (status, stdout, stderr) = try await runCLI(cli, arguments)
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(cli, arguments) })
         return (try? JSONValue.parse(status == 0 ? stdout : stderr)) ?? .object([:])
     }
 }

@@ -67,7 +67,7 @@ fn of_session_augments_persisted_antigravity_modes_once() {
     assert_eq!(ids, vec!["default", "acceptEdits", "auto", "full-access"]);
 
     // Idempotent when already augmented.
-    meta.modes = Some(got);
+    meta.modes = Some(got.into());
     let again = of_session(&meta).expect("antigravity modes again");
     let ids_again: Vec<&str> = again["availableModes"]
         .as_array()
@@ -80,7 +80,7 @@ fn of_session_augments_persisted_antigravity_modes_once() {
     // Non-standin family with `auto` is untouched.
     meta.harness = "claude".into();
     meta.family = Some("claude".into());
-    meta.modes = Some(modes(&["default", "auto"]));
+    meta.modes = Some(modes(&["default", "auto"]).into());
     let claude = of_session(&meta).expect("claude modes");
     let claude_ids: Vec<&str> = claude["availableModes"]
         .as_array()
@@ -89,4 +89,16 @@ fn of_session_augments_persisted_antigravity_modes_once() {
         .filter_map(|m| m["id"].as_str())
         .collect();
     assert_eq!(claude_ids, vec!["default", "auto"]);
+}
+
+#[test]
+fn config_only_mode_uses_the_reported_value_and_never_guesses_a_default() {
+    let mut options = json!([option("mode", "mode", &["build", "plan"])]);
+    assert_eq!(permission_modes(None, Some(&options)), None);
+    options[0]["currentValue"] = json!("plan");
+    let view = permission_modes(None, Some(&options)).unwrap();
+    assert_eq!(view["currentModeId"], "plan");
+    assert_eq!(view["availableModes"][0]["id"], "build");
+    options[0]["currentValue"] = json!("other");
+    assert_eq!(permission_modes(None, Some(&options)), None);
 }

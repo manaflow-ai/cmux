@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 
 extension SidebarRowTokens {
     /// The workspace hover card at this density (docs/cmux-next/derived-sizing.md): the rows' title and detail
@@ -11,9 +11,12 @@ extension SidebarRowTokens {
     /// Sized from ``band``, so at Expanded the card is Comfortable's, like the pinned rows that open it: cmux-design-core's
     /// `tokens.chrome_sidebar_hover_card` (tokens/chrome/sidebar_row.rs).
     public var hoverCard: SidebarHoverCardMetrics {
-        DesignCore.value("tokens.chrome_sidebar_hover_card", ask(), else: SidebarHoverCardMetrics(
+        let fallback = SidebarHoverCardMetrics(
             padding: 0, iconSide: 0, titleSize: titleSize, captionSize: captionSize, width: 0, maxWidth: 0, minWidth: 0, logWidth: 0,
             sidebarReach: 0, timelineMaxHeight: 0, logMaxHeight: 0, tabRowHeight: rowHeight, tabRowHeightTwoLines: rowHeight,
-            disclosureHeight: rowHeight))
+            disclosureHeight: rowHeight)
+        let request = ask()
+        if let cache { return cache.value("tokens.chrome_sidebar_hover_card", request, else: fallback) }
+        return DesignCore.value("tokens.chrome_sidebar_hover_card", request, else: fallback)
     }
 }

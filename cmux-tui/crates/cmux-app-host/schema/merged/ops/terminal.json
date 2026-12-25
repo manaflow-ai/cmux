@@ -34,22 +34,22 @@
     "terminal.input.focus": {
       "source": "local",
       "class": "mutation",
-      "digest": "ebb21d49fcd90e6a"
+      "digest": "30b2eec5cec86e11"
     },
     "terminal.input.keys": {
       "source": "local",
       "class": "mutation",
-      "digest": "3a2c3143265fcacc"
+      "digest": "95e1fc8b2849c968"
     },
     "terminal.input.mouse": {
       "source": "local",
       "class": "mutation",
-      "digest": "27555664ab5432b5"
+      "digest": "a96a9add21941bbe"
     },
     "terminal.input.write": {
       "source": "local",
       "class": "mutation",
-      "digest": "fb160ce7bcd25710"
+      "digest": "19357ba4421b0488"
     },
     "terminal.list": {
       "source": "local",
@@ -64,7 +64,7 @@
     "terminal.output_read": {
       "source": "local",
       "class": "read",
-      "digest": "b9749e9d3339f63b"
+      "digest": "6ddb2d7b8dcf1881"
     },
     "terminal.process.get": {
       "source": "local",

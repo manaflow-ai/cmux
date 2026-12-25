@@ -217,40 +217,62 @@ import Testing
         #expect(!text.contains("secret"), "an intent's value or an error message reached the file")
     }
 
-    @Test func tenThousandRecordsLeaveAtMostTheStatedBytesAndTheNewestAreThere() async throws {
+    /// The log's long run, against the real limit: the file fills and rotates twice, both files stay within their bytes,
+    /// and they hold the newest records with none missing. Ten thousand records through the log took minutes on a loaded
+    /// Mac, so in each round earlier records fill the file in one write to room for 50 more, and the log writes 200.
+    @Test func twoRotationsLeaveAtMostTheStatedBytesAndTheNewestAreThere() async throws {
         let fixture = try Fixture()
         defer { fixture.stop() }
         let line = Data(#"{"id":1,"cmd":"split","pane":"\#(Self.pane)","workspace":"\#(Self.workspace)","surface":12}"#.utf8)
-        let total = 10000
-        // In groups below the queue's limit, each group written before the next: no record is dropped.
-        for group in stride(from: 0, to: total, by: 200) {
-            for index in group..<(group + 200) {
-                fixture.log.noteRequest(name: "split", line: line, nanoseconds: 200_000_000 + UInt64(index) * 1_000_000,
+        let file = fixture.directory.appendingPathComponent(SlowRequestLog.fileName)
+        let copy = fixture.directory.appendingPathComponent(SlowRequestLog.fileName + ".1")
+        // Record `n` took `n` ms, four digits each, so every line has the same length.
+        let sample = SlowRequestLog.render(.request(SlowRequestLog.RequestEntry(
+            name: "split", line: line, atMilliseconds: Fixture.wallStart, nanoseconds: 1000 * 1_000_000,
+            replyBytes: 420, timeoutMilliseconds: 5000, outcome: .ok, error: nil)))
+        let around = sample.components(separatedBy: "1000.0")
+        try #require(around.count == 2, "the sample names its duration once: \(sample)")
+        #expect(Fixture.object(sample)?["total_ms"] as? Double == 1000.0, "a record is one JSON object: \(sample)")
+        func lines(_ records: Range<Int>) -> Data {
+            Data(records.map { "\(around[0])\($0).0\(around[1])\n" }.joined().utf8)
+        }
+        #expect(SlowRequestLog.maxFileBytes == 1_048_576)
+        let fits = SlowRequestLog.maxFileBytes / (sample.utf8.count + 1)
+        let room = 50
+        let added = 200
+        // The file holds the records from `start`; `end` is the next one.
+        var start = 1000
+        var end = start
+        for round in 1...2 {
+            let filled = start + fits - room
+            try #require(filled + added <= 10000, "a duration of five digits makes a longer line")
+            let earlier = (try? Data(contentsOf: file)) ?? Data()
+            try (earlier + lines(end..<filled)).write(to: file)
+            // Fewer than the queue's limit: no record is dropped.
+            for index in filled..<(filled + added) {
+                fixture.log.noteRequest(name: "split", line: line, nanoseconds: UInt64(index) * 1_000_000,
                                         replyBytes: 420, timeout: .seconds(5), failure: nil)
             }
             await fixture.log.flushed()
-        }
-        #expect(fixture.log.droppedCount == 0)
-        let current = fixture.directory.appendingPathComponent(SlowRequestLog.fileName).path
-        let sizes = [current, current + ".1"].map { path -> Int in
+            #expect(fixture.log.droppedCount == 0)
+            end = filled + added
+            start += fits
+            let sizes = [file, copy].map { url -> Int in
+                var info = stat()
+                return stat(url.path, &info) == 0 ? Int(info.st_size) : -1
+            }
+            #expect(sizes.allSatisfy { $0 > 0 && $0 <= SlowRequestLog.maxFileBytes },
+                    "round \(round): each file holds records and at most 1 MiB: \(sizes)")
+            let names = try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).sorted()
+            #expect(names == [file.lastPathComponent, copy.lastPathComponent], "round \(round): only the file and one rotated copy: \(names)")
             var info = stat()
-            return stat(path, &info) == 0 ? Int(info.st_size) : -1
+            #expect(stat(file.path, &info) == 0 && info.st_mode & 0o777 == 0o600, "round \(round): the file's mode must be 0600")
+            // The file rotated when it was full, over the older copy; the records after that are in the new file.
+            let copyHoldsTheFullFile = (try? Data(contentsOf: copy)) == lines((start - fits)..<start)
+            #expect(copyHoldsTheFullFile, "round \(round): the rotated copy is not the \(fits) records before the rotation: \(sizes)")
+            let fileHoldsTheNewest = (try? Data(contentsOf: file)) == lines(start..<end)
+            #expect(fileHoldsTheNewest, "round \(round): the file is not the \(end - start) newest records: \(sizes)")
         }
-        #expect(SlowRequestLog.maxFileBytes == 1_048_576)
-        #expect(sizes.allSatisfy { $0 > 0 && $0 <= SlowRequestLog.maxFileBytes }, "each file holds records and at most 1 MiB: \(sizes)")
-        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).sorted()
-        #expect(names == [SlowRequestLog.fileName, SlowRequestLog.fileName + ".1"], "only the file and one rotated copy: \(names)")
-        var info = stat()
-        #expect(stat(current, &info) == 0 && info.st_mode & 0o777 == 0o600, "the file's mode must be 0600")
-        // The newest record is the last line; the two files hold a run of the newest records with no gap.
-        let rotated = ((try? String(contentsOfFile: current + ".1", encoding: .utf8)) ?? "").split(separator: "\n").map { String($0) }
-        let newest = await fixture.lines()
-        let kept = rotated + newest
-        let totals = kept.compactMap { Fixture.object($0)?["total_ms"] as? Double }
-        #expect(totals.count == kept.count, "every kept line is one whole JSON object")
-        #expect(totals.last == Double(200 + total - 1), "the newest record is not the last line: \(String(describing: totals.last))")
-        #expect(totals.count > 2000, "two files of 1 MiB hold thousands of records, found \(totals.count)")
-        #expect(zip(totals, totals.dropFirst()).allSatisfy { $1 == $0 + 1 }, "the kept records are not the newest run")
     }
 
     /// The rotated copy cannot be made here (its name is a folder): the file must still stay below the limit.
@@ -313,6 +335,7 @@ private struct Fixture: Sendable {
     let clock: TestUptime
     let log: SlowRequestLog
     let daemon: ScriptedDaemon
+    let readerPool: LineReaderPool
     let transport: LineTransport
     let directory: URL
 
@@ -324,7 +347,9 @@ private struct Fixture: Sendable {
         log = SlowRequestLog(uptime: { clock.now }, wallMilliseconds: { Self.wallStart }, emit: emit)
         log.setDirectory(directory)
         daemon = try ScriptedDaemon()
-        transport = try LineTransport(path: daemon.path, slowLog: log)
+        let readerPool = LineReaderPool(loopCount: 1)
+        self.readerPool = readerPool
+        transport = try LineTransport(path: daemon.path, slowLog: log, readerPool: readerPool)
         transport.start(onEvent: { _, _, _ in }, onClose: { _ in })
     }
 

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextPages
 import os
 
@@ -47,12 +47,16 @@ extension AgentPaneView {
         let cover = documentCover
         // A first document has the loading state; a crash notice says what happened; a web update's reload holds
         // its own picture of the chat (``AgentPaneView/reloadUnderCover(_:)``, cmux#50512) until the page drew.
-        guard model.hasPainted, loadingView.superview !== self, crashNotice == nil, reloadCover == nil else { return }
-        let place = topBar.pageFrame(in: bounds)
+        // A loading state that fades out after the first paint is already going: its fade removes it with nothing
+        // left over the new document, so that document gets the cover too.
+        let loadingStays = loadingView.superview === self && !loadingView.isLeaving
+        guard model.hasPainted, !loadingStays, crashNotice == nil, reloadCover == nil else { return }
+        // Over the page's web contents, which is what its picture shows (a Chromium page's view is a point taller).
+        let place = topBar.contentFrame(in: bounds)
         let picture = cover.picture(size: place.size, appearance: launchImageAppearance)
         if cover.isShown {
             // A fresh picture of the old document that landed before its reload committed replaces the older one.
-            if let picture, cover.documentsSince == 0, cover.cause == .reload { drawCoverPicture(picture, in: cover) }
+            if let picture, cover.documentsSince == 0, cover.cause == .reload { cover.drawPicture(picture, scale: window?.backingScaleFactor ?? 2) }
             return
         }
         if onlyWithPicture, picture == nil { return }
@@ -63,7 +67,7 @@ extension AgentPaneView {
         view.frame = place
         view.paint(performWithTheme { AgentPaneTheme.pageColor(themeTokens, surface: surfaceKind, backgrounds: themeScope.surfaceBackgrounds) }.nsColor)
         view.marksLoading = { [weak cover] in cover?.showsPicture == false }
-        drawCoverPicture(picture, in: cover)
+        cover.drawPicture(picture, scale: window?.backingScaleFactor ?? 2)
         view.isHidden = false
         addSubview(view, positioned: .above, relativeTo: nil)
         view.showMarkLater()
@@ -100,16 +104,6 @@ extension AgentPaneView {
         endDocumentCover(painted: false, reason: "reload-never-committed")
     }
 
-    private func drawCoverPicture(_ picture: NSImage?, in cover: AgentPaneDocumentCover) {
-        let layer = cover.view.layer
-        layer?.contentsGravity = .resize
-        layer?.contents = picture
-        if picture != nil {
-            cover.pictureShown()
-            cover.view.hideMark()
-        }
-    }
-
     /// From the model, at each `pane.painted`: the first report of a document that committed after the cover
     /// went up ends it, and the page's new frame is remembered a moment later.
     func documentCoverPaintReported() {
@@ -130,8 +124,8 @@ extension AgentPaneView {
         if cover.heldPageAway {
             cover.heldPageAway = false
             if holdsPageAway {
-                holdsPageAway = false
                 pageContent.frame = topBar.pageFrame(in: bounds)
+                holdsPageAway = false
                 applyNativeRects()
                 needsLayout = true
                 page?.chromiumWindowMoved()
@@ -152,17 +146,8 @@ extension AgentPaneView {
                                                   "first_paint_ms": recovery.milliseconds, "picture": recovery.picture])
     }
 
-    /// The cover follows the page's place; a picture of another size gives way to the loading state.
-    func layOutDocumentCover(_ place: NSRect) {
-        let cover = documentCover
-        guard cover.isShown, cover.view.superview === self else { return }
-        if cover.view.frame.size != place.size, cover.showsPicture {
-            cover.view.layer?.contents = nil
-            cover.droppedPicture()
-            cover.view.showMarkLater()
-        }
-        cover.view.frame = place
-    }
+    /// The cover follows the page's web contents; a picture of another size gives way to the loading state.
+    func layOutDocumentCover(_ place: NSRect) { documentCover.layOut(place, in: self) }
 
     /// Remembers the page's frame a moment from now (after its paint report or the person's click or key in it).
     func rememberLastFrameSoon() {
@@ -172,7 +157,7 @@ extension AgentPaneView {
         }
     }
 
-    /// Takes the page's picture (``pageImage()``) as the cover's last frame. Not of a page that has not drawn,
+    /// Takes the page's picture (``pageImage(for:)``) as the cover's last frame. Not of a page that has not drawn,
     /// one whose renderer ended (its picture is empty), one frozen (its thaw is work for nobody), one out of a
     /// window, or one under the cover (but for a reload asked for while the old document still draws).
     /// `fresh`: a reload was asked for, so the throttle does not apply; `done` runs when the picture was kept.
@@ -180,7 +165,7 @@ extension AgentPaneView {
         let cover = documentCover
         guard model.hasPainted, !cover.pageEnded, !pageIsFrozen, window != nil, !isHiddenOrHasHiddenAncestor, cover.documentsSince == 0,
               !cover.isShown || (fresh && cover.cause == .reload), cover.mayCapture(fresh: fresh) else { return }
-        let size = topBar.pageFrame(in: bounds).size
+        let size = topBar.contentFrame(in: bounds).size
         guard size.width > 0, size.height > 0 else { return }
         let appearance = launchImageAppearance
         let serial = cover.captureStarted()
@@ -188,7 +173,7 @@ extension AgentPaneView {
         Task { [weak self, weak cover] in
             guard let self, let cover else { return }
             let image: NSImage?
-            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage() }
+            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage(for: .cover) }
             if cover.captureEnded(image, size: size, appearance: appearance, serial: serial) { done?() }
         }
     }

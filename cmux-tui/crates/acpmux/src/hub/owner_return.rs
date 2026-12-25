@@ -132,6 +132,7 @@ impl Hub {
     /// Starts the timer when this machine is enrolled in AutoCloud and none runs (module docs).
     pub(crate) async fn start_owner_return(self: &Arc<Self>) {
         if !crate::autocloud_enroll::Enrollment::read().enabled {
+            self.owner_return_wake.notify_one();
             return;
         }
         if RUNNING.swap(true, Ordering::SeqCst) {
@@ -151,6 +152,13 @@ impl Hub {
         });
     }
 
+    /// Fast check for whether any live AutoCloud-placed session is currently on this machine.
+    pub(crate) fn has_placed_sessions(&self) -> bool {
+        self.live_session_handles()
+            .iter()
+            .any(|s| s.read_meta(|m| m.placed_by.is_some() && m.moved_to.is_none()))
+    }
+
     /// The live AutoCloud-placed sessions here, as the plan reads them.
     fn placed_sessions(
         &self,
@@ -165,20 +173,13 @@ impl Hub {
                 if !placed || gone {
                     return None;
                 }
-                // An Auto chat the store has another holder running is not here to move; one
-                // held here is never paused: its give stops the turn (`move_authority.rs`).
-                let by_store = match self.move_authority(s) {
-                    move_authority::Authority::Store { here: false } => return None,
-                    move_authority::Authority::Store { here: true } => true,
-                    move_authority::Authority::ThisDaemon => false,
-                };
                 let running = s.turn().is_some() || s.turn_claimed() || s.queued() > 0;
                 Some(Placed {
                     id: s.id.clone(),
                     name,
-                    running: running && !by_store,
+                    running,
                     paused: paused.contains(&s.id),
-                    moving: s.moving().is_some() || self.store_moving(s),
+                    moving: s.moving().is_some(),
                     tried_at_ms: tried.get(&s.id).copied(),
                 })
             })
@@ -211,7 +212,7 @@ impl Hub {
             plan.why
         );
         self.append(&session, "mux", NOTE_KIND, json!({"text": text, "why": plan.why}));
-        match self.move_off_by_authority(id, mover).await {
+        match mover.move_off(id).await {
             Ok(host) => tracing::info!(
                 session = %id, name = %name, to = %host,
                 "autoCloud: moved a placed chat off for the returning owner"
@@ -233,31 +234,85 @@ impl Hub {
     }
 }
 
-/// The timer: a tick every [`TICK`] until enrollment is off or the daemon stops.
+/// The timer: ticks every [`TICK`] while AutoCloud-placed (or paused) work exists, and parks
+/// with zero timer wakeups or HID queries whenever none is present.
 pub(crate) async fn owner_return_loop(weak: std::sync::Weak<Hub>, mover: &dyn Mover) {
+    owner_return_loop_with(
+        weak,
+        mover,
+        || async {
+            tokio::task::spawn_blocking(|| crate::autocloud_enroll::Enrollment::read().enabled)
+                .await
+                .unwrap_or(true)
+        },
+        cmux_host_budget::owner_idle_seconds,
+    )
+    .await;
+}
+
+pub(crate) async fn owner_return_loop_with<FE, EFut, FI>(
+    weak: std::sync::Weak<Hub>,
+    mover: &dyn Mover,
+    mut read_enrolled: FE,
+    mut read_idle: FI,
+) where
+    FE: FnMut() -> EFut,
+    EFut: std::future::Future<Output = bool>,
+    FI: FnMut() -> Option<f64>,
+{
     let mut every = tokio::time::interval(TICK);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut returner = Returner::default();
     let mut ticks: u32 = 0;
     loop {
-        every.tick().await;
-        let enrolled = !ticks.is_multiple_of(ENROLL_EVERY) || {
-            tokio::task::spawn_blocking(|| crate::autocloud_enroll::Enrollment::read().enabled)
-                .await
-                .unwrap_or(true)
+        // Park with zero wakeups while no placed or paused work exists on this machine.
+        let parked_wake = {
+            let Some(hub) = weak.upgrade() else { return };
+            if hub.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            if returner.paused.is_empty() && !hub.has_placed_sessions() {
+                Some(hub.owner_return_wake.clone())
+            } else {
+                None
+            }
         };
+        if let Some(wake) = parked_wake {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            // Re-check after registering waiter so a concurrent placement or stop cannot be missed.
+            let still_idle = {
+                let Some(hub) = weak.upgrade() else { return };
+                !hub.stopping.load(Ordering::SeqCst)
+                    && returner.paused.is_empty()
+                    && !hub.has_placed_sessions()
+            };
+            if still_idle {
+                notified.await;
+                every.reset();
+                ticks = 0;
+                continue;
+            }
+        }
+        every.tick().await;
+        let enrolled = !ticks.is_multiple_of(ENROLL_EVERY) || read_enrolled().await;
         ticks = ticks.wrapping_add(1);
-        let idle = cmux_host_budget::owner_idle_seconds();
         let Some(hub) = weak.upgrade() else { return };
         if hub.stopping.load(Ordering::SeqCst) {
             return;
         }
-        // Off: this tick resumes whatever it paused, then the timer ends.
-        returner.tick(&hub, enrolled, idle, mover).await;
+        // If enrollment was turned off while parked/active, resume any paused work and stop.
         if !enrolled {
+            returner.tick(&hub, false, None, mover).await;
             tracing::info!("autoCloud enrollment is off: the owner-return timer ends");
             return;
         }
+        if returner.paused.is_empty() && !hub.has_placed_sessions() {
+            continue;
+        }
+        let idle = read_idle();
+        returner.tick(&hub, true, idle, mover).await;
     }
 }
 

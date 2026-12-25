@@ -80,6 +80,11 @@ nonisolated enum AcpmuxStrayDaemon {
             return inserted
         }
         guard inserted else { return false }
+        guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "at \(path) is not this app's") else {
+            handedOff.withLock { _ = $0.remove(pid) }
+            daemons.mark(home: environment.home, restarting: false)
+            return false
+        }
         logger.info("acpmux \(pid) at \(path, privacy: .public) is not this app's; taking it over")
         // The join's LaunchAgent keeps the daemon alive with no app (remote-screen-share-zero-touch
         // Z1), so it is kept, now running this app's acpmux: `daemon service install` from the
@@ -98,7 +103,7 @@ nonisolated enum AcpmuxStrayDaemon {
         }
         do {
             try await AcpmuxStatusClient.shutdown(socketPath: environment.socketPath, home: environment.home,
-                                                  reason: "stray daemon: no cmux install runs it")
+                                                  expectedPid: pid, reason: "stray daemon: no cmux install runs it")
         } catch {
             logger.error("acpmux takeover request failed: \(String(describing: error), privacy: .public)")
             daemons.mark(home: environment.home, restarting: false)
@@ -146,7 +151,7 @@ nonisolated enum AcpmuxStrayDaemon {
     /// holds: runs `<bundled acpmux> daemon service install`, which points the job at this bundle
     /// and reloads it (acpmux `daemon_service.rs` `launchd_program`), and answers whether that
     /// succeeded. Nil when no such job runs it, so the caller boots another job out.
-    static func keepsLaunchAgent(runningPID: Int32, environment: AcpmuxEnvironment) async -> Bool? {
+    @concurrent static func keepsLaunchAgent(runningPID: Int32, environment: AcpmuxEnvironment) async -> Bool? {
         let domain = "gui/\(getuid())"
         let jobs = labels(runningAnyOf: [runningPID], fromDomainPrint: await launchctl(["print", domain]).output)
         guard jobs.contains(launchAgentLabel),
@@ -171,7 +176,7 @@ nonisolated enum AcpmuxStrayDaemon {
     /// later login may start it again; the app takes it over again then. True when it booted one out.
     /// `stillRunning`, when given: whether that very process still runs, checked right before the
     /// bootout, so a pid the daemon freed and another process took is never booted out in its name.
-    static func bootOutLaunchdJob(runningPID: Int32, stillRunning: (@Sendable () -> Bool)? = nil) async -> Bool {
+    @concurrent static func bootOutLaunchdJob(runningPID: Int32, stillRunning: (@Sendable () -> Bool)? = nil) async -> Bool {
         let pids: Set<Int32> = [runningPID]
         let domain = "gui/\(getuid())"
         for label in labels(runningAnyOf: pids, fromDomainPrint: await launchctl(["print", domain]).output) {
@@ -185,7 +190,7 @@ nonisolated enum AcpmuxStrayDaemon {
         return false
     }
 
-    private static func launchctl(_ arguments: [String]) async -> (status: Int32, output: String) {
+    @concurrent private static func launchctl(_ arguments: [String]) async -> (status: Int32, output: String) {
         // Awaited without a thread: a launchctl wait never holds a cooperative-pool thread.
         guard let outcome = try? await AsyncProcess().run(ProcessRequest(URL(fileURLWithPath: "/bin/launchctl"), arguments))
         else { return (-1, "") }

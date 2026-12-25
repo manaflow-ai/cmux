@@ -224,6 +224,13 @@ export type ClientTransport = "local" | "unix" | "ws";
 
 export type CloseReason = "session_end";
 
+export type CloseSizingPolicy = {
+  /** Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal. */
+  "even"?: boolean;
+  /** Rescale surviving scrolling columns equally across the viewport when they fit before the close. */
+  "fit_columns"?: boolean;
+};
+
 export type CloseTerminalResult = {
   "already_closed": boolean;
   "closed": true;
@@ -407,6 +414,8 @@ export type ConversationTabSplit = {
   "direction": string;
   /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
   "pane_id"?: (string) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (SplitSizingPolicy) | null;
   /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
   "split_id"?: (string) | null;
 };
@@ -775,11 +784,21 @@ export type ListAgentsResult = {
   "agents": Array<AgentRecord>;
 };
 
+export type ListPersonalKnown = {
+  "personal_revision"?: (bigint) | null;
+  "registry_id"?: (string) | null;
+};
+
 export type ListTerminalsResult = {
   "generation": string;
   "registry_id": string;
   "terminal_revision": bigint;
   "terminals": Array<TerminalRecord>;
+};
+
+export type ListWorkspacesHave = {
+  "digests": string;
+  "ids": Array<Id>;
 };
 
 export type ListWorkspacesKnown = {
@@ -795,6 +814,9 @@ export type ListWorkspacesSince = {
   "epoch": string;
   "seq": bigint;
 };
+
+/** Opaque JSON: true to take a snapshot on the first page, false for none, or the snapshot id string the first page named. */
+export type ListWorkspacesSnapshot = JsonValue;
 
 export type LivePane = {
   "active_tab": bigint;
@@ -944,6 +966,21 @@ export type ProcessInfoResult = {
   "pid": (number) | null;
 };
 
+export type ProgramResumeRecord = {
+  "accepted_at_ms": bigint;
+  "argv": Array<string>;
+  "cwd": (string) | null;
+  "cwd_from_key": boolean;
+  "exited_at_ms": (bigint) | null;
+  "owner_pid": number;
+  "state": string;
+  "terminal_id": string;
+};
+
+export type ProgramResumeRecordsResult = {
+  "records": Array<ProgramResumeRecord>;
+};
+
 export type ProgramStatusState = "working" | "blocked" | "error" | "done";
 
 export type ProviderWorkspaceMutationResult = {
@@ -1082,6 +1119,7 @@ export type ResolveTerminalResult = {
   "screen_id"?: string;
   "surface": (Id) | null;
   "tab_id"?: string;
+  "tabs"?: Array<string>;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
   "terminal_resource_id"?: string;
@@ -1183,6 +1221,8 @@ export type Screen = {
   "icon"?: (string) | null;
   "id": Id;
   "layout": Layout;
+  /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+  "layout_revision"?: bigint;
   "name": (string) | null;
   "panes": Array<Pane>;
   /** The screen is pinned. */
@@ -1630,6 +1670,8 @@ export type SplitRespawn = {
   "url"?: (string) | null;
 };
 
+export type SplitSizingPolicy = "even" | "halve";
+
 export type SurfaceResult = {
   "pane_id"?: (string) | null;
   "screen_id"?: string;
@@ -2042,15 +2084,23 @@ export type Tree = {
   "generation"?: string;
   /** The sidebar workspace groups. */
   "groups"?: Array<WorkspaceGroup>;
+  "held"?: boolean;
   /** How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks. */
   "lines_written_before_read"?: bigint;
   "next"?: bigint;
   "order"?: Array<Id>;
+  "page_tree_revision"?: string;
   "pane_revision"?: bigint;
   "registry_id"?: string;
   "removed"?: Array<Id>;
+  "renumbered"?: Array<Array<Id>>;
+  "renumbered_h"?: string;
   "seq"?: bigint;
+  "since_stale"?: boolean;
+  "snapshot"?: string;
+  "snapshot_expired"?: boolean;
   "terminal_revision"?: bigint;
+  "too_large"?: boolean;
   "total"?: bigint;
   "tree_revision"?: string;
   "unchanged"?: boolean;
@@ -2091,6 +2141,8 @@ export type Workspace = {
   "color"?: (string) | null;
   /** The sidebar group the workspace is in. */
   "group"?: (string) | null;
+  /** The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have. */
+  "h"?: string;
   /** The workspace icon. */
   "icon"?: (string) | null;
   "id": Id;
@@ -2099,6 +2151,8 @@ export type Workspace = {
   "key"?: string;
   /** What the workspace is. */
   "kind"?: "normal" | "home" | "app";
+  /** workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only. */
+  "label"?: (string) | null;
   /** The person marked the workspace unread. */
   "marked_unread"?: boolean;
   "name": string;

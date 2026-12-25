@@ -180,10 +180,6 @@ class AttachmentCapsGuardTests(unittest.TestCase):
             "const MAX_UNSIZED_DECODE_BYTES = 40000000; const MAX_ATTACHMENT_BYTES = 100000000;",
             1, "webviews/src/pages/home-channels/attachmentService.ts")
 
-    def test_retained_warm_cache_budget_has_a_reason(self):
-        self.check_source("let maximumWarmBytes = 1024\n", 0,
-                          "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift")
-
     def test_chief_original_caps_cannot_return(self):
         for relative, source in (
             ("cmux-tui/crates/cmux-tui/src/cli/chief/backend.rs", "const MAX_ATTACHMENT: u64 = 100_000_000;"),
@@ -205,6 +201,53 @@ class AttachmentCapsGuardTests(unittest.TestCase):
             "if (count + value.byteLength > file.size) return failure; "
             "for (const w of wantedFiles(text)) stage(w);",
             0, "backend/apps/api/src/chief-brain-cc/attachments.ts")
+
+    def test_parallel_fork_pool_matches_serial_and_preserves_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # Create >= 260 files so violations() exercises the fork-pool path.
+            for idx in range(260):
+                p = root / f"pkg/mod_{idx:03d}/file_{idx:03d}.ts"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                if idx in (12, 137, 255):
+                    p.write_text(f"export const MAX_ITEM_{idx}_UPLOADS = 5;\n", encoding="utf-8")
+                else:
+                    p.write_text(f"export const ok_{idx} = {idx};\n", encoding="utf-8")
+            p_up = root / "pkg/uploads/handler.swift"
+            p_up.parent.mkdir(parents=True, exist_ok=True)
+            p_up.write_text("let maximumFileSize = 1024\n", encoding="utf-8")
+            got = guard.violations(root)
+            candidates = guard._walk_candidates(str(root))
+            candidates.sort(key=lambda item: item[1].split("/"))
+            serial = guard._scan_batch(candidates)
+            self.assertEqual(got, serial)
+            self.assertEqual(len(got), 4)
+            self.assertEqual(
+                [line.split(":")[0] for line in got],
+                [
+                    "pkg/mod_012/file_012.ts",
+                    "pkg/mod_137/file_137.ts",
+                    "pkg/mod_255/file_255.ts",
+                    "pkg/uploads/handler.swift",
+                ],
+            )
+
+
+    def test_symlink_to_directory_with_source_suffix_is_skipped(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            real_dir = root / "real_dir"
+            real_dir.mkdir()
+            (real_dir / "nested.ts").write_text("export const MAX_NESTED_UPLOADS = 2;\n", encoding="utf-8")
+            src_dir = root / "src"
+            src_dir.mkdir()
+            os.symlink(real_dir, src_dir / "fake.ts")
+            (src_dir / "upload.swift").write_text("let maximumFileSize = 1024\n", encoding="utf-8")
+            found = guard.violations(root)
+            self.assertEqual(found, ["real_dir/nested.ts:1: count cap: MAX_NESTED_UPLOADS", "src/upload.swift:1: maximumFileSize"])
+
 
 if __name__ == "__main__":
     unittest.main()

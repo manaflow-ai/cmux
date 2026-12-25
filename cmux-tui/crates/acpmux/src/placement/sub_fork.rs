@@ -205,6 +205,7 @@ impl CloudMachines {
                 team: set(TEAM_ENV),
                 app_version: None,
                 local_only: false,
+                cloud_backend: None,
                 args: serde_json::Map::new(),
             },
         })
@@ -215,7 +216,6 @@ impl CloudMachines {
     }
 }
 
-#[cfg(unix)]
 #[cfg(unix)]
 impl CloudMachines {
     /// One `POST /v1/read {op, params: {}}` as the owner (`owner.op`): the op's value, or why not.
@@ -251,6 +251,8 @@ impl super::tier_gate::Fleet for CloudMachines {
     }
 }
 
+// Windows has no CloudMachines (cmux-cloud-api is unix-only); `on_start` takes its no-fork arm there.
+#[cfg(unix)]
 impl Machines for CloudMachines {
     async fn fork(&self, machine: &str, client_key: &str) -> Result<String, String> {
         self.fork_sized(machine, client_key, None).await

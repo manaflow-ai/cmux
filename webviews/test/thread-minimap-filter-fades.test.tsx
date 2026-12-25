@@ -8,7 +8,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
-// The compact rail; the full-height map reads the same side (ScrollMap.tsx).
+// The compact rail.
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -100,24 +100,15 @@ const turns = Array.from({ length: 12 }, (_, index) => [
 
 const ticks = () => [...document.querySelectorAll<HTMLElement>("[data-tick]")];
 const filterItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
-async function pick(label: string) {
+const menuLabels = (nodes: readonly HTMLElement[]) => nodes.map((item) => item.textContent?.replace("✓", "").trim());
+async function pick(label: string, expectedLabels?: readonly string[]) {
   await act(async () => {
     ticks()[0]!.dispatchEvent(
       new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }),
     );
   });
   const items = filterItems();
-  expect(items.map((item) => item.textContent?.replace("✓", ""))).toEqual([
-    "Show All Messages",
-    "Show Only My Messages",
-    "Show Only Agent Messages",
-    "Show Agent Replies",
-    "Show Messages and Replies",
-    "Show Turns with Errors",
-    "Show Turns with Edits",
-    "Show Turns with Tool Calls",
-    "Show Turns with Subagents",
-  ]);
+  if (expectedLabels) expect(menuLabels(items)).toEqual([...expectedLabels]);
   await act(async () => items.find((item) => item.textContent?.endsWith(label))!.click());
 }
 
@@ -139,11 +130,12 @@ test("right-clicking the rail filters its ticks to my prompts or to other agents
     // Unfiltered, the received messages get no tick: the rail ticks the person's prompts (Leo,
     // 2026-11-27: "honestly non-user messages shouldnt appear in the scroll rail anymore").
     expect(ticks()).toHaveLength(8);
-    await pick("Show Only My Messages");
+    const expected = ["All Prompts", "My Prompts", "From Other Agents", "Agent Replies", "Prompts & Replies"];
+    await pick("My Prompts", expected);
     expect(ticks()).toHaveLength(8);
-    await pick("Show Only Agent Messages");
+    await pick("From Other Agents", expected);
     expect(ticks()).toHaveLength(4);
-    // The menu checks the filter in use.
+    // The menu checks the filter in use and omits 0-match turn attribute filters.
     await act(async () => {
       ticks()[0]!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
@@ -151,10 +143,11 @@ test("right-clicking the rail filters its ticks to my prompts or to other agents
       "false",
       "false",
       "true",
-      ...Array(6).fill("false"),
+      "false",
+      "false",
     ]);
     await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
-    await pick("Show All Messages");
+    await pick("All Prompts", expected);
     expect(ticks()).toHaveLength(8);
   } finally {
     await act(async () => root.unmount());
@@ -182,7 +175,7 @@ test("Next Turn from above every kept prompt lands on the first one the filter k
     await railFrame();
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const scrolled = async () => void scroller.dispatchEvent(new dom.window.Event("scroll"));
-    await pick("Show Only Agent Messages");
+    await pick("From Other Agents");
     await act(async () => {
       scroller.scrollTop = 0;
       await scrolled();
@@ -365,26 +358,154 @@ test("the rail shows the agent's replies, prompts and replies together, and only
     );
     await railFrame();
     expect(ticks()).toHaveLength(8);
-    await pick("Show Agent Replies");
+    const expected = [
+      "All Prompts",
+      "My Prompts",
+      "From Other Agents",
+      "Agent Replies",
+      "Prompts & Replies",
+      "Turns with Errors",
+    ];
+    await pick("Agent Replies", expected);
     expect(ticks()).toHaveLength(12);
     expect(ticks().every((tick) => tick.dataset.reply !== undefined)).toBe(true);
     expect(ticks()[0]!.getAttribute("aria-label")).toStartWith("Reply 1 of 12");
-    await pick("Show Messages and Replies");
+    await pick("Prompts & Replies", expected);
     // Every reply, and the prompts the person typed: another agent's message keeps only its reply.
     expect(ticks().map((tick) => tick.dataset.reply !== undefined)).toEqual(
       Array.from({ length: 12 }, (_, at) => (at % 3 === 2 ? [true] : [false, true])).flat(),
     );
-    await pick("Show Turns with Errors");
+    await pick("Turns with Errors", expected);
     expect(ticks()).toHaveLength(1);
-    // No turn here edits a file: that choice is offered disabled.
+    // No turn here edits a file: 0-match choices are omitted rather than shown disabled.
     await act(async () => {
       ticks()[0]!.dispatchEvent(new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
-    const edits = filterItems().find((item) => item.textContent?.endsWith("Show Turns with Edits"))!;
-    expect(edits.hasAttribute("disabled") || edits.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(menuLabels(filterItems())).toEqual(expected);
+    expect(filterItems().every((item) => !item.hasAttribute("disabled"))).toBe(true);
     await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
-    await pick("Show All Messages");
+    await pick("All Prompts", expected);
     expect(ticks()).toHaveLength(8);
+  } finally {
+    await act(async () => root.unmount());
+    setChatDisplay({});
+  }
+});
+
+test("normal chat without incoming agent messages shows a compact menu and keeps an active 0-match filter visible", async () => {
+  setChatDisplay({ "agentPane.display.minimap": "compact" });
+  const subagentTurns: AcpmuxRow[] = Array.from({ length: 4 }, (_, index) => [
+    row(`user-${index + 1}`, "user", `Question ${index}`),
+    ...(index === 1
+      ? [
+          {
+            ...row(`t${index}-sub`, "subagents"),
+            subagents: [
+              {
+                id: "sub-1",
+                parent: null,
+                name: "Review",
+                task: "Review",
+                prompt: "Review",
+                state: "completed" as const,
+              },
+            ],
+          },
+        ]
+      : []),
+    row(`t${index}-answer`, "assistant", `Answer ${index}.\n\nWith a second paragraph so the turn has height.`),
+    { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
+  ]).flat() as AcpmuxRow[];
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(subagentTurns, new Set())}
+          sessionId="rail-compact-menu"
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    await railFrame();
+    await act(async () => {
+      ticks()[0]!.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }),
+      );
+    });
+    const allItems = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]')];
+    expect(menuLabels(allItems)).toEqual([
+      "All Prompts",
+      "Agent Replies",
+      "Prompts & Replies",
+      "Turns with Subagents",
+      "Move to Right Edge",
+    ]);
+    expect(allItems.every((item) => !item.hasAttribute("disabled"))).toBe(true);
+    expect(document.querySelectorAll('[role="menu"] hr.ui-separator')).toHaveLength(3);
+    await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
+
+    // Switching globally to an unavailable filter keeps that choice visible and checked.
+    await act(async () =>
+      setChatDisplay({
+        "agentPane.display.minimap": "compact",
+        "agentPane.display.rail.show": "errors",
+      }),
+    );
+    await act(async () => {
+      ticks()[0]!.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }),
+      );
+    });
+    const items = filterItems();
+    expect(menuLabels(items)).toEqual([
+      "All Prompts",
+      "Agent Replies",
+      "Prompts & Replies",
+      "Turns with Errors",
+      "Turns with Subagents",
+    ]);
+    const activeErrors = items.find((item) => item.textContent?.endsWith("Turns with Errors"))!;
+    expect(activeErrors.getAttribute("aria-checked")).toBe("true");
+    await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
+  } finally {
+    await act(async () => root.unmount());
+    setChatDisplay({});
+  }
+});
+
+test("right-clicking the rail dismisses an open PreviewCard", async () => {
+  setChatDisplay({ "agentPane.display.minimap": "compact" });
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(turns, new Set())}
+          sessionId="rail-context-dismiss-card"
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    await railFrame();
+    const EventCtor =
+      (dom.window as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? dom.window.MouseEvent;
+    await act(async () => {
+      ticks()[0]!.dispatchEvent(
+        new EventCtor("pointerover", { bubbles: true, cancelable: true, button: 0, relatedTarget: document.body }),
+      );
+    });
+    expect(document.querySelector(".acpmux-minimap__card")).not.toBeNull();
+    await act(async () => {
+      ticks()[0]!.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }),
+      );
+    });
+    expect(document.querySelector(".acpmux-minimap__card")).toBeNull();
+    expect(filterItems().length).toBeGreaterThan(0);
+    await act(async () => document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape" })));
   } finally {
     await act(async () => root.unmount());
     setChatDisplay({});

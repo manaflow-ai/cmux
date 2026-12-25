@@ -7,12 +7,14 @@ so the installed trusted copy of the gate is what runs. Not on CI (Lawrence 2026
 gates/tests in CI, but you have to run them yourself"; lifted 2026-11-18): run it yourself after every change
 to guardrails.py, prepush-gate.py's guardrails path or install-git-hooks.sh: python3 tests/test_cmux_next_guardrails.py
 """
+import atexit
 import contextlib
 import dataclasses
 import fcntl
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -57,10 +59,12 @@ else:
     TOOLS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cmux-lint-tools"
 TOOLS = Path(os.environ.get("CMUX_LINT_TOOLS_DIR", TOOLS))
 
-_spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
-guardrails = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = guardrails
-_spec.loader.exec_module(guardrails)
+guardrails = sys.modules.get("cmux_next_guardrails")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if guardrails is None:
+    _spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
+    guardrails = importlib.util.module_from_spec(_spec)
+    sys.modules["cmux_next_guardrails"] = guardrails
+    _spec.loader.exec_module(guardrails)
 
 HOT = """import Foundation
 final class Router {
@@ -116,6 +120,13 @@ CASES = {
                     "let row = PaletteCommand(id: \"newTab\", symbol: \"plus.square\") // a menu row's icon, not a control\n"),
     "undo-text-write": ("func build() {\n    textView.allowsUndo = true\n}\n",
                         "func build() {\n    textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText\n}\n"),
+    "default-closure-await": ("public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: @escaping @Sendable (String) async throws -> Int = { try await Link.dial($0) }) {\n"
+                              "        self.dial = dial\n    }\n}\n",
+                              "public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: (@Sendable (String) async throws -> Int)? = nil, ready: @escaping () async -> Bool = { true }) {\n"
+                              "        self.dial = dial ?? { try await Link.dial($0) }\n"
+                              "        let run: @Sendable () async -> Void = { await Link.warm() }\n    }\n}\n"),
     "raw-observation": ("@MainActor func watch(_ store: Store) {\n    withObservationTracking { _ = store.tabs } onChange: { print(1) }\n}\n",
                         "@MainActor func watch(_ store: Store) -> Task<Void, Never> {\n"
                         "    Task { for await _ in ObservationStream({ ObservationTrigger(store.tab.title) }) { print(1) } }\n}\n"),
@@ -131,6 +142,48 @@ CASES = {
 
 
 class Fixture(unittest.TestCase):
+    _BASE_TEMPLATE = None  # (tpl_root_str, tpl_origin_path, tpl_repo_path, base_sha)
+
+    @classmethod
+    def _ensure_base_template(cls):
+        if cls._BASE_TEMPLATE is not None:
+            return cls._BASE_TEMPLATE
+        tpl_root = Path(tempfile.mkdtemp(prefix="cmux-guardrails-tpl-"))
+        owner_pid = os.getpid()
+        atexit.register(lambda p=tpl_root, pid=owner_pid: shutil.rmtree(p, True) if os.getpid() == pid else None)
+        tpl_origin = tpl_root / "origin.git"
+        tpl_repo = tpl_root / "repository"
+        cfg = tpl_root / "gitconfig"
+        cfg.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in AGENT_VARS}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(cfg), HOME=str(tpl_root),
+                   CMUX_LINT_TOOLS_DIR=str(TOOLS))
+        git_fixture_env.without_auto_maintenance(env)
+        git_fixture_env.init_repo(tpl_origin, "--bare", "--initial-branch=feat-cmux-next", env=env)
+        tpl_repo.mkdir()
+        subprocess.run(["git", "-C", str(tpl_repo), "init", "--quiet", "--initial-branch=feat-cmux-next"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        subprocess.run(["git", "-C", str(tpl_repo), "remote", "add", "origin", str(tpl_origin)],
+                       env=env, check=True, capture_output=True, timeout=120)
+        for rel, body in (
+            (f"{KIT}/Router.swift", HOT),
+            (f"{KIT}/WorkspaceRow.swift", ROW),
+            (f"{KIT}/Old.swift", OLD),
+            ("plans/cmux-next/OWNERS.md", OWNERS),
+            ("scripts/cmux-next/perf-hot-benches.json", BENCHES),
+        ):
+            dst = tpl_repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(body)
+        subprocess.run(["git", "-C", str(tpl_repo), "add", "-A"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        subprocess.run(["git", "-C", str(tpl_repo), "commit", "--quiet", "--no-verify", "-m", "base"],
+                       env=env, check=True, capture_output=True, timeout=120)
+        base_sha = subprocess.run(["git", "-C", str(tpl_repo), "rev-parse", "HEAD"],
+                                  env=env, text=True, check=True, capture_output=True, timeout=120).stdout.strip()
+        cls._BASE_TEMPLATE = (str(tpl_root), tpl_origin, tpl_repo, base_sha)
+        return cls._BASE_TEMPLATE
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cmux-guardrails-")
         self.addCleanup(self.temporary.cleanup)
@@ -143,17 +196,12 @@ class Fixture(unittest.TestCase):
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config), HOME=str(self.root),
                         CMUX_LINT_TOOLS_DIR=str(TOOLS))
         git_fixture_env.without_auto_maintenance(self.env)
-        git_fixture_env.init_repo(self.origin, "--bare", "--initial-branch=feat-cmux-next", env=self.env)
-        self.repo.mkdir()
-        self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
-        self.git("remote", "add", "origin", str(self.origin))
-        self.write(f"{KIT}/Router.swift", HOT)
-        self.write(f"{KIT}/WorkspaceRow.swift", ROW)
-        self.write(f"{KIT}/Old.swift", OLD)  # base debt
-        self.write("plans/cmux-next/OWNERS.md", OWNERS)
-        self.write("scripts/cmux-next/perf-hot-benches.json", BENCHES)
-        self.commit("base")
-        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        _, tpl_origin, tpl_repo, base_sha = self._ensure_base_template()
+        shutil.copytree(tpl_origin, self.origin)
+        shutil.copytree(tpl_repo, self.repo)
+        git_cfg = self.repo / ".git" / "config"
+        git_cfg.write_text(git_cfg.read_text().replace(str(tpl_origin), str(self.origin)))
+        self.base = base_sha
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, text=True, capture_output=True,
@@ -211,6 +259,49 @@ class RuleTests(Fixture):
                 self.write(path, text)
                 self.commit("tiles")
                 hits = [h for r, hs in self.check()[0] if r.id == "phone-width" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_renderer_reads_the_iphone_app_only(self):
+        # Aziz, 2026-12-04: `ImageRenderer` drew a chat's More button as a yellow prohibited sign in every
+        # dock still and grid card picture; `TabsKitStill` draws them as the page does.
+        path = "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Stills.swift"
+        bad = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+               "    let renderer = ImageRenderer(content: v)\n    return renderer.uiImage\n}\n")
+        good = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+                "    TabsKitStill.image(v, layout: CGSize(width: 10, height: 10), scale: 2)\n}\n")
+        escaped = ("import SwiftUI\n@MainActor func still(_ v: Text) -> UIImage? {\n"
+                   "    // still-renderer-allow: a glyph of plain Text, drawn the same anywhere\n"
+                   "    ImageRenderer(content: v).uiImage\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, escaped, 0),
+                                     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Stills.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Stills.swift", bad, 0),
+                                     (f"{KIT}/Stills.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("stills")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-renderer" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_spinner_reads_an_indeterminate_progress_view_in_the_iphone_app(self):
+        # Aziz, 2026-12-04: the zoomed-out tab grid drew every running spinner as a prohibited sign;
+        # `CmuxSpinner` draws its frame at rest in a still.
+        path = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Loading.swift"
+        bad = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView() }\n}\n"
+        good = "import SwiftUI\nstruct Loading: View {\n    var body: some View { CmuxSpinner(role: .page) }\n}\n"
+        determinate = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView(value: 0.5) }\n}\n"
+        escaped = ("import SwiftUI\nstruct Loading: View {\n"
+                   "    // still-spinner-allow: a sheet's button, never in a tab's preview\n"
+                   "    var body: some View { ProgressView() }\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, determinate, 0), (path, escaped, 0),
+                                     ("Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Loading.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Loading.swift", bad, 0),
+                                     (f"{KIT}/Loading.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("loading")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-spinner" for h in hs]
                 self.assertEqual(len(hits), refused, [h.text for h in hits])
 
     def test_expect_keypath_call_reads_tests_and_only_an_expanded_call(self):
@@ -457,9 +548,12 @@ class RuleTests(Fixture):
         self.write(f"{KIT}/Conflict.swift", "<<<<<<< HEAD\nlet a = 1\n=======\nlet a = 2\n>>>>>>> topic\n")
         self.commit("a main hop and a conflict")
         self.assertEqual([rule for rule, _ in self.refused()], ["main-async"])
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -480,9 +574,12 @@ class RuleTests(Fixture):
         self.assertEqual([(r.id, [(h.number, h.text.strip()) for h in hits]) for r, hits in refusals],
                          [("main-async", [(4, "DispatchQueue.main.async { }")])], warnings)
         self.assertEqual([w for w in warnings if w[0] == "guardrails"], [])
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -2253,7 +2350,8 @@ class WarningTests(Fixture):
 
     def test_a_typical_push_runs_git_a_fixed_number_of_times(self):
         # The cost that grows with a push is git process starts, so count them instead of timing a busy runner:
-        # one diff, one name list and one batched blob read, however many files the push changes.
+        # one diff, one name list, the two config reads that find the clone's promisor remote (git_batch.cat_file,
+        # cmux#49261) and one batched blob read, however many files the push changes.
         for n in range(5):
             self.write(f"{KIT}/F{n}.swift", "import Foundation\n" + "func f() { print(1) }\n" * 300)
         self.commit("five files")
@@ -2276,7 +2374,7 @@ class WarningTests(Fixture):
         finally:
             guardrails.subprocess = guardrails.git_batch.subprocess = subprocess
         self.assertEqual(refusals, [])
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 5, calls)
 
 
 
@@ -2418,9 +2516,12 @@ class BlobReadTests(Fixture):
         self.commit("an escaped main hop")
         with self.assertRaises(Exception):
             self.check()
-        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         stderr = io.StringIO()
         try:
@@ -2429,7 +2530,7 @@ class BlobReadTests(Fixture):
                 refused = gate.guardrails(self.repo, ranges, gate.start_guardrails(self.repo, ranges, SOURCE / "scripts/cmux-next"))
         finally:
             os.environ.update(saved)
-            sys.modules[_spec.name] = guardrails
+            sys.modules["cmux_next_guardrails"] = guardrails
         self.assertFalse(refused, stdout.getvalue())
         self.assertIn("guardrails.py failed", stderr.getvalue())
         self.assertNotIn("[main-async]", stdout.getvalue())
@@ -2494,15 +2595,10 @@ class HookTests(Fixture):
                                   "scripts/cmux-next"], text=True, capture_output=True, check=True).stdout.split()
         checks = [p for p in tracked if "/" not in p[len("scripts/cmux-next/"):]
                   or p.startswith(("scripts/cmux-next/lint/", "scripts/cmux-next/arch_rules/"))]
-        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web_lint_prepush.py",
-                         "scripts/ci/base_merge_warning.py", "scripts/ci/github_release_download.py",
-                         "scripts/ci/deadline_http.py", "scripts/web-lint.sh",
-                         "scripts/merge-xcstrings.py",
-                         "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
-                         "scripts/merge-cargo-lock.py",
-                         "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
-                         "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
-                         "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
+        # Every file install-git-hooks.sh installs, read from its own `install -m MODE scripts/...` lines, so a file
+        # the installer starts copying is laid out here too, with no hand list to fall behind it.
+        installs = re.findall(r"\binstall -m [0-7]+ (scripts/\S+)", (SOURCE / "scripts/install-git-hooks.sh").read_text())
+        for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web-lint.sh", *installs, *checks):
             source, target = SOURCE / relative, self.repo / relative
             if not source.exists() or target.exists():
                 continue
@@ -2898,5 +2994,136 @@ class HookTests(Fixture):
                 self.assertNotIn("guardrails", result.stdout + result.stderr)
 
 
+
+def _available_cpus_guardrails():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_guardrails(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_guardrails_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_guardrails():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    Fixture._ensure_base_template()
+
+    workers = min(len(work), min(_available_cpus_guardrails(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_guardrails(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_guardrails_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_NEXT_GUARDRAILS_SERIAL") != "1"
+        and _available_cpus_guardrails() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_guardrails())
     unittest.main()

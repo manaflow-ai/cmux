@@ -71,6 +71,9 @@ impl Hub {
             let family = crate::web_modes::family_of(&meta);
             super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
         });
+        let _synthetic_guard = (wire_mode.is_some()
+            && asked_mode.as_deref() == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID))
+        .then(|| session.begin_synthetic_full_access());
         if let Some(wire) = &wire_mode {
             params["modeId"] = Value::String(wire.clone());
         }
@@ -100,7 +103,7 @@ impl Hub {
                 Err(super::forward_wait::no_answer(m, bound))
             }
         };
-        let res = match answer {
+        let mut res = match answer {
             Ok(v) => v,
             Err(mut e) => {
                 // A process that died on this request: quote its last stderr
@@ -119,6 +122,9 @@ impl Hub {
                 return Err(e);
             }
         };
+        if let Some(opts) = res.get_mut("configOptions") {
+            session.read_meta(|meta| super::muse_effort::options(meta, opts));
+        }
         match m {
             method::SESSION_SET_MODE => {
                 // The mode first, then the mark, under the lock, only while the chat runs it:
@@ -140,12 +146,11 @@ impl Hub {
                 if let Some(mode) = effective {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
+                if let Some(asked) = asked_mode {
+                    writes.push(ModeWrite::MarkSetByCmux(asked));
+                }
                 if !writes.is_empty() {
                     self.write_mode_state(session, writes);
-                }
-                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                if asked_mode.is_some() && crate::web_modes::mode_of(&meta) == asked_mode {
-                    meta.mode_set_by_cmux = asked_mode;
                 }
             }
             method::SESSION_SET_CONFIG_OPTION => {
@@ -161,22 +166,17 @@ impl Hub {
                 {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
                 // A mode picked through its option is cmux's as a `set_mode` one is, once the
                 // harness runs it (`trust_wait.rs` `full_access_by_cmux`).
                 if let Some(mode) = &asked_option_mode {
-                    let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    if crate::web_modes::mode_of(&meta).as_deref() == Some(mode.as_str()) {
-                        meta.mode_set_by_cmux = Some(mode.clone());
-                    }
+                    writes.push(ModeWrite::MarkSetByCmux(mode.clone()));
+                }
+                if !writes.is_empty() {
+                    self.write_mode_state(session, writes);
                 }
             }
             method::SESSION_SET_MODEL => {
-                if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
-                }
+                self.absorb_session_response(session, &res);
             }
             _ => {}
         }
@@ -213,6 +213,13 @@ impl Hub {
         mode_id: &str,
         granted: bool,
     ) -> Result<Value, RpcError> {
+        let config_only = session.read_meta(|meta| {
+            meta.modes.as_deref().is_none_or(Value::is_null)
+                && super::permission_modes::config_modes(meta.config_options.as_deref()).is_some()
+        });
+        if config_only {
+            return self.set_config_as(session, "mode", json!(mode_id), granted).await;
+        }
         // The mode the chat already records (a start's, a wake's or a policy's set of the same
         // mode), read before the harness's answer writes it: the harness is still told, but the
         // log gets no `mode` record (idle-gpu-disk). Only a declared mode: a harness's undeclared
@@ -248,6 +255,37 @@ impl Hub {
         Ok(r)
     }
 
+    pub(in crate::hub) async fn apply_spawn_change(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) -> &'static str {
+        // A switch never stops a running turn or cuts an open permission prompt (Leo
+        // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
+        // things"): the agent restarts on the new model when the turn ends, as a route
+        // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
+        // the process ends now, under the turn lock, and the next prompt starts it.
+        let idle = || {
+            if session.turn().is_none() && session.pending_permissions().is_empty() {
+                session.turn_lock.try_lock().ok()
+            } else {
+                None
+            }
+        };
+        let mut turn = idle();
+        if turn.is_none() {
+            session.route_switch.store(true, std::sync::atomic::Ordering::SeqCst);
+            // The turn may have ended before the flag was seen: then now.
+            turn = idle()
+                .filter(|_| session.route_switch.swap(false, std::sync::atomic::Ordering::SeqCst));
+        }
+        if let Some(_turn) = turn {
+            self.detach_child(session).await;
+            "now"
+        } else {
+            "afterTurn"
+        }
+    }
+
     pub async fn set_config(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -268,7 +306,11 @@ impl Hub {
         // Make sure the child is up so its option list is known, then map
         // portable names (effort) onto the harness's own id.
         let _ = self.child_for(session).await?;
-        let config_id = resolve_config_id(&session.meta(), config_id);
+        let (config_id, value) = if crate::web_modes::speed_id(config_id) {
+            super::super::meta_fast::speed_pick(&session.meta(), config_id, &value)?
+        } else {
+            (resolve_config_id(&session.meta(), config_id), value)
+        };
         let config_id = config_id.as_str();
         // A model the option does not list exactly, as the catalog names it (`model_alias.rs`).
         let value = match value.as_str() {
@@ -279,14 +321,23 @@ impl Hub {
             }
             _ => value,
         };
-        let r = self
-            .forward_as(
+        let r = if config_id == "effort"
+            && let Some(answer) = self.set_muse_effort(session, &value).await?
+        {
+            answer
+        } else if config_id == "effort"
+            && let Some(answer) = self.set_meta_effort(session, &value).await?
+        {
+            answer
+        } else {
+            self.forward_as(
                 session,
                 method::SESSION_SET_CONFIG_OPTION,
                 json!({"configId": config_id, "value": value}),
                 granted,
             )
-            .await?;
+            .await?
+        };
         self.append(session, "mux", "config", json!({"configId": config_id, "value": value}));
         // A harness that reports its model both ways (Codex: a `model` option and ACP `models`)
         // runs the one this option set: the report says so too. Left behind, it stayed on the
@@ -295,16 +346,21 @@ impl Hub {
         if config_id == "model"
             && let Some(model) = value.as_str()
         {
-            let changed =
-                match session.meta.lock().unwrap_or_else(|e| e.into_inner()).models.as_mut() {
-                    Some(Value::Object(models))
-                        if models.get("currentModelId").and_then(Value::as_str) != Some(model) =>
-                    {
-                        models.insert("currentModelId".into(), json!(model));
-                        true
-                    }
-                    _ => false,
-                };
+            let changed = match session
+                .meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .models
+                .as_deref_mut()
+            {
+                Some(Value::Object(models))
+                    if models.get("currentModelId").and_then(Value::as_str) != Some(model) =>
+                {
+                    models.insert("currentModelId".into(), json!(model));
+                    true
+                }
+                _ => false,
+            };
             if changed {
                 self.save_meta_answered(session)?;
             }
@@ -383,32 +439,7 @@ impl Hub {
                 super::start_defaults::model_applied(session, model_id);
                 return Ok(json!({"applied": "whenQuiet"}));
             }
-            // A switch never stops a running turn or cuts an open permission prompt (Leo
-            // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
-            // things"): the agent restarts on the new model when the turn ends, as a route
-            // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
-            // the process ends now, under the turn lock, and the next prompt starts it.
-            let idle = || {
-                if session.turn().is_none() && session.pending_permissions().is_empty() {
-                    session.turn_lock.try_lock().ok()
-                } else {
-                    None
-                }
-            };
-            let mut turn = idle();
-            if turn.is_none() {
-                session.route_switch.store(true, std::sync::atomic::Ordering::SeqCst);
-                // The turn may have ended before the flag was seen: then now.
-                turn = idle().filter(|_| {
-                    session.route_switch.swap(false, std::sync::atomic::Ordering::SeqCst)
-                });
-            }
-            let applied = if let Some(_turn) = turn {
-                self.detach_child(session).await;
-                "now"
-            } else {
-                "afterTurn"
-            };
+            let applied = self.apply_spawn_change(session).await;
             self.append(
                 session,
                 "mux",
@@ -419,21 +450,13 @@ impl Hub {
             return Ok(json!({"applied": applied}));
         }
         // Prefer the config option named "model" when the agent exposes one.
-        let has_model_option = session
-            .meta()
-            .config_options
-            .as_deref()
-            .and_then(Value::as_array)
-            .map(|opts| opts.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")))
-            .unwrap_or(false);
-        if has_model_option {
+        // Read `session.meta()` once so a concurrent config_options update cannot clear the
+        // "model" entry between checking for it and resolving it.
+        let model_option = {
             let meta = session.meta();
-            let option = meta
-                .config_options
-                .as_deref()
-                .and_then(Value::as_array)
-                .and_then(|opts| opts.iter().find(|o| o["id"] == "model"))
-                .unwrap();
+            model_config_option(meta.config_options.as_deref()).cloned()
+        };
+        if let Some(option) = model_option.as_ref() {
             let value = Value::String(
                 crate::model_catalog::resolve(option, model_id)
                     .map_err(RpcError::invalid_params)?,
@@ -447,7 +470,7 @@ impl Hub {
         self.append(session, "mux", "model", json!({"modelId": model_id}));
         super::start_defaults::model_applied(session, model_id);
         // The harness runs this model now, also when its reply lists no models.
-        let reported = match session.meta.lock().unwrap().models.as_mut() {
+        let reported = match session.meta.lock().unwrap().models.as_deref_mut() {
             Some(Value::Object(models)) => {
                 models.insert("currentModelId".into(), json!(model_id));
                 true
@@ -520,5 +543,28 @@ impl Hub {
         // Its running Claude Code takes the name too (`live_name.rs`).
         self.rename_live_claude(session);
         Ok(())
+    }
+}
+
+use super::super::model_options::model_config_option;
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod controls_tests {
+    use super::*;
+
+    #[test]
+    fn model_config_option_handles_missing_cleared_and_malformed_entries() {
+        assert!(model_config_option(None).is_none());
+        assert!(model_config_option(Some(&json!(null))).is_none());
+        assert!(model_config_option(Some(&json!([]))).is_none());
+        assert!(model_config_option(Some(&json!([null, 42, {"id": 7}, {"id": "mode"}]))).is_none());
+
+        let opts = json!([
+            null,
+            {"id": "mode", "currentValue": "auto"},
+            {"id": "model", "currentValue": "sonnet"}
+        ]);
+        let found = model_config_option(Some(&opts)).expect("model option");
+        assert_eq!(found["currentValue"], "sonnet");
     }
 }

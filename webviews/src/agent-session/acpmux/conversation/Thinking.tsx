@@ -1,5 +1,5 @@
 // "Thinking 4s": a running turn before its first output, with the time since the prompt (`since`),
-// ticking each second. No mark blinks before it (Leo, 2026-10-20: "wtf have we removed this yet");
+// ticking each second. No mark blinks before it (Leo, 2026-10-20: "have we removed this yet");
 // the word carries the motion: a theme-accent light band sweeps across it (`is-shimmer`,
 // conversation.css), still under Reduce Motion and the static status look. Before the turn, while
 // the prompt waits for its agent, the line already reads "Thinking" with no start status and no
@@ -19,9 +19,12 @@ import {
   useEffect,
   useReducer,
 } from "react";
+import { Tooltip } from "../../../ui/Tooltip";
+import { hasResizeObserver, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
+import { AgentNamesContext } from "./agentNames";
 import { agentStartLook } from "./agentStart.experiment";
 import { compactingLine } from "./compactingLine.experiment";
 import { liveLineTimes } from "./liveLineTimes.experiment";
@@ -41,6 +44,7 @@ import { thinkingIndicatorSlot, type ThinkingIndicatorProps } from "../../../slo
 import { DefaultThinkingIndicator } from "../../../slots/thinkingIndicator/DefaultThinkingIndicator";
 import { formatDuration, spanDuration } from "./turns";
 import { WaitingOnContext } from "./waitingOn";
+import { LiveLinkLine } from "./LiveLinkLine";
 import { LiveReconnectingContext } from "./reconnectingLine";
 import { usePageNow as useTicking } from "../../../ui/pageClock";
 import { WorkingCountsContext, workingParts } from "./workingForModel";
@@ -56,7 +60,6 @@ import type { LiveLinePulse } from "./liveLinePulse";
 import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
-import { LiveCount } from "../summary/LiveCount";
 import { useLiveLineTokens } from "./liveLineTokens";
 import { TurnTokens } from "./TurnTokens";
 import { workingTokens } from "./turnTokensModel";
@@ -304,15 +307,16 @@ function useRoll(key: string | undefined, label: string, lead: Roll["lead"], tai
 /// or its node is new, or when a box resizes with no commit (pane width, font, theme slot), which a
 /// ResizeObserver on the line and its boxes marks for the next commit. Read in layout effects only,
 /// after this hook's own.
-/// The line's boxes as last observed (`useLineMoved`): one ResizeObserver from `connect` to its
-/// cleanup, watching the line's current boxes.
+/// The line's boxes as last observed (`useLineMoved`): watches the line's current boxes via the
+/// shared per-window ResizeObserver hub from `connect` to its cleanup.
 class LineBoxes {
   /// Whether the last commit's `check` found the boxes may have moved. Read in layout effects only.
   moved = true;
   private node: HTMLDivElement | undefined;
   private drawn: readonly unknown[] | undefined;
   private resized = false;
-  private observer: ResizeObserver | undefined;
+  private connected = false;
+  private watched = new Map<Element, () => void>();
   private boxes = new Map<Element, string>();
   /// The words' box (`output.cv-thinking`) width as the observer last reported it: the width they
   /// were drawn at, kept across a new box until its first report, read with no forced layout
@@ -324,31 +328,31 @@ class LineBoxes {
 
   /// Whether a ResizeObserver reports the boxes: then `wordsWidth` is theirs and nothing reads layout.
   get observing(): boolean {
-    return this.observer !== undefined;
+    return this.connected && hasResizeObserver(this.node);
   }
 
-  /// One observer for the line's life; the returned cleanup disconnects it.
+  private readonly onResize = (entries: readonly ResizeObserverEntry[]) => {
+    for (const entry of entries) {
+      const box = entry.borderBoxSize?.[0];
+      const size = box
+        ? `${box.inlineSize}x${box.blockSize}`
+        : `${entry.contentRect.width}x${entry.contentRect.height}`;
+      const before = this.boxes.get(entry.target);
+      this.boxes.set(entry.target, size);
+      if (entry.target.matches("output.cv-thinking")) this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
+      // A box's first report is its size when observed, already read in that commit.
+      if (before !== undefined && before !== size) this.resized = true;
+    }
+    if (this.node) this.countLefts = readLefts(this.node);
+  };
+
+  /// Connects the line to the shared observer for its life; the returned cleanup releases its boxes.
   connect(): () => void {
-    if (typeof ResizeObserver === "undefined") return () => {};
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const box = entry.borderBoxSize?.[0];
-        const size = box
-          ? `${box.inlineSize}x${box.blockSize}`
-          : `${entry.contentRect.width}x${entry.contentRect.height}`;
-        const before = this.boxes.get(entry.target);
-        this.boxes.set(entry.target, size);
-        if (entry.target.matches("output.cv-thinking"))
-          this.wordsWidth = box ? box.inlineSize : entry.contentRect.width;
-        // A box's first report is its size when observed, already read in that commit.
-        if (before !== undefined && before !== size) this.resized = true;
-      }
-      if (this.node) this.countLefts = readLefts(this.node);
-    });
-    this.observer = observer;
+    this.connected = true;
     return () => {
-      observer.disconnect();
-      if (this.observer === observer) this.observer = undefined;
+      this.connected = false;
+      for (const stop of this.watched.values()) stop();
+      this.watched.clear();
       this.boxes = new Map();
       this.wordsWidth = undefined;
       this.countLefts = undefined;
@@ -375,21 +379,22 @@ class LineBoxes {
   /// Observe the line, its direct boxes (whose sizes place the counts) and the words' box; release
   /// those gone. Only while connected.
   private track(node: HTMLDivElement | undefined) {
-    const observer = this.observer;
-    if (!observer) return;
+    if (!this.connected) return;
     const boxes = new Set<Element>();
-    if (node) {
+    if (node && hasResizeObserver(node)) {
       boxes.add(node);
       for (const child of node.children) boxes.add(child);
       const words = node.querySelector("output.cv-thinking");
       if (words) boxes.add(words);
     }
-    for (const box of this.boxes.keys())
+    for (const [box, stop] of this.watched)
       if (!boxes.has(box)) {
-        observer.unobserve(box);
+        stop();
+        this.watched.delete(box);
         this.boxes.delete(box);
       }
-    for (const box of boxes) if (!this.boxes.has(box)) observer.observe(box);
+    for (const box of boxes)
+      if (!this.watched.has(box)) this.watched.set(box, observeElementResizeBatch(box, this.onResize));
   }
 }
 
@@ -654,7 +659,9 @@ function ThinkingLine({
     () => thinkingVerbs ?? statusVerbLabels(t, statusVerbConfig),
     [t, statusVerbConfig, thinkingVerbs],
   );
-  const sendName = useSubsessionInfo(sendSession)?.name ?? sendTo;
+  const agentNames = useContext(AgentNamesContext);
+  const sendName =
+    useSubsessionInfo(sendSession)?.name ?? (sendSession ? agentNames.get(sendSession) : undefined) ?? sendTo;
   const waitsOnAgents = liveState === "subagents" && liveAgents > 0;
   const writing = liveState === "writing" && stillWriting;
   // A compaction has its own clock, never "Thinking" or a token count (Leo, 2026-11-07: "You're not thinking during this time. So it shouldn't be
@@ -705,9 +712,10 @@ function ThinkingLine({
           ? waitingLabel(t, liveWait)
           : (turnVerb ??
             (statusVerbConfig.mode === "custom" ? statusVerbAt(elapsedMs, { mode: "custom", verbs }) : t("thinking")));
-  // A subagent wait needs no words (Leo, 2026-11-23: ""running"
-  // doesn't need text. it can usually just be. you can put symbols for state."): the line draws the mark and count (summary/LiveCount.tsx); words stay for hover and VoiceOver.
-  const agentsMark = doing === undefined && !compacting && waitsOnAgents;
+  const agentsTooltip =
+    doing === undefined && !compacting && waitsOnAgents && liveAgentNames?.length
+      ? liveAgentNames.join(", ")
+      : undefined;
   const label =
     doing === undefined
       ? idleLabel
@@ -814,13 +822,7 @@ function ThinkingLine({
   ]
     .filter(Boolean)
     .join(" · ");
-  // The mark appears and disappears at once, never rolls: Leo wants the swap-in gone (2026-11-23, on "running a command").
-  const roll = useRoll(
-    away || agentsMark ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label,
-    label,
-    lead,
-    tail,
-  );
+  const roll = useRoll(away ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label, label, lead, tail);
   const lineRef = useRef<HTMLDivElement>(null);
   // Every status here shimmers like "Thinking", waits and compaction looks too, no white special case (Leo, 2026-11-22: "the "waiting" also
   // shouldnt be special cased as white. all in the "thinking" spot should glimmer like that").
@@ -847,8 +849,8 @@ function ThinkingLine({
   useRollOutWidth(lineRef, roll.turns, moved);
   useCountGlide(lineRef, roll.turns, moved);
   // The question card already asks above the composer. Under a "Working for" header (`headed`, turns.ts) that already says what the chat waits on (WorkingFor.tsx), so the line omits it (Lucas,
-  // 2026-11-28). With no header the line keeps the words.
-  if (waiting === "question" || (waiting && headed)) return null;
+  // 2026-11-28). With no header the line keeps the words. "Reconnecting…" likewise: the header says it (WorkingFor.tsx), so the line under it stays out.
+  if (waiting === "question" || ((waiting || reconnecting) && headed)) return null;
   // The pane is not live-attached to the machine (kept mid-turn tail awaiting attach or a dropped
   // link): say "Reconnecting…" in the same box instead of ticking a fake "Waiting on the model"
   // timer. Waiting on the person still comes first.
@@ -860,11 +862,7 @@ function ThinkingLine({
         data-lead-slot
         data-reconnecting=""
       >
-        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={reconnecting} />
-          </span>
-        </output>
+        <LiveLinkLine label={reconnecting} className="cv-thinking" />
       </div>
     );
   }
@@ -941,15 +939,14 @@ function ThinkingLine({
             />
           )}
           {signature && <AgentSignature glyph={signature} />}
-          <output
-            className={`cv-thinking ${SHIMMER_CLASS}`}
-            data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
-            aria-label={decorative ? t("thinking") : undefined}
-            aria-live={decorative ? "off" : undefined}
-          >
-            {agentsMark ? (
-              <LiveCount n={liveAgents} label={label} />
-            ) : (
+          {/* tooltip-allow: names the subagents when the line summarizes their count. */}
+          <Tooltip label={agentsTooltip} disabled={!agentsTooltip}>
+            <output
+              className={`cv-thinking ${SHIMMER_CLASS}`}
+              data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
+              aria-label={decorative ? t("thinking") : undefined}
+              aria-live={decorative ? "off" : undefined}
+            >
               <LiveWords
                 decorative={decorative}
                 label={label}
@@ -958,8 +955,8 @@ function ThinkingLine({
                 elapsed={elapsed}
                 elapsedMs={elapsedMs}
               />
-            )}
-          </output>
+            </output>
+          </Tooltip>
           {elapsed && (
             // tooltip-allow: a time; the tooltip is the one place the whole turn's time shows.
             <span className={own ? "cv-worked__own" : "cv-worked__time"} title={turnTitle}>

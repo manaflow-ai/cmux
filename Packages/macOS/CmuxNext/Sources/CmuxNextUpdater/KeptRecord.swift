@@ -1,5 +1,5 @@
 import CmuxNextCompat
-public import CryptoKit
+import CryptoKit
 public import Foundation
 
 /// What is known about a kept build (`kept.json` beside it).
@@ -85,20 +85,17 @@ nonisolated public struct KeptRecord: Codable, Equatable, Sendable {
     private var message: Data? {
         guard let teamID, let seal else { return nil }
         let schemas = storeSchemas.map { $0.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",") } ?? "-"
-        return Data("cmux kept build v2\u{0}\(build)\u{0}\(teamID)\u{0}\(seal.digest)\u{0}\(seal.items)\u{0}\(schemas)".utf8)
+        // Older updaters fall back to a full check when they see a record signed in the new format.
+        let domain = seal.version.map { "cmux kept build v3\u{0}\($0)" } ?? "cmux kept build v2"
+        return Data("\(domain)\u{0}\(build)\u{0}\(teamID)\u{0}\(seal.digest)\u{0}\(seal.items)\u{0}\(schemas)".utf8)
     }
 
     static func read(from file: URL) -> KeptRecord? {
         guard let data = try? Data(blockingContentsOf: file) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(KeptRecord.self, from: data)
+        return try? JSONCoders.decodeISO8601(KeptRecord.self, from: data)
     }
 
     func save(to file: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(self).blockingWrite(to: file, options: .atomic)
+        try JSONCoders.encodeISO8601Sorted(self).blockingWrite(to: file, options: .atomic)
     }
 }

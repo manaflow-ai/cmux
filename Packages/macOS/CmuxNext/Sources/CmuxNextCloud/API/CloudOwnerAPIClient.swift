@@ -71,40 +71,61 @@ public struct CloudOwnerAPIClient: Sendable {
     /// JSON) and Rust sends them as the request body only, wiping them after (`owner.rs`); this copy is zeroed once the
     /// child has them. Answers the new daemon run (`personInstance`). The call is never retried.
     public func acpmuxKeyedStart(_ machine: String, keyLineLength: Int, writeKey: (OutputStream) -> Bool) async throws -> String {
+        try await acpmuxKeyedStart(machine, keyLineLength: keyLineLength, nonce: nil, mayRestart: true, writeKey: writeKey).instance
+    }
+
+    /// A keyed start's answer: the keyed daemon run, and what it answered to the person_holds check for the call's nonce
+    /// when the same exec gave it (cmux#73990; the caller checks the proof against its own key).
+    public struct KeyedStart: Sendable, Equatable {
+        public struct Holds: Sendable, Equatable, Decodable {
+            public var instance: String
+            public var proof: String
+            public init(instance: String, proof: String) { self.instance = instance; self.proof = proof }
+        }
+        public var instance: String
+        public var holds: Holds?
+        public init(instance: String, holds: Holds?) { self.instance = instance; self.holds = holds }
+    }
+
+    /// ``acpmuxKeyedStart(_:keyLineLength:writeKey:)`` that also asks: `nonce` (64 hex), the person_holds check in the
+    /// same exec, its line after the key line in the body; `mayRestart` false, a machine that takes the key only by a
+    /// restart of its daemon refuses (`cloud.acpmux.needs_restart`) instead. A service older than both refuses the body.
+    public func acpmuxKeyedStart(_ machine: String, keyLineLength: Int, nonce: String?, mayRestart: Bool, writeKey: (OutputStream) -> Bool) async throws -> KeyedStart {
         let stream = OutputStream.toMemory()
         stream.open()
-        let wrote = writeKey(stream)
+        var wrote = writeKey(stream)
+        if wrote, let nonce { wrote = Self.write(Data((nonce + "\n").utf8), to: stream) }
         stream.close()
-        guard wrote, var key = stream.property(forKey: .dataWrittenToMemoryStreamKey) as? Data, key.count == keyLineLength else {
+        let length = keyLineLength + (nonce.map { $0.utf8.count + 1 } ?? 0)
+        guard wrote, var key = stream.property(forKey: .dataWrittenToMemoryStreamKey) as? Data, key.count == length else {
             throw CloudAPIError.transport("the key did not reach the request body")
         }
         defer { key.resetBytes(in: 0..<key.count) }
-        struct Started: Decodable { var personInstance: String }
-        let data = try await daemon("owner.acpmux_keyed_start", ["machine": machine, "key_length": keyLineLength],
-                                    timeout: Self.bound(.seconds(100)), tail: key)
-        return try CloudMachineRules().answer(data, as: Started.self, context: "cloud.owner.acpmux_keyed_start").personInstance
+        struct Started: Decodable { var personInstance: String; var holds: KeyedStart.Holds? }
+        var args: [String: any Sendable] = ["machine": machine, "key_length": length]
+        if !mayRestart { args["restart"] = "never" }
+        let data = try await daemon("owner.acpmux_keyed_start", args, timeout: Self.bound(.seconds(100)), tail: key)
+        let started = try CloudMachineRules().answer(data, as: Started.self, context: "cloud.owner.acpmux_keyed_start")
+        return KeyedStart(instance: started.personInstance, holds: started.holds)
+    }
+
+    /// Writes all of `data` to `stream`; false when it took less.
+    private static func write(_ data: Data, to stream: OutputStream) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return data.isEmpty }
+            return stream.write(base, maxLength: raw.count) == raw.count
+        }
     }
 
     /// `cloud.owner.acpmux_person_holds` (`POST /v1/cloud/machines/{machine}/acpmux/person-holds {nonce}`, 40 s): what
     /// the machine's acpmux answers to `_acpmux/person_holds`. The caller checks the proof against its own key.
-    public func acpmuxPersonHolds(_ machine: String, nonce: String) async throws -> (instance: String, proof: String) {
+    @concurrent public func acpmuxPersonHolds(_ machine: String, nonce: String) async throws -> (instance: String, proof: String) {
         struct Holds: Decodable { var instance: String; var proof: String }
         let data = try await daemon("owner.acpmux_person_holds", ["machine": machine, "nonce": nonce], timeout: Self.bound(.seconds(40)))
         let holds = try CloudMachineRules().answer(data, as: Holds.self, context: "cloud.owner.acpmux_person_holds")
         return (holds.instance, holds.proof)
     }
 
-    /// `cloud.owner.fork_run` (`POST /v1/workspaces/{workspace}/fork-runs`, 180 s): snapshots the source machine now and
-    /// creates one durable child for each requested harness. The platform intentionally has no checkpoint argument;
-    /// transcript cut is performed by the child acpmux after it is ready.
-    public func forkRun(workspace: String, clientKey: String, sourceMachine: String, session: String,
-                        harnesses: [String]) async throws -> [ForkRunChild] {
-        struct Run: Decodable { var children: [ForkRunChild] }
-        let args: [String: any Sendable] = ["verb": "start", "workspace": workspace, "clientKey": clientKey,
-                                            "sourceMachine": sourceMachine, "session": session, "harnesses": harnesses]
-        let data = try await daemon("owner.fork_run", args, timeout: Self.bound(.seconds(180)))
-        return try CloudMachineRules().answer(data, as: Run.self, context: "cloud.owner.fork_run").children
-    }
 }
 
 /// The Slack integration's calls (Settings' Slack page): cmux-cloud-api's `owner.slack` and `owner.slack_awake`
@@ -114,7 +135,7 @@ extension CloudDaemon {
     /// `DELETE` the connection, answered `{}`), or "use your own bot name" (`ownBot`: `POST /v1/slack/apps`).
     /// Sent with this Mac's install token (auth `worker`). The configuration token goes to the daemon on stdin, in this
     /// one request; nothing here stores, caches or logs it, and a refusal of it carries no text the service wrote.
-    public func slackRequest(method: String, ownBot: (configToken: String, name: String?)? = nil) async throws -> Data {
+    @concurrent public func slackRequest(method: String, ownBot: (configToken: String, name: String?)? = nil) async throws -> Data {
         var args: [String: any Sendable]
         if let ownBot {
             args = ["route": "create_app", "configToken": ownBot.configToken]
@@ -133,15 +154,17 @@ extension CloudDaemon {
     /// RFD 0123's owner setting: `GET /v1/chiefs/<chief>/slack-awake?days=7` when `allowance` is nil, else `PUT`
     /// `{allowance_seconds}` (`.some(nil)`: back to the 2 h default), with the person's own Stack session (auth `owner`).
     /// `chief` is an `agent_` id; anything else never leaves the app. Answers the reply's `value`.
-    public func slackAwake(chief: String, allowance: Int?? = nil) async throws -> Data {
+    @concurrent public func slackAwake(chief: String, allowance: Int?? = nil) async throws -> Data {
         guard Self.isChiefID(chief) else { throw CloudAPIError.transport("not a Chief id") }
         var args: [String: any Sendable] = ["chief": chief]
         if case .some(let seconds) = allowance { args["allowance"] = seconds.map { $0 as any Sendable } ?? NSNull() }
         return try await daemon("owner.slack_awake", args, timeout: CloudOwnerAPIClient.bound(.seconds(20)), auth: "owner")
     }
 
+    private static let chiefIDRegex = try? NSRegularExpression(pattern: #"^agent_[0-9A-HJKMNP-TV-Z]{26}$"#)
+
     /// A Chief id: `agent_` and 26 Crockford base32 digits (cmux-cloud-api checks it again).
     static func isChiefID(_ id: String) -> Bool {
-        id.range(of: #"^agent_[0-9A-HJKMNP-TV-Z]{26}$"#, options: .regularExpression) != nil
+        chiefIDRegex?.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)) != nil
     }
 }

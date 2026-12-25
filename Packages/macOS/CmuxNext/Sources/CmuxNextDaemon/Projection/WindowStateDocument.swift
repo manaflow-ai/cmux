@@ -1,8 +1,17 @@
 import Foundation
+import CmuxNextCompat
 
 /// The personal window-state document.
 public struct WindowStateDocument: Codable, Sendable, Hashable {
     public static let schemaVersion: UInt32 = 1
+
+    /// A persisted projection must never be turned into an empty document when it cannot be
+    /// decoded.  The launch restore uses this distinction to keep the existing Dock state safe.
+    public enum PersistenceError: Error, Sendable, Equatable {
+        case unsupportedSchema(UInt32)
+        case missingProjection
+        case malformedProjection(String)
+    }
     public var windows: [WindowRecord]
     /// Sidebar group collapse state (group key -> collapsed).
     public var collapsedGroups: [String: Bool]
@@ -15,6 +24,9 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     /// the next launch's first window still opens there (#25568).
     public var lastFrame: WindowFrame?
     public var lastDisplay: String?
+    /// The instance of each space a separate window made (space id -> instance id, `SpaceInstances`); a space it does
+    /// not name is in the main instance. Frontend-local, as the windows are.
+    public var spaceInstances: [String: String] = [:]
 
     public init(windows: [WindowRecord] = [], collapsedGroups: [String: Bool] = [:],
                 legacyAgentTabs: [String: [AgentTabRecord]] = [:]) {
@@ -29,6 +41,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         case legacyAgentTabs = "agent_tabs"
         case lastFrame = "last_frame"
         case lastDisplay = "last_display"
+        case spaceInstances = "space_instances"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -38,6 +51,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         legacyAgentTabs = try c.decodeIfPresent([String: [AgentTabRecord]].self, forKey: .legacyAgentTabs) ?? [:]
         lastFrame = try c.decodeIfPresent(WindowFrame.self, forKey: .lastFrame)
         lastDisplay = try c.decodeIfPresent(String.self, forKey: .lastDisplay)
+        spaceInstances = try c.decodeIfPresent([String: String].self, forKey: .spaceInstances) ?? [:]
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -47,6 +61,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         if !legacyAgentTabs.isEmpty { try c.encode(legacyAgentTabs, forKey: .legacyAgentTabs) }
         try c.encodeIfPresent(lastFrame, forKey: .lastFrame)
         try c.encodeIfPresent(lastDisplay, forKey: .lastDisplay)
+        if !spaceInstances.isEmpty { try c.encode(spaceInstances, forKey: .spaceInstances) }
     }
 
     /// The machine each saved workspace was last seen on, when not this Mac (workspace key ->
@@ -88,11 +103,24 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     }
 
     func jsonValue() throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(self))
     }
 
     init(jsonValue: JSONValue) throws {
-        self = try JSONDecoder().decode(WindowStateDocument.self, from: JSONEncoder().encode(jsonValue))
+        self = try JSONCoders.decode(WindowStateDocument.self, from: JSONCoders.encode(jsonValue))
+    }
+
+    /// Decodes a projection written by this or an older NEXT build.  Projection schemas are
+    /// additive, so older versions are decoded by the current Codable migration defaults.  A
+    /// newer schema is rejected and the caller must leave the saved projection untouched.
+    public static func decodePersisted(storedSchemaVersion: UInt32, projection: JSONValue) throws -> Self {
+        guard storedSchemaVersion <= schemaVersion else { throw PersistenceError.unsupportedSchema(storedSchemaVersion) }
+        guard projection != .null else { throw PersistenceError.missingProjection }
+        do {
+            return try Self(jsonValue: projection)
+        } catch {
+            throw PersistenceError.malformedProjection(String(describing: error))
+        }
     }
 }
 

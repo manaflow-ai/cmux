@@ -2,7 +2,7 @@
 // The agent calls it as the last step of a turn with `{recap, ask?, actions?}`. It arrives in the
 // transcript as an ordinary tool call; this reads it back out, so the turn draws it as the
 // next-step card (NextStepCard.tsx) under its answer, and drops the call's own row. Leo,
-// 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of feature in
+// 2026-11-03, watching Claude Code Desktop's next-step box: "yo i want this kind of feature in
 // cmux-next too". Reference: claude/web/october-recap-card (cmux-design-references).
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCmuxExec, readAnswer } from "./cmuxExec";
@@ -20,13 +20,32 @@ const FOLDED = "acpmux_wrap_up";
 const MAX_ACTIONS = 4;
 const MAX_LABEL = 80;
 
+const WRAP_UP_TITLE_RE = /^(?:(?:acpmux\.)?wrap_up|(?:cmux\.)?acpmux_wrap_up)$/;
+const WRAP_UP_VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
+
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-const words = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+function words(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function startsWithBrace(text: string): boolean {
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 123) return true;
+    if (c === 32 || (c >= 9 && c <= 13)) continue;
+    if (c < 128) return false;
+    return text.trimStart().startsWith("{");
+  }
+  return false;
+}
 
 function parse(summary: string | undefined): unknown {
-  if (!summary?.trimStart().startsWith("{")) return undefined;
+  if (!summary || !startsWithBrace(summary)) return undefined;
   try {
     return JSON.parse(summary);
   } catch {
@@ -44,7 +63,7 @@ export function isWrapUp(tool: Tool | undefined): tool is Tool {
   const call = mcpCall(tool);
   if (call)
     return (call.server === "acpmux" && call.tool === WRAP_UP) || (call.server === "cmux" && call.tool === FOLDED);
-  return /^(?:(?:acpmux\.)?wrap_up|(?:cmux\.)?acpmux_wrap_up)$/.test(tool.title.trim());
+  return WRAP_UP_TITLE_RE.test(tool.title.trim());
 }
 
 /// A finished `cmux_exec` script that called the wrap-up (the default code-mode chat calls
@@ -54,14 +73,26 @@ export function execWrapUp(tool: Tool | undefined): { shown: Record<string, unkn
   if (!tool?.output || tool.command || !tool.inputSummary?.includes(FOLDED)) return undefined;
   const call = mcpCall(tool);
   if (!call || !isCmuxExec(call)) return undefined;
-  const log = readAnswer(tool.output)?.callLog ?? [];
-  const last = [...log].reverse().find((entry) => entry.name === FOLDED && entry.ok && entry.shown);
-  return last?.shown ? { shown: last.shown, only: log.every((entry) => entry.name === FOLDED) } : undefined;
+  const log = readAnswer(tool.output)?.callLog;
+  if (!log || log.length === 0) return undefined;
+  let shown: Record<string, unknown> | undefined;
+  let only = true;
+  for (let i = log.length - 1; i >= 0; i -= 1) {
+    const entry = log[i]!;
+    if (entry.name !== FOLDED) {
+      only = false;
+    } else if (!shown && entry.ok && entry.shown) {
+      shown = entry.shown;
+    }
+  }
+  return shown ? { shown, only } : undefined;
 }
 
-/// The call's card: its recap, and its question with one to four answers. A question without
-/// answers gets Yes and Not now, as a yes-or-no tagged ask does. Undefined when the call carries no
-/// recap and no question, or failed.
+/// The call's card: its question with one to four answers. A question without answers gets Yes and
+/// Not now, as a yes-or-no tagged ask does. The recap is not read: the agent writes it in its
+/// answer. A recap alone is a card with no question, which draws nothing but still takes back an
+/// earlier question and settles older cards (turns.ts `settleNextSteps`). Undefined when the call
+/// carries no recap and no question, or failed.
 export function wrapUpAsk(tool: Tool): NextStepAsk | undefined {
   if (tool.status === "failed") return undefined;
   const exec = execWrapUp(tool);
@@ -99,46 +130,61 @@ const ALIASES: Record<string, readonly string[]> = {
   ask: ["question"],
   actions: ["options", "buttons", "answers"],
 };
-const field = (args: Record<string, unknown>, name: string): unknown =>
-  [name, ...(ALIASES[name] ?? [])].map((key) => args[key]).find((value) => value != null);
+function field(args: Record<string, unknown>, name: string): unknown {
+  const direct = args[name];
+  if (direct != null) return direct;
+  const aliases = ALIASES[name];
+  if (!aliases) return undefined;
+  for (let i = 0; i < aliases.length; i += 1) {
+    const value = args[aliases[i]!];
+    if (value != null) return value;
+  }
+  return undefined;
+}
 
 function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
-  const recap = words(field(args, "recap"));
   // The question stays as asked: an answer quotes it (`answerPrompt`), and `answerOf` and `askKey`
   // match it whole. The card draws it without its tag (`shownQuestion`).
   const question = words(field(args, "ask"));
-  const label = question ? splitLeadingTag(question).label : undefined;
-  if (!recap && !question) return undefined;
-  let options: NextStepOption[] = [];
+  if (!question) return words(field(args, "recap")) ? { tag: WRAP_UP, question: "", options: [], rest: "" } : undefined;
+  const label = splitLeadingTag(question).label;
+  // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
+  // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
+  // action with no label is named for its verb.
   const actions = field(args, "actions");
-  if (question) {
-    // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
-    // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
-    // action with no label is named for its verb.
-    const VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
-    const picked: NextStepOption[] = [];
-    for (const action of Array.isArray(actions) ? actions : []) {
-      const object = record(action);
+  const picked: NextStepOption[] = [];
+  if (Array.isArray(actions)) {
+    for (let i = 0; i < actions.length; i += 1) {
+      const action = actions[i];
+      const object = typeof action === "string" ? undefined : record(action);
       const run = object ? readRun(object.run) : undefined;
-      const label = words(typeof action === "string" ? action : object?.label) ?? (run && VERB[run.customize]);
-      if (label === undefined || label.length > MAX_LABEL || picked.some((option) => option.label === label)) continue;
-      picked.push(run ? { label, run } : { label });
+      const optionLabel =
+        words(typeof action === "string" ? action : object?.label) ?? (run && WRAP_UP_VERB[run.customize]);
+      if (optionLabel === undefined || optionLabel.length > MAX_LABEL) continue;
+      let dup = false;
+      for (let j = 0; j < picked.length; j += 1) {
+        if (picked[j]!.label === optionLabel) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      picked.push(run ? { label: optionLabel, run } : { label: optionLabel });
+      if (picked.length >= MAX_ACTIONS) break;
     }
-    const unique = picked.slice(0, MAX_ACTIONS);
-    options = unique.length
-      ? unique
-      : [
-          { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
-          { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
-        ];
   }
+  const options: NextStepOption[] = picked.length
+    ? picked
+    : [
+        { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
+        { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
+      ];
   return {
     tag: WRAP_UP,
     ...(label && { label }),
-    question: question ?? "",
+    question,
     options,
     rest: "",
-    ...(recap && { recap }),
   };
 }
 
@@ -159,21 +205,34 @@ export function lastWrapUp(rows: readonly AcpmuxRow[]): NextStepAsk | undefined 
   return undefined;
 }
 
-/// The turn's rows without the wrap-up calls, which the card draws instead (and a script that did
+/// The turn's rows without the wrap-up calls, which the card stands in for (and a script that did
 /// nothing else): an activity row loses those items, and goes when they were all it held.
+function isDrawnWrapUp(tool: Tool | undefined): boolean {
+  if (!tool || tool.status !== "completed") return false;
+  return (isWrapUp(tool) && wrapUpAsk(tool) !== undefined) || execWrapUp(tool)?.only === true;
+}
+
 export function withoutWrapUp(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
   // Only a call the card stands in for goes: a failed or unfinished one keeps its row.
-  const drawn = (tool: Tool | undefined) =>
-    (isWrapUp(tool) && tool.status === "completed" && wrapUpAsk(tool) !== undefined) ||
-    (tool?.status === "completed" && execWrapUp(tool)?.only === true);
   const out: AcpmuxRow[] = [];
-  for (const row of rows) {
-    if (row.kind !== "activity" || !(row.items ?? []).some((item) => drawn(item.tool))) {
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!;
+    const rawItems = row.kind === "activity" ? row.items : undefined;
+    if (!rawItems || rawItems.length === 0) {
       out.push(row);
       continue;
     }
-    const items = row.items!.filter((item) => !drawn(item.tool));
-    if (items.length) out.push({ ...row, items });
+    let filtered: AcpmuxActivity[] | undefined;
+    for (let i = 0; i < rawItems.length; i += 1) {
+      const item = rawItems[i]!;
+      if (isDrawnWrapUp(item.tool)) {
+        if (!filtered) filtered = rawItems.slice(0, i);
+      } else if (filtered) {
+        filtered.push(item);
+      }
+    }
+    if (!filtered) out.push(row);
+    else if (filtered.length > 0) out.push({ ...row, items: filtered });
   }
   return out;
 }

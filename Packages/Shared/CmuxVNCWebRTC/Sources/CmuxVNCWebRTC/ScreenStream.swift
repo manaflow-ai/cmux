@@ -1,7 +1,7 @@
-import CmuxVNC
-import CoreGraphics
-import CoreVideo
-import Foundation
+public import CmuxVNC
+public import CoreGraphics
+public import CoreVideo
+public import Foundation
 import Network
 import os
 import VideoToolbox
@@ -1508,6 +1508,8 @@ public final class ScreenStreamViewer: @unchecked Sendable {
         /// Seconds spent decoding, in total (with `framesDecoded`: the mean decode time).
         public var totalDecodeTime: Double = 0
         public var freezeCount: Double = 0
+        /// Seconds the picture was frozen, in total (`totalFreezesDuration`), with `freezeCount`.
+        public var totalFreezesDuration: Double = 0
         public var packetsLost: Double = 0
         /// The sum of every decoded frame's QP (with `framesDecoded`: the mean QP, lower is sharper).
         public var qpSum: Double = 0

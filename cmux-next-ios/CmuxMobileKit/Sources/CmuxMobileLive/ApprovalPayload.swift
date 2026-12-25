@@ -1,7 +1,9 @@
 import CmuxMobileAgentChat
-import CmuxMobileTransport
 import CryptoKit
 import Foundation
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 
 /// What the phone's approval key signs for one Allow or answer
 /// (verify/phone-approvals.md; acpmux `hub/approvers.rs` checks the same
@@ -56,6 +58,15 @@ public struct ApprovalPayload: Sendable, Equatable {
     /// Lowercase hex SHA-256 of the canonical answers JSON; empty for none.
     public static func answersDigest(_ answers: JSONValue?) -> String {
         guard let answers, answers != .null else { return "" }
+        #if canImport(CmuxMobileLinkFFI)
+        // Hash the JSON the host will receive, including JSONEncoder's number representation.
+        if let wire = try? JSONEncoder().encode(answers),
+           let digest = approvalDigest(json: String(decoding: wire, as: UTF8.self)) {
+            return digest
+        }
+        #endif
+        // Hosts without the binding and values outside wire JSON retain the Swift digest.
+        // Never sign an encoding failure as if there were no answers.
         var text = ""
         canonicalJSON(answers, into: &text)
         return hex(Data(SHA256.hash(data: Data(text.utf8))))
@@ -153,12 +164,16 @@ public struct ApprovalPayload: Sendable, Equatable {
     }
 
     static func joined(_ domain: String, _ parts: [String]) -> Data {
+        #if canImport(CmuxMobileLinkFFI)
+        return approvalBytes(domain: domain, parts: parts)
+        #else
         var data = Data(domain.utf8)
         for part in parts {
             data.append(0)
             data.append(Data(part.utf8))
         }
         return data
+        #endif
     }
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
@@ -226,8 +241,6 @@ public struct PeerApprovalPayload: Sendable, Equatable {
 /// (cmux-mobile-host `pairing.rs`).
 public struct LinkAuthPayload: Sendable, Equatable {
     public static let domain = "cmux-mobile-link-auth-v1"
-    /// The domain when the signature covers the link's tunnel keys (`proofVersion` 2).
-    public static let domainV2 = "cmux-mobile-link-auth-v2"
     public var mac: String
     public var phone: String
     public var nonce: String
@@ -235,25 +248,17 @@ public struct LinkAuthPayload: Sendable, Equatable {
     public var approvalKey: String
     /// `pair` or `unpair`.
     public var action: String
-    /// The keys of the tunnel this `auth` runs on, in a v2 `auth` (nil: v1).
-    public var tunnel: TunnelKeys?
 
-    public init(mac: String, phone: String, nonce: String, identityKey: String, approvalKey: String, action: String,
-                tunnel: TunnelKeys? = nil) {
+    public init(mac: String, phone: String, nonce: String, identityKey: String, approvalKey: String, action: String) {
         self.mac = mac
         self.phone = phone
         self.nonce = nonce
         self.identityKey = identityKey
         self.approvalKey = approvalKey
         self.action = action
-        self.tunnel = tunnel
     }
 
     public var message: Data {
-        guard let tunnel else {
-            return ApprovalPayload.joined(Self.domain, [mac, phone, nonce, identityKey, approvalKey, action])
-        }
-        return ApprovalPayload.joined(Self.domainV2, [mac, phone, nonce, identityKey, approvalKey, action,
-                                                      tunnel.dialer, tunnel.answerer])
+        ApprovalPayload.joined(Self.domain, [mac, phone, nonce, identityKey, approvalKey, action])
     }
 }

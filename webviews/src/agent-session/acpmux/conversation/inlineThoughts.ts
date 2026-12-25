@@ -29,6 +29,24 @@ const ORPHAN_CLOSE = new RegExp(`^ {0,3}</(${NAMES})>[ \t]*\r?\n?$`, "i");
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const BLANK = /^[ \t]*\r?\n?$/;
 
+function hasNonWhitespace(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13)) continue;
+    if (c < 128) return true;
+    return text.slice(i, end).trim().length > 0;
+  }
+  return false;
+}
+
+/// Pre-compiled closing-tag matchers for the four supported reasoning tag names.
+const CLOSE_TAG_PATTERNS: Readonly<Record<string, RegExp>> = {
+  think: /<(\/?)think>/gi,
+  thinking: /<(\/?)thinking>/gi,
+  thought: /<(\/?)thought>/gi,
+  reasoning: /<(\/?)reasoning>/gi,
+};
+
 /// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
 /// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
 export function inlineParts(text: string): InlinePart[] | undefined {
@@ -46,37 +64,71 @@ export function inlineParts(text: string): InlinePart[] | undefined {
   let at = 0;
   let from = 0;
   let found = false;
-  // Whether a block may open on a line with text after its tag: at the start of the text, or right
-  // after another block, with only blank lines between.
-  const opensHere = () => !text.slice(from, at).trim() && (found || from === 0);
+  // Incremental O(1) equivalents of `Boolean(text.slice(from, at).trim())` and `Boolean(text.slice(0, at).trim())`,
+  // avoiding O(N^2) prefix slicing on inputs with repeated `<think> ...` or `</think>` lines.
+  let nonWsSinceFrom = false;
+  let nonWsBeforeAt = false;
   while (at < text.length) {
     const end = text.indexOf("\n", at);
     const lineEnd = end < 0 ? text.length : end + 1;
-    const line = text.slice(at, lineEnd);
-    const fenced = FENCE.exec(line.replace(/\r?\n$/, ""));
-    if (fenced) {
-      const run = fenced[1]!;
-      if (fence === undefined) fence = { char: run[0]!, length: run.length };
-      else if (run[0] === fence.char && run.length >= fence.length && !fenced[2]!.trim()) fence = undefined;
-      at = lineEnd;
-      continue;
+    const contentEnd = end < 0 ? text.length : end > at && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    // Skip up to 3 leading spaces to cheaply test whether this line can possibly start a fence or tag.
+    let lead = at;
+    const maxLead = Math.min(contentEnd, at + 3);
+    while (lead < maxLead && text.charCodeAt(lead) === 32) lead += 1;
+    const firstChar = lead < contentEnd ? text.charCodeAt(lead) : -1;
+
+    if (
+      (firstChar === 96 || firstChar === 126) &&
+      lead + 2 < contentEnd &&
+      text.charCodeAt(lead + 1) === firstChar &&
+      text.charCodeAt(lead + 2) === firstChar
+    ) {
+      const fenced = FENCE.exec(text.slice(at, contentEnd));
+      if (fenced) {
+        const run = fenced[1]!;
+        if (fence === undefined) fence = { char: run[0]!, length: run.length };
+        else if (run[0] === fence.char && run.length >= fence.length && !fenced[2]!.trim()) fence = undefined;
+        nonWsSinceFrom = true;
+        nonWsBeforeAt = true;
+        at = lineEnd;
+        continue;
+      }
     }
     if (fence !== undefined) {
+      nonWsSinceFrom = true;
+      nonWsBeforeAt = true;
       at = lineEnd;
       continue;
     }
-    if (!found && ORPHAN_CLOSE.test(line) && text.slice(0, at).trim()) {
+    if (firstChar !== 60) {
+      if (!nonWsSinceFrom || !nonWsBeforeAt) {
+        if (hasNonWhitespace(text, at, contentEnd)) {
+          nonWsSinceFrom = true;
+          nonWsBeforeAt = true;
+        }
+      }
+      at = lineEnd;
+      continue;
+    }
+    const line = text.slice(at, lineEnd);
+    if (!found && ORPHAN_CLOSE.test(line) && nonWsBeforeAt) {
       const next = text.indexOf("\n", lineEnd);
       const following = text.slice(lineEnd, next < 0 ? text.length : next + 1);
       if (BLANK.test(following)) {
         push(true, text.slice(from, at));
         found = true;
         at = from = lineEnd;
+        nonWsSinceFrom = false;
+        nonWsBeforeAt = true;
         continue;
       }
     }
     const open = OPEN.exec(line);
-    if (!open || !(OPEN_ALONE.test(line) || opensHere())) {
+    const opensHere = !nonWsSinceFrom && (found || from === 0);
+    if (!open || !(OPEN_ALONE.test(line) || opensHere)) {
+      nonWsSinceFrom = true;
+      nonWsBeforeAt = true;
       at = lineEnd;
       continue;
     }
@@ -91,6 +143,8 @@ export function inlineParts(text: string): InlinePart[] | undefined {
     }
     push(true, text.slice(bodyStart, close.at));
     at = from = close.end;
+    nonWsSinceFrom = false;
+    nonWsBeforeAt = true;
   }
   if (!found) return undefined;
   push(false, text.slice(from));
@@ -103,9 +157,31 @@ export function inlineParts(text: string): InlinePart[] | undefined {
     .filter((part) => part.text.trim());
 }
 
+const EXTRA_CLOSE_TAG_CACHE_LIMIT = 64;
+const EXTRA_CLOSE_TAG_PATTERNS = new Map<string, RegExp>();
+
+function closeTagPattern(name: string): RegExp {
+  const lower = name.toLowerCase();
+  const builtIn = CLOSE_TAG_PATTERNS[lower];
+  if (builtIn) return builtIn;
+  const cached = EXTRA_CLOSE_TAG_PATTERNS.get(lower);
+  if (cached) {
+    EXTRA_CLOSE_TAG_PATTERNS.delete(lower);
+    EXTRA_CLOSE_TAG_PATTERNS.set(lower, cached);
+    return cached;
+  }
+  const pattern = new RegExp(`<(/?)${lower}>`, "gi");
+  if (EXTRA_CLOSE_TAG_PATTERNS.size >= EXTRA_CLOSE_TAG_CACHE_LIMIT) {
+    const oldest = EXTRA_CLOSE_TAG_PATTERNS.keys().next().value;
+    if (oldest !== undefined) EXTRA_CLOSE_TAG_PATTERNS.delete(oldest);
+  }
+  EXTRA_CLOSE_TAG_PATTERNS.set(lower, pattern);
+  return pattern;
+}
+
 /// Where the block of `name` opened before `from` closes, counting the same tag opened inside it.
 function closeOf(text: string, from: number, name: string): { at: number; end: number } | undefined {
-  const tags = new RegExp(`<(/?)${name}>`, "gi");
+  const tags = closeTagPattern(name);
   tags.lastIndex = from;
   let depth = 1;
   for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {

@@ -146,10 +146,14 @@ fn chat_of(daemon: &Daemon, workspace: Option<&str>, harness: &str) -> String {
 
 /// `cmux` as the agent of chat `caller` (none: the person).
 fn cmux(daemon: &Daemon, caller: Option<&str>) -> Command {
+    let mut command = cmux_with_home(daemon, caller);
+    command.arg("--socket").arg(&daemon.socket);
+    command
+}
+
+fn cmux_with_home(daemon: &Daemon, caller: Option<&str>) -> Command {
     let mut command = Command::new(bin());
     command
-        .arg("--socket")
-        .arg(&daemon.socket)
         .env("HOME", daemon.dir.join("home"))
         .env("ACPMUX_HOME", daemon.dir.join("acpmux"))
         .env("ACPMUX_SOCKET", daemon.dir.join("acpmux/acpmux.sock"))
@@ -193,56 +197,14 @@ fn error_of(value: &Value) -> &Value {
 /// `serve` is code mode, which lists only `cmux_docs` and `cmux_exec`;
 /// `--all-tools` lists each tool with its schema and annotations.
 fn mcp(daemon: &Daemon, caller: &str, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<Value>) {
-    let mut child = cmux(daemon, Some(caller))
-        // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
-        // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
-        .env("CMUX_AGENT_TOOLS_ANSWER", "on")
-        .arg("--app-socket")
-        .arg(daemon.dir.join("no-app.sock"))
-        .args(["mcp", "serve", "--all-tools"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = vec![
-        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize",
-               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                          "clientInfo": {"name": "test", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"}),
-    ];
-    for (index, (name, arguments)) in calls.iter().enumerate() {
-        lines.push(json!({"jsonrpc": "2.0", "id": index, "method": "tools/call",
-                          "params": {"name": name, "arguments": arguments}}));
-    }
-    for line in lines {
-        writeln!(stdin, "{line}").unwrap();
-    }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    let tools = replies
-        .iter()
-        .find(|reply| reply["id"] == "list")
-        .and_then(|reply| reply["result"]["tools"].as_array().cloned())
-        .unwrap_or_default();
-    let results = (0..calls.len())
-        .map(|index| {
-            replies
-                .iter()
-                .find(|reply| reply["id"] == index)
-                .map(|reply| reply["result"].clone())
-                .unwrap_or_else(|| panic!("no answer to call {index}: {replies:?}"))
-        })
-        .collect();
-    (tools, results)
+    let mut command = cmux(daemon, Some(caller));
+    command.arg("--app-socket").arg(daemon.dir.join("no-app.sock"));
+    mcp_command(command, calls)
 }
 
+#[path = "agents_chat_tools_move.rs"]
+mod move_routing;
+use move_routing::mcp_command;
 /// Reads a chat over MCP as `caller`'s agent until `done` holds for its
 /// items, for up to twenty seconds.
 fn read_until(
@@ -819,13 +781,16 @@ fn an_agent_starts_a_chat_in_a_workspace_and_drives_it_without_the_app() {
     assert_eq!(tool("agents_chat_new")["inputSchema"]["additionalProperties"], false);
 }
 
-/// A fake cmux app control socket at `socket` whose `cloud.machines` answers `machines`;
-/// anything else is not in this app. Serves until the test process ends.
-fn fake_app_with_cloud(socket: &std::path::Path, machines: Value) {
+/// A fake cmux app control socket with local and Cloud routing information.
+fn fake_app_with_cloud(socket: &std::path::Path, machines: Value, daemon: &Daemon) {
     let listener = UnixListener::bind(socket).unwrap();
+    let acpmux = daemon.dir.join("acpmux/acpmux.sock");
+    let daemon_socket = daemon.socket.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let machines = machines.clone();
+            let acpmux = acpmux.clone();
+            let daemon_socket = daemon_socket.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
@@ -834,6 +799,8 @@ fn fake_app_with_cloud(socket: &std::path::Path, machines: Value) {
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     line.clear();
                     let response = match request["method"].as_str() {
+                        Some("agent.acpmux") => json!({"id": request["id"], "ok": true,
+                            "result": {"socket_path": acpmux, "daemon_socket_path": daemon_socket}}),
                         Some("cloud.machines") => json!({"id": request["id"], "ok": true,
                             "result": {"machines": machines}}),
                         _ => json!({"id": request["id"], "ok": false, "error": {
@@ -869,6 +836,7 @@ fn chat_new_takes_every_workspace_selector_workspace_list_prints() {
             {"id": "b1", "name": "cloud-only", "resource_id": cloud_id},
             {"id": "b2", "name": "shared", "resource_id": "ws_25a06b228aa5f1e264d671a46559153f"},
         ]}]),
+        &daemon,
     );
     let work = fs::canonicalize(daemon.dir.join("work")).unwrap();
     // The person's `cmux` in the app's session: no `--socket`, so `workspace list` adds the
@@ -954,13 +922,17 @@ fn chat_new_takes_every_workspace_selector_workspace_list_prints() {
 }
 
 /// A fake cmux app control socket at `socket`: `agent.acpmux` names `acpmux` (the app's own
-/// acpmux), `action.run` answers a run with a tab, anything else is not in this app. Serves
-/// until the test process ends.
-fn fake_app_with_acpmux(socket: &std::path::Path, acpmux: PathBuf) {
+/// acpmux) and optionally its terminal daemon. `action.run` answers with a tab.
+fn fake_app_with_acpmux(
+    socket: &std::path::Path,
+    acpmux: Option<PathBuf>,
+    daemon: Option<PathBuf>,
+) {
     let listener = UnixListener::bind(socket).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let acpmux = acpmux.clone();
+            let daemon = daemon.clone();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut writer = stream;
@@ -969,8 +941,18 @@ fn fake_app_with_acpmux(socket: &std::path::Path, acpmux: PathBuf) {
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     line.clear();
                     let response = match request["method"].as_str() {
-                        Some("agent.acpmux") => json!({"id": request["id"], "ok": true,
-                            "result": {"socket_path": acpmux.to_str().unwrap()}}),
+                        Some("agent.acpmux") => {
+                            let result = acpmux.as_ref().map(|acpmux| {
+                                let mut result = json!({"socket_path": acpmux});
+                                if request["params"]["include_daemon"] == true
+                                    && let Some(daemon) = &daemon
+                                {
+                                    result["daemon_socket_path"] = json!(daemon);
+                                }
+                                result
+                            });
+                            json!({"id": request["id"], "ok": true, "result": result})
+                        }
                         Some("action.run") => json!({"id": request["id"], "ok": true,
                             "result": {"action": request["params"]["action"], "ran": true,
                                        "result": {"tab": "tab_fake"}}}),
@@ -994,24 +976,154 @@ fn fake_app_with_acpmux(socket: &std::path::Path, acpmux: PathBuf) {
 #[test]
 fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let daemon = machine("chat-app-acpmux");
-    let workspace = workspace(&daemon);
+    let app_workspace = workspace(&daemon);
     let work = fs::canonicalize(daemon.dir.join("work")).unwrap();
     let app_socket = daemon.dir.join("app.sock");
-    fake_app_with_acpmux(&app_socket, daemon.dir.join("acpmux/acpmux.sock"));
-    let chief = || {
-        let mut command = cmux(&daemon, None);
-        // The caller's own acpmux: none listens there.
-        command.env("ACPMUX_SOCKET", daemon.dir.join("chief-home/acpmux.sock"));
+    fake_app_with_acpmux(
+        &app_socket,
+        Some(daemon.dir.join("acpmux/acpmux.sock")),
+        Some(daemon.socket.clone()),
+    );
+
+    // This shell uses a different HOME and acpmux than the app.
+    let shell = machine("chat-shell-acp");
+    let shell_command = || {
+        let mut command = cmux_with_home(&shell, None);
+        command
+            .env_remove("CMUX_MUX_SOCKET")
+            .env_remove("CMUX_CHIEF_OWNER_SOCKET")
+            .env_remove("CMUX_SOCKET_PATH");
+        command
+    };
+    let from_shell = || {
+        let mut command = shell_command();
         command.arg("--app-socket").arg(&app_socket);
         command
     };
 
+    // Explicitly naming both ends must not start a chat when they disagree.
+    let mut wrong = from_shell();
+    wrong.arg("--socket").arg(&shell.socket);
+    let (_, refused) =
+        chat_json(wrong, &["new", "--workspace", &app_workspace, "--", "this prompt must not run"]);
+    assert_eq!(error_of(&refused)["code"], "socket.app_daemon_mismatch", "{refused}");
+    for machine in [&daemon, &shell] {
+        let listed = Acp::connect(machine).call("session/list", json!({}));
+        assert_eq!(listed["result"]["sessions"], json!([]), "{listed}");
+    }
+
+    let owner_workspace = workspace(&shell);
+    let owner_chat = chat(&shell, Some(&owner_workspace));
+    let chief_restarting = || {
+        let mut command = shell_command();
+        command
+            .env("CMUX_SOCKET_PATH", &app_socket)
+            .env("CMUX_APP_DAEMON_SOCKET", shell.dir.join("unpublished.sock"))
+            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
+        command
+    };
+    let (code, state) = chat_json(chief_restarting(), &["state", &owner_chat]);
+    assert_eq!(code, Some(0), "{state}");
+    assert_eq!(state["result"]["chat"], owner_chat.as_str(), "{state}");
+
+    // The MCP launcher pins even an unpublished link so an older CLI
+    // cannot fall through to a different build. A real explicit socket
+    // must still win over a session's inherited owner daemon.
+    let home = shell.dir.join("chief");
+    for control in [
+        home.join("state/app.sock"),
+        home.join("optchat/no-app.sock"),
+        shell.dir.join("standalone-control.sock"),
+    ] {
+        for internal in [false, true] {
+            let mut cmd = cmux_with_home(&shell, Some(&owner_chat));
+            cmd.env("CMUX_CHIEF_HOME", &home)
+                .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket)
+                .env("CMUX_APP_DAEMON_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_TUI_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_SOCKET_PATH", &control)
+                .env_remove("CMUX_CHIEF_MCP_APP_PIN")
+                .arg("--app-socket")
+                .arg(&control);
+            if internal {
+                cmd.env("CMUX_CHIEF_MCP_APP_PIN", &control);
+            }
+            let (_, results) =
+                mcp_command(cmd, &[("agents_chat_state", json!({"target":owner_chat}))]);
+            let result = &results[0];
+            if internal {
+                assert_eq!(result["isError"], false, "{result}");
+                assert_eq!(
+                    result["structuredContent"]["result"]["chat"],
+                    owner_chat.as_str(),
+                    "{result}"
+                );
+            } else {
+                assert_eq!(result["isError"], true, "{result}");
+                assert!(result.to_string().contains("app.unreachable"), "{result}");
+            }
+        }
+    }
+
+    // The GUI can accept new chats before Chief's daemon link is published.
+    for args in [&["new"][..], &["new", "--workspace", &app_workspace][..]] {
+        let (code, created) = chat_json(chief_restarting(), args);
+        assert_eq!(code, Some(0), "{created}");
+        assert_eq!(created["result"]["opened"], true, "{created}");
+        let started = &created["result"]["chat"];
+        let info = Acp::connect(&daemon).call("_acpmux/info", json!({"sessionId": started}));
+        assert!(info["result"].is_object(), "{info}");
+    }
+
+    let stale_socket = shell.dir.join("stale-app.sock");
+    drop(UnixListener::bind(&stale_socket).unwrap());
+    let mut headless = shell_command();
+    headless.arg("--socket").arg(&shell.socket).arg("--app-socket").arg(&stale_socket);
+    let (code, page) = chat_json(headless, &["read", &owner_chat]);
+    assert_eq!(code, Some(0), "{page}");
+
+    // An explicit app stays the target even from a terminal of another app.
+    let mut stale_from_terminal = shell_command();
+    stale_from_terminal
+        .env("CMUX_TUI_SOCKET", &shell.socket)
+        .arg("--app-socket")
+        .arg(&stale_socket);
+    let (code, refused) = chat_json(stale_from_terminal, &["read", &owner_chat]);
+    assert_ne!(code, Some(0), "{refused}");
+    assert_eq!(error_of(&refused)["code"], "app.unreachable", "{refused}");
+
+    let no_acp_socket = shell.dir.join("no-acp.sock");
+    fake_app_with_acpmux(&no_acp_socket, None, None);
+    let legacy_socket = shell.dir.join("legacy-app.sock");
+    fake_app_with_acpmux(&legacy_socket, Some(shell.dir.join("acpmux/acpmux.sock")), None);
+    for (socket, expected) in
+        [(&no_acp_socket, "app.no_acpmux"), (&legacy_socket, "socket.no_daemon")]
+    {
+        for args in [&["read", owner_chat.as_str()][..], &["new", "--workspace", &owner_workspace]]
+        {
+            let mut command = shell_command();
+            command.env("CMUX_TUI_SOCKET", &shell.socket).arg("--app-socket").arg(socket);
+            let (code, refused) = chat_json(command, args);
+            assert_ne!(code, Some(0), "{refused}");
+            assert_eq!(error_of(&refused)["code"], expected, "{refused}");
+        }
+    }
+
+    let mut unpaired = shell_command();
+    unpaired.arg("--socket").arg(&daemon.socket).arg("--app-socket").arg(&legacy_socket);
+    let (code, refused) = chat_json(
+        unpaired,
+        &["new", "--workspace", &app_workspace, "--", "must not cross session boundaries"],
+    );
+    assert_ne!(code, Some(0), "{refused}");
+    assert_eq!(error_of(&refused)["code"], "socket.no_daemon", "{refused}");
+
     let (code, created) = chat_json(
-        chief(),
+        from_shell(),
         &[
             "new",
             "--workspace",
-            &workspace,
+            &app_workspace,
             "--cwd",
             work.to_str().unwrap(),
             "--",
@@ -1027,13 +1139,35 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let info = Acp::connect(&daemon).call("_acpmux/info", json!({"sessionId": started}));
     assert!(info.get("error").is_none(), "{info}");
 
-    let (code, state) = chat_json(chief(), &["state", &started]);
+    let mut from_terminal = from_shell();
+    from_terminal.env("CMUX_TUI_SOCKET", &shell.socket);
+    let (code, state) = chat_json(from_terminal, &["state", &started]);
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], started.as_str(), "{state}");
 
+    // A Chief's socket links take precedence over its running owner daemon.
+    let chief_socket = shell.dir.join("chief.sock");
+    symlink(&daemon.socket, &chief_socket).unwrap();
+    let chief = || {
+        let mut command = shell_command();
+        command
+            .env("CMUX_SOCKET_PATH", &app_socket)
+            .env("CMUX_APP_DAEMON_SOCKET", &chief_socket)
+            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
+        command
+    };
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
-    assert_eq!(sent["result"]["state"], "delivered", "{sent}");
+    // The initial prompt was accepted, but may still be running when the send arrives.
+    // Only the two automatic queue paths are valid. Verify both deliveries below.
+    let result = &sent["result"];
+    assert_eq!(result["chat"], started, "{sent}");
+    assert!(
+        result["state"] == "delivered"
+            || (result["state"] == "queued"
+                && matches!(result["waits_for"].as_str(), Some("queue" | "turn_end"))),
+        "{sent}"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let items = loop {
@@ -1047,12 +1181,15 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let prompts = items_of(&items, "user");
+    assert_eq!(prompts.len(), 2, "{items:?}");
     assert_eq!(prompts[0]["text"], "hello from chief", "the chat's own prompt: {items:?}");
     assert_eq!(prompts[0]["origin"], Value::Null, "{items:?}");
     assert_eq!(prompts[1]["origin"], "agent_message", "a send is another agent's: {items:?}");
     assert!(prompts[1]["text"].as_str().unwrap().contains("and one more"), "{items:?}");
 
-    let (code, stopped) = chat_json(chief(), &["interrupt", &started]);
+    let mut paired = from_shell();
+    paired.arg("--socket").arg(&daemon.socket);
+    let (code, stopped) = chat_json(paired, &["interrupt", &started]);
     assert_eq!(code, Some(0), "{stopped}");
 }
 
@@ -1065,7 +1202,7 @@ fn a_caller_sends_to_a_restored_chat_no_tab_has_shown() {
     let daemon = machine("chat-restored");
     let workspace = workspace(&daemon);
     let app_socket = daemon.dir.join("app.sock");
-    fake_app_with_acpmux(&app_socket, daemon.dir.join("acpmux/acpmux.sock"));
+    fake_app_with_acpmux(&app_socket, Some(daemon.dir.join("acpmux/acpmux.sock")), None);
     let chief = || {
         let mut command = cmux(&daemon, None);
         command.env("ACPMUX_SOCKET", daemon.dir.join("chief-home/acpmux.sock"));

@@ -5,13 +5,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The Markdown tab's omnibar is the browser's row with Back, Forward and Reload
 /// (plans/cmux-next/markdown-omnibar-DESIGN.md section 2b): the page's history message reaches the
 /// host, the buttons follow it, and each button runs its action on the tab.
-@MainActor @Suite struct MarkdownOmnibarNavigationTests {
+@MainActor @Suite(.closesItsWindows) struct MarkdownOmnibarNavigationTests {
     private final class Host: FilePageHosting {
         var history: [(canBack: Bool, canForward: Bool)] = []
         var showsOmnibar: Bool { true }
@@ -81,6 +82,20 @@ import Testing
         forward.performClick(nil)
         reload.performClick(nil)
         #expect(ran == ["back", "forward", "reload"])
+    }
+
+    /// Lucas 2026-12-05, of the repo chip at the bar's end ("cmux · main ?"): "for files in the omnibar we should not
+    /// display this". The file's git place stays in the Share menu.
+    @Test func theBarShowsNoRepoChip() async throws {
+        let bar = MarkdownOmnibarBar(suggestionEngine: OmniboxSuggestionEngine(), actions: MarkdownOmnibarActions(
+            open: { _, _ in }, returnFocus: {}, liveLink: { _ in nil }, openInBrowser: { _ in },
+            back: {}, forward: {}, reload: {}))
+        bar.show(URL(fileURLWithPath: #filePath)) // a file in a git checkout, where the tests run in one
+        for _ in 0..<200 where bar.location == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(bar.location != nil, "git answered")
+        let chip = try #require(bar.toolbar.addressBar.badges.arrangedSubviews.first { $0 is MachineBadgeView })
+        #expect(chip.isHidden)
+        #expect(bar.toolbar.addressBar.machineBadgeMenu == nil)
     }
 
     @Test func theRowIsTheBrowserToolbarsHeight() {

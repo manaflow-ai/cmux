@@ -8,7 +8,7 @@ use super::*;
 /// A hub on the stand-in agent, which titles no chat itself, with no generated titles.
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake], "env": {"FAKE_ECHO_GUIDANCE": "1"}}}, "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
@@ -175,7 +175,7 @@ async fn context_inventory_fresh_fork_of_a_legacy_chat_captures_local_guidance()
         meta.cmux_context_delivered = true;
         meta.status = SessionStatus::Running;
         // A working adapter without native forking reconstructs from the mux log.
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let fork = hub.fork(&parent, None, None, Default::default(), None, None, true).await.unwrap();
     let meta = fork.meta();
@@ -214,7 +214,7 @@ async fn context_inventory_a_fork_into_another_folder_sends_that_folders_instruc
         let mut meta = parent.meta.lock().unwrap();
         assert!(meta.cmux_context_delivered);
         meta.status = SessionStatus::Running;
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let fork = hub
         .fork(&parent, None, Some(child_dir.path().into()), Default::default(), None, None, true)

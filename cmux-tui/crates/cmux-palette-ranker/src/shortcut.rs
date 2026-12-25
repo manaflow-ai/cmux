@@ -189,7 +189,26 @@ fn stroke(mut modifiers: u8, key: Key) -> Stroke {
 }
 
 /// The strokes a query names, or nothing when it is not a shortcut query.
+/// Fast zero-alloc check for ASCII queries: a shortcut query must name at least one modifier
+/// word, so plain text queries skip tokenizing and heap allocations on every keystroke.
+fn has_ascii_modifier(query: &str) -> bool {
+    query.split(|c: char| is_js_space(c) || c == '+' || c == '-').any(|word| {
+        word.eq_ignore_ascii_case("ctrl")
+            || word.eq_ignore_ascii_case("control")
+            || word.eq_ignore_ascii_case("ctl")
+            || word.eq_ignore_ascii_case("opt")
+            || word.eq_ignore_ascii_case("option")
+            || word.eq_ignore_ascii_case("alt")
+            || word.eq_ignore_ascii_case("shift")
+            || word.eq_ignore_ascii_case("cmd")
+            || word.eq_ignore_ascii_case("command")
+    })
+}
+
 pub(crate) fn parse_query(query: &str) -> Option<Vec<Stroke>> {
+    if query.is_ascii() && !has_ascii_modifier(query) {
+        return None;
+    }
     let mut strokes = Vec::new();
     let mut modifiers = 0;
     let mut named_modifier = false;
@@ -204,7 +223,7 @@ pub(crate) fn parse_query(query: &str) -> Option<Vec<Stroke>> {
         if (token == "+" || token == "-")
             && modifiers != 0
             && at + 1 < tokens.len()
-            && tokens[..at].last().is_some_and(|last| modifier(last).is_some())
+            && tokens.get(..at).and_then(|s| s.last()).is_some_and(|last| modifier(last).is_some())
         {
             continue;
         }

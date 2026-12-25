@@ -38,6 +38,7 @@ import argparse
 import datetime
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
@@ -60,7 +61,9 @@ VM_SERVICES = ("cmux-vm-production", "cmux-vm-staging")
 SERVICES = ("cmux-platform-production", "cmux-platform-staging", "cmux-platform-development") + VM_SERVICES
 PAGES = base.PAGES
 MAX_ROWS = base.MAX_ROWS
-ID_INPUT = re.compile(r"^(vm|team)_[A-Za-z0-9_-]{1,64}$")
+# `m_...` is a Cloud v2 machine (cmux-platform workers/cmux-cloud-v2, mounted in the platform Worker, so its lines are
+# in the same Workers Logs): it names itself in `machine`, as a vm_ line does.
+ID_INPUT = re.compile(r"^(vm|team|m)_[A-Za-z0-9_-]{1,64}$")
 # `team_of:vm_...` reads the team that the machine's own lines name. A team read needs the platform's team id, and the
 # id a caller holds can be another namespace's: run 46158958288 (staging, 2026-11-28 15:16Z) read team_968c... and
 # scanned 0 events (hq#37691) while vm_f53516...'s own lines named a different team (h:b32ab6f3bd99, hq#37638), so the
@@ -163,6 +166,7 @@ PLATFORM_MSGS = frozenset({
     "cloud.fold.read_failed",
     "cloud.fold.skipped",
     "cloud.fork_snapshot_delete_failed",
+    "cloud.guest.up",
     "cloud.idle.kept",
     "cloud.idle.pause_not_sent",
     "cloud.idle.policy_read_failed",
@@ -216,6 +220,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.pass.abandoned",
     "cloud.pass.slow",
     "cloud.pause.page_cache",
+    "cloud.pause.trace",
+    "cloud.pause.watchdog_hold",
     "cloud.person_layer.expired",
     "cloud.platform_stop_allocations_failed",
     "cloud.pool.cleared",
@@ -258,6 +264,11 @@ PLATFORM_MSGS = frozenset({
     "cloud.submit.cut_off",
     "cloud.usage.report_failed",
     "cloud.usage.reported",
+    # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
+    # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
+    # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    "cloud.v2.owner_resume",
+    "cloud.v2.resume",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -278,6 +289,8 @@ PLATFORM_MSGS = frozenset({
     "environment encryption configuration is invalid; secrets are refused",
     "environment.activity.failed",
     "error",
+    # One line per request the Worker answers (cmux-platform RequestLog.ts): its method, route shape and status.
+    "http.request",
     "extensions.crawl",
     "extensions.link_deferred",
     "grant check",
@@ -384,6 +397,7 @@ PLATFORM_MSGS = frozenset({
     "mcp_servers.connect_started",
     "mcp_servers.oauth_failed",
     "mcp_servers.removed",
+    "memory.error",
     "mesh.device.delete_pending",
     "mesh.device.delete_refused",
     "mesh.device.enrolled",
@@ -493,6 +507,93 @@ PLATFORM_MSGS = frozenset({
     "workspace machine: extra machine not deleted",
     "workspace machine: machine with internet for an offline chat not deleted",
     "workspace machine: platform scope not written",
+    # Added from cmux-platform main d5621a0b (2026-12-07): these 84 were dropped as `unlisted`, among them
+    # cloud.machine.inbound_repause_confirmed, so a read of a spare that never turned ready (production 2026-12-06
+    # 06:02Z) dropped 10 lines about that team's machines.
+    "breakglass",
+    "cloud exec direct grant failed",
+    "cloud machine credential",
+    "cloud ssh endpoint",
+    "cloud.abuse.hold",
+    "cloud.abuse.hold.refused",
+    "cloud.abuse.release",
+    "cloud.billing.classic_link_failed",
+    "cloud.census.capacity_fallback_failed",
+    "cloud.census.running_builds_failed",
+    "cloud.census.running_updaters_failed",
+    "cloud.census.transitional_failed",
+    "cloud.create.claim_threw",
+    "cloud.create.edge_rule_remake",
+    "cloud.create.rules_reused",
+    "cloud.create.threw",
+    "cloud.create.unanswered",
+    "cloud.create.unanswered_settled",
+    "cloud.egress.limit.over",
+    "cloud.egress.limit.refused",
+    "cloud.idle.alarm_failed",
+    "cloud.idle.pause_update_answered",
+    "cloud.idle.pause_update_check",
+    "cloud.idle_backstop.applied",
+    "cloud.image.follow.handed",
+    "cloud.lockdown.read_failed",
+    "cloud.machine.delete_retried",
+    "cloud.machine.edge_dns_gave_up",
+    "cloud.machine.inbound_repause_confirmed",
+    "cloud.machine.person_repause_held",
+    "cloud.machine.provider_reconciled",
+    "cloud.machine.rollout_ring",
+    "cloud.machine.running_seconds.failed",
+    "cloud.machine.ssh_carrier_no_wake",
+    "cloud.machine.vm_deleted",
+    "cloud.machine_resize",
+    "cloud.network.observe",
+    "cloud.paid_dry_run.set",
+    "cloud.pause.disk_clean",
+    "cloud.pause.stranded",
+    "cloud.pool.credit_minutes",
+    "cloud.prewarm_wake",
+    "cloud.prewarm_wake_failed",
+    "cloud.route_test.refused",
+    "cloud.snapshot.watchdog_hold",
+    "cloud.spare.prestart",
+    "cloud.spare.prestart_failed",
+    "cloud.spare.prestart_skip",
+    "cloud.start.waited_pausing",
+    "cloud.transitional.overdue",
+    "cloud.wake_echo.sockets",
+    "hub.stripe_oauth_refresh_failed",
+    "hub.vault_revoke_failed",
+    "hub.vault_revoke_skipped",
+    "inference.credits.checkout_failed",
+    "inference.credits.refund_failed",
+    "inference.credits.spend_failed",
+    "inference.gateway_busy",
+    "inference.gateway_token_lapsed",
+    "inference.provider.balance_empty",
+    "machine autosize note failed",
+    "machine.exec",
+    "machine.exec.other_token",
+    "machine.join_store_retried",
+    "machine.join_store_unavailable",
+    "machine.message.undelivered",
+    "machines.spare.fill_hedge_failed",
+    "machines.spare.kept_image",
+    "machines.spare.pending",
+    "machines.spare.resume_hedged",
+    "mesh device evicted",
+    "mesh.carrier.stale_answer",
+    "mesh.device.enroll_wait",
+    "mesh.device.intent_stuck_revoked",
+    "scim.roles_synced",
+    "team vm retire sync failed",
+    "team_scim.roles_set",
+    "tokens.leak_mail",
+    "triggers.email",
+    "turn rewind restore mismatch",
+    "vault.chat_value_kept",
+    "vault.launch_value_kept",
+    "web session",
+    "workspace_machine.ensure",
 })
 
 INT, TOKEN, ID = base.INT, base.TOKEN, base.ID
@@ -538,13 +639,30 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
                  "carried": INT,
                  # cloud.spare.no_shape (cmux-platform#2882): the size a create no spare shape fits asked for.
-                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT}
+                 "cpu": INT, "memory_mb": INT, "disk_mb": INT, "named": INT,
+                 # "cloud machine guest call" (cmux-platform MachineGuest.ts GuestTiming): the route's sign-in, the
+                 # CloudDO or direct-exec call, and inside it the membership check, fence, wake, guest-ready hold,
+                 # driver setup, VM lookup and the VM API exec; then cmux-vm's own steps on that exec's answer (its
+                 # Server-Timing: own = rate limit and ownership read side by side, connect inside read, upstream the
+                 # provider). Before this the line read only total_ms and wake_ms (staging 2026-12-04: a 647 ms exec
+                 # with nothing to say where it went).
+                 "auth_ms": INT, "rpc_ms": INT, "member_ms": INT, "fence_ms": INT, "guest_wait_ms": INT,
+                 "driver_ms": INT, "find_ms": INT, "exec_ms": INT, "calls": INT, "reused": INT, "own_ms": INT,
+                 "rate_ms": INT, "read_ms": INT, "connect_ms": INT, "upstream_ms": INT,
+                 # cloud.guest.up (cmux-platform GuestReach.ts): the came-up probe's tries until the guest answered.
+                 "tries": INT,
+                 # cloud.v2.owner_resume and cloud.v2.resume (cmux-platform#3676): a wake's steps, each in ms.
+                 "call_ms": INT, "join_ms": INT, "bind_ms": INT, "vm_api_ms": INT, "provider_ms": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
 # cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
+                "rehold", "resumed", "answered",
+                # cloud.v2.resume: the wake was asked again after a draw of credits.
+                "credits")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
@@ -552,11 +670,11 @@ STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
 # cloud.approval.run (cmux-platform#2295) carries an approved create's value.timings steps the same way.
 TRACE_MSGS = frozenset({"cloud.create.submit", "cloud.create.trace", "cloud.start.submit", "cloud.start.trace",
-                        "cloud.approval.run"})
+                        "cloud.approval.run", "cloud.pause.trace"})
 TRACE_STEPS = frozenset({
     "adopt", "answer", "attach_network", "bind_committed", "bind_file", "bind_wait", "budget", "carrier", "claim_prep",
     "driver", "edge", "ensure", "entitlements", "images", "needs_rule", "network", "plan_read", "power",
-    "prepare_network", "principal", "provider", "rate_limit", "real_state", "resources", "scaler", "setup", "spare_claim",
+    "pre_steps", "prepare_network", "principal", "provider", "rate_limit", "real_state", "resources", "scaler", "setup", "spare_claim",
     "stale_submit", "submit", "vm_api",
 })
 
@@ -594,7 +712,11 @@ def trace_steps(steps):
 # `call` and `verify` are our VM API calls' wall time, `provider` the provider's own ms when the VM API names it. Without
 # it a slow start reads only `power` (production 2026-11-26 22:42-23:42Z: 121058, 36714 and 32351 ms, all `power`), and
 # whether cmux-vm or the provider held the time cannot be told apart.
-POWER_SPLIT = ("find_ms", "call_ms", "verify_ms", "provider_ms")
+# cmux-vm's own steps inside the call (cmux-platform Driver.ts PowerTiming own_ms, rate_ms, read_ms, connect_ms,
+# admit_ms) are kept too: a start whose call took 428-926 ms with the provider at 75-446 ms (staging 2026-12-04) could
+# not say whether the rest was cmux-vm's rate limit, its ownership read or its admission.
+POWER_SPLIT = ("find_ms", "call_ms", "verify_ms", "provider_ms", "own_ms", "rate_ms", "read_ms", "connect_ms",
+               "admit_ms")
 
 
 # A start trace's `kind`, who the start was for (cmux-platform CloudCore.ts startKind: a person's, CLOUD_SPARE_RUNNING_MS's
@@ -1005,6 +1127,13 @@ def edge_dns_guest(g):
     return out
 
 
+# cloud.idle.kept's `rule` (whose idle window the machine has), `made` (what made it) and the owner window's bands.
+IDLE_KEPT_RULE = frozenset("never never_no_backstop owner_window deployment".split())
+IDLE_KEPT_MADE = frozenset(
+    "platform fleet standby unclaimed_spare claimed_spare workflow lane agent person app fork cloud_v2 unsaid".split())
+WINDOW_BANDS = ((900, "lt15m"), (3_601, "le1h"), (86_401, "le24h"))
+
+
 def idle_kept(j):
     """cloud.idle.kept's typed projection: why, a timer_only flag for `workload`, the daemon version and a running
     band. The line's team and machine are ids and its process, port and timer names are the guest's own words: only
@@ -1039,6 +1168,12 @@ def idle_kept(j):
         a = j.get("active_s")
         if isinstance(a, int) and not isinstance(a, bool) and a >= 0:
             out["active"] = next((band for limit, band in ACTIVE_BANDS if a < limit), "ge1h")
+    for k, words in (("rule", IDLE_KEPT_RULE), ("made", IDLE_KEPT_MADE)):
+        if k in j:
+            out[k] = j[k] if isinstance(j[k], str) and j[k] in words else "other"
+    w = j.get("window_s")
+    if isinstance(w, int) and not isinstance(w, bool) and w > 0:
+        out["window"] = next((band for limit, band in WINDOW_BANDS if w < limit), "gt24h")
     d = j.get("daemon")
     if isinstance(d, str) and DAEMON_VERSION.match(d):
         out["daemon"] = base.tag(d) if base.ID_LIKE.search(d) else d
@@ -1062,6 +1197,9 @@ WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deploym
 # cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
 # reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
 MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
+# memory.error op: the request method when the credential or membership check failed (upper case, so TOKEN
+# drops it), else the store route that failed.
+MEMORY_ERROR_OPS = frozenset({"GET", "PUT", "POST", "DELETE", "HEAD", "tree", "watch", "batch", "history", "file"})
 
 
 def work_machine(j):
@@ -1103,7 +1241,7 @@ VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
                "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs",
-               "admitMs")
+               "admitMs", "reattachMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
@@ -1436,6 +1574,10 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 # company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
 # 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
 OWNER_KINDS = frozenset({"ours", "user"})
+# Who asked a carrier delete, when a client named itself (cmux-platform Cloud.ts DELETE_REQUESTERS, sent as
+# /v1/machines/{id}?requested_by=): `cli_stuck_start` is the CLI deleting a machine whose start never came up. The
+# reader dropped the field, so a 7-day count could not tell that path from a person's delete; another word reads `other`.
+DELETE_REQUESTERS = frozenset({"cli_stuck_start"})
 
 
 # machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
@@ -1480,6 +1622,81 @@ def machine_event(j):
     return out
 
 
+# Cloud v2's own JSON lines (cmux-platform workers/cmux-cloud-v2): the model route probe of a chat start
+# (modelAccess.ts: `cv2.model_access.refused` when its route never answered, `cv2.model_access.edge_kick` when it
+# kicked the guest's resolver) and the durable idle sweep (idlePause.ts: `cv2.idle.*`). Nobody could read them: a
+# move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
+# and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
+CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
+                        "cv2.idle.error", "cv2.before_session"})
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
+CV2_WHY_MAX = 8
+
+
+def cv2_host_kind(host):
+    """Which kind of name the route's host is: none, the platform's internal edge name, or another; never the name."""
+    if not isinstance(host, str) or host in ("", "none"):
+        return "none"
+    return "cmux_internal" if host.endswith(".cmux.internal") else "other"
+
+
+def cv2_event(j):
+    """A Cloud v2 line: its event, the machine hashed, typed counters and tokens, and the route host's facts as kinds."""
+    out = {"event": j["event"]}
+    machine = base.typed(ID, j.get("machine"))
+    if machine is not None:
+        out["machine"] = machine
+    for k in CV2_INTS:
+        v = base.typed(INT, j.get(k))
+        if v is not None:
+            out[k] = v
+    for k in CV2_TOKENS:
+        v = base.typed(TOKEN, j.get(k))
+        if v is not None:
+            out[k] = v
+    why = j.get("why")
+    if isinstance(why, str):
+        words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]
+        if words and all(w is not None for w in words):
+            out["why"] = words
+    # The guest's view of the route's host (modelAccess.ts readEdge: host, addr, curl, hosts, up as strings): kinds and
+    # numbers leave, the name and the address stay on the machine.
+    if "host" in j:
+        out["host_kind"] = cv2_host_kind(j.get("host"))
+    if isinstance(j.get("addr"), str):
+        out["addr_kind"] = edge_dns_addr_kind(j["addr"])
+    for k, name in (("curl", "curl"), ("hosts", "hosts_lines"), ("up", "up_s")):
+        v = j.get(k)
+        if isinstance(v, str) and CV2_DIGITS.match(v):
+            out[name] = int(v)
+    return out
+
+
+# RequestLog.ts routeOf: the platform's own route words, any other segment ":", and "…" past its last kept segment.
+HTTP_ROUTE = re.compile(r"/|(?:/(?:[a-z0-9_.-]{1,48}|:|…)){1,13}")
+
+
+def http_request(j):
+    """http.request's typed projection: the method, status and route shape of a refused or failed request (400 and up),
+    and only `ok` for any other, so an hour's rows stay few while the total still counts every request. `ms` differs on
+    every line and would split the counts; a route off the platform's shape, or one with an id in it, reads "other"."""
+    out = {"msg": "http.request"}
+    status = j.get("status")
+    if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        return {**out, "refused": "unknown"}
+    if status < 400:
+        return {**out, "refused": "no"}
+    route, method = j.get("route"), j.get("method")
+    ok = isinstance(route, str) and HTTP_ROUTE.fullmatch(route) and not any(base.ID_LIKE.search(seg) for seg in route.split("/"))
+    out.update(refused="yes", http=str(status), method=method if method in base.METHODS else "OTHER",
+               route=route if ok else "other")
+    if j.get("threw") is True:
+        out["threw"] = True
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1492,6 +1709,8 @@ def public_log(j):
         return machine_event(j), None
     if "msg" not in j and j.get("event") in CENSUS_EVENTS:
         return census_event(j), None
+    if "msg" not in j and j.get("event") in CV2_EVENTS:
+        return cv2_event(j), None
     if "msg" not in j and "event" not in j and j.get("forum") in FORUM_ROWS:
         return forum_row(j), None
     msg = j.get("msg")
@@ -1499,6 +1718,8 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "http.request":
+        return http_request(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1512,6 +1733,11 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    if msg == "cloud.machine.woken_behind_ledger":
+        for k in ("quick_wakes", "held_ms"):
+            v = base.typed(INT, j.get(k))
+            if v is not None:
+                out[k] = v
     # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
     if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
         out["budget"] = j["budget"]
@@ -1527,6 +1753,8 @@ def public_log(j):
             out["power"] = power
     if msg == "mesh.authority.unavailable" and "op" in j:
         out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
+    if msg == "memory.error" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MEMORY_ERROR_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
@@ -1551,6 +1779,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "cloud.carrier.delete" and "requested_by" in j:
+        out["requested_by"] = j["requested_by"] if j["requested_by"] in DELETE_REQUESTERS else "other"
     if msg == "inference.gateway_token_stale" and "route" in j:
         out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
@@ -1593,7 +1823,12 @@ VM_MSGS = frozenset({
     # The agent-key reaper's run report (workers/cmux-vm src/agents/reaper.ts runAgentReaper): VMs it deleted for keys
     # that expired or were revoked. A user's machine that vanished could be one of them, and no read counted them.
     "cmux-vm agent reaper",
+    # A person's start the 1 s hedge sent again (workers/cmux-vm src/upstream/live.ts hedgedStart): with its VM state and
+    # resend count, a slow resume reads as a resent start or as one slow provider call. Before, the line was dropped.
+    "cmux-vm start resent: the first start is unanswered and the VM has not started",
 })
+# The resent start's VM state (the provider's fixed state words) and its resend number.
+VM_START_STATES = frozenset({"paused", "stopped", "starting", "pausing"})
 # The agent reaper report's counts (ReapReport), kept as ints.
 VM_REAPER_COUNTS = ("agentKeys", "vmsDeleted", "identitiesRevoked", "failures")
 VM_LEVELS = frozenset({"DEBUG", "INFO", "WARN", "ERROR", "FATAL"})
@@ -1664,6 +1899,11 @@ def vm_log(text):
     # Why a dependency call threw, as one of workers/cmux-vm/src/handlers/common.ts failureClass's fixed words.
     if pairs.get("cause_class") in VM_CAUSE_CLASSES:
         out["cause_class"] = pairs["cause_class"]
+    if msg.startswith("cmux-vm start resent"):
+        if pairs.get("state") in VM_START_STATES:
+            out["state"] = pairs["state"]
+        if re.fullmatch(r"[0-9]", pairs.get("resend") or ""):
+            out["resend"] = int(pairs["resend"])
     if msg == "cmux-vm agent reaper":
         for k in VM_REAPER_COUNTS:
             if re.fullmatch(r"[0-9]{1,6}", pairs.get(k) or ""):
@@ -1749,7 +1989,8 @@ def unique_identity_fields(pairs):
 
 def id_kind(ident):
     m = ID_INPUT.fullmatch(ident) if isinstance(ident, str) else None
-    return m.group(1) if m else None
+    # A Cloud v2 machine (m_...) is a machine read: its lines name it in the machine fields.
+    return ("vm" if m.group(1) == "m" else m.group(1)) if m else None
 
 
 def identity_values(event, keys):
@@ -1901,7 +2142,7 @@ COUNT_DAYS_MAX = 7
 COUNT_NEEDLES_MAX = 8
 # A count walks its days in chunks of COUNT_CHUNK_MINUTES and halves a chunk whose read filled PAGES pages, down to
 # COUNT_SPLIT_MIN_MINUTES (then that chunk counts as cut). A window read is capped at 60 minutes, so a 7-day count of
-# the machines each delete path removed (2026-11-29, Leo: "damn we cant be having machines vanish esp from users")
+# the machines each delete path removed (2026-11-29, Leo: "we cant be having machines vanish esp from users")
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
@@ -1987,7 +2228,7 @@ def count_totals(by_needle, days):
     return head, out[:MAX_ROWS]
 
 
-def count_main(args, service, needles):
+def count_main(args, service, needles, gaps=False):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2013,6 +2254,8 @@ def count_main(args, service, needles):
     def read(a, b, needle):
         return fetch(token, service, a, b, needle)
 
+    if gaps:
+        needles = list(GAP_KINDS)
     by_needle = {}
     for needle in needles:
         events, reads, cut = [], 0, 0
@@ -2022,13 +2265,108 @@ def count_main(args, service, needles):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
-    head, rows = count_totals(by_needle, days)
+    if gaps:
+        per, rows = gap_rows(by_needle)
+        head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "kept_any": bool(rows),
+                "rows_cut": False}
+    else:
+        head, rows = count_totals(by_needle, days)
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
-        "service": service, "id_kind": COUNT, "id": COUNT, "range_utc": [started, days],
+        "service": service, "id_kind": GAPS if gaps else COUNT, "id": GAPS if gaps else COUNT, "range_utc": [started, days],
         "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0
+
+
+GAPS = "gaps"
+# `gaps`: each machine's pauses and wakes over whole days, for the RFD 0017 pause-policy replay (Leo, 2026-12-04: "say
+# like some sort of exponential or whtaever good timing heuristics for how paused and how resumed things go"). Each
+# machine is a row named only by its index in the run; its events are seconds since the previous one and a one-letter
+# kind, so no id, team or clock time leaves the run. A wake with `paused_for_ms` uses that logged pause duration even
+# when failed starts were interleaved. The needles are fixed: every pause (CloudCore tells its pausing notice before
+# each pause call), each wake the platform logs with the machine, a person's first reply after a start, and the
+# provider's failed start calls (a capacity refusal is one).
+GAP_KINDS = {
+    "cloud.machine.pausing_told": "p",
+    "cloud.machine.woken_behind_ledger": "i",
+    "cloud.machine.ledger_wake": "l",
+    "cloud.machine.exec_wake": "e",
+    "cloud.parked_wake": "k",
+    "cloud.parked_wake_failed": "K",
+    "cloud.start.first_reply": "s",
+    "cloud.machine.person_pause_rewoken": "r",
+    "cloud provider call failed": "f",
+}
+GAPS_EVENTS_PER_ROW = 2500
+CAPACITY_TEXT = re.compile(
+    r"capacity|HTTP\s+429|QueueFull|queue[ _-]*full|no[ _-]+room|provider[._ -]+unavailable|"
+    r"startVm\s+\(\s*no response\s*\)", re.IGNORECASE)
+
+
+def gap_event(e, needle):
+    """(machine id, ms, kind, pause_ms) of one event, or None when it is ambiguous or malformed."""
+    j = base.console_line(e)
+    if not isinstance(j, dict) or j.get("msg") != needle:
+        return None
+    machine_values = identity_values(e, ID_KEYS["vm"])
+    if (not machine_values or any(value != machine_values[0] for value in machine_values[1:]) or
+            not isinstance(machine_values[0], str) or id_kind(machine_values[0]) != "vm"):
+        return None
+    machine = machine_values[0]
+    ts = base.dig(e, "timestamp")
+    if ts is None:
+        ts = base.dig(e, "$metadata", "timestamp")
+    if (not isinstance(ts, (int, float)) or isinstance(ts, bool) or not math.isfinite(ts) or ts < 0):
+        return None
+    kind = GAP_KINDS[needle]
+    pause_ms = None
+    if kind == "f":
+        if j.get("op") != "start":
+            return None
+        # A capacity refusal is `F` (cmux-vm's 429, a full create queue, no room, or a start the provider did not
+        # answer: production 2026-11-27..12-04 logged these as cloud.provider.unavailable with that text); any other
+        # failed start call is `f`.
+        code, error = j.get("code"), j.get("error")
+        text = f"{code if isinstance(code, str) else ''} {error if isinstance(error, str) else ''}"
+        kind = "F" if CAPACITY_TEXT.search(text) else "f"
+    elif kind in ("i", "l", "e", "k") and j.get("ok") is False:
+        kind = kind.upper()
+    if kind == "i":
+        value = j.get("paused_for_ms")
+        if (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0):
+            pause_ms = int(value)
+    return machine, int(ts), kind, pause_ms
+
+
+def gap_rows(by_needle):
+    """(per-needle counts, rows): each machine's events in time order, as `<seconds since previous><kind>` tokens."""
+    per, seen, timelines = {}, set(), {}
+    for needle, (events, reads, cut) in by_needle.items():
+        kept = 0
+        for e in events:
+            eid = base.dig(e, "$metadata", "id")
+            if isinstance(eid, str):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+            g = gap_event(e, needle)
+            if g is None:
+                continue
+            kept += 1
+            timelines.setdefault(g[0], []).append((g[1], g[2], g[3]))
+        per[needle] = {"events": kept, "reads": reads, "chunks_cut": cut}
+    rows = []
+    for index, (_, evs) in enumerate(sorted(timelines.items(), key=lambda kv: min(t for t, _, _ in kv[1]))):
+        evs.sort()
+        prev, toks = evs[0][0], []
+        for t, k, pause_ms in evs:
+            delta = pause_ms if pause_ms is not None else t - prev
+            toks.append(f"{delta // 1000}{k}")
+            prev = t
+        for part in range(0, len(toks), GAPS_EVENTS_PER_ROW):
+            rows.append({"m": index, "part": part // GAPS_EVENTS_PER_ROW, "e": " ".join(toks[part:part + GAPS_EVENTS_PER_ROW])})
+    return per, rows
 
 
 def query(token, service, frm, to, offset=None, needle=None):
@@ -2093,16 +2431,22 @@ def main():
     ident = given(args.ident, "id")
     team_of = TEAM_OF.fullmatch(ident) if isinstance(ident, str) else None
     resolve_from = team_of.group(1) if team_of else None
-    kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
-    if service in VM_SERVICES and kind not in (WINDOW, COUNT):
-        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
-    if kind is None:
-        sys.exit("id: an exact vm_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
     if not needles:
         sys.exit("needles: at least one search term is required")
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
+    if ident == GAPS:
+        if service in VM_SERVICES:
+            sys.exit("id: `gaps` reads cmux-platform's own lines")
+        if needles != [GAPS]:
+            sys.exit("needles: `gaps` requires the fixed literal `gaps`")
+        return count_main(args, service, [], gaps=True)
+    kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
+    if service in VM_SERVICES and kind not in (WINDOW, COUNT):
+        sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
+    if kind is None:
+        sys.exit("id: an exact vm_, m_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     if kind == COUNT:
         if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
             sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")

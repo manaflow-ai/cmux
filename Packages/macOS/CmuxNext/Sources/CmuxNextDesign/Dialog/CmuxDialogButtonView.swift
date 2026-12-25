@@ -35,6 +35,10 @@ public final class CmuxDialogButtonView: ClickableButton {
     let keycapStyle: CmuxDialogKeycapStyle
     /// Draws the button in this state whatever the pointer does (the Keycap Playground's hover and pressed rows).
     var previewState: CmuxDialogButtonLook.State? { didSet { refresh() } }
+    /// A keycap button's title without the keycap's room.
+    private var plainTitle = NSAttributedString()
+    /// The button's height constraint (updated by ``setButtonHeight(_:)``).
+    private var heightConstraint: NSLayoutConstraint?
     /// The button's corner: rounder with a keycap, so the plate inside keeps one inset all round.
     private var cornerRadius: CGFloat {
         keycapView == nil ? CmuxDialogMetrics.buttonCornerRadius : CmuxDialogMetrics.keycapButtonCornerRadius
@@ -76,7 +80,9 @@ public final class CmuxDialogButtonView: ClickableButton {
         setAccessibilityLabel(button.title)
         // VoiceOver reads the key after the title; the label stays the title (automation finds it).
         setAccessibilityHelp(hint?.spokenName)
-        heightAnchor.constraint(equalToConstant: keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight).isActive = true
+        let height = heightAnchor.constraint(equalToConstant: keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight)
+        height.isActive = true
+        heightConstraint = height
         focusRing.borderWidth = Self.focusRingWidth
         focusRing.isHidden = true
         focusGap.borderWidth = Self.focusGapWidth
@@ -136,34 +142,51 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
-    /// Space presses the focused button (Return always presses the default).
+    /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
+    public override func accessibilityPerformPress() -> Bool {
+        guard !button.personOnly else { return false }
+        return super.accessibilityPerformPress()
+    }
+
+    /// Space presses the focused button (Return always presses the default), except for
+    /// `personOnly` buttons which require a hardware mouse click by the person.
     public override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " { performClick(nil) } else { super.keyDown(with: event) }
+        if event.charactersIgnoringModifiers == " " {
+            if !button.personOnly { performClick(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Overrides the button's height (for example, a 34 pt full-width primary CTA or 30 pt sheet footer button).
+    public func setButtonHeight(_ height: CGFloat) {
+        heightConstraint?.constant = height
+        invalidateIntrinsicContentSize()
     }
 
     public override var intrinsicContentSize: NSSize {
-        let size = attributedTitle.size()
+        let size = titleSize
+        let defaultHeight = keycapView == nil ? CmuxDialogMetrics.buttonHeight : CmuxDialogMetrics.keycapButtonHeight
+        let height = heightConstraint?.constant ?? defaultHeight
         if keycapView != nil {
             // The title carries the keycap's room as trailing kern (``keycapRoom``): centered, it sits at the leading inset.
             return NSSize(width: max(ceil(size.width) + CmuxDialogMetrics.keycapLeading * 2, CmuxDialogMetrics.buttonMinWidth),
-                          height: CmuxDialogMetrics.keycapButtonHeight)
+                          height: height)
         }
         return NSSize(width: max(ceil(size.width) + Metrics.space4 * 2, CmuxDialogMetrics.buttonMinWidth),
-                      height: CmuxDialogMetrics.buttonHeight)
+                      height: height)
     }
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     public override func mouseEntered(with event: NSEvent) { isHovering = true }
     public override func mouseExited(with event: NSEvent) { isHovering = false }
 
     public override func layout() {
+        centerTitle()
         super.layout()
         // AppKit may replace a button's backing layer after init: the ring follows the current one.
         if let layer, focusRing.superlayer !== layer {
@@ -240,10 +263,8 @@ public final class CmuxDialogButtonView: ClickableButton {
             if let keycapView {
                 keycapView.paint(ink: look.title.nsColor, glyph: look.keyHint.nsColor)
                 let title = NSMutableAttributedString(string: button.title, attributes: [.foregroundColor: look.title.nsColor, .font: font])
-                if title.length > 0 {
-                    title.addAttribute(.kern, value: keycapRoom(keycapView), range: NSRange(location: title.length - 1, length: 1))
-                }
-                attributedTitle = title
+                plainTitle = title
+                attributedTitle = keyedTitle(title, room: titleRoom(keycapView))
                 invalidateIntrinsicContentSize()
                 needsLayout = true
                 return
@@ -256,6 +277,32 @@ public final class CmuxDialogButtonView: ClickableButton {
 }
 
 extension CmuxDialogButtonView {
+    /// The title with the keycap's room, whether or not this width needs it: the size the button asks for.
+    private var titleSize: NSSize {
+        keycapView.map { keyedTitle(plainTitle, room: keycapRoom($0)).size() } ?? attributedTitle.size()
+    }
+
+    /// The room the title leaves for the keycap at this width: none where a centered title already clears it (a button
+    /// as wide as its card), or the title would sit left of the button's center.
+    private func titleRoom(_ keycap: CmuxDialogKeycapView) -> CGFloat {
+        let side = (bounds.width - ceil(plainTitle.size().width)) / 2
+        return side >= keycapRoom(keycap) + CmuxDialogMetrics.keycapLeading ? 0 : keycapRoom(keycap)
+    }
+
+    private func keyedTitle(_ title: NSAttributedString, room: CGFloat) -> NSAttributedString {
+        guard title.length > 0, room > 0 else { return title }
+        let keyed = NSMutableAttributedString(attributedString: title)
+        keyed.addAttribute(.kern, value: room, range: NSRange(location: title.length - 1, length: 1))
+        return keyed
+    }
+
+    /// Places the title for the width the button was given.
+    private func centerTitle() {
+        guard let keycapView else { return }
+        let title = keyedTitle(plainTitle, room: titleRoom(keycapView))
+        if title != attributedTitle { attributedTitle = title }
+    }
+
     /// The room after the title for the gap and the keycap, less the leading inset: the title and this room,
     /// centered in the button, leave the leading inset before the title and the keycap's inset after the plate.
     fileprivate func keycapRoom(_ keycap: CmuxDialogKeycapView) -> CGFloat {
@@ -285,6 +332,10 @@ enum CmuxDialogMetrics {
     static var subtitleGap: CGFloat { Metrics.space2 }
     static var buttonsGap: CGFloat { 12 * Typography.userScale }
     static var fieldHeight: CGFloat { 24 * Typography.userScale }
+    /// Input height for Settings Phase 1 neutral sheet dialogs (Add Machine, Add a Device).
+    static var neutralFieldHeight: CGFloat { 34 * Typography.userScale }
+    /// Button height for Settings Phase 1 neutral sheet dialog footers.
+    static var neutralButtonHeight: CGFloat { 30 * Typography.userScale }
     static var iconSize: CGFloat { 40 * Typography.userScale }
     static var iconGap: CGFloat { 12 * Typography.userScale }
     /// A floating prompt's header icon, beside its title.

@@ -10,10 +10,16 @@ through the regenerated graph.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import importlib.util
+import io
 import json
+import multiprocessing
+import os
 import re
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -25,6 +31,9 @@ from cmux_next_push_attribution import (MAX_COMMENTED_PRS, failed_jobs, bisect_h
                                          never_passed, should_comment)  # noqa: E402
 import cmux_next_route  # noqa: E402
 from cmux_next_route import MAX_PRIORITY_SUITES, outputs, route  # noqa: E402
+# The router's dependent-suite shard (cmux-infra cmux/scripts/ci/swift_dependent_suites.py), laid from ci-stable once
+# cmux-infra#8667 lands; until then the route keeps the changed suites alone and DependentSuites skips.
+DEPENDENT_SHARD = importlib.util.find_spec("swift_dependent_suites") is not None
 from cmux_next_route import matches as route_matches  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -38,6 +47,154 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 PACKAGE = "Packages/macOS/CmuxNext"
 GRAPH = json.loads((ROOT / PACKAGE / "ci-target-graph.json").read_text(encoding="utf-8"))
+_WORKFLOW_SAFE_CACHE: dict[Path, dict] = {}
+_WORKFLOW_BASE_CACHE: dict[Path, dict] = {}
+
+
+def _load_workflow_safe(path: Path) -> dict:
+    cached = _WORKFLOW_SAFE_CACHE.get(path)
+    if cached is None:
+        import yaml
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        cached = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+        _WORKFLOW_SAFE_CACHE[path] = cached
+    return cached
+
+
+def _load_workflow_base(path: Path) -> dict:
+    cached = _WORKFLOW_BASE_CACHE.get(path)
+    if cached is None:
+        import yaml
+        loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+        cached = yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
+        _WORKFLOW_BASE_CACHE[path] = cached
+    return cached
+
+
+_ROUTE_CACHES_INSTALLED = False
+
+
+def _install_route_caches() -> None:
+    """Memoize read-only ROOT lookups used repeatedly across test cases (never bypassing mocks or non-ROOT paths)."""
+    global _ROUTE_CACHES_INSTALLED
+    if _ROUTE_CACHES_INSTALLED:
+        return
+    _ROUTE_CACHES_INSTALLED = True
+
+    orig_load_graph = cmux_next_route.load_graph
+    orig_tree_inputs = cmux_next_route.tree_input_paths
+    orig_linux_guards = cmux_next_route.linux_guard_tests
+    tree_inputs_cache: list[str] | None = None
+    linux_guards_cache: frozenset[str] | None = None
+    try:
+        import test_execution_registry as _ter
+        orig_load_tree = _ter.load_tree
+    except Exception:
+        _ter = None
+        orig_load_tree = None
+
+    def cached_load_graph(root: Path) -> dict:
+        if root == ROOT:
+            return GRAPH
+        return orig_load_graph(root)
+
+    def cached_tree_input_paths(root: Path) -> list[str]:
+        nonlocal tree_inputs_cache
+        if root == ROOT:
+            if tree_inputs_cache is None:
+                tree_inputs_cache = orig_tree_inputs(root)
+            return list(tree_inputs_cache)
+        return orig_tree_inputs(root)
+
+    def cached_linux_guard_tests(root: Path) -> frozenset[str]:
+        nonlocal linux_guards_cache
+        if root == ROOT and _ter is not None and _ter.load_tree is orig_load_tree:
+            if linux_guards_cache is None:
+                linux_guards_cache = orig_linux_guards(root)
+            return linux_guards_cache
+        return orig_linux_guards(root)
+
+    cmux_next_route.load_graph = cached_load_graph
+    cmux_next_route.tree_input_paths = cached_tree_input_paths
+    cmux_next_route.linux_guard_tests = cached_linux_guard_tests
+
+    if DEPENDENT_SHARD:
+        import swift_dependent_suites as _sds
+        pkg_root = (ROOT / PACKAGE).resolve()
+        orig_swift_text = _sds._swift_text
+        orig_top_level = _sds.top_level_types
+        orig_pkg_declares = _sds.package_declares
+        orig_dependent_suites = _sds.dependent_suites
+        swift_text_cache: dict[Path, str | None] = {}
+        pkg_declares_cache: dict[frozenset[str], set[str]] = {}
+        dep_suites_cache: dict[tuple[tuple[str, ...], frozenset[str], frozenset[str]], list[str]] = {}
+
+        @functools.lru_cache(maxsize=None)
+        def _cached_top_level(text: str) -> tuple[frozenset[str], frozenset[str]]:
+            decl, ext = orig_top_level(text)
+            return frozenset(decl), frozenset(ext)
+
+        def cached_swift_text(path: Path) -> str | None:
+            if path in swift_text_cache:
+                return swift_text_cache[path]
+            try:
+                in_pkg = path.resolve().is_relative_to(pkg_root)
+            except OSError:
+                in_pkg = False
+            if in_pkg:
+                val = orig_swift_text(path)
+                swift_text_cache[path] = val
+                return val
+            return orig_swift_text(path)
+
+        def cached_top_level_types(text: str) -> tuple[set[str], set[str]]:
+            decl, ext = _cached_top_level(text)
+            return set(decl), set(ext)
+
+        def cached_package_declares(root: Path, names: set[str]) -> set[str]:
+            if root == ROOT:
+                key = frozenset(names)
+                if key not in pkg_declares_cache:
+                    pkg_declares_cache[key] = orig_pkg_declares(root, names)
+                return set(pkg_declares_cache[key])
+            return orig_pkg_declares(root, names)
+
+        def cached_dependent_suites(root: Path, graph: dict, changed: list[str], tests: set[str],
+                                    isolated: frozenset[str] = frozenset()) -> list[str]:
+            if root == ROOT and graph is GRAPH:
+                key = (tuple(changed), frozenset(tests), isolated)
+                if key not in dep_suites_cache:
+                    dep_suites_cache[key] = orig_dependent_suites(root, graph, changed, tests, isolated)
+                return list(dep_suites_cache[key])
+            return orig_dependent_suites(root, graph, changed, tests, isolated)
+
+        _sds._swift_text = cached_swift_text
+        _sds.top_level_types = cached_top_level_types
+        _sds.package_declares = cached_package_declares
+        _sds.dependent_suites = cached_dependent_suites
+
+
+def _prewarm_route_caches() -> None:
+    _install_route_caches()
+    cmux_next_route.tree_input_paths(ROOT)
+    cmux_next_route.linux_guard_tests(ROOT)
+    cmux_next_route.action_export_closure(ROOT)
+    _load_workflow_safe(ROOT / ".github/workflows/cmux-next.yml")
+    _load_workflow_base(ROOT / ".github/workflows/cmux-next.yml")
+    if (ROOT / ".github/workflows/cmux-next-guards.yml").exists():
+        _load_workflow_safe(ROOT / ".github/workflows/cmux-next-guards.yml")
+    if (ROOT / ".github/workflows/fleet-test-compile.yml").exists():
+        _load_workflow_safe(ROOT / ".github/workflows/fleet-test-compile.yml")
+    if DEPENDENT_SHARD:
+        import swift_dependent_suites as _sds
+        for entry in GRAPH["targets"].values():
+            if entry.get("kind") == "test" and entry.get("path"):
+                target_dir = ROOT / entry["path"]
+                if target_dir.is_dir():
+                    for src_file in target_dir.rglob("*.swift"):
+                        body = _sds._swift_text(src_file)
+                        if body is not None:
+                            _sds.top_level_types(body)
 
 # #17470 (a new workspace opens on the New Tab page): its own files.
 PR_17470 = [
@@ -149,7 +306,10 @@ NATIVE_SCRIPT_SEEDS = (
     "scripts/strip-release-bundle.sh", "scripts/write-app-symbol-map.py", "scripts/thin-app-bundle.sh",
     "scripts/sign-cmux-bundle.sh", "scripts/sign-cmux-bundle-helpers.sh",
 )
+_GLOB_LITERAL = re.compile(r"""["']([A-Za-z0-9_@-]{5,}[A-Za-z0-9_.@-]*\*[A-Za-z0-9_.@*-]*\.[a-z]{2,6})["']""")
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
+_PY_SIBLING_DIR = re.compile(r"""Path\(__file__\)(?:\.resolve\(\))?\.parent\s*/\s*["']([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)["']""")
+_PY_GLOB = re.compile(r"""\.glob\(\s*["']([^"']*[*?][^"']*)["']\s*\)""")
 # Comments, docstrings and messages name files they do not read.
 _NOT_A_READ = re.compile(r"^\s*(#|//|\"\"\")|\b(echo|printf|print|warn|die|fail|log)\b[ (]")
 
@@ -172,6 +332,15 @@ NOT_A_BUILD_INPUT = {
     # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
     # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
     "scripts/ci/nightly_fallback_covers.py",
+    # reload.sh's agent fast path (#77184) runs `hot-verify.py plan` to decide whether a build is needed at all; the
+    # build never runs it, so neither it nor what it reads (ci/proof-record/, the look scripts) is a build input.
+    "scripts/cmux-next/hot-verify.py",
+    # cmux_next_cas_bound (scripts/cmux-next/lib/compilation-cache.sh, sourced by reload.sh) runs this advisory
+    # post-build pruner to keep dead Xcode CAS generations under the disk cap; it never affects what the build makes.
+    "scripts/ci/prune-xcode-compilation-cache.py",
+    # embed-cef.sh tries apfs_clone.py (clonefile(2)) as a fast-copy optimization before falling back to
+    # /bin/cp -cR and ditto; it never changes what the build makes.
+    "scripts/ci/apfs_clone.py",
 }
 
 
@@ -208,13 +377,20 @@ def native_script_reads() -> dict[str, set[str]]:
     pending = list(NATIVE_SCRIPT_SEEDS)
     while pending:
         script = pending.pop()
-        if script in seen or not (ROOT / script).is_file():
+        # A script listed as no build input is a reader's mention, never walked: what it reads is no build input.
+        if script in seen or script in NOT_A_BUILD_INPUT or not (ROOT / script).is_file():
             continue
         seen.add(script)
         project = script.endswith(".pbxproj")
         text = (ROOT / script).read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines() if project else [line for line in text.splitlines() if not _NOT_A_READ.search(line)]
         for line in lines:
+            if not project:
+                # A glob literal (`directory.glob("swift-exports-*.bin")`) reads every file it matches beside the script.
+                for pattern in _GLOB_LITERAL.findall(line):
+                    for match in (ROOT / script).parent.rglob(pattern):
+                        if match.is_file() and (rel := match.relative_to(ROOT).as_posix()) != script:
+                            reads.setdefault(rel, set()).add(script)
             for token in _PATH_TOKEN.findall(line):
                 if not project and f"({token})" in line:
                     continue  # a citation in a message: "... (plans/cmux-next/crash-elimination.md)"
@@ -225,6 +401,24 @@ def native_script_reads() -> dict[str, set[str]]:
                 runnable = path.endswith((".sh", ".py")) or (path.startswith("scripts/") and "." not in path.rsplit("/", 1)[-1])
                 if runnable and (project or _runs(line, token, script)):
                     pending.append(path)
+        if script.endswith(".py"):
+            code = "\n".join(lines)
+            sibling_dirs = [m.group(1) for m in _PY_SIBLING_DIR.finditer(code)]
+            globs = [m.group(1) for m in _PY_GLOB.finditer(code)]
+            for rel_dir in sibling_dirs:
+                directory = (ROOT / script).parent / rel_dir
+                if not directory.is_dir():
+                    continue
+                for pattern in globs:
+                    for match in sorted(directory.glob(pattern)):
+                        if not match.is_file():
+                            continue
+                        try:
+                            rel = match.resolve().relative_to(ROOT).as_posix()
+                        except ValueError:
+                            continue
+                        if rel != script:
+                            reads.setdefault(rel, set()).add(script)
     return reads
 
 
@@ -425,32 +619,43 @@ class MacReleaseInputs(unittest.TestCase):
 
 class PullRequestTiers(unittest.TestCase):
     def test_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudDaemonRunTests)\.")
+        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/AgentChatJumpTests.swift"])
+        self.assertEqual(result["swift_priority_filter"], r".*(AgentChatJumpTests)\.")
 
     def test_changed_swift_source_prioritizes_its_matching_suite(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/CloudStartSessionAsks.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudStartSessionAsksTests)\.")
+        result = tiers([f"{PACKAGE}/Sources/CmuxNextApp/LaunchCleanup.swift"])
+        # The changed suite runs; the suites that use LaunchCleanup's declarations run beside it (DependentSuites).
+        suites = re.fullmatch(r"\.\*\((.*)\)\\\.", result["swift_priority_filter"]).group(1).split("|")
+        self.assertIn("LaunchCleanupTests", suites)
 
     def test_nested_changed_swift_suite_is_prioritized(self):
-        result = tiers([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(WebAuthCallbackTests)\.")
+        # The changed suite runs; the suites that use WebAuthCallback's types run beside it (DependentSuites).
+        self.assertIn("WebAuthCallbackTests",
+                      priority_suite_names([f"{PACKAGE}/Sources/CmuxNextPopups/WebAuth/WebAuthCallback.swift"]))
 
     def test_isolated_suites_are_left_to_their_dedicated_steps(self):
         result = tiers([f"{PACKAGE}/Tests/CmuxNextControlTests/CLISurfaceParityTests.swift"])
         self.assertEqual(result["swift_priority_filter"], "")
 
-    def test_a_diff_past_the_cap_gets_no_priority_shard(self):
+    def test_a_diff_past_the_cap_keeps_a_capped_shard(self):
+        # On a pull request into feat-cmux-next this shard is every Swift suite the pull request runs, so a diff
+        # past the cap keeps the first MAX_PRIORITY_SUITES suites, within the fleet's env bound, and names the rest;
+        # before, it ran none at all.
         suites = sorted(path.stem for path in (ROOT / PACKAGE / "Tests/CmuxNextAppTests").glob("*Tests.swift"))
         changed = [f"{PACKAGE}/Tests/CmuxNextAppTests/{name}.swift" for name in suites]
         self.assertGreater(len(changed), MAX_PRIORITY_SUITES)
-        self.assertEqual(tiers(changed)["swift_priority_filter"], "")
-        at_cap = tiers(changed[:MAX_PRIORITY_SUITES])["swift_priority_filter"]
-        self.assertEqual(at_cap.count("|") + 1, MAX_PRIORITY_SUITES)
-
-    def test_cloud_bring_back_stays_prioritized_for_new_cases(self):
-        result = tiers([f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift"])
-        self.assertEqual(result["swift_priority_filter"], r".*(CloudBringBackTests)\.")
+        result = route(ROOT, "pull_request", changed, set())
+        capped = outputs(result)["swift_priority_filter"]
+        if not DEPENDENT_SHARD:  # the router before swift_dependent_suites.py: no shard past the cap
+            self.assertEqual(capped, "")
+            return
+        self.assertTrue(capped)
+        self.assertLessEqual(capped.count("|") + 1, MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(capped.encode()), 1024)
+        self.assertTrue(any("left out" in reason for reason in result.reasons), result.reasons)
+        # The changed suites come first, so a shorter diff keeps every one that fits the bounds.
+        at_cap = priority_suite_names(changed[:10])
+        self.assertLessEqual({name for name in suites[:10]} - cmux_next_route.ISOLATED_PRIORITY_SUITES, at_cap)
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
@@ -468,9 +673,9 @@ class PullRequestTiers(unittest.TestCase):
         result = tiers([path])
         selected = result["swift_targets"].split()
         self.assertEqual(selected, sorted(graph_dependents({"CmuxNextSidebar"}) | graph_readers(path)))
-        # CmuxNextChiefViewsTests (#22683) reaches the sidebar through CmuxNextChiefViews.
         # CmuxNextDesignTests (#39966) reads every app Swift source (the SF Symbol scan), not the sidebar's module.
-        for name in ("CmuxNextAppTests", "CmuxNextChiefViewsTests", "CmuxNextDesignTests", "CmuxNextKeepAwakeTests",
+        # CmuxNextAppTests, CmuxNextBridgeTests, CmuxNextSidebarTests and CmuxNextWorkspaceNamingTests depend on CmuxNextSidebar.
+        for name in ("CmuxNextAppTests", "CmuxNextBridgeTests", "CmuxNextDesignTests", "CmuxNextSidebarTests",
                      "CmuxNextWorkspaceNamingTests"):
             self.assertIn(name, selected)
         self.assertNotIn("CmuxNextDaemonTests", selected)
@@ -532,8 +737,7 @@ class PullRequestTiers(unittest.TestCase):
     def test_a_workflow_and_its_script_only_tool_run_no_mac_compile(self):
         """#40575 changed only classic-migration-staging.yml and the classic-migrate .ts it runs with
         bun, and waited on cmux-next/compile, a compile its diff could not change."""
-        for changed in ([".github/workflows/classic-migration-staging.yml",
-                         "scripts/cmux-next/classic-migrate/staging-proof.test.ts",
+        for changed in (["scripts/cmux-next/classic-migrate/staging-proof.test.ts",
                          "scripts/cmux-next/classic-migrate/staging-proof.ts"],
                         ["scripts/cmux-next/classic-migrate/fixtures/base-cli-ledger.jsonl"],
                         ["scripts/cmux-next/proxy-demo/demo.py"], ["scripts/cmux-next/team-vm-spike/caps.sh"],
@@ -644,7 +848,7 @@ class PullRequestTiers(unittest.TestCase):
         """A path the router acts on but the pull_request paths filter misses never runs."""
         import fnmatch
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _load_workflow_safe(ROOT / ".github/workflows/cmux-next.yml")
         patterns = workflow[True]["pull_request"]["paths"]
         import cmux_next_route as route_module
         inputs = list(route_module.FULL_INPUTS) + list(route_module.DAEMON_PATHS) + list(route_module.SWIFT_JOB_INPUTS)
@@ -669,8 +873,7 @@ class PullRequestTiers(unittest.TestCase):
         never runs on an unlabeled feat-cmux-next PR's first attempt. A new consumer fails here until the clause
         (and this map) names how it runs."""
         import yaml
-        jobs = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"),
-                         Loader=yaml.BaseLoader)["jobs"]
+        jobs = _load_workflow_base(ROOT / ".github/workflows/cmux-next.yml")["jobs"]
         clause = ("needs.path_route.outputs.macos == 'true' && (github.event_name != 'pull_request'"
                   " || github.event.pull_request.base.ref != 'feat-cmux-next'"
                   " || (contains(github.event.pull_request.labels.*.name, 'full-ci')"
@@ -686,8 +889,6 @@ class PullRequestTiers(unittest.TestCase):
             # Push tier only (#54763): no pull request starts them.
             "fast-tier": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
             "fast-tier-fleet": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            # The Mac fallback of the push-only fleet fast tier: it runs only after that job reports unavailable.
-            "fast-tier-fleet-mac": "needs.fast-tier-fleet.outputs.verdict == 'unavailable'",
             "swift-canary": "github.event_name != 'pull_request'",
             "swift-canary-fleet": "github.event_name != 'pull_request'",
             "daemon-test": "needs.path_route.outputs.tree_state == 'ready'",
@@ -700,7 +901,6 @@ class PullRequestTiers(unittest.TestCase):
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
             "release-compile-fast": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            "fast-tier-rerun-placement": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
         }
         consumers = sorted(name for name, job in jobs.items() if "macos-placement" in job.get("needs", []))
         self.assertEqual(consumers, sorted(gate), "a new macos-placement consumer: name its route in the clause")
@@ -839,10 +1039,10 @@ class PullRequestTiers(unittest.TestCase):
             self.assertTrue(_runs(line, token, "x.sh"), line)
         self.assertTrue(_runs('source "$(dirname "${BASH_SOURCE[0]}")/lib/x.sh"', "lib/x.sh", "y.sh"))
         self.assertFalse(_runs('cp "${ROOT}/scripts/x.sh" out', "scripts/x.sh", "y.sh"))
-        # Two scripts deep: reload.sh runs build-acpmux.sh, which runs or sources these.
-        self.assertIn("scripts/cmux-next/build-acpmux.sh", reads)
-        self.assertIn("scripts/ci/tailnet-go.sh", reads)
-        self.assertIn("scripts/ci/acpmux-build-features.sh", reads)
+        # Two scripts deep: sign-cmux-bundle.sh runs sign-cmux-bundle-helpers.sh, which runs codesign-retry.sh.
+        # (reload.sh no longer runs build-acpmux.sh: the app bundles the multi-call cmux binary.)
+        self.assertIn("scripts/sign-cmux-bundle.sh", reads["scripts/sign-cmux-bundle-helpers.sh"])
+        self.assertIn("scripts/sign-cmux-bundle-helpers.sh", reads["scripts/codesign-retry.sh"])
         bundle = route_module.WEBVIEW + route_module.BUNDLE_INPUTS + route_module.CHECKED_WEB_BUNDLES
         in_bundle = lambda path: any(fnmatch.fnmatch(path, p) for p in bundle)  # noqa: E731
         # ci-web's bundle --check stands in for the app compile for the web bundles' own inputs, and for what
@@ -862,7 +1062,7 @@ class PullRequestTiers(unittest.TestCase):
         self.assertEqual(misrouted, [], "add these to NATIVE_SCRIPT_INPUTS in scripts/ci/cmux_next_route.py")
         import yaml
         import workflow_paths_cover_inputs as path_filters
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _load_workflow_safe(ROOT / ".github/workflows/cmux-next.yml")
         filters = path_filters.filtered_events(workflow)
         self.assertEqual(set(filters), {"push", "pull_request"})
         for path in route_module.NATIVE_SCRIPT_INPUTS:
@@ -908,7 +1108,7 @@ class PullRequestTiers(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(tiers([path])["generated"], "true")
         for path in (f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift",
-                     f"{PACKAGE}/Tests/CmuxNextAppTests/CloudBringBackTests.swift",
+                     f"{PACKAGE}/Tests/CmuxNextAppTests/CommitBoundaryAppKitTests.swift",
                      f"{PACKAGE}/Tests/CmuxNextSettingsTests/OtherSettingsTests.swift"):
             with self.subTest(path=path):
                 result = route(ROOT, "pull_request", [path], set())
@@ -919,6 +1119,85 @@ class PullRequestTiers(unittest.TestCase):
     def test_an_unreadable_action_closure_keeps_every_package_path_an_input(self):
         with mock.patch.object(cmux_next_route, "action_export_closure", return_value=None):
             self.assertEqual(tiers([f"{PACKAGE}/Sources/CmuxNextApp/Windows/WindowManager.swift"])["generated"], "true")
+
+
+# cmux#77305 (2026-12-08, focus the front window on a nightly update relaunch): its own Swift files.
+PR_77305 = [f"{PACKAGE}/{name}" for name in (
+    "Sources/CmuxNextApp/AppDelegate.swift",
+    "Sources/CmuxNextApp/AppEnvironment.swift",
+    "Sources/CmuxNextApp/AppServices.swift",
+    "Sources/CmuxNextApp/CmuxApplication.swift",
+    "Sources/CmuxNextApp/CmuxNextApp.swift",
+    "Sources/CmuxNextApp/UpdaterService+App.swift",
+    "Sources/CmuxNextApp/Windows/WindowController.swift",
+    "Sources/CmuxNextApp/Windows/WindowManager.swift",
+    "Sources/CmuxNextApp/Windows/WindowRecordSaver.swift",
+    "Sources/CmuxNextControl/AppLaunchRecord.swift",
+    "Sources/CmuxNextDesign/Launch/LaunchShell.swift",
+    "Sources/CmuxNextDesign/Launch/LayoutCache.swift",
+    "Sources/CmuxNextDesign/WindowActivation.swift",
+    "Sources/CmuxNextDesign/Windows/LaunchDisplay.swift",
+    "Sources/CmuxNextDesign/Windows/WindowPlacementFallback.swift",
+    "Sources/CmuxNextLaunchImages/WindowLaunchImages.swift",
+    "Sources/CmuxNextPalette/RestartToUpdatePaletteRows.swift",
+    "Sources/CmuxNextUpdater/UpdateRelaunchFocus.swift",
+    "Sources/CmuxNextUpdater/UpdateWindowHandoff.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+ActionDelegate.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Flow.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+IdleInstall.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstallStatus.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+InstalledBuild.swift",
+    "Sources/CmuxNextUpdater/UpdaterService+Relaunch.swift",
+    "Tests/CmuxNextAppTests/UpdatePaletteRowsTests.swift",
+    "Tests/CmuxNextAppTests/UpdateRelaunchFocusTests.swift",
+    "Tests/CmuxNextDesignTests/LaunchShellTests.swift",
+    "Tests/CmuxNextDesignTests/RestoredWindowPlacementTests.swift",
+    "Tests/CmuxNextDesignTests/WindowActivationStartsBehindTests.swift",
+)]
+
+
+def priority_suite_names(changed: list[str]) -> set[str]:
+    """The suite names in a route's swift_priority_filter (`.*(A|B)\\.`)."""
+    match = re.fullmatch(r"\.\*\((.*)\)\\\.", tiers(changed)["swift_priority_filter"])
+    return set(match.group(1).split("|")) if match else set()
+
+
+@unittest.skipUnless(DEPENDENT_SHARD, "swift_dependent_suites.py is laid from ci-stable once cmux-infra#8667 lands")
+class DependentSuites(unittest.TestCase):
+    """A pull request into feat-cmux-next runs the suites that use what it changed, not only those named after its
+    files. Its Swift shard was the suites named like its changed files (`FooTests` for `Foo.swift`), so a product
+    change that broke a suite named otherwise merged green and the tip found it: cmux#77305 changed the updater,
+    and the UpdateClick suites, which reach `UpdaterService` only through UpdateStagedYieldsToNewerTests' Harness,
+    were first red on the tip (12-08, with about 130 other tests). Leo, 2026-12-14: "we canT ALWAYS BE ENCOUNTERING
+    REDS IN THE FIRST PLACE"."""
+
+    def test_cmux_77305_an_updater_change_runs_the_update_click_suites(self):
+        # 52 test files name UpdaterService, past the cap; the UpdateClick suites call `installClicked` and
+        # `prefetchForInstallClick`, which this file declares and few suites call, so they rank first.
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/UpdaterService+Flow.swift"])
+        for suite in ("UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"):
+            self.assertIn(suite, suites)
+
+    def test_a_changed_test_harness_runs_the_suites_built_on_it(self):
+        suites = priority_suite_names([f"{PACKAGE}/Tests/CmuxNextAppTests/UpdateStagedYieldsToNewerTests.swift"])
+        self.assertLessEqual({"UpdateClickInstallsNewestTests", "UpdateClickReadAheadTests"}, suites)
+
+    def test_cmux_77305_whole_diff_keeps_its_own_suites_within_the_fleet_bounds(self):
+        changed = [path for path in PR_77305 if (ROOT / path).is_file()]
+        pattern = tiers(changed)["swift_priority_filter"]
+        suites = priority_suite_names(changed)
+        self.assertLessEqual(len(suites), MAX_PRIORITY_SUITES)
+        self.assertLessEqual(len(pattern.encode()), 1024)
+        # Its own changed suites come first, so a cut never drops them for a dependent.
+        self.assertLessEqual({"LaunchShellTests", "UpdateRelaunchFocusTests", "UpdatePaletteRowsTests"}, suites)
+        self.assertGreater(len(suites), 6, "only the suites named like its files")
+
+    def test_a_product_file_no_suite_is_named_after_still_runs_its_users(self):
+        # StagedUpdateRefresh.swift has no StagedUpdateRefreshTests; UpdateClickReadAheadTests reads
+        # StagedUpdateRefresh.clickReadFreshness.
+        self.assertFalse((ROOT / PACKAGE / "Tests/CmuxNextAppTests/StagedUpdateRefreshTests.swift").exists())
+        suites = priority_suite_names([f"{PACKAGE}/Sources/CmuxNextUpdater/StagedUpdateRefresh.swift"])
+        self.assertIn("UpdateClickReadAheadTests", suites)
 
 
 class EveryTier(unittest.TestCase):
@@ -1154,6 +1433,11 @@ class BundleInputs(unittest.TestCase):
     OWN_DOCUMENT = re.compile(r'loadHTMLString|registerBundledRoot|allowFixtureRoot|AgentPageTestRoot'
                               r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable')
     OPT_IN = re.compile(r"\.enabled\(if:\s*ProcessInfo\.processInfo\.environment\[")
+    # Swift's own document-start flag (PageWebView.parkedScript): reading only `globalThis.__cmuxPageParked === true`
+    # checks whether WebKit injected the native parked script, never any built-bundle JavaScript (#74061).
+    OTHER_PAGE_JS = re.compile(r"\b(?:evaluateJavaScript|WKUserScript)\b")
+    ASYNC_JS_CALL = re.compile(r"\bcallAsyncJavaScript\(")
+    NATIVE_PARKED_CHECK = re.compile(r'\bcallAsyncJavaScript\(\s*"return globalThis\.__cmuxPageParked === true;"')
 
     def test_the_bundle_targets_are_the_ones_the_bundle_build_writes_into(self):
         """BUNDLE_TARGETS is every CmuxNext target build-web-bundles.sh writes a bundle into, each taking it as
@@ -1187,7 +1471,10 @@ class BundleInputs(unittest.TestCase):
                 if not self.TALKS_TO_PAGE.search(code):
                     continue
                 talking += 1
-                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code)):
+                async_calls = self.ASYNC_JS_CALL.findall(code)
+                native_parked_only = (bool(async_calls) and not self.OTHER_PAGE_JS.search(code)
+                                      and len(self.NATIVE_PARKED_CHECK.findall(code)) == len(async_calls))
+                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code) or native_parked_only):
                     offenders.append(str(source.relative_to(ROOT)))
         self.assertGreater(talking, 5, "the scan found no suite that runs page JavaScript")
         self.assertEqual(offenders, [])
@@ -1206,6 +1493,12 @@ class BundleInputs(unittest.TestCase):
                 self.assertEqual(result["swift_targets"], "")
                 self.assertEqual(result["fast_tier"], "false")
 
+    def test_onboarding_cloud_and_usage_billing_pages_are_in_the_bundle_builder(self):
+        """The first-run, Cloud, Cloud Pricing and Usage & Billing surfaces ship as page bundles."""
+        script = (ROOT / "scripts/cmux-next/build-pages-web.sh").read_text(encoding="utf-8")
+        pages = set(re.search(r'PAGES="\n(.*?)\n"', script, re.DOTALL).group(1).split())
+        self.assertTrue({"onboarding", "cloud", "cloud-pricing", "chief-usage"} <= pages)
+
     def test_what_still_runs_swift_test(self):
         """A file a test names, a Swift bridge source and a shared fixture keep their suites."""
         cases = {
@@ -1216,6 +1509,10 @@ class BundleInputs(unittest.TestCase):
             "webviews/test/fixtures/new-tab-intents.json": "CmuxNextAppTests",
             # The dev server's entries (PageDevServerTests): a page's main.tsx.
             "webviews/src/pages/settings/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/onboarding/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/cloud-pricing/main.tsx": "CmuxNextPagesTests",
+            "webviews/src/pages/chief-usage/main.tsx": "CmuxNextPagesTests",
             # Read by CmuxNextSettingsTests as well as built into the bundles.
             "schemas/settings/settings-schema.json": "CmuxNextSettingsTests",
         }
@@ -1324,7 +1621,7 @@ class FastTierRoute(unittest.TestCase):
         """Why a bundle input alone skips it. A fast tier that builds or fetches the bundles reads their
         sources: route BUNDLE_INPUTS to it again before adding such a step."""
         import yaml
-        workflow = yaml.load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        workflow = _load_workflow_base(ROOT / ".github/workflows/cmux-next.yml")
         job = json.dumps(workflow["jobs"]["fast-tier"])
         runner = (ROOT / "scripts/cmux-next/fast-tier.py").read_text(encoding="utf-8")
         for text in (job, runner):
@@ -1452,7 +1749,8 @@ class WorkflowRoute(unittest.TestCase):
     def test_a_job_no_pull_request_runs_adds_no_tier(self):
         """#26896 changed only the DEV landing compile, which runs on feat-cmux-next pushes: its pull request
         ran every tier and still never ran that job. The base push runs it."""
-        for job in ("dev-landing-compile", "dev-landing-place", "release-compile-fast", "request-nightly-next"):
+        # The DEV landing jobs now run in their own push-only file (cmux-next-dev-landing.yml), outside the route.
+        for job in ("release-compile-fast", "request-nightly-next"):
             with self.subTest(job=job):
                 result = self.route_with_base(self.base_with_job_edited(job) if job != "request-nightly-next"
                                               else self.base_without("  request-nightly-next:\n", "  request-nightly-next:\n    continue-on-error: false\n"))
@@ -1489,14 +1787,27 @@ class WorkflowRoute(unittest.TestCase):
         self.assertEqual((result["native"], result["scheme"], result["swift"]), ("true", "true", alone["swift"]))
 
     def test_the_job_tiers_cover_what_each_job_gates_on(self):
-        """Each WORKFLOW_JOB_TIERS job is a Mac job of cmux-next.yml, and its tiers include every tier output
-        its `if:` reads, so the tiers a change to it selects make that job run."""
+        """Each WORKFLOW_JOB_TIERS job of cmux-next.yml runs on a Mac or feeds a Mac job (the fleet gateways run
+        on cmux-linux since #77235 and a Mac job needs them), so the router reads a change to it, and its
+        tiers include every tier output its `if:` reads, so the tiers a change to it selects make that job run."""
         from cmux_next_route import WORKFLOW_JOB_TIERS, WORKFLOW_TIER_FIELDS, Route, linux_job
         jobs = yaml_jobs(self.HEAD)
+
+        def needs(job):
+            value = jobs[job].get("needs", [])
+            return [value] if isinstance(value, str) else value
+
+        reach = {name for name, job in jobs.items() if not linux_job(job, ROOT)}
+        pending = list(reach)
+        while pending:
+            for need in needs(pending.pop()):
+                if need in jobs and need not in reach:
+                    reach.add(need)
+                    pending.append(need)
         for job, job_tiers in WORKFLOW_JOB_TIERS.items():
             with self.subTest(job=job):
                 self.assertIn(job, jobs)
-                self.assertFalse(linux_job(jobs[job], ROOT), f"{job} runs only on Linux")
+                self.assertIn(job, reach, f"{job} runs only on Linux and no Mac job needs it")
                 self.assertTrue(set(job_tiers) <= set(WORKFLOW_TIER_FIELDS) and all(hasattr(Route(), t) for t in job_tiers))
                 read = set(re.findall(r"needs\.path_route\.outputs\.(\w+)", str(jobs[job].get("if", ""))))
                 self.assertLessEqual(read & set(WORKFLOW_TIER_FIELDS), set(job_tiers))
@@ -1520,7 +1831,7 @@ class WorkflowRoute(unittest.TestCase):
     def test_never_on_pull_request(self):
         from cmux_next_route import never_on_pull_request
         jobs = yaml_jobs(self.HEAD)
-        for job in ("dev-landing-place", "dev-landing-compile", "release-compile-fast", "request-nightly-next",
+        for job in ("release-compile-fast", "request-nightly-next",
                     "request-cmux-next-dev-publish", "dev-daily-tree-wait", "dev-daily-place",
                     # pr-pipeline.yml's `mac` job runs a pull request's fast tier (note-556).
                     "fast-tier"):
@@ -1573,7 +1884,7 @@ class WorkflowRoute(unittest.TestCase):
 
 def yaml_jobs(text: str) -> dict:
     import yaml
-    return yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
+    return yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
 
 
 class RunnerAndScriptRoutes(unittest.TestCase):
@@ -1586,7 +1897,7 @@ class RunnerAndScriptRoutes(unittest.TestCase):
             self.assertEqual(result[tier], "false", tier)
 
     def test_a_python_only_script_runs_no_swift_test_or_daemon(self):
-        for script in ("scripts/ci/owned_pool_rescue.py", "scripts/cmux-next/gen-layout-grid.py"):
+        for script in ("scripts/ci/triage-radar.py", "scripts/cmux-next/gen-layout-grid.py"):
             with self.subTest(script=script):
                 result = tiers([script])
                 self.assertEqual((result["swift"], result["daemon"], result["full"]), ("false", "false", "false"))
@@ -1943,7 +2254,7 @@ class RouteLabels(unittest.TestCase):
         import subprocess
         import tempfile
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _load_workflow_safe(ROOT / ".github/workflows/cmux-next.yml")
         step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
         with tempfile.TemporaryDirectory() as tmp:
             repo, bin_dir = Path(tmp) / "repo", Path(tmp) / "bin"
@@ -2015,7 +2326,7 @@ class DevDailySuperseded(unittest.TestCase):
         import subprocess
         import tempfile
         import yaml
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = _load_workflow_safe(ROOT / ".github/workflows/cmux-next.yml")
         step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
         with tempfile.TemporaryDirectory() as tmp:
             out, summary = Path(tmp) / "out", Path(tmp) / "summary"
@@ -2197,6 +2508,18 @@ class HotOnlyRoute(unittest.TestCase):
         self.assertEqual(result["daemon"], "true")
         self.assertEqual(result["macos"], "true")
 
+    def test_onboarding_cloud_and_usage_billing_page_sources_stay_hot(self):
+        for path in (
+            "webviews/src/pages/onboarding/AgentsStep.tsx",
+            "webviews/src/pages/cloud/CloudPage.tsx",
+            "webviews/src/pages/cloud-pricing/CloudPricingSheetPage.tsx",
+            "webviews/src/pages/chief-usage/UsageBillingPage.tsx",
+        ):
+            with self.subTest(path=path):
+                result = self.assert_hot([path], "web")
+                self.assertEqual(result["daemon"], "true")
+                self.assertEqual(result["macos"], "true")
+
     def test_daemon_rust_only_keeps_the_daemon_tier(self):
         for changed in (["cmux-tui/crates/acpmux/src/lib.rs"],
                         ["cmux-tui/crates/acpmux/src/rpc.rs", "cmux-tui/crates/cmux-tui-core/src/lib.rs"]):
@@ -2292,7 +2615,7 @@ class HotOnlyRoute(unittest.TestCase):
 
 def workflow_step(workflow: str, job: str, step: str) -> dict:
     import yaml
-    document = yaml.safe_load((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
+    document = _load_workflow_safe(ROOT / ".github" / "workflows" / workflow)
     return next(s for s in document["jobs"][job]["steps"] if s.get("name") == step)
 
 
@@ -2335,15 +2658,15 @@ class HotAwareWorkflows(unittest.TestCase):
 
     def test_tooling_tests_uses_linux_for_internal_and_fork_pull_requests(self):
         import yaml
-        guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        guards = _load_workflow_safe(ROOT / ".github/workflows/cmux-next-guards.yml")
         self.assertNotIn("hot-route", guards["jobs"])
         # The job's eligibility and coalescing are covered in test_ci_tooling_steps.
-        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool.
+        # A fork runs on hosted Linux. An internal change runs on the owned Linux pool (or the overflow label the repository variable names).
         self.assertEqual(
             guards["jobs"]["tooling-tests"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-            "github.repository && 'ubuntu-24.04' || 'cmux-linux' }}",
+            "github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
         )
 
     # fleet-test-compile.yml: the plan step.
@@ -2393,5 +2716,148 @@ class HotAwareWorkflows(unittest.TestCase):
         self.assertIn("::warning", done.stdout)
 
 
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_route_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+_ROUTE_CLASS_PRIORITY = {
+    "DependentSuites": 0,
+    "PullRequestTiers": 1,
+    "HotAwareWorkflows": 2,
+    "LinuxLaneTests": 3,
+    "FfiRepinRoute": 4,
+    "UnreadDocs": 5,
+    "FastTierRoute": 6,
+    "WorkflowRoute": 7,
+    "EveryTier": 8,
+    "BundleInputs": 9,
+}
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    _prewarm_route_caches()
+
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    setup_classes = []
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if "setUpClass" in obj.__dict__:
+                setup_classes.append(obj)
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+
+    # Run read-only class setups once before fork() so workers share class state copy-on-write.
+    for cls in setup_classes:
+        cls.setUpClass()
+
+    work.sort(key=lambda item: (_ROUTE_CLASS_PRIORITY.get(item[0], 20), item[0], item[1]))
+    workers = min(len(work), min(_available_cpus(), 8))
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_route_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    _install_route_caches()
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_NEXT_ROUTE_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

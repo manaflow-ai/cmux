@@ -21,12 +21,22 @@
 //! - Between turns, a session whose last turn was a Web turn is held to the
 //!   floor too (an agent's background request), until a local turn starts.
 //!   Both marks are read back when a host is adopted (`hosts.rs`).
+//! - A turn the phone the person paired here drives with its Full access on is held to none of
+//!   this, as a turn from the Mac app is not (`Hub::held_web_turn`, T45); turned off, or the
+//!   phone removed, the floor holds its turn at its next tool.
 //!
 //! Not covered here: approvals a harness keeps inside its own process
 //! (its settings' allow rules). A grant a client gave this process ("allow
 //! always") ends Web control (`web_control.rs`).
 
 use super::*;
+
+/// Who sent a Local run acpmux keeps to run later, as its records keep it.
+#[path = "phone_sender.rs"]
+pub(super) mod phone_sender;
+/// A phone's pending work once its Full access ended.
+#[path = "phone_sweep.rs"]
+pub(super) mod phone_sweep;
 
 /// The remote floor's marks on a session.
 #[derive(Default)]
@@ -42,16 +52,16 @@ pub(crate) struct FloorState {
     /// `turn_control` `device`), so a restart reads it back (`hosts.rs`). Leo,
     /// 2026-11-21, after his phone's prompt to a bypass chat refused every helper's tool call:
     /// "i did not mean to pause you. it must be a bug?"
-    pub(super) last_turn_device: StdMutex<Option<String>>,
+    pub(super) last_turn_device: crate::fast_mutex::FastMutex<Option<String>>,
     /// The active Web turn was started by the native Cloud mobile relay.
     /// Unlike an ordinary Web client, it may not use Codex's any-mode bridge.
     pub(super) cloud_mobile_turn: AtomicBool,
     /// The Web turn the floor cancelled: every later request in it is
     /// cancelled, also after a local restore of an asking mode.
-    pub(super) floor_cancelled_turn: StdMutex<Option<String>>,
+    pub(super) floor_cancelled_turn: crate::fast_mutex::FastMutex<Option<String>>,
     /// A mode the harness reported while it declared no modes; the asking
     /// check reads it. Cleared when the agent exits.
-    pub(super) undeclared_mode: StdMutex<Option<String>>,
+    pub(super) undeclared_mode: crate::fast_mutex::FastMutex<Option<String>>,
     /// Under MDM's off, the log of the host a restart left was read back and found no full
     /// access: what this daemon keeps of it is complete from then on (`full_access_bound.rs`).
     pub(super) left_host_read: AtomicBool,
@@ -59,7 +69,7 @@ pub(crate) struct FloorState {
     /// though the chat's options do not say so. Read by the full-access bound
     /// (`FullAccessView::of_session`); a later answer that reports an option's value replaces it,
     /// and they go when the agent exits or ends (reviews 60 and 61 of #23322).
-    pub(super) asked_options: StdMutex<Vec<Value>>,
+    pub(super) asked_options: crate::fast_mutex::FastMutex<Vec<Value>>,
     /// Under MDM's off, the end of this session's agent failed and its host may still run: every
     /// check counts it as full access until the end succeeds or a new host starts (review 51 of
     /// #23322).
@@ -87,6 +97,11 @@ pub(crate) struct FloorState {
     /// new agent's generation is always newer). Generations only grow, so nothing is kept per
     /// agent and nothing expires (reviews 3, 5 and 6 of #26052).
     pub(super) retired_through: AtomicU64,
+    /// `ChildAgent::generation` of the most recently installed child (0 before any install),
+    /// updated under `session.child`'s lock by [`Session::set_child`]. Lets `Inbound::Exited` and
+    /// `hold_at_exit` fence stale exits even after a replacement child detaches or when a
+    /// warm-pooled replacement carries a lower global generation.
+    pub(super) installed_child_generation: AtomicU64,
     /// The agent process holds a lasting grant a client gave it ("allow
     /// always"): Web control ends until the agent exits (`web_control.rs`).
     pub(super) harness_grant: AtomicBool,
@@ -99,6 +114,9 @@ pub(crate) struct FloorState {
     /// `last_model_at` 0 does not mean it never answered (`turn_retry.rs`). Cleared when this
     /// daemon starts a host for it (`new_host_here`).
     pub(super) adopted_host: AtomicBool,
+    /// Continuations of its cut turns that the phone served as the app sent, waiting for their
+    /// retry: woken once that phone's Full access ends (`phone_sweep.rs` `Hub::phone_wait`).
+    phone_waits: crate::fast_mutex::FastMutex<Vec<phone_sweep::Wait>>,
 }
 
 impl FloorState {
@@ -125,6 +143,46 @@ impl FloorState {
 }
 
 impl Hub {
+    /// The device a new turn records as its sender (`TurnInfo::device`): a Web turn's paired
+    /// device, or the phone served as the app's pane (`server/pairing.rs` `origin_of`) that sent
+    /// a Local one, so its Full access going off or its removal holds that turn as it holds the
+    /// phone's Web turn (`hold_policies_again`, T45). Kept for a phone removed meanwhile: only
+    /// such a phone gives a Local request a device (`Hub::phone_as_app_ended`), and a turn that
+    /// dropped it would read as the Mac's own. None for any other turn.
+    pub(super) fn turn_device(&self, control: Control, device: Option<&str>) -> Option<String> {
+        device.filter(|_| matches!(control, Control::Web | Control::Local)).map(str::to_owned)
+    }
+
+    /// Why a turn past its dispatch check sends no prompt now, if it does not: a Web turn the
+    /// floor fired for in the gap (a mode write), or whose machine's Full access ended since
+    /// (`full_access_hold`); a Local one from the phone served as the app whose Full access ended
+    /// or that was removed since (`Hub::phone_as_app_ended`), with that refusal. The phone's is
+    /// logged as `prompt_refused` too, so its reason outlives a connection it lost meanwhile. After
+    /// its prompt went out, the floor's cancel reaches the agent after the prompt.
+    pub(super) fn floor_refusal(
+        &self,
+        session: &Session,
+        control: Control,
+        device: Option<&str>,
+        prompt_id: &str,
+        turn_id: &str,
+    ) -> Option<RpcError> {
+        let full_access_ended = || {
+            let held = self.full_access_hold(&session.meta(), control, device).is_err();
+            held.then_some("remote.full_access_device")
+        };
+        if control == Control::Web {
+            let reason = self.remote_floor_breach(session).or_else(full_access_ended)?;
+            let e = "the remote floor cancelled this turn before its prompt";
+            return Some(RpcError::new(-32000, e).with_data(json!({"reason": reason})));
+        }
+        let e = self.phone_as_app_ended(control, device)?;
+        let msg =
+            json!({"promptId": prompt_id, "turnId": turn_id, "error": e.message, "data": e.data});
+        self.append(session, "mux", "prompt_refused", msg);
+        Some(e)
+    }
+
     /// Whether `session`'s current turn was started or steered by a remote
     /// device. A turn adopted after a restart keeps its recorded control.
     pub(super) fn web_turn(session: &Session) -> bool {
@@ -132,6 +190,37 @@ impl Hub {
             Some(t) => t.control == Control::Web,
             None => session.floor.last_turn_web.load(Ordering::SeqCst),
         }
+    }
+
+    /// Whether `session`'s turn (or, between turns, its last one) is held to the floor's answers:
+    /// a Web turn ([`Self::web_turn`]), but one the owner's phone with Full access drives
+    /// ([`Hub::owner_phone_as_app`], T45). That turn is answered as a turn from the Mac app is:
+    /// the chat's policy, rules, allowance, reviewer and full access answer what they would, and
+    /// its reads and writes are the agent's own.
+    pub(super) fn held_web_turn(&self, session: &Session) -> bool {
+        Self::web_turn(session) && !self.owner_phone_as_app(Self::floor_device(session).as_deref())
+    }
+
+    /// Whether `session` runs a turn and that turn is held to no Web rule: a Local or Peer turn,
+    /// or one the owner's phone with Full access drives ([`Hub::owner_phone_as_app`]).
+    pub(super) fn turn_as_local(&self, session: &Session) -> bool {
+        session.turn().is_some_and(|t| !self.held_to_web(t.control, t.device.as_deref()))
+    }
+
+    /// The control and device a family prompt, a retry or an answer between `a` and `b` runs
+    /// under: Web when either one's turn (or last turn) is a Web one ([`Self::web_turn`]), so it
+    /// never runs, or lets the receiver run, below the floor; Local else. Its device is the
+    /// owner's paired phone that drove those Web turns, when one phone drove them all, so the
+    /// helper's turn is answered as the phone's own is: as the Mac app's while the phone's Full
+    /// access is on, and held again ([`Self::held_web_turn`], `hold_policies_again`) once it is
+    /// turned off or the phone removed (T45). Any other Web turn's helper runs held, no device.
+    pub(super) fn family_control(&self, a: &Session, b: &Session) -> (Control, Option<String>) {
+        let mut devices = [a, b].into_iter().filter(|s| Self::web_turn(s)).map(Self::floor_device);
+        let Some(first) = devices.next() else { return (Control::Local, None) };
+        let device = first.filter(|d| {
+            self.pairing.paired_phone(d) && devices.all(|o| o.as_deref() == Some(d.as_str()))
+        });
+        (Control::Web, device)
     }
 
     /// Why a Web turn of `session` may not go on, or None: the floor
@@ -145,7 +234,9 @@ impl Hub {
         {
             return Some("remote.turn_cancelled");
         }
-        if session.floor.unsandboxed.load(Ordering::SeqCst) {
+        if session.floor.unsandboxed.load(Ordering::SeqCst)
+            && !self.owner_phone_as_app(device.as_deref())
+        {
             return Some("remote.unsandboxed_agent");
         }
         // The owner's own phone with Full access on drives the chat in the mode it has
@@ -177,7 +268,7 @@ impl Hub {
     /// gate's reason, shown in the chat on the phone too): the reason code, then the one thing
     /// that lifts it. A mode that does not ask runs from a paired device only when it is the
     /// owner's own phone with Full access on, so that refusal names the switch (Mac: Settings >
-    /// Mobile > Phones) instead of a bare code.
+    /// Devices, where each paired phone's Full access switch is) instead of a bare code.
     pub(super) fn floor_refusal_text(&self, session: &Session, reason: &str) -> String {
         let device = Self::floor_device(session);
         let own_phone = device.as_deref().is_some_and(|d| self.pairing.own_phone(d));
@@ -187,13 +278,13 @@ impl Hub {
                 "{reason}: this chat runs in a mode that does not ask, and a chat from your phone runs only in a mode that asks. Set default or plan, or prompt it from the Mac."
             ),
             "remote.mode_not_asking" if own_phone => format!(
-                "{reason}: this chat runs in a mode that does not ask, and Full access is off for this phone. Turn on Full access for it on the Mac (Settings > Mobile > Phones), or set an asking mode."
+                "{reason}: this chat runs in a mode that does not ask, and Full access is off for this phone. Turn on Full access for it on the Mac (Settings > Devices), or set an asking mode."
             ),
             "remote.mode_not_asking" => format!(
-                "{reason}: this chat runs in a mode that does not ask, and a paired device runs it only from your own phone with Full access on (Mac: Settings > Mobile > Phones). Prompt it from the Mac, or set an asking mode."
+                "{reason}: this chat runs in a mode that does not ask, and a paired device runs it only from your own phone with Full access on (Mac: Settings > Devices). Prompt it from the Mac, or set an asking mode."
             ),
             "remote.mode_left_asking_table" => format!(
-                "{reason}: this chat's mode left the asking modes during a turn from a paired device; set an asking mode on the Mac, or turn on Full access for your own phone (Settings > Mobile > Phones)."
+                "{reason}: this chat's mode left the asking modes during a turn from a paired device; set an asking mode on the Mac, or turn on Full access for your own phone (Mac: Settings > Devices)."
             ),
             _ => reason.to_owned(),
         }
@@ -252,6 +343,7 @@ impl Hub {
             return;
         };
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let cut = super::cut_cause::remote_floor(reason);
         #[cfg(test)]
         let cancel_write_seam = self.cancel_write_seam.clone();
         rt.spawn(async move {
@@ -272,6 +364,7 @@ impl Hub {
                 return;
             }
             if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
+                super::cut_cause::set(&s, cut);
                 let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
             }
             drop(input_handoff);

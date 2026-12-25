@@ -2,6 +2,7 @@
 name = "cmux-home-rules"
 version = "0.1.0"
 edition.workspace = true
+autotests = false
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -14,3 +15,10 @@ unicode-segmentation = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

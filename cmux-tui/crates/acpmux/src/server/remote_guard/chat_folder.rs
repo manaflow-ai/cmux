@@ -5,10 +5,7 @@
 //! On 2026-11-28 fs-agent-lane-33's `~/chats` was mode 775 and every start with no folder was
 //! refused as "/home/cmux/chats is not a directory", which read as a missing folder.
 
-/// The `data.reason` of a start refused because the host's chat folder cannot be used: the
-/// host's fault, not the caller's, so a placed start's machine passes the host over
-/// (`placement::reach::refused_start`).
-pub(crate) const CHAT_FOLDER_REASON: &str = "remote.chat_folder_unusable";
+pub(crate) use crate::placement::reach::CHAT_FOLDER_REASON;
 
 /// Why `~/chats` or a chat's folder there is not one acpmux starts a chat in.
 #[derive(Debug, PartialEq, Eq)]

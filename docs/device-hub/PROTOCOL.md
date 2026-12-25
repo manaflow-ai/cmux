@@ -1,6 +1,6 @@
 # Device hub protocol, v1
 
-The contract between cmux apps (cmux-next on macOS today, the cmux iOS app later)
+The contract between cmux apps on macOS, iOS and Android
 and the device hub backend (`workers/device-hub`). It replaces pairing links for
 Mac Screen. v1 shares only between devices of the same user; every record that
 could later be team-scoped carries an `owner` so team sharing is an addition,
@@ -104,10 +104,17 @@ DEV) are never removed: each build still uses its own, and removing it would mak
 and remove the other's in turn. Apps show the records of one `machineId` as one device
 (`cmux-cloud-config` `device_list`: machine id first, the folded name for records without one).
 
+A side copy of a build (`scripts/cmux-next/side-instance.sh`) has the bundle id
+`<bundle id>.side-<NAME>-<6 hex>`, plus `-f<6 hex>` when made fresh. The hex changes with each copy's
+root folder and fresh make, so each fleet run of a copy is a new bundle id with an empty Keychain and a
+new device. For the match above the hub compares app ids by channel: a side copy's channel is
+`<bundle id>.side-<NAME>`, any other id is its own. The next run of a copy retires the earlier runs'
+offline records on that Mac; the build it was copied from and copies of another NAME stay.
+
 ## Records (User DO SQLite)
 
 ```
-devices(id TEXT PK, name, platform 'macos'|'ios'|'linux'|'windows', signing_key, agreement_key,
+devices(id TEXT PK, name, platform 'macos'|'ios'|'android'|'linux'|'windows', signing_key, agreement_key,
         created_at, last_seen_at, removed_at NULL, mac_screen_shared INT 0/1,
         name_pinned INT 0/1, owner_kind, owner_id,
         mac_screen_chosen INT 0/1,              -- 1 once the switch was set on purpose
@@ -147,6 +154,15 @@ createdAt, lastSeenAt, macScreenShared, machineId, appId, kind, online}`; an ICE
 viewerId, hostId, deviceId, viewerName, hostName, deviceName, scope, sessionId,
 detail, durationS}` (`detail` carries the
 end reason, the decision, or `old->new` for a permission change).
+
+### Mobile viewers
+
+Phones and tablets register with `platform` set to `android` or `ios`. They use
+the same account session, signed device requests, permission scopes and session
+tickets as desktop viewers. They cannot enable screen hosting or anchor their
+device keys for host renewal. Both requests return 403 `not_host`. Re-registering
+a device id across the host and viewer-only platform groups returns 400
+`bad_request`. Use a new device id to keep the host's sharing state separate.
 
 ### Device kind
 

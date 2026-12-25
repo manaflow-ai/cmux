@@ -89,23 +89,55 @@ PLIST
 }
 
 # <app> -> the values write_plist takes after the path, one per line, from the app's Info.plist
-# with the build's settings as the fallback.
+# with the build's settings as the fallback. Reads all 5 Info.plist keys in one python3 -I call
+# instead of 5 sequential PlistBuddy/python3 forks on the same file.
 app_identity() {
-  local info="$1/Contents/Info.plist" id name version short minimum
-  id="$(plist_get "$info" CFBundleIdentifier)"; id="${id:-${PRODUCT_BUNDLE_IDENTIFIER:-}}"
-  name="$(plist_get "$info" CFBundleName)"; name="${name:-${PRODUCT_NAME:-$(basename "$1" .app)}}"
-  version="$(plist_get "$info" CFBundleVersion)"; version="${version:-${CURRENT_PROJECT_VERSION:-1}}"
-  short="$(plist_get "$info" CFBundleShortVersionString)"; short="${short:-${MARKETING_VERSION:-$version}}"
-  minimum="$(plist_get "$info" LSMinimumSystemVersion)"; minimum="${minimum:-${MACOSX_DEPLOYMENT_TARGET:-14.0}}"
-  [[ -n "$id" ]] || { echo "error: $info has no CFBundleIdentifier" >&2; return 1; }
-  printf '%s\n' "$id" "$name" "$version" "$short" "$minimum"
+  local info="$1/Contents/Info.plist"
+  python3 -I - "$info" "$(basename "$1" .app)" \
+    "${PRODUCT_BUNDLE_IDENTIFIER:-}" "${PRODUCT_NAME:-}" \
+    "${CURRENT_PROJECT_VERSION:-}" "${MARKETING_VERSION:-}" \
+    "${MACOSX_DEPLOYMENT_TARGET:-}" <<'PY'
+import os
+import plistlib
+import sys
+
+info_path, app_stem, env_id, env_name, env_ver, env_short, env_min = sys.argv[1:8]
+doc = {}
+if os.path.isfile(info_path):
+    try:
+        with open(info_path, "rb") as f:
+            loaded = plistlib.load(f)
+        if isinstance(loaded, dict):
+            doc = loaded
+    except Exception:
+        doc = {}
+
+
+def pick(key: str, fallback: str) -> str:
+    val = doc.get(key)
+    if val is None or val == "":
+        return fallback
+    return str(val)
+
+
+bid = pick("CFBundleIdentifier", env_id)
+if not bid:
+    sys.stderr.write(f"error: {info_path} has no CFBundleIdentifier\n")
+    raise SystemExit(1)
+name = pick("CFBundleName", env_name or app_stem)
+version = pick("CFBundleVersion", env_ver or "1")
+short = pick("CFBundleShortVersionString", env_short or version)
+minimum = pick("LSMinimumSystemVersion", env_min or "14.0")
+for item in (bid, name, version, short, minimum):
+    print(item)
+PY
 }
 
 stamp_plist() { # <app> <plist path>
   local values
   values="$(app_identity "$1")" || return 1
   local id name version short minimum
-  { read -r id; read -r name; read -r version; read -r short; read -r minimum; } <<< "$values"
+  { read -r id; read -r name; read -r version; read -r short; read -r minimum; } < <(printf '%s\n' "$values")
   write_plist "$2" "$id" "$name" "$version" "$short" "$minimum" || return 1
   echo "$id.share"
 }
@@ -132,11 +164,33 @@ work="${TARGET_TEMP_DIR:-${DERIVED_FILE_DIR:?}}/share-extension"
 stamp="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-share-extension.stamp"
 rm -f "$stamp"
 minimum="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-read -r -a archs <<< "${ARCHS:-arm64}"
+read -r -a archs < <(printf '%s\n' "${ARCHS:-arm64}")
 mkdir -p "$work"
 
+swiftc_ver="$(xcrun --sdk macosx swiftc --version 2>&1)"
+sdk_ver="$(xcrun --sdk macosx --show-sdk-version)"
 # The executable: compiled again only when the source, archs, target or toolchain change.
-key="$( { echo "${archs[*]} $minimum"; xcrun --sdk macosx swiftc --version 2>&1; xcrun --sdk macosx --show-sdk-version; shasum -a 256 "$SOURCE" "$0"; } | shasum -a 256 | cut -d' ' -f1)"
+# Single python3 -I digest replaces 3x shasum+awk forks.
+key="$(
+  python3 -I - "${archs[*]} $minimum" "$swiftc_ver" "$sdk_ver" "$SOURCE" "$0" <<'PY'
+import hashlib
+import sys
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+arch_min, swiftc_ver, sdk_ver, source_path, script_path = sys.argv[1:6]
+h = hashlib.sha256()
+h.update(
+    f"{arch_min}\n{swiftc_ver}\n{sdk_ver}\n{sha_file(source_path)}\n{sha_file(script_path)}\n".encode()
+)
+print(h.hexdigest())
+PY
+)"
 binary="$work/$EXECUTABLE-$key"
 if [[ ! -f "$binary" ]]; then
   rm -f "$work/$EXECUTABLE"-*
@@ -159,21 +213,54 @@ mkdir -p "$app/Contents/PlugIns"
 # Staged outside the app: an interrupted build leaves nothing in PlugIns for release signing to trip on.
 tmp="$(mktemp -d "$work/stage.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-staged="$tmp/$APPEX"
-mkdir -p "$staged/Contents/MacOS"
-cp "$binary" "$staged/Contents/MacOS/$EXECUTABLE"
-chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
-id="$(stamp_plist "$app" "$staged/Contents/Info.plist")" || exit 1
+id="$(stamp_plist "$app" "$tmp/Info.plist")" || exit 1
 
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
+bundle_key="$(
+  python3 -I - "$key" "$tmp/Info.plist" "$ENTITLEMENTS" "$identity" "${CMUX_TIMESTAMP:-}" "$app" <<'PY'
+import hashlib
+import sys
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+bin_key, plist_path, ent_path, identity, ts, app = sys.argv[1:7]
+h = hashlib.sha256()
+h.update(
+    f"v1\nbin={bin_key}\nplist={sha_file(plist_path)}\nentitlements={sha_file(ent_path)}\nidentity={identity}\ntimestamp={ts}\napp={app}\n".encode()
+)
+print(h.hexdigest())
+PY
+)"
+bundle_stamp="$work/bundle-appex.stamp"
+appex="$app/Contents/PlugIns/$APPEX"
+if [[ -x "$appex/Contents/MacOS/$EXECUTABLE" && -f "$appex/Contents/Info.plist" \
+      && -f "$bundle_stamp" && "$(cat "$bundle_stamp" 2>/dev/null || true)" == "$bundle_key" ]]; then
+  printf 'completed\n' > "$stamp"
+  echo "reused the Share extension $APPEX ($id, ${archs[*]}, signed by $identity)"
+  exit 0
+fi
+
+rm -f "$bundle_stamp"
+staged="$tmp/$APPEX"
+mkdir -p "$staged/Contents/MacOS"
+cp -c "$binary" "$staged/Contents/MacOS/$EXECUTABLE" 2>/dev/null || cp "$binary" "$staged/Contents/MacOS/$EXECUTABLE"
+chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
+cp "$tmp/Info.plist" "$staged/Contents/Info.plist"
+
 flags=(--force --sign "$identity" --entitlements "$ENTITLEMENTS")
 if [[ "$identity" != "-" ]]; then
   flags+=(--options runtime)
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then flags+=(--timestamp=none); else flags+=(--timestamp); fi
 fi
 "$repo_root/scripts/codesign-retry.sh" "${flags[@]}" "$staged"
-rm -rf "$app/Contents/PlugIns/$APPEX"
-mv "$staged" "$app/Contents/PlugIns/$APPEX"
+rm -rf "$appex"
+mv "$staged" "$appex"
+printf '%s\n' "$bundle_key" > "$bundle_stamp.tmp.$$" && mv -f "$bundle_stamp.tmp.$$" "$bundle_stamp"
 printf 'completed\n' > "$stamp"
 echo "bundled the Share extension $APPEX ($id, ${archs[*]}, signed by $identity)"

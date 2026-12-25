@@ -2,7 +2,7 @@
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
 public import CmuxNextDaemon
-public import Foundation
+import Foundation
 
 /// `debug.scale_fixture` (DEBUG and bench builds): the Chief half of the scale fixture
 /// (scripts/cmux-next/scale-fixture-bench.py: 1,100 workspaces, 5 Chiefs, a 160 KB cmux.json). The bench
@@ -68,7 +68,7 @@ public struct SidebarScaleFixture {
         return report(workspaces: workspaces, store: store, localHost: turns.localHost)
     }
 
-    /// The participant id of fixture Chief `index` (`agent_scale00`…); the bench names their mascots.
+    /// The participant id of fixture Chief `index` (`agent_scale00`…).
     public static func chief(_ index: Int) -> String { "agent_scale" + String(format: "%02d", index) }
 
     private static func report(workspaces: [WorkspaceModel], store: AgentLaneStore, localHost: String?) -> [String: Any] {

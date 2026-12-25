@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextDesign
 
 /// The Sidebar States Playground's window (`debug.sidebarStatesPlayground`, Debug menu > Sidebar States Playground,
@@ -24,7 +24,8 @@ public import CmuxNextDesign
     /// - Parameter themes: The light and dark sheets' themes.
     public func show(themes: SidebarStatesPlaygroundThemes) {
         let window = window ?? SidebarStatesPlaygroundView.makeWindow(renderer: SidebarStatesPlaygroundRenderer(design: design, themes: themes),
-                                                                         sections: [GroupBackgroundPlaygroundSection().section(),
+                                                                         sections: [BusyUnreadPlaygroundSection().section(),
+                                                                                   GroupBackgroundPlaygroundSection().section(),
                                                                                    WorkspaceColorPlaygroundSection().section()] + sections())
         self.window = window
         window.makeKeyAndOrderFront(nil)

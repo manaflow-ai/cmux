@@ -33,11 +33,10 @@ set -eu
 # logout, and linger is left as it is. `--dry-run` prints what would happen
 # and changes nothing.
 #
-# `--system` (Linux) installs the build's .deb with `apt-get install`, or its
-# .rpm with `dnf install`, through sudo: /usr/bin/cmux and the other cmux
-# binaries, owned by the package manager. The package is the one the signed
-# release file names, checked against its signed size and sha256 first; a
-# build whose release file names none is refused.
+# `--system` (Linux) stages the signed apt/yum source and archive keyring, then
+# installs the build's exact .deb with `apt-get`, or its exact .rpm with `dnf`,
+# through sudo: /usr/bin/cmux and the other cmux binaries are owned by the
+# package manager. A build whose signed release file names no package is refused.
 want_server=""
 want_nightly=""
 want_stable=""
@@ -272,51 +271,172 @@ clr_curl() {
   done
 }
 
+# Canonical standard base64 decode: VALUE OUT. Fails if non-canonical or invalid.
+clr_b64_decode() {
+  case "$1" in
+    '' | *[!A-Za-z0-9+/=]*) return 1 ;;
+  esac
+  [ "$((${#1} % 4))" -eq 0 ] || return 1
+  printf '%s' "$1" | openssl base64 -d -A >"$2" 2>/dev/null || return 1
+  [ "$(openssl base64 -A -in "$2" 2>/dev/null)" = "$1" ] || return 1
+}
+
+clr_has_ml_dsa() {
+  case "$(openssl version 2>/dev/null || true)" in
+    "OpenSSL 3."[5-9].* | "OpenSSL 3."[1-9][0-9].* | "OpenSSL "[4-9].* | "OpenSSL "[1-9][0-9].*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # FILE: the payload of the envelope in FILE, to $clr_dir/payload, when a
-# signature by an embedded key covers it.
+# signature by an embedded key covers it (plus ML-DSA-87 when a partner is
+# required or the one-way ratchet has armed).
 clr_verify_envelope() {
   clr_flatten "$1" >"$clr_dir/envelope.flat" || {
     clr_refuse "$2 is not a signed release envelope" "$3"
     return 1
   }
+  if [ -n "$(cut -f 1 "$clr_dir/envelope.flat" | sort | uniq -d)" ]; then
+    clr_refuse "$2 has duplicate envelope fields" "$3"
+    return 1
+  fi
   [ "$(clr_get "$clr_dir/envelope.flat" schema)" = 1 ] || {
     clr_refuse "$2 has an unknown envelope schema" "$3"
     return 1
   }
   clr_b64="$(clr_get "$clr_dir/envelope.flat" payload)"
-  case "$clr_b64" in
-    '' | *[!A-Za-z0-9+/=]*)
-      clr_refuse "$2 has no payload" "$3"
-      return 1
-      ;;
-  esac
-  printf '%s' "$clr_b64" | openssl base64 -d -A >"$clr_dir/payload" 2>/dev/null || {
-    clr_refuse "$2 has a payload that is not base64" "$3"
+  clr_b64_decode "$clr_b64" "$clr_dir/payload" || {
+    clr_refuse "$2 has a payload that is not canonical base64" "$3"
     return 1
   }
-  clr_good=""
   awk -F '	' '$1 ~ /^signatures\.[0-9]+\.key_id$/ { sub(/\.key_id$/, "", $1); print $1 "\t" $2 }' \
     "$clr_dir/envelope.flat" >"$clr_dir/sigs"
+  if [ "$(wc -l <"$clr_dir/sigs" | tr -d ' ')" -gt 32 ]; then
+    clr_refuse "$2 carries too many signatures; nothing was installed" "$3"
+    return 1
+  fi
+  if [ -n "$(cut -f 2 "$clr_dir/sigs" | sort | uniq -d)" ]; then
+    clr_refuse "$2 carries duplicate signature key ids; nothing was installed" "$3"
+    return 1
+  fi
+  clr_pq_keys >"$clr_dir/pq_keys"
+  : >"$clr_dir/pq_good"
+  clr_pq_unchecked=0
+  # Upfront pass: every present ML-DSA-87 signature for a trusted partner must verify (fail closed, no fall-through).
   while IFS='	' read -r clr_at clr_key_id; do
+    clr_pq_row="$(awk -v k="$clr_key_id" '$2 == k { print $1 "\t" $3 "\t" $4; exit }' "$clr_dir/pq_keys")"
+    [ -n "$clr_pq_row" ] || continue
+    clr_cid="${clr_pq_row%%	*}"
+    clr_rest_row="${clr_pq_row#*	}"
+    clr_pq_pub="${clr_rest_row#*	}"
+    # An OpenSSL before 3.5 (Ubuntu 24.04, Debian 12) cannot check ML-DSA-87. Such a host reads the file
+    # classically, as before the partner existed, while no partner is required and its ratchet is not
+    # armed (both refuse below); it never arms its ratchet on a signature it could not check.
+    clr_has_ml_dsa || {
+      clr_pq_unchecked=1
+      continue
+    }
+    [ "$(clr_get "$clr_dir/envelope.flat" "$clr_at.alg")" = "ml-dsa-87" ] || {
+      clr_refuse "$2 has a malformed ML-DSA-87 signature entry ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    clr_sig="$(clr_get "$clr_dir/envelope.flat" "$clr_at.sig")"
+    clr_b64_decode "$clr_sig" "$clr_dir/pq_sig" || {
+      clr_refuse "$2 has an invalid ML-DSA-87 signature ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    [ "$(clr_size "$clr_dir/pq_sig")" -eq 4627 ] || {
+      clr_refuse "$2 has an ML-DSA-87 signature of wrong length ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "$clr_pq_pub" '-----END PUBLIC KEY-----' >"$clr_dir/pq_key.pem"
+    if ! openssl pkeyutl -verify -pubin -inkey "$clr_dir/pq_key.pem" -rawin -in "$clr_dir/payload" \
+      -sigfile "$clr_dir/pq_sig" >/dev/null 2>&1; then
+      clr_refuse "$2 failed ML-DSA-87 post-quantum signature verification ($clr_key_id); nothing was installed" \
+        "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues"
+      return 1
+    fi
+    printf '%s\n' "$clr_cid" >>"$clr_dir/pq_good"
+  done <"$clr_dir/sigs"
+  # Classical Ed25519 pass: alg must be absent and decoded signature must be 64 bytes.
+  : >"$clr_dir/ed_good"
+  while IFS='	' read -r clr_at clr_key_id; do
+    [ -z "$(clr_get "$clr_dir/envelope.flat" "$clr_at.alg")" ] || continue
     clr_pub="$(clr_keys | awk -v k="$clr_key_id" '$1 == k { print $2; exit }')"
     [ -n "$clr_pub" ] || continue
     clr_sig="$(clr_get "$clr_dir/envelope.flat" "$clr_at.sig")"
-    case "$clr_sig" in
-      '' | *[!A-Za-z0-9+/=]*) continue ;;
-    esac
+    clr_b64_decode "$clr_sig" "$clr_dir/sig" || continue
+    [ "$(clr_size "$clr_dir/sig")" -eq 64 ] || continue
     printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "$clr_pub" '-----END PUBLIC KEY-----' >"$clr_dir/key.pem"
-    printf '%s' "$clr_sig" | openssl base64 -d -A >"$clr_dir/sig" 2>/dev/null || continue
     if openssl pkeyutl -verify -pubin -inkey "$clr_dir/key.pem" -rawin -in "$clr_dir/payload" \
       -sigfile "$clr_dir/sig" >/dev/null 2>&1; then
-      clr_good="$clr_key_id"
-      break
+      printf '%s\n' "$clr_key_id" >>"$clr_dir/ed_good"
     fi
   done <"$clr_dir/sigs"
-  [ -n "$clr_good" ] || {
+  [ -s "$clr_dir/ed_good" ] || {
     clr_refuse "$2 is not signed by a cmux release key this installer trusts; nothing was installed" \
       "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues (or get a newer installer if cmux rotated its keys)"
     return 1
   }
+  # Enforce persistent one-way ML-DSA-87 ratchet and trust-domain-wide required partners.
+  clr_ratchet=""
+  if [ -n "${clr_state:-}" ]; then
+    clr_ratchet="$(dirname "$clr_state")/pq-ratchet"
+    if [ -L "$clr_ratchet" ] || [ -e "$clr_ratchet" ]; then
+      if [ -L "$clr_ratchet" ] || [ ! -f "$clr_ratchet" ] || [ ! -r "$clr_ratchet" ]; then
+        clr_refuse "$2 refused: ML-DSA-87 ratchet file $clr_ratchet is unreadable or a symlink; nothing was installed" \
+          "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
+        return 1
+      fi
+      if [ ! -s "$clr_ratchet" ] || grep -Evq '^[0-9a-f]{16}$' "$clr_ratchet" 2>/dev/null; then
+        clr_refuse "$2 refused: ML-DSA-87 ratchet file $clr_ratchet is corrupt; nothing was installed" \
+          "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
+        return 1
+      fi
+    fi
+  fi
+  : >"$clr_dir/armed_now"
+  while IFS= read -r clr_ed_id; do
+    if grep -Fxq "$clr_ed_id" "$clr_dir/pq_good" 2>/dev/null; then
+      printf '%s\n' "$clr_ed_id" >>"$clr_dir/armed_now"
+    fi
+  done <"$clr_dir/ed_good"
+  if [ -s "$clr_dir/armed_now" ]; then
+    if [ -n "$clr_ratchet" ]; then
+      mkdir -p "$(dirname "$clr_ratchet")" &&
+        (
+          umask 077
+          {
+            [ ! -f "$clr_ratchet" ] || cat "$clr_ratchet"
+            cat "$clr_dir/armed_now"
+          } | sort -u >"$clr_ratchet.new.$$" &&
+            mv -f "$clr_ratchet.new.$$" "$clr_ratchet"
+        ) || {
+          clr_refuse "cannot persist ML-DSA-87 ratchet to $clr_ratchet; nothing was installed" "$3"
+          return 1
+        }
+    fi
+  else
+    clr_any_req="$(awk '$3 == 1 { print $1; exit }' "$clr_dir/pq_keys")"
+    if [ -n "$clr_any_req" ] && [ "$clr_pq_unchecked" = 1 ]; then
+      clr_refuse "$2 carries an ML-DSA-87 signature that requires OpenSSL 3.5+; nothing was installed" \
+        "upgrade OpenSSL to 3.5 or newer, then run this again"
+      return 1
+    fi
+    if [ -n "$clr_any_req" ]; then
+      clr_refuse "$2 requires an ML-DSA-87 post-quantum signature; nothing was installed" \
+        "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues"
+      return 1
+    fi
+    if [ -n "$clr_ratchet" ] && [ -f "$clr_ratchet" ]; then
+      clr_keys | awk '{ print $1 }' >"$clr_dir/trusted_ids"
+      if grep -Fxf "$clr_dir/trusted_ids" "$clr_ratchet" >/dev/null 2>&1; then
+        clr_refuse "$2 is missing the ML-DSA-87 post-quantum signature required by the one-way ratchet ($clr_ratchet); nothing was installed" \
+          "do not install a classical-only release after a hybrid ML-DSA-87 release; report it at https://github.com/manaflow-ai/cmux/issues"
+        return 1
+      fi
+    fi
+  fi
 }
 
 # pointer CHANNEL | commit SHA [pinned]
@@ -501,6 +621,9 @@ clr_record() {
 clr_keys() { # The trusted release keys: id, then the PEM body of the Ed25519 public key.
   printf '%s\n' 'e5d7bbcacc70703d MCowBQYDK2VwAyEAuroy2ajE6JWnMjkx3FNdn88SJN4DCMfLpqZjkwx45WY='
 }
+clr_pq_keys() { # The trusted ML-DSA-87 partners: classical_id, pq_id, required (1|0), PEM body.
+  printf '%s\n' 'e5d7bbcacc70703d 09a7c4b112228a78 0 MIIKMjALBglghkgBZQMEAxMDggohAIajX7S5zSnb5TIPTvqleWa6n7hZKgRV/kqCYgRrVLZbFVJQMAO3OiNcAzPLOtvu9xhJI6Z+CKYsyFx3T5scBRto/s2r/7Ev8cmMjtC6LAHzuzK3p26fc35tSh45lVj4hQe6upOgHlEdjFRf/efYG7bxfZ9HqChK/1ArKNrwQrKvJlNKsdXOskm5OFRwPQjoUmh5WJZGKGHQGSlE/b1Pjsi4j2VDdY3VUkptsinLDLU1G91YoVVDIfcQOBH74fnyUxtLh+NkQkegdfYYpR8jsDgLxNbkoBFMLbrBUqquK/czq2lAAOpaMt4vXbubSjF0+cL4D7Wz8LFw4FuuJ33it91IAIJYlyYmrjOaxv4m9B1J+Bx0zwgJYCzpAe5NlWjBYrQIBkLpHYM8tFiaRRk+P8UHh3uAapqdUpm8w+MU9S7owvlQOd0GaQMKaG+GcniwO92mxjbp20MqzxGKptl+jUfgiLE5aU5wtyCjgJXzuBm90WkzuFZhSSlEIM3mtm6wfbBHzQP/6JlsomW+WHWN4D6IJXIxT2li2ojVI8BEIyMsfGMKM1vHWrCTr2bXmSZ4cjXQ3Ug2KunaVWOCcrp9Q5ePDJvoqT6WI8kxD2FCb1EdHVYCh8LyfvsCz56nKVPWBY1BcxlqQyS3PqX3LYLbLufK3yO2lbHih3aX5Cg2/1hEM+5DivKjs8zonIAP9lkXrAlZz/MIAYpGkAf2YczRHMQ3qvWqdBd9ruBVxqXYgnlF90S+M0SE8Dj43ngABTf9rtjohHv97D1tsUD/wzzRjqJ7V4kkW+uWtPvwe3OxphfH2LzUXjxslBcrUKJiQ3d17603IJnMqw2dBlzHuLl1HLA65hIRXFKq30CQhAxvkBf/1uKEHelsuormE5YicdmTnaqQKlq0UMNIIBernb6KT75Jj6jMRBIkZVgJz+yesynp4J4nIxnnND5bbwK5tKFROFutXiIk+lO9/IV1JVSFOY5mtsNcG19mqQgVrTC5Df0KKLULw7qWuTlepRL6SVzU/2w+eW3VGsBHmQNVKPAgmrki+/V6tkJhpzlv/5PLpzlQqtmd0yYt2307qbh8OdhfAl6VDAC79DF2pTnmz76eUDyJQB9YnKV2i/Szhtm14Pn94Y+aOXfaApXhVJapZ66NQ0Q8xRtSN6lOWcGtBBaozR2Lc5n5217HhnbjD4/XVZo7ZnyHsojNm1hCR0I7uGVKDCA25YVZpopD1+DptZffuGl3MUgfr5NhJSqo8bayKXoPZHKVGb0U8CqzfwdNILzLrlKtzsnLcp9IamwudQQRFzIVzoKUYF81dh6eiZIKqFPmHOxKgWTI3xli+tbwyAYMCX2iKr4jtv5G4PcnjmxmQDdjhatI5sFV0U7Ja16+xh3uNSt+DOYnN66gzUmtFd0x6/ztX2F+UabjHLfnv5WBDiTLoXmZ/DDZt2cS7t6brw9Z3m3guSD6cgz2GB8HSvnbMaEKtt8XE7btd4ZT0VslS5sP7FDTDryOThfq8PUBjt4GVy198pynVxGJ/vHPpEMo9q/ALd1R4vdBcR5MUtCFuTarGDQ21R53HQ7WrkEg4SVS1sKQp4Cd8UhtRCDzzX8/FygtsuiGNuBIP6zLI9kSLLi4Kmb3kjnjnbdo9vL1o+N4j6pDIrOq2u86uDqLESw5zU0sT7zn97ucs+4lIo403He6PVWJlvUcgLN37aWo1uiOLJQwn3GkzrtIaBQVmH+Ru6Qf0EjyPKA4+izvsbt0Vs7baYYRxWHX1zYEElfXfVW6sao0RYQow4H6eUS76vQh0ldRbOoLxZqnaX+/kNASpTj8OkLyhAED1ngI+nE0RB7R/DAqqzGLhUlaWRB0M9cM05XezT+fFomFrVeSFBUsV8T6U36lBMNDSvW4LZdS/Kqo5JFknJfxbFdgq5ZjjOqVpoC5wwknHzc0EFC56Iw6YT5eDV11AMH8pu2EEufgvsKQ4etGcISKCxBzL3ebhM/TkUB13OlrRzPWAXU8+zPEGl3njcktbAj84hYFQDw5++viC/P+zvrw8zOpCGborkwDIE8zEeg1ngKoYTcyhU/urT16mAUM/buKx98sBbsqdGwU7H6nceTSOx6fOaCm3HQW72gNeXfLLG0QaFteFiG8E4EMwk36Xp4mNBu6Lpd5Rn75LwRhkKRLvYSJVLSARAqZA/THBqcvzO0Qvy7OlhagA5K3YUShbouXH13n7QKoUd9iYVTf98hCFd+Db9uyL83ATf7ZUo5wF9FxRf900SxZHIqinlkLpMk5VNtmjamEgd9AivIwIKBjOeW/ZTy1RGkLR2uDN5kYFyL2BSPosZREMpvQwb6UWe/k/LfDoztdwWxh1q5NLATmThu1lmvZR0aL3dUNvdgPcLvEaoaUATT0mHJoK53ubXtaFq6ZVcWB534z9rm4BG0PmA36tf40z0LWHKM9h3Dlam35hWUjgfu71NlMxqtG8bxQ9b4FvfsobAMC4Au5JZpB5y/7AF2/Mv4DqoEZWmmtRr7MKd0O12YdOW+V/MvN3+zdh0z2Ec4U80/mA8o9n6odxZfFVoKpkN1i7k+TIrss4kur6WxmlvS1Q9SzJMaoQZEyvB7ZtM5ho55RtO/JBrK1qgVG6Np2iREKPAfg2JkF1j0/tk6R0EaJwvTBHAJyaNPEBeF5413iP1OQ6j1uJmzFEDLhvVGCEAD+dRfLRQ+uH6/TjyECDH4UT4tay6LFhsMa5mgyF4OUO5D7j1sqf78Tagmtc2Rq8QGDtpUoLchSOFpzu43nJOqgGlXNRNXQG99D6h9/K7k1VGH/D13sLvp/qkvn4ZG68Y2yP1nV3bV/S9ALdKBHQuI9n4C6WcQ3Oy2K4BzhQvdVP5abh5S+9lMgvPApnmxj0qMidFcM15eyAOXYeFDM7sG7d4ZRvJ4xm6G64RuHJTGrp0E0tjR5eaL+cIdjK+CKW+lAdGD9RQJzmyHLZSzrATeoRoTRmmTyNmoNJCFqnbrBIxTsTe29z/RWjaW/UHwtQ5ZO2Dq8WRn45N19RKvgb+x2Suz3Yg9awZ0z9OZAoW/TPXCO+iOJxU+I4byj5jjwN0fPMS6eWGYLRXxt0xHNLiDMdQfQGcwQck56KCKu23JGQQxrg1qtztgRmEkvcq1tzXEKrc//kbQF+XLwqNcm/PTRveMjNDLl2egLdHvPyVvYHPUI/AshHsH9oTCsmKH5gLUGcKqWqdNI+ygUo+IXIRuh2juSqK7mB0wcUA3nOM6nLBQi6f+f0rVXJ2MAab6qjaKVqT+i5LjMaUe80zDOpQBGjRtja/F/usJKoNN4rQa59skMRL7KiwJjkTWG0CyfNjf+n9ayf9f+SwiXiMH5INsKwX1TpdNvytxYTiSSzR023ttMjEShA0Etmss81tsOr09x4hj2DxgLedgq3eNYYDUdB5dsfiYUq3o0oX0ZZHBNBWecHXBmBj8+ox8UZO+DumKdrw=='
+}
 # END linux-release-verify
 clr_who=cmux
 
@@ -538,7 +661,7 @@ if [ -n "$want_system" ]; then
     package_install="apt-get install -y"
   elif command -v dnf >/dev/null 2>&1; then
     package=rpm
-    package_install="dnf install -y"
+    package_install="dnf --disablerepo=cmux install -y"
   else
     echo "cmux: --system needs apt-get or dnf, and this machine has neither" >&2
     echo "next: run this again without --system, which installs cmux to ~/.cmux/bin" >&2
@@ -556,6 +679,12 @@ if [ -n "$want_system" ]; then
 fi
 
 files_base="https://files.cmux.com/cmux-tui"
+archive_keyring_url="https://files.cmux.com/linux/cmux-archive-keyring.gpg"
+apt_source_path="/etc/apt/sources.list.d/cmux.list"
+apt_keyring_path="/usr/share/keyrings/cmux-archive-keyring.gpg"
+rpm_repo_path="/etc/yum.repos.d/cmux.repo"
+rpm_key_path="/etc/pki/rpm-gpg/RPM-GPG-KEY-cmux"
+rpm_cache_path="/var/lib/cmux/rpm"
 nightly_commit() {
   # The cmux server verbs ship in cmux NIGHTLY builds: the build the current
   # NIGHTLY app runs (the first cmux:sourceCommit of its update feed).
@@ -611,7 +740,7 @@ if [ -n "$dry_run" ]; then
       release_url="$files_base/$2/release.json"
     fi
     if [ -n "$want_system" ]; then
-      echo "Would download $release_url, check its signature, and install its .$package for $target with: ${as_root:+$as_root }$package_install ./<the .$package>"
+      echo "Would download $release_url, check its signature, validate $archive_keyring_url, configure the $package source, and install its .$package for $target with: ${as_root:+$as_root }$package_install ./<the .$package>"
       bin_dir=/usr/bin
     else
       echo "Would download $release_url, check its signature, and install its cmux-tui for $target to $bin_dir/cmux"
@@ -646,6 +775,61 @@ clr_pick() {
   return 1
 }
 
+stage_package_resources() {
+  package_keyring="$tmp_dir/cmux-archive-keyring.gpg"
+  if ! command -v gpg >/dev/null 2>&1; then
+    echo "cmux: --system needs gpg to validate the package archive keyring" >&2
+    echo "next: install gnupg, then run this again; nothing was installed" >&2
+    return 1
+  fi
+  if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 1048576 \
+      "$archive_keyring_url" -o "$package_keyring"; then
+    echo "cmux: could not download the package archive keyring; nothing was installed" >&2
+    echo "next: check this machine's outbound HTTPS to files.cmux.com, then run this again" >&2
+    return 1
+  fi
+  package_gnupg="$tmp_dir/gnupg"
+  mkdir -m 700 "$package_gnupg"
+  if ! GNUPGHOME="$package_gnupg" gpg --batch --no-options --with-colons --import-options show-only --import \
+      "$package_keyring" >"$tmp_dir/keyring.info" 2>"$tmp_dir/keyring.error" ||
+      ! grep -q '^pub:' "$tmp_dir/keyring.info"; then
+    echo "cmux: the downloaded package archive keyring is not a readable OpenPGP keyring; nothing was installed" >&2
+    echo "next: report the keyring at $archive_keyring_url, then run this again" >&2
+    return 1
+  fi
+  if [ "$package" = deb ]; then
+    printf 'deb [signed-by=%s] https://files.cmux.com/linux/apt %s main\n' "$apt_keyring_path" "$clr_channel" \
+      >"$tmp_dir/cmux.list"
+    if ! $as_root install -d -m 755 "$(dirname "$apt_source_path")" "$(dirname "$apt_keyring_path")" ||
+       ! $as_root install -m 644 "$package_keyring" "$apt_keyring_path" ||
+       ! $as_root install -m 644 "$tmp_dir/cmux.list" "$apt_source_path"; then
+      echo "cmux: could not stage the apt source or archive keyring; nothing was installed" >&2
+      echo "next: fix the root permissions above, then run this again with --system" >&2
+      return 1
+    fi
+  else
+    printf '%s\n' \
+      '[cmux]' \
+      "name=cmux ($clr_channel)" \
+      'enabled=1' \
+      'baseurl=file:///var/lib/cmux/rpm/' \
+      'gpgcheck=1' \
+      'repo_gpgcheck=1' \
+      "gpgkey=file://$rpm_key_path" \
+      'metadata_expire=0' >"$tmp_dir/cmux.repo"
+    printf 'channel=%s\n' "$clr_channel" >"$tmp_dir/cmux-cache"
+    if ! $as_root install -d -m 755 "$(dirname "$rpm_repo_path")" "$(dirname "$rpm_key_path")" "$rpm_cache_path" ||
+       ! $as_root install -m 644 "$package_keyring" "$rpm_key_path" ||
+       ! $as_root install -m 644 "$tmp_dir/cmux.repo" "$rpm_repo_path" ||
+       ! $as_root install -m 644 "$tmp_dir/cmux-cache" "$rpm_cache_path/.cmux-cache" ||
+       ! $as_root rpm --import "$package_keyring"; then
+      echo "cmux: could not stage the yum source, cache, or archive keyring; nothing was installed" >&2
+      echo "next: fix the root permissions above, then run this again with --system" >&2
+      return 1
+    fi
+  fi
+}
+
 if [ -n "$want_system" ]; then
   if ! clr_tools || ! clr_pick "$@"; then
     clr_report
@@ -659,6 +843,9 @@ if [ -n "$want_system" ]; then
   package_file="$tmp_dir/cmux-$clr_sequence.$package"
   if ! clr_download "$target" "$package" "$package_file"; then
     clr_report
+    exit 1
+  fi
+  if ! stage_package_resources; then
     exit 1
   fi
   # The package manager reads the file as root (apt as its _apt user, which

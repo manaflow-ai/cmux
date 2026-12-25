@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. Harness-level verification of every edit (Leo, 2026-11-24:
-//! "let's RFD AND FUCKING GOOOOO", harness magic): when a session's edit tool calls complete,
+//! "let's rfd and gooooo", harness magic): when a session's edit tool calls complete,
 //! the daemon, with no model tokens, waits for [`DEBOUNCE`] after the last edit (and for the
 //! turn's tools to be done), runs a fast, bounded, niced check chosen by the touched files'
 //! language in the session's folder, and tells the agent only about errors that are NEW.
@@ -485,7 +485,7 @@ struct Entry {
 
 static STATES: LazyLock<StdMutex<HashMap<String, Arc<Entry>>>> = LazyLock::new(Default::default);
 /// One check per folder at a time across sessions: cargo shares its target directory's lock.
-static FOLDERS: LazyLock<StdMutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+static FOLDERS: LazyLock<StdMutex<HashMap<PathBuf, std::sync::Weak<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Default::default);
 
 fn entry(id: &str) -> Arc<Entry> {
@@ -504,7 +504,16 @@ fn entry(id: &str) -> Arc<Entry> {
 }
 
 fn folder_lock(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-    FOLDERS.lock().unwrap_or_else(|e| e.into_inner()).entry(dir.to_path_buf()).or_default().clone()
+    let mut map = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(live) = map.get(dir).and_then(std::sync::Weak::upgrade) {
+        return live;
+    }
+    if map.len() >= 256 {
+        map.retain(|_, w| w.strong_count() > 0);
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(dir.to_path_buf(), Arc::downgrade(&lock));
+    lock
 }
 
 fn digest(lines: &[String]) -> u64 {

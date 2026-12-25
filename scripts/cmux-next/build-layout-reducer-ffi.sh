@@ -25,7 +25,7 @@ for arch in ${archs//,/ }; do
 done
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed; repair via REPAIR.md" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed; repair via REPAIR.md" >&2; exit 1; }
 done
 export CARGO_TARGET_DIR="$out_root/cargo"
 # Machine code only: Apple's ld and nm (Xcode's LLVM) cannot read bitcode
@@ -34,8 +34,73 @@ export CARGO_TARGET_DIR="$out_root/cargo"
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C embed-bitcode=no"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+
+
+if [[ -f "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=lib/rust-cache-env.sh
+  source "$repo_root/scripts/cmux-next/lib/rust-cache-env.sh"
+  cmux_next_rust_cache_env
+fi
+
 for target in "${targets[@]}"; do
-  (cd "$crate_dir" && cargo build --release --target "$target")
+  (cd "$crate_dir" && cargo build --locked --release --target "$target")
+done
+
+xcframework="$out_root/CCmuxLayoutReducerFFI.xcframework"
+stamp_file="$out_root/CCmuxLayoutReducerFFI.xcframework.stamp"
+# Single-process stamp + xcframework check: replaces 4x shasum+awk + find|grep forks
+# on every warm build with one python3 -I call (byte-identical stamp).
+lr_status="$(
+  python3 -I - "$MACOSX_DEPLOYMENT_TARGET" "${BASH_SOURCE[0]}" "$crate_dir/include/cmux_layout_reducer_ffi.h" \
+    "$out_root" "$xcframework" "$stamp_file" "${targets[@]}" <<'PY'
+import hashlib
+import os
+import sys
+
+deploy, script_path, header_path, out_root, xcfw, stamp_file = sys.argv[1:7]
+targets = sys.argv[7:]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+parts = [
+    f"v1|deploy={deploy}|targets={' '.join(targets)}",
+    f"script={sha_file(script_path)}",
+    f"header={sha_file(header_path)}",
+]
+for t in targets:
+    lib = os.path.join(out_root, "cargo", t, "release", "libcmux_layout_reducer_ffi.a")
+    parts.append(f"{t}={sha_file(lib)}")
+stamp = "|".join(parts)
+
+hit = False
+if os.path.isfile(os.path.join(xcfw, "Info.plist")) and os.path.isfile(stamp_file):
+    try:
+        cached = open(stamp_file, "r", encoding="utf-8", errors="replace").read().strip()
+    except OSError:
+        cached = ""
+    if cached == stamp:
+        for _, _, filenames in os.walk(xcfw):
+            if "libcmux_layout_reducer_ffi.a" in filenames:
+                hit = True
+                break
+print(f"{'HIT' if hit else 'MISS'} {stamp}")
+PY
+)"
+if [[ "$lr_status" == HIT\ * ]]; then
+  printf 'built %s\n' "$xcframework"
+  exit 0
+fi
+stamp="${lr_status#MISS }"
+
+rm -f "$stamp_file"
+for target in "${targets[@]}"; do
   lib="$out_root/cargo/$target/release/libcmux_layout_reducer_ffi.a"
   arch="${target%%-*}"; [[ "$arch" == aarch64 ]] && arch=arm64
   obj="$out_root/slices/$target.o"; out="$out_root/slices/$target.a"
@@ -47,7 +112,7 @@ for target in "${targets[@]}"; do
   libtool -static -o "$out" "$obj"; libs+=("$out")
 done
 if ((${#libs[@]} == 1)); then
-  cp "${libs[0]}" "$out_root/macos/libcmux_layout_reducer_ffi.a"
+  rm -f "$out_root/macos/libcmux_layout_reducer_ffi.a" && { cp -c "${libs[0]}" "$out_root/macos/libcmux_layout_reducer_ffi.a" 2>/dev/null || cp "${libs[0]}" "$out_root/macos/libcmux_layout_reducer_ffi.a"; }
 else
   lipo -create "${libs[@]}" -output "$out_root/macos/libcmux_layout_reducer_ffi.a"
 fi
@@ -60,9 +125,10 @@ module CCmuxLayoutReducerFFI {
     export *
 }
 EOF
-rm -rf "$out_root/CCmuxLayoutReducerFFI.xcframework"
+rm -rf "$xcframework"
 xcodebuild -create-xcframework \
   -library "$out_root/macos/libcmux_layout_reducer_ffi.a" \
   -headers "$out_root/headers" \
-  -output "$out_root/CCmuxLayoutReducerFFI.xcframework" >/dev/null
-printf 'built %s\n' "$out_root/CCmuxLayoutReducerFFI.xcframework"
+  -output "$xcframework" >/dev/null
+printf '%s\n' "$stamp" > "$stamp_file.tmp.$$" && mv "$stamp_file.tmp.$$" "$stamp_file"
+printf 'built %s\n' "$xcframework"

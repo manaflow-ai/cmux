@@ -39,17 +39,31 @@ fn process_table() -> Vec<Started> {
 /// process or one of its ancestors, is never taken: the caller must not end
 /// itself or the system.
 pub fn descendants(roots: &[u32]) -> Vec<Started> {
-    let table = process_table();
-    let spared = spared(&table);
+    let unrestricted: Vec<_> = roots.iter().map(|pid| (*pid, None)).collect();
+    host_descendants(&unrestricted)
+}
+
+/// The optional second pid restricts the *first edge* out of a host.
+/// An orphan returned to a Linux subreaper must not become a cleanup
+/// target. Never start from a saved leader pid alone: the original
+/// child can have exited and the kernel can have recycled its pid.
+pub(super) fn host_descendants(roots: &[(u32, Option<u32>)]) -> Vec<Started> {
+    descendants_in(roots, &process_table())
+}
+
+fn descendants_in(roots: &[(u32, Option<u32>)], table: &[Started]) -> Vec<Started> {
+    let spared = spared(table);
     let own = std::process::id();
-    let mut frontier: Vec<u32> =
-        roots.iter().copied().filter(|r| *r == own || !spared.contains(r)).collect();
+    let mut frontier: Vec<_> =
+        roots.iter().copied().filter(|(r, _)| *r == own || !spared.contains(r)).collect();
     let mut found: Vec<Started> = Vec::new();
-    while let Some(parent) = frontier.pop() {
-        for p in table.iter().filter(|p| p.ppid == parent && !spared.contains(&p.pid)) {
+    while let Some((parent, only)) = frontier.pop() {
+        for p in table.iter().filter(|p| {
+            p.ppid == parent && only.is_none_or(|id| id == p.pid) && !spared.contains(&p.pid)
+        }) {
             if !found.iter().any(|f| f.pid == p.pid) {
                 found.push(p.clone());
-                frontier.push(p.pid);
+                frontier.push((p.pid, None));
             }
         }
     }
@@ -348,12 +362,31 @@ pub struct Identity {
     pub exe: std::path::PathBuf,
     pub argv: Vec<String>,
     pub cwd: Option<std::path::PathBuf>,
+    /// The path the process was started from, as the kernel recorded it at exec ([`exec_path`]):
+    /// not argv, and unlike [`exe`] still the path argv named after an update moved its file.
+    pub exec: Option<std::path::PathBuf>,
 }
 
-/// [`exe`], [`argv`] and [`cwd`] of `pid`; `None` when the executable or argv cannot be read.
+/// [`exe`], [`argv`], [`cwd`] and [`exec_path`] of `pid`; `None` when the executable or argv
+/// cannot be read.
 #[cfg(unix)]
 pub fn identity(pid: u32) -> Option<Identity> {
-    Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid) })
+    Some(Identity { exe: exe(pid)?, argv: argv(pid)?, cwd: cwd(pid), exec: exec_path(pid) })
+}
+
+/// The path `pid` was started from, as the kernel recorded it at exec (`KERN_PROCARGS2`): the
+/// path `execve` was given, a link not resolved. Argv's rewrites (`exec -a`, `process.title`)
+/// leave it, and an update that moves the file later (a rename to `sr2.prev`, a launcher link
+/// pointed at a new version) leaves it too, where [`exe`] follows the file.
+#[cfg(target_os = "macos")]
+pub fn exec_path(pid: u32) -> Option<std::path::PathBuf> {
+    procargs2_exec_path(&procargs2(pid)?)
+}
+
+/// Linux keeps no exec path a reader can get without reading the process's memory.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn exec_path(_pid: u32) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// The exec path in a `KERN_PROCARGS2` answer (the path the process was exec'd as); `None` when

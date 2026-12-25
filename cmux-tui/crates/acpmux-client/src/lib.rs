@@ -3,7 +3,9 @@
 pub mod chat;
 pub mod ffi;
 pub mod page;
+pub mod sender_token;
 pub mod tokio_list;
+mod upgrade;
 pub mod wire;
 
 use acpmux_list_types::{OriginState, RowKey, Summary};
@@ -164,6 +166,18 @@ struct MirrorState {
     origin_states: HashMap<String, OriginState>,
 }
 
+impl MirrorState {
+    /// Release parent bookkeeping after the last child leaves, keeping caller-owned wants.
+    fn release_empty_parent(&mut self, parent: &(String, String)) {
+        self.parent_children.remove(parent);
+        self.parent_facts.remove(parent);
+        if self.internal_wanted.remove(parent) && !self.caller_wanted.contains(parent) {
+            self.wanted.remove(parent);
+            self.pending_wanted_ids.remove(parent);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct ParentFacts {
     /// The daemon has answered this key, including with `missing`/`gone`.
@@ -231,11 +245,16 @@ pub struct Client<T = Summary> {
     stale_folder_pages: HashSet<String>,
     deferred_folder_pages: HashMap<String, Page>,
     limits: Limits,
+    /// The protocol the daemon chose and the capabilities both sides have, once its hello came.
+    protocol: u16,
+    capabilities: Vec<String>,
     line: Vec<u8>,
     next_id: u64,
     next_sid: u64,
     direct_v2: bool,
     upgrade_id: Option<Value>,
+    /// See [`Client::notifications_before_upgrade`].
+    notifications_before_upgrade: usize,
     skips: SkipCounters,
     chats: HashMap<String, chat::ChatSub>,
     blobs: VecDeque<chat::PendingBlob>,
@@ -285,11 +304,14 @@ where
             stale_folder_pages: HashSet::new(),
             deferred_folder_pages: HashMap::new(),
             limits: Limits::default(),
+            protocol: wire::PROTOCOL,
+            capabilities: Vec::new(),
             line: Vec::new(),
             next_id: 1,
             next_sid: 1,
             direct_v2: false,
             upgrade_id: None,
+            notifications_before_upgrade: 0,
             skips: SkipCounters::default(),
             chats: HashMap::new(),
             blobs: VecDeque::new(),
@@ -358,7 +380,8 @@ where
             let id = self.next_id;
             self.next_id += 1;
             self.upgrade_id = Some(Value::from(id));
-            let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":2,"surfaces":self.surfaces}});
+            self.notifications_before_upgrade = 0;
+            let request = serde_json::json!({"jsonrpc":"2.0","id":id,"method":"_acpmux/v2","params":{"protocol":wire::PROTOCOL,"minProtocol":wire::MIN_PROTOCOL,"surfaces":self.surfaces}});
             self.send.push_back(format!("{request}\n").into_bytes());
         }
     }
@@ -419,6 +442,16 @@ where
     pub fn limits(&self) -> &Limits {
         &self.limits
     }
+
+    /// The v2 protocol this connection speaks, chosen by the daemon from this build's range.
+    pub fn protocol(&self) -> u16 {
+        self.protocol
+    }
+
+    /// Whether the daemon's hello named `capability` as one both sides have.
+    pub fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
     pub fn is_fallback(&self) -> bool {
         self.phase == Phase::Fallback
     }
@@ -464,54 +497,7 @@ where
             return 0;
         }
         if self.phase == Phase::Upgrade {
-            let Some(end) = bytes.iter().position(|b| *b == b'\n') else {
-                self.line.extend_from_slice(bytes);
-                if self.line.len() > wire::MAX_FRAME_BYTES {
-                    self.protocol_error("upgrade line too large");
-                }
-                return bytes.len();
-            };
-            self.line.extend_from_slice(bytes.get(..=end).unwrap_or(bytes));
-            let reply = std::mem::take(&mut self.line);
-            if reply.len() > wire::MAX_FRAME_BYTES {
-                self.protocol_error("upgrade line too large");
-                return bytes.len();
-            }
-            let Ok(value) = serde_json::from_slice::<Value>(&reply) else {
-                self.protocol_error("malformed upgrade reply");
-                return bytes.len();
-            };
-            if value.get("error").is_some_and(Value::is_object) {
-                self.phase = Phase::Fallback;
-                // Decision 225: each chat sub ends with one change before the fallback; the
-                // list's subs stay for the caller's v1 feed.
-                self.end_chats_surface_off();
-                let rest = bytes.get(end.saturating_add(1)..).unwrap_or_default().to_vec();
-                self.push_change(Change::Fallback(rest), None, 0, false);
-                return bytes.len();
-            }
-            let valid = value.get("id") == self.upgrade_id.as_ref()
-                && value.pointer("/result/upgrade").and_then(Value::as_bool) == Some(true);
-            if !valid {
-                self.protocol_error("invalid upgrade reply");
-                return bytes.len();
-            }
-            // Decision 223: the reply names the surfaces granted; an older daemon's names none,
-            // and it granted all the handle named.
-            let granted = value
-                .pointer("/result/surfaces")
-                .and_then(Value::as_array)
-                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                .unwrap_or_else(|| self.surfaces.clone());
-            self.granted = Some(granted);
-            self.end_subs_not_granted();
-            self.phase = Phase::Hello;
-            self.queue_hello();
-            let remainder = bytes.get(end.saturating_add(1)..).unwrap_or_default();
-            if !remainder.is_empty() {
-                return end.saturating_add(1).saturating_add(self.received(remainder));
-            }
-            return end.saturating_add(1);
+            return self.received_upgrade(bytes);
         }
         match self.take_frame(bytes) {
             Ok((Some(frame), consumed)) => {
@@ -809,11 +795,7 @@ where
     }
 
     fn queue_hello(&mut self) {
-        let _ = self.queue_request(Request::Hello(Hello {
-            client_kind: "acpmux-client".into(),
-            protocol: 2,
-            identity: None,
-        }));
+        let _ = self.queue_request(Request::Hello(Hello::ours("acpmux-client", None)));
     }
 
     fn push_change(&mut self, change: Change<T>, sid: Option<String>, bytes: u64, charge: bool) {
@@ -1048,12 +1030,7 @@ where
             false
         };
         if parent_empty {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
     }
 
@@ -1081,12 +1058,7 @@ where
             .filter_map(|(parent, children)| children.is_empty().then_some(parent.clone()))
             .collect();
         for parent in empty_parents {
-            mirror.parent_children.remove(&parent);
-            mirror.parent_facts.remove(&parent);
-            if mirror.internal_wanted.remove(&parent) && !mirror.caller_wanted.contains(&parent) {
-                mirror.wanted.remove(&parent);
-                mirror.pending_wanted_ids.remove(&parent);
-            }
+            mirror.release_empty_parent(&parent);
         }
         mirror.parent_facts.retain(|id, _| {
             mirror.held.contains_key(id) || mirror.parent_children.contains_key(id)
@@ -1312,6 +1284,15 @@ where
                     self.protocol_error("malformed hello");
                     return;
                 };
+                // A daemon picks from this build's range; one outside it is a daemon this
+                // build cannot read, so the connection ends instead of misreading frames.
+                let protocol = reply.protocol();
+                if !(wire::MIN_PROTOCOL..=wire::PROTOCOL).contains(&protocol) {
+                    self.protocol_error("unsupported protocol");
+                    return;
+                }
+                self.protocol = protocol;
+                self.capabilities = wire::shared_capabilities(&reply.capabilities);
                 self.limits = reply.limits;
                 self.phase = Phase::Ready;
                 self.queue_subscriptions();
@@ -2308,7 +2289,7 @@ pub mod tokio_driver {
         W: AsyncWrite + Unpin,
     {
         client.connected();
-        let mut buf = [0_u8; 16 * 1024];
+        let mut buf = vec![0_u8; 16 * 1024]; // On the heap, never in this future (#73990).
         let mut pending = Vec::new();
         loop {
             while let Some(bytes) = client.take_send() {

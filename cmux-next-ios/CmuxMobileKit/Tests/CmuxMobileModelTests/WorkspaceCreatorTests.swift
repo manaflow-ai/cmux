@@ -63,7 +63,7 @@ final class ScriptedBackend: WorkspaceCreationBackend {
         #expect(placeholder.macID == "mac-studio")
         #expect(placeholder.tabs.map(\.kind) == [.terminal])
         #expect(placeholder.title == "New Workspace")
-        await yieldUntil { !(backend.requests.isEmpty) }
+        while backend.requests.isEmpty { await Task.yield() }
         backend.release()
         await creator.settle()
         #expect(!store.isPending(placeholder.id))
@@ -96,7 +96,7 @@ final class ScriptedBackend: WorkspaceCreationBackend {
                              tabs: [WorkspaceTab(id: "s1", kind: .terminal, title: "zsh")], lastActivityAt: Date())
         backend.result = { _ in .success(real) }
         let placeholder = try #require(creator.create())
-        await yieldUntil { !(backend.requests.isEmpty) }
+        while backend.requests.isEmpty { await Task.yield() }
         // The daemon's tree arrives before the reply.
         store.replaceWorkspaces(macID: "mac-studio", with: [real])
         #expect(store.workspaces.contains { $0.id == placeholder.id })
@@ -171,11 +171,32 @@ final class ScriptedBackend: WorkspaceCreationBackend {
         #expect(store.workspaces.filter { ["cmux", "cmux 2"].contains($0.title) }.count == 2)
     }
 
+    /// New Agent Chat's plain tap opens in the folder the Mac last started a chat in, as the Mac's New Tab
+    /// does, when the Mac's daemon takes any folder; without one it keeps the phone's own folders.
+    @Test func newAgentChatOpensInTheMacsLastStartedFolder() {
+        let backend = ScriptedBackend()
+        backend.options = WorkspaceCreationOptions(directories: true, agents: [""], agentsInAnyFolder: true,
+                                                   lastChatFolder: "/Users/me/projects/cmuxterm-hq")
+        let (_, creator, _) = make(backend)
+        let tap = creator.tapStart(on: "mac-studio")
+        #expect(tap.start == .agent(""))
+        #expect(tap.directory == "/Users/me/projects/cmuxterm-hq")
+        // The home folder is never a plain tap's pick.
+        // It falls back to the Mac's open folder, as without a last folder.
+        let fallback = NewWorkspaceTap(start: .agent(""), directory: "~/Development/cmux")
+        backend.options.lastChatFolder = "/Users/me"
+        #expect(creator.tapStart(on: "mac-studio") == fallback)
+        // A Mac whose daemon judges no folder at the first send keeps its open folders.
+        backend.options.lastChatFolder = "/Users/me/projects/cmuxterm-hq"
+        backend.options.agentsInAnyFolder = false
+        #expect(creator.tapStart(on: "mac-studio") == fallback)
+    }
+
     @Test func uniqueTitles() {
         #expect(WorkspaceCreator.uniqueTitle("New Workspace", existing: []) == "New Workspace")
         #expect(WorkspaceCreator.uniqueTitle("New Workspace", existing: ["New Workspace", "New Workspace 2"]) == "New Workspace 3")
-        #expect(WorkspaceCreationRules.placeholderTitle(directory: "~", existing: []) == "New Workspace")
-        #expect(WorkspaceCreationRules.placeholderTitle(directory: "~/notes", existing: []) == "notes")
+        #expect(WorkspaceCreator.title(for: "~") == "New Workspace")
+        #expect(WorkspaceCreator.title(for: "~/notes") == "notes")
     }
 
     @Test func mockBackendSucceedsThenFailsOnRequest() async throws {

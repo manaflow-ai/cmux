@@ -3,7 +3,7 @@
 // it the rows and the pointer and draws nothing in the page; the chosen row runs. Without a host,
 // or when the host refuses (an older app), the page draws its own menu.
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -219,6 +219,35 @@ test("without a host the page draws its menu", async () => {
       ?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
   expect(target.hasAttribute("data-popup-open")).toBe(false);
+});
+
+test("the right-click that wakes a menu opens it, even when the click changed the menu's props", async () => {
+  // A menu's engine mounts on its first right-click (a settings search draws two menus per row). The
+  // host keeps the browser's menu away at once; the engine then opens on that click without asking
+  // again with the props the click itself changed (review, 2026-12-03), or the click showed no menu.
+  const container = installDom();
+  root = createRoot(container);
+  function Host() {
+    const [ignore, setIgnore] = useState<string | undefined>(undefined);
+    return (
+      <div onContextMenuCapture={() => setIgnore("#target")}>
+        <ContextMenu items={items([])} ignore={ignore}>
+          <button type="button" id="target">
+            Row
+          </button>
+        </ContextMenu>
+      </div>
+    );
+  }
+  act(() => root!.render(<Host />));
+  const target = container.querySelector<HTMLElement>("#target")!;
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 });
+  await act(async () => {
+    target.dispatchEvent(event);
+    await Promise.resolve();
+  });
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.querySelector(".ui-context-menu")).not.toBeNull();
 });
 
 test("toggle state reaches the native menu and the page's accessible checkbox", async () => {
@@ -455,4 +484,49 @@ test("a caller's own popup side is never overwritten by the flip", async () => {
   expect(popupSide("top", "bottom")).toBe("top");
   expect(popupSide("bottom", "top")).toBe("top");
   expect(popupSide("bottom", "bottom")).toBe("bottom");
+});
+
+test("onOpen receives the right-click target and its state updates reach the native menu", async () => {
+  const asked: NativeMenuRequest[] = [];
+  const ran: string[] = [];
+  let nextPick: string | null = null;
+  installNativeMenu(async (request) => {
+    asked.push(request);
+    return { picked: nextPick };
+  });
+
+  function Harness() {
+    const [subject, setSubject] = useState("initial");
+    return (
+      <ContextMenu
+        items={[{ id: subject, label: subject, onSelect: () => ran.push(subject) }]}
+        onOpen={(opening) => {
+          const el = opening?.target instanceof Element ? opening.target.closest("[data-subject]") : null;
+          setSubject(el?.getAttribute("data-subject") ?? "none");
+        }}
+      >
+        <div data-subject="alpha">alpha</div>
+        <div data-subject="beta">beta</div>
+      </ContextMenu>
+    );
+  }
+
+  installDom();
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<Harness />));
+
+  const alpha = host.querySelector<HTMLElement>('[data-subject="alpha"]')!;
+  const beta = host.querySelector<HTMLElement>('[data-subject="beta"]')!;
+
+  nextPick = "alpha";
+  await rightClick(alpha);
+  expect(asked[0]?.items.map((row) => row.id)).toEqual(["alpha"]);
+  expect(ran).toEqual(["alpha"]);
+
+  nextPick = "beta";
+  await rightClick(beta);
+  expect(asked[1]?.items.map((row) => row.id)).toEqual(["beta"]);
+  expect(ran).toEqual(["alpha", "beta"]);
 });

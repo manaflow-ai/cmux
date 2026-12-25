@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextRemoteView
 public import Foundation
@@ -55,14 +55,15 @@ public final class RemoteBrowserSession: RemoteBrowserPageChannel {
     /// `session(of:)?.start()`.
     public static func makeTab(
         record: RemoteBrowserTabRecord, id: BrowserTabID, profile: BrowserProfileID, viewer: String, token: String? = nil,
-        carrier: (any RemoteRdByteCarrier)? = nil, machineName: String? = nil
+        carrier: (any RemoteRdByteCarrier)? = nil, machineName: String? = nil,
+        fetchFavicon: (@MainActor (URL, BrowserProfileID) async -> NSImage?)? = nil
     ) -> RemoteBrowserTab? {
         let carrier = carrier ?? RemoteRdLoopbackCarrier(endpoint: record.endpoint)
         // A machine's tab names the machine and shows only page addresses, never its record.
         guard let session = RemoteBrowserSession(carrier: carrier, address: machineName ?? record.address, tabKey: id.rawValue,
                                                  viewer: viewer, initialURL: record.initialURL, token: token) else { return nil }
         let shown = machineName == nil ? record.initialURL ?? record.url : record.initialURL
-        let tab = RemoteBrowserTab(id: id, profile: profile, url: shown, pane: session.pane, channel: session)
+        let tab = RemoteBrowserTab(id: id, profile: profile, url: shown, pane: session.pane, channel: session, fetchFavicon: fetchFavicon)
         session.tab = tab
         return tab
     }
@@ -165,7 +166,7 @@ public final class RemoteBrowserSession: RemoteBrowserPageChannel {
         transport.sendService(.object([
             "t": .string("rb.open"), "tab": .string(tabKey), "profile": .string(profileName),
             "viewer": .string(NSUserName()), "screen": first.json,
-            "caps": .object(["codecs": .array([.string("h264")]), "tile_codecs": .array([]), "max_fps": .int(60)]),
+            "caps": .object(["codecs": .array([.string("h264")]), "tile_codecs": .array([]), "max_fps": .int(Int64(RemoteBrowserViewport.maxRefreshHz))]),
         ]))
         if let initialURL { load(initialURL) }
     }

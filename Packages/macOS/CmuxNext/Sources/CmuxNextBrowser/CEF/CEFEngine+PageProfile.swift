@@ -1,5 +1,6 @@
 import CmuxNextWakeups
 public import Foundation
+import CmuxNextCompat
 
 /// One cmux page's JS heap, Chromium counters and optional CPU profile (`renderers.profile`, `cmux app renderers
 /// profile`): what a page holds and spends, so a renderer at GBs or at 100% CPU on a person's Mac is a page and a call
@@ -43,9 +44,7 @@ public nonisolated struct CEFPageProfileReport: Encodable, Sendable {
     public var error: String?
 
     public static func encoded(_ report: CEFPageProfileReport) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try encoder.encode(report)
+        return try JSONCoders.encodeSnakeCase(report)
     }
 }
 
@@ -112,8 +111,6 @@ extension CEFEngine {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
-            // main-actor-ok: the heap, metrics and enable/disable replies are under a few KB; the CPU profile, which
-            // runs to MBs, is read by cpuProfileParts off the main actor.
             return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
         }
         var profile = CEFPageProfile()

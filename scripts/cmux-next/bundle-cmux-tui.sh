@@ -126,11 +126,14 @@ fi
 # Every output this phase owns. A failed or deferred run removes them all:
 # keeping a prior binary would let a successful dependency stamp preserve
 # companions from a different tree, architecture, or mode.
+write_caps_cache="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/write-daemon-capabilities.input-key"
+probe_caps_cache="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/check-daemon-capabilities.probe-key"
 clear_outputs() {
   rm -f "$dest" "$dest_dir/cmux-tui" "$dest_dir/acpmux" \
     "$dest_dir/cmux-app-host" "$dest_dir/cmux-cloud-plugin" "$dest_dir/cmux-cloud" "$dest_dir/cmux-browser-host" \
     "$dest_dir/cmux-tui-host" "$dest_dir/cmux-holder" "$dest_dir/cmux-agent-screen-detection" "$dest_dir/cmux-launch-preread" \
-    "$dest_dir/cmux-tui.version" "$dest_dir/cmux-tui.version.json" "$dest_dir/daemon-capabilities.json"
+    "$dest_dir/cmux-tui.version" "$dest_dir/cmux-tui.version.json" "$dest_dir/daemon-capabilities.json" \
+    "$write_caps_cache" "$probe_caps_cache"
 }
 # pin_error <message>: a pin-mode build without its pinned cmux-tui fails, the
 # way tree mode does, and leaves no bundled client behind.
@@ -149,6 +152,20 @@ key=""
 expected_commit=""
 run_id=""
 url=""
+# A caller building CMUX_NEXT_TUI_BIN beside this app build (the warm loop's cargo build, scripts/cmux-next/loop.py
+# CargoJob) names a marker it writes when that build ends: "ok", or the error. Wait for it, bounded, before copying.
+if [[ -n "${CMUX_NEXT_TUI_BIN:-}" && -n "${CMUX_NEXT_TUI_BIN_READY:-}" ]]; then
+  ready_wait="${CMUX_NEXT_TUI_BIN_READY_WAIT_SECONDS:-3700}"
+  ready_start=$SECONDS
+  [[ -s "$CMUX_NEXT_TUI_BIN_READY" ]] || echo "waiting for the cargo build of $CMUX_NEXT_TUI_BIN (marker $CMUX_NEXT_TUI_BIN_READY, up to ${ready_wait}s)"
+  while [[ ! -s "$CMUX_NEXT_TUI_BIN_READY" ]]; do
+    (( SECONDS - ready_start < ready_wait )) || { clear_outputs; echo "error: the cargo build of $CMUX_NEXT_TUI_BIN did not finish in ${ready_wait}s" >&2; exit 1; }
+    sleep 1
+  done
+  ready_line="$(head -n 1 "$CMUX_NEXT_TUI_BIN_READY")"
+  [[ "$ready_line" == ok ]] || { clear_outputs; echo "error: the cargo build of $CMUX_NEXT_TUI_BIN failed: $ready_line" >&2; exit 1; }
+  echo "cargo build of $CMUX_NEXT_TUI_BIN ready after $(( SECONDS - ready_start ))s of waiting"
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   src="$CMUX_NEXT_TUI_BIN"
   source_kind="override"
@@ -363,8 +380,10 @@ if [[ "$source_kind" == tree-local-build ]] || { [[ "$source_kind" == tree-hoste
     { [[ -z "${CMUX_TUI_TREE_KEY:-}" ]] || [[ "$CMUX_TUI_TREE_KEY" == "$("$pin_script" key --rev HEAD)" ]]; }; }; then
   require_capabilities="--require"
 fi
-"$repo_root/scripts/cmux-next/write-daemon-capabilities.sh" ${require_capabilities:+"$require_capabilities"} "$dest_dir"
+CMUX_DAEMON_CAPABILITIES_WRITE_CACHE="$write_caps_cache" \
+  "$repo_root/scripts/cmux-next/write-daemon-capabilities.sh" ${require_capabilities:+"$require_capabilities"} "$dest_dir"
 
 if [[ "${CONFIGURATION:-Debug}" != Release ]]; then
-  "$repo_root/scripts/cmux-next/check-daemon-capabilities.sh" --binary "$dest_dir/cmux-tui"
+  CMUX_DAEMON_CAPABILITIES_PROBE_CACHE="$probe_caps_cache" \
+    "$repo_root/scripts/cmux-next/check-daemon-capabilities.sh" --binary "$dest_dir/cmux-tui"
 fi

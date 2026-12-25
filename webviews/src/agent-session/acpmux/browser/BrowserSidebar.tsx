@@ -1,10 +1,37 @@
 import { memo, startTransition, useMemo, useState } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { SessionMark } from "../../shared/AgentMark";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts, type HoverFact } from "../chips/FactsHoverCard";
 import { useT } from "../i18n";
 import { activityTime, listed, sessionTitle, type AcpmuxSessionEntry } from "../sessionList";
-import { linkedSessions, matchingWorkspaces, type BrowserWorkspaceChat, type BrowserWorkspaces } from "./workspaces";
+import { signOutBrowserDevice } from "../browserDevice";
+import { Button } from "../../../ui/Button";
+import {
+  filterPreparedWorkspaces,
+  linkedSessions,
+  prepareBrowserWorkspaces,
+  type BrowserWorkspaces,
+  type PreparedWorkspace,
+  type PreparedWorkspaceChat,
+} from "./workspaces";
+
+type PreparedSession = {
+  row: AcpmuxSessionEntry;
+  title: string;
+  titleLower: string;
+  cwdLower: string;
+  peerLower: string;
+  facts: readonly HoverFact[];
+};
+
+type PreparedWorkspaceView = {
+  entry: PreparedWorkspace<AcpmuxSessionEntry>;
+  facts: readonly (HoverFact | false)[];
+  chats: readonly {
+    prepared: PreparedWorkspaceChat<AcpmuxSessionEntry>;
+    facts: readonly (HoverFact | false)[];
+  }[];
+};
 
 export const BrowserSidebar = memo(function BrowserSidebar({
   sessions,
@@ -37,6 +64,9 @@ export const BrowserSidebar = memo(function BrowserSidebar({
             {t("permission.refresh")}
           </button>
         )}
+        <Button variant="ghost" size="sm" onClick={signOutBrowserDevice}>
+          {t("browserSignIn.signOut")}
+        </Button>
       </div>
       <input
         type="search"
@@ -60,6 +90,83 @@ export const BrowserSidebar = memo(function BrowserSidebar({
   );
 });
 
+const WorkspaceSection = memo(function WorkspaceSection({
+  view,
+  selectedSessionId,
+  onSelect,
+  noSessionsLabel,
+}: {
+  view: PreparedWorkspaceView;
+  selectedSessionId?: string;
+  onSelect(id: string): void;
+  noSessionsLabel: string;
+}) {
+  const { workspace, heading } = view.entry;
+  return (
+    <details data-workspace={workspace.id} open>
+      {/* Its text is cut with an ellipsis: the whole title, and the name when it differs, show on the
+          hover card (a tooltip names only a control that shows no text). */}
+      <WithFacts facts={view.facts}>{(facts) => <summary {...facts}>{heading}</summary>}</WithFacts>
+      <div className="acpmux-browser-workspace-chats">
+        {!view.chats.length && <p>{noSessionsLabel}</p>}
+        {view.chats.map(({ prepared, facts: chatFacts }) => {
+          const { chat, session, title } = prepared;
+          // Another machine's chat cannot open here, but it stays hoverable and focusable for its
+          // card (aria-disabled, not disabled, which takes neither); the click does nothing.
+          return (
+            <WithFacts key={chat.tabId} facts={chatFacts}>
+              {(facts) => (
+                <button
+                  {...facts}
+                  type="button"
+                  data-chat={chat.sessionId}
+                  data-tab={chat.tabId}
+                  aria-disabled={!chat.local || !chat.sessionId || undefined}
+                  aria-current={chat.local && chat.sessionId === selectedSessionId ? "page" : undefined}
+                  onClick={() => {
+                    if (chat.local && chat.sessionId) onSelect(chat.sessionId);
+                  }}
+                >
+                  <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} />
+                  <span>{title}</span>
+                </button>
+              )}
+            </WithFacts>
+          );
+        })}
+      </div>
+    </details>
+  );
+});
+
+const SessionRow = memo(function SessionRow({
+  entry,
+  selected,
+  onSelect,
+}: {
+  entry: PreparedSession;
+  selected: boolean;
+  onSelect(id: string): void;
+}) {
+  const { row, title, facts: rowFacts } = entry;
+  return (
+    <WithFacts facts={rowFacts}>
+      {(facts) => (
+        <button
+          {...facts}
+          type="button"
+          data-chat={row.sessionId}
+          aria-current={selected ? "page" : undefined}
+          onClick={() => onSelect(row.sessionId)}
+        >
+          <SessionMark icon={row.icon} agent={row.harness} size={16} />
+          <span>{title}</span>
+        </button>
+      )}
+    </WithFacts>
+  );
+});
+
 /// The workspaces and sessions that match `filter`; a new filter shows the first 60 again.
 const SidebarRows = memo(function SidebarRows({
   sessions,
@@ -78,94 +185,106 @@ const SidebarRows = memo(function SidebarRows({
   const [limit, setLimit] = useState({ filter, rows: 60 });
   const shown = limit.filter === filter ? limit.rows : 60;
   const needle = filter.trim().toLocaleLowerCase();
-  const sessionById = useMemo(() => new Map(sessions.map((row) => [row.sessionId, row])), [sessions]);
+  const sessionById = useMemo(() => {
+    const map = new Map<string, AcpmuxSessionEntry>();
+    for (let i = 0; i < sessions.length; i += 1) {
+      const row = sessions[i]!;
+      map.set(row.sessionId, row);
+    }
+    return map;
+  }, [sessions]);
   const linked = useMemo(() => linkedSessions(workspaces), [workspaces]);
-  const matches = useMemo(
-    () =>
-      sessions
-        .filter(listed)
-        .filter((row) => !linked.has(row.sessionId))
-        .filter(
-          (row) =>
-            !needle ||
-            [sessionTitle(row, t), row.cwd, row.peer].some((part) => part?.toLocaleLowerCase().includes(needle)),
-        )
-        .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (activityTime(b) ?? 0) - (activityTime(a) ?? 0)),
-    [sessions, linked, needle, t],
+  // Filter, sort, and pre-fold session fields once per snapshot so keystrokes run a single linear
+  // scan without re-sorting or calling `toLocaleLowerCase()` per session.
+  const preparedSessions = useMemo(() => {
+    const rows: AcpmuxSessionEntry[] = [];
+    for (let i = 0; i < sessions.length; i += 1) {
+      const row = sessions[i]!;
+      if (listed(row) && !linked.has(row.sessionId)) rows.push(row);
+    }
+    rows.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (activityTime(b) ?? 0) - (activityTime(a) ?? 0));
+    const prepared: PreparedSession[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      const title = sessionTitle(row, t);
+      prepared.push({
+        row,
+        title,
+        titleLower: title.toLocaleLowerCase(),
+        cwdLower: row.cwd ? row.cwd.toLocaleLowerCase() : "",
+        peerLower: row.peer ? row.peer.toLocaleLowerCase() : "",
+        facts: [{ value: title }, { value: row.peer ?? "" }, { value: row.cwd ?? "", code: true }],
+      });
+    }
+    return prepared;
+  }, [sessions, linked, t]);
+  const matches = useMemo(() => {
+    if (!needle) return preparedSessions;
+    const matched: PreparedSession[] = [];
+    for (let i = 0; i < preparedSessions.length; i += 1) {
+      const entry = preparedSessions[i]!;
+      if (
+        entry.titleLower.includes(needle) ||
+        (entry.cwdLower !== "" && entry.cwdLower.includes(needle)) ||
+        (entry.peerLower !== "" && entry.peerLower.includes(needle))
+      ) {
+        matched.push(entry);
+      }
+    }
+    return matched;
+  }, [preparedSessions, needle]);
+  const preparedWorkspaces = useMemo(() => {
+    const base = prepareBrowserWorkspaces(
+      workspaces,
+      sessionById,
+      (session) => sessionTitle(session, t),
+      t("sidebar.newChat"),
+    );
+    const views = new Map<PreparedWorkspace<AcpmuxSessionEntry>, PreparedWorkspaceView>();
+    for (let i = 0; i < base.length; i += 1) {
+      const entry = base[i]!;
+      const { workspace, heading } = entry;
+      const facts: (HoverFact | false)[] = [
+        { value: heading },
+        !!workspace.title && workspace.title !== workspace.name && { value: workspace.name },
+      ];
+      const chats = entry.chats.map((prepared) => ({
+        prepared,
+        facts: [{ value: prepared.title }, !prepared.chat.local && { value: prepared.chat.host }] as (
+          | HoverFact
+          | false
+        )[],
+      }));
+      views.set(entry, { entry, facts, chats });
+    }
+    return { base, views };
+  }, [workspaces, sessionById, t]);
+  const visibleWorkspaces = useMemo(
+    () => filterPreparedWorkspaces(preparedWorkspaces.base, needle),
+    [preparedWorkspaces, needle],
   );
-  const chatSession = (chat: BrowserWorkspaceChat) =>
-    chat.local && chat.sessionId ? sessionById.get(chat.sessionId) : undefined;
-  const chatTitle = (chat: BrowserWorkspaceChat) => {
-    const session = chatSession(chat);
-    return session ? sessionTitle(session, t) : chat.title;
-  };
-  const visibleWorkspaces = matchingWorkspaces(workspaces, needle, chatTitle);
+  const noSessionsLabel = t("sidebar.noSessions");
   return (
     <>
       {workspaces && !workspaces.available && <output>{t("picker.unavailable")}</output>}
-      {visibleWorkspaces.map((workspace) => (
-        <details key={`${workspaces?.registryId}:${workspace.id}`} data-workspace={workspace.id} open>
-          {/* Its text is cut with an ellipsis: the whole title, and the name when it differs, show on the
-              hover card (a tooltip names only a control that shows no text). */}
-          <WithFacts
-            facts={[
-              { value: workspace.title || workspace.name },
-              !!workspace.title && workspace.title !== workspace.name && { value: workspace.name },
-            ]}
-          >
-            {(facts) => <summary {...facts}>{workspace.title || workspace.name}</summary>}
-          </WithFacts>
-          <div className="acpmux-browser-workspace-chats">
-            {!workspace.chats.length && <p>{t("sidebar.noSessions")}</p>}
-            {workspace.chats.map((chat) => {
-              const session = chatSession(chat);
-              const title = chatTitle(chat) || t("sidebar.newChat");
-              // Another machine's chat cannot open here, but it stays hoverable and focusable for its
-              // card (aria-disabled, not disabled, which takes neither); the click does nothing.
-              return (
-                <WithFacts key={chat.tabId} facts={[{ value: title }, !chat.local && { value: chat.host }]}>
-                  {(facts) => (
-                    <button
-                      {...facts}
-                      type="button"
-                      data-chat={chat.sessionId}
-                      data-tab={chat.tabId}
-                      aria-disabled={!chat.local || !chat.sessionId || undefined}
-                      aria-current={chat.local && chat.sessionId === selected ? "page" : undefined}
-                      onClick={() => {
-                        if (chat.local && chat.sessionId) onSelect(chat.sessionId);
-                      }}
-                    >
-                      <SessionMark icon={session?.icon} agent={session?.harness ?? chat.harness} size={16} />
-                      <span>{title}</span>
-                    </button>
-                  )}
-                </WithFacts>
-              );
-            })}
-          </div>
-        </details>
+      {visibleWorkspaces.map((entry) => (
+        <WorkspaceSection
+          key={`${workspaces?.registryId}:${entry.workspace.id}`}
+          view={preparedWorkspaces.views.get(entry)!}
+          selectedSessionId={selected && entry.localSessionIds.has(selected) ? selected : undefined}
+          onSelect={onSelect}
+          noSessionsLabel={noSessionsLabel}
+        />
       ))}
       <h2>{t("sidebar.sessions")}</h2>
       {!matches.length && !visibleWorkspaces.length && <p>{t(filter ? "sidebar.noMatches" : "sidebar.noSessions")}</p>}
-      {matches.slice(0, shown).map((row) => (
-        <WithFacts
-          key={row.sessionId}
-          facts={[{ value: sessionTitle(row, t) }, { value: row.peer ?? "" }, { value: row.cwd ?? "", code: true }]}
-        >
-          {(facts) => (
-            <button
-              {...facts}
-              type="button"
-              data-chat={row.sessionId}
-              aria-current={row.sessionId === selected ? "page" : undefined}
-              onClick={() => onSelect(row.sessionId)}
-            >
-              <SessionMark icon={row.icon} agent={row.harness} size={16} />
-              <span>{sessionTitle(row, t)}</span>
-            </button>
-          )}
-        </WithFacts>
+      {matches.slice(0, shown).map((entry) => (
+        <SessionRow
+          key={entry.row.sessionId}
+          entry={entry}
+          selected={entry.row.sessionId === selected}
+          onSelect={onSelect}
+        />
       ))}
       {matches.length > shown && (
         <button type="button" onClick={() => setLimit({ filter, rows: shown + 60 })}>

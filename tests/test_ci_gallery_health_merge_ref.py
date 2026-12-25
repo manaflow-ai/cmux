@@ -8,18 +8,31 @@ had already fixed (transcript-density: "Module not found health.ts" after #23333
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
+import pathlib
 import re
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 import sys
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -35,8 +48,13 @@ import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "gallery-health.yml"
 
 
+@functools.lru_cache(maxsize=16)
+def _workflow_doc(path: Path = WORKFLOW) -> dict:
+    return _safe_load_yaml(path.read_text(encoding="utf-8"))
+
+
 def steps() -> list[dict]:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _workflow_doc()
     return workflow["jobs"]["health"]["steps"]
 
 
@@ -48,7 +66,7 @@ def step(name: str) -> dict:
 
 
 def plan_step(name: str) -> dict:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _workflow_doc()
     found = [entry for entry in workflow["jobs"]["plan"]["steps"] if entry.get("name") == name]
     if not found:
         raise AssertionError(f"gallery-health.yml's plan job has no step named {name!r}")
@@ -151,7 +169,7 @@ class GalleryHealthBaseReds(unittest.TestCase):
         self.assertIn('"$RUNNER_TEMP/base-entries.json" > "$RUNNER_TEMP/base-manifest.json"', run)
         self.assertLess(run.index("base-manifest.json"), run.index("bun health.ts"))
         self.assertIn('--manifest "$RUNNER_TEMP/base-manifest.json"', run)
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         self.assertLess(int(judge["timeout-minutes"]), int(workflow["jobs"]["health"]["timeout-minutes"]))
 
     def test_a_shared_slot_render_gets_its_verdict_before_the_job_ends(self) -> None:
@@ -159,14 +177,14 @@ class GalleryHealthBaseReds(unittest.TestCase):
         # render step after ~4 min of build and ~16 of render, with no health.json and so no verdict.
         render = step("Render the gallery and judge it")
         judge = step("Judge the red states against the base")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         self.assertGreaterEqual(int(render["timeout-minutes"]), 30)
         self.assertLess(int(render["timeout-minutes"]) + int(judge["timeout-minutes"]),
                         int(workflow["jobs"]["health"]["timeout-minutes"]))
 
     def test_the_shard_count_matches_the_matrix(self) -> None:
         # The plan job sizes the matrix; health.ts splits the cases over exactly the shards that started.
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         self.assertEqual(workflow["jobs"]["health"]["strategy"]["matrix"]["shard"],
                          "${{ fromJSON(needs.plan.outputs.shards) }}")
         render = step("Render the gallery and judge it")
@@ -212,11 +230,12 @@ class GalleryHealthBaseReds(unittest.TestCase):
     def test_the_base_gallery_is_built_once_a_run_for_the_shards_to_fetch(self) -> None:
         # Each judged shard built the whole base gallery itself (~55-85 s, 2026-11-11), and 54 of 72 pull request
         # runs judged all 16 shards. One job builds it while the shards render the head.
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         job = workflow["jobs"]["base-gallery"]
         self.assertIn("github.event_name == 'pull_request'", job["if"])
         self.assertIn("head.repo.full_name == github.repository", job["if"])
-        self.assertNotIn("needs", job, "it runs beside the shards, not before them")
+        # It runs beside the shards, not before them: it waits for no job, so it never delays a shard.
+        self.assertIsNone(job.get("needs"), "it runs beside the shards, not before them")
         self.assertEqual(workflow["jobs"]["health"]["needs"], "plan", "the shards wait only for their plan")
         runs_on = "\n".join(workflow_jobs.runs_on_cells(job) or ["<unresolved matrix>"])
         self.assertTrue(runs_on.endswith("'cmux-linux' }}"), runs_on)
@@ -324,7 +343,7 @@ class GalleryHealthPushBase(unittest.TestCase):
         values = self.resolve("workflow_dispatch", "", batch_base="previous")
         self.assertEqual((values["base_sha"], values["head_sha"]), (values["previous"], values["tip"]))
         self.assertEqual(self.resolve("workflow_dispatch", "")["base_sha"], "")
-        post_merge = yaml.safe_load((WORKFLOW.parent / "cmux-next-post-merge.yml").read_text(encoding="utf-8"))
+        post_merge = _safe_load_yaml((WORKFLOW.parent / "cmux-next-post-merge.yml").read_text(encoding="utf-8"))
         self.assertEqual(post_merge["jobs"]["gallery-health"]["with"]["base"], "${{ needs.plan.outputs.base }}")
         self.assertEqual(post_merge["jobs"]["plan"]["outputs"]["base"], "${{ steps.plan.outputs.base }}")
         judge = step("Judge the red states against the base")["run"]
@@ -350,7 +369,7 @@ class GalleryHealthPushBase(unittest.TestCase):
 
 class GalleryHealthBrowserConsistency(unittest.TestCase):
     def test_gallery_head_and_base_receive_the_same_resolved_browser(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/gallery-health.yml").read_text())
+        workflow = _workflow_doc()
         steps = workflow["jobs"]["health"]["steps"]
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -396,7 +415,7 @@ class GalleryHealthBrowserConsistency(unittest.TestCase):
 
 
 def triggers() -> dict:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _workflow_doc()
     return workflow.get("on", workflow.get(True))
 
 
@@ -415,9 +434,10 @@ _spec.loader.exec_module(unplaced_tool)
 triggered = unplaced_tool.routed
 
 
-def tracked(*paths: str) -> list[str]:
-    return subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", *paths], check=True,
-                          capture_output=True, text=True).stdout.split()
+@functools.lru_cache(maxsize=32)
+def tracked(*paths: str) -> tuple[str, ...]:
+    return tuple(subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", *paths], check=True,
+                                capture_output=True, text=True).stdout.split())
 
 
 # The scripts a gallery render runs: the build's entry points, the scripts build-agent-pane-web.sh runs, and
@@ -440,7 +460,8 @@ _RELATIVE = re.compile(r"""(?:\bfrom\s*|\bimport\s*\(?\s*|\bnew\s+URL\(\s*)["'](
 _SIBLING = re.compile(r"""["']([\w.-]+\.(?:json|py|ts|mjs))["']""")
 
 
-def render_script_closure() -> set[str]:
+@functools.lru_cache(maxsize=1)
+def render_script_closure() -> frozenset[str]:
     """Repo paths reachable from RENDER_SCRIPTS: relative imports, and a sibling file named in a string."""
     files = set(tracked("webviews", "scripts/gallery-matrix", "config/vite-plus"))
     seen: set[str] = set()
@@ -460,7 +481,7 @@ def render_script_closure() -> set[str]:
                 if candidate in files:
                     queue.append(candidate)
                     break
-    return seen
+    return frozenset(seen)
 
 
 class GalleryHealthPathRouting(unittest.TestCase):
@@ -600,8 +621,11 @@ class GalleryHealthPathRouting(unittest.TestCase):
             if not triggered(name, paths):
                 continue
             text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
+            if "../" not in text:
+                continue
             # `import type`/`export type` is erased by the bundler: no render reads it.
-            text = re.sub(r"""^\s*(?:import|export)\s+type\b[^;"']*?\bfrom\s+["'][^"']+["']""", "", text, flags=re.MULTILINE)
+            if "type" in text:
+                text = re.sub(r"""^\s*(?:import|export)\s+type\b[^;"']*?\bfrom\s+["'][^"']+["']""", "", text, flags=re.MULTILINE)
             for match in pattern.finditer(text):
                 target = resolve_import(os.path.normpath(os.path.join(os.path.dirname(name), match.group(1))))
                 # Inside webviews/, only a test helper a gallery stage imports (test/latency/mock-host.ts) sits
@@ -658,11 +682,11 @@ class GalleryHealthPathRouting(unittest.TestCase):
         # A string catalog gen-strings.mjs compiles and an asset no import traces reach no entry, but they
         # change what pages show, so they render every entry; a placed asset renders only its entries.
         paths = routed_paths()
-        placed = "webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png"
+        placed = "webviews/src/agent-session/acpmux/art/Placed.png"
         touched = {"all": False, "entries": ["a"], "reasons": {"a": [placed]}}
         for path in ("webviews/src/agent-session/acpmux/Localizable.xcstrings",
                      "webviews/src/pages/import-history/Localizable.xcstrings",
-                     "webviews/src/agent-session/acpmux/mascots/ChiefMascotOwl.png"):
+                     "webviews/src/agent-session/acpmux/art/Untraced.png"):
             self.assertEqual(unplaced_tool.unplaced(paths, [path], touched), [path])
         self.assertEqual(unplaced_tool.unplaced(paths, [placed], touched), [])
 
@@ -674,7 +698,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         branch = run[run.index('[ "$EVENT" = workflow_dispatch ]'):]
         branch = branch[:branch.index("elif", 1)]
         self.assertIn("echo .github/workflows/gallery-health.yml", branch)
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         self.assertIn("github.event_name", workflow["concurrency"]["group"])
         # A post-merge batch run (inputs.sha set) takes the same full-render path, whatever event started the
         # batch (judged against inputs.base when the caller names one), and keys its concurrency on its own
@@ -690,17 +714,31 @@ def sparse_patterns() -> list[str]:
     return [line.strip() for line in str(checkout["sparse-checkout"]).splitlines() if line.strip()]
 
 
-def in_sparse(path: str, patterns: list[str]) -> bool:
-    """Whether the job's allow-list checkout (non-cone: folders, files and `**` globs, no negation) has PATH."""
+@functools.lru_cache(maxsize=16)
+def _compiled_sparse(patterns: tuple[str, ...]) -> tuple[frozenset[str], tuple[str, ...], tuple[re.Pattern[str], ...]]:
+    exact: set[str] = set()
+    prefixes: list[str] = []
+    regexes: list[re.Pattern[str]] = []
     for pattern in patterns:
         rel = pattern.lstrip("/")
-        if rel.endswith("/") and path.startswith(rel):
-            return True
-        if "*" in rel and unplaced_tool.glob_regex(rel).match(path):
-            return True
-        if rel == path:
-            return True
-    return False
+        if rel.endswith("/"):
+            prefixes.append(rel)
+        elif "*" in rel:
+            if rel.endswith("/**") and "*" not in rel[:-3]:
+                prefixes.append(rel[:-2])
+            else:
+                regexes.append(unplaced_tool.glob_regex(rel))
+        else:
+            exact.add(rel)
+    return frozenset(exact), tuple(prefixes), tuple(regexes)
+
+
+def in_sparse(path: str, patterns: list[str] | tuple[str, ...]) -> bool:
+    """Whether the job's allow-list checkout (non-cone: folders, files and `**` globs, no negation) has PATH."""
+    exact, prefixes, regexes = _compiled_sparse(tuple(patterns))
+    if path in exact or (prefixes and path.startswith(prefixes)):
+        return True
+    return any(rx.match(path) for rx in regexes)
 
 
 class GalleryHealthTime(unittest.TestCase):
@@ -739,6 +777,8 @@ class GalleryHealthTime(unittest.TestCase):
             if not source.endswith((".ts", ".tsx")) or source.endswith((".test.ts", ".test.tsx")):
                 continue
             text = (ROOT / source).read_text(encoding="utf-8")
+            if "../" not in text:
+                continue
             targets = [target for erased, target in static.findall(text) if not erased] + dynamic.findall(text)
             for target in targets:
                 resolved = os.path.normpath(os.path.join(os.path.dirname(source), target))
@@ -760,7 +800,7 @@ class GalleryHealthTime(unittest.TestCase):
         for name, job in (("gallery-advisory.yml", "capture"), ("gallery-health.yml", "base-gallery"),
                           ("gallery-health.yml", "plan"), ("first-user-journey-web.yml", "journey")):
             with self.subTest(workflow=name, job=job):
-                workflow = yaml.safe_load((WORKFLOW.parent / name).read_text(encoding="utf-8"))
+                workflow = _workflow_doc(WORKFLOW.parent / name)
                 checkout = next(s for s in workflow["jobs"][job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
                 included = checkout["with"]["sparse-checkout"].splitlines()
                 self.assertEqual(sorted(p for p in outside_imports if not in_sparse(p, included)), [])
@@ -799,7 +839,7 @@ class GalleryHealthTime(unittest.TestCase):
         size = plan_step("Size the matrix to the cases")
         self.assertEqual(size["env"]["MAX_CASES_PER_SHARD"],
                          step("Hold each shard within its time budget")["env"]["MAX_CASES_PER_SHARD"])
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         plan = workflow["jobs"]["plan"]
         self.assertEqual(plan["outputs"]["shards"], "${{ steps.size.outputs.shards }}")
         self.assertEqual(plan["outputs"]["split"], "${{ steps.size.outputs.split }}")
@@ -836,7 +876,7 @@ class GalleryHealthTime(unittest.TestCase):
             self.assertEqual(shards(13002, all_="true", ids=""), list(range(17)))
             self.assertEqual(len(shards(10**6, all_="true")), int(size["env"]["MAX_SHARDS"]))
 
-            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut shit now and
+            # A push's full render runs a rotating slice of the full split (Leo, 2026-11-21: "cut stuff now and
             # revisit later"); consecutive runs cover every shard. `all` is the off switch.
             self.assertEqual(size["env"]["PUSH_FULL_SHARDS"], "${{ vars.GALLERY_HEALTH_PUSH_FULL_SHARDS || '2' }}")
             push = {"EVENT": "push", "PUSH_FULL_SHARDS": "2"}
@@ -869,15 +909,155 @@ class GalleryHealthTime(unittest.TestCase):
                              "a leg past the probe's split: every leg")
 
     def test_a_probe_passes_its_red_job_and_a_batch_none(self) -> None:
-        caller = yaml.safe_load((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text(encoding="utf-8"))
+        caller = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text(encoding="utf-8"))
         self.assertEqual(caller["jobs"]["gallery-health"]["with"]["job"], "${{ needs.plan.outputs.job }}")
         self.assertEqual(caller["jobs"]["plan"]["outputs"]["job"], "${{ inputs.mode == 'probe' && inputs.job || '' }}")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _workflow_doc()
         self.assertEqual(workflow[True]["workflow_call"]["inputs"]["job"]["default"], "")
 
     def test_the_plan_checks_out_what_the_shards_do(self) -> None:
         self.assertEqual(plan_step("Checkout")["with"], step("Checkout")["with"])
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_CI_GALLERY_HEALTH_MERGE_REF_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _workflow_doc()
+    tracked('webviews')
+    render_script_closure()
+    sparse_patterns()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

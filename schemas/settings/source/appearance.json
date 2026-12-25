@@ -114,8 +114,100 @@
           ]
         },
         {
+          "key": "app.appIcon",
+          "note": "The Dock icon. Automatic follows macOS. The remaining choices pin one of the light, dark, mono, tinted or clear variants.",
+          "title": {
+            "key": "settings.app.appIcon",
+            "text": "App icon"
+          },
+          "help": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or choose a fixed Dock icon."
+          },
+          "summary": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or choose a fixed Dock icon."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "automatic",
+              "title": {
+                "key": "settings.choice.appIcon.automatic",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "light",
+              "title": {
+                "key": "settings.choice.appearanceMode.light",
+                "text": "Light"
+              }
+            },
+            {
+              "value": "dark",
+              "title": {
+                "key": "settings.choice.appearanceMode.dark",
+                "text": "Dark"
+              }
+            },
+            {
+              "value": "mono",
+              "title": {
+                "key": "settings.choice.appIcon.mono",
+                "text": "Mono"
+              }
+            },
+            {
+              "value": "tinted",
+              "title": {
+                "key": "settings.choice.appIcon.tinted",
+                "text": "Tinted"
+              }
+            },
+            {
+              "value": "tintedDark",
+              "title": {
+                "key": "settings.choice.appIcon.tintedDark",
+                "text": "Tinted Dark"
+              }
+            },
+            {
+              "value": "clear",
+              "title": {
+                "key": "settings.choice.appIcon.clear",
+                "text": "Clear"
+              }
+            },
+            {
+              "value": "clearDark",
+              "title": {
+                "key": "settings.choice.appIcon.clearDark",
+                "text": "Clear Dark"
+              }
+            }
+          ],
+          "swift_enum": {
+            "name": "AppIconMode"
+          },
+          "swift_owner": "AppIconMode",
+          "default": "automatic",
+          "keywords": [
+            "dock",
+            "icon",
+            "light",
+            "dark",
+            "mono",
+            "tinted",
+            "tinted dark",
+            "clear",
+            "clear dark",
+            "system"
+          ]
+        },
+        {
           "key": "appearance.theme",
-          "note": "cmux's terminal theme: a Ghostty theme name or a light/dark pair; unset is the Ghostty config's theme.",
+          "note": "cmux's color scheme: one light and one dark scheme, stored as light:<Light>,dark:<Dark>; the resolved Interface theme (appearance.mode, System following macOS) picks the slot. A single name is placed in the slot its luminance says (cmux-config theme_sides.rs); unset is the Ghostty config's theme.",
           "title": {
             "key": "settings.appearance.theme",
             "text": "Theme"
@@ -133,10 +225,17 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "theme",
+            "default",
+            "global",
+            "change",
+            "switch",
+            "choose",
+            "pick",
+            "select",
             "color",
             "colors",
             "color scheme",
@@ -534,7 +633,7 @@
         {
           "key": "customize.doctorNotice",
           "name": "customizeDoctorNotice",
-          "note": "The app's quiet notice (a toast) at launch and when customization changes, naming a file or layer that changes the person's setup (`cmux customize doctor --announce`, cmux-customize library/doctor.rs). Informational: it changes nothing. Off (the default since Leo 2026-11-25: \"did we remove these by default yet\", \"make it stop showing the customization not applied/reviewd and shit popup tosts\"): no toast; Settings' doctor card shows the findings inline and the CLI still lists them. Leo 2026-11-19: \"if there's errant files etc that affect customizations it should be able to automatically tell the user and inform them\".",
+          "note": "The app's quiet notice (a toast) at launch and when customization changes, naming a file or layer that changes the person's setup (`cmux customize doctor --announce`, cmux-customize library/doctor.rs). Informational: it changes nothing. Off (the default since Leo 2026-11-25: \"did we remove these by default yet\", \"make it stop showing the customization not applied/reviewd and stuff popup tosts\"): no toast; Settings' doctor card shows the findings inline and the CLI still lists them. Leo 2026-11-19: \"if there's errant files etc that affect customizations it should be able to automatically tell the user and inform them\".",
           "title": {
             "key": "settings.customize.doctorNotice",
             "text": "Customization notices"
@@ -1297,7 +1396,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "transparency",
@@ -1366,7 +1465,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "blur",
@@ -2947,11 +3046,11 @@
           },
           "help": {
             "key": "settings.appearance.chromeStyle.help",
-            "text": "Whether panes sit in one rounded card, and where lines are drawn."
+            "text": "Flat keeps panes edge to edge with dividers and a sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card."
           },
           "summary": {
             "key": "settings.appearance.chromeStyle.summary",
-            "text": "Card, lines and sidebar background"
+            "text": "Flat, Shell or Connected Tab Sheet"
           },
           "kind": "choice",
           "swift_owner": "ChromeStyleSetting",
@@ -2967,21 +3066,17 @@
             "window",
             "style",
             "chrome",
-            "card",
             "flat",
-            "border",
-            "borders",
-            "lines",
-            "divider",
-            "outline",
-            "seam",
-            "sidebar",
-            "two-tone",
-            "minimal",
-            "bare",
-            "floating",
-            "gaps",
-            "blocks"
+            "shell",
+            "connected",
+            "tab",
+            "sheet",
+            "card",
+            "rounded",
+            "frame",
+            "dividers",
+            "tabs",
+            "layout"
           ]
         },
         {

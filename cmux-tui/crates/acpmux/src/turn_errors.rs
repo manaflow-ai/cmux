@@ -10,6 +10,14 @@
 
 /// Whether `code` (three digits) is in `m` as a number of its own: "HTTP 503", not "2503s"
 /// (the shared reading, `cmux_upstream_error::has_status`).
+use cmux_upstream_error::{contains_ascii_ci, find_ascii_ci, has_5xx_status};
+
+fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 pub(crate) fn has_status(m: &str, code: &str) -> bool {
     cmux_upstream_error::has_status(m, code)
 }
@@ -18,43 +26,49 @@ pub(crate) fn has_status(m: &str, code: &str) -> bool {
 /// was wrong? Sign-in failures are solved by another account; usage and rate
 /// limits recover on the same account after their reset.
 pub fn is_limit_error(message: &str) -> bool {
-    let m = message.to_lowercase();
-    m.contains("not logged in")
-        || m.contains("/login")
-        || m.contains("unauthorized")
-        || m.contains("authentication")
-        || m.contains("invalid api key")
-        || has_status(&m, "401")
+    contains_ascii_ci(message, "not logged in")
+        || contains_ascii_ci(message, "/login")
+        || contains_ascii_ci(message, "unauthorized")
+        || contains_ascii_ci(message, "authentication")
+        || contains_ascii_ci(message, "invalid api key")
+        || has_status(message, "401")
         || is_usage_limit_error(message)
+}
+
+/// Fail over for a rejected sign-in, including a process that exited
+/// after reporting it only on stderr. Keep gateway and usage limits local.
+pub(crate) fn auth_fallback(message: &str, stderr: &str) -> bool {
+    let rejected =
+        |text: &str| is_limit_error(text) && !is_usage_limit_error(text) && !is_gateway_error(text);
+    rejected(message) || (message.starts_with("agent process closed") && rejected(stderr))
 }
 
 /// A usage window or rate limit can recover without changing the person's sign-in.
 pub(crate) fn is_usage_limit_error(message: &str) -> bool {
-    let m = message.to_lowercase();
     // The gateway's whole pool was spent ("Request rejected (429) · no non-exhausted claude
     // accounts available"): capacity, whatever status it carries, not this account's limit.
     // Read as a rate limit, a Cloud chat's first turn ended `chat.turn_failed` instead of being
     // waited out (probe cloud-chat-replies-production, 2026-11-29 11:30Z, 12:42Z).
-    if is_capacity_error(message) && m.contains("no non-exhausted") {
+    if is_capacity_error(message) && contains_ascii_ci(message, "no non-exhausted") {
         return false;
     }
-    (m.contains("reached your") && m.contains("limit"))
+    (contains_ascii_ci(message, "reached your") && contains_ascii_ci(message, "limit"))
         // Claude Code: "You've hit your limit · resets 3pm" (2026-10-20).
-        || m.contains("hit your limit")
-        || m.contains("hit your usage limit")
-        || m.contains("usage limit reached")
-        || m.contains("usage limit")
-        || m.contains("rate limit")
-        || m.contains("rate_limit")
-        || m.contains("out of credits")
-        || m.contains("insufficient credits")
-        || m.contains("quota")
-        || has_status(&m, "429")
+        || contains_ascii_ci(message, "hit your limit")
+        || contains_ascii_ci(message, "hit your usage limit")
+        || contains_ascii_ci(message, "usage limit reached")
+        || contains_ascii_ci(message, "usage limit")
+        || contains_ascii_ci(message, "rate limit")
+        || contains_ascii_ci(message, "rate_limit")
+        || contains_ascii_ci(message, "out of credits")
+        || contains_ascii_ci(message, "insufficient credits")
+        || contains_ascii_ci(message, "quota")
+        || has_status(message, "429")
         // HTTP 429's own words with no code printed, and Gemini's status for it.
-        || m.contains("too many requests")
-        || m.contains("resource_exhausted")
-        || m.contains("weekly limit")
-        || m.contains("session limit")
+        || contains_ascii_ci(message, "too many requests")
+        || contains_ascii_ci(message, "resource_exhausted")
+        || contains_ascii_ci(message, "weekly limit")
+        || contains_ascii_ci(message, "session limit")
 }
 
 /// Does an agent error mean the provider or the gateway had no capacity for the request a
@@ -68,8 +82,7 @@ pub fn is_capacity_error(message: &str) -> bool {
 
 /// An HTTP gateway failure is independent of account credentials.
 pub(crate) fn is_gateway_error(message: &str) -> bool {
-    let m = message.to_lowercase();
-    (500..=599).any(|code| has_status(&m, &code.to_string())) || m.contains("harness_unavailable")
+    has_5xx_status(message) || contains_ascii_ci(message, "harness_unavailable")
 }
 
 /// Does an agent error mean the connection to the model dropped, not that the prompt or the
@@ -82,17 +95,15 @@ pub fn is_transport_error(message: &str) -> bool {
 /// the connection dropped ([`is_capacity_error`], [`says_connection_dropped`]), whatever it
 /// also says about a sign-in: such an error is never evidence of a sign-in state.
 pub fn says_unreachable(message: &str) -> bool {
-    let m = message.to_lowercase();
     is_capacity_error(message)
-        || has_status(&m, "502")
-        || has_status(&m, "504")
+        || has_status(message, "502")
+        || has_status(message, "504")
         || says_connection_dropped(message)
 }
 
 /// Whether an agent error's words say the connection to the model dropped, whatever else it
 /// says ([`is_transport_error`] without its limit and sign-in exclusion).
 pub fn says_connection_dropped(message: &str) -> bool {
-    let m = message.to_lowercase();
     const PHRASES: &[&str] = &[
         "stream disconnected",
         "connection error",
@@ -115,6 +126,14 @@ pub fn says_connection_dropped(message: &str) -> bool {
         "gateway timeout",
         "upstream connect error",
         "request timed out",
+        // Cloud v2 bridge timeouts and transient outages (`cloud-ts/apps/cmux-bridge/src/bridge.ts`):
+        // "Cloud did not answer within 20 s (the chat's log). Try again.",
+        // "Cloud is not available right now", "Cloud is not reachable at ...",
+        // "This chat's machine did not answer. Try again in a moment."
+        "did not answer within",
+        "cloud is not available",
+        "cloud is not reachable",
+        "machine did not answer",
         // Claude Code: "API Error: Connection lost mid-response." (2026-10-19, a turn cut
         // mid-stream sat idle until a person typed "continue").
         "connection lost",
@@ -140,21 +159,28 @@ pub fn says_connection_dropped(message: &str) -> bool {
         "invalid peer certificate",
     ];
     is_gateway_error(message)
-        || PHRASES.iter().any(|p| m.contains(p))
-        || (m.contains("websocket")
-            && (m.contains("handshake") || m.contains("closed") || m.contains("disconnect")))
+        || PHRASES.iter().any(|p| contains_ascii_ci(message, p))
+        || (contains_ascii_ci(message, "websocket")
+            && (contains_ascii_ci(message, "handshake")
+                || contains_ascii_ci(message, "closed")
+                || contains_ascii_ci(message, "disconnect")))
 }
 
 /// A provider denied access to the selected model.
 pub(crate) fn model_not_available(message: &str) -> bool {
-    let text = message.to_ascii_lowercase();
-    ["model_not_found", "model not found"].into_iter().any(|phrase| text.contains(phrase))
+    ["model_not_found", "model not found"]
+        .into_iter()
+        .any(|phrase| contains_ascii_ci(message, phrase))
         || ["no access", "does not have access", "do not have access"].into_iter().any(|denial| {
-            text.split_once(denial).is_some_and(|(_, tail)| {
-                tail.starts_with(" to model") || tail.starts_with(" to the model")
-            })
+            find_ascii_ci(message, denial)
+                .and_then(|at| message.get(at.checked_add(denial.len())?..))
+                .is_some_and(|tail| {
+                    starts_with_ascii_ci(tail, " to model")
+                        || starts_with_ascii_ci(tail, " to the model")
+                })
         })
-        || text.contains("model") && text.contains("does not exist or you do not have access")
+        || (contains_ascii_ci(message, "model")
+            && contains_ascii_ci(message, "does not exist or you do not have access"))
 }
 
 /// Does an agent error say nobody listened where the model was: the connection was refused
@@ -164,20 +190,18 @@ pub(crate) fn model_not_available(message: &str) -> bool {
 /// of using up a transport error's attempts (2026-11-24: three fresh chats ended their first
 /// turn on "API Error: Connection refused (ECONNREFUSED)" and sat failed).
 pub fn is_refused_connection(message: &str) -> bool {
-    let m = message.to_lowercase();
-    m.contains("econnrefused") || m.contains("connection refused")
+    contains_ascii_ci(message, "econnrefused") || contains_ascii_ci(message, "connection refused")
 }
 
 /// Whether `message` is Google / Antigravity's mid-turn `NOT_FOUND (code 404): Requested
 /// entity was not found.` (expired backend context cache or transient routing 404, not a
 /// `model not found` error). Continuing in a fresh request recovers it, unlike ordinary 404s.
 pub fn is_transient_not_found(message: &str) -> bool {
-    let m = message.to_ascii_lowercase();
     !crate::model_catalog::is_model_error(message)
-        && !m.contains("not_found_error")
-        && m.contains("not_found")
-        && has_status(&m, "404")
-        && m.contains("requested entity was not found")
+        && !contains_ascii_ci(message, "not_found_error")
+        && contains_ascii_ci(message, "not_found")
+        && has_status(message, "404")
+        && contains_ascii_ci(message, "requested entity was not found")
 }
 
 /// Does an agent error say the request itself was refused: a bad request (HTTP 400, 413 or
@@ -189,15 +213,14 @@ pub fn is_refused_request(message: &str) -> bool {
     if is_transient_not_found(message) {
         return false;
     }
-    let m = message.to_lowercase();
-    ["400", "403", "404", "413", "422"].iter().any(|code| has_status(&m, code))
-        || m.contains("invalid_request_error")
-        || m.contains("permission_error")
-        || m.contains("not_found_error")
-        || m.contains("request_too_large")
-        || m.contains("bad request")
-        || m.contains("permission denied")
-        || m.contains("tool use was rejected")
+    ["400", "403", "404", "413", "422"].iter().any(|code| has_status(message, code))
+        || contains_ascii_ci(message, "invalid_request_error")
+        || contains_ascii_ci(message, "permission_error")
+        || contains_ascii_ci(message, "not_found_error")
+        || contains_ascii_ci(message, "request_too_large")
+        || contains_ascii_ci(message, "bad request")
+        || contains_ascii_ci(message, "permission denied")
+        || contains_ascii_ci(message, "tool use was rejected")
 }
 
 /// Does an agent error say the chat outgrew its model's context window: Claude Code's "Prompt is
@@ -207,12 +230,31 @@ pub fn is_refused_request(message: &str) -> bool {
 /// compacted (Leo, 2026-11-03, on a Claude chat that sat failed on it: "this should not have
 /// happened. this should have just started compacting").
 pub fn is_context_overflow(message: &str) -> bool {
-    let m = message.to_lowercase();
-    m.contains("prompt is too long")
-        || (m.contains("exceed context limit") && m.contains("input length"))
-        || m.contains("context_length_exceeded")
-        || m.contains("maximum context length")
-        || m.contains("exceeds the context window")
+    contains_ascii_ci(message, "prompt is too long")
+        || (contains_ascii_ci(message, "exceed context limit")
+            && contains_ascii_ci(message, "input length"))
+        || contains_ascii_ci(message, "context_length_exceeded")
+        || contains_ascii_ci(message, "maximum context length")
+        || contains_ascii_ci(message, "exceeds the context window")
+}
+
+/// Whether `message` is Claude Code's "API Error: 409 resume id in use": a subagent (or chat) was
+/// resumed while another resume of the same id still ran, e.g. a background task's end waking a
+/// subagent while the lead's SendMessage resumed it (2026-12-05: 7 subagents of one chat died of
+/// it, some twice). The other resume ends in moments, so the same resume works then: waited out
+/// like a dropped connection, never final (handbook `resume-id-in-use`).
+pub fn is_resume_id_in_use(message: &str) -> bool {
+    message.contains("409") && contains_ascii_ci(message, "resume id in use")
+}
+
+/// Whether `message` is the agent refusing a prompt because a turn of its own still runs: the
+/// Codex app-server's "a turn is already running in this session". Codex keeps a turn open while
+/// it retries "Selected model is at capacity" inside it, and a prompt sent meanwhile (an inbox
+/// notice, a background task's end) is refused this way. Recorded as final, it left the chat
+/// failed with nobody to wake it (2026-12-13). The running turn ends by itself, so the same
+/// prompt works then: waited out like a 409 resume id in use, never final.
+pub fn is_turn_already_running(message: &str) -> bool {
+    contains_ascii_ci(message, "a turn is already running in this session")
 }
 
 /// Why an agent's error is worth trying again in a moment, if it is: `capacity`
@@ -229,7 +271,9 @@ pub fn transient_cause(error: &str) -> Option<&'static str> {
     {
         return None;
     }
-    if is_capacity_error(error) {
+    if is_resume_id_in_use(error) || is_turn_already_running(error) {
+        Some("transport")
+    } else if is_capacity_error(error) {
         Some("capacity")
     } else if says_connection_dropped(error) || is_transient_not_found(error) {
         Some("transport")
@@ -240,16 +284,25 @@ pub fn transient_cause(error: &str) -> Option<&'static str> {
 
 /// Whether `error` says the disk was full: `ENOSPC`, "No space left on device (os error 28)".
 pub fn is_disk_full(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    lower.contains("no space left on device")
-        || lower.contains("os error 28")
-        || lower.contains("enospc")
+    contains_ascii_ci(error, "no space left on device")
+        || contains_ascii_ci(error, "os error 28")
+        || contains_ascii_ci(error, "enospc")
+}
+
+/// Whether `error` says only that the agent's process went away mid-request: ACP's "agent
+/// process closed", or the Codex bridge's words for its app-server's exit
+/// (`codex_app_server::says_server_exited`). On 2026-12-06 a stray SIGTERM ended the app-server
+/// of about 200 working Codex chats on one Mac; each turn failed "codex app-server stopped: it
+/// exited", which was read as no cause at all, so none was continued and each chat sat
+/// disconnected until someone sent it a prompt, where any other harness's turn goes on.
+pub(crate) fn says_process_closed(error: &str) -> bool {
+    error.starts_with("agent process closed") || crate::codex_app_server::says_server_exited(error)
 }
 
 /// A process exit needs its stderr-enriched explanation; transport errors keep their raw cause.
 pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'a str {
     match raw {
-        Some(raw) if !raw.starts_with("agent process closed") => raw,
+        Some(raw) if !says_process_closed(raw) => raw,
         _ => shown,
     }
 }
@@ -302,7 +355,7 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
     if is_usage_limit_error(raw) || is_usage_limit_error(shown) {
         return Some("rate_limit");
     }
-    if raw.starts_with("agent process closed") {
+    if says_process_closed(raw) {
         return transient_cause(shown).or(Some("agent_exited"));
     }
     transient_cause(raw).or_else(|| transient_cause(shown))
@@ -311,14 +364,14 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
 /// Whether `message` is a model route's 5xx saying the upstream account it picked cannot sign in
 /// (the detector `route_account_signed_out`): "503 Service Unavailable: refresh selected
 /// account: token refresh previously failed (401): refresh_token_expired: ... reauth required".
-/// Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING". scw-1 2026-12-01
+/// Leo, 2026-11-30: "you are \"waiting for capacity\" FOR NOTHING". scw-1 2026-12-01
 /// 00:05Z: all 8 chats shown "paused: capacity" were this 503, its failure recorded 2 to 6 weeks
 /// earlier, and none was a model overload. Waiting does not make capacity appear here; only the
 /// route's operator signing that account in (or the route skipping it) does, so the chat says so.
 pub fn is_route_account_signed_out(message: &str) -> bool {
-    let m = message.to_lowercase();
     is_gateway_error(message)
-        && (m.contains("reauth required") || m.contains("token refresh previously failed"))
+        && (contains_ascii_ci(message, "reauth required")
+            || contains_ascii_ci(message, "token refresh previously failed"))
 }
 
 /// What a joined machine's turn says when the hub refused this machine's credential
@@ -341,6 +394,56 @@ pub fn route_refused_text() -> String {
         "{ROUTE_REFUSED_MARK}. The machine credential was re-read on every try; acpmux \
          continues the turn when the route answers again."
     )
+}
+
+/// Why a failed turn failed, as one stable code beside `chat.turn_failed` (ask-0d22d5d8ea).
+/// Leo, 2026-12-01: "thsi is the handoff state we need". A moved Cloud chat's first reply was
+/// often `chat.turn_failed`, and a reader had to parse the text to learn whether the machine
+/// was signed out, the sandbox refused it, or no gateway was online. Codes: `cloud.not_signed_in`, `cloud.sandbox_refused`,
+/// `gateway.offline`, `route.refused`, `route.account_signed_out`, `context`, `disk`,
+/// `rate_limit`, `capacity`, `transport`, `agent_exited`, `auth`, `refused_request`, else
+/// `unknown`.
+pub fn failure_cause(error: &str) -> &'static str {
+    if is_route_refused(error) {
+        return "route.refused";
+    }
+    if is_route_account_signed_out(error) {
+        return "route.account_signed_out";
+    }
+    if contains_ascii_ci(error, "not signed in here") {
+        return "cloud.not_signed_in";
+    }
+    if contains_ascii_ci(error, "sandbox canary") {
+        return "cloud.sandbox_refused";
+    }
+    if contains_ascii_ci(error, "no cmux inference gateway") {
+        return "gateway.offline";
+    }
+    if is_context_overflow(error) {
+        return "context";
+    }
+    if is_disk_full(error) {
+        return "disk";
+    }
+    if is_usage_limit_error(error) {
+        return "rate_limit";
+    }
+    if is_capacity_error(error) {
+        return "capacity";
+    }
+    if is_limit_error(error) || crate::recovery::auth_kind(error).is_some() {
+        return "auth";
+    }
+    if is_refused_request(error) {
+        return "refused_request";
+    }
+    if says_process_closed(error) {
+        return "agent_exited";
+    }
+    if says_connection_dropped(error) || is_transient_not_found(error) {
+        return "transport";
+    }
+    "unknown"
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

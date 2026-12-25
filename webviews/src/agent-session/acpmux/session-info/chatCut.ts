@@ -53,28 +53,39 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       if (value) shell.style.setProperty(CHAT_CUT, value);
       else shell.style.removeProperty(CHAT_CUT);
     };
+    let cachedScroller = shell.querySelector<HTMLElement>(SCROLLER);
+    const getScroller = () => {
+      if (!cachedScroller || !cachedScroller.isConnected) {
+        cachedScroller = shell.querySelector<HTMLElement>(SCROLLER);
+      }
+      return cachedScroller;
+    };
     const measure = () => {
-      const scroller = shell.querySelector<HTMLElement>(SCROLLER);
+      const scroller = getScroller();
       write(scroller ? chatCut(scroller.getBoundingClientRect(), panel.getBoundingClientRect()) : undefined);
     };
     measure();
     // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
-    // measured again where the slide ends, or it stays at the enter offset.
-    panel.addEventListener("transitionend", measure);
+    // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
+    // (buttons, pills, spinners) inside the panel.
+    const onTransitionEnd = (event: Event) => {
+      if (event.target === panel) measure();
+    };
+    panel.addEventListener("transitionend", onTransitionEnd);
     if (typeof ResizeObserver !== "function")
       return () => {
-        panel.removeEventListener("transitionend", measure);
+        panel.removeEventListener("transitionend", onTransitionEnd);
         write(undefined);
       };
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
-    const scroller = shell.querySelector<HTMLElement>(SCROLLER);
+    const scroller = getScroller();
     if (scroller) observer.observe(scroller);
     // Nodes added or removed in the panel: measured in the same task as the change, before it paints.
     const content = typeof MutationObserver === "function" ? new MutationObserver(measure) : undefined;
     content?.observe(panel, { childList: true, subtree: true });
     return () => {
-      panel.removeEventListener("transitionend", measure);
+      panel.removeEventListener("transitionend", onTransitionEnd);
       observer.disconnect();
       content?.disconnect();
       write(undefined);

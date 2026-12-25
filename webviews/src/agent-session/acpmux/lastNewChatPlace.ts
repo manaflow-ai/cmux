@@ -8,7 +8,6 @@
 /// from a folder's history or an automation's run mode never is. Sandboxed is a one-off run, never
 /// a place, so it leaves what is kept as it was. Auto (autoWhereModel.ts) is kept as itself: the next
 /// new chat is Auto too, and its Send asks where.
-import { useMemo, useSyncExternalStore } from "react";
 import type { RunLocation } from "./runLocationDefault";
 
 export type PickedPlace = { kind: "local" } | { kind: "cloud" } | { kind: "auto" } | { kind: "machine"; peer: string };
@@ -19,22 +18,6 @@ export type PlaceStore = {
 };
 
 const KEY = "cmux.agentPane.lastNewChatPlace";
-
-const listeners = new Set<() => void>();
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-function onStorage(event: StorageEvent): void {
-  if (event.key === KEY || event.key === null) emit();
-}
-function subscribe(listener: () => void): () => void {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
-  };
-}
 
 function pageStore(): PlaceStore | undefined {
   try {
@@ -64,18 +47,6 @@ export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | und
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
   }
-  if (store === pageStore()) emit();
-}
-
-/// `lastNewChatPlace()`, updated when this page or another workspace's page writes a place
-/// (the `storage` event, matching `useLastPick` and `useCloudLastPick`).
-export function useLastNewChatPlace(): PickedPlace | undefined {
-  const raw = useSyncExternalStore(
-    subscribe,
-    () => JSON.stringify(lastNewChatPlace() ?? null),
-    () => "null",
-  );
-  return useMemo(() => (JSON.parse(raw) as PickedPlace | null) ?? undefined, [raw]);
 }
 
 /// The run mode a pick names (sandboxRun.ts RunMode): Cloud, or This Mac for This Mac and any other
@@ -92,16 +63,41 @@ export function pickedRunLocation(place: PickedPlace | undefined): RunLocation |
   return place.kind === "cloud" ? "cloud" : "local";
 }
 
-/// The machine a new New Tab page starts on by the last pick: only while acpmux lists it and does not
-/// say it is disconnected, and never when the new chat runs on Cloud anyway (Settings' Start New
-/// Chats In says Cloud), so the page never names a machine a send would not go to.
+const RESERVED_DEFAULT_MACHINES = new Set(["local", "auto", "auto-build"]);
+
+function defaultMachinePlace(
+  defaultMachine: string | null | undefined,
+  peers: readonly string[] | undefined,
+): PickedPlace | undefined {
+  if (typeof defaultMachine !== "string" || !peers) return undefined;
+  const trimmed = defaultMachine.trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || RESERVED_DEFAULT_MACHINES.has(lower)) return undefined;
+  const exact = peers.find((peer) => peer === trimmed);
+  if (exact) return { kind: "machine", peer: exact };
+  const matches = peers.filter((peer) => peer.toLowerCase() === lower);
+  return matches.length === 1 ? { kind: "machine", peer: matches[0]! } : undefined;
+}
+
+/// The machine a new New Tab page starts on by the last pick (falling back to the daemon's
+/// `defaultMachine` when nothing was picked yet): only while acpmux lists it and does not say it is
+/// disconnected, and never when the new chat runs on Cloud anyway (Settings' Start New Chats In
+/// says Cloud), so the page never names a machine a send would not go to.
 export function pickedStartMachine(
   place: PickedPlace | undefined,
   runDefault: RunLocation | undefined,
   peers: readonly string[] | undefined,
   peerConnected?: Readonly<Record<string, boolean>>,
+  defaultMachine?: string | null,
 ): string | undefined {
-  if (place?.kind !== "machine" || runDefault === "cloud") return undefined;
-  if (!peers?.includes(place.peer) || peerConnected?.[place.peer] === false) return undefined;
-  return place.peer;
+  const effective = place ?? defaultMachinePlace(defaultMachine, peers);
+  if (effective?.kind !== "machine" || runDefault === "cloud") return undefined;
+  if (
+    !peers?.includes(effective.peer) ||
+    (peerConnected !== undefined &&
+      Object.hasOwn(peerConnected, effective.peer) &&
+      peerConnected[effective.peer] === false)
+  )
+    return undefined;
+  return effective.peer;
 }

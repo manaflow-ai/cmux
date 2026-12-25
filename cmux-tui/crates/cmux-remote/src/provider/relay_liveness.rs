@@ -115,6 +115,10 @@ impl ClockWatch {
         Self { last: (mono, wall) }
     }
 
+    pub(crate) fn last_mono(&self) -> Instant {
+        self.last.0
+    }
+
     /// Both clocks' steps since the last look.
     pub(crate) fn look(&mut self, mono: Instant, wall: SystemTime) -> Look {
         let (last_mono, last_wall) = self.last;
@@ -153,6 +157,9 @@ pub(crate) struct Liveness {
     young: Duration,
     last_ping: Instant,
     awaiting_since: Option<Instant>,
+    /// Until when the registration sends nothing: its VM is about to pause
+    /// ([`Liveness::hold`]).
+    held_until: Option<Instant>,
     clocks: ClockWatch,
 }
 
@@ -177,6 +184,7 @@ impl Liveness {
             young,
             last_ping: mono,
             awaiting_since: None,
+            held_until: None,
             clocks: ClockWatch::new(mono, wall),
         }
     }
@@ -188,6 +196,21 @@ impl Liveness {
         let look = self.clocks.look(mono, wall);
         if look.outlived_relay() {
             return Check::Resumed;
+        }
+        if let Some(until) = self.held_until {
+            // Held for a pause: no ping (its Pong would resume the paused VM) until the VM was
+            // frozen and runs again (either clock stepped) or the hold ran out with no pause.
+            let ran_again = look.wall_ahead > CLOCK_JUMP || look.mono_step > STALL;
+            if !ran_again && mono < until {
+                return Check::Idle;
+            }
+            self.held_until = None;
+            self.awaiting_since = None;
+            if ran_again {
+                self.last_ping = mono;
+                self.awaiting_since = Some(mono);
+                return Check::Ping;
+            }
         }
         if self.awaiting_since.is_some() && look.mono_step > STALL {
             self.awaiting_since = Some(mono);
@@ -208,9 +231,44 @@ impl Liveness {
         Check::Idle
     }
 
+    /// The VM pauses: send nothing until `mono + bound`, or sooner once the VM ran again
+    /// (`_acpmux/watchdog_hold`, `announce_registrations_pausing`).
+    ///
+    /// Resets the clock baseline to `(mono, wall)` so steady-state idle time elapsed before the
+    /// hold arrived is not mistaken for a post-pause resume on the first held check.
+    pub(crate) fn hold(&mut self, mono: Instant, wall: SystemTime, bound: Duration) {
+        self.held_until = Some(mono + bound);
+        self.awaiting_since = None;
+        self.clocks = ClockWatch::new(mono, wall);
+    }
+
+    /// Whether heartbeats are currently held for a VM pause ([`Self::hold`]).
+    pub(crate) fn is_held(&self) -> bool {
+        self.held_until.is_some()
+    }
+
     /// Any control message arrived: the registration is alive.
     pub(crate) fn on_inbound(&mut self) {
         self.awaiting_since = None;
+    }
+
+    /// Earliest instant [`Self::check`] needs to run in the absence of an OS wake.
+    ///
+    /// Keeps the exact [`CHECK_INTERVAL`] (1 s) cadence while young (`< YOUNG`), held for a VM
+    /// pause (`held_until`), or awaiting a Pong (`awaiting_since`). Once steady-state and idle,
+    /// sleeps straight to `last_ping + heartbeat` (capped below [`RELAY_RETIRES_SILENT`]),
+    /// avoiding 1 Hz idle polling wakeups.
+    pub(crate) fn next_check_at(&self) -> Instant {
+        let last = self.clocks.last_mono();
+        if self.held_until.is_some() || self.awaiting_since.is_some() {
+            return last + CHECK_INTERVAL;
+        }
+        let young_end = self.ready_at + self.young;
+        if last < young_end {
+            return (last + CHECK_INTERVAL.min(self.heartbeat)).min(young_end);
+        }
+        let max_deadline = last + RELAY_RETIRES_SILENT.saturating_sub(CHECK_INTERVAL);
+        (self.last_ping + self.heartbeat).min(max_deadline)
     }
 }
 

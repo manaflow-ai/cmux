@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts, replies and titles, not shipped UI.
 //
-// Leo, 2026-11-22: "FUCKING RECONNECTING JUST LET ME SEND WHY WOULD IT FUCKING BLOCK SENDS IN THE
-// FIRST PLACE STUPID STUPID FUCKING DESIGN".
+// Leo, 2026-11-22: "Reconnecting just let me send why would it block sends in the
+// first place stupid stupid design".
 //
 // Send never waits for the link to acpmux (offlineSends.ts). The whole pane (AcpmuxApp, jsdom) runs
 // against a fake acpmux over the page's own socket: the chat connects, the socket drops and acpmux

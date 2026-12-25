@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 public import CmuxNextDesignTokens
 
 /// Status icon candidate sets (cx-kxa2, Lawrence 2026-10-08: "make sure we

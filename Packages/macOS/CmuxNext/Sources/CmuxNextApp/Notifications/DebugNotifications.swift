@@ -38,7 +38,7 @@ enum DebugNotifications {
         let store = services.daemon.store
         // `{"action": "dismiss_highlight", "workspace": <id>}`: the Dismiss Highlight path (cx-epgo).
         if params["action"]?.stringValue == "dismiss_highlight", let id = params["workspace"]?.stringValue,
-           let workspace = store.workspaces.first(where: { $0.id == id }) {
+           let workspace = store.workspace(id: id) {
             center.dismissHighlight(workspace)
         }
         var unread: [JSONValue] = []
@@ -72,6 +72,7 @@ enum DebugNotifications {
             "banners": .array(center.desktop.posted.map(banner)),
             "authorization": .string(center.desktop.authorization),
             "log": .array(center.log.map(JSONValue.string)),
+            "output": .object(services.environment.output.report.mapValues(JSONValue.number)), // the standard error writer's lines: written, dropped, waiting, and how long they waited (OutputLines)
             "feed_log": .array((center.feedDriver?.log ?? []).map(JSONValue.string)),
             "dock_badge": center.dockBadge.label.map(JSONValue.string) ?? .null,
             "dismissed_highlights": .object(Dictionary(uniqueKeysWithValues: center.dismissedHighlights.map { key, value in

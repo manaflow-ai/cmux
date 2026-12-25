@@ -25,8 +25,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex as StdMutex};
 use std::time::Duration;
 
-pub(super) const FEATURE: &str = "sidecars";
-/// Runs of one wait-shaped command before the rule fires. A shared waiter (`glaeda-gh wait`,
+pub(super) const FEATURE: &str = crate::harness_magic_keys::SIDECARS_FEATURE;
+/// Runs of one wait-shaped command before the rule fires. A shared waiter (`cmux-gh wait`,
 /// `cmux-gh wait`) is not wait-shaped: it is the fix, and a different `sleep N` each time is
 /// not a repeat (a turn-wide sleep count fired on a `git push`, in the replay).
 const REPEATS: u32 = 3;
@@ -178,7 +178,7 @@ pub(super) fn stall_record(
     )
 }
 
-#[cfg(test)]
+/// Drops `session`'s sidecar counter entry when the session closes or is evicted.
 pub(super) fn forget(session: &str) {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }

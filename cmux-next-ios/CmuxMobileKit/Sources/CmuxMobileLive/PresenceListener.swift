@@ -41,8 +41,18 @@ public final class PresenceListener {
     private var pingTimer: Task<Void, Never>?
     private var helloTimer: Task<Void, Never>?
     private var generation: UInt64 = 0
+    /// Failed sockets in a row. A `hello` only shows the server answered, not that the socket
+    /// holds: one that says hello and drops at once keeps counting, so a hello-then-drop loop
+    /// backs off instead of dialing every 2 s for ever. Cleared by a socket that held
+    /// ``heldAfter`` past its hello, and by `start` (launch, `kick` on foreground or network).
     private var failures = 0
+    /// When the current socket's `hello` came (on `clock`; nil before it and once its end was read).
+    private var helloAt: ContinuousClock.Instant?
+    /// `clock`'s now as `ContinuousClock` instants.
+    private let instants: ClockInstants
     private var active = false
+    /// Between a failure and its retry: no socket, only the timer (``dialing()``).
+    private var retryWaiting = false
     /// The app is in the background (set by the coordinator). The socket stays (iOS
     /// suspends the app within seconds anyway, which ends it; during a locked-phone
     /// Chief call, the audio background mode, its frames redial the call's Mac link),
@@ -50,18 +60,12 @@ public final class PresenceListener {
     /// list, and the foreground's `kick` reconnects and the socket's hello brings it.
     var backgrounded = false
     /// Poll interval while the socket is down.
-    static let pollInterval = PresenceTiming.pollInterval
+    static let pollInterval: Duration = .seconds(20)
     static let pingInterval: Duration = .seconds(15)
     static let pingTimeout: Duration = .seconds(5)
-    static let helloTimeout = PresenceTiming.helloTimeout
-    /// Presence down at least this long before its return redials the links
-    /// (`LiveCoordinator.presenceOutageMin`; ``PresenceTiming/outageMin``).
-    static let outageMin = PresenceTiming.outageMin
-
-    /// The socket's retry after `failures` failures in a row (``PresenceTiming/retryDelay(afterFailures:)``).
-    static func retryDelay(afterFailures failures: Int) -> Duration {
-        PresenceTiming.retryDelay(afterFailures: failures)
-    }
+    static let helloTimeout: Duration = .seconds(10)
+    /// How long a socket stays open past its hello before its end retries from the backoff's start.
+    static let heldAfter: Duration = .seconds(20)
 
     public convenience init(api: LiveAPI, teamID: String, deviceID: String, clock: any Clock<Duration> = ContinuousClock(),
                 onUpdate: @escaping @MainActor (Update) -> Void) {
@@ -81,6 +85,7 @@ public final class PresenceListener {
         self.fetchMacs = fetchMacs
         self.makeSocket = makeSocket
         self.clock = clock
+        instants = ClockInstants(clock)
         self.beat = beat
         self.onUpdate = onUpdate
     }
@@ -97,6 +102,7 @@ public final class PresenceListener {
         guard !active else { return }
         active = true
         failures = 0
+        helloAt = nil
         connect()
     }
 
@@ -113,6 +119,23 @@ public final class PresenceListener {
         start()
     }
 
+    /// A link started a dial to a Mac. Presence frames are how the phone hears that a Mac is back on
+    /// signaling, and a dial whose offer went out before that is never answered: it runs to its 25 s
+    /// timeout and a backoff step follows (a 70 s cut, 2026-12-12: connected 43 s after the network
+    /// was back, the Mac reachable for 37 of them). So a socket waiting out a retry after a failure
+    /// opens now instead: the Mac's return then arrives as a frame, and the link dials at once
+    /// (``LinkMachine/Event/macSignaled``).
+    ///
+    /// Nothing else changes: a socket that is open or opening is left alone (a launch and a
+    /// foreground start the socket and a dial together), a backgrounded listener stays quiet, and a
+    /// retry that fails again goes on with the backoff it had. The extra attempts are one per dial
+    /// start, so they follow the link's own backoff (1, 2, 4, 8, 15, 30 s) and stop when it connects.
+    public func dialing() {
+        guard active, !backgrounded, retryWaiting else { return }
+        log.info("presence socket: retry now, a dial started")
+        connect()
+    }
+
     private func isCurrent(_ generation: UInt64) -> Bool {
         active && self.generation == generation
     }
@@ -121,6 +144,7 @@ public final class PresenceListener {
     /// finish later. They must neither publish nor cancel the replacement socket.
     private func cancelAttempt() {
         generation &+= 1
+        retryWaiting = false
         task?.cancel()
         task = nil
         refreshTask?.cancel()
@@ -171,7 +195,8 @@ public final class PresenceListener {
                     case .hello(_, let macs):
                         self.helloTimer?.cancel()
                         self.helloTimer = nil
-                        self.failures = 0
+                        // Not `failures = 0`: the socket's end reads how long it held (`failed`).
+                        if self.helloAt == nil { self.helloAt = self.instants.now() }
                         self.onUpdate(.connected(true))
                         guard self.isCurrent(generation) else { return }
                         self.onUpdate(.snapshot(macs))
@@ -228,8 +253,11 @@ public final class PresenceListener {
         let recoveryGeneration = self.generation
         onUpdate(.connected(false))
         guard isCurrent(recoveryGeneration) else { return }
+        // A socket that held past its hello proved the server: the backoff starts over.
+        if let hello = helloAt, instants.now() - hello >= Self.heldAfter { failures = 0 }
+        helloAt = nil
         failures += 1
-        let delay = Self.retryDelay(afterFailures: failures)
+        let delay: Duration = failures < 4 ? .seconds(1 << failures) : Self.pollInterval
         if backgrounded {
             task = timer(after: delay, generation: recoveryGeneration) { listener in
                 listener.connect()
@@ -244,6 +272,7 @@ public final class PresenceListener {
                 self.onUpdate(.snapshot(macs))
             }
         }
+        retryWaiting = true
         task = timer(after: delay, generation: recoveryGeneration) { listener in
             listener.connect()
         }

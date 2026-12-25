@@ -10,6 +10,7 @@
 import { peerCopyTail, type PeerCopy } from "./peerCopy";
 import { postNative } from "./native";
 import type { EventRecord } from "./eventRecord";
+import { startsTurn } from "./direct/records";
 import type { QueuedPrompt } from "./model";
 
 /// A chat as the page last read it. Its *past* is drawn on the next open; what it is *doing* is not
@@ -47,9 +48,135 @@ const HOST_TAIL_BYTES = 256 * 1024;
 /// non-answering host from holding a chat up, like `SCROLL_ANCHOR_READ_MS` (App.tsx).
 const HOST_TAIL_READ_MS = 250;
 
+/// Byte caps for in-page tail caches so a shared CEF renderer hosting many agent tabs does not
+/// accumulate hundreds of megabytes of raw `EventRecord` payloads in V8 heap.
+export const KEPT_TAILS_MAX_BYTES = 8 * 1024 * 1024;
+export const READ_AHEAD_TAILS_MAX_BYTES = 4 * 1024 * 1024;
+/// Byte cap for non-active tails kept while a tab is hidden (active chat is always preserved).
+export const HIDDEN_KEPT_TAILS_MAX_BYTES = 1 * 1024 * 1024;
+
 const keptTails = new Map<string, KeptTail>();
+const keptTailBytes = new Map<string, number>();
+let keptTailTotalBytes = 0;
 /// Tails read ahead, least recently read first; handed to the host only for a hover (`shareReadAhead`).
 const readAheadTails = new Map<string, KeptTail>();
+const readAheadTailBytes = new Map<string, number>();
+let readAheadTailTotalBytes = 0;
+
+/// Fast zero-allocation approximate JSON byte size for a `KeptTail` (stops once `cap` is exceeded).
+function estimateValueBytes(value: unknown, cap: number, depth: number): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return value.length + 2;
+    case "number":
+      return 10;
+    case "boolean":
+      return 5;
+    case "object": {
+      if (depth > 12) return 32;
+      let total = 2;
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i += 1) {
+          total += estimateValueBytes(value[i], cap - total, depth + 1) + 1;
+          if (total > cap) return total;
+        }
+        return total;
+      }
+      for (const key in value as Record<string, unknown>) {
+        if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+        total += key.length + 4 + estimateValueBytes((value as Record<string, unknown>)[key], cap - total, depth + 1);
+        if (total > cap) return total;
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
+function estimateTailBytes(tail: KeptTail, cap = KEPT_TAILS_MAX_BYTES): number {
+  return estimateValueBytes(tail, cap + 1, 0);
+}
+
+function deleteKeptTail(sessionId: string): void {
+  const prev = keptTailBytes.get(sessionId);
+  if (prev !== undefined) {
+    keptTailBytes.delete(sessionId);
+    keptTailTotalBytes = Math.max(0, keptTailTotalBytes - prev);
+  }
+  keptTails.delete(sessionId);
+}
+
+function deleteReadAheadTail(sessionId: string): void {
+  const prev = readAheadTailBytes.get(sessionId);
+  if (prev !== undefined) {
+    readAheadTailBytes.delete(sessionId);
+    readAheadTailTotalBytes = Math.max(0, readAheadTailTotalBytes - prev);
+  }
+  readAheadTails.delete(sessionId);
+}
+
+function putKeptTail(sessionId: string, tail: KeptTail): void {
+  deleteReadAheadTail(sessionId);
+  deleteKeptTail(sessionId);
+  const bytes = estimateTailBytes(tail, KEPT_TAILS_MAX_BYTES);
+  keptTails.set(sessionId, tail);
+  keptTailBytes.set(sessionId, bytes);
+  keptTailTotalBytes += bytes;
+  // ends: each pass deletes the oldest key, down to KEPT_TAILS and KEPT_TAILS_MAX_BYTES (keeping newest).
+  while (keptTails.size > KEPT_TAILS || (keptTails.size > 1 && keptTailTotalBytes > KEPT_TAILS_MAX_BYTES)) {
+    const oldest = keptTails.keys().next().value;
+    if (oldest === undefined || oldest === sessionId) break;
+    deleteKeptTail(oldest);
+  }
+}
+
+function putReadAheadTail(sessionId: string, tail: KeptTail): void {
+  deleteReadAheadTail(sessionId);
+  const bytes = estimateTailBytes(tail, READ_AHEAD_TAILS_MAX_BYTES);
+  readAheadTails.set(sessionId, tail);
+  readAheadTailBytes.set(sessionId, bytes);
+  readAheadTailTotalBytes += bytes;
+  // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS and READ_AHEAD_TAILS_MAX_BYTES.
+  while (
+    readAheadTails.size > READ_AHEAD_TAILS ||
+    (readAheadTails.size > 1 && readAheadTailTotalBytes > READ_AHEAD_TAILS_MAX_BYTES)
+  ) {
+    const oldest = readAheadTails.keys().next().value;
+    if (oldest === undefined || oldest === sessionId) break;
+    deleteReadAheadTail(oldest);
+  }
+}
+
+/// Drops speculative read-ahead tails and trims off-chat kept tails when a tab goes hidden in a
+/// shared renderer, always preserving `keepSessionId` so returning to the tab stays instant.
+export function trimTailCacheForHidden(keepSessionId?: string): void {
+  readAheadTails.clear();
+  readAheadTailBytes.clear();
+  readAheadTailTotalBytes = 0;
+  // ends: each pass drops an older non-active kept tail until within HIDDEN_KEPT_TAILS_MAX_BYTES.
+  for (const id of keptTails.keys()) {
+    if (keptTailTotalBytes <= HIDDEN_KEPT_TAILS_MAX_BYTES) break;
+    if (id === keepSessionId) continue;
+    deleteKeptTail(id);
+  }
+}
+
+/// Current in-page tail cache occupancy (tests & benchmarks).
+export function tailCacheStats(): {
+  keptCount: number;
+  keptBytes: number;
+  readAheadCount: number;
+  readAheadBytes: number;
+} {
+  return {
+    keptCount: keptTails.size,
+    keptBytes: keptTailTotalBytes,
+    readAheadCount: readAheadTails.size,
+    readAheadBytes: readAheadTailTotalBytes,
+  };
+}
 /// One host read per chat at a time, so a prefetch and the read awaiting it share one round trip.
 const reading = new Map<string, Promise<KeptTail | undefined>>();
 /// How far this page has shown each chat: the newest record of the last tail a client kept, and the
@@ -97,10 +224,7 @@ export function readAheadTail(sessionId: string): KeptTail | undefined {
 /// Keeps a read-ahead tail in this page only. A tail this page read itself is newer and kept.
 export function rememberReadAhead(sessionId: string, tail: KeptTail): void {
   if (keptTails.has(sessionId)) return;
-  readAheadTails.delete(sessionId);
-  readAheadTails.set(sessionId, tail);
-  // ends: each pass deletes the oldest key, down to READ_AHEAD_TAILS
-  while (readAheadTails.size > READ_AHEAD_TAILS) readAheadTails.delete(readAheadTails.keys().next().value!);
+  putReadAheadTail(sessionId, tail);
 }
 
 /// Hands this page's tail of `sessionId` to the host for a chat a rested sidebar hover says is likely
@@ -144,13 +268,9 @@ export function rememberTail(
   hostAfterPaint = false,
 ): void {
   noteShown(sessionId, tail);
-  if (!forThisPage && readAheadTails.has(sessionId)) readAheadTails.set(sessionId, tail);
+  if (!forThisPage && readAheadTails.has(sessionId)) putReadAheadTail(sessionId, tail);
   if (forThisPage || keptTails.has(sessionId)) {
-    readAheadTails.delete(sessionId);
-    keptTails.delete(sessionId);
-    keptTails.set(sessionId, tail);
-    // ends: each pass deletes the oldest key, down to KEPT_TAILS
-    while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
+    putKeptTail(sessionId, tail);
   }
   // `toHost` false: the caller hands it over in its own request (`TailHandOver`).
   if (toHost && hostAfterPaint) writeHostTailSoon(sessionId, tail);
@@ -193,9 +313,9 @@ function flushHostTailsSoon(): void {
 /// reads acpmux again, in this tab and the next.
 export function forgetTail(sessionId: string): void {
   hostTailsSoon.delete(sessionId);
-  keptTails.delete(sessionId);
+  deleteKeptTail(sessionId);
   shownThrough.delete(sessionId);
-  readAheadTails.delete(sessionId);
+  deleteReadAheadTail(sessionId);
   reading.delete(sessionId);
   void callHost("chat.tail", { sessionId }).catch(() => undefined);
   // Its drawn copy (chatSnapshot/) goes too, so the next launch draws no frame of it. `savedAt`: a
@@ -255,10 +375,7 @@ export function keepHandedTail(sessionId: string, value: unknown): boolean {
   if (keptTails.has(sessionId)) return false;
   const tail = tailFromHost(value);
   if (!tail) return false;
-  readAheadTails.delete(sessionId);
-  keptTails.set(sessionId, tail);
-  // ends: each pass deletes the oldest key, down to KEPT_TAILS
-  while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
+  putKeptTail(sessionId, tail);
   return true;
 }
 
@@ -275,9 +392,7 @@ function startHostRead(sessionId: string): Promise<KeptTail | undefined> {
       // Only if this page read nothing of its own meanwhile (its tail is newer) and this read is still the
       // chat's: `forgetTail` drops the entry, and an in-flight answer must not put it back.
       if (tail && !keptTails.has(sessionId) && reading.get(sessionId) === read) {
-        keptTails.set(sessionId, tail);
-        // ends: each pass deletes the oldest key, down to KEPT_TAILS
-        while (keptTails.size > KEPT_TAILS) keptTails.delete(keptTails.keys().next().value!);
+        putKeptTail(sessionId, tail);
       }
       return tail;
     })
@@ -329,10 +444,17 @@ function writeHostTail(sessionId: string, tail: KeptTail, ifNewer = false): void
 export type TailHandOver = { sessionId: string; tail: KeptTail };
 
 /// `tail` as the host keeps it, under `writeHostTail`'s bounds; undefined when no record fits.
+///
+/// Its `turnOpener` is the prompt of the turn its first record is in, as the page's own tail's is
+/// (direct.ts `currentTail`). The byte bound starts the tail later than the page did, often in a
+/// later turn, and the page's opener went along unchanged: the next document drew that older turn's
+/// prompt directly above a later turn's rows, under the older prompt's row id. A reader who had
+/// rested on that prompt (the top of what the page had read) then reopened "at the place", on the
+/// rows of a turn several prompts later.
 export function hostTailOf(tail: KeptTail): KeptTail | undefined {
   // Count the rest of the tail first: unlike `events` it has no record-count bound, and `queue`
   // holds every queued prompt's full text (a pasted log could hand over megabytes uncounted).
-  const rest = { ...tail, events: [] as EventRecord[] };
+  const rest = { ...tail, events: [] as EventRecord[], turnOpener: undefined };
   // Each message's streamed chunks count as one record (`packStreamed`), matching the host's
   // ``KEPT_EVENTS`` bound via `keptEvents`.
   // Only the newest command catalog is current; keeping several large copies can leave the
@@ -348,15 +470,49 @@ export function hostTailOf(tail: KeptTail): KeptTail | undefined {
     eventsToPack.push(event);
   }
   const packed = packStreamed(eventsToPack.reverse());
-  const events = newestWithin(packed, Math.max(0, HOST_TAIL_BYTES - bytesOf(rest)));
+  const room = Math.max(0, HOST_TAIL_BYTES - bytesOf(rest));
+  const newest = newestWithin(packed, room);
+  let events = newest;
+  let turnOpener = openerOf(packed, events, tail.turnOpener);
+  // The opener counts toward the bound as the records do: the oldest ones go until both fit.
+  let bytes = events.reduce((sum, event) => sum + bytesOf(event), 0);
+  let opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
+  // ends: each pass drops one record.
+  while (events.length > 0 && turnOpener && bytes + opener.bytes > room) {
+    bytes -= bytesOf(events[0]);
+    events = events.slice(1);
+    turnOpener = openerOf(packed, events, tail.turnOpener);
+    if (turnOpener !== opener.of) opener = { of: turnOpener, bytes: turnOpener ? bytesOf(turnOpener) : 0 };
+  }
+  // The newest turn's own prompt is past the bound (a pasted log): its newest records go over with
+  // no opener, as a tail with no prompt to name does, so the chat is not opened cold for it.
+  if (events.length === 0) {
+    events = newest;
+    turnOpener = undefined;
+  }
   if (events.length === 0) return undefined;
   return {
     ...tail,
     events,
+    turnOpener,
     // Only a whole transcript is exhausted: a byte-cut tail has older events to read
     // (test/reopened-chat-history.test.ts).
     historyExhausted: tail.historyExhausted && events.length === packed.length,
   };
+}
+
+/// The prompt of the turn `kept` starts in, `kept` being the newest records of `all`: none when it
+/// starts on a prompt, else the newest prompt among the records left out, else the opener `all`
+/// itself started under (`before`), its first turn's.
+function openerOf(
+  all: readonly EventRecord[],
+  kept: readonly EventRecord[],
+  before: EventRecord | undefined,
+): EventRecord | undefined {
+  const first = kept[0];
+  if (!first || startsTurn(first)) return undefined;
+  for (let at = all.length - kept.length - 1; at >= 0; at -= 1) if (startsTurn(all[at]!)) return all[at];
+  return before;
 }
 
 /// A value's cost to the host: its JSON length, which both bounds use.
@@ -372,8 +528,9 @@ function newestWithin(events: EventRecord[], maxBytes: number): EventRecord[] {
     const event = events[at]!;
     bytes += JSON.stringify(event).length;
     if (bytes > maxBytes) break;
-    kept.unshift(event);
+    kept.push(event);
   }
+  kept.reverse();
   return kept;
 }
 
@@ -545,7 +702,11 @@ function isEventRecord(value: unknown): value is EventRecord {
 /// Test seam: a fresh page with no tails (the host keeps its own).
 export function resetKeptTailsForTests(): void {
   keptTails.clear();
+  keptTailBytes.clear();
+  keptTailTotalBytes = 0;
   readAheadTails.clear();
+  readAheadTailBytes.clear();
+  readAheadTailTotalBytes = 0;
   reading.clear();
   shownThrough.clear();
 }

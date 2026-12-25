@@ -32,8 +32,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         WebProjection.shared.served(webView, isDocument: task.request.mainDocumentURL == task.request.url) // a projection window's pane loads from its server
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true,
            let url = task.request.url, AgentPaneRenderFrame.isFrame(url) {
-            let data = AgentPaneRenderFrame.document
-            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: AgentPaneRenderFrame.isArtifact(url))
+            let artifact = AgentPaneRenderFrame.isArtifact(url)
+            let data = AgentPaneRenderFrame.body(artifact: artifact)
+            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: artifact)
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             task.didReceive(response ?? URLResponse(url: url, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
             task.didReceive(data)
@@ -122,6 +123,25 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {
-        UTType(filenameExtension: pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let ext = pathExtension.lowercased()
+        switch ext {
+        case "js": return "text/javascript"
+        case "css": return "text/css"
+        case "html", "htm": return "text/html"
+        case "json": return "application/json"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "ico": return "image/vnd.microsoft.icon"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        case "txt": return "text/plain"
+        case "pdf": return "application/pdf"
+        case "": return "application/octet-stream"
+        default: break
+        }
+        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

@@ -44,7 +44,7 @@ own paths, when the inputs that change build lines have no capture yet.
       landing). A rate limit (403 or 429 that says so) waits for its Retry-After or reset,
       other transient failures back off, and once the next wait would pass --budget (default
       600 s, both lookups) it exits 1 with the last error, so the caller never reads "no
-      answer" as "a capture exists" (GH_TOKEN: the job's token).
+      answer" as "a capture exists" (GH_TOKEN: the job's token, then GH_TOKEN_SPARES).
 """
 from __future__ import annotations
 import os as _jd_os, sys as _jd_sys  # noqa: E402
@@ -158,10 +158,63 @@ def etime_seconds(text: str) -> int:
     return seconds + int(days or 0) * 86400
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_worker_started(now: float, pid: int, proc: str = "/proc") -> float | None:
+    try:
+        with open(f"{proc}/uptime", "r", encoding="ascii") as fh:
+            uptime = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    cur = pid
+    for _ in range(32):
+        try:
+            with open(f"{proc}/{cur}/stat", "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            return None
+        lparen = raw.find(b"(")
+        rparen = raw.rfind(b")")
+        if lparen < 0 or rparen < 0:
+            return None
+        comm = raw[lparen + 1:rparen].decode("utf-8", "replace")
+        fields = raw[rparen + 2:].split()
+        if len(fields) < 20:
+            return None
+        if comm == "Runner.Worker":
+            try:
+                start_ticks = int(fields[19])
+                elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+                return now - int(elapsed)
+            except ValueError:
+                return None
+        try:
+            with open(f"{proc}/{cur}/cmdline", "rb") as fh:
+                argv0 = fh.read().split(b"\x00", 1)[0].decode("utf-8", "replace")
+            if os.path.basename(argv0) == "Runner.Worker":
+                start_ticks = int(fields[19])
+                elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+                return now - int(elapsed)
+        except (OSError, ValueError):
+            pass
+        try:
+            cur = int(fields[1])
+        except ValueError:
+            return None
+        if cur <= 1:
+            return None
+    return None
+
+
 def worker_started(now: float, pid: int | None = None, ps=None) -> float | None:
     """When this job's Runner.Worker (the runner starts one per job) started, from ps: no API call."""
-    ps = ps or (lambda p: run(["ps", "-o", "ppid=", "-o", "etime=", "-o", "comm=", "-p", str(p)]))
     pid = pid or os.getpid()
+    if ps is None and sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_worker_started(now, pid)
+    ps = ps or (lambda p: run(["ps", "-o", "ppid=", "-o", "etime=", "-o", "comm=", "-p", str(p)]))
     for _ in range(32):
         try:
             ppid, etime, comm = ps(pid).strip().split(None, 2)
@@ -460,12 +513,15 @@ class LookupFailed(Exception):
     pass
 
 
+def rate_limited(status: int, headers, body: str) -> bool:
+    return status == 429 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0"
+                                                 or headers.get("retry-after") is not None
+                                                 or "rate limit" in body.lower()))
+
+
 def retry_wait(status: int, headers, body: str, attempt: int, now: float) -> float | None:
     """Seconds to wait before retrying a failed artifact lookup; None when retrying cannot help."""
-    limited = status == 429 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0"
-                                                    or headers.get("retry-after") is not None
-                                                    or "rate limit" in body.lower()))
-    if limited:
+    if rate_limited(status, headers, body):
         if (headers.get("retry-after") or "").isdigit():
             return max(1.0, float(headers["retry-after"]))
         if headers.get("x-ratelimit-remaining") == "0" and (headers.get("x-ratelimit-reset") or "").isdigit():
@@ -482,20 +538,31 @@ def incomplete_name(key: str) -> str:
     return f"hybrid-ref-capture-incomplete-{key}"
 
 
+def _ordered_tokens(token: str, spares) -> list[str]:
+    return list(dict.fromkeys(t for t in (token, *spares) if t))
+
+
 def have(key: str, repo: str, token: str, budget: float = 600, opener=urllib.request.urlopen,
-         sleep=time.sleep, clock=time.time) -> tuple[int, int]:
+         sleep=time.sleep, clock=time.time, *, spares=()) -> tuple[int, int]:
     """(complete, recent_incomplete) captures of KEY (see the module doc); raises LookupFailed."""
     start = clock()
-    complete = _count(f"hybrid-ref-capture-{key}", 13 * 24, repo, token, start + budget, opener, sleep, clock)
-    incomplete = _count(incomplete_name(key), 24, repo, token, start + budget, opener, sleep, clock)
+    token_state = {"tokens": _ordered_tokens(token, spares), "index": 0}
+    complete = _count(f"hybrid-ref-capture-{key}", 13 * 24, repo, token, start + budget, opener, sleep, clock,
+                      token_state=token_state)
+    incomplete = _count(incomplete_name(key), 24, repo, token, start + budget, opener, sleep, clock,
+                        token_state=token_state)
     return complete, incomplete
 
 
-def _count(name: str, hours: float, repo: str, token: str, deadline: float, opener, sleep, clock) -> int:
+def _count(name: str, hours: float, repo: str, token: str, deadline: float, opener, sleep, clock, *,
+           spares=(), token_state=None) -> int:
     url = f"https://api.github.com/repos/{repo}/actions/artifacts?name={name}&per_page=100"
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "cmux-hybrid-ref",
-                                                   "Accept": "application/vnd.github+json"})
+    token_state = token_state or {"tokens": _ordered_tokens(token, spares), "index": 0}
+    tokens = token_state["tokens"] or [token]
     for attempt in range(1000):
+        active = tokens[token_state["index"]]
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {active}", "User-Agent": "cmux-hybrid-ref",
+                                                       "Accept": "application/vnd.github+json"})
         try:
             with opener(request, timeout=30) as response:
                 artifacts = json.load(response)["artifacts"]
@@ -512,6 +579,10 @@ def _count(name: str, hours: float, repo: str, token: str, deadline: float, open
         except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
             status, headers, body = 0, {}, str(e)
         reason = f"HTTP {status}: {body.strip()[:200]}" if status else body
+        if rate_limited(status, headers, body) and token_state["index"] + 1 < len(tokens):
+            token_state["index"] += 1
+            print(f"hybrid-ref have: {reason}; retrying with spare token", file=sys.stderr)
+            continue
         wait = retry_wait(status, headers, body, attempt, clock())
         if wait is None or clock() + wait > deadline:
             raise LookupFailed(f"artifact lookup {name[:40]} failed after {attempt + 1} attempt(s): {reason}")
@@ -543,7 +614,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "have":
         try:
-            complete, incomplete = have(a.key, a.repo, os.environ["GH_TOKEN"], a.budget)
+            token = os.environ["GH_TOKEN"]
+            spares = [t for t in os.environ.get("GH_TOKEN_SPARES", "").split() if t != token]
+            complete, incomplete = have(a.key, a.repo, token, a.budget, spares=spares)
             print(f"complete={complete}\nrecent_incomplete={incomplete}")
         except LookupFailed as e:
             print(f"hybrid_ref_capture: {e}", file=sys.stderr)

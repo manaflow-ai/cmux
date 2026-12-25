@@ -86,10 +86,33 @@ impl Brain {
         if self.phase != Phase::Idle || !self.queue.iter().any(Queued::wakes) || !self.ready() {
             return;
         }
-        // An adopted turn session still runs (an update relaunch): it ends
-        // first, then its resume runs.
-        if self.orphan_wait.is_some() {
+        // A late refusal belongs ahead of any newer messages. The Codex extension
+        // answers separately from the original prompt, including at a turn boundary.
+        if !self.steering.is_empty() {
             return;
+        }
+        // Usage-limit pause (usage_limit_hold.rs): switching to another harness
+        // or an explicit owner message/action ends the pause; all autonomous
+        // wakes and background reports stay held until then.
+        self.clear_usage_limit_hold_if_engine_changed();
+        if self.usage_limit_held() {
+            let Some((conversation, why)) = self
+                .queue
+                .iter()
+                .find(|item| self.owner_resumes_usage_limit(item))
+                .map(|item| {
+                    let why = if matches!(item.source, Source::OwnerAction { .. }) {
+                        "the owner resumed"
+                    } else {
+                        "the owner sent a message"
+                    };
+                    (item.conversation.clone(), why)
+                })
+            else {
+                return;
+            };
+            self.prioritize_conversation(conversation.as_deref());
+            self.clear_usage_limit_hold(why);
         }
         // A turn an upstream error cut waits out its backoff first; a new
         // message from a person starts it at once.
@@ -127,12 +150,10 @@ impl Brain {
             self.interrupt.clone(),
             self.marker_refused.clone(),
         );
-        let (ttl_refused, ttl_stale, session_dir, turn_harness, compactor_harness) = (
+        let (ttl_refused, ttl_stale, session_dir) = (
             self.ttl_refused.clone(),
             self.ttl_stale.clone(),
             self.settings.session_dir.clone(),
-            self.turn_harness().to_owned(),
-            self.compactor_harness().map(str::to_owned),
         );
         let spawned = std::thread::Builder::new()
             .name("turn".into())
@@ -181,21 +202,9 @@ impl Brain {
                     settle.clear();
                 }
                 if settled {
-                    // A stuck node no longer holds the turn; one that
-                    // cannot be built as things stand (a setup error, a
-                    // request error on every try) posts one notice,
-                    // retracted once no such line is left, even while
-                    // another line waits out timeouts (issue 36026).
-                    let status = chat.status();
-                    let notice =
-                        stuck_notice_for(&status, &turn_harness, compactor_harness.as_deref());
-                    let cleared = notice.is_none();
-                    let _ = tx.send(Input::CompactorStuck(notice));
-                    // Every stuck node built: the compactor works, which
-                    // also answers the probe's notice.
-                    if cleared && status.recovered {
-                        let _ = tx.send(Input::CompactorStatus(Ok(())));
-                    }
+                    // Resolve the notice from the current route on the brain
+                    // thread. A setting can change while settlement runs.
+                    let _ = tx.send(Input::SummaryProgress);
                 }
                 if !settled {
                     let _ = tx.send(Input::SettleFailed);
@@ -400,8 +409,18 @@ impl Brain {
         // The conversation of the first item that wakes (a quiet report waits).
         let head = self.queue.iter().find(|q| q.wakes());
         let side = head.or(self.queue.front())?.conversation.clone();
-        let (items, rest): (Vec<Queued>, Vec<Queued>) =
-            self.queue.drain(..).partition(|q| q.conversation == side);
+        // An agent cannot share a replacement prompt with the owner.
+        // A harness without ask support (Pi) would reject both before
+        // seeing the correction. Never promote the report or drop its
+        // floor. A logged input stays with the turn that consumed it.
+        let owner = self
+            .queue
+            .iter()
+            .any(|q| q.conversation == side && q.is_owner_message());
+        let (items, rest): (Vec<Queued>, Vec<Queued>) = self
+            .queue
+            .drain(..)
+            .partition(|q| q.conversation == side && !(owner && q.is_report() && !q.logged));
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
         // The messages, their bookkeeping (floors, children) and the pending
@@ -451,8 +470,14 @@ impl Brain {
             // A session the pool started for an unmarked turn runs Claude
             // Code with its own marks: ours on top would make 5.
             .filter(|_| self.prewarm_ours != Some(false));
-        let mut answers = self.state.carry_answers.clone();
+        // A saved result for a different conversation can run before
+        // the replacement turn. Leave its outstanding relay IDs intact.
+        let mut answers = self.state.carried_in(conversation.as_deref());
         add_answers(&mut answers, self.answers_of(&items));
+        // With mixed receipts, an older refused steer can run after a
+        // newer one was read. Keep the reply anchored to the newest input
+        // and tell the harness the order without replaying the accepted one.
+        let delayed = self.order_delayed_answers(side.as_deref(), &items, &mut answers);
         // A new turn: what it saw and posted starts empty (landed_told.rs),
         // before its items are logged.
         self.turn_landed.clear();
@@ -460,9 +485,14 @@ impl Brain {
         self.landed_refused = false;
         // The person wrote: the loop guard's hold ends, and what it kept
         // from being told goes in this turn (budget_hold.rs).
+        // append_with drives the compactor synchronously. Reserve the
+        // interactive budget before even the opening batch is logged.
+        self.chat.set_turn_active(true);
         let held_news = self.end_budget_hold(side.as_deref(), &items);
-        let done = self.log_items(&items, move |next, done| {
-            next.carry_answers.clear();
+        let Some(done) = self.log_items(&items, move |next, done| {
+            next.carry_answers.retain(|id| !answers.contains(id));
+            next.carry_conversations
+                .retain(|id, _| next.carry_answers.contains(id));
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
             next.turn = Some(PendingTurn {
@@ -474,7 +504,10 @@ impl Brain {
                 answers,
                 ..PendingTurn::default()
             });
-        })?;
+        }) else {
+            self.chat.set_turn_active(false);
+            return None;
+        };
         let first = done.ids.first().copied().unwrap_or(first_id);
         let key = self
             .state
@@ -512,8 +545,10 @@ impl Brain {
             self.set_typing(true);
         }
         self.phase = Phase::Running;
+        self.reconnected_during_turn = false;
         self.stop_wanted = false;
         self.length_refused = false;
+        self.length_refused_send = None;
         self.turn_spawned.clear();
         self.turn_said = false;
         self.tool_stopped = false;
@@ -644,6 +679,7 @@ impl Brain {
             .chain(computer.iter())
             .chain(home.iter())
             .chain(resumes.iter())
+            .chain(delayed.iter())
             .chain(turn_start.iter())
             .chain(checks.iter())
             .cloned()
@@ -726,15 +762,17 @@ impl Brain {
             common_view_prefix(&k.view_identity, &view_identity)
         });
         let sig = keep.then(|| {
-            keep_sig(
+            let base = keep_sig(
                 &engine,
                 &preset,
                 system_prompt.as_deref(),
                 view_prefix,
                 ttl,
                 &policy,
-            )
+            );
+            preview_signature(base, &input.frozen.previews, &input.view)
         });
+        self.state.kept_turn = None;
         let stale = self
             .state
             .kept_session
@@ -807,6 +845,7 @@ impl Brain {
             "new_from": first_new,
             "end": delta_end,
             "unbuilt": input.frozen.unbuilt.iter().map(|p| p.name()).collect::<Vec<_>>(),
+            "previews": input.frozen.previews.iter().map(|p| p.name()).collect::<Vec<_>>(),
             // The cuts this delta was built with (this request's own end is past it).
             "cuts": input.frozen.cuts.iter().filter(|c| **c < delta_end).collect::<Vec<_>>(),
             // The forced block starts this delta was built with.
@@ -894,12 +933,23 @@ impl Brain {
                 preset,
                 // The Chief's own name: `MUX_CHIEF_TITLE`, which the app
                 // gives each Chief's brain (a rename restarts it).
-                tags: crate::acpmux::turn_tags(
-                    &self.settings.chief_id,
-                    &self.settings.parent,
-                    &self.settings.membership.participant,
-                    crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
-                ),
+                tags: {
+                    let mut tags = crate::acpmux::turn_tags(
+                        &self.settings.chief_id,
+                        &self.settings.parent,
+                        &self.settings.membership.participant,
+                        crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
+                    );
+                    // The turn is deleted after it: acpmux stamps it, and resolves its name, as
+                    // this Chief's stable session (acpmux reply_to.rs).
+                    if let Some(title) = &self.settings.chief_inbox {
+                        tags.insert(
+                            crate::acpmux::REPLY_TO_TAG.to_owned(),
+                            super::chief_inbox::name(&self.settings.membership.participant, title),
+                        );
+                    }
+                    tags
+                },
                 // Only the Chief's own turn gets the seal its `chiefs`
                 // tool needs (chief_profile.rs TURN_KEY_ENV).
                 env: [(
@@ -938,6 +988,7 @@ impl Brain {
     ) -> Option<Appended> {
         // Items logged already (a failed steer on a harness that answers at
         // the turn's end) are not logged again.
+        let delivered = items;
         let fresh: Vec<Queued> = items.iter().filter(|q| !q.logged).cloned().collect();
         let items = &fresh[..];
         let main = self.state.conversation.clone().unwrap_or_default();
@@ -954,11 +1005,38 @@ impl Brain {
                 ..NewMessage::new(Kind::User, &q.text)
             })
             .collect();
+        // Take each line's route before marking any result read. A
+        // newer assignment in the same batch can reuse the child ID.
+        let routes = items
+            .iter()
+            .map(|item| {
+                if !matches!(item.source, Source::Spawn(_)) {
+                    return None;
+                }
+                let conversation = item.conversation.as_ref().unwrap_or(&main).clone();
+                let message = self.answers_of(std::slice::from_ref(item)).pop();
+                let root = message.as_deref().map(|id| {
+                    if conversation == main {
+                        self.state.root_of(id)
+                    } else {
+                        self.state
+                            .side_root(&conversation, id)
+                            .unwrap_or(id)
+                            .to_owned()
+                    }
+                });
+                Some(crate::state::ReportRoute {
+                    conversation,
+                    message,
+                    root,
+                })
+            })
+            .collect::<Vec<_>>();
         let mut next = self.state.clone();
         // Each conversation's floor: every handled seq is logged or needed no
         // log, except what is still queued (other conversations' items wait).
         let handled = self.floor_of(None, self.handled);
-        let side_floors: Vec<(String, u64)> = items
+        let side_floors: std::collections::BTreeMap<String, u64> = items
             .iter()
             .filter_map(|q| q.conversation.clone())
             .map(|c| {
@@ -970,6 +1048,11 @@ impl Brain {
         let file = &self.file;
         let mut writes = Vec::new();
         let result = self.chat.append_with(&entries, |done| {
+            for (&line, route) in done.ids.iter().zip(&routes) {
+                if let Some(route) = route {
+                    next.report_routes.insert(line, route.clone());
+                }
+            }
             for item in items {
                 if let Source::Child { session_id, floor } = &item.source
                     && let Some(record) = next.children.get_mut(session_id)
@@ -983,18 +1066,37 @@ impl Brain {
                 if let Source::Resume { .. } = &item.source {
                     next.resumes.retain(|r| r.conversation != item.conversation);
                 }
-                if let (Some(c), Source::Message { seq, id, .. }) =
-                    (&item.conversation, &item.source)
-                {
-                    next.side.entry(c.clone()).or_default().handled(*seq, id);
+                if let Source::Message { seq, id, .. } = &item.source {
+                    if let Some(c) = &item.conversation {
+                        let saved = next.side.entry(c.clone()).or_default();
+                        saved.handled(side_floors[c], id);
+                        if *seq > saved.seq {
+                            saved.logged_ahead.insert(*seq, id.clone());
+                        }
+                    } else if *seq > handled {
+                        next.logged_ahead.insert(*seq, id.clone());
+                    }
                 }
             }
             for (c, floor) in &side_floors {
-                let saved = next.side.entry(c.clone()).or_default();
-                saved.seq = saved.seq.max(*floor);
+                next.side.entry(c.clone()).or_default().handled(*floor, "");
             }
-            next.logged_seq = handled;
+            next.set_logged_seq(handled);
             update(&mut next, done);
+            next.prune_report_routes();
+            // Register only accepted input, in the transaction that records
+            // its turn. An uncertain steer logs the text without delivery.
+            for q in delivered {
+                if let Source::Message {
+                    report: true, id, ..
+                } = &q.source
+                    && let Some(turn) = next.turn.as_ref()
+                    && turn.answers.contains(id)
+                    && let Some(chat) = &turn.conversation
+                {
+                    next.relay_waiters.insert(id.clone(), chat.clone());
+                }
+            }
             writes = file.writes(&next);
             writes.clone()
         });
@@ -1016,12 +1118,13 @@ impl Brain {
                 (self.log)(&format!("logging a message failed: {e}"));
                 self.fatal = Some(format!("the memory stopped writing: {e}"));
                 self.phase = Phase::Idle;
+                self.chat.set_turn_active(false);
                 None
             }
         }
     }
 
-    /// A native turn is between tool calls: everything queued is logged as
+    /// A native turn is between tool calls: eligible inputs are logged as
     /// `user` and delivered (section 7: "Messages the user types mid-run are
     /// delivered at the agent's next tool boundary and logged as `user`").
     pub(super) fn boundary(&mut self, key: &str) -> Vec<serde_json::Value> {
@@ -1029,26 +1132,15 @@ impl Brain {
         if self.phase != Phase::Running || !current {
             return Vec::new();
         }
-        // Everything queued for this turn's conversation is delivered now:
-        // the interrupt is answered. Only the items ahead of the first one
-        // of another conversation go (G9 fairness: an item that waits for
-        // its turn is never passed by later ones).
+        // Like a live steer, a boundary respects conversation order and
+        // leaves reports requiring approval for a separate restricted turn.
         // Messages never set the interrupt now; only chief.stop does, and a
         // boundary must not clear it.
         if !self.owner_stopped && !self.tool_stopped && self.denial_stopped.is_none() {
             self.interrupt.clear();
         }
-        let side = self.turn_side();
-        let take = self
-            .queue
-            .iter()
-            .take_while(|q| q.conversation == side)
-            .count();
-        if take == 0 {
-            return Vec::new();
-        }
-        let items: Vec<Queued> = self.queue.drain(..take).collect();
-        if !self.log_delivered(&items) {
+        let items = self.take_live_inputs(self.turn_side().as_deref(), None);
+        if items.is_empty() || !self.log_delivered(&items) {
             return Vec::new();
         }
         let images: Vec<super::images::TurnImage> = items
@@ -1068,6 +1160,19 @@ impl Brain {
     /// batches, past the read cursor, with their images described like a
     /// turn's own. False: the write failed (the host stops).
     pub(super) fn log_delivered(&mut self, items: &[Queued]) -> bool {
+        if !self.record_turn_input(items) {
+            return false;
+        }
+        let images: Vec<super::images::TurnImage> = items
+            .iter()
+            .flat_map(|i| i.images.iter().cloned())
+            .collect();
+        self.describe_images(&images);
+        true
+    }
+
+    /// Stop preserves these inputs for Continue without starting image work.
+    pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;
@@ -1089,11 +1194,6 @@ impl Brain {
             return false;
         }
         self.set_cursor(self.state.logged_seq);
-        let images: Vec<super::images::TurnImage> = items
-            .iter()
-            .flat_map(|i| i.images.iter().cloned())
-            .collect();
-        self.describe_images(&images);
         true
     }
 
@@ -1105,7 +1205,7 @@ impl Brain {
         if self.phase != Phase::Running {
             return;
         }
-        if matches!(self.settings.engine, Engine::Acpmux) {
+        if self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
@@ -1123,7 +1223,7 @@ impl Brain {
             self.save();
         }
         // Messages that came before the turn's session existed go in now.
-        if first && self.phase == Phase::Running && matches!(self.settings.engine, Engine::Acpmux) {
+        if first && self.phase == Phase::Running && self.uses_acpmux_turn() {
             self.try_steer();
         }
     }
@@ -1233,6 +1333,10 @@ impl Brain {
         let Some(speed) = engine.speed.as_deref() else {
             return false;
         };
+        // A custom adapter's model-specific pick is validated on the live session.
+        if family == crate::acpmux::Family::Other && crate::engine::is_fast(Some(speed)) {
+            return true;
+        }
         match crate::engine::check_speed(speed, family) {
             Ok(()) => crate::engine::is_fast(Some(speed)),
             Err(reason) => {
@@ -1356,7 +1460,11 @@ impl Brain {
         match self.settings.families.get(harness) {
             Some(f) => *f,
             None if self.settings.families.is_empty() && self.settings.turn_preset.is_some() => {
-                crate::acpmux::Family::Claude
+                if harness == self.settings.harness {
+                    crate::acpmux::Family::Claude
+                } else {
+                    crate::acpmux::Family::from_name(harness.split('-').next().unwrap_or(harness))
+                }
             }
             None => crate::acpmux::Family::Other,
         }
@@ -1426,6 +1534,9 @@ impl Brain {
                 "status": status,
                 "harness": self.turn_engine.as_ref().map(|e| e.harness.clone()),
                 "model": self.turn_engine.as_ref().and_then(|e| e.model.clone()),
+                // What actually answered (the harness's own report): the
+                // Chief card and the phone show this, never the guess above.
+                "served_model": s.served_model,
                 "effort": self.turn_engine.as_ref().and_then(|e| e.effort.clone()),
                 "tier": self.turn_route.as_ref().map(|r| r.tier),
                 "route": self.turn_route.as_ref().map(|r| r.reasons.join(",")),
@@ -1477,8 +1588,13 @@ impl Brain {
             .refusal(&engine.harness, std::time::Instant::now())?;
         let to = self.brain_fallback_harness();
         let from = std::mem::replace(&mut engine.harness, to);
-        engine.model = self.settings.model.clone();
-        engine.effort = self.settings.effort.clone();
+        if engine.harness == self.settings.harness {
+            engine.model = self.settings.model.clone();
+            engine.effort = self.settings.effort.clone();
+        } else {
+            engine.model = None;
+            engine.effort = crate::effort::turn_effort(None, self.family_of(&engine.harness));
+        }
         Some((from, reason))
     }
 
@@ -1525,6 +1641,7 @@ impl Brain {
             self.settings.brains.mark_ran(&harness);
         }
         if outcome.cancelled
+            || outcome.error.as_deref() == Some(crate::acpmux::UNCONFIRMED)
             || outcome.reply.is_some()
             || outcome.orphan.is_some()
             || matches!(cut, Some(Cut::Link | Cut::Network))
@@ -1560,6 +1677,28 @@ impl Brain {
         outcome.stats.cost = model.and_then(|m| crate::turn_price::price(&m, usage));
     }
 
+    /// The host exits with its daemon. If the handoff expires before the
+    /// prompt waiter can report back, close the action in the durable reply
+    /// ledger now. A pending turn would be resubmitted on the next Home open.
+    pub(super) fn daemon_ended(&mut self) {
+        self.agents_up = false;
+        if self.phase == Phase::Running
+            && matches!(self.settings.engine, Engine::Acpmux)
+            && let Some(turn) = &self.state.turn
+            && turn.session_id.is_some()
+        {
+            let key = turn.key.clone();
+            self.turn_ended(
+                &key,
+                TurnOutcome {
+                    error: Some(crate::acpmux::UNCONFIRMED.into()),
+                    ..TurnOutcome::default()
+                },
+            );
+        }
+        self.fatal = Some("the acpmux daemon ended (sessions were ended); the host stops".into());
+    }
+
     pub(super) fn turn_ended(&mut self, key: &str, mut outcome: TurnOutcome) {
         self.price_unpriced(&mut outcome);
         let claude_turn = self
@@ -1593,10 +1732,23 @@ impl Brain {
             return;
         }
         self.cuts = 0;
+        // A send the length gate refused and the turn never sent again
+        // (it stopped, or a new message cut it short) posts now, as is.
+        self.post_refused_send();
         // A wake run its cost limit stopped ends like a Chief stop: nothing
         // more posts, no failure (memory.rs `end_wake_run` notes it).
         if outcome.budget_stopped.is_some() {
             self.tool_stopped = true;
+            outcome.error = None;
+        }
+        // The Chief ended its own turn (`stop`, `sleep`, `nothing`, `ask`):
+        // the cancel that ended it was its own, so it is no failure. Without
+        // this a wake run that ended with `sleep` was recorded as failed,
+        // "the turn stopped early (cancelled)" (2026-12-02, turn 57418).
+        // A turn stopped for asking again for what it was denied ends the
+        // same way (it says so in its own line).
+        let by_chief = self.tool_stopped || self.denial_stopped.is_some();
+        if by_chief && crate::fold::is_cancelled(outcome.error.as_deref()) {
             outcome.error = None;
         }
         let ran_before = std::mem::take(&mut self.cut_ran);
@@ -1618,7 +1770,19 @@ impl Brain {
         let done_conversation = conversation.clone();
         // A turn stopped for a newer message posts nothing: the next turn,
         // which starts now with that message, answers both.
-        let superseded = outcome.cancelled && self.stop_wanted;
+        // A tool can finish before cancellation reaches it. Keep the
+        // answer obligations on the replacement even in that ordering.
+        // A separate harness failure still needs to be visible.
+        let replaced = matches!(outcome.error.as_deref(), None | Some(turn::CONNECTION_LOST))
+            && self
+                .queue
+                .iter()
+                .any(|item| item.conversation == self.turn_side() && item.is_owner_message());
+        let superseded = self.stop_wanted
+            && !self.owner_stopped
+            && (outcome.cancelled
+                || replaced
+                || (self.wake_run.is_some() && outcome.error.is_none()));
         self.trace_end(key, &outcome, superseded);
         // A failure names the harness that ran the turn, and the one it
         // stood in for when acpmux moved the session onto a fallback.
@@ -1730,7 +1894,9 @@ impl Brain {
             ));
         }
         // A refused turn names the person's last message it answers and how many refused in a row.
-        let refused_post = outcome.refused && !(quiet || tool_stopped || unstarted);
+        let refused_post = outcome.refused
+            && outcome.error.as_deref() != Some(crate::acpmux::UNCONFIRMED)
+            && !(quiet || tool_stopped || unstarted);
         self.refused_in_row = if refused_post {
             self.refused_in_row.saturating_add(1)
         } else {
@@ -1748,6 +1914,10 @@ impl Brain {
                     .find_map(|id| self.state.awaiting.iter().find(|a| &a.id == id))
             })
             .map(|a| a.preview.clone());
+        let usage_limit_paused = !quiet
+            && !tool_stopped
+            && self
+                .maybe_start_usage_limit_hold(outcome.error.as_deref(), outcome.harness.as_deref());
         let text = if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
             UNSTARTED_TEXT.to_owned()
         } else {
@@ -1755,11 +1925,14 @@ impl Brain {
                 outcome.reply,
                 outcome.error,
                 quiet || tool_stopped || unstarted,
-                outcome
-                    .refused
-                    .then_some((asked.as_deref(), self.refused_in_row)),
+                refused_post.then_some((asked.as_deref(), self.refused_in_row)),
                 &failed,
             )
+        };
+        let text = if usage_limit_paused && !text.is_empty() {
+            format!("{text}\n\n{}", super::usage_limit_hold::PAUSED_NOTICE)
+        } else {
+            text
         };
         // NO_REPLY posts nothing: a Chief that reads every message stays
         // quiet with it (membership), and any Chief ends with it when a
@@ -1812,21 +1985,38 @@ impl Brain {
         self.turn_denied.clear();
         self.repeat_denials = 0;
         self.interrupt.set_gate(false);
-        if let Some(orphan) = outcome.orphan {
+        let needs_adoption = outcome.orphan.is_some() && self.agents_up;
+        if let Some(mut orphan) = outcome.orphan {
+            orphan.owner_stopped = owner_stopped;
             self.state.orphans.push(orphan);
         }
         // E22: what this reply answers, and which of those messages still
         // have subagents at work (more replies to them follow).
-        let answers = self
+        let mut answers = self
             .state
             .turn
             .as_ref()
             .filter(|t| t.key == key)
             .map(|t| t.answers.clone())
             .unwrap_or_default();
+        // A saved child report can reach Home before a side chat resumes.
+        // Only the originating chat may answer or release its relay.
+        answers.retain(|id| {
+            self.state
+                .relay_waiters
+                .get(id)
+                .is_none_or(|chat| Some(chat) == conversation.as_ref())
+        });
         // A turn that never started carries its messages to the turn that
         // answers them, as a superseded one does.
         if superseded || unstarted {
+            if let Some(chat) = &conversation {
+                for id in &answers {
+                    self.state
+                        .carry_conversations
+                        .insert(id.clone(), chat.clone());
+                }
+            }
             add_answers(&mut self.state.carry_answers, answers.clone());
         } else if !answers.is_empty() {
             self.state.last_answers = answers.clone();
@@ -1841,10 +2031,29 @@ impl Brain {
             .collect();
         // Work announced as pending that this turn closes: a silent turn
         // still answers with a done marker, unless the owner stopped it.
-        let closes = !(quiet || stalled)
-            && answers
-                .iter()
-                .any(|id| self.state.open_answers.contains(id) && !pending.contains(id));
+        // An ACP relay waits for its exact message ID, even for NO_REPLY.
+        // Complete only the IDs that the invisible marker can acknowledge.
+        // An owner message in the same batch still needs its own reply.
+        let mut completed = Vec::new();
+        if !quiet && !unstarted && text.is_empty() {
+            completed.extend(
+                answers
+                    .iter()
+                    .filter(|id| {
+                        self.state.relay_waiters.contains_key(id.as_str())
+                            || self.state.open_answers.contains(id)
+                    })
+                    .cloned(),
+            );
+        }
+        let closes = completed
+            .iter()
+            .any(|id| !pending.contains(id) || !self.state.open_answers.contains(id));
+        if !superseded && !unstarted {
+            self.state
+                .relay_waiters
+                .retain(|id, _| !answers.contains(id) || pending.contains(id));
+        }
         // An owner-stopped turn posts no done marker, so the work it would
         // close stays open for a later turn to close; so does a turn that
         // never started.
@@ -1853,7 +2062,10 @@ impl Brain {
                 .open_answers
                 .retain(|id| !answers.contains(id) || pending.contains(id));
             if conversation.is_some() && (!text.is_empty() || closes) {
-                add_answers(&mut self.state.open_answers, pending.clone());
+                let announced = pending
+                    .iter()
+                    .filter(|id| !text.is_empty() || completed.contains(id));
+                add_answers(&mut self.state.open_answers, announced.cloned().collect());
             }
         }
         let session = self
@@ -1862,7 +2074,8 @@ impl Brain {
             .as_ref()
             .filter(|t| t.key == key)
             .map(|t| t.session.clone())
-            .unwrap_or_default();
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("chief-done-{:016x}", super::replies::fnv(key.as_bytes())));
         // In a group conversation the reply goes into the thread of the last
         // message it answers (membership::thread_target); a superseded turn's
         // messages keep theirs for the turn that answers them.
@@ -1871,13 +2084,9 @@ impl Brain {
         } else {
             // In the Chief conversation too: the thread of the user message
             // it answers, by `replies.thread` (brain/replies.rs).
-            let thread = conversation
+            conversation
                 .as_deref()
-                .and_then(|c| self.reply_thread(c, &answers));
-            for id in &answers {
-                self.reply_threads.remove(id);
-            }
-            thread
+                .and_then(|c| self.reply_thread(c, &answers))
         };
         // The owner stopped the turn: its messages need no reply (the person
         // asked for the silence; reply_ledger.rs).
@@ -1899,20 +2108,11 @@ impl Brain {
                 (self.log)(&format!(
                     "turn {key} said nothing; it closes its messages with a done marker"
                 ));
-                // The marker stays out of the thread of the message it
-                // closes: the daemon counts every message of a thread as a
-                // reply, so a threaded marker gave the person's message a
-                // reply that opens to nothing, and Home quoted that message
-                // above it (cmux#23810). Its `answers` close the work alone.
-                let mut entry = answer_entry(conversation, key, "", answers, pending);
-                if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
-                    *parts = vec![cmux_conversation::Part::Work {
-                        session,
-                        host: None,
-                        status: cmux_conversation::WorkStatus::Done,
-                        preview: None,
-                    }];
-                }
+                let pending = pending
+                    .into_iter()
+                    .filter(|id| completed.contains(id))
+                    .collect();
+                let entry = done_entry(conversation, key, completed, pending, session);
                 self.state.outbox.push(entry);
             }
             Some(_) => {}
@@ -1948,6 +2148,9 @@ impl Brain {
         self.state.turn = None;
         self.stop_wanted = false;
         self.save_with(extra);
+        if needs_adoption {
+            self.adopt_orphans(false);
+        }
         self.flush_outbox();
         self.schedule_reply_checks(if said_no_reply {
             super::reply_ledger::WHY_NO_REPLY
@@ -1965,6 +2168,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }
@@ -2046,7 +2250,7 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     if outcome.orphan.is_some() {
         return (error == crate::turn::CONNECTION_LOST).then_some(Cut::Link);
     }
-    if outcome.refused || outcome.cancelled {
+    if outcome.refused || outcome.cancelled || error == crate::acpmux::UNCONFIRMED {
         return None;
     }
     // Its prompt never reached a harness (`TurnOutcome::unstarted`) and its
@@ -2261,9 +2465,9 @@ impl Brain {
                 }
             }
         }
-        if cut == Cut::Link {
-            // The link thread sends the turn's Lost before its Down: no
-            // turn starts until the next daemon is up.
+        if cut == Cut::Link && !self.reconnected_during_turn {
+            // Lost can come before Down. A replacement link that already
+            // sent Up while the worker finished must stay usable.
             self.agents_up = false;
         }
         // The resume runs before any newer message, as after a restart.
@@ -2276,11 +2480,13 @@ impl Brain {
             .collect();
         for resume in fresh.into_iter().rev() {
             self.queue.push_front(Queued {
+                arrival: 0,
                 text: super::recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
                     cut: resume.messages,
+                    answers: resume.answers,
                 },
                 images: Vec::new(),
                 conversation: resume.conversation,
@@ -2294,6 +2500,9 @@ impl Brain {
         self.interrupt.set_gate(false);
         self.stop_wanted = false;
         self.save_with(extra);
+        if cut == Cut::Link && self.agents_up {
+            self.adopt_orphans(false);
+        }
         self.schedule_reply_checks(&format!(
             "the turn was cut ({})",
             optchat_core::cut_at_bytes(&error, 120)
@@ -2302,6 +2511,7 @@ impl Brain {
             self.set_typing(false);
         }
         self.phase = Phase::Idle;
+        self.chat.set_turn_active(false);
         if let Some(hook) = &self.after_turn {
             hook(key);
         }
@@ -2345,10 +2555,11 @@ fn in_thread(entry: &mut crate::state::OutboxEntry, thread: Option<(String, Stri
 /// A queued item's source in the trace.
 fn source_name(source: &Source) -> &'static str {
     match source {
+        Source::Message { report: true, .. } => "relay",
         Source::Message { .. } => "human",
         Source::Child { .. } => "child",
         Source::Spawn(_) => "subagents",
-        Source::Note => "note",
+        Source::Note | Source::ReplyCheck { .. } => "note",
         Source::Peer { .. } => "peer_chief",
         Source::OwnerAction { .. } => "owner_action",
         Source::Resume { .. } => "resume",
@@ -2358,7 +2569,7 @@ fn source_name(source: &Source) -> &'static str {
 /// The turn's images go just before its last block (the new messages, which
 /// name them), so the view blocks and their cache marker stay as they were.
 /// A queued item's source as the pending turn saves it.
-fn item(queued: &Queued) -> Item {
+pub(super) fn item(queued: &Queued) -> Item {
     let images = queued.images.iter().map(|i| i.source.clone()).collect();
     match &queued.source {
         Source::Message {
@@ -2366,8 +2577,10 @@ fn item(queued: &Queued) -> Item {
             id,
             remote,
             requires_approval,
+            report,
             ..
         } => Item {
+            report: *report,
             seq: Some(*seq),
             images,
             conversation: queued.conversation.clone(),
@@ -2380,6 +2593,7 @@ fn item(queued: &Queued) -> Item {
             remote,
             requires_approval,
             cut,
+            ..
         } => Item {
             conversation: queued.conversation.clone(),
             remote: *remote,
@@ -2409,6 +2623,14 @@ fn item(queued: &Queued) -> Item {
             cut: vec![queued.text.clone()],
             ..Item::default()
         },
+        Source::ReplyCheck {
+            requires_approval, ..
+        } => Item {
+            images,
+            note: true,
+            requires_approval: *requires_approval,
+            ..Item::default()
+        },
         Source::Note => Item {
             images,
             note: true,
@@ -2435,12 +2657,48 @@ pub(super) fn add_answers(answers: &mut Vec<String>, more: Vec<String>) {
 }
 
 impl Brain {
+    fn order_delayed_answers(
+        &self,
+        side: Option<&str>,
+        items: &[Queued],
+        answers: &mut [String],
+    ) -> Option<String> {
+        let ahead = match side {
+            Some(c) => &self.state.side.get(c)?.logged_ahead,
+            None => &self.state.logged_ahead,
+        };
+        if ahead.is_empty() {
+            return None;
+        }
+        let mut positions = std::collections::BTreeMap::new();
+        for (seq, id) in ahead {
+            if answers.contains(id) {
+                positions.insert(id.clone(), *seq);
+            }
+        }
+        let last = *positions.values().max()?;
+        let mut earlier = false;
+        for item in items {
+            if let Source::Message { id, seq, .. } = &item.source {
+                positions.insert(id.clone(), *seq);
+                earlier |= *seq < last;
+            }
+        }
+        if !earlier {
+            return None;
+        }
+        answers.sort_by_key(|id| positions.get(id).copied().unwrap_or_default());
+        Some("An earlier correction was delayed. A later correction already reached the previous turn. Keep the later correction where they conflict and do not repeat actions already taken.".into())
+    }
+
     /// E22: the message ids that `items` answer: a human message's own id,
     /// and for a subagent's report the messages of the turn that spawned it.
     pub(super) fn answers_of(&self, items: &[Queued]) -> Vec<String> {
         let mut answers = Vec::new();
         for queued in items {
             match &queued.source {
+                Source::ReplyCheck { answers: prior, .. }
+                | Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
                 Source::Message { id, .. } if !id.is_empty() => {
                     add_answers(&mut answers, vec![id.clone()]);
                 }
@@ -2449,8 +2707,18 @@ impl Brain {
                         // A subagent told during a later turn answers that
                         // turn's messages; the others, the spawn's.
                         let mut spawn_wide = r.subs.is_empty();
-                        for (sub, _) in &r.subs {
+                        for (sub, receipt) in &r.subs {
                             match record.subs.iter().find(|s| &s.id == sub) {
+                                Some(s) if !r.quiet && s.previous_results.contains_key(receipt) => {
+                                    add_answers(
+                                        &mut answers,
+                                        s.previous_results[receipt].answers.clone(),
+                                    )
+                                }
+                                Some(s)
+                                    if !record.assigned(s)
+                                        || s.report_floor() != *receipt
+                                        || s.stopped != r.quiet => {}
                                 Some(s) if !s.answers.is_empty() => {
                                     add_answers(&mut answers, s.answers.clone())
                                 }
@@ -2469,11 +2737,8 @@ impl Brain {
     }
 }
 
-/// What an ended turn posts to the conversation (and so to every bridge,
-/// iMessage included). A quiet turn posts nothing: one superseded by a
-/// newer message (the next turn answers both) and one the owner stopped
-/// with chief.stop. The owner pressed stop and already knows; a
-/// "(turn stopped)" message only adds noise (Lawrence 2026-10-19).
+/// Home and bridges stay quiet after the owner stops a turn or a newer
+/// message supersedes it. The next turn answers both messages.
 fn ended_turn_text(
     reply: Option<String>,
     error: Option<String>,
@@ -2483,8 +2748,28 @@ fn ended_turn_text(
 ) -> String {
     match (reply, error, refused) {
         _ if quiet => String::new(),
+        (reply, Some(error), None) if crate::fold::is_cancelled(Some(&error)) => {
+            // Keep the exact harness error in the trace. An unexpected
+            // cancellation may follow tool effects, so resuming is explicit.
+            let note =
+                "I was interrupted before I finished. Send “continue” to pick up where I left off.";
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(partial) => format!("{partial}\n\n{note}"),
+                None => note.to_owned(),
+            }
+        }
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
+        }
+        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(text) => format!("{text}\n\n{error}"),
+                None => error,
+            }
         }
         (Some(reply), Some(error), _) => format!("{reply}\n\n({failed}: {error})"),
         (Some(reply), None, _) => reply,
@@ -2494,33 +2779,8 @@ fn ended_turn_text(
 }
 
 #[cfg(test)]
-mod cut_kind_tests {
-    use super::{Cut, cut_kind};
-    use crate::turn::TurnOutcome;
-
-    fn failed(error: &str) -> TurnOutcome {
-        TurnOutcome {
-            error: Some(error.to_owned()),
-            ..TurnOutcome::default()
-        }
-    }
-
-    /// Leo, 2026-11-03: "(turn failed on claude-sr2-pipe: session/new: no
-    /// answer within 200 s)" posted as the Chief's reply.
-    #[test]
-    fn session_new_timeout_runs_again() {
-        let outcome = failed("session/new: no answer within 200 s");
-        assert_eq!(cut_kind(&outcome), Some(Cut::Upstream));
-    }
-
-    #[test]
-    fn a_timeout_after_a_reply_or_elsewhere_still_fails() {
-        let mut replied = failed("session/new: no answer within 200 s");
-        replied.reply = Some("Let me check.".to_owned());
-        assert_eq!(cut_kind(&replied), None);
-        assert_eq!(cut_kind(&failed("session/new: env key refused")), None);
-    }
-}
+#[path = "cut_kind_tests.rs"]
+mod cut_kind_tests;
 
 #[cfg(test)]
 mod ended_turn_text_tests {
@@ -2532,6 +2792,31 @@ mod ended_turn_text_tests {
             let text = ended_turn_text(reply, Some("cancelled".into()), true, None, "turn failed");
             assert_eq!(text, "");
             assert!(!text.contains("turn stopped"));
+        }
+    }
+
+    #[test]
+    fn unexpected_cancellation_preserves_partial_output_and_respects_stop() {
+        let error = crate::fold::stop_error("cancelled");
+        for reply in [
+            None,
+            Some("Checked two files.".into()),
+            Some("NO_REPLY".into()),
+        ] {
+            let text = ended_turn_text(
+                reply.clone(),
+                error.clone(),
+                false,
+                None,
+                "turn failed on codex-acp",
+            );
+            assert!(text.contains("interrupted") && text.contains("continue"));
+            assert_eq!(
+                text.contains("Checked two files."),
+                reply.as_deref() == Some("Checked two files.")
+            );
+            assert!(!text.contains("NO_REPLY") && !text.contains("codex-acp"));
+            assert!(ended_turn_text(reply, error.clone(), true, None, "turn failed").is_empty());
         }
     }
 
@@ -2765,6 +3050,54 @@ pub(super) struct KeptTurn {
     pub moved: bool,
 }
 
+impl KeptTurn {
+    /// The kept turn as [`crate::state::HostState::kept_turn`] stores it.
+    pub(super) fn to_state(&self) -> crate::state::KeptTurnState {
+        crate::state::KeptTurnState {
+            session: self.kept.session.clone(),
+            after: self.kept.after,
+            context: self.kept.context,
+            cost_total: self.kept.cost_total,
+            sig: self.sig,
+            view_identity: self
+                .view_identity
+                .iter()
+                .map(|(n, b)| (n.l, n.i, *b))
+                .collect(),
+            seen_end: self.seen_end,
+            tokens: self.tokens,
+            conversation: self.conversation.clone(),
+        }
+    }
+
+    /// The kept turn a restarted host takes up from `state`: the one for its kept session,
+    /// unless the old host stopped mid-turn (that turn's prompt may sit in the session).
+    pub(super) fn restore(state: &crate::state::HostState, mid_turn: bool) -> Option<KeptTurn> {
+        let saved = state.kept_turn.as_ref().filter(|_| !mid_turn)?;
+        if state.kept_session.as_deref() != Some(saved.session.as_str()) {
+            return None;
+        }
+        Some(KeptTurn {
+            kept: turn::Kept {
+                session: saved.session.clone(),
+                after: saved.after,
+                context: saved.context,
+                cost_total: saved.cost_total,
+            },
+            sig: saved.sig,
+            view_identity: saved
+                .view_identity
+                .iter()
+                .map(|(l, i, b)| (optchat_core::NodeId::new(*l, *i), *b))
+                .collect(),
+            seen_end: saved.seen_end,
+            tokens: saved.tokens,
+            conversation: saved.conversation.clone(),
+            moved: false,
+        })
+    }
+}
+
 /// A kept session's context past this many tokens is not prompted again:
 /// a fresh session reads the view, which compaction keeps small. 160k since
 /// 2026-11-19: a live Chief's fresh first request is already 80-107k (the
@@ -2772,6 +3105,10 @@ pub(super) struct KeptTurn {
 /// most and the next wrote the whole input to the cache again; its reads stay
 /// at a tenth of the input price.
 const KEEP_MAX_TOKENS: u64 = 160_000;
+
+// A turn session must not compact below the size it is kept at
+// (`session_dir::TURN_COMPACT_WINDOW`, 200k).
+const _: () = assert!(KEEP_MAX_TOKENS < 200_000);
 
 /// A first request this large that read and wrote no cache ran with Claude
 /// Code's caching off (a pooled process started for our marks): not kept.
@@ -2799,12 +3136,36 @@ fn common_view_prefix<'a>(previous: &[ViewPart], current: &'a [ViewPart]) -> &'a
     &current[..len]
 }
 
+// A preview uses editable log text, unlike a built node. Invalidate a
+// kept session on an Inspector edit or a placeholder-to-preview upgrade.
+// Normal built-only views retain the existing prefix reuse behavior.
+fn preview_signature(base: u64, previews: &[optchat_core::NodeId], view: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if previews.is_empty() {
+        return base;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (base, previews, view).hash(&mut h);
+    h.finish()
+}
+
 #[cfg(test)]
 mod keep_sig_tests {
     use super::{common_view_prefix, keep_sig};
     use crate::engine::TurnEngine;
     use crate::prompt::CacheTtl;
     use optchat_core::NodeId;
+
+    #[test]
+    fn preview_upgrade_or_edit_retires_the_kept_session() {
+        let id = NodeId::new(0, 31);
+        let sig = |ids: &[NodeId], view| super::preview_signature(47, ids, view);
+        assert_eq!(sig(&[], "summary"), 47);
+        let first = sig(&[id], "correction");
+        assert_ne!(first, 47);
+        assert_ne!(first, sig(&[id], "updated"));
+        assert_eq!(first, sig(&[id], "correction"));
+    }
 
     fn part(n: u64) -> (NodeId, bool) {
         (NodeId::new(1, n), false)
@@ -2967,13 +3328,15 @@ impl Brain {
             .and_then(|t| t.conversation.clone());
         // The turn moved its running work to the background (`steer.rs`):
         // ending the session would kill that work and its promised report.
-        let moved = self.moved.as_deref() == Some(key);
+        // The runner read the move's answer before it finished; the brain's
+        // own note of it (`SteerBackgrounded`) may come after this.
+        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         match pending {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
             {
                 self.state.kept_session = Some(kept.session.clone());
-                self.kept = Some(KeptTurn {
+                let turn = KeptTurn {
                     kept,
                     sig,
                     view_identity,
@@ -2981,7 +3344,11 @@ impl Brain {
                     tokens,
                     conversation,
                     moved,
-                });
+                };
+                // On disk too, so the host that follows an update's handoff prompts it
+                // again; a session running moved work is drained, never carried over.
+                self.state.kept_turn = (!moved).then(|| turn.to_state());
+                self.kept = Some(turn);
             }
             _ if moved => {
                 (self.log)(&format!(
@@ -3005,4 +3372,28 @@ impl Brain {
             }
         }
     }
+}
+
+pub(super) fn done_entry(
+    conversation: String,
+    key: &str,
+    answers: Vec<String>,
+    pending: Vec<String>,
+    session: String,
+) -> crate::state::OutboxEntry {
+    // The marker stays out of the thread of the message it
+    // closes: the daemon counts every message of a thread as a
+    // reply, so a threaded marker gave the person's message a
+    // reply that opens to nothing, and Home quoted that message
+    // above it (cmux#23810). Its `answers` close the work alone.
+    let mut entry = answer_entry(conversation, key, "", answers, pending);
+    if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
+        *parts = vec![cmux_conversation::Part::Work {
+            session,
+            host: None,
+            status: cmux_conversation::WorkStatus::Done,
+            preview: None,
+        }];
+    }
+    entry
 }

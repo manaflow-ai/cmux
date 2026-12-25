@@ -13,15 +13,11 @@ use crate::resource_router::{
     ParsedResourceRequest, expected_revision, mutation_result, operation_name,
     resource_operation_error, validation_error,
 };
-use crate::state::closed_history::ReopenRequest;
-use crate::state::closed_history_delete::DeleteRequest;
 use crate::state::store::StateCommit;
 use crate::state::tab_state_store::TabStateUpdate;
-use crate::state::window_records::WindowRecordChange;
 use crate::state::{
-    closed_history_query, palette_usage_store, personal_state_store, projects_store,
-    screen_state_store, sidebar_doc_store, sidebar_layout_store, tab_state_store,
-    window_record_store,
+    palette_usage_store, personal_state_store, projects_store, screen_state_store,
+    sidebar_doc_store, sidebar_layout_store, tab_state_store,
 };
 use crate::workspace_registry::{ResourcePatchCommit, WorkspacePresentationUpdate};
 use crate::{Mux, ResourceSelectors, WorkspaceMutation};
@@ -83,6 +79,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
             | Op::ScreenGroupRemoveScreens
             | Op::ScreenGroupUngroup
             | Op::ClosedList
+            | Op::ClosedLookup
             | Op::ClosedReopen
             | Op::ClosedDelete
             | Op::WindowRecordList
@@ -136,7 +133,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
 
 /// Map a state failure to its typed protocol error. Registry validation
 /// failures are `bad request: ...`.
-fn state_error(error: anyhow::Error) -> ResourceError {
+pub(super) fn state_error(error: anyhow::Error) -> ResourceError {
     if error.downcast_ref::<ResourceError>().is_none()
         && let Some(reason) = error.to_string().strip_prefix("bad request: ")
     {
@@ -168,15 +165,20 @@ fn status_set_meta(
     Ok(meta)
 }
 
-fn mutation(request: &ParsedResourceRequest) -> Result<WorkspaceMutation, ResourceError> {
+pub(super) fn mutation(
+    request: &ParsedResourceRequest,
+) -> Result<WorkspaceMutation, ResourceError> {
     request.mutation().map_err(resource_operation_error)
 }
 
-fn ensure_session(mux: &Mux, selectors: &ResourceSelectors) -> Result<(), ResourceError> {
+pub(super) fn ensure_session(
+    mux: &Mux,
+    selectors: &ResourceSelectors,
+) -> Result<(), ResourceError> {
     mux.resolve_resource_path(crate::ResourceTarget::Session, selectors).map(|_| ())
 }
 
-fn state_result(mux: &Mux, commit: StateCommit) -> Result<Value, ResourceError> {
+pub(super) fn state_result(mux: &Mux, commit: StateCommit) -> Result<Value, ResourceError> {
     mutation_result(mux, commit.result, commit.revision, commit.replayed)
 }
 
@@ -184,7 +186,7 @@ fn patch_result(mux: &Mux, commit: ResourcePatchCommit) -> Result<Value, Resourc
     mutation_result(mux, commit.result, commit.revision, commit.replayed)
 }
 
-fn string(fields: &Map<String, Value>, name: &str) -> Option<String> {
+pub(super) fn string(fields: &Map<String, Value>, name: &str) -> Option<String> {
     fields.get(name).and_then(Value::as_str).map(str::to_string)
 }
 
@@ -220,7 +222,7 @@ fn nullable_reason(
     }
 }
 
-fn index(fields: &Map<String, Value>, name: &str) -> Option<usize> {
+pub(super) fn index(fields: &Map<String, Value>, name: &str) -> Option<usize> {
     fields.get(name).and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok())
 }
 
@@ -261,7 +263,7 @@ fn strip_request(request: &ParsedResourceRequest) -> Result<StripRequest, Resour
     ))
 }
 
-fn read<T>(
+pub(super) fn read<T>(
     mux: &Mux,
     read: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>,
 ) -> Result<T, ResourceError> {
@@ -291,7 +293,10 @@ pub(crate) fn dispatch(
     match operation {
         // A1: workspace identity, pins, tab state
         Op::WorkspaceUpdate => {
-            require_any(fields, &["title", "color", "icon", "description", "task_status"])?;
+            require_any(
+                fields,
+                &["title", "color", "icon", "description", "task_status", "pinned"],
+            )?;
             let update = WorkspacePresentationUpdate {
                 group: None,
                 color: nullable_string(fields, "color"),
@@ -300,6 +305,7 @@ pub(crate) fn dispatch(
                 // workspace-description-v1 and workspace-status-v1.
                 description: nullable_string(fields, "description"),
                 task_status: nullable_string(fields, "task_status"),
+                pinned: fields.get("pinned").and_then(Value::as_bool),
                 ..WorkspacePresentationUpdate::default()
             };
             let commit = mux
@@ -497,9 +503,9 @@ pub(crate) fn dispatch(
             patch_result(mux, commit)
         }
         Op::TabGroupClose => {
-            let group = string(fields, "tab_group").unwrap_or_default();
-            let (_, commit) =
-                mux.tab_group_close(strip_request(&request)?, &group).map_err(state_error)?;
+            let (_, commit) = mux
+                .tab_group_close_from_fields(strip_request(&request)?, fields)
+                .map_err(state_error)?;
             patch_result(mux, commit)
         }
         // One bulk preset: one commit, one closed group (cx-gzh.5).
@@ -652,68 +658,12 @@ pub(crate) fn dispatch(
             )
         }
         // B2: closed history
-        Op::ClosedList => {
-            ensure_session(mux, selectors)?;
-            let window = string(fields, "window");
-            let limit = index(fields, "limit").unwrap_or(closed_history_query::DEFAULT_LIST_LIMIT);
-            read(mux, |connection| {
-                closed_history_query::closed_items_in(connection, window.as_deref(), limit)
-            })
-            .map(Value::Array)
-        }
-        Op::ClosedReopen => {
-            ensure_session(mux, selectors)?;
-            let reopen = ReopenRequest {
-                closed: string(fields, "closed"),
-                window: string(fields, "window"),
-                members: fields.get("members").and_then(Value::as_array).map(|members| {
-                    members
-                        .iter()
-                        .filter_map(|member| member.as_u64().and_then(|m| usize::try_from(m).ok()))
-                        .collect()
-                }),
-                tab: string(fields, "tab"),
-                workspace: string(fields, "workspace"),
-                fallback_pane: string(fields, "fallback_pane"),
-            };
-            let commit = mux
-                .state_reopen_closed(&mutation(&request)?, expected_revision(fields)?, &reopen)
-                .map_err(state_error)?;
-            state_result(mux, commit)
-        }
-        Op::ClosedDelete => {
-            ensure_session(mux, selectors)?;
-            let delete = DeleteRequest::from_fields(fields)?;
-            let commit = mux
-                .state_delete_closed(&mutation(&request)?, expected_revision(fields)?, &delete)
-                .map_err(state_error)?;
-            state_result(mux, commit)
+        Op::ClosedList | Op::ClosedLookup | Op::ClosedReopen | Op::ClosedDelete => {
+            crate::state::closed_history_route::dispatch(mux, &request)
         }
         // Window records (personal, one writer per record)
-        Op::WindowRecordList => {
-            ensure_session(mux, selectors)?;
-            read(mux, window_record_store::record_snapshots).map(Value::Array)
-        }
-        Op::WindowRecordPut | Op::WindowRecordDelete => {
-            ensure_session(mux, selectors)?;
-            let change = if operation == Op::WindowRecordPut {
-                WindowRecordChange::Put {
-                    record: fields.get("record").cloned().unwrap_or_default(),
-                }
-            } else {
-                WindowRecordChange::Delete
-            };
-            let commit = mux
-                .state_window_record(
-                    &mutation(&request)?,
-                    &operation_name(operation),
-                    &string(fields, "install_id").unwrap_or_default(),
-                    &string(fields, "window_id").unwrap_or_default(),
-                    expected_revision(fields)?,
-                    change,
-                )
-                .map_err(state_error)?;
-            state_result(mux, commit)
+        Op::WindowRecordList | Op::WindowRecordPut | Op::WindowRecordDelete => {
+            crate::state::window_record_route::dispatch(mux, &request)
         }
         // Sidebar section layout (personal, sidebar-layout-v1)
         Op::SidebarLayoutGet => {

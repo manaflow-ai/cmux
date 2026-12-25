@@ -1,8 +1,8 @@
 public import CmuxNextAgentPane
 import CmuxNextPages
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 /// Where a pasted model API key goes on this Mac: the Keychain, before acpmux hears of it. acpmux gets
 /// only the returned reference (`keychain:SERVICE/ACCOUNT`) and resolves it itself at each request.
@@ -88,12 +88,27 @@ extension SettingsModels {
     /// opens in cmux's own browser (the person's when there is none), and acpmux's answer is awaited off the main thread
     /// (`chatgpt.wait`, a long poll the loop calls again while pending). `id`: an existing
     /// chatgpt-plan connection to sign in again.
-    func connectChatGPT(id: String?) async throws -> JSONValue {
+    func connectChatGPT(id: String?, servesCloud: Bool? = nil) async throws -> JSONValue {
         let environment = try await requireDaemonEnvironment()
         if let attempt = chatgptAttempt { await endAttempt(attempt, environment) }
+        let target = id.flatMap { $0.isEmpty ? nil : $0 }
+        if servesCloud == true, let target,
+           let plan = connections.first(where: {
+               $0["id"]?.stringValue == target && $0["kind"]?.stringValue == "chatgpt-plan"
+           }), plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
+            var enable: [String: any Sendable] = ["id": target, "enabled": true]
+            if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
+            _ = try await daemon(environment, .accountSet, enable)
+        }
         var params: [String: any Sendable] = [:]
-        if let id, !id.isEmpty { params["id"] = id }
-        let reply = try JSONValue.parse(try await daemon(environment, .chatgptBegin, params))
+        if let target { params["id"] = target }
+        let reply: JSONValue
+        do {
+            reply = try await SettingsModelsPersonDaemon.call(self, environment, .chatgptBegin, params, deadline: .seconds(35))
+        } catch {
+            setChatGPT(attempt: nil, error: Self.daemonRefusal(error) ?? "unreachable", target: target)
+            throw error
+        }
         // Only OpenAI's own sign-in page: the daemon's answer never opens anything else.
         guard let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty,
               let url = reply["url"]?.stringValue.flatMap(URL.init(string:)), url.scheme == "https", url.host == "auth.openai.com",
@@ -102,7 +117,7 @@ extension SettingsModels {
             if let attempt = reply["attempt"]?.stringValue, !attempt.isEmpty { await endAttempt(attempt, environment) }
             throw PageError(code: "cmux.models.chatgpt_bad_reply", message: "acpmux did not start a ChatGPT sign-in")
         }
-        setChatGPT(attempt: attempt, error: nil)
+        setChatGPT(attempt: attempt, error: nil, target: target)
         do {
             try await openSignIn(url, owner: "chatgpt:\(attempt)")
         } catch {
@@ -127,7 +142,7 @@ extension SettingsModels {
             guard !Task.isCancelled, chatgptAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try JSONValue.parse(try await daemon(environment, .chatgptWait, ["attempt": attempt]))
+                reply = try await SettingsModelsPersonDaemon.call(self, environment, .chatgptWait, ["attempt": attempt], deadline: .seconds(40))
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -142,13 +157,20 @@ extension SettingsModels {
             case "pending":
                 continue
             case "done":
-                finish(attempt, error: nil)
                 await refresh()
+                finish(attempt, error: nil)
                 return
             case "cancelled":
                 return finish(attempt, error: nil)
             default:
-                return finish(attempt, error: reply["error"]?.stringValue ?? "failed")
+                let code = reply["error"]?.stringValue ?? "failed"
+                var wrong: (actual: String, expected: String)?
+                if code == "different_account",
+                   let actual = reply["actual"]?.stringValue,
+                   let expected = reply["expected"]?.stringValue {
+                    wrong = (actual: actual, expected: expected)
+                }
+                return finish(attempt, error: code, wrongAccount: wrong)
             }
         }
         await endAttempt(attempt, environment)
@@ -170,12 +192,17 @@ extension SettingsModels {
     }
 
     private func endAttempt(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await daemon(environment, .chatgptCancel, ["attempt": attempt])
+        _ = try? await SettingsModelsPersonDaemon.call(self, environment, .chatgptCancel, ["attempt": attempt], deadline: .seconds(15))
     }
 
-    private func finish(_ attempt: String, error: String?) {
+    private func finish(
+        _ attempt: String,
+        error: String?,
+        wrongAccount: (actual: String, expected: String)? = nil
+    ) {
         guard chatgptAttempt == attempt else { return }
-        setChatGPT(attempt: nil, error: error)
+        let target = error != nil ? chatgptTarget : nil
+        setChatGPT(attempt: nil, error: error, target: target, wrongAccount: wrongAccount)
         dismissSignInPage?("chatgpt:\(attempt)")
         if let error { onSignInFailed?("codex", error) }
     }
@@ -192,7 +219,7 @@ extension SettingsModels {
         var params: [String: any Sendable] = [:]
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { params["label"] = label }
         let reply: JSONValue
-        do { reply = try JSONValue.parse(try await daemon(environment, .claudeTokenBegin, params)) } catch {
+        do { reply = try await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenBegin, params, deadline: .seconds(40)) } catch {
             setClaudeToken(attempt: nil, phase: nil, error: Self.daemonRefusal(error) ?? "unreachable")
             throw error
         }
@@ -255,7 +282,7 @@ extension SettingsModels {
             guard !Task.isCancelled, claudeTokenAttempt == attempt else { return }
             let reply: JSONValue
             do {
-                reply = try JSONValue.parse(try await daemon(environment, .claudeTokenWait, ["attempt": attempt]))
+                reply = try await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenWait, ["attempt": attempt], deadline: .seconds(40))
                 failures = 0
             } catch {
                 let refusal = Self.daemonRefusal(error)
@@ -288,7 +315,7 @@ extension SettingsModels {
         let code = Self.withoutWhitespace(code)
         guard let attempt = claudeTokenAttempt else { throw PageError.invalidParams("claudeTokenCode needs a Claude sign-in in progress") }
         guard !code.isEmpty, code.utf8.count <= 4096 else { throw PageError.invalidParams("claudeTokenCode needs the code Claude showed") }
-        _ = try await daemon(try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code])
+        _ = try await SettingsModelsPersonDaemon.call(self, try await requireDaemonEnvironment(), .claudeTokenCode, ["attempt": attempt, "code": code], deadline: .seconds(15))
     }
 
     func cancelClaudeToken() async {
@@ -299,7 +326,7 @@ extension SettingsModels {
     }
 
     private func endClaudeToken(_ attempt: String, _ environment: AcpmuxEnvironment) async {
-        _ = try? await daemon(environment, .claudeTokenCancel, ["attempt": attempt])
+        _ = try? await SettingsModelsPersonDaemon.call(self, environment, .claudeTokenCancel, ["attempt": attempt], deadline: .seconds(15))
     }
 
     private func finishClaudeToken(_ attempt: String, error: String?, saved: Bool = false) {

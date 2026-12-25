@@ -100,13 +100,15 @@ pub(super) fn parse(params: &Value) -> Result<MintAsk, RpcError> {
         Some("ro") => false,
         _ => return Err(refused("invalid_arguments", "access must be rw or ro")),
     };
-    let ttl = params["ttl"].as_str().unwrap_or("90d");
-    let (number, unit) = ttl.split_at(ttl.len().saturating_sub(1));
-    if number.is_empty()
-        || number.len() > 6
-        || !number.chars().all(|c| c.is_ascii_digit())
-        || !matches!(unit, "d" | "h" | "m")
-    {
+    let ttl = match &params["ttl"] {
+        Value::Null => "90d",
+        Value::String(s) => s.as_str(),
+        _ => return Err(bad("ttl")),
+    };
+    let Some(number) = ttl.strip_suffix(['d', 'h', 'm']) else {
+        return Err(bad("ttl"));
+    };
+    if number.is_empty() || number.len() > 6 || !number.bytes().all(|b| b.is_ascii_digit()) {
         return Err(bad("ttl"));
     }
     let account = match &params["account"] {
@@ -265,10 +267,10 @@ fn run_cli(argv: &[String]) -> Result<Value, RpcError> {
 /// `_acpmux/keys_mint`.
 pub(super) async fn mint(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let device = device_record(hub, conn.device.as_deref());
-    let ask = parse(params)?;
     match admit(conn.origin, conn.auth, device.as_ref()) {
         Admission::Refused(why) => Err(refused("keys_remote_denied", why)),
         Admission::Forward => {
+            let ask = parse(params)?;
             let Some(machine) = &ask.machine else {
                 return Err(refused(
                     "invalid_arguments",
@@ -289,10 +291,11 @@ pub(super) async fn mint(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
                 .ok_or_else(|| refused("keys_refused", "the machine answered without a whole key"))
         }
         Admission::Run { machine } => {
+            let ask = parse(params)?;
             if ask.machine.is_some() {
                 return Err(refused("keys_remote_denied", "a key is minted on one machine only"));
             }
-            if crate::cli::cloud_join::require_joined_consent("control").is_err() {
+            if crate::cloud_join::require_joined_consent("control").is_err() {
                 return Err(refused(
                     "keys_consent_required",
                     "this machine needs its person's control consent before another machine may mint keys here",

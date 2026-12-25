@@ -4,6 +4,7 @@ import CmuxNextActions
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// Close Workspace (`WorkspaceCloseFlow`). First Cmd-Shift-W looked like it did nothing because the
@@ -12,7 +13,7 @@ import Testing
 /// before being asked, and Cancel had to bring it back. Now a close whose store shows a terminal that
 /// may run a program keeps its row until the answer. Any other close leaves at the press and still
 /// asks its terminals behind it (the store can read a prompt while ssh runs).
-@MainActor @Suite(.serialized) struct WorkspaceCloseFlowTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct WorkspaceCloseFlowTests {
     /// What the flow did, in order.
     @MainActor private final class Log {
         var steps: [String] = []
@@ -193,11 +194,24 @@ import Testing
         #expect(log.steps == ["hide", "send"])
     }
 
-    @Test func theLateQuestionIsNotConfirmedByReturn() {
-        var late = Self.running
-        late.returnConfirms = false
-        #expect(DestructiveConfirmation.spec(late).defaultButton == nil)
-        #expect(DestructiveConfirmation.spec(Self.running).defaultButton?.id == DestructiveConfirmation.confirmID)
+    /// #74398: Return closes the workspace and Close shows the ⏎ keycap, Escape cancels. The question is the one Close
+    /// Workspace and a selection close show (`WorkspaceBulkClose.prompt`), here for a pinned workspace (it asks without a
+    /// process read). A Return typed into the terminal before it showed presses nothing (DialogTypeAheadReturnTests).
+    @Test func theCloseQuestionTakesReturnAndShowsItsKeycap() async throws {
+        let workspace = WorkspaceModel(WorkspaceSnapshot(id: .init(rawValue: 1), key: WorkspaceKey(rawValue: "api"), name: "api", screens: []))
+        let prompt = try #require(await WorkspaceBulkClose.prompt([(workspace, DaemonService())], warn: false, pinned: ["api"]))
+        #expect(prompt.returnConfirms)
+        let spec = DestructiveConfirmation.spec(prompt)
+        let close = try #require(spec.defaultButton, "Return presses nothing in the close question")
+        #expect(close.id == DestructiveConfirmation.confirmID)
+        #expect(CmuxDialogKeys.hint(for: close, in: spec) == .return)
+        #expect(spec.cancelButton?.id == CmuxDialogButton.cancel().id)
+        // As the card draws it: the keycap shows on Close.
+        var answers: [String] = []
+        let dialog = CmuxDialogPresentation.standalone(spec) { answers.append($0) }
+        #expect(dialog.hint(for: close) == .return)
+        #expect(dialog.handle(.return, modifiers: []))
+        #expect(answers == [DestructiveConfirmation.confirmID])
     }
 
     @Test func aWorkspaceClosedElsewhereDuringTheQuestionIsNotSentAgain() async throws {
@@ -222,6 +236,7 @@ extension WorkspaceCloseFlowTests {
         let center = CmuxToastCenter()
         let workspace = WorkspaceModel(WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: .generate(), name: "api", screens: []))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         let off = WorkspaceGroupClose.singleCloseUndo(workspace, ActionInvocation(origin: .user), services, toasts: center, in: window)
         #expect(off == nil, "v2 off offered an Undo")

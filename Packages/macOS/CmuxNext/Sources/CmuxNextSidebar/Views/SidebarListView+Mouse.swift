@@ -22,25 +22,33 @@ extension SidebarListViewComponents {
         if window?.isKeyWindow == true || !showsAnotherWorkspace(event, on: clickHit(at: point)?.key) { window?.makeFirstResponder(self) }
         let hit = clickHit(at: point)
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // A double-click on a group's name renames it in place; its first click's fold never ran, so no row moves.
-        if case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
-           groupNameClick.take(group) {
+        // A double-click on a group's name renames it in place: fast double-clicks cancel the waiting fold
+        // with zero layout shift, and slower ones within the system double-click interval revert the early fold.
+        if !model.isOnboardingLocked, case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
+           groupNameClick.take(group, now: event.timestamp) != .none {
             press = nil
             SidebarGroupKeys(list: self).setFocus(group, ring: false)
             inlineRename.begin(.group(group), inPlace: true)
             return
         }
-        groupNameClick.flush()
+        groupNameClick.flush(now: event.timestamp)
+        groupNameClick.clearRecentFold()
         guard let row = hit else {
             press = nil
             // Empty space: a double-click makes a workspace there.
-            if event.clickCount == 2, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+            if !model.isOnboardingLocked, event.clickCount == 2, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
                let target = displayed.emptyAreaTarget(at: point.y, metrics: metrics), case let .machine(machine) = target.section {
                 model.send(.newWorkspace(machine: machine, group: target.group))
             }
             return
         }
-        var press = Press(key: row.key, point: point)
+        if model.isOnboardingLocked {
+            guard case .workspace = row.key else {
+                self.press = nil
+                return
+            }
+        }
+        var press = Press(key: row.key, point: point, downTimestamp: event.timestamp)
         // A click anywhere but a group header or a disclosure takes keyboard focus off them (and off its ring),
         // so a later Return, Space or arrow cannot act on the header or disclosure focused before.
         switch row.key {
@@ -130,6 +138,9 @@ extension SidebarListViewComponents {
         }
         let point = convert(event.locationInWindow, from: nil)
         guard clickHit(at: point)?.key == press.key else { return syncRowStates() }
+        if model.isOnboardingLocked {
+            guard case .workspace = press.key else { return syncRowStates() }
+        }
         switch press.key {
         case let .workspace(id) where press.clickOnRelease == id:
             let (oldItem, oldSelection) = (model.selectedItem, model.selection)
@@ -141,26 +152,29 @@ extension SidebarListViewComponents {
             // (u2455: every click laid the whole list out and configured every row).
             return syncRowStates()
         case let .group(group):
-            // An empty saved group reopens; any other group toggles.
-            if let g = model.group(group), g.isPinned, g.workspaces.isEmpty, g.items.isEmpty {
-                model.send(.openGroup(group))
-            } else {
-                // Lawrence 2026-10-20: a plain click anywhere on the header only collapses or
-                // expands it; the more button and a right-click open the editor and the menu.
-                // The fold draws itself (`foldGroup`, the group's rows only): no list reload after it. It is the
-                // user's own change, so it moves on the spring (calm-sidebar-movement).
-                let fold: @MainActor () -> Void = { [weak self] in
-                    self?.model.noteUserIntent()
-                    self?.model.send(.toggleCollapse(.group(group)))
-                }
-                // On the name, the fold waits for a possible second click (a rename in place, `SidebarGroupNameClick`).
-                if event.clickCount == 1, isOnGroupName(group, at: press.point) {
-                    groupNameClick.schedule(group, fold: fold)
-                } else {
-                    fold()
-                }
-                return
+            // 2026-10-20: a plain click anywhere on the header only collapses or expands it; the more button and
+            // a right-click open the editor and the menu. Every group, an empty pinned one too: its click sent
+            // the open-group intent, which restores nothing, so the arrow never turned (user, 2026-12-08).
+            // The fold draws itself (`foldGroup`, the group's rows only): no list reload after it. It is the
+            // user's own change, so it moves on the spring (calm-sidebar-movement).
+            let fold: @MainActor () -> Void = { [weak self] in
+                self?.model.noteUserIntent()
+                self?.model.send(.toggleCollapse(.group(group)))
             }
+            // On the name text, wait briefly for a double-click (measured from mouse-down, capped at
+            // `SidebarGroupNameClick.fastDisambiguationCap`, and flushed at once if the pointer moves away).
+            if event.clickCount == 1, isOnGroupName(group, at: press.point) {
+                groupNameClick.schedule(
+                    group,
+                    at: press.point,
+                    downTimestamp: press.downTimestamp,
+                    now: event.timestamp,
+                    fold: fold
+                )
+            } else {
+                fold()
+            }
+            return
         case let .section(section):
             model.send(.toggleCollapse(.section(section)))
         case let .item(item):
@@ -181,17 +195,26 @@ extension SidebarListViewComponents {
         }
         reload(animated: true)
     }
-    /// Whether `point` (list coordinates) is on group `group`'s name or icon.
+    /// Whether `point` (list coordinates) is directly on group `group`'s name text (full row height).
+    /// Clicks on the leading icon, chevron, or empty bar stay outside this rect so they fold with zero delay.
     func isOnGroupName(_ group: GroupID, at point: NSPoint) -> Bool {
         guard let header = rowViews[.group(group)] as? GroupHeaderRowView else { return false }
-        return header.convert(header.nameHitFrame, to: self).contains(point)
+        let nameBand = NSRect(x: header.name.frame.minX, y: 0, width: header.name.frame.width, height: header.bounds.height)
+        return header.convert(nameBand, to: self).contains(point)
     }
     // MARK: - Middle click (MIDDLE-CLICK-CLOSES-WORKSPACE; SidebarMiddleClick)
-    override func otherMouseDown(with event: NSEvent) { if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) } }
-    override func otherMouseUp(with event: NSEvent) { if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) } }
+    override func otherMouseDown(with event: NSEvent) {
+        if model.isOnboardingLocked { return }
+        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        if model.isOnboardingLocked { return }
+        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
+    }
     // MARK: - Group header hit testing
     // MARK: - Keyboard
     override func keyDown(with event: NSEvent) {
+        if model.isOnboardingLocked { return }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
         // F2 renames the active workspace inline.
         if event.keyCode == 120, flags.isEmpty, let active = model.activeWorkspaceID { return inlineRename.begin(.workspace(active)) }

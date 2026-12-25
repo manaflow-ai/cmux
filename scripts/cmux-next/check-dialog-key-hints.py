@@ -21,9 +21,11 @@ A line (or the line above it) holding `dialog-keys-exempt: <reason>` is skipped.
 
   python3 scripts/cmux-next/check-dialog-key-hints.py [REPO_ROOT]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SWIFT_ROOT = os.path.join("Packages", "macOS", "CmuxNext", "Sources")
 WEB_ROOT = os.path.join("webviews", "src")
@@ -54,40 +56,136 @@ def exempt(lines, index):
     return EXEMPT in lines[index] or (index > 0 and EXEMPT in lines[index - 1])
 
 
+_SWIFT_NEEDLES_B = (b".keyboardShortcut(", b"keyEquivalent", b".alert(", b".confirmationDialog(", b"NSAlert")
+_WEB_DIALOG_NEEDLES_B = (b"<Dialog", b"<Sheet", b"<FormDialog")
+
+
+def _swift_dialog_chunk(chunk):
+    out = []
+    for path, rel_root in chunk:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if not any(tok in raw for tok in _SWIFT_NEEDLES_B):
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        lines = text.split("\n")
+        for index, line in enumerate(lines):
+            code = line.split("//", 1)[0] if not line.lstrip().startswith("///") else ""
+            for rule, pattern, fix in SWIFT_RULES:
+                if pattern.search(code) and not exempt(lines, index):
+                    out.append((rel_root, index + 1, rule, fix))
+    return out
+
+
 def swift_findings(root):
-    base = os.path.join(root, SWIFT_ROOT)
-    for directory, _, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".swift"):
+    root_norm = os.path.normpath(root)
+    base = os.path.join(root_norm, SWIFT_ROOT)
+    work = []
+    if os.path.isdir(base):
+        sr_clean = SWIFT_ROOT.strip("/")
+        sr_prefix = "" if not sr_clean or sr_clean == "." else f"{sr_clean}/"
+        stack = [(base, "")]
+        while stack:
+            cur, rel_base = stack.pop()
+            subdirs = []
+            swifts = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                subdirs.append((entry.path, f"{rel_base}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".swift"):
+                            continue
+                        relative = f"{rel_base}{name}"
+                        if relative.startswith(SWIFT_OWNERS):
+                            continue
+                        swifts.append((name, entry.path, f"{sr_prefix}{relative}"))
+            except OSError:
                 continue
-            path = os.path.join(directory, name)
-            relative = os.path.relpath(path, base)
-            if relative.startswith(SWIFT_OWNERS):
-                continue
-            with open(path, encoding="utf-8") as handle:
-                lines = handle.read().split("\n")
-            for index, line in enumerate(lines):
-                code = line.split("//", 1)[0] if not line.lstrip().startswith("///") else ""
-                for rule, pattern, fix in SWIFT_RULES:
-                    if pattern.search(code) and not exempt(lines, index):
-                        yield os.path.relpath(path, root), index + 1, rule, fix
+            if swifts:
+                swifts.sort(key=lambda item: item[0])
+                for _, path, rel_root in swifts:
+                    work.append((path, rel_root))
+            for item in reversed(subdirs):
+                stack.append(item)
+
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_swift_dialog_chunk", None) is _swift_dialog_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_swift_dialog_chunk, chunks)
+        except (OSError, ValueError):
+            parts = [_swift_dialog_chunk(work)]
+    else:
+        parts = [_swift_dialog_chunk(work)]
+    for part in parts:
+        yield from part
 
 
 def web_findings(root):
-    base = os.path.join(root, WEB_ROOT)
-    for directory, _, files in os.walk(base):
-        if "node_modules" in directory:
-            continue
-        for name in sorted(files):
-            if not name.endswith(".tsx") or name.endswith((".test.tsx", ".gallery.tsx")):
+    root_norm = os.path.normpath(root)
+    base = os.path.join(root_norm, WEB_ROOT)
+    root_prefix = root_norm.rstrip(os.sep) + os.sep
+    root_prefix_len = len(root_prefix)
+    web_work = []
+    if os.path.isdir(base) and "node_modules" not in base:
+        stack = [(base, "")]
+        while stack:
+            cur, rel_base = stack.pop()
+            subdirs = []
+            tsx_files = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name != "node_modules":
+                                    subdirs.append((entry.path, f"{rel_base}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".tsx") or name.endswith((".test.tsx", ".gallery.tsx")):
+                            continue
+                        relative = f"{rel_base}{name}"
+                        if relative in WEB_OWNERS:
+                            continue
+                        tsx_files.append((name, entry.path))
+            except OSError:
                 continue
-            path = os.path.join(directory, name)
-            if os.path.relpath(path, base) in WEB_OWNERS:
+            if tsx_files:
+                tsx_files.sort(key=lambda item: item[0])
+                for _, path in tsx_files:
+                    web_work.append(path)
+            for item in reversed(subdirs):
+                stack.append(item)
+    for path in web_work:
+        if True:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            if b"<button" not in raw or not any(tok in raw for tok in _WEB_DIALOG_NEEDLES_B):
                 continue
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
+            text = raw.decode("utf-8")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
             if not WEB_DIALOG.search(text):
                 continue
+            rel_root = path[root_prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
             lines = text.split("\n")
             for index, line in enumerate(lines):
                 if not WEB_BUTTON.search(line):
@@ -95,7 +193,7 @@ def web_findings(root):
                 # The opening tag may span lines: read up to its end.
                 tag = " ".join(lines[index:index + 8]).split(">", 1)[0]
                 if WEB_DIALOG_CLASS.search(tag) and not exempt(lines, index):
-                    yield (os.path.relpath(path, root), index + 1, "web-button",
+                    yield (rel_root, index + 1, "web-button",
                            "use <DialogButton dialogKey=...> from ui/DialogButton, which shows and names the key")
 
 

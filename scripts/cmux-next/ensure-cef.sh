@@ -63,6 +63,15 @@ case "$arch" in arm64|x86_64) ;; *) echo "error: --arch must be arm64 or x86_64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MANIFEST="${CMUX_CEF_MANIFEST:-$SCRIPT_DIR/cef-manifest.json}"
 FRAMEWORK="Chromium Embedded Framework.framework"
+FRAMEWORK_BIN="$FRAMEWORK/Chromium Embedded Framework"
+FRAMEWORK_VER_BIN="$FRAMEWORK/Versions/A/Chromium Embedded Framework"
+
+# A cached or extracted CEF tree is usable only when its framework binary exists and is non-empty
+# (either top-level or versioned macOS layout), not merely when the outer .framework directory exists.
+framework_complete() { # <cef folder>
+  [[ -d "$1/$FRAMEWORK" ]] || return 1
+  [[ -s "$1/$FRAMEWORK_BIN" || -s "$1/$FRAMEWORK_VER_BIN" ]]
+}
 
 fail() {
   if (( optional )); then
@@ -126,19 +135,30 @@ r2_key="$(field "${prefix}r2_key")"
 
 root="$("$SCRIPT_DIR/cef-cache-root.sh")"
 dest="$root/$version$suffix"
-# The framework's GN args (archive.json gn_args): DCHECKs must be off, or a
-# DCHECK that web content reaches aborts cmux (crash-elimination.md). A warning
-# until the manifest sets "require_dcheck_off": true (the cmux.17 pin).
+# The framework's GN args and security metadata (archive.json gn_args,
+# security_flags, ct_log_list_timestamp): DCHECKs must be off, or a DCHECK
+# that web content reaches aborts cmux (crash-elimination.md). A warning
+# until the manifest sets "require_dcheck_off": true (cmux.17+); manifests
+# setting "require_security_flags": true (CEF 159+, CMUX-2537) positively
+# require V8 sandbox, DBSC, Safe Browsing, and CT log list metadata.
 check_build_flags() { # <cef folder>
-  local require=()
-  case "$(field require_dcheck_off)" in true|True|1) require=(--require) ;; esac
-  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${require[@]+"${require[@]}"} >&2 ||
-    fail "CEF $version was built with DCHECKs on; pin a framework built with dcheck_always_on=false"
+  local flags=()
+  case "$(field require_dcheck_off)" in true|True|1) flags+=(--require) ;; esac
+  case "$(field require_security_flags)" in true|True|1) flags+=(--require-security-flags) ;; esac
+  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${flags[@]+"${flags[@]}"} >&2 ||
+    fail "CEF $version failed build/security flag verification (see stderr); pin a framework built with dcheck_always_on=false and Chromium security boundaries enabled"
 }
-if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
+cache_ready() { # <cef folder>
+  [[ -f "$1/.verified" && "$(cat "$1/.verified")" == "$sha" ]] || return 1
+  framework_complete "$1"
+}
+if cache_ready "$dest"; then
   check_build_flags "$dest"
   echo "$dest"
   exit 0
+fi
+if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then
+  echo "warning: cached CEF at $dest is incomplete (missing $FRAMEWORK_BIN); re-downloading" >&2
 fi
 
 mkdir -p "$root"
@@ -147,8 +167,19 @@ waited=0
 while ! mkdir "$lock" 2>/dev/null; do
   if (( waited > 900 )); then rm -rf "$lock"; continue; fi
   sleep 1; waited=$((waited + 1))
-  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then echo "$dest"; exit 0; fi
+  if cache_ready "$dest"; then
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 done
+# Re-check after taking the lock: a peer that held it may have just repaired $dest.
+if cache_ready "$dest"; then
+  rm -rf "$lock"
+  check_build_flags "$dest"
+  echo "$dest"
+  exit 0
+fi
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp" "$lock"' EXIT
 archive="$tmp/$asset"
@@ -288,7 +319,7 @@ fetch_store || fetch_r2 || fetch_github ||
 
 mkdir -p "$tmp/x"
 tar -xJf "$archive" -C "$tmp/x"
-[[ -d "$tmp/x/$version/$FRAMEWORK" ]] || fail "archive $asset has no $version/$FRAMEWORK"
+framework_complete "$tmp/x/$version" || fail "archive $asset has no $version/$FRAMEWORK_BIN"
 check_build_flags "$tmp/x/$version"
 printf '%s' "$sha" > "$tmp/x/$version/.verified"
 rm -rf "$dest"

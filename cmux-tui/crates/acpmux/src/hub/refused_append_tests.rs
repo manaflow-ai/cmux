@@ -52,7 +52,7 @@ async fn an_event_the_store_refused_is_not_broadcast_and_moves_no_cursor() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_fork_whose_copy_the_store_refused_fails() {
     use super::NewRequest;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
@@ -68,7 +68,7 @@ async fn a_fork_whose_copy_the_store_refused_fails() {
         let mut meta = parent.meta.lock().unwrap();
         meta.status = crate::store::SessionStatus::Running;
         // No native fork: the fork copies the mux log.
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let chats = hub.sessions.lock().unwrap().len();
 

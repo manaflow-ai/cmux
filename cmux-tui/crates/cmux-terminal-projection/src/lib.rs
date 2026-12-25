@@ -24,11 +24,21 @@
 //! text area reports are answered here in host cells
 //! ([`Projection::take_replies`]).
 
+mod csi;
+#[cfg(test)]
+mod feed_differential_tests;
+/// [`Projection::feed`] as it was, a byte at a time: the oracle of the differential tests and
+/// fuzz targets.
+#[cfg(any(test, feature = "reference"))]
+pub mod feed_reference;
+#[cfg(test)]
+mod feed_worst_case_bench;
 pub mod fit_policy;
 pub mod held;
 mod line_runs;
 pub mod project;
 pub mod relayout;
+pub mod resize_rows;
 pub mod style;
 pub mod sync;
 pub mod terminal;
@@ -142,7 +152,7 @@ impl Projection {
         // The grid it resizes from: the phone's, or the host's at first.
         let old = match &self.view {
             Some(old) => Some((old.cols, old.rows, old.rows_below)),
-            None => project::host_rows_below(&self.term)
+            None => resize_rows::host_rows_below(&self.term)
                 .map(|below| (self.term.cols, self.term.rows, below)),
         };
         self.set_viewport_from(cols, rows, old)
@@ -160,7 +170,7 @@ impl Projection {
         view.compact = self.compact;
         view.set_rows_below(
             old.and_then(|old| {
-                project::rows_below_after_resize(&self.term, self.compact, old, (cols, rows))
+                resize_rows::rows_below_after_resize(&self.term, self.compact, old, (cols, rows))
             }),
             self.term.screen_cleared,
         );
@@ -265,13 +275,16 @@ impl Projection {
             }
         }
         let mut raw_start: Option<usize> = self.term.is_alternate().then_some(0);
-        for (i, &byte) in bytes.iter().enumerate() {
+        let mut next = 0;
+        while let Some(rest) = bytes.get(next..).filter(|rest| !rest.is_empty()) {
             let was = self.term.is_alternate();
-            self.term.advance(byte);
+            let consumed = self.term.advance_until_alt_switch(rest);
+            next += consumed;
             let now = self.term.is_alternate();
             if was == now {
                 continue;
             }
+            let i = next - 1;
             if now {
                 // Entering: what the primary screen drew so far, then the switch.
                 if let Some(paint) = self.paint() {

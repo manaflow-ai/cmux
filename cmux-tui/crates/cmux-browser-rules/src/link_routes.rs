@@ -23,13 +23,17 @@ const CHROMIUM_SCHEMES: [&str; 2] = ["chrome", "chrome-extension"];
 
 /// Whether a URL with this scheme is a page only a Chromium tab can show.
 pub fn needs_chromium(scheme: Option<&str>) -> bool {
-    scheme.is_some_and(|scheme| CHROMIUM_SCHEMES.contains(&scheme.to_lowercase().as_str()))
+    scheme.is_some_and(|scheme| {
+        CHROMIUM_SCHEMES.iter().any(|candidate| scheme.eq_ignore_ascii_case(candidate))
+    })
 }
 
 /// True for the New Tab page and the blank page: the omnibar shows nothing, the title falls back
 /// to "New Tab", history skips it.
 pub fn is_new_tab_page(text: &str) -> bool {
-    matches!(text.to_lowercase().as_str(), "about:blank" | "chrome://newtab/" | "chrome://newtab")
+    text.eq_ignore_ascii_case("about:blank")
+        || text.eq_ignore_ascii_case("chrome://newtab/")
+        || text.eq_ignore_ascii_case("chrome://newtab")
 }
 
 /// A shown address's scheme and host, as the app parsed them.
@@ -43,17 +47,23 @@ pub struct Address {
 /// Whether a tab still shows the sign-in's provider: its first web address (a load error's own
 /// page is none) is on `host` or one of `hosts`.
 pub fn on_host(shown: &[Option<Address>], host: Option<&str>, hosts: &[String]) -> bool {
-    let Some(host) = host.map(str::to_lowercase) else { return false };
+    let Some(host) = host else { return false };
     let Some(page) = shown.iter().flatten().find(|address| {
-        address
-            .scheme
-            .as_deref()
-            .is_some_and(|scheme| matches!(scheme.to_lowercase().as_str(), "http" | "https"))
+        address.scheme.as_deref().is_some_and(|scheme| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
     }) else {
         return false;
     };
-    let Some(shown_host) = page.host.as_deref().map(str::to_lowercase) else { return false };
-    shown_host == host || hosts.iter().any(|candidate| candidate.to_lowercase() == shown_host)
+    let Some(shown_host) = page.host.as_deref() else { return false };
+    let eq = |a: &str, b: &str| {
+        if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a.to_lowercase() == b.to_lowercase()
+        }
+    };
+    eq(shown_host, host) || hosts.iter().any(|candidate| eq(candidate, shown_host))
 }
 
 /// Of the tabs made since the sign-in opened its page, the index of the one to close: the only one

@@ -1,6 +1,5 @@
 public import CmuxNextDesign
 import CmuxAgentBrands
-import CmuxNextIcons
 import Foundation
 public import CmuxNextDaemon
 public import CmuxNextTabs
@@ -143,7 +142,12 @@ public struct TabItemMapping {
     /// The strip title of `tab`, with `fallbackTitle` for a tab that has
     /// none of its own (see ``item(_:fallbackTitle:isNewTabPage:)``). The
     /// App's `TabTitleResolver` picks the fallback.
-    public func title(_ tab: TabModel, fallbackTitle: String) -> String {
+    public func title(_ tab: TabModel, fallbackTitle: String) -> String { title(tab, fallbackTitle: { fallbackTitle }) }
+
+    /// As ``title(_:fallbackTitle:)``, with a fallback worked out only for a tab that shows it: a tab with a
+    /// title of its own, or a terminal that shows its folder, never asks (the App's fallback reads the New Tab
+    /// pages, the chat's title and a localized name, once per sidebar row and tab otherwise).
+    public func title(_ tab: TabModel, fallbackTitle: () -> String) -> String {
         let isBrowser = tab.kind == .browser
         let isConversation = tab.kind == .conversation
         let untitled = tab.displayTitle.isEmpty
@@ -153,7 +157,7 @@ public struct TabItemMapping {
         // shell's first title usually is, so the label does not change a
         // frame after the tab opens.
         let folder = untitled && !isBrowser && !isConversation ? tab.cwd.map(SidebarMapping.shared.abbreviate) : nil
-        return untitled ? folder ?? fallbackTitle : isBrowser ? Self.browserTitle(tab) : tab.displayTitle
+        return untitled ? folder ?? fallbackTitle() : isBrowser ? Self.browserTitle(tab) : tab.displayTitle
     }
 
     /// The New Tab page's and the blank page's addresses

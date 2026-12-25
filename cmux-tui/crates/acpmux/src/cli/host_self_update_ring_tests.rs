@@ -57,7 +57,11 @@ fn ring_file(pair: &Ed25519KeyPair, seq: u64, fast_resume: bool) -> Files {
 }
 
 fn run(home: &Path, files: &Files, keys: &[Key]) -> RingOutcome {
-    futures::executor::block_on(tick(home, files, keys, RING, NOW))
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(tick(home, files, keys, RING, NOW))
 }
 
 #[test]
@@ -165,4 +169,16 @@ fn an_empty_or_other_hold_value_holds_nothing() {
     // A forged hold never lands.
     run(home.path(), &ring_with(&key_pair(), 9, json!({HOLD_FLAG: true})), &trust(&pair));
     assert_eq!(hold(home.path(), RING, NOW), None);
+}
+
+#[test]
+fn corrupt_ratchet_in_home_refuses_config_ring() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("pq-ratchet.json"), b"not valid json").unwrap();
+    let pair = key_pair();
+    let outcome = run(home.path(), &ring_file(&pair, 3, false), &trust(&pair));
+    assert!(
+        matches!(outcome, RingOutcome::Refused(_)),
+        "a corrupt <home>/pq-ratchet.json must fail closed instead of accepting classical-only: {outcome:?}"
+    );
 }

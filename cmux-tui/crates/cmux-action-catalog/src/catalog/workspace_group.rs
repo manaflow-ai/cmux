@@ -9,6 +9,9 @@ const GROUP: &str = "WorkspaceGroupActionCatalog";
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
+    // A person's run with no workspace named (the key, the File menu, the sidebar's + and background menus) makes
+    // an empty group, as classic cmux's New Workspace Group and New Empty Workspace Group did; a named workspace
+    // (a row's menu, `--workspace`, automation's shown workspace) joins it (WorkspaceGroupHandlers.newWorkspaceGroup).
     Action {
         id: "newWorkspaceGroup",
         group: GROUP,
@@ -18,7 +21,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder.badge.plus",
         surfaces: KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarNew", "create", 4)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarNew", "create", 4), Placement::at("sidebarBackground", "create", 0)], ..SurfacePlan::DEFAULT },
         arguments: &[args::NAME.optional()],
         targets: &["workspace"],
         cli_name: "workspace-group create",
@@ -128,7 +131,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "emoji", "symbol", "badge"],
         category: "workspace",
         symbol: "face.smiling",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 100).folder("options").label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group set-icon",
@@ -141,7 +144,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "emoji", "symbol", "reset"],
         category: "workspace",
         symbol: "xmark.circle",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 101).folder("options").label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group clear-icon",
         ..Action::DEFAULT
@@ -154,7 +157,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "doc.on.doc",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menus: &[Placement::at("workspaceGroup", "identity", 140).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("clipboard")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "action workspace-group-copy-i-d",
         ..Action::DEFAULT
@@ -167,7 +170,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.stack",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 313).folder("move")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::SECTION_2],
         targets: &["workspace-group"],
         cli_name: "workspace-group add-to-section",
@@ -257,7 +260,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "arrow.down.forward.and.arrow.up.backward",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 122).folder("options").label(t("Localizable", "menu.group.collapseOthers", "Collapse Others"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group collapse-others",
         ..Action::DEFAULT
@@ -350,7 +353,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "xmark.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 502)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group close-others",
@@ -365,7 +368,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "plus.square.on.square",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 131).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group duplicate",
         ..Action::DEFAULT

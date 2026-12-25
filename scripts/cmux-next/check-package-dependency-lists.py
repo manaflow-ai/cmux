@@ -54,8 +54,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +82,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextAccounts", "CmuxNextAgentActivity", "CmuxNextBookmarks",
     "CmuxNextBrowser", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
     "CmuxNextDevices", "CmuxNextErrorJournal", "CmuxNextHostPressure", "CmuxNextIcons",
-    "CmuxNextPages", "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
+    "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
     "CmuxNextResources", "CmuxNextSettingsWindow",
     "CmuxNextTerminal")))
 TARGET = re.compile(r'^\s*\.(target|testTarget|executableTarget)\(\s*$')
@@ -203,12 +205,12 @@ def split_entries(inside: str) -> list[tuple[list[str], str]] | None:
     return None if comments else entries
 
 
-def unmarked_lists(text: str) -> list[tuple[str, int, int]]:
+def unmarked_lists(text: str, _code: str | None = None) -> list[tuple[str, int, int]]:
     """(target, index of `[`, index of `]`) for each target's `dependencies:` array with more than one entry that does
     not carry the marker and starts its own line, the ones mark_lists lays out one per line."""
-    code = without_comments(text)
+    code = without_comments(text) if _code is None else _code
     found = []
-    for name, (_, open_at, close_at) in target_spans(text).items():
+    for name, (_, open_at, close_at) in target_spans(text, _code=code).items():
         span = argument(code, open_at, close_at, "dependencies")
         if span is None:
             continue
@@ -284,81 +286,113 @@ def check(text: str, fix: bool) -> tuple[list[str], str]:
     return problems, "\n".join(out)
 
 
+_CLOSING_TOK = re.compile(r'["(\[\])]|//')
+_COMMENT_TOK = re.compile(r'"|//|/\*')
+_BLOCK_COMMENT_TOK = re.compile(r'/\*|\*/')
+_NON_NEWLINE = re.compile(r'[^\n]')
+_TARGET_CALL = re.compile(r'\.(target|testTarget|executableTarget)\(')
+_NAME_ARG = re.compile(r'name:\s*"([^"]+)"')
+_ARG_SCAN_CACHE: dict[str, re.Pattern[str]] = {}
+
+
 def closing(text: str, start: int) -> int:
     """Index of the bracket that closes the `(` or `[` at START, skipping string literals and `//` comments;
     -1 when it never closes."""
     pairs = {"(": ")", "[": "]"}
     stack = [pairs[text[start]]]
     i = start + 1
-    while i < len(text):
-        char = text[i]
-        if char == '"':
+    n = len(text)
+    while i < n:
+        match = _CLOSING_TOK.search(text, i)
+        if match is None:
+            return -1
+        tok = match.group(0)
+        i = match.start()
+        if tok == '"':
             i += 1
-            while i < len(text) and text[i] != '"':
+            while i < n and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
-        elif text.startswith("//", i):
+            i += 1
+        elif tok == "//":
             newline = text.find("\n", i)
-            i = len(text) if newline < 0 else newline
-            continue
-        elif char in pairs:
-            stack.append(pairs[char])
-        elif char in ")]":
-            if char != stack.pop():
+            i = n if newline < 0 else newline
+        elif tok in pairs:
+            stack.append(pairs[tok])
+            i += 1
+        else:
+            if tok != stack.pop():
                 return -1
             if not stack:
                 return i
-        i += 1
+            i += 1
     return -1
 
 
 def without_comments(text: str) -> str:
     """TEXT with its `//` and (nested) `/* */` comments blanked to spaces, newlines kept, so every index still points
     at the same character; string literals are left as they are."""
-    out = list(text)
+    if "//" not in text and "/*" not in text:
+        return text
+    parts: list[str] = []
+    last = 0
     i = 0
-    while i < len(text):
-        if text[i] == '"':
-            i += 1
-            while i < len(text) and text[i] != '"':
+    n = len(text)
+    while i < n:
+        match = _COMMENT_TOK.search(text, i)
+        if match is None:
+            break
+        tok = match.group(0)
+        pos = match.start()
+        if tok == '"':
+            i = pos + 1
+            while i < n and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
             i += 1
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            end = len(text) if end < 0 else end
-            out[i:end] = " " * (end - i)
-            i = end
-        elif text.startswith("/*", i):
-            start, depth, i = i, 1, i + 2
-            while i < len(text) and depth:
-                if text.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif text.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            out[start:i] = [c if c == "\n" else " " for c in text[start:i]]
+        elif tok == "//":
+            end = text.find("\n", pos)
+            end = n if end < 0 else end
+            parts.append(text[last:pos])
+            parts.append(" " * (end - pos))
+            last = i = end
         else:
-            i += 1
-    return "".join(out)
+            depth = 1
+            i = pos + 2
+            while i < n and depth:
+                bm = _BLOCK_COMMENT_TOK.search(text, i)
+                if bm is None:
+                    i = n
+                    break
+                if bm.group(0) == "/*":
+                    depth += 1
+                else:
+                    depth -= 1
+                i = bm.end()
+            parts.append(text[last:pos])
+            parts.append(_NON_NEWLINE.sub(" ", text[pos:i]))
+            last = i
+    if last == 0:
+        return text
+    parts.append(text[last:])
+    return "".join(parts)
 
 
-def target_spans(text: str) -> dict[str, tuple[str, int, int]]:
+def target_spans(text: str, _code: str | None = None) -> dict[str, tuple[str, int, int]]:
     """{name: (kind, the index of its `(`, the index of the `)` that closes it)} for each target the manifest
     declares (`.target(`, `.testTarget(`, `.executableTarget(`), its arguments on that line or on the next ones
     (review of 6e507c72: `.target(name: "CmuxNextMallocZone")` on one line was never read). A `.target(name:)`
     inside another target's call is a dependency, not a declaration; a `//` or `/* */` comment declares nothing
     (review of c9beb1af: a commented-out duplicate after the real one replaced its span)."""
-    text = without_comments(text)
+    text = without_comments(text) if _code is None else _code
     spans = {}
     inside = -1  # the end of the last target's call: a match before it is nested in that call
-    for match in re.finditer(r"\.(target|testTarget|executableTarget)\(", text):
+    for match in _TARGET_CALL.finditer(text):
         open_at = match.end() - 1
         if open_at < inside:
             continue
         close_at = closing(text, open_at)
         if close_at < 0:
             continue
-        name = re.search(r'name:\s*"([^"]+)"', text[open_at:close_at])
+        name = _NAME_ARG.search(text, open_at, close_at)
         if name:
             spans[name.group(1)] = (match.group(1), open_at, close_at)
             inside = close_at
@@ -368,30 +402,35 @@ def target_spans(text: str) -> dict[str, tuple[str, int, int]]:
 def argument(text: str, open_at: int, close_at: int, label: str) -> tuple[int, int] | None:
     """(index of the `[` after `LABEL:`, index of its closing `]`) for a top-level argument of the call whose
     parentheses are at OPEN_AT..CLOSE_AT, or None when the call has no such argument."""
+    scan = _ARG_SCAN_CACHE.get(label)
+    if scan is None:
+        scan = re.compile(rf'"|//|[(\[]|{re.escape(label)}:\s*\[')
+        _ARG_SCAN_CACHE[label] = scan
     i = open_at + 1
     while i < close_at:
-        char = text[i]
-        if char == '"':
-            i += 1
+        match = scan.search(text, i, close_at)
+        if match is None:
+            return None
+        tok = match.group(0)
+        pos = match.start()
+        if tok == '"':
+            i = pos + 1
             while i < close_at and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
             i += 1
-            continue
-        if text.startswith("//", i):
-            newline = text.find("\n", i)
+        elif tok == "//":
+            newline = text.find("\n", pos, close_at)
             i = close_at if newline < 0 else newline
-            continue
-        if char in "([":
-            i = closing(text, i) + 1
+        elif tok in ("(", "["):
+            i = closing(text, pos) + 1
             if i <= 0:
                 return None
-            continue
-        found = re.match(rf"{re.escape(label)}:\s*\[", text[i:close_at])
-        if found and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            bracket = i + found.end() - 1
+        elif pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"):
+            bracket = match.end() - 1
             end = closing(text, bracket)
             return (bracket, end) if end > 0 else None
-        i += 1
+        else:
+            i = match.end()
     return None
 
 
@@ -415,14 +454,17 @@ def top_level_strings(text: str, open_at: int, close_at: int) -> list[str]:
     return [name for name in found if re.fullmatch(r"[A-Za-z0-9_]+", name)]
 
 
-def manifest_targets(text: str) -> dict[str, tuple[str, set[str], str | None]]:
+def manifest_targets(text: str, _code: str | None = None,
+                     _spans: dict[str, tuple[str, int, int]] | None = None) -> dict[str, tuple[str, set[str], str | None]]:
     """{name: (kind, the local target names in its dependencies, its `path:` or None)} from the manifest text. The
     dependencies are the string entries of the target's own `dependencies:` array, matched bracket for bracket (a
     regex up to the next `]` read a following `resources:` list as dependencies). Comments are blanked first: a
     `/* dependencies: ["X"] */` declares nothing (review of 3f01de17)."""
-    text = without_comments(text)
+    code = without_comments(text) if _code is None else _code
+    spans = target_spans(code, _code=code) if _spans is None else _spans
     targets = {}
-    for name, (kind, open_at, close_at) in target_spans(text).items():
+    for name, (kind, open_at, close_at) in spans.items():
+        text = code
         span = argument(text, open_at, close_at, "dependencies")
         declared = set(top_level_strings(text, span[0], span[1])) if span else set()
         if span:
@@ -433,77 +475,167 @@ def manifest_targets(text: str) -> dict[str, tuple[str, set[str], str | None]]:
     return targets
 
 
-def undeclared_imports(text: str, package_root: Path) -> list[str]:
-    """`Target: Module` for each local target a target's sources import without declaring it."""
-    targets = manifest_targets(text)
-    found = set()
-    for name, (kind, declared, path) in targets.items():
-        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
-        undeclared = [module for module in targets if module != name and module not in declared]
-        for source in sorted(folder.rglob("*.swift")):
-            raw = source.read_text(encoding="utf-8", errors="replace")
-            # The masker only turns characters into spaces, so a masked line can name an undeclared module only
-            # where the raw text already does: a file naming none of them needs no mask (most files; the mask
-            # of every file took the check past the pre-push gate's 120 s limit on a 2-core host).
-            if "import" not in raw or not any(module in raw for module in undeclared):
+# Prefilter regex: omitting leading \b lets CPython SRE use fast C literal search for b"import" (superset, exact check follows).
+_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+_SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
+
+
+def _swift_files_in(folder: Path) -> list[str]:
+    if not folder.is_dir():
+        return []
+    out: list[str] = []
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            out.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    out.sort()
+    return out
+
+
+def _scan_import_chunk(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    hits: list[tuple[str, str]] = []
+    interesting_map = _SCAN_INTERESTING_B
+    for target_name, path in items:
+        want_b, want_s = interesting_map[target_name]
+        try:
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        if b"import" not in raw_b:
+            continue
+        if b"/*" not in raw_b:
+            if not (set(_RAW_IMPORT_MOD_B.findall(raw_b)) & want_b):
                 continue
-            # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
-            for line in mask_swift_source(raw).split("\n"):
-                match = IMPORT.match(line)
-                if match and match.group(5) in targets and match.group(5) != name and match.group(5) not in declared:
-                    found.add(f"{name}: {match.group(5)}")
-    return sorted(found)
+        elif not any(mod in raw_b for mod in want_b):
+            continue
+        raw = raw_b.decode("utf-8", errors="replace")
+        if "\r" in raw:
+            raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+        # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
+        for line in mask_swift_source(raw).split("\n"):
+            match = IMPORT.match(line)
+            if match:
+                mod = match.group(5)
+                if mod in want_s:
+                    hits.append((target_name, mod))
+    return hits
+
+
+def _scan_targets_imports(
+    targets: dict[str, tuple[str, set[str], str | None]],
+    package_root: Path,
+    want_by_target: dict[str, set[str]],
+) -> set[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    interesting: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
+    for name, (kind, _declared, path) in targets.items():
+        want = want_by_target.get(name)
+        if not want:
+            continue
+        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
+        files = _swift_files_in(folder)
+        if not files:
+            continue
+        interesting[name] = (frozenset(m.encode("utf-8") for m in want), frozenset(want))
+        for src in files:
+            items.append((name, src))
+    if not items:
+        return set()
+    global _SCAN_INTERESTING_B
+    _SCAN_INTERESTING_B = interesting
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_import_chunk", None) is _scan_import_chunk):
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [items[i:i + 64] for i in range(0, len(items), 64)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                return {hit for group in pool.map(_scan_import_chunk, chunks) for hit in group}
+        return set(_scan_import_chunk(items))
+    finally:
+        _SCAN_INTERESTING_B = {}
+
+
+def undeclared_imports(text: str, package_root: Path,
+                       _targets: dict[str, tuple[str, set[str], str | None]] | None = None) -> list[str]:
+    """`Target: Module` for each local target a target's sources import without declaring it."""
+    targets = manifest_targets(text) if _targets is None else _targets
+    want_by_target = {
+        name: {module for module in targets if module != name and module not in declared}
+        for name, (_kind, declared, _path) in targets.items()
+    }
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    return sorted(f"{name}: {module}" for name, module in hits)
 
 
 PRODUCT = re.compile(r'\.product\(\s*name:\s*"([A-Za-z0-9_]+)",\s*package:\s*"([A-Za-z0-9_.-]+)"')
 
 
-def unlinked_products(text: str, package_root: Path) -> list[tuple[str, str, str]]:
+def _product_tables(
+    code: str,
+    spans: dict[str, tuple[str, int, int]],
+    targets: dict[str, tuple[str, set[str], str | None]],
+) -> tuple[dict[str, str], dict[str, set[str]]]:
+    packages: dict[str, str] = {}
+    direct: dict[str, set[str]] = {}
+    for name, (_kind, open_at, close_at) in spans.items():
+        span = argument(code, open_at, close_at, "dependencies")
+        pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
+        direct[name] = {product for product, _ in pairs}
+        for product, package in pairs:
+            packages.setdefault(product, package)
+    return packages, direct
+
+
+def _linked_closure(
+    name: str,
+    targets: dict[str, tuple[str, set[str], str | None]],
+    direct: dict[str, set[str]],
+) -> set[str]:
+    seen, stack, linked = set(), [name], set()
+    while stack:
+        current = stack.pop()
+        if current in seen or current not in targets:
+            continue
+        seen.add(current)
+        linked |= direct.get(current, set())
+        stack.extend(targets[current][1])
+    return linked
+
+
+def unlinked_products(text: str, package_root: Path, _code: str | None = None,
+                      _spans: dict[str, tuple[str, int, int]] | None = None,
+                      _targets: dict[str, tuple[str, set[str], str | None]] | None = None) -> list[tuple[str, str, str]]:
     """(target, product, package) for each product of another package that a target's sources import while nothing
     in its dependency closure (its own `.product(...)` entries and those of the local targets it reaches) declares
     it. Unlike an undeclared local import, this one does not build: no target in the closure links the product, so
     the test bundle fails at link time with "Undefined symbols" (2026-11-30, #46277: CmuxNextAgentPaneTests
     imported CmuxVisibleRowsTesting; pr-pipeline-mac red on feat-cmux-next). Products are the ones some target of
     this manifest declares; a module no target declares is a system or toolchain module and is not judged."""
-    code = without_comments(text)
-    targets = manifest_targets(text)
-    packages: dict[str, str] = {}
-    direct: dict[str, set[str]] = {}
-    for name, (kind, open_at, close_at) in target_spans(code).items():
-        span = argument(code, open_at, close_at, "dependencies")
-        pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
-        direct[name] = {product for product, _ in pairs}
-        for product, package in pairs:
-            packages.setdefault(product, package)
-    def closure(name: str) -> set[str]:
-        seen, stack, linked = set(), [name], set()
-        while stack:
-            current = stack.pop()
-            if current in seen or current not in targets:
-                continue
-            seen.add(current)
-            linked |= direct.get(current, set())
-            stack.extend(targets[current][1])
-        return linked
-    found = set()
-    for name, (kind, declared, path) in targets.items():
-        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
-        candidates = [product for product in packages if product not in targets]
-        if not folder.is_dir() or not candidates:
-            continue
-        linked = None
-        for source in sorted(folder.rglob("*.swift")):
-            raw = source.read_text(encoding="utf-8", errors="replace")
-            if "import" not in raw or not any(product in raw for product in candidates):
-                continue
-            for line in mask_swift_source(raw).split("\n"):
-                match = IMPORT.match(line)
-                module = match.group(5) if match else None
-                if module in packages and module not in targets:
-                    linked = closure(name) if linked is None else linked
-                    if module not in linked:
-                        found.add((name, module, packages[module]))
-    return sorted(found)
+    code = without_comments(text) if _code is None else _code
+    spans = target_spans(code, _code=code) if _spans is None else _spans
+    targets = manifest_targets(code, _code=code, _spans=spans) if _targets is None else _targets
+    packages, direct = _product_tables(code, spans, targets)
+    external = {product for product in packages if product not in targets}
+    if not external:
+        return []
+    want_by_target = {name: external - _linked_closure(name, targets, direct) for name in targets}
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    return sorted((name, module, packages[module]) for name, module in hits)
 
 
 def missing_imports(text: str, package_root: Path, found: list[str] | None = None) -> list[tuple[str, str]]:
@@ -513,8 +645,43 @@ def missing_imports(text: str, package_root: Path, found: list[str] | None = Non
     return [tuple(pair.split(": ", 1)) for pair in found if pair not in IMPORT_BASELINE]
 
 
-def import_problems(text: str, package_root: Path, found: list[str] | None = None) -> list[str]:
-    found = undeclared_imports(text, package_root) if found is None else found
+def _scan_manifest_imports(
+    text: str,
+    package_root: Path,
+) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Scan every target's Swift sources once for both undeclared local imports and unlinked external products."""
+    code = without_comments(text)
+    spans = target_spans(code, _code=code)
+    targets = manifest_targets(code, _code=code, _spans=spans)
+    packages, direct = _product_tables(code, spans, targets)
+    external = {product for product in packages if product not in targets}
+    want_by_target: dict[str, set[str]] = {}
+    for name, (_kind, declared, _path) in targets.items():
+        want = {module for module in targets if module != name and module not in declared}
+        if external:
+            want |= external - _linked_closure(name, targets, direct)
+        want_by_target[name] = want
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    found = sorted(f"{name}: {module}" for name, module in hits if module in targets)
+    unlinked = sorted((name, module, packages[module]) for name, module in hits if module in external)
+    return found, unlinked
+
+
+def import_problems(
+    text: str,
+    package_root: Path,
+    found: list[str] | None = None,
+    _unlinked: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
+    if found is None:
+        found, unlinked = _scan_manifest_imports(text, package_root)
+    elif _unlinked is not None:
+        unlinked = _unlinked
+    else:
+        code = without_comments(text)
+        spans = target_spans(code, _code=code)
+        targets = manifest_targets(code, _code=code, _spans=spans)
+        unlinked = unlinked_products(text, package_root, _code=code, _spans=spans, _targets=targets)
     problems = [f"{target}: imports {module} but does not declare it in its dependencies (an incremental build then "
                 f"keeps objects compiled against its old interface). Fix: add \"{module}\" to the dependencies of {target}, "
                 "or run scripts/cmux-next/check-package-dependency-lists.py --fix-imports"
@@ -524,7 +691,7 @@ def import_problems(text: str, package_root: Path, found: list[str] | None = Non
     problems += [f"{target}: imports {product} but nothing in its dependencies links it (the build fails with "
                  f"\"Undefined symbols\"). Fix: add .product(name: \"{product}\", package: \"{package}\") to the "
                  f"dependencies of {target}"
-                 for target, product, package in unlinked_products(text, package_root)]
+                 for target, product, package in unlinked]
     return problems
 
 
@@ -620,8 +787,8 @@ def main() -> int:
         problems, _ = check(fixed, False)
         text = fixed
     package_tree = (args.manifest.parent / "Sources").is_dir()  # a package tree, not a bare manifest (the tests' --fix runs)
-    # One scan of every source per manifest text: `missing` and the import problems both come from it.
-    found = undeclared_imports(text, args.manifest.parent) if package_tree else []
+    # One scan of every source per manifest text: `missing`, undeclared imports and unlinked products all come from it.
+    found, unlinked = _scan_manifest_imports(text, args.manifest.parent) if package_tree else ([], [])
     missing = missing_imports(text, args.manifest.parent, found)
     if args.fix_imports and missing:
         declared = text
@@ -635,10 +802,10 @@ def main() -> int:
         args.manifest.write_text(declared, encoding="utf-8")
         text = declared
         problems, _ = check(text, False)
-        found = undeclared_imports(text, args.manifest.parent)
+        found, unlinked = _scan_manifest_imports(text, args.manifest.parent)
         missing = missing_imports(text, args.manifest.parent, found)
     if package_tree:
-        problems += import_problems(text, args.manifest.parent, found)
+        problems += import_problems(text, args.manifest.parent, found, _unlinked=unlinked)
     if args.json:
         print(json.dumps({"problems": problems, "missing": [{"target": t, "module": m} for t, m in missing]}))
     for problem in problems:

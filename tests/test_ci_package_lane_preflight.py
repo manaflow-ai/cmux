@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ class SuiteOutcomeSignalTests(unittest.TestCase):
             ('compile', 1, '/w/Foo.swift:6:15: \x1b[1;31merror: \x1b[1;39mactor cannot conform\x1b[0;0m\nerror: Build failed', True),
             ('compile', 1, 'macro expansion #expect:1:1: \x1b[1;31merror: \x1b[1;39munable to type-check\x1b[0;0m\nerror: Build failed', True),
             ('compile', 1, '/w/shim.c:3:1: \x1b[0;1;31merror: \x1b[0munknown type name', True),
-            # A build plugin that fails on one host (no Python 3.10 on aws-m4pro-1) says nothing about the commit.
+            # A build plugin that fails on one host (no Python 3.10 on a cloud Mac) says nothing about the commit.
             ('compile', 1, 'error: failed: PrebuildCommand(...)\nerror: DaemonWireTypesPlugin needs Python 3.10+\nerror: Build failed', False),
             # SwiftPM's echo of a failed prebuild command quotes the old inline script, error text and all, mid-line;
             # the commit's own compile error after it is still the commit's (bb23166636a, 2026-11-28).
@@ -77,13 +78,36 @@ echo '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.'
 """
 
 
+def _link_or_copy(src: str, dst: str) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 class PackageLanePreflightTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._ci_template_root = Path(tempfile.mkdtemp(prefix='suite-preflight-ci-'))
+        cls._ci_template = cls._ci_template_root / 'ci'
+        shutil.copytree(
+            ROOT / 'scripts/ci',
+            cls._ci_template,
+            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._ci_template_root, ignore_errors=True)
+        super().tearDownClass()
+
     def setUp(self):
         self.scratch = Path(tempfile.mkdtemp(prefix='suite-preflight-'))
         self.addCleanup(shutil.rmtree, self.scratch)
         self.repo = self.scratch / 'repo'
         (self.repo / 'scripts').mkdir(parents=True)
-        shutil.copytree(ROOT / 'scripts/ci', self.repo / 'scripts/ci')
+        shutil.copytree(self._ci_template, self.repo / 'scripts/ci', copy_function=_link_or_copy)
         package = self.repo / 'Packages/macOS/Fixture'
         package.mkdir(parents=True)
         (package / 'Package.swift').write_text('// swift-tools-version: 6.0\n')
@@ -133,7 +157,7 @@ class PackageLanePreflightTests(unittest.TestCase):
                 pass
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.005}, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

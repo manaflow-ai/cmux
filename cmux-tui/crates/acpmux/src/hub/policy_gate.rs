@@ -144,7 +144,7 @@ fn deny_reason(policy: PermissionPolicy, by_rule: bool) -> String {
 /// Whether `meta`'s agent has the PreToolUse gate: acpmux's own Claude Code backend, started by
 /// a build that registers it (`claude_stdio::has_tool_gate`).
 pub(super) fn has_gate(meta: &SessionMeta) -> bool {
-    crate::claude_stdio::has_tool_gate(meta.agent_info.as_ref())
+    crate::claude_stdio::has_tool_gate(meta.agent_info.as_deref())
 }
 
 /// Whether a tool call starts or resumes a Cloud machine: the `machine_start` MCP tool on any
@@ -257,7 +257,7 @@ impl Hub {
             && matches!(policy, PermissionPolicy::Review | PermissionPolicy::ApproveReads)
             && self.probe_shell_reads(session, &request).await;
         let mut decision = gate_decision(policy, rule, kind, needs_person, shell_reads);
-        if decision == GateDecision::Allow && Self::web_turn(session) {
+        if decision == GateDecision::Allow && self.held_web_turn(session) {
             decision = GateDecision::Ask;
         }
         let by_rule = rule == Some(super::rules::RuleDecision::Deny);

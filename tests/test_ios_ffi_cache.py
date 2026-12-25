@@ -5,7 +5,10 @@
 checkout, 285 s of a ~350 s build phase on an AWS M4 Pro, though the FFI's inputs changed in 6 of
 1846 feat-cmux-next commits over three days. Run: python3 -I THIS.
 """
+import contextlib
 import json
+import multiprocessing
+import multiprocessing.util
 import shutil
 import re
 import os
@@ -45,31 +48,59 @@ def write(path, text):
     path.write_text(text)
 
 
+_FFI_REPO_TEMPLATE = None
+
+
+def _get_ffi_repo_template():
+    global _FFI_REPO_TEMPLATE
+    if _FFI_REPO_TEMPLATE is not None:
+        return _FFI_REPO_TEMPLATE
+    base = pathlib.Path(tempfile.mkdtemp(prefix="cmux-ios-ffi-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=base, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+    origin = base / "origin"
+    origin.mkdir()
+    sh(origin, "git", "init", "-q", "-b", "feat-cmux-next")
+    sh(origin, "git", "config", "uploadpack.allowFilter", "true")
+    sh(origin, "git", "config", "user.email", "t@example.com")
+    sh(origin, "git", "config", "user.name", "t")
+    write(origin / "cmux-next-ios/rust/Cargo.toml", "[workspace]\n")
+    write(origin / "cmux-next-ios/rust/Cargo.lock", "# lock\n")
+    write(origin / "cmux-next-ios/rust/.gitignore", "/target\n")
+    write(origin / "cmux-tui/crates/cmux-wg/src/lib.rs", "pub fn wg() {}\n")
+    write(origin / "cmux-tui/crates/unrelated/src/lib.rs", "pub fn u() {}\n")
+    write(origin / SWIFT, "// committed bindings\n")
+    sh(origin, "git", "add", "-A")
+    sh(origin, "git", "commit", "-q", "-m", "base")
+    checkout = base / "checkout"
+    sh(base, "git", "clone", "-q", str(origin), str(checkout))
+    sh(checkout, "git", "config", "user.email", "t@example.com")
+    sh(checkout, "git", "config", "user.name", "t")
+    _FFI_REPO_TEMPLATE = (origin, checkout)
+    return _FFI_REPO_TEMPLATE
+
+
 class FFIRepoCase(unittest.TestCase):
     """A landed repository, a step's checkout of it and a worker cache (no tests of its own)."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.tmp)])
-        # The landed repository (feat-cmux-next) and a step's checkout of it.
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The landed repository (feat-cmux-next) and a step's checkout of it, cloned from a shared template.
+        tpl_origin, tpl_checkout = _get_ffi_repo_template()
         self.origin = self.tmp / "origin"
-        self.origin.mkdir()
-        sh(self.origin, "git", "init", "-q", "-b", "feat-cmux-next")
-        sh(self.origin, "git", "config", "uploadpack.allowFilter", "true")
-        for d in (self.origin,):
-            sh(d, "git", "config", "user.email", "t@example.com")
-            sh(d, "git", "config", "user.name", "t")
-        write(self.origin / "cmux-next-ios/rust/Cargo.toml", "[workspace]\n")
-        write(self.origin / "cmux-next-ios/rust/Cargo.lock", "# lock\n")
-        write(self.origin / "cmux-next-ios/rust/.gitignore", "/target\n")
-        write(self.origin / "cmux-tui/crates/cmux-wg/src/lib.rs", "pub fn wg() {}\n")
-        write(self.origin / "cmux-tui/crates/unrelated/src/lib.rs", "pub fn u() {}\n")
-        write(self.origin / SWIFT, "// committed bindings\n")
-        self.commit(self.origin, "base")
         self.checkout = self.tmp / "checkout"
-        sh(self.tmp, "git", "clone", "-q", str(self.origin), str(self.checkout))
-        sh(self.checkout, "git", "config", "user.email", "t@example.com")
-        sh(self.checkout, "git", "config", "user.name", "t")
+        shutil.copytree(tpl_origin, self.origin, symlinks=True)
+        shutil.copytree(tpl_checkout, self.checkout, symlinks=True)
+        cfg = self.checkout / ".git" / "config"
+        raw = cfg.read_text(encoding="utf-8")
+        updated = raw.replace(str(tpl_origin), str(self.origin))
+        assert updated != raw, f"failed to rewrite origin URL in {cfg}"
+        cfg.write_text(updated, encoding="utf-8")
         self.cache = self.tmp / "cache"
         self.work = self.tmp / "work"
         self.work.mkdir()
@@ -349,10 +380,15 @@ class FFICacheTest(FFIRepoCase):
         end = text.index('note "- FFI: ', start)
         return text[start:text.index("\n", end) + 1]
 
-    def run_block(self, helper_body, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"'):
-        """The script's FFI section in a fake checkout: a stub helper and a stub build script."""
+    def run_block(self, helper_body=None, build_body='mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo built >> "$OUT"'):
+        """Run the FFI section with a stub build and an optional stub cache helper."""
         fake = pathlib.Path(tempfile.mkdtemp(dir=self.tmp, prefix="fake."))
-        write(fake / "scripts/ci/ios_ffi_cache.py", helper_body)
+        helper = fake / "scripts/ci/ios_ffi_cache.py"
+        if helper_body is None:
+            helper.parent.mkdir(parents=True)
+            helper.symlink_to(HELPER)  # The real helper resolves its imports next to its source.
+        else:
+            write(helper, helper_body)
         write(fake / "cmux-next-ios/rust/scripts/build-xcframework.sh", build_body + "\n")
         work = fake / ".build/ios-sim"
         work.mkdir(parents=True)
@@ -423,13 +459,12 @@ class FFICacheTest(FFIRepoCase):
         self.assertIn("HOW=built", p.stdout)
 
     def test_warm_build_runs_in_a_slot_and_its_failure_fails_the_step(self):
-        helper = HELPER.read_text()
         build = 'mkdir -p "$(dirname "$0")/../../CmuxMobileKit/Frameworks"; echo "built in $CARGO_TARGET_DIR" >> "$OUT"'
-        p, calls, summary = self.run_block(helper, build)
+        p, calls, summary = self.run_block(build_body=build)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("built in %s" % (self.cache / "ios-ffi-target/0"), calls)
         self.assertIn("ios-ffi target: slot 0 (cold)", summary)
-        p, calls, summary = self.run_block(helper, build_body="exit 5")
+        p, calls, summary = self.run_block(build_body="exit 5")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("CmuxMobileLinkFFI.xcframework build failed", p.stderr)
 
@@ -1061,5 +1096,123 @@ class EntryPointsCallIt(unittest.TestCase):
         self.assertLess(text.index("restore-ios-patch-lock.sh"), text.index('"cargo", "fetch", "--locked"'))
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_IOS_FFI_CACHE_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    _get_ffi_repo_template()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

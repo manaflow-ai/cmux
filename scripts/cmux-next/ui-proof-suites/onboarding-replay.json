@@ -1,0 +1,70 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "onboarding-replay",
+  "title": "First-Run Onboarding Replay",
+  "why": "Replays the clean-home immersive and classic onboarding journey from a fresh Host-World state to catch startup blanks, broken media previews, and step transition glitches.",
+  "backend": "host-world-native",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 14
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 22.0,
+    "max_dropped_frames": 3,
+    "max_dropped_pct": 2.5
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/pages/onboarding/**",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/**",
+      "webviews/src/devkit/firstUserJourney/**"
+    ],
+    "symbols": [
+      "ImmersiveOnboarding",
+      "WorkflowPreviewImage",
+      "mountClassicOnboarding",
+      "OnboardingStep",
+      "FirstRunJourney"
+    ],
+    "intent_keywords": [
+      "onboarding",
+      "first run",
+      "first-run",
+      "welcome screen",
+      "immersive onboarding",
+      "startup onboarding"
+    ],
+    "routes": ["onboarding"]
+  },
+  "fixture": {
+    "id": "onboarding-fresh-home",
+    "description": "Clean isolated Host-World HOME with onboarding_completed=false and pre-staged local preview assets.",
+    "seed": 12005,
+    "gallery_entry": "pages/onboarding/ImmersiveOnboarding",
+    "host_world": {
+      "workspaces": 0,
+      "sessions": 0,
+      "onboarding_completed": false,
+      "theme": "dark",
+      "viewport": {"width": 1280, "height": 800}
+    }
+  },
+  "steps": [
+    {"name": "Launch fresh onboarding view", "action": "ui.goto", "args": {"route": "onboarding"}, "wait_ms": 600},
+    {"name": "Capture welcome step", "shot": "onboarding-welcome", "keyframe": true},
+    {"name": "Advance to workflow preview step", "action": "onboarding.next", "wait_ms": 450},
+    {"name": "Capture workflow preview step", "shot": "onboarding-preview", "keyframe": true},
+    {"name": "Advance to completion step", "action": "onboarding.next", "wait_ms": 450},
+    {"name": "Capture ready step", "shot": "onboarding-ready", "keyframe": true}
+  ],
+  "assertions": [
+    "zero_blank_frames",
+    "all_media_loaded",
+    "zero_runtime_errors"
+  ],
+  "cleanup": []
+}

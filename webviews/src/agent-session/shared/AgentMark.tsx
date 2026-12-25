@@ -1,3 +1,4 @@
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import React, { useEffect, useId, useSyncExternalStore } from "react";
 import { agentBrand, AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "./agentBrand";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "./agentBrands.generated";
@@ -29,26 +30,14 @@ export function knownMark(...candidates: (string | undefined)[]): string | undef
 
 // The root attributes marks follow: data-theme, which applyAgentTheme sets from the
 // background-against-text luminance, and data-agent-marks. One observer for every mark.
-const listeners = new Set<() => void>();
-let observer: MutationObserver | undefined;
 function subscribe(listener: () => void) {
-  listeners.add(listener);
-  if (!observer && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-    observer = new MutationObserver(() => listeners.forEach((notify) => notify()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      // `style`: pages without data-theme (Settings) take the theme's lightness from the
-      // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
-      attributeFilter: ["data-theme", "data-agent-marks", "style"],
-    });
-  }
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      observer?.disconnect();
-      observer = undefined;
-    }
-  };
+  // `style`: pages without data-theme (Settings) take the theme's lightness from the
+  // root's color-scheme, which window.cmuxTheme.apply sets (WebTheme.swift).
+  return observeRootAttributes(
+    typeof document !== "undefined" ? document : undefined,
+    ["data-theme", "data-agent-marks", "style"],
+    listener,
+  );
 }
 // The pane is dark, in brand color, until told otherwise.
 const appearance = () => {
@@ -139,6 +128,9 @@ export function AgentMark(props: MarkProps) {
 /// SF Symbol, agent mark or image draws exactly as a profile's would (Leo, 2026-11-22: "SET CUSTOM
 /// ICONS FOR YOURSELVES IN THE TABS").
 export function SessionMark({ icon, ...props }: MarkProps & { icon?: HarnessIconSpec }) {
+  // A Cloud v2 chat's row carries the bridge profile's monogram ("CV"): never drawn (harnessIcons.ts
+  // `rememberHarnessIcons`). Its mark is the fallback's until the row names its agent.
+  if (props.agent === "cloud-v2" && icon?.kind === "monogram") return <AgentMark {...props} />;
   if (icon?.kind === "brand") return <BrandMark {...props} agent={icon.brand} />;
   if (icon && icon.kind !== "glyph") return <HarnessIcon {...props} spec={icon} />;
   return <AgentMark {...props} />;

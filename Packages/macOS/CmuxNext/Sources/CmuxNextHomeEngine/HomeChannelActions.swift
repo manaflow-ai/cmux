@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 public import CmuxNextActions
 import CmuxNextCloud
-public import CmuxNextHomeModel
+import CmuxNextHomeModel
 
 /// New Channel (plans/cmux-next/chief-channels-DESIGN.md): `home.createChannel`, one path for the palette,
 /// `cmux chat channel create` and MCP. `members` is a To: list ("Leo, ana@example.com"): a name resolves to a
@@ -28,7 +28,10 @@ public struct HomeChannelActions {
     /// Binds `home.createChannel` in `registry`.
     public func bind(into registry: ActionRegistry) {
         let actions = self
-        registry.bindEffect("home.createChannel", effect: { invocation in
+        registry.bindEffect("home.createChannel", unavailable: {
+            HomeTunables.peopleMessaging.value ? nil : HomeMessagingPolicy.peopleMessagingDisabledMessage
+        }, effect: { invocation in
+            guard HomeTunables.peopleMessaging.value else { return .refused(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let (title, members, chief) = (invocation["title"]?.stringValue ?? "", invocation["members"]?.stringValue ?? "", invocation["chief"]?.stringValue)
             let shows = invocation.origin == .user
             // task-owner: the action run (its `.waiting` work awaits it; a capturing caller gets its value).

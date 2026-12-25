@@ -17,10 +17,16 @@ import contextlib
 import importlib.util
 import io
 import json
+import multiprocessing
+import multiprocessing.util
 import os
+import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -37,29 +43,61 @@ CRASH = "raise RuntimeError('the check crashed before it judged anything')\n"
 
 
 def load_gate():
-    spec = importlib.util.spec_from_file_location("prepush_gate_no_verdict", SCRIPTS / "prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gate
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', SCRIPTS / "prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     return gate
+
+
+_PREPUSH_REPO_TEMPLATE = None
+
+
+def _get_prepush_repo_template() -> Path:
+    global _PREPUSH_REPO_TEMPLATE
+    if _PREPUSH_REPO_TEMPLATE is not None:
+        return _PREPUSH_REPO_TEMPLATE
+    base = Path(tempfile.mkdtemp(prefix="cmux-prepush-nv-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None,
+        lambda p=base, pid=owner_pid: shutil.rmtree(p, ignore_errors=True) if os.getpid() == pid else None,
+        exitpriority=0,
+    )
+    repo = base / "repo"
+    repo.mkdir()
+    env = git_fixture_env.fixture_env({k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    def _git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.name=fixture",
+             "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", *args],
+            check=True, capture_output=True, text=True, env=env, timeout=60,
+        )
+    _git("init", "-q")
+    for key, value in git_fixture_env.OPT_OUT:
+        _git("config", key, value)
+    _PREPUSH_REPO_TEMPLATE = repo
+    return repo
 
 
 class NoVerdictNeverSubtracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        if getattr(cls, "_setup_done", False):
+            return
         cls.gate = load_gate()
         cls.gate.load_push_range(ROOT, SCRIPTS)  # gate_own reads it from sys.modules
+        cls._setup_done = True
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "repo"
-        self.repo.mkdir()
+        shutil.copytree(_get_prepush_repo_template(), self.repo, symlinks=True)
         self.installed = Path(self.tmp.name) / "installed"
         self.installed.mkdir()
-        self.git("init", "-q")
-        for key, value in git_fixture_env.OPT_OUT:  # in the repository's own config too
-            self.git("config", key, value)
 
     def git(self, *args: str) -> str:
         # No GIT_* from the caller (a pre-push hook's GIT_DIR would aim this at the pushing repository), then
@@ -951,5 +989,143 @@ class NoVerdictNeverSubtracts(unittest.TestCase):
         self.assertEqual(self.quiet(self.gate.reserved_keys, self.repo, base, head, self.installed), [])
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_PREPUSH_NO_VERDICT_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    NoVerdictNeverSubtracts.setUpClass()
+    _get_prepush_repo_template()
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    sys.exit(unittest.main())
+    _run_parallel_or_main()

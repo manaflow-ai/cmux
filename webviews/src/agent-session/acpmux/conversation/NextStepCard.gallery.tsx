@@ -8,6 +8,7 @@
 // The customize variants are RFD 0150's live-customize card (a wrap-up's typed `{label, run}` answer,
 // customizeRun.ts): Try it on, then Keep, Revert and Share, and each thing Share can say. They drive the
 // real card through its clicks against a stand-in daemon (`setCustomizeRunner`) and clipboard.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { useLayoutEffect, useRef } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
@@ -140,9 +141,7 @@ function NextStepInPane({
       frame.dataset.drawn = String(box.height);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(card);
-    return () => observer.disconnect();
+    return observeElementResize(card, measure);
   });
   return (
     <div
@@ -184,11 +183,9 @@ const blockedVariant = (blocked: AnswerBlock, note: string, text = CHOICES) => (
   props: { look: "box" as Look, text, blocked },
 });
 
-const RECAP: NextStepAsk = {
+const WRAPPED: NextStepAsk = {
   tag: "wrap_up",
   rest: "",
-  recap:
-    "Moved the composer settings into one page, removed the duplicate toggle in Advanced, and kept every setting's key so old configs still load.",
   question: "Ship it?",
   options: [
     { label: "Yes", key: "recap.yes" },
@@ -219,8 +216,6 @@ const long = (note: string, lines?: number | "none", open = false) => ({
 const tryOn = (target: string): NextStepAsk => ({
   tag: "wrap_up",
   rest: "",
-  recap:
-    "Session rows in the sidebar now show the agent's last line under the title, and a running session's dot pulses.",
   question: "Try it on in your cmux?",
   options: [
     { label: "Try it on", run: { customize: "try", target, minutes: 15 } },
@@ -328,8 +323,8 @@ export default componentEntry({
       note: "View Only at a larger Interface Size and text: the estimate scales as the card does.",
       props: { look: "box" as Look, text: WRAPPING, blocked: "watching" as AnswerBlock, textScale: 1.2 },
     },
-    "wrap-up-recap-large": given(RECAP, "The wrap-up at a larger size.", { textScale: 1.2 }),
-    "wrap-up-recap-answered-large": given(RECAP, "Answered at a larger size.", { reply: "Yes", textScale: 1.2 }),
+    "wrap-up-large": given(WRAPPED, "The wrap-up at a larger size.", { textScale: 1.2 }),
+    "wrap-up-answered-large": given(WRAPPED, "Answered at a larger size.", { reply: "Yes", textScale: 1.2 }),
     "box-long-large": {
       ...long("A very long ask at a larger size: Show more scales too."),
       props: { look: "box" as Look, text: LONG, textScale: 1.2 },
@@ -345,21 +340,9 @@ export default componentEntry({
       ...long("A very long ask, read only: the same height, Show more included."),
       props: { look: "box" as Look, text: LONG, blocked: "watching" as AnswerBlock },
     },
-    "wrap-up-recap": given(RECAP, "A wrap-up's recap muted over the question."),
-    "wrap-up-recap-watching": given(RECAP, "The wrap-up, read only.", { blocked: "watching" }),
-    "wrap-up-recap-answered": given(RECAP, "The wrap-up answered: the recap over the question and the answer.", {
-      reply: "Yes",
-    }),
-    "wrap-up-recap-only": given(
-      {
-        tag: "wrap_up",
-        rest: "",
-        recap: "Moved the composer settings into one page. Nothing needs you.",
-        question: "",
-        options: [],
-      },
-      "A recap with nothing to decide: the recap box alone.",
-    ),
+    "wrap-up": given(WRAPPED, "A wrap-up's question: no recap, the agent's answer holds it."),
+    "wrap-up-watching": given(WRAPPED, "The wrap-up, read only.", { blocked: "watching" }),
+    "wrap-up-answered": given(WRAPPED, "The wrap-up answered: the question and the answer.", { reply: "Yes" }),
     "box-superseded": {
       note: "A later card took over: the question alone, folded.",
       props: { look: "box" as Look, text: CHOICES, superseded: true },

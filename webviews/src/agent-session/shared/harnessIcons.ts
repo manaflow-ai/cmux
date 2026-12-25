@@ -68,6 +68,14 @@ export function parseSessionIcon(value: unknown): HarnessIconSpec | undefined {
   return spec && spec.kind !== "glyph" && spec.kind !== "monogram" ? spec : undefined;
 }
 
+/**
+ * The mark id of a model provider's brand ("provider:particle"), for a picker entry or chip that shows the provider
+ * and not a harness. A bare brand id is also a harness id a person may have made ("particle", a profile of their
+ * own with `icon = "opencode"`), and a profile's icon wins over the brand its id suggests (AgentMark): the Cloud
+ * picker's Particle entry then drew that profile's icon. This id names no harness, so only the brand answers it.
+ */
+export const providerMarkId = (brand: string): string => `provider:${brand}`;
+
 /** A `data:` URL of an image icon (the pages' CSP allows `data:` images only). */
 export function harnessIconImageURL(spec: Extract<HarnessIconSpec, { kind: "image" }>): string {
   return `data:${spec.mime};base64,${spec.data}`;
@@ -80,13 +88,37 @@ export function monogramColors(hue: number, dark: boolean): { background: string
     : { background: `hsl(${hue} 55% 46%)`, color: "#fff" };
 }
 
+const CLOUD_BRIDGE = "cloud-v2";
+
 // Replaced, never mutated, on each change: the map is the useSyncExternalStore snapshot, so a
 // compiled (memoized) component that reads it re-renders when an icon changes.
 let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
 const listeners = new Set<() => void>();
 
-const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
-  a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
+function same(a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind || a.source !== b.source) return false;
+  switch (a.kind) {
+    case "brand":
+      return a.brand === (b as Extract<HarnessIconSpec, { kind: "brand" }>).brand;
+    case "glyph":
+      return a.name === (b as Extract<HarnessIconSpec, { kind: "glyph" }>).name;
+    case "emoji":
+      return a.text === (b as Extract<HarnessIconSpec, { kind: "emoji" }>).text;
+    case "symbol": {
+      const other = b as Extract<HarnessIconSpec, { kind: "symbol" }>;
+      return a.name === other.name && a.text === other.text && a.hue === other.hue;
+    }
+    case "image": {
+      const other = b as Extract<HarnessIconSpec, { kind: "image" }>;
+      return a.mime === other.mime && a.data === other.data;
+    }
+    case "monogram": {
+      const other = b as Extract<HarnessIconSpec, { kind: "monogram" }>;
+      return a.text === other.text && a.hue === other.hue;
+    }
+  }
+}
 
 /**
  * Keeps the icons of a harness list the page read: a later list replaces the icon of each harness
@@ -96,6 +128,9 @@ const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
 export function rememberHarnessIcons(entries: readonly { id: string; iconSpec?: HarnessIconSpec }[]): void {
   let next: Map<string, HarnessIconSpec> | undefined;
   for (const { id, iconSpec } of entries) {
+    // cmux's Cloud bridge (`cloud-v2`) is no agent the person picked: the monogram acpmux makes of its profile
+    // name ("CV") is drawn nowhere. A chat on it draws its agent's mark where one is known, else no mark.
+    if (id === CLOUD_BRIDGE) continue;
     if (!iconSpec || same(icons.get(id), iconSpec)) continue;
     next ??= new Map(icons);
     next.set(id, iconSpec);

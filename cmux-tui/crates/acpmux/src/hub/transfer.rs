@@ -9,6 +9,10 @@ use std::sync::Mutex;
 #[path = "transfer_uploads.rs"]
 pub(crate) mod transfer_uploads;
 
+// The bundles folder's cap: old bundles go after each export and import.
+#[path = "bundle_cap.rs"]
+pub(crate) mod bundle_cap;
+
 static HARNESS_STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Durable markers are made, rolled back and swept under one lock (`HARNESS_STATE_LOCK`), so a
@@ -56,7 +60,9 @@ impl Hub {
     // ------------------------------------------------------------- export
 
     pub fn export(&self, session: &Arc<Session>, dest: &Path) -> Result<PathBuf> {
-        self.export_after(session, dest, None)
+        let dir = self.export_after(session, dest, None)?;
+        bundle_cap::sweep_home();
+        Ok(dir)
     }
 
     /// `export`; `after` a staged prefix's last seq, its log holds only the records past it
@@ -169,7 +175,9 @@ impl Hub {
         bundle: &Path,
         name: Option<String>,
     ) -> Result<Arc<Session>, RpcError> {
-        self.import_into(bundle, name, Live::No, None, false, false, None).await
+        let s = self.import_into(bundle, name, Live::No, None, false, false, None).await?;
+        bundle_cap::sweep_home();
+        Ok(s)
     }
 
     /// `import`; a `live` one (a chat moved here, `transfer_in.rs`) has its queue back before
@@ -231,7 +239,7 @@ impl Hub {
         hold: bool,
     ) -> Result<Arc<Session>, RpcError> {
         let (live, guarded, replace_durable, defer_finalize, staged) = plain;
-        let moved_in = matches!(live, Live::Moved(_));
+        let moved_in = matches!(live, Live::Moved(_) | Live::MovedVm(_));
         let mut steps = transfer_out::transfer_live::MoveSteps::new("import");
         let meta_text = std::fs::read_to_string(bundle.join("session.json"))
             .map_err(|e| RpcError::invalid_params(format!("read session.json: {e}")))?;
@@ -251,14 +259,14 @@ impl Hub {
         meta.fork_parent_verified = Some(false);
         // A store comes from this machine's chat index, never from a bundle.
         meta.chat_store = None;
-        // Nor the VM boundary: only a caller's peer link asks for it (`vm_boundary.rs`).
-        meta.vm_boundary = false;
+        // Nor the VM boundary from a bundle: only this receive's own guard sets it
+        // (`vm_boundary.rs`), which `guard_session` wrote into the `session.json` read here.
+        meta.vm_boundary = kept_vm_boundary(meta.vm_boundary, guarded.map(|g| g.guard));
         // Nor a wait on its harness at every start (`SessionMeta::wait_start`): only a local
         // creator that is no agent's, lane's or remote connection gets that (`server/requests.rs`
         // `asks_to_wait_on_its_harness`); a bundle's own flag would hand it to any importer.
         meta.wait_start = false;
-        // Nor is a mode cmux set here, which only this daemon records (`SessionMeta::mode_set_by_cmux`).
-        meta.mode_set_by_cmux = None;
+        // Mode mark + policy settled below via `transfer_guard::settle_imported_mode_and_policy`.
         // Nor what an agent of another daemon said at `initialize`, or the launch it started from:
         // an `asksBeforeTools` claim is believed only from an agent this daemon started
         // (`policy_mode.rs` `claim_distrust`). Its next start here records both again.
@@ -348,14 +356,13 @@ impl Hub {
             _ => meta.worktree.take().filter(|w| w.cwd == meta.cwd),
         };
         steps.step("git_state");
-        // An approve-all an older daemon or a vmHost machine gave asks here (`policy_source.rs`).
-        super::policy_source::settle_imported_grant(&mut meta);
+        self.settle_import(&mut meta, guarded.as_ref(), matches!(live, Live::MovedVm(_))).await;
         meta.subsession = None;
         meta.lineage = None;
         meta.created_by = None;
         // Nor a race's authority or its resumption: its children stayed behind (`races.rs`).
         super::races::settle_imported(&mut meta.races);
-        if let Live::Moved(credential) = &live {
+        if let Live::Moved(credential) | Live::MovedVm(credential) = &live {
             if let Some(binding) = credential.as_ref().and_then(|c| c.connection()) {
                 if meta.credential_connection.as_deref().is_some_and(|old| old != binding) {
                     return Err(super::credentials::credential_needed());
@@ -402,43 +409,11 @@ impl Hub {
         }
         // The draft's attachments, with the draft's text in `session.json`.
         self.import_draft_attachments(bundle, &meta.id);
-        let restored = match guarded {
-            // A history-later move's receive bundle is read by nothing after its finish: its
-            // transcript becomes the home folder's file by a link, not a copy under the freeze.
-            // A move's receive bundle (`live`) is read by nothing after its finish either, which
-            // removes it: its transcripts are linked too, not copied under the freeze (a Claude
-            // chat's is 1.6 GB of a 7 GB chat; cmux#54461).
-            None if staged.is_some_and(|s| s.history_later) => {
-                crate::qos::off_worker(|| crate::native::restore_linked(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            // Auto mode's Cloud copy is the chat itself: its files replace the ones here.
-            None if the_chat => {
-                crate::qos::off_worker(|| crate::native::restore_replacing(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            None if matches!(live, Live::Moved(_)) => {
-                crate::qos::off_worker(|| crate::native::restore_linked(bundle, &meta))
-                    .unwrap_or_default()
-            }
-            None => {
-                crate::qos::off_worker(|| crate::native::restore(bundle, &meta)).unwrap_or_default()
-            }
-            // A guarded chat keeps its agent session only with its file: a failed restore fails
-            // the import, like its events.
-            Some(g) => {
-                let restored = crate::native::guarded_plan(bundle, &meta)
-                    .map_err(anyhow::Error::msg)
-                    .and_then(|plan| crate::native::restore_guarded(&plan, g.replace_native));
-                match restored {
-                    Ok(n) => n,
-                    Err(e) => {
-                        self.drop_failed_import(&meta);
-                        return Err(RpcError::new(-32000, format!("transfer.native: {e:#}")));
-                    }
-                }
-            }
-        };
+        let link = staged.is_some_and(|s| s.history_later) || moved_in;
+        let restored = self
+            .restore_imported_native(bundle, &meta, guarded, link, the_chat, replace_durable)
+            .await
+            .inspect_err(|_| self.drop_failed_import(&meta))?;
         steps.step("native");
         // Its images: a chat that shows none is no move (`prompt_images.rs`). An image the
         // source had pruned is not in the bundle, and the chat shows it as missing.
@@ -458,7 +433,7 @@ impl Hub {
         // as a move and lost the rest (`native::restore*` answered a count, and was unwrapped).
         let unacked =
             {
-                let mut unacked = crate::qos::off_worker(|| crate::native::unacked(bundle, &meta));
+                let mut unacked = self.unacked_imported_native(bundle, &meta).await;
                 unacked.extend(super::prompt_images::unacked_images(bundle).into_iter().map(
                     |id| format!("{}/{id}: image not kept", super::prompt_images::BUNDLE_DIR),
                 ));
@@ -496,7 +471,7 @@ impl Hub {
             // The copied log may end in transcript records: say it may have.
             meta.transcript_seq = last;
         }
-        if let Live::Moved(credential) = live {
+        if let Live::Moved(credential) | Live::MovedVm(credential) = live {
             // The login the move brought is the chat's before its queue runs (`end_move` below):
             // the turn it continues starts signed in. Held in memory only, as `session/new`'s.
             if let Some(credential) = credential {
@@ -585,13 +560,8 @@ impl Hub {
         let unavailable = super::credentials::credential_needed;
         let (profile, defaults) = {
             let config = self.config.read().await;
-            let profile = super::resolve::session_profile_checked(
-                &config,
-                &meta.harness,
-                &meta.cwd,
-                meta.remote_origin,
-            )
-            .map_err(|_| unavailable())?;
+            let profile = super::resolve::session_profile_for_meta_checked(&config, meta)
+                .map_err(|_| unavailable())?;
             (profile, config.defaults_for(&meta.harness))
         };
         if crate::config::derive_family(&meta.harness, &profile) != "claude" {
@@ -1114,6 +1084,7 @@ impl Hub {
 pub(super) enum Live {
     No,
     Moved(Option<crate::agent_credentials::AgentCredential>),
+    MovedVm(Option<crate::agent_credentials::AgentCredential>),
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
@@ -1126,3 +1097,16 @@ mod import_publish_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_tests.rs"]
 mod tests;
+
+/// Whether an imported chat stays at the VM boundary: only when its receive's own guard asked for
+/// it (`Guard::vm_boundary`, a `peer` guard that is not the person's hub move), which
+/// `guard_session` then set in the bundle's `session.json` where this machine takes the boundary.
+/// A bundle's own flag, or one an unguarded import brings, never counts. Clearing it on every
+/// import undid #73972: the moved chat landed in bwrap, which refuses the projected folder
+/// (`fuse.cmux`), and its first turn on Cloud failed (move probe, 2026-12-04 09:23Z).
+pub(super) fn kept_vm_boundary(
+    written: bool,
+    guard: Option<&super::transfer_guard::Guard>,
+) -> bool {
+    written && guard.is_some_and(|g| g.vm_boundary && !g.owner)
+}

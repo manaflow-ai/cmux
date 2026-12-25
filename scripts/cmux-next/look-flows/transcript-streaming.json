@@ -1,0 +1,109 @@
+{
+  "name": "transcript-streaming",
+  "fakeHarness": {
+    "id": "claude"
+  },
+  "why": "A change to the chat transcript's streaming rows, height estimates, scroll anchoring, or streaming reply rendering: a chat with history, then a scripted reply that streams a word every 60 ms for about 7.2 s (the fake agent's ticking), shot twice while it streams and once it is in. Scoped to transcript/streaming files rather than all of conversation/** so standalone cards (NextStepCard, DiagramBlock, etc.) are not hijacked into a slow streaming flow.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/conversation/TurnRows.tsx",
+    "webviews/src/agent-session/acpmux/conversation/turnRowsModel.ts",
+    "webviews/src/agent-session/acpmux/conversation/turnRenderCache.ts",
+    "webviews/src/agent-session/acpmux/conversation/transcriptHeights.ts",
+    "webviews/src/agent-session/acpmux/conversation/transcriptView.ts",
+    "webviews/src/agent-session/acpmux/conversation/transcriptLook.ts",
+    "webviews/src/agent-session/acpmux/conversation/unsettledHeights.ts",
+    "webviews/src/agent-session/acpmux/conversation/settledRowSkip.ts",
+    "webviews/src/agent-session/acpmux/conversation/rowFrameCache.ts",
+    "webviews/src/agent-session/acpmux/conversation/rowFlip.ts",
+    "webviews/src/agent-session/acpmux/conversation/rowPresence.ts",
+    "webviews/src/agent-session/acpmux/conversation/scrollAnchor*.ts",
+    "webviews/src/agent-session/acpmux/conversation/scrollController.ts",
+    "webviews/src/agent-session/acpmux/conversation/scrollCoordinates.ts",
+    "webviews/src/agent-session/acpmux/conversation/userScroll.ts",
+    "webviews/src/agent-session/acpmux/conversation/tailGlide.ts",
+    "webviews/src/agent-session/acpmux/conversation/streaming*",
+    "webviews/src/agent-session/acpmux/conversation/Streaming*",
+    "webviews/src/agent-session/acpmux/conversation/RevealedMarkdown*",
+    "webviews/src/agent-session/acpmux/conversation/revealedMarkdownModel.ts",
+    "webviews/src/agent-session/acpmux/conversation/saidReveal.ts",
+    "webviews/src/agent-session/acpmux/conversation/AgentMessageRow*",
+    "webviews/src/agent-session/acpmux/conversation/AgentMessageBody.tsx",
+    "webviews/src/agent-session/acpmux/conversation/agentMessageRowModel.ts",
+    "webviews/src/agent-session/acpmux/conversation/UserBubble.tsx",
+    "webviews/src/agent-session/acpmux/conversation/userBubbleModel.ts",
+    "webviews/src/agent-session/acpmux/conversation/Markdown.tsx",
+    "webviews/src/agent-session/acpmux/conversation/conversation.css",
+    "webviews/src/agent-session/acpmux/transcript/liveEstimate.ts",
+    "webviews/src/agent-session/acpmux/transcript/drawnHeight.ts",
+    "webviews/src/agent-session/acpmux/transcript/scrollAnchors.ts",
+    "webviews/src/agent-session/acpmux/transcript/useLiveRows.ts",
+    "webviews/src/agent-session/acpmux/transcript/transcriptShell.tsx",
+    "webviews/src/agent-session/acpmux/model.ts"
+  ],
+  "steps": [
+    {
+      "chat": {
+        "prompt": "Say where the transcript keeps each row's height while a reply streams.",
+        "expect": "row's height",
+        "harness": "claude",
+        "show": true,
+        "history": 8,
+        "timeout": 120
+      },
+      "name": "A chat with history: 9 turns in one chat, shown"
+    },
+    {
+      "wait": 1.0,
+      "name": "The composer has focus"
+    },
+    {
+      "shot": "transcript-before-reply"
+    },
+    {
+      "type": {
+        "text": "ticking:120:60"
+      },
+      "name": "Ask for the scripted reply: 120 words, one every 60 ms"
+    },
+    {
+      "key": "return",
+      "name": "Send it"
+    },
+    {
+      "wait": 2.0,
+      "name": "The reply is streaming"
+    },
+    {
+      "shot": "transcript-streaming",
+      "with": [
+        "tick1"
+      ]
+    },
+    {
+      "wait": 3.0,
+      "name": "Still streaming, more lines in"
+    },
+    {
+      "shot": "transcript-streaming-later",
+      "with": [
+        "tick1"
+      ]
+    },
+    {
+      "wait": 3.5,
+      "name": "The reply is in"
+    },
+    {
+      "shot": "transcript-reply-done",
+      "with": [
+        "tick119"
+      ]
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the chat"
+    }
+  ]
+}

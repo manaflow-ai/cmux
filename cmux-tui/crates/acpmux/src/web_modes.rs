@@ -158,7 +158,9 @@ pub(crate) const FREE_CONFIG_IDS: &[&str] = &[
     "effort",
     "reasoning_effort",
     "thought_level",
+    "thinking_level",
     "thinking",
+    "reasoning",
     crate::claude_stdio::RECAP_OPTION,
 ];
 
@@ -177,17 +179,22 @@ pub(crate) const CARRIED_CONFIG_IDS: &[&str] = &[
 
 /// Config options the unix socket (the CLI, scripts, agents) may set to any value without the
 /// person: every one of [`FREE_CONFIG_IDS`] and [`CARRIED_CONFIG_IDS`], and Codex's
-/// `collaboration_mode` (`default` or `plan`, beside its approval modes, never what they copy:
-/// `hub/permission_modes.rs`). None decides what runs without asking; only a mode does
-/// (`session/set_mode`, the `mode` option), which still needs the person (`hub/person.rs`).
+/// `service_tier` (the `fast-mode` alias) and `collaboration_mode` (`default` or `plan`,
+/// beside its approval modes: `hub/permission_modes.rs`). Only an approval mode decides
+/// what runs without asking (`session/set_mode`, the `mode` option), which still needs the person (`hub/person.rs`).
 /// A Web connection is still held to its own table (`config_value_asks`).
 pub(crate) const CLI_CONFIG_IDS: &[&str] = &["collaboration_mode"];
+
+pub(crate) fn speed_id(id: &str) -> bool {
+    matches!(id, "fast-mode" | "service_tier" | "fast" | "fast_mode")
+}
 
 /// Whether the unix socket may set config option `id` to any value (`CLI_CONFIG_IDS`).
 pub(crate) fn cli_config_id(id: &str) -> bool {
     FREE_CONFIG_IDS.contains(&id)
         || CARRIED_CONFIG_IDS.contains(&id)
         || CLI_CONFIG_IDS.contains(&id)
+        || speed_id(id)
 }
 
 fn non_asking(mode: &str) -> bool {
@@ -390,7 +397,7 @@ pub(crate) fn family_of(m: &SessionMeta) -> String {
 /// the default Claude row, but runs Claude Code with Claude Code's modes: keyed by that family,
 /// the mode tables knew no mode that asks, and a chat under deny-all or review stayed in `auto`.
 pub(crate) fn mode_family(m: &SessionMeta) -> String {
-    mode_family_by(m.agent_info.as_ref(), m.family.as_deref(), &m.harness)
+    mode_family_by(m.agent_info.as_deref(), m.family.as_deref(), &m.harness)
 }
 
 /// The one rule of every gate that lets a mode through without the person (the Web gates, and the

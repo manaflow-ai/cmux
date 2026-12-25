@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Names a person reads for the ids a Chief's engine reports (Leo 2026-10-21, #89: the Chief
 /// settings showed `claude-sr2-pipe` and `claude-opus-5-5`). An official engine keeps its own
@@ -9,7 +9,7 @@ public import Foundation
 extension String {
     /// A harness id as a name: the official engine or acpmux built-in it starts with, then the
     /// rest in brackets (`claude-sr2-pipe` → "Claude (SR2 Pipe)", `claude-cr` → "Claude
-    /// (CodeRouter)", `gemini` → "Gemini CLI"). A blank id comes back as it is.
+    /// (CodeRouter)", `gemini` → "Antigravity"). A blank id comes back as it is.
     public nonisolated var chiefHarnessName: String {
         ChiefNameMemo.harnesses.value(HomeRuleLanguageKey(self)) {
             (try? HomeRules.call("chief_settings.harnessName", ChiefNameRequest(id: self, strings: .official))) ?? self

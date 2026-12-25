@@ -102,31 +102,7 @@ fn workspace_key(id: &str) -> String {
     id.chars().filter(|c| *c != '-').flat_map(char::to_lowercase).collect()
 }
 
-/// The browser host's agent socket, as a cmux terminal's client finds it: the daemon's
-/// (`CMUX_BROWSER_HOST_SOCKET`, else `bh-<digest>` beside `CMUX_TUI_SOCKET`), else the default.
-fn host_socket() -> PathBuf {
-    let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = env("CMUX_BROWSER_HOST_SOCKET") {
-        return path.into();
-    }
-    if let Some(daemon) = env("CMUX_TUI_SOCKET") {
-        use sha2::{Digest as _, Sha256};
-        let daemon = PathBuf::from(daemon);
-        let digest = format!("{:x}", Sha256::digest(daemon.as_os_str().as_encoded_bytes()));
-        let parent = daemon.parent().map(Path::to_path_buf).unwrap_or_else(|| "/tmp".into());
-        let leaf: String = digest.chars().take(12).collect();
-        return parent.join(format!("bh-{leaf}")).join("browser-host.sock");
-    }
-    let base = match env("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("cmux"),
-        #[cfg(unix)]
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-        #[cfg(not(unix))]
-        None => std::env::temp_dir().join("cmux"),
-    };
-    base.join("browser-host.sock")
-}
+use super::turn_frames::capture::Source;
 
 /// The REPL cell that writes the workspace's page to `out`, printing `TURN_SHOT {url, id}` when it
 /// did. With `tab` (the before's), only that tab: a turn whose selection moved to another page
@@ -206,13 +182,14 @@ pub(super) struct CapturedPage {
 /// after. The captured tab's id and URL, or none with no file left. The same cell reads the page's
 /// outline (`turn_frames_shape.rs`), handed over by `turn_frames_shape::take(out)`.
 pub(super) fn capture_page(
+    socket: &Path,
     base: &Path,
     workspace: &str,
     out: &Path,
     repl: &str,
     label: &str,
 ) -> Option<CapturedPage> {
-    capture_in(&host_socket(), base, workspace, None, out, repl, label, true)
+    capture_in(socket, base, workspace, None, out, repl, label, true)
 }
 
 /// With `shaped`, the cell reads the page's outline too ([`shape::cell`]) and stashes it for `out`.
@@ -369,11 +346,11 @@ pub(super) fn turn_began(session: &Session, turn: &str) {
         let pending_turn = Pending { workspace: workspace.clone(), tab: None, phase, ended: false };
         pending.insert(key.clone(), pending_turn);
     }
-    let socket = host_socket();
+    let source = Source::of(session);
     tokio::task::spawn_blocking(move || {
-        let taken = crate::home_fs::create_dirs(&dir)
-            .ok()
-            .and_then(|()| capture(&socket, &base, &workspace, None, &dir.join(BEFORE)));
+        let taken = crate::home_fs::create_dirs(&dir).ok().and_then(|()| {
+            capture(&source.target()?.socket, &base, &workspace, None, &dir.join(BEFORE))
+        });
         let Some(tab) = taken else {
             drop_turn(&dir);
             finish(&key);
@@ -404,7 +381,7 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
             pending.phase.subscribe()
         });
     let Some(mut phase) = phase else { return };
-    let socket = host_socket();
+    let source = Source::of(session);
     scope.spawn_named("turn-shots-after", async move {
         // The before is bounded by the capture limit, so this wait is too.
         let ready =
@@ -431,7 +408,10 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
             if let Some(dir) = turn_dir(&base, &key.0, &key.1) {
                 // No after (the tab gone or no longer shown, or a picture too large): `settle`
                 // drops the lone before.
-                let _ = capture(&socket, &base, &workspace, Some(&tab), &dir.join(AFTER));
+                if let Some(target) = source.target() {
+                    let _ =
+                        capture(&target.socket, &base, &workspace, Some(&tab), &dir.join(AFTER));
+                }
                 let live =
                     PENDING.lock().unwrap_or_else(PoisonError::into_inner).contains_key(&key);
                 // A chat deleted while the after was taken keeps nothing.

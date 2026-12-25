@@ -166,6 +166,7 @@ async fn a_requeued_message_keeps_its_attachments_source_across_a_restart() {
         resume: false,
         steer: false,
         steer_on_start: false,
+        agent_steer: false,
         held: false,
         awaiting_owner: false,
         revision: 0,
@@ -200,6 +201,7 @@ fn waiting(id: &str, text: &str) -> QueuedPrompt {
         resume: false,
         steer: false,
         steer_on_start: false,
+        agent_steer: false,
         held: false,
         sent_now: false,
         joined: Arc::new(StdMutex::new(None)),
@@ -257,4 +259,33 @@ async fn a_digest_charge_moves_with_its_messages_and_is_released_once() {
         other.release(&session, &queue);
     }
     assert_eq!(session.digest_bytes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn chief_only_folds_the_owners_held_prompts_and_stops_at_a_guest() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Arc::new(Hub::new(cfg, store));
+    let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-hold","name":"owner","harness":"chief","cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+    let head = run("start", None, None);
+    let mut owner = waiting("p2", "one more thing");
+    owner.run = run("one more thing", None, None);
+    let mut guest = waiting("p3", "from someone else");
+    guest.run = run(
+        "from someone else",
+        None,
+        Some(json!({"kind":"person_message","from":"guest:123","fromName":"Guest Cedar"})),
+    );
+    session.queue.lock().unwrap().extend([owner, guest, waiting("p4", "agent")]);
+    session.queued.store(3, Ordering::SeqCst);
+    super::super::person_hold::open(&session, "t1", 50);
+    let digest = DigestTurn::default();
+    let parts = hub.take_joined(&session, &head, "p1", "t1", &digest);
+    assert_eq!(session.queue.lock().unwrap().len(), 2);
+    assert_eq!(session.queue.lock().unwrap().first().unwrap().prompt_id, "p3");
+    assert!(!parts.is_empty());
+    hub.shutdown_all().await;
 }

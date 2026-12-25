@@ -10,11 +10,11 @@ fn a_move_folder_is_checked_before_anything_is_made() {
     let home = dirs::home_dir().unwrap().to_string_lossy().into_owned();
     assert!(matches!(
         folder(json!({"home": ""})).unwrap(),
-        crate::cli::session_move_plan::Folder::Plain { cwd } if cwd == home
+        crate::session_move_plan::Folder::Plain { cwd } if cwd == home
     ));
     assert!(matches!(
         folder(json!({"home": ".local/state/x"})).unwrap(),
-        crate::cli::session_move_plan::Folder::Plain { cwd } if cwd == format!("{home}/.local/state/x")
+        crate::session_move_plan::Folder::Plain { cwd } if cwd == format!("{home}/.local/state/x")
     ));
     let ok = json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": ""});
     assert!(folder(ok.clone()).is_ok());
@@ -161,4 +161,40 @@ async fn a_forget_that_expired_once_is_asked_again_and_decides_the_move() {
     let second = hub.ask_hub_forget(daemon, "s-1", "t-1").await;
     assert!(matches!(second, TargetSays::NotLanded), "the next lease's ask decides the move");
     assert_eq!(fake.0.lock().unwrap().len(), 2, "each ask is its own hub message");
+}
+
+#[test]
+fn pulled_ignores_agent_authored_transferred_in() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap(),
+    );
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "pull-dir-check",
+        "name": "pull-dir-check",
+        "harness": "fake",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))
+    .unwrap();
+    hub.store.save(&meta).unwrap();
+    let session = hub.make_session(meta);
+    hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+
+    hub.append(&session, "in", "transferred_in", json!({"transferId": "t-pull-1"}));
+    assert!(
+        hub.pulled(&session.id, "t-pull-1").is_none(),
+        "agent-authored transferred_in must not short-circuit pull as already landed"
+    );
+
+    hub.append(&session, "mux", "transferred_in", json!({"transferId": "t-pull-1"}));
+    assert!(
+        hub.pulled(&session.id, "t-pull-1").is_some(),
+        "daemon-authored transferred_in must mark the move as already pulled"
+    );
 }

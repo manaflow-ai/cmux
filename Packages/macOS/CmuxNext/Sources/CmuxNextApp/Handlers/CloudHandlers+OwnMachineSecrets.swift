@@ -17,10 +17,18 @@ import Foundation
 /// value from another daemon (acpmux `server/secrets.rs`); the person's delivery here is the one way a
 /// value reaches that machine, written to its file by the receiver, and its shells and agents read it there.
 extension CloudHandlers {
-    /// Whether `id` names a Cloud machine (its id, or the `machine_…` resource id of a connected one).
-    static func isCloudMachine(_ id: String, _ context: AppActionContext) -> Bool {
-        let machines = context.services.machines
-        return machines.session(id) != nil || machines.cloud.contains { $0.daemon.identity?.machineResourceID?.rawValue == id }
+    /// Binds secret delivery to SSH machines / acpmux peers (`cloudDeliverSecrets`) and local chats (`agentPane.deliverSecrets`).
+    static func bindOwnMachineSecrets(into registry: ActionRegistry, context: AppActionContext) {
+        bind("cloudDeliverSecrets", registry, reason: { nil }) { invocation in
+            let secrets = KeychainSecrets(messages: ChatSecretMessages(namesInvalid: CloudStrings.secretNamesInvalid, repoInvalid: CloudStrings.secretRepoInvalid, unreadable: CloudStrings.secretUnreadable, notDelivered: CloudStrings.secretsNotDelivered)), repo = try secrets.repo(invocation), names = try secrets.names(invocation)
+            guard let target = invocation.target, target.kind == .machine, !target.id.isEmpty else {
+                throw ActionFailure(message: CloudStrings.noMachine)
+            }
+            try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
+        }
+        bind("agentPane.deliverSecrets", registry, reason: { nil }) { invocation in
+            try deliverSecretsToChat(invocation, context)
+        }
     }
 
     /// The SSH machine `id` names: its id, else its one sidebar name or destination.
@@ -91,7 +99,7 @@ extension CloudHandlers {
             try await work.run(.userBlocking, mayBlock: .files) {
                 do { try FileManager.default.removeItem(at: ledgerURL) } catch CocoaError.fileNoSuchFile {}
             }
-            let values = try await KeychainSecrets().values(items)
+            let values = try await KeychainSecrets(messages: ChatSecretMessages(namesInvalid: CloudStrings.secretNamesInvalid, repoInvalid: CloudStrings.secretRepoInvalid, unreadable: CloudStrings.secretUnreadable, notDelivered: CloudStrings.secretsNotDelivered)).values(items)
             let word = CloudMachineSecrets.randomHex()
             let link = SSHMachineSecrets.link(to: destination, environment: await SSHService.environment(), word: word)
             let count: Int
@@ -116,7 +124,7 @@ extension CloudHandlers {
     /// `cmux agent deliver-secrets --target agent-chat:<session> --names A,B [--repo OWNER/NAME]`: one chat's
     /// secrets in this Mac's acpmux memory, for that chat's agent only (CmuxNextAccounts `AcpmuxChatSecrets`).
     static func deliverSecretsToChat(_ invocation: ActionInvocation, _ context: AppActionContext) throws {
-        let secrets = KeychainSecrets(), repo = try secrets.repo(invocation)
+        let secrets = KeychainSecrets(messages: ChatSecretMessages(namesInvalid: CloudStrings.secretNamesInvalid, repoInvalid: CloudStrings.secretRepoInvalid, unreadable: CloudStrings.secretUnreadable, notDelivered: CloudStrings.secretsNotDelivered)), repo = try secrets.repo(invocation)
         guard let names = try secrets.names(invocation) else { throw ActionFailure(message: CloudStrings.secretNamesRequired) }
         guard let session = chatSession(invocation, context) else { return context.registry.refuse(.noChat, "agentPane.deliverSecrets") }
         guard let environment = QuitAgents.environment(context.services) else { throw ActionFailure(message: CloudStrings.secretsNotDelivered("acpmux")) }
@@ -124,7 +132,7 @@ extension CloudHandlers {
         result("deliver chat secrets", context) {
             let (items, missing) = try await storedSecrets(names, repo: repo, work: work)
             guard !items.isEmpty else { throw ActionFailure(message: CloudStrings.secretsNoneStored(missing.joined(separator: ", "))) }
-            let applied = try await AcpmuxChatSecrets(environment: environment).give(try await secrets.values(items), to: session)
+            let applied = try await AcpmuxChatSecrets(environment: environment, messages: secrets.messages).give(try await secrets.values(items), to: session)
             return ["session_id": .string(session), "delivered": .array(items.map { .string($0.name) }),
                     "missing": .array(missing.map(ActionResultValue.string)), "applied": .string(applied)]
         }

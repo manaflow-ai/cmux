@@ -68,12 +68,17 @@ struct AgentPaneLastPageTests {
     /// A chat's page is clear over its own ground: its hover picture is the page laid over that ground, so an empty
     /// chat's tile is the chat's color, never the flat white of a Chromium JPEG's clear pixels (2026-11-23 capture).
     @Test func aChatsCardPictureIsItsClearPageOverItsGround() throws {
-        let clear = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let canvas = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Cleared on purpose: a context made with no data does not promise zeroed pixels.
+        canvas.clear(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let clear = try #require(canvas.makeImage())
         let ground = ThemeRGB(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
         let flat = PageImageBackground.flattened(clear, over: ground)
-        let pixel = NSBitmapImageRep(cgImage: flat).colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB)
-        #expect(abs((pixel?.redComponent ?? 1) - 0.1) < 0.02 && (pixel?.alphaComponent ?? 0) == 1, "the clear page did not take the chat's ground")
+        // The picture drawn into a bitmap of a known layout: `NSBitmapImageRep.colorAt` answers by the image's own.
+        canvas.draw(flat, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+        let pixel = Array(UnsafeBufferPointer(start: try #require(canvas.data).assumingMemoryBound(to: UInt8.self), count: 4))
+        #expect(pixel[..<3].allSatisfy { abs(Int($0) - 26) <= 3 } && pixel[3] == 255, "the clear page did not take the chat's ground: \(pixel)")
         // A see-through window: no ground of its own, so the backdrop shows through the picture as through the page.
         #expect(PageImageBackground.flattened(clear, over: ThemeRGB(red: 0.1, green: 0.1, blue: 0.1, alpha: 0.5)) === clear)
     }

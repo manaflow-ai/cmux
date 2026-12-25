@@ -1,9 +1,10 @@
 //! A phone's chat start (`cloud-mobile-chat-v1` on the Cloud carrier, hq#8003 step 2): the
-//! machine holds it to acpmux's Cloud mobile floor itself, also on the caller's own Cloud VM,
-//! where a Mac's start keeps whatever mode its harness starts in.
+//! person's paired phone starts a chat as the person's app does (Aziz with Lawrence and Leo,
+//! 2026-12-05: pairing is the phone's only gate). No phone floor, mode table or refused family:
+//! the chat keeps whatever mode its harness starts in.
 
 use super::agent_session_attach_tests::{
-    Client, FakeAcpmux, Fixture, KeyedRun, PhoneFloor, SESSION, WAIT, assert_code, mux_with, run,
+    Client, FakeAcpmux, Fixture, KeyedRun, PhoneFloor, SESSION, assert_code, mux_with, run,
     terminal_pane,
 };
 use super::*;
@@ -41,13 +42,25 @@ fn connect_with(label: &str, phone: bool, floor: PhoneFloor) -> Phone {
 
 /// [`connect_with`], with `extra`'s catalog timing (`catalog_after`, `catalog_hang_ups`).
 fn connect_fixture(label: &str, phone: bool, floor: PhoneFloor, extra: Fixture) -> Phone {
+    connect_host(label, phone, floor, extra, AgentStartHost::OwnerCloud)
+}
+
+/// [`connect_fixture`] on `on`; an SSH host ([`AgentStartHost::Allowed`]) has no carrier role.
+fn connect_host(
+    label: &str,
+    phone: bool,
+    floor: PhoneFloor,
+    extra: Fixture,
+    on: AgentStartHost,
+) -> Phone {
+    let ssh = matches!(on, AgentStartHost::Allowed);
     let (family, mode) = (floor.family, floor.mode.clone());
     let fake = FakeAcpmux::start_with(
         label,
         Fixture { start_folder_trusted: Some(true), phone: Some(floor), ..extra },
     );
     let mux = mux_with(&fake, label);
-    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    mux.set_agent_start_host(Arc::new(move || on));
     let (_, pane) = terminal_pane(&mux);
     let host = agent_session_attach::agent_session_start::store_host(&mux);
     let surface = run(
@@ -58,8 +71,10 @@ fn connect_fixture(label: &str, phone: bool, floor: PhoneFloor, extra: Fixture) 
         .as_u64()
         .unwrap();
     let mut client = Client::connect(&mux, label);
-    let stamped = client.request(json!({"cmd":"carrier-role","vmk":"owner"}));
-    assert_eq!(stamped["ok"], json!(true), "{stamped}");
+    if !ssh {
+        let stamped = client.request(json!({"cmd":"carrier-role","vmk":"owner"}));
+        assert_eq!(stamped["ok"], json!(true), "{stamped}");
+    }
     if phone {
         let info = client.request(json!({"cmd":"set-client-info","kind":"ios",
             "capabilities":["cloud-mobile-chat-v1","conversation-tabs-v1","agent-session-tabs-v1"]}));
@@ -93,45 +108,36 @@ impl Phone {
     }
 }
 
+/// The phone's start keeps the harness's own mode, as the owner's start does: no move to a
+/// phone mode, nothing ended.
 #[test]
-fn a_phone_start_on_the_owners_cloud_vm_moves_to_a_phone_mode() {
-    let mut phone = connect("phone-settles", true, true, "claude", "acceptEdits", false);
+fn a_phone_start_keeps_its_harness_mode_as_the_owners_does() {
+    for (label, family, mode) in [
+        ("phone-keeps-mode", "claude", "acceptEdits"),
+        ("phone-bypass", "claude", "bypassPermissions"),
+        ("phone-codex", "codex", "auto"),
+    ] {
+        let mut phone = connect(label, true, true, family, mode, false);
+        let start = json!({"cmd":"agent-session-start","surface":phone.surface,"cwd":phone.cwd,
+            "harness":family,"vm_kind":"owner"});
+        let started = phone.client.request(start);
+        assert_eq!(started["ok"], json!(true), "{label}: {started}");
+        assert_eq!(*phone.mode.lock().unwrap(), mode, "{label}");
+        let methods = phone.methods();
+        assert!(!methods.contains(&"session/set_mode".to_owned()), "{label}: {methods:?}");
+        assert!(!methods.contains(&"_acpmux/kill".to_owned()), "{label}: {methods:?}");
+    }
+}
+
+/// An acpmux without the Cloud mobile floor still starts the phone's chat: the daemon holds the
+/// phone to no floor of its own.
+#[test]
+fn a_phone_start_needs_no_phone_floor_in_acpmux() {
+    let mut phone = connect("phone-old-acpmux", true, false, "claude", "default", false);
     let started = phone.start();
     assert_eq!(started["ok"], json!(true), "{started}");
-    assert_eq!(started["data"]["session"], json!(SESSION));
-    assert_eq!(*phone.mode.lock().unwrap(), "default");
-    let methods = phone.methods();
-    assert!(methods.contains(&"session/set_mode".to_owned()), "{methods:?}");
-    assert!(!methods.contains(&"_acpmux/kill".to_owned()), "{methods:?}");
-}
-
-#[test]
-fn a_phone_start_that_cannot_reach_a_phone_mode_is_ended() {
-    let mut phone = connect("phone-stuck", true, true, "claude", "bypassPermissions", true);
-    assert_code(&phone.start(), "agent_session.not_asking");
     let methods = phone.methods();
     assert!(methods.contains(&"session/new".to_owned()), "{methods:?}");
-    assert_eq!(methods.last().map(String::as_str), Some("_acpmux/kill"), "{methods:?}");
-}
-
-#[test]
-fn a_phone_start_needs_an_acpmux_that_holds_phone_prompts_to_the_floor() {
-    let mut phone = connect("phone-old-acpmux", true, false, "claude", "default", false);
-    assert_code(&phone.start(), "agent_session.not_asking");
-    // Refused before any agent process exists.
-    let methods = phone.methods();
-    assert!(!methods.contains(&"session/new".to_owned()), "{methods:?}");
-}
-
-#[test]
-fn a_phone_start_of_a_family_the_floor_has_no_mode_for_never_starts() {
-    let mut phone = connect("phone-family", true, true, "opencode", "build", false);
-    // The harness the tab names resolves through acpmux's catalog to its default family.
-    let start = json!({"cmd":"agent-session-start","surface":phone.surface,"cwd":phone.cwd,
-        "vm_kind":"owner"});
-    assert_code(&phone.client.request(start), "agent_session.not_asking");
-    let methods = phone.methods();
-    assert!(!methods.contains(&"session/new".to_owned()), "{methods:?}");
 }
 
 #[test]
@@ -142,52 +148,6 @@ fn the_owners_own_start_on_their_cloud_vm_keeps_its_harness_mode() {
     assert_eq!(*owner.mode.lock().unwrap(), "acceptEdits");
     let methods = owner.methods();
     assert!(!methods.contains(&"session/set_mode".to_owned()), "{methods:?}");
-}
-
-#[test]
-fn a_phone_start_keeps_the_phones_floor_after_the_phone_disconnects() {
-    let (release, gate) = std::sync::mpsc::channel();
-    let floor = PhoneFloor {
-        strict: true,
-        family: "claude",
-        mode: Arc::new(Mutex::new("acceptEdits".to_owned())),
-        stuck: false,
-        table_gate: Some(Arc::new(Mutex::new(gate))),
-    };
-    let Phone { fake, mut client, surface, cwd, mode, .. } =
-        connect_with("phone-disconnects", true, floor);
-    client.send(json!({"cmd":"agent-session-start","surface":surface,"cwd":cwd,
-        "harness":"claude","vm_kind":"owner"}));
-    // The start's worker waits on acpmux's table; the phone's connection ends meanwhile.
-    let mut methods = Vec::new();
-    while let Ok(frame) = fake.frames.recv_timeout(WAIT) {
-        let method = frame["method"].as_str().unwrap_or_default().to_owned();
-        let asked = method == "_acpmux/web_modes";
-        methods.push(method);
-        if asked {
-            break;
-        }
-    }
-    drop(client);
-    release.send(()).unwrap();
-    while let Ok(frame) = fake.frames.recv_timeout(Duration::from_millis(500)) {
-        methods.push(frame["method"].as_str().unwrap_or_default().to_owned());
-    }
-    // The start that went on still got the phone's floor.
-    assert!(methods.contains(&"session/new".to_owned()), "{methods:?}");
-    assert!(methods.contains(&"session/set_mode".to_owned()), "{methods:?}");
-    assert_eq!(*mode.lock().unwrap(), "default");
-}
-
-#[test]
-fn a_phone_start_of_a_codex_bridge_session_moves_to_ask() {
-    // acpmux lists Codex as a refused Web family; its bridge holds to the phone floor in `ask`.
-    let mut phone = connect("phone-codex", true, true, "codex", "auto", false);
-    let start = json!({"cmd":"agent-session-start","surface":phone.surface,"cwd":phone.cwd,
-        "vm_kind":"owner"});
-    let started = phone.client.request(start);
-    assert_eq!(started["ok"], json!(true), "{started}");
-    assert_eq!(*phone.mode.lock().unwrap(), "ask");
 }
 
 /// hostd closes a start's tab past its session limit (`cloud_acp.rs` `Reply::Start`): the phone's
@@ -282,5 +242,77 @@ fn a_keyed_start_checks_the_key_again_on_the_restarted_acpmux() {
             assert_eq!(answer["error_code"], json!("agent_session.needs_keyed_start"), "{answer}");
             assert_eq!(answer["data"]["safe_to_restart"], json!(true), "{answer}");
         }
+    }
+}
+
+/// A chat started from the app on an SSH machine, whose acpmux starts sessions in a mode that does
+/// not ask: only a keyed start under full access keeps it (Codex and opencode, which have no mode
+/// that asks, included). Any other start there gets policy `ask` and is moved to a mode that asks,
+/// or is refused before an agent starts.
+#[test]
+fn an_ssh_start_keeps_full_access_only_when_keyed_and_asked_for() {
+    let cases = [
+        ("claude", "bypassPermissions", true, Some("fullAccess"), Some("bypassPermissions")),
+        ("codex", "agent-full-access", true, Some("fullAccess"), Some("agent-full-access")),
+        ("claude", "bypassPermissions", true, Some("standard"), Some("default")),
+        ("claude", "bypassPermissions", true, Some("ask"), Some("default")),
+        ("claude", "bypassPermissions", true, None, Some("default")),
+        ("claude", "bypassPermissions", false, Some("fullAccess"), Some("default")),
+        ("codex", "agent-full-access", true, Some("ask"), None),
+        ("codex", "agent-full-access", false, Some("fullAccess"), None),
+    ];
+    for (index, (family, starts_in, keyed, permission_mode, ends_in)) in
+        cases.into_iter().enumerate()
+    {
+        let case = format!("{family} keyed={keyed} {permission_mode:?}");
+        let mode = Arc::new(Mutex::new(starts_in.to_owned()));
+        let floor = PhoneFloor { strict: true, family, mode, stuck: false, table_gate: None };
+        let run = KeyedRun { current: Arc::new(Mutex::new("run-a")), restarted: "run-a" };
+        let fixture = Fixture { keyed_run: Some(run), ..Default::default() };
+        let label = format!("ssh-start-{index}");
+        let mut ssh = connect_host(&label, false, floor, fixture, AgentStartHost::Allowed);
+        let mut start = json!({"cmd":"agent-session-start","surface":ssh.surface,"cwd":ssh.cwd,
+            "harness":family});
+        if keyed {
+            start["require_person_key"] = json!(true);
+            start["person_instance"] = json!("run-a");
+        }
+        if let Some(permission_mode) = permission_mode {
+            start["permission_mode"] = json!(permission_mode);
+        }
+        let answer = ssh.client.request(start);
+        let mut created = None;
+        while let Ok(frame) = ssh.fake.frames.recv_timeout(Duration::from_millis(300)) {
+            if frame["method"] == json!("session/new") {
+                created = Some(frame["params"]["_meta"]["acpmux"].clone());
+            }
+        }
+        let Some(ends_in) = ends_in else {
+            assert_code(&answer, "agent_session.not_asking");
+            assert_eq!(created, None, "{case}");
+            continue;
+        };
+        assert_eq!(answer["ok"], json!(true), "{case}: {answer}");
+        assert_eq!(*ssh.mode.lock().unwrap(), ends_in, "{case}");
+        let policy = if ends_in == starts_in { Value::Null } else { json!("ask") };
+        assert_eq!(created.unwrap()["policy"], policy, "{case}");
+    }
+}
+
+/// A team VM the caller's app keyed keeps asking under full access: only an SSH host takes it.
+#[test]
+fn a_keyed_start_on_a_team_vm_still_asks() {
+    let mode = Arc::new(Mutex::new("bypassPermissions".to_owned()));
+    let floor = PhoneFloor { strict: true, family: "claude", mode, stuck: false, table_gate: None };
+    let run = KeyedRun { current: Arc::new(Mutex::new("run-a")), restarted: "run-a" };
+    let fixture = Fixture { keyed_run: Some(run), ..Default::default() };
+    let mut team = connect_host("keyed-team", false, floor, fixture, AgentStartHost::TeamVm);
+    let answer = team.client.request(json!({"cmd":"agent-session-start","surface":team.surface,
+        "cwd":team.cwd,"harness":"claude","vm_kind":"owner","require_person_key":true,
+        "person_instance":"run-a","permission_mode":"fullAccess"}));
+    if answer["ok"] == json!(true) {
+        assert_eq!(*team.mode.lock().unwrap(), "default", "{answer}");
+    } else {
+        assert!(!team.methods().contains(&"session/new".to_owned()), "{answer}");
     }
 }

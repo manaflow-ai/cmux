@@ -1,7 +1,7 @@
 import CmuxNextErrorJournal
-public import AppKit
-public import CmuxNextDesign
-public import CmuxNextSettings
+import AppKit
+import CmuxNextDesign
+import CmuxNextSettings
 public import WebKit
 
 /// The configuration and input readiness object made before a pooled WebKit view exists.
@@ -81,8 +81,8 @@ extension PageWebView {
         webView.load(URLRequest(url: descriptor.url()))
     }
 
-    private static func installPageScripts(_ controller: WKUserContentController,
-                                           documentAttributes: [String: String]) {
+    static func installPageScripts(_ controller: WKUserContentController,
+                                   documentAttributes: [String: String]) {
         WebTheme.installUserScripts(on: controller)
         var attributes = documentAttributes
         if attributes["scrollers"] == nil { attributes["scrollers"] = SystemScrollers.pageValue }

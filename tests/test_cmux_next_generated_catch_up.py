@@ -119,7 +119,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.catch_up.select([pr(1, headRefName="main")], limit=10), [])
 
     def test_only_leos_agent_prs_or_an_opted_in_pr_are_pushed_to(self):
-        # The rulebook: never push to a teammate's PR without Leo's OK (2026-10-21). Leo's agents act as
+        # The rulebook: never push to a teammate's PR unasked (2026-10-21). Agents act as
         # teamleaderleo; anyone else opts in with the generated-catch-up label.
         prs = [pr(1), pr(2, author={"login": "lawrencecchen"}), pr(3, author={"login": "austinywang"},
                labels=[{"name": "generated-catch-up"}]), pr(4, author=None), pr(5, author={"login": "TeamLeaderLeo"})]
@@ -222,7 +222,7 @@ class Workflow(unittest.TestCase):
         # The repair JIT label (#48727: a one-job GCP VM, deleted after the job) or, with its switch
         # off, a Blacksmith VM that runs one job and is destroyed; no variable can move the write
         # token to a reused mini.
-        self.assertEqual(workflow_jobs.runs_on_cells(job), ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}"])
+        self.assertEqual(workflow_jobs.runs_on_cells(job), ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"])
         mint = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/create-github-app-token"))
         self.assertEqual(mint["with"].get("permission-contents"), "write")
         self.assertNotIn("permission-pull-requests", mint["with"])

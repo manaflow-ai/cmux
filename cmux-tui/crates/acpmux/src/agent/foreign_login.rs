@@ -36,9 +36,21 @@ use tokio::process::Command;
 /// family (`chief`, `unii`, a test's `fake`) is left as it was.
 /// The discovered ACP agents (`config/discover.rs`) are all here, Muse
 /// (`muse-acp`, family from its name) included.
-const LEAF_FAMILIES: [&str; 13] = [
-    "claude", "codex", "opencode", "gemini", "pi", "omp", "prime", "grok", "cursor", "hermes",
-    "openclaw", "deepseek", "muse",
+const LEAF_FAMILIES: [&str; 14] = [
+    "claude",
+    "codex",
+    "opencode",
+    "gemini",
+    "antigravity",
+    "pi",
+    "omp",
+    "prime",
+    "grok",
+    "cursor",
+    "hermes",
+    "openclaw",
+    "deepseek",
+    "muse",
 ];
 
 /// A login variable and the harness family it belongs to. Every key of the
@@ -65,6 +77,9 @@ pub(crate) const LOGIN_ENV_OWNERS: &[LoginEnv] = &[
     // `GOOGLE_*` stays: Claude Code on Vertex reads it on purpose (`login_env.rs`).
     LoginEnv { key: "GEMINI_API_KEY", family: "gemini", shared_with_others: true },
     LoginEnv { key: "GEMINI_CLI_HOME", family: "gemini", shared_with_others: false },
+    // Antigravity (`agy`) keeps its ACP token under `$GEMINI_HOME` (`agent_login.rs`), separate
+    // from Gemini CLI's `$GEMINI_CLI_HOME`.
+    LoginEnv { key: "GEMINI_HOME", family: "antigravity", shared_with_others: false },
     // xAI's grok CLI home (`~/.grok`, its `grok login` session): its own.
     LoginEnv { key: "GROK_HOME", family: "grok", shared_with_others: false },
     // Muse Code's API key: no other harness signs in with it.
@@ -313,7 +328,7 @@ const RUNNERS: [&str; 7] = ["npx", "bunx", "pnpx", "node", "bun", "uvx", "env"];
 
 /// The executables of leaf agents and their families: `derive_family`'s and
 /// the launchers discovery finds (`config/discover.rs`).
-const EXECUTABLES: [(&str, &str); 21] = [
+const EXECUTABLES: [(&str, &str); 23] = [
     ("codex", "codex"),
     ("codex-acp", "codex"),
     ("claude", "claude"),
@@ -321,6 +336,7 @@ const EXECUTABLES: [(&str, &str); 21] = [
     ("claude-agent-acp", "claude"),
     ("claude-code-acp", "claude"),
     ("gemini", "gemini"),
+    ("agy", "antigravity"),
     ("opencode", "opencode"),
     ("opencode2", "opencode"),
     ("dsh", "deepseek"),
@@ -332,6 +348,7 @@ const EXECUTABLES: [(&str, &str); 21] = [
     ("cursor-agent", "cursor"),
     ("hermes", "hermes"),
     ("openclaw", "openclaw"),
+    ("kiro-cli", "kiro"),
     ("muse", "muse"),
     ("muse-acp", "muse"),
     ("deepseek", "deepseek"),

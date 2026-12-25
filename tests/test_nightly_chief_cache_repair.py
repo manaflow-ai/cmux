@@ -29,6 +29,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 from nightly_workflow_text import nightly_text
@@ -39,8 +41,12 @@ BUNDLES = ROOT / "scripts" / "cmux-next" / "build-web-bundles.sh"
 INSPECTOR = "Native/OptChat/optchat-chief/inspector/index.html"
 
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=1)
 def steps_by_name() -> tuple[list[str], dict[str, dict]]:
-    job = yaml.safe_load(nightly_text())["jobs"]["build-nightly-app"]
+    job = yaml.load(nightly_text(), Loader=_YAML_SAFE_LOADER)["jobs"]["build-nightly-app"]
     steps = job["steps"]
     names = [step.get("name", "") for step in steps]
     return names, {step.get("name", ""): step for step in steps}
@@ -104,7 +110,11 @@ class ChiefCacheRepairTests(unittest.TestCase):
         # copies it; an in-tree build runs the generator with --check only.
         bundles = BUNDLES.read_text(encoding="utf-8")
         from_branch = bundles.split('if [ "$MODE" = from ]; then', 1)[1].split("\nfi\n", 1)[0]
-        self.assertIn('cmp -s "$FROM_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"', from_branch)
+        # inspector_page_current: cmp against the checkout's page, or HEAD's blob in a sparse checkout without it.
+        self.assertIn('inspector_page_current "$FROM_ROOT/$INSPECTOR/index.html"', from_branch)
+        current = bundles.split("inspector_page_current() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('cmp -s "$1" "$ROOT/$INSPECTOR/index.html"', current)
+        self.assertIn('rev-parse -q --verify "HEAD:$INSPECTOR/index.html"', current)
         self.assertNotRegex(from_branch, r'(cp|mv|install|rsync)\b[^\n]*\$INSPECTOR')
         # The builders run at once (#67426): a write is the generator's call, alone or as `spawn NAME CMD`.
         writes = [line.strip() for line in bundles.splitlines()

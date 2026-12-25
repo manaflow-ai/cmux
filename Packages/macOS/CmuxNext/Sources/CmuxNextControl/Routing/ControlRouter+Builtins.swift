@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import CmuxNextActions
 import Foundation
 import os
@@ -9,6 +9,7 @@ import os
 extension ControlRouter {
     func builtinMethods() -> [ControlMethod] {
         [
+            Self.liveProbeMethod,
             .snapshot("system.ping") { [identity] _ in
                 ["pong": true, "app": .string(identity.appName), "protocol_version": JSONValue(Self.protocolVersion)]
             },

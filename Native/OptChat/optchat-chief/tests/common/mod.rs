@@ -41,6 +41,17 @@ impl CompactModel for Model {
     }
 }
 
+/// The compactor's slots for a test: never over budget. `Slots::new` reads
+/// the machine's own load, so on a busy test runner no warm session started
+/// and the warm assertions failed (rust workspaces at 77ceb142, cmux#77196).
+pub fn slots() -> Arc<optchat_chief::compactor::Slots> {
+    optchat_chief::compactor::Slots::with_budget(
+        optchat_chief::compactor::COMPACTOR_SESSIONS,
+        optchat_chief::compactor::WARM_SESSIONS,
+        Box::new(|| false),
+    )
+}
+
 pub fn open_chat(dir: &Path) -> Arc<OptChat> {
     let config = Config {
         reporter: Arc::new(|_| {}),
@@ -127,6 +138,7 @@ pub struct Owner {
     /// Models a Cloud or older owner that never supports run storage.
     pub runs_unsupported: bool,
     pub reconnects: usize,
+    pub history_error: Option<OpError>,
     /// When set, `message.send` keys are remembered as the real owner does:
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
@@ -388,6 +400,9 @@ impl ConversationPort for FakeDaemon {
     ) -> Result<Vec<Message>, OpError> {
         let mut owner = self.0.lock().unwrap();
         owner.reads.push(conversation.to_owned());
+        if let Some(error) = owner.history_error.take() {
+            return Err(error);
+        }
         let messages = if owner.is_main(conversation) {
             &owner.messages
         } else {
@@ -591,7 +606,7 @@ pub struct Agents {
     pub prompt_sets: Vec<(String, String)>,
     /// Each turn's prompt blocks.
     pub prompts: Vec<Vec<Value>>,
-    /// Every `probe_models` request, in order.
+    /// Every harness requested for discovery on a catalog read, in order.
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
@@ -690,6 +705,8 @@ pub struct Agents {
     pub failed_steers: usize,
     /// Steers are answered only when the turn ends (codex-acp).
     pub steer_at_end: bool,
+    /// The write succeeds but the adapter replies that the turn has ended.
+    pub steer_refused: bool,
     /// `withdraw_steer` drops an unread steer (Claude Code's
     /// `cancel_async_message`); else it answers false, as an agent that
     /// cannot take one back.
@@ -703,6 +720,12 @@ pub struct Agents {
     pub backgrounded: Vec<String>,
     /// The running call moved to the background: waiting steers are read.
     pub moved: bool,
+    /// `background_work` holds its answer, after it moved the call, until
+    /// `answer_background`: acpmux's answer can come after the turn it moved
+    /// has ended, and the test says when.
+    pub background_answer_held: bool,
+    /// `background_work` calls that answered.
+    pub background_answers: usize,
     /// Turns whose prompt was answered.
     pub answered_turns: usize,
     /// Each prompt's session id, in prompt order.
@@ -710,6 +733,14 @@ pub struct Agents {
     /// Each session's `.claude/settings.json` in its cwd when it started
     /// (None: no file), in `specs` order.
     pub session_settings: Vec<Option<String>>,
+    /// The daemon (socket) this port talks to now (`AgentPort::daemon`);
+    /// None: the port cannot say, as before daemons were told apart.
+    pub daemon: Option<String>,
+    /// The daemon each session was made on: `events` finds a session only on
+    /// its own daemon (acpmux: "no session matches"), `events_on` reads there.
+    pub session_daemons: BTreeMap<String, String>,
+    /// Daemons that no longer answer (`session_on` finds nothing there).
+    pub daemons_down: BTreeSet<String>,
 }
 
 /// An `_acpmux/harnesses` answer as a machine with `sr` and `claude` on
@@ -764,6 +795,7 @@ impl FakeAgents {
         }
         inner.steers.push((session.to_owned(), blocks));
         inner.steer_ids.push((prompt_id.to_owned(), now));
+        let refused = inner.steer_refused;
         let at_end = inner.steer_at_end;
         let turn = inner.answered_turns;
         // acpmux echoes the steer (a mux `user_message`) to the turn.
@@ -777,10 +809,13 @@ impl FakeAgents {
         self.changed.notify_all();
         let me = self.me.upgrade().expect("alive");
         Ok(Box::new(move || {
-            // codex-acp answers a steer only when the turn ends.
+            // Some adapters answer a steer only when the turn ends.
             let mut inner = me.inner.lock().unwrap();
             while at_end && inner.answered_turns == turn && !inner.moved {
                 inner = me.changed.wait(inner).unwrap();
+            }
+            if refused {
+                return Err("steer: no running turn".into());
             }
             Ok(())
         }))
@@ -801,6 +836,12 @@ impl FakeAgents {
     /// timed out).
     pub fn hold(&self, on: bool) {
         self.inner.lock().unwrap().hold = on;
+        self.changed.notify_all();
+    }
+
+    /// Lets a held `background_work` answer.
+    pub fn answer_background(&self) {
+        self.inner.lock().unwrap().background_answer_held = false;
         self.changed.notify_all();
     }
 
@@ -953,7 +994,11 @@ impl AgentPort for FakeAgents {
         let settings = std::fs::read_to_string(spec.cwd.join(".claude").join("settings.json")).ok();
         inner.session_settings.push(settings);
         inner.specs.push(spec.clone());
-        Ok(format!("s{}", inner.specs.len()))
+        let id = format!("s{}", inner.specs.len());
+        if let Some(daemon) = inner.daemon.clone() {
+            inner.session_daemons.insert(id.clone(), daemon);
+        }
+        Ok(id)
     }
 
     fn start_prompt(
@@ -1021,10 +1066,55 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
+    fn daemon(&self) -> Option<String> {
+        self.inner.lock().unwrap().daemon.clone()
+    }
+
+    fn session_on(
+        &self,
+        daemon: &str,
+        id: &str,
+    ) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.daemons_down.contains(daemon)
+                || inner.session_daemons.get(id).map(String::as_str) != Some(daemon)
+            {
+                return Ok(None);
+            }
+        }
+        self.session(id)
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let inner = self.inner.lock().unwrap();
+        if inner.session_daemons.get(session).map(String::as_str) != Some(daemon) {
+            return Err(format!("events: no session matches {session}"));
+        }
+        Ok(inner
+            .events
+            .get(session)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.seq > after)
+            .cloned()
+            .collect())
+    }
+
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let inner = self.inner.lock().unwrap();
         if let Some(e) = &inner.events_error {
             return Err(e.clone());
+        }
+        if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
+            && made != here
+        {
+            return Err(format!("events: no session matches {session}"));
         }
         Ok(inner
             .events
@@ -1065,9 +1155,26 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.inner.lock().unwrap().probed.push(harness.to_owned());
-        Ok(())
+    fn model_catalog(
+        &self,
+        _harness: &str,
+        probe: &[String],
+    ) -> Result<optchat_chief::acpmux::ModelCatalog, String> {
+        self.inner.lock().unwrap().probed.extend_from_slice(probe);
+        Ok(Default::default())
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        dir: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["opencodeCompaction"] == json!(dir))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -1226,6 +1333,14 @@ impl AgentPort for FakeAgents {
         inner.backgrounded.push(session.to_owned());
         let moved = inner.backgrounds;
         inner.moved |= moved;
+        self.changed.notify_all();
+        let deadline = std::time::Instant::now() + WAIT;
+        while inner.background_answer_held {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the held move answer was never let go");
+            inner = self.changed.wait_timeout(inner, left).unwrap().0;
+        }
+        inner.background_answers += 1;
         drop(inner);
         self.changed.notify_all();
         Ok(moved)
@@ -1306,6 +1421,8 @@ pub fn settings(dir: &Path) -> Settings {
         engine_file: None,
         families: Default::default(),
         codex_preset: None,
+        codex_default_model: None,
+        other_preset: None,
         brains: Default::default(),
         settings_file: dir.join("settings.json"),
         trace_dir: Some(dir.join("traces")),
@@ -1404,6 +1521,10 @@ impl Harness {
     /// Both owners connected.
     pub fn connect(&mut self) {
         self.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        self.connect_home();
+    }
+
+    pub fn connect_home(&mut self) {
         let owner = self.owner.clone();
         let summary = owner.lock().unwrap().summary.clone().unwrap();
         let reconnects = owner.clone();

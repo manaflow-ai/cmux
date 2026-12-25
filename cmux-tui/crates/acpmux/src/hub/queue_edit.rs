@@ -13,6 +13,11 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+/// `MUX_STEP_NOW`'s `held` when Claude's adapter did not stop the step because a foreground
+/// subagent runs in it (`claude_stdio/outbound.rs`, `interrupt_ends_work`): Send now moves that
+/// work to the background instead (`step_now`).
+const HELD_FOREGROUND_WORK: &str = "foreground_work";
+
 /// How long Send now waits for the agent to stop its step for a steer.
 const STEP_NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -23,10 +28,24 @@ mod withdraw;
 #[path = "queue_text.rs"]
 mod queue_text;
 
-/// The Full-access machine an edited prompt keeps (`PromptRun::full_access_device`): its own,
-/// only when the edit comes from that same machine.
-fn same_device(run: Option<&str>, editor: Option<&str>) -> Option<String> {
-    run.filter(|d| editor == Some(*d)).map(str::to_owned)
+/// Who a waiting prompt runs for (`PromptRun::full_access_device`) under `control` once `editor`
+/// sends it now or approves it: a Web one keeps its Full-access machine only when that same
+/// machine does; a Local one stays the phone served as the app's that sent it, else is the
+/// editor's, so a phone's words run as the app only while its Full access holds.
+fn same_device(control: Control, run: Option<&str>, editor: Option<&str>) -> Option<String> {
+    match control {
+        Control::Local => run.or(editor).map(str::to_owned),
+        _ => run.filter(|d| editor == Some(*d)).map(str::to_owned),
+    }
+}
+
+/// [`same_device`] of a prompt `editor` rewrote: a Local one's words are its editor's now, the
+/// phone served as the app or none (the Mac app).
+fn edited_device(control: Control, run: Option<&str>, editor: Option<&str>) -> Option<String> {
+    match control {
+        Control::Local => editor.map(str::to_owned),
+        _ => same_device(control, run, editor),
+    }
 }
 
 /// Whether the waiting prompt `prompt_id` is one of the agent's own slash commands: its first
@@ -75,10 +94,11 @@ impl PromptRun {
         trust_gate: bool,
         device: Option<&str>,
     ) -> PromptRun {
+        let strict = stricter(self.control, control);
         PromptRun {
-            control: stricter(self.control, control),
+            control: strict,
             trust_gate: self.trust_gate || trust_gate,
-            full_access_device: same_device(self.full_access_device.as_deref(), device),
+            full_access_device: same_device(strict, self.full_access_device.as_deref(), device),
             ..self.clone()
         }
     }
@@ -334,9 +354,23 @@ impl Hub {
                 let stops = op == "steer"
                     && !session.steering.load(Ordering::SeqCst)
                     && !session.compacting.load(Ordering::SeqCst);
-                let sent = if session.turn().is_some()
-                    && (stops || queued_agent_command(session, prompt_id))
-                {
+                // Preserve the existing row during a conditional
+                // yield. Dequeue and resubmit leaves a crash window
+                // and may turn this click into another full Stop.
+                let target = session.turn();
+                let claim = match &target {
+                    Some(t) => session.await_correction(&t.turn_id).await?,
+                    None => None,
+                };
+                let sent = if target.is_some() && claim.is_none() {
+                    self.put_next_as(
+                        session,
+                        prompt_id,
+                        editor,
+                        Some((control, trust_gate, device)),
+                    )?
+                    .then_some("next")
+                } else if target.is_some() && (stops || queued_agent_command(session, prompt_id)) {
                     self.interrupt_for_queued(session, prompt_id, editor).await?
                 } else {
                     match self.send_queued_now(session, prompt_id, control, device, editor)? {
@@ -442,7 +476,11 @@ impl Hub {
                 agent: None,
                 class: None,
                 supersede: None,
-                full_access_device: same_device(q.run.full_access_device.as_deref(), device),
+                full_access_device: edited_device(
+                    stricter(q.run.control, control),
+                    q.run.full_access_device.as_deref(),
+                    device,
+                ),
                 message_id: None,
                 message_sender: None,
             });
@@ -454,7 +492,7 @@ impl Hub {
             }
             (q.turn_id.clone(), q.run.clone(), text, again.then_some(q.revision), was)
         };
-        let mut msg = json!({"promptId": prompt_id, "turnId": turn_id, "text": text, "prompt": run.blocks, "control": run.control.as_str(), "trustGate": run.trust_gate});
+        let mut msg = json!({"promptId": prompt_id, "turnId": turn_id, "text": text, "prompt": run.blocks, "control": run.control.as_str(), "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(run.control, run.full_access_device.as_deref())});
         if let Some(revision) = revision {
             msg.set("awaitingOwner", json!(true));
             msg.set("revision", json!(revision));
@@ -546,7 +584,7 @@ impl Hub {
             };
             // The steer runs under the stricter rules of the prompt and of who sent it now.
             let control = stricter(waiting.run.control, control);
-            let device = same_device(waiting.run.full_access_device.as_deref(), device);
+            let device = same_device(control, waiting.run.full_access_device.as_deref(), device);
             self.check_steer(session, control, device.as_deref())?;
             {
                 let mut queue =
@@ -573,15 +611,65 @@ impl Hub {
                     message_sender: q.run.message_sender.clone(),
                 };
                 (q.run, q.steer) = (Arc::new(run), true);
+                // Stop and dequeue both sample the click while holding
+                // the row lock. They must never see half of a Send now.
+                let mut now =
+                    session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                now.step.insert(prompt_id.to_owned());
             }
-            let mut now =
-                session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            now.step.insert(prompt_id.to_owned());
-            drop(now);
             session.queue_moved.notify_waiters();
             return Ok(Some("steer"));
         }
         Ok(self.put_next(session, prompt_id, editor)?.then_some("next"))
+    }
+
+    /// Puts a waiting prompt sent now at the head of the queue; a failed turn no longer holds
+    /// it, nor does the turn it stops. False when it no longer waits; `queue.not_author` when
+    /// `editor` did not send it (`author.rs`).
+    pub(super) fn put_next(
+        &self,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        editor: crate::author::Editor<'_>,
+    ) -> Result<bool, RpcError> {
+        self.put_next_as(session, prompt_id, editor, None)
+    }
+
+    fn put_next_as(
+        &self,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        editor: crate::author::Editor<'_>,
+        actor: Option<(Control, bool, Option<&str>)>,
+    ) -> Result<bool, RpcError> {
+        {
+            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(from) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
+                return Ok(false);
+            };
+            let Some(item) = queue.get(from) else { return Ok(false) };
+            crate::author::may_change(editor, item.sender())?;
+            // Checked under the lock that moves it (`queue_approve.rs`).
+            super::queue::released(item)?;
+            // Only the last prompt sent now: one sent before it is a queued prompt again.
+            queue.iter_mut().for_each(|q| q.sent_now = false);
+            let mut q = queue.remove(from);
+            (q.held, q.sent_now) = (false, true);
+            let mut msg = json!({"promptId":prompt_id,"next":true});
+            if let Some((control, gate, device)) = actor {
+                q.run = Arc::new(q.run.restricted(control, gate, device));
+                msg.set("promptTurnId", json!(q.turn_id));
+                msg.set("updatedRun",json!({"control":q.run.control.as_str(),"trustGate":q.run.trust_gate,"phoneAsApp":self.phone_record(q.run.control,q.run.full_access_device.as_deref())}));
+                q.steer = false;
+                session.queue_during_yield(prompt_id);
+            }
+            queue.insert(0, q);
+            let order: Vec<String> = queue.iter().map(|q| q.prompt_id.clone()).collect();
+            msg.set("order", json!(order));
+            self.append(session, "mux", "queue_order", msg);
+        }
+        session.queue_moved.notify_waiters();
+        Ok(true)
     }
 
     /// `interrupt`: a waiting prompt goes next and the running turn stops, whether or not its
@@ -632,10 +720,25 @@ impl Hub {
         else {
             return Ok(Some("steer"));
         };
-        let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
+        let ask = child.request(method::MUX_STEP_NOW, step_now_params(session, &sid, prompt_id));
         let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
-        let stopped = matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true);
-        Ok(Some(if stopped { "now" } else { "steer" }))
+        if matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true) {
+            return Ok(Some("now"));
+        }
+        // The step did not stop because a foreground subagent runs in it (Claude Code's interrupt
+        // would end it): Send now still means now. That work goes to the background, where it
+        // runs on, and the agent reads the steer at once. Before, nothing moved, the answer was
+        // `steer` (taken), the button went away and the message sat unread until the subagent
+        // ended (Leo, 2026-12-13: "the send now button currently isn'tworking").
+        let held = matches!(&answer, Ok(Ok(v))
+            if v["held"] == HELD_FOREGROUND_WORK);
+        if held
+            && session.backgrounds_work.load(Ordering::SeqCst)
+            && self.move_blocking_work(session, &child, std::time::Duration::ZERO, true).await > 0
+        {
+            return Ok(Some("now"));
+        }
+        Ok(Some("steer"))
     }
 
     /// `withdraw`: takes back a steer the agent has not read yet (the X on its row), so the
@@ -674,6 +777,24 @@ impl Hub {
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         Ok(matches!(&answer, Ok(v) if v["withdrawn"] == true))
+    }
+}
+
+/// `MUX_STEP_NOW`'s params for the steer `prompt_id`: `_meta.personSteerNow` when it is the
+/// person's own words, so the agent is told no one asked for the stop only when no one did
+/// (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`; Leo, 2026-12-01: "this is false stop
+/// attribution").
+pub(super) fn step_now_params(session: &Session, sid: &str, prompt_id: &str) -> Value {
+    let persons = session
+        .steer_now
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .persons
+        .contains(prompt_id);
+    if persons {
+        json!({"sessionId": sid, "_meta": {(crate::claude_stdio::PERSON_STEER_NOW): true}})
+    } else {
+        json!({"sessionId": sid})
     }
 }
 

@@ -42,10 +42,15 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "ExpectAgent": "SendExpectAgent",
     "LayoutSizeWire": "LayoutSizeValue",
     "cmd_workspaces::KnownTree": "ListWorkspacesKnown",
+    "KnownPersonal": "ListPersonalKnown",
+    "list_workspaces_snapshot::SnapshotParam": "ListWorkspacesSnapshot",
     "list_workspaces_delta::DeltaCursor": "ListWorkspacesSince",
+    "list_workspaces_delta::have::Have": "ListWorkspacesHave",
     "frontend_browser_history::FirstTabParams": "WorkspaceFirstTab",
     "crate::command_context::Intent": "TerminalCommandContextIntent",
     "crate::remote_host::AppPermissions": "RemoteHostAppPermissions",
+    "crate::SplitSizingPolicy": "SplitSizingPolicy",
+    "crate::CloseSizingPolicy": "CloseSizingPolicy",
 }
 
 # Request fields the server takes as raw JSON and then decodes element by
@@ -70,9 +75,17 @@ class SdkSchemaError(ValueError):
 class RuntimeField:
     """One top-level request field decoded by the Rust protocol server."""
 
-    __slots__ = ("rust_type", "attributes")
+    __slots__ = ("rust_name", "wire_name", "rust_type", "attributes")
 
-    def __init__(self, rust_type: str, attributes: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        rust_name: str,
+        wire_name: str,
+        rust_type: str,
+        attributes: tuple[str, ...],
+    ) -> None:
+        self.rust_name = rust_name
+        self.wire_name = wire_name
         self.rust_type = rust_type
         self.attributes = attributes
 
@@ -181,14 +194,21 @@ def _parse_rust_fields(body: str, label: str) -> dict[str, RuntimeField]:
         field = re.fullmatch(r"(?:pub(?:\((?:crate|super|self|in [a-z_:]+)\))? )?([a-z][A-Za-z0-9_]*): (.+),", line)
         if not field:
             fail(f"cannot parse {label} line {line!r}")
-        name, rust_type = field.groups()
-        if name in fields:
-            fail(f"duplicate {label} field {name!r}")
+        rust_name, rust_type = field.groups()
+        rename = re.search(r'\brename\s*=\s*"([^"]+)"', " ".join(attributes))
+        wire_name = rename.group(1) if rename else rust_name
+        if wire_name in fields:
+            fail(f"duplicate {label} field {wire_name!r}")
         # `#[serde(skip)]` is never read from the wire: the field is state of the
         # handler, not a part of the request.
         skipped = any(part.strip() == "skip" for value in attributes for part in value.split(","))
         if not skipped:
-            fields[name] = RuntimeField(rust_type, tuple(attributes))
+            fields[wire_name] = RuntimeField(
+                rust_name,
+                wire_name,
+                rust_type,
+                tuple(attributes),
+            )
         attributes.clear()
     if attributes:
         fail(f"orphan serde attributes in {label}")
@@ -333,6 +353,11 @@ def _runtime_field_aliases(field: RuntimeField) -> set[str]:
     aliases: set[str] = set()
     for attribute in field.attributes:
         aliases.update(re.findall(r'\balias\s*=\s*"([^"]+)"', attribute))
+    # A renamed Rust member commonly keeps its old member name as a serde
+    # alias for backwards compatibility. That implementation spelling is not
+    # part of the SDK's canonical wire contract, whose field name is `rename`.
+    if field.rust_name != field.wire_name:
+        aliases.discard(field.rust_name)
     return aliases
 
 
@@ -358,6 +383,8 @@ def _runtime_type_shape(rust_type: str) -> str:
         return f"ref<{sdk_type}>"
     scalars = {
         "String": "string",
+        # A path field is a JSON string on the wire.
+        "PathBuf": "string",
         "bool": "boolean",
         "i32": "int32",
         "u16": "uint16",

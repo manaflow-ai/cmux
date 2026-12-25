@@ -63,11 +63,9 @@ final class ServerReachService {
 
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
-         linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = { nil }, cli: URL? = nil,
+         linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = ServerReachService.noLinkPeers, cli: URL? = nil,
          linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
-        self.linkSetupFile = linkSetupFile
-        self.makeWatcher = makeWatcher
-        self.cli = cli
+        (self.linkSetupFile, self.makeWatcher, self.cli) = (linkSetupFile, makeWatcher, cli)
         self.machines = machines
         self.mainWork = mainWork
         self.call = call
@@ -78,6 +76,7 @@ final class ServerReachService {
         self.linkPeers = linkPeers
     }
 
+    static func noLinkPeers() async -> ServerReachPlan.LinkPeers? { nil }
     func start() {
         let machines = machines, signedInUser = signedInUser
         observers.append(Task { [weak self] in
@@ -257,7 +256,7 @@ final class ServerReachService {
     func restore(_ records: [SessionRecord]) {
         guard signedInUser() != nil else { return }
         for record in records {
-            guard let fields = record.transport.flatMap(SSHService.fields), let reach = ServerReach(transportFields: fields),
+            guard let fields = record.transport.flatMap(\.stringFields), let reach = ServerReach(transportFields: fields),
                   !removed.contains(reach.hostID), machines.server(reach.machineID) == nil else { continue }
             // A `unix` record restores only this Mac's own brain socket.
             if case .unix(let path) = reach.route, path != local()?.brainSocket { continue }
@@ -319,7 +318,7 @@ final class ServerReachService {
 
     private func recordID(for reach: ServerReach) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(SSHService.fields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
+            record.transport.flatMap(\.stringFields).flatMap(ServerReach.init(transportFields:))?.hostID == reach.hostID
         }?.id
     }
 

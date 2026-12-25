@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "A session's event log as content-addressed zstd segments: 13x smaller, any range or tool result read back in milliseconds, a move ships only the chunks the other side lacks"
+autotests = false
 
 [lints]
 workspace = true
@@ -22,3 +23,18 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 zstd.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "grow_duress"
+path = "tests/grow_duress.rs"
+
+[[test]]
+name = "encode_workers"
+path = "tests/encode_workers.rs"

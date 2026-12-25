@@ -186,7 +186,7 @@ impl RemoteSession {
         // how we were installed, so it can translate for us or name our
         // update command when it refuses (server/api_revision_wire.rs).
         if ident.get("api_revision").is_some() {
-            use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+            use crate::version_report::{InstallChannel, distribution_version};
             client_info.set(
                 "api_revision",
                 json!(
@@ -194,7 +194,7 @@ impl RemoteSession {
                         .unwrap_or_else(|| cmux_tui_core::server::api_revision_range().0)
                 ),
             );
-            client_info.set("version", json!(DISTRIBUTION_VERSION));
+            client_info.set("version", json!(distribution_version()));
             client_info.set("install", json!(InstallChannel::current().as_str()));
         }
         if let Some(hostname) = local_hostname() {
@@ -218,10 +218,10 @@ impl RemoteSession {
         }
         if self.supports_capability(SHARED_SIZING_CAPABILITY) {
             // Join shared sizing as a terminal client named after this host,
-            // like the Mac and iPhone (docs/shared-terminal-sizing.md).
+            // like the Mac and mobile clients (docs/shared-terminal-sizing.md).
             negotiated.push(SHARED_SIZING_CAPABILITY);
             // The sizing labels read every device kind (an unknown one is
-            // "Device"), so the host may send linux and windows as they are.
+            // "Device"), so the host may send linux, windows and Android as they are.
             if self.supports_capability(OPEN_DEVICE_KINDS_CAPABILITY) {
                 negotiated.push(OPEN_DEVICE_KINDS_CAPABILITY);
             }

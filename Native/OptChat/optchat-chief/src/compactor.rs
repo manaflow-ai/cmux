@@ -1,4 +1,5 @@
-//! The compactor's model through acpmux (as mux/host/src/compactor.ts does):
+//! A configured Morph Ultra provider can answer text-only compactions
+//! directly (see `morph`). The other routes run through acpmux:
 //! the team subrouter serves Claude Code clients and answers raw Messages
 //! API calls with 429, so on the subrouter each node is built by the normal
 //! harness (claude-sr) in its own acpmux session, never by a request that
@@ -28,10 +29,16 @@
 //! use. At most COMPACTOR_SESSIONS sessions live at once across the main and fallback
 //! compactors (one `Slots` gate).
 
+mod morph;
+pub(crate) use morph::DirectModels;
+pub use morph::ReviewAccount;
+pub(crate) use morph::configured_models;
+pub(crate) use morph::opencode_turn_models;
+
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -123,6 +130,8 @@ pub struct CompactorSpec {
     /// Where the slot working directories live (`<work>/slot-<k>`): outside
     /// the home, so no CLAUDE.md of a parent directory loads.
     pub work: PathBuf,
+    /// Actual turn working directory for Pi project account checks.
+    pub turn_session: PathBuf,
     /// Claude Code configuration directories a node's transcript may land
     /// in (under `projects/`), each cleaned when the node ends: the
     /// compactor's own `CLAUDE_CONFIG_DIR`, and the user's Claude home,
@@ -152,19 +161,17 @@ pub struct CompactorSpec {
     pub user_env: BTreeMap<String, String>,
     /// Sessions at the fast service tier (`compactor_speed` fast).
     pub fast: bool,
+    /// Added to a slot for its preset, working directory and codex home:
+    /// each family compaction follows has its own range
+    /// (`compactor_presets_at`), on the same `Slots` gate.
+    pub slot_offset: usize,
 }
 
-/// Compactor sessions that live at once across the main and fallback
-/// compactors (one `Slots` gate): fewer than the core's `JOBS` (64), which
-/// the other calls wait behind. Each session is a Claude Code process
-/// (about 200-400 MB), and every node of one Chief goes to one sticky
-/// subrouter account, whose subscription limits concurrent requests; 16
-/// keeps both bounded while a burst still runs 2x the old width.
-pub const COMPACTOR_SESSIONS: usize = 16;
+/// Bound both the live sessions and the requests prepared for them.
+/// The host reduces new admissions to two during an interactive turn.
+/// OPTCHAT_COMPACTOR_SESSIONS still sets the idle width (1..=JOBS).
+pub const COMPACTOR_SESSIONS: usize = 4;
 
-/// The compactor sessions this host runs: `OPTCHAT_COMPACTOR_SESSIONS`
-/// (1 to the core's JOBS, 64), else `COMPACTOR_SESSIONS`. For measuring an
-/// import at other widths; the default stays 16 until those numbers are in.
 pub fn compactor_sessions() -> usize {
     compactor_sessions_from(std::env::var("OPTCHAT_COMPACTOR_SESSIONS").ok().as_deref())
 }
@@ -260,8 +267,56 @@ impl IdleTimer for ThreadTimer {
 /// and the fallback compactor. Each slot has its own working directory, so a
 /// node's Claude Code project directory holds only that node's transcript.
 pub struct Slots {
+    /// Routes the Chief switches between share the provider's quota.
+    budgets: morph::Budgets,
     state: Mutex<SlotState>,
     freed: Condvar,
+    /// Whether the machine is over budget now (`machine_limits`): while it
+    /// is, at most `OVER_BUDGET_SESSIONS` nodes work and no warm session
+    /// starts.
+    over_budget: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Compactor sessions at work while the machine is over budget (CPUs at
+/// least 90% busy, or memory pressure): on 2026-12-07 a Chief on a 15-core
+/// Mac at load 66-370 ran up to 16 Claude Code compactor sessions at once;
+/// 90 of 244 nodes hit `CALL_TIMEOUT` (300 s) with no prompt sent, sessions
+/// took up to 139 s to start, and the Chief's own turns slowed with the
+/// machine (one took 167 s for 6 tool calls). Two keep the summaries
+/// moving without adding 14 processes to a machine that is already full.
+pub const OVER_BUDGET_SESSIONS: usize = crate::machine_limits::FLOOR;
+
+/// How often a node waiting behind the over-budget width reads the load
+/// again (a freed slot wakes it sooner).
+const BUDGET_RECHECK: Duration = Duration::from_secs(5);
+
+/// Nodes that may hold a session now: `max_active`, or while the machine
+/// is over budget no more than `OVER_BUDGET_SESSIONS` (never below 1).
+pub fn session_width(max_active: usize, over_budget: bool) -> usize {
+    if over_budget {
+        max_active.clamp(1, OVER_BUDGET_SESSIONS)
+    } else {
+        max_active
+    }
+}
+
+/// This machine over budget (`machine_limits::over_budget`), read at most
+/// once per `BUDGET_RECHECK` (a few sysctls).
+fn machine_over_budget() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, over)) = *last
+        && at.elapsed() < BUDGET_RECHECK
+    {
+        return over;
+    }
+    let over = crate::machine_limits::this_machine().is_some_and(|m| {
+        crate::machine_limits::over_budget(m, crate::machine_limits::load_now()).is_some()
+    });
+    *last = Some((Instant::now(), over));
+    over
 }
 
 #[derive(Default)]
@@ -276,10 +331,19 @@ struct SlotState {
     max_active: usize,
     /// Warm sessions, each holding its slot, waiting for a node.
     warm: Vec<Warm>,
+    /// The first user of each warm name range reaps abandoned sessions.
+    /// All models and tiers on that range must finish that sweep before use.
+    sweeps: HashMap<(String, usize), Arc<std::sync::Once>>,
     /// Warm sessions being started (their slots held).
     warming: usize,
     /// Nodes blocked in `acquire`.
     waiting: usize,
+    queue: WaitQueue,
+}
+
+/// Both session slots and text requests prefer new chat work to imports.
+#[derive(Default)]
+struct WaitQueue {
     /// Tickets of the nodes waiting in `acquire`, oldest first: the chat's
     /// own nodes (foreground) and imported ones (background).
     queues: [std::collections::VecDeque<u64>; 2],
@@ -293,7 +357,14 @@ struct SlotState {
 /// imported node waits; the next goes to the import, so it never starves.
 const BACKGROUND_EVERY: usize = 4;
 
-impl SlotState {
+impl WaitQueue {
+    fn join(&mut self, q: usize) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.queues[q].push_back(ticket);
+        ticket
+    }
+
     /// Whether ticket `t` of queue `q` (0 foreground, 1 background) is the
     /// one to take the next session: the oldest of its queue; foreground
     /// first, except every `BACKGROUND_EVERY`-th hand-out while a
@@ -353,14 +424,26 @@ impl Slots {
     /// the background (`rewarm`), and a waiting node takes a ready one, so
     /// its prompt does not wait for a Claude Code start (about 3.7 s).
     pub fn with_spares(jobs: usize, spares: usize) -> Arc<Slots> {
+        Slots::with_budget(jobs, spares, Box::new(machine_over_budget))
+    }
+
+    /// `with_spares`, with `over_budget` saying whether the machine is over
+    /// budget now (tests set it; the host reads `machine_limits`).
+    pub fn with_budget(
+        jobs: usize,
+        spares: usize,
+        over_budget: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Arc<Slots> {
         let jobs = jobs.max(1);
         Arc::new(Slots {
+            budgets: morph::Budgets::default(),
             state: Mutex::new(SlotState {
                 free: vec![true; jobs + spares],
                 max_active: jobs,
                 ..SlotState::default()
             }),
             freed: Condvar::new(),
+            over_budget,
         })
     }
 
@@ -379,12 +462,12 @@ impl Slots {
     fn acquire(&self, key: Option<u64>, foreground: bool) -> Acquired {
         let q = usize::from(!foreground);
         let mut st = self.lock();
-        let t = st.next_ticket;
-        st.next_ticket += 1;
-        st.queues[q].push_back(t);
+        let t = st.queue.join(q);
         st.waiting += 1;
         let got = loop {
-            if st.active < st.max_active && st.turn(q, t) {
+            let width = session_width(st.max_active, (self.over_budget)());
+            let capped = width < st.max_active;
+            if st.active < width && st.queue.turn(q, t) {
                 let got = if let Some(key) = key
                     && let Some(k) = st.warm.iter().position(|w| w.key == key)
                 {
@@ -399,15 +482,23 @@ impl Slots {
                         .map(|k| Acquired::Stale(st.warm.remove(k)))
                 };
                 if let Some(got) = got {
-                    st.took(q);
+                    st.queue.took(q);
                     st.active += 1;
                     break got;
                 }
             }
-            st = self
-                .freed
-                .wait(st)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Held back by the load: read it again soon, as no slot may
+            // free for minutes.
+            st = if capped {
+                self.freed
+                    .wait_timeout(st, BUDGET_RECHECK)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0
+            } else {
+                self.freed
+                    .wait(st)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
         };
         st.waiting -= 1;
         drop(st);
@@ -424,6 +515,10 @@ impl Slots {
     fn rewarm(&self, max: usize) -> bool {
         let mut st = self.lock();
         if st.warm.len() + st.warming >= max {
+            return false;
+        }
+        // No Claude Code started ahead on a machine over budget.
+        if (self.over_budget)() {
             return false;
         }
         // Without spare slots a warm session takes a node's slot: none
@@ -491,10 +586,21 @@ impl Slots {
         self.give_slot(k, false);
     }
 
-    /// Every warm session, for ending them.
-    fn drain_warm(&self) -> Vec<Warm> {
+    /// Whether a warm session with id `id` is currently held in the pool
+    /// (so another same-family compactor's `reap_warm` never kills a live one).
+    fn holds_warm(&self, id: &str) -> bool {
+        self.lock().warm.iter().any(|w| w.id == id)
+    }
+
+    /// Takes the warm sessions `mine` says are the caller's, their slots
+    /// freed: the compactors of other routes share these slots
+    /// (compactor_follow.rs).
+    fn drain_warm_where(&self, mine: impl Fn(&Warm) -> bool) -> Vec<Warm> {
         let mut st = self.lock();
-        let warm = std::mem::take(&mut st.warm);
+        let (warm, kept) = std::mem::take(&mut st.warm)
+            .into_iter()
+            .partition(|w| mine(w));
+        st.warm = kept;
         for w in &warm {
             if let Some(slot) = st.free.get_mut(w.slot) {
                 *slot = true;
@@ -520,6 +626,11 @@ struct Live {
     ours: bool,
     /// The route (harness) the session runs on.
     route: String,
+    /// Capture the requested model at start, before a fallback can change it.
+    model: Option<String>,
+    /// The last model named by the harness, which may have resolved an alias.
+    served_model: Option<String>,
+    purpose: Option<crate::brain::reaction_wake::JudgePurpose>,
     opened: Instant,
     prompts: u32,
     /// Token use the harness reported, summed over the node's prompts.
@@ -571,14 +682,22 @@ impl Timing {
 
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// The harness and model one node runs on instead of the compactor's.
-type NodeOverride = (Option<String>, Option<String>);
+/// The harness, model, and optional effort one node runs on instead of the compactor's.
+#[derive(Clone, Debug)]
+struct NodeOverride {
+    purpose: crate::brain::reaction_wake::JudgePurpose,
+    harness: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+}
 
 pub struct AcpmuxCompactor {
     port: Arc<dyn AgentPort>,
     spec: CompactorSpec,
     slots: Arc<Slots>,
     live: Mutex<HashMap<NodeId, Live>>,
+    /// Text-only compaction can use the configured provider without an agent.
+    morph: Option<morph::Morph>,
     /// Slots a node keeps across its fresh size retry (`retire`): the retry
     /// is part of the same job, so it never queues behind waiting nodes.
     held: Mutex<HashMap<NodeId, usize>>,
@@ -609,7 +728,7 @@ pub struct AcpmuxCompactor {
     /// until when it is (`with_alternate_harness`).
     alternate: Option<String>,
     exhausted_until: Mutex<Option<Instant>>,
-    reaped: AtomicBool,
+    sweep: Arc<std::sync::Once>,
     /// Probe sessions this host started: each gets its own name (cx-oqnw3).
     probes: std::sync::atomic::AtomicU64,
     /// This compactor, when shared (`shared`): a warm session then starts on
@@ -634,12 +753,19 @@ impl AcpmuxCompactor {
         spec: CompactorSpec,
         slots: Arc<Slots>,
     ) -> AcpmuxCompactor {
-        let model = Mutex::new(spec.model.clone());
+        let model = Mutex::new(sanitize_model_for_family(spec.family, spec.model.clone()));
+        let sweep = slots
+            .lock()
+            .sweeps
+            .entry((spec.name.clone(), spec.slot_offset))
+            .or_insert_with(|| Arc::new(std::sync::Once::new()))
+            .clone();
         AcpmuxCompactor {
             port,
             spec,
             slots,
             live: Mutex::new(HashMap::new()),
+            morph: None,
             held: Mutex::new(HashMap::new()),
             prompts: AtomicU64::new(0),
             flight: crate::single_flight::SingleFlight::new(),
@@ -656,7 +782,7 @@ impl AcpmuxCompactor {
             alternate: None,
             exhausted_until: Mutex::new(None),
             warm: 0,
-            reaped: AtomicBool::new(false),
+            sweep,
             probes: std::sync::atomic::AtomicU64::new(0),
             me: std::sync::Weak::new(),
             log: None,
@@ -693,7 +819,7 @@ impl AcpmuxCompactor {
                 if me.work.load(Ordering::SeqCst) != seen || !me.slots.idle() {
                     return;
                 }
-                let warm = me.slots.drain_warm();
+                let warm = me.slots.drain_warm_where(|w| me.owns(w));
                 if !warm.is_empty() {
                     me.say(&format!(
                         "compactor: no work for {} s, ending {} warm session(s)",
@@ -724,7 +850,7 @@ impl AcpmuxCompactor {
     /// The model to build with when the account cannot use `spec.model`
     /// (None: the harness's default model).
     pub fn with_model_fallback(mut self, model: Option<String>) -> AcpmuxCompactor {
-        self.model_fallback = Some(model);
+        self.model_fallback = Some(sanitize_model_for_family(self.spec.family, model));
         self
     }
 
@@ -768,7 +894,7 @@ impl AcpmuxCompactor {
     /// The compactor shared, as the host holds it: a node's slot then warms
     /// up on its own thread, after the node's line is returned.
     pub fn shared(self) -> Arc<AcpmuxCompactor> {
-        let mut compactor = self;
+        let mut compactor = self.with_text_provider();
         Arc::new_cyclic(|me| {
             compactor.me = me.clone();
             compactor
@@ -814,7 +940,7 @@ impl AcpmuxCompactor {
                 "node": node.name(),
                 "route": route,
                 "status": optchat_host::error_class(&error.message).map(|c| c.status),
-                "retry_after_s": optchat_host::capacity_wait(&error.message).map(|w| w.as_secs()),
+                "retry_after_s": error.retry_after.or_else(|| optchat_host::capacity_wait(&error.message)).map(|w| w.as_secs()),
                 "failover": failed_over.then(|| self.alternate.clone()).flatten(),
             }),
         );
@@ -924,7 +1050,7 @@ impl AcpmuxCompactor {
         if self.spec.family != Family::Codex {
             return;
         }
-        let dir = codex_slot_home(&self.spec.codex_home, slot);
+        let dir = codex_slot_home(&self.spec.codex_home, slot + self.spec.slot_offset);
         if let Err(e) = wipe_codex_home(&dir) {
             self.say(&format!(
                 "emptying the compactor's CODEX_HOME {}: {e}",
@@ -941,21 +1067,25 @@ impl AcpmuxCompactor {
     fn slot_dir(&self, slot: usize, ttl: CacheTtl, ours: bool) -> io::Result<PathBuf> {
         private_dir(&self.spec.work)?;
         let dir = if self.claude() {
-            self.spec.work.join(format!("slot-{slot}"))
+            self.spec
+                .work
+                .join(format!("slot-{}", slot + self.spec.slot_offset))
         } else {
             self.spec.work.join("shared")
         };
         private_dir(&dir)?;
-        // Project settings: the only settings claude-sr is sure to read
-        // (sr resets CLAUDE_CONFIG_DIR, so the preset's user settings are
-        // not), and the ones that take denied tools off the model's list.
-        std::fs::create_dir_all(dir.join(".claude"))?;
-        write_settings_for(
-            &dir.join(".claude").join("settings.json"),
-            ttl,
-            ours,
-            &self.spec.user_env,
-        )?;
+        if self.claude() {
+            // Project settings: the only settings claude-sr is sure to read
+            // (sr resets CLAUDE_CONFIG_DIR, so the preset's user settings are
+            // not), and the ones that take denied tools off the model's list.
+            std::fs::create_dir_all(dir.join(".claude"))?;
+            write_settings_for(
+                &dir.join(".claude").join("settings.json"),
+                ttl,
+                ours,
+                &self.spec.user_env,
+            )?;
+        }
         std::fs::canonicalize(&dir)
     }
 
@@ -971,6 +1101,7 @@ impl AcpmuxCompactor {
         std::hash::Hash::hash(&self.model(), &mut h);
         // ...and the route it started on.
         std::hash::Hash::hash(&self.harness(), &mut h);
+        std::hash::Hash::hash(&self.spec.fast, &mut h);
         std::hash::Hasher::finish(&h)
     }
 
@@ -990,13 +1121,29 @@ impl AcpmuxCompactor {
         // (harness_gate), checked before a slot is taken.
         let admitted = self.admit(node)?;
         let overridden = self.node_override(node);
-        let model = overridden
-            .clone()
-            .and_then(|(_, m)| m)
-            .or_else(|| self.model());
+        // An unselected Pi review means the adapter's own default.
+        // A model or effort pinned for summaries (including a direct
+        // HTTP selector) is not a default for a deny-all review.
+        let pi_review = overridden.as_ref().is_some_and(|ov| {
+            matches!(
+                ov.purpose,
+                crate::brain::reaction_wake::JudgePurpose::MemoryReview
+            ) && ov.harness.as_deref().unwrap_or(&self.spec.harness) == "pi"
+        });
+        let chosen = overridden
+            .as_ref()
+            .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()));
+        let model = if pi_review {
+            chosen
+        } else {
+            sanitize_model_for_family(self.spec.family, chosen.or_else(|| self.model()))
+        };
         self.work.fetch_add(1, Ordering::SeqCst);
         self.reap_warm();
-        let route = self.harness();
+        let route = overridden
+            .as_ref()
+            .and_then(|ov| ov.harness.clone())
+            .unwrap_or_else(|| self.harness());
         let key = self.warm_key(system, ttl, ours);
         let asked = Instant::now();
         let kept = self
@@ -1035,8 +1182,23 @@ impl AcpmuxCompactor {
                     Acquired::Slot(k) => k,
                     Acquired::Warm(_) => unreachable!(),
                 };
+                let effort = overridden.as_ref().and_then(|ov| ov.effort.clone());
+                let effort = if pi_review {
+                    effort
+                } else {
+                    effort.or_else(|| self.spec.effort.clone())
+                };
                 let name = self.session_name(node);
-                match self.start(slot, &name, system, &admitted, ttl, ours, model.clone()) {
+                match self.start(
+                    slot,
+                    &name,
+                    system,
+                    &admitted,
+                    ttl,
+                    ours,
+                    model.clone(),
+                    effort,
+                ) {
                     Ok((id, cwd, preset)) => (id, slot, cwd, preset),
                     Err(e) => {
                         self.slots.give(slot);
@@ -1059,6 +1221,9 @@ impl AcpmuxCompactor {
                     system: system.map(str::to_owned),
                     ours,
                     route,
+                    model,
+                    served_model: None,
+                    purpose: overridden.map(|choice| choice.purpose),
                     opened: Instant::now(),
                     prompts: 0,
                     usage: None,
@@ -1078,7 +1243,7 @@ impl AcpmuxCompactor {
     fn admit(&self, node: NodeId) -> Result<crate::harness_gate::Admitted, ModelError> {
         let harness = self
             .node_override(node)
-            .and_then(|(h, _)| h)
+            .and_then(|ov| ov.harness)
             .unwrap_or_else(|| self.harness());
         let refused = |reason: String, setup: bool| {
             self.say(&format!("compactor node {}: {reason}", node.name()));
@@ -1115,11 +1280,12 @@ impl AcpmuxCompactor {
         ttl: CacheTtl,
         ours: bool,
         model: Option<String>,
+        effort: Option<String>,
     ) -> Result<(String, PathBuf, String), ModelError> {
         let cwd = self.slot_dir(slot, ttl, ours).map_err(|e| {
             ModelError::new(format!("creating the compactor's working directory: {e}"))
         })?;
-        let preset = slot_preset(&self.spec.preset, slot);
+        let preset = slot_preset(&self.spec.preset, slot + self.spec.slot_offset);
         // A slot preset acpmux did not install: no session ever starts, so
         // this is a setup error at once (no turn waits on its retries).
         // One refresh first: the install at connect may have failed for now.
@@ -1152,13 +1318,14 @@ impl AcpmuxCompactor {
             Ok(Some(old)) => self.port.end_session(&old),
             _ => self.port.end_session(name),
         };
+        let model = sanitize_model_for_family(self.spec.family, model);
         let mut spec = SessionSpec {
             name: name.to_owned(),
             cwd: cwd.clone(),
             harness: admitted.profile.clone(),
             policy: POLICY.to_owned(),
             model,
-            effort: self.spec.effort.clone(),
+            effort,
             preset: Some(preset.clone()),
             tags: crate::acpmux::chief_tags(&self.spec.chief, crate::acpmux::COMPACTOR_ROLE),
             env: Default::default(),
@@ -1209,14 +1376,31 @@ impl AcpmuxCompactor {
                     }
                 }
             })
-            .map_err(|e| ModelError::new(format!("starting a compactor session: {e}")))?;
+            .map_err(|e| {
+                // An adapter that cannot enforce deny-all cannot be fixed
+                // by retrying or by granting more access in the background.
+                if e.contains("cannot ask before tools") {
+                    ModelError::setup(format!(
+                        "{} cannot run a tool-free summary session. Choose an available API summary model or another harness in Memory summaries.",
+                        admitted.profile
+                    ))
+                } else {
+                    ModelError::new(format!("starting a compactor session: {e}"))
+                }
+            })?;
         Ok((id, cwd, preset))
     }
 
     /// The warm session name of `slot`; a restarted host ends the one a
     /// stopped host left when it starts its own there.
     fn warm_name(&self, slot: usize) -> String {
-        format!("{}-warm-{slot}", self.spec.name)
+        format!("{}-warm-{}", self.spec.name, slot + self.spec.slot_offset)
+    }
+
+    /// Whether this compactor started `w`: its preset is in this
+    /// compactor's slot range (the other routes' compactors share the slots).
+    fn owns(&self, w: &Warm) -> bool {
+        w.preset == slot_preset(&self.spec.preset, w.slot + self.spec.slot_offset)
     }
 
     /// Starts a warm session in `slot` (counted as warming by
@@ -1235,6 +1419,7 @@ impl AcpmuxCompactor {
                 ttl,
                 ours,
                 self.model(),
+                self.spec.effort.clone(),
             )
         });
         match started {
@@ -1253,17 +1438,23 @@ impl AcpmuxCompactor {
         }
     }
 
-    /// Once per host: ends the warm sessions a stopped host left (by name).
+    /// A borrowed warm session is no longer in the idle pool. A second
+    /// sweep after a model switch would mistake it for a previous host's
+    /// orphan. Never hold the slots mutex while talking to the daemon.
     fn reap_warm(&self) {
-        if self.warm == 0 || self.reaped.swap(true, Ordering::SeqCst) {
+        if self.warm == 0 {
             return;
         }
-        let slots = self.slots.lock().free.len();
-        for k in 0..slots {
-            if let Ok(Some(old)) = self.port.find(&self.warm_name(k)) {
-                let _ = self.port.end_session(&old);
+        self.sweep.call_once(|| {
+            let slots = self.slots.lock().free.len();
+            for k in 0..slots {
+                if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
+                    && !self.slots.holds_warm(&old)
+                {
+                    let _ = self.port.end_session(&old);
+                }
             }
-        }
+        });
     }
 
     /// Ends a warm session no node will prompt; its slot stays the caller's.
@@ -1292,6 +1483,28 @@ impl AcpmuxCompactor {
 
     /// One prompt in the node's session; its reply text.
     fn prompt(
+        &self,
+        node: NodeId,
+        session: &str,
+        blocks: Vec<Value>,
+        started: &dyn Fn(),
+    ) -> Result<Reply, ModelError> {
+        // Auxiliary calls and a few retry paths end the session before
+        // call_started records its result. Record failures before teardown.
+        self.prompt_inner(node, session, blocks, started)
+            .inspect_err(|error| {
+                if let Some(live) = self
+                    .live
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_mut(&node)
+                {
+                    live.error = Some(error.message.clone());
+                }
+            })
+    }
+
+    fn prompt_inner(
         &self,
         node: NodeId,
         session: &str,
@@ -1329,7 +1542,7 @@ impl AcpmuxCompactor {
                     }
                 }
                 // Reply drafts are for turns.
-                Ok(TurnSignal::Streamed) => {}
+                Ok(TurnSignal::Streamed | TurnSignal::Handoff) => {}
                 Ok(TurnSignal::Done(answer)) => break answer,
                 Ok(TurnSignal::Lost) | Err(RecvTimeoutError::Disconnected) => {
                     return Err(ModelError::new(
@@ -1357,41 +1570,37 @@ impl AcpmuxCompactor {
         // acpmux answers a refused Claude turn with a JSON-RPC error that
         // carries Claude Code's text (claude_stdio/inbound.rs), never with
         // `stopReason: "refusal"`; both are refusals.
-        let answer = answer.map_err(|e| {
-            if is_refusal_error(&e) {
-                ModelError::refusal(format!("refused: {e}"))
-            } else {
-                ModelError::new(format!("compactor session: {e}"))
-            }
-        })?;
-        self.count(node, &answer);
-        match answer.get("stopReason").and_then(Value::as_str) {
-            Some("refusal") => {
-                return Err(ModelError::refusal(format!("refused: {answer}")));
-            }
-            Some("max_tokens") => return Err(ModelError::new("reply hit max_tokens")),
-            Some("end_turn") | None => {}
-            Some(other) => {
+        let outcome = answer
+            .map_err(|e| {
+                if self.claude() && is_refusal_error(&e) {
+                    ModelError::refusal(format!("refused: {e}"))
+                } else {
+                    ModelError::new(format!("compactor session: {e}"))
+                }
+            })
+            .and_then(|answer| {
+                self.count(node, &answer);
+                match answer.get("stopReason").and_then(Value::as_str) {
+                    Some("refusal") => Err(ModelError::refusal(format!("refused: {answer}"))),
+                    Some("max_tokens") => Err(ModelError::new("reply hit max_tokens")),
+                    Some("end_turn") | None => Ok(()),
+                    Some(other) => Err(ModelError::new(format!(
+                        "the compactor turn stopped early ({other})"
+                    ))),
+                }
+            });
+        // A truncated or cancelled answer may already have a model receipt.
+        // Preserve the stop reason if the session log is also unavailable.
+        let events = match self.port.events(session, before) {
+            Ok(events) => events,
+            Err(error) => {
+                outcome?;
                 return Err(ModelError::new(format!(
-                    "the compactor turn stopped early ({other})"
+                    "reading the compactor reply: {error}"
                 )));
             }
-        }
-        let after = self
-            .live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&node)
-            .map_or(0, |l| l.seq);
-        let events = self
-            .port
-            .events(session, after)
-            .map_err(|e| ModelError::new(format!("reading the compactor reply: {e}")))?;
-        if node == PROBE_NODE {
-            check_isolation(&events).map_err(ModelError::new)?;
-            self.check_model_known(&events);
-        }
-        let mut fold = TurnFold::after(after);
+        };
+        let mut fold = TurnFold::after(before);
         for event in &events {
             fold.apply(event);
         }
@@ -1403,6 +1612,19 @@ impl AcpmuxCompactor {
             .get_mut(&node)
         {
             l.seq = fold.seq();
+            if let Some(model) = fold
+                .requests()
+                .iter()
+                .rev()
+                .find_map(|r| receipt_model(r.model.as_deref()))
+            {
+                l.served_model = Some(model);
+            }
+        }
+        outcome?;
+        if node == PROBE_NODE {
+            check_isolation(&events).map_err(ModelError::new)?;
+            self.check_model_known(&events);
         }
         if let Some(error) = fold.ended().and_then(|e| e.error.clone()) {
             return Err(ModelError::new(format!("compactor turn: {error}")));
@@ -1530,30 +1752,40 @@ impl AcpmuxCompactor {
         let reply = self.first_call(request, Some(&last.retry), started);
         // The retry failed before it opened a session: the slot goes back.
         self.give_held(node);
-        if let Some(old) = old
-            && let Some(l) = self
-                .live
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_mut(&node)
-        {
-            l.opened = old.opened;
-            l.prompts += old.prompts;
-            l.timing.add(old.timing);
-            l.cost = match (l.cost, old.cost) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, b) => a.or(b),
-            };
-            if let Some(u) = old.usage {
-                let sum = l.usage.get_or_insert_with(Usage::default);
-                sum.input += u.input;
-                sum.cache_read += u.cache_read;
-                sum.cache_write += u.cache_write;
-                sum.output += u.output;
+        let Some(mut old) = old else { return reply };
+        let mut live = self
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(l) = live.get_mut(&node) else {
+            drop(live);
+            // The paid attempt was retired, but its replacement never
+            // started. Nothing remains for end_node to count or release.
+            if let Err(error) = &reply {
+                old.error = Some(error.message.clone());
+                self.log_node(node, &old);
             }
-            if l.context.is_null() {
-                l.context = old.context;
-            }
+            return reply;
+        };
+        if l.served_model.is_none() && l.route == old.route && l.model == old.model {
+            l.served_model = old.served_model;
+        }
+        l.opened = old.opened;
+        l.prompts += old.prompts;
+        l.timing.add(old.timing);
+        l.cost = match (l.cost, old.cost) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        };
+        if let Some(u) = old.usage {
+            let sum = l.usage.get_or_insert_with(Usage::default);
+            sum.input += u.input;
+            sum.cache_read += u.cache_read;
+            sum.cache_write += u.cache_write;
+            sum.output += u.output;
+        }
+        if l.context.is_null() {
+            l.context = old.context;
         }
         reply
     }
@@ -1565,7 +1797,11 @@ impl AcpmuxCompactor {
         note: Option<&str>,
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
-        if self.claude() && self.port.system_prompt(&slot_preset(&self.spec.preset, 0)) {
+        if self.claude()
+            && self
+                .port
+                .system_prompt(&slot_preset(&self.spec.preset, self.spec.slot_offset))
+        {
             return self.first_cached(request, note, started);
         }
         let mut blocks = request_blocks(request);
@@ -1616,6 +1852,23 @@ impl CompactModel for AcpmuxCompactor {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
+        if let Some(morph) = &self.morph
+            && let Some(result) = morph.call(self, request, followups, started)
+        {
+            return result;
+        }
+        // A direct API selection names the global file. Never silently
+        // switch to an agent account when it cannot be used.
+        if self
+            .spec
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+        {
+            return Err(ModelError::setup(
+                "The selected Morph Ultra API route is unavailable. Check the memory summary model.",
+            ));
+        }
         let route = self.harness();
         let result = match self.call_inner(request, followups, started) {
             // The account cannot use the model: the node again, fresh, on the fallback.
@@ -1645,18 +1898,22 @@ impl CompactModel for AcpmuxCompactor {
         {
             l.error = result.as_ref().err().map(|e| e.message.clone());
             if l.context.is_null() {
-                l.context = json!({
-                    "bytes": request.context.len(),
-                    "hash": crate::trace::hash(&request.context),
-                    "pieces": crate::trace::pieces(&request.context),
-                    "system_hash": crate::trace::hash(&request.system),
-                });
+                l.context = trace_context(request);
             }
         }
         result
     }
 
+    fn route_changed(&self) {
+        if let Some(morph) = &self.morph {
+            morph.route_changed();
+        }
+    }
+
     fn end(&self, request: &CompactRequest) {
+        if let Some(morph) = &self.morph {
+            morph.end(self, request);
+        }
         self.end_node(request.node);
     }
 }
@@ -1686,24 +1943,7 @@ impl AcpmuxCompactor {
         else {
             return;
         };
-        self.trace.emit(
-            "node",
-            json!({
-                "node": node_label(node),
-                "usage_key": format!("{}:{}", node.name(), live.id),
-                "harness": live.route,
-                // A judge or review call names its own model (node_override).
-                "model": self.node_override(node).and_then(|(_, m)| m).or_else(|| self.model()),
-                "ms": live.opened.elapsed().as_millis() as u64,
-                "prompts": live.prompts,
-                "usage": live.usage.as_ref().map(crate::trace::usage),
-                "cost_usd": live.cost,
-                "ok": live.error.is_none(),
-                "error": live.error.as_deref().map(|e| self.trace.text(e)),
-                "context": live.context,
-                "timing": live.timing.json(),
-            }),
-        );
+        self.log_node(node, &live);
         // Purged: a node's session holds the chat's text, and nothing reads it again.
         let _ = self.port.end_session(&live.id);
         // So is Claude Code's own transcript of it (the whole view, each time),
@@ -1738,6 +1978,42 @@ impl AcpmuxCompactor {
             self.slots.give(live.slot);
         }
         self.schedule_idle_reap();
+    }
+
+    fn log_node(&self, node: NodeId, live: &Live) {
+        use crate::brain::reaction_wake::JudgePurpose;
+        let (label, what) = match live.purpose {
+            Some(JudgePurpose::Reaction) => {
+                ("reaction".to_owned(), "reaction classifier".to_owned())
+            }
+            Some(JudgePurpose::MemoryReview) => (
+                "memory_review".to_owned(),
+                "memory review request".to_owned(),
+            ),
+            None if node == PROBE_NODE => (node_label(node), "compactor probe".to_owned()),
+            None if is_describe(node) => {
+                (node_label(node), "compactor image description".to_owned())
+            }
+            None => (node_label(node), format!("compactor node {}", node.name())),
+        };
+        self.trace.emit(
+            "node",
+            json!({
+                "node": label,
+                "usage_key": format!("{}:{}", node.name(), live.id),
+                "harness": live.route,
+                "model": live.model,
+                "served_model": live.served_model,
+                "ms": live.opened.elapsed().as_millis() as u64,
+                "prompts": live.prompts,
+                "usage": live.usage.as_ref().map(crate::trace::usage),
+                "cost_usd": live.cost,
+                "ok": live.error.is_none(),
+                "error": live.error.as_deref().map(|e| self.trace.text(e)),
+                "context": live.context,
+                "timing": live.timing.json(),
+            }),
+        );
         let tokens = match live.usage {
             Some(u) => format!(
                 "uncached {} cache write {} cache read {} output {}",
@@ -1746,21 +2022,45 @@ impl AcpmuxCompactor {
             None => "tokens not reported".to_owned(),
         };
         let cost = live.cost.map_or(String::new(), |c| format!(", ${c:.3}"));
-        let what = if node == PROBE_NODE {
-            "compactor probe".to_owned()
-        } else if is_describe(node) {
-            "compactor image description".to_owned()
-        } else {
-            format!("compactor node {}", node.name())
-        };
         self.say(&format!(
             "{what} ({}, {}): {:.1} s, {} prompt(s), {tokens}{cost}",
             live.route,
-            self.model().as_deref().unwrap_or("default model"),
+            live.served_model
+                .as_deref()
+                .or(live.model.as_deref())
+                .unwrap_or("default model"),
             live.opened.elapsed().as_secs_f64(),
             live.prompts
         ));
     }
+}
+
+/// A provider can omit a model. Only accept a bounded model ID from the
+/// receipt, never a block of text supplied by the response.
+fn receipt_model(model: Option<&str>) -> Option<String> {
+    model
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 200
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:+@".contains(&b))
+        })
+        .map(str::to_owned)
+}
+
+fn trace_context(request: &CompactRequest) -> Value {
+    // Distinguish the original history, the per-node instructions/input
+    // and the available answer space without logging their contents.
+    json!({
+        "bytes": request.context.len(),
+        "system_bytes": request.system.len(),
+        "step_bytes": request.step.len(),
+        "room_bytes": request.room(),
+        "hash": crate::trace::hash(&request.context),
+        "pieces": crate::trace::pieces(&request.context),
+        "system_hash": crate::trace::hash(&request.system),
+    })
 }
 
 /// The trace's name of `node`: `probe` and `describe` for the ids no chat
@@ -1786,7 +2086,7 @@ impl Drop for AcpmuxCompactor {
     /// outlives the host idle.
     fn drop(&mut self) {
         self.idle_timer.stop();
-        for w in self.slots.drain_warm() {
+        for w in self.slots.drain_warm_where(|w| self.owns(w)) {
             self.end_warm(&w);
         }
     }
@@ -1833,6 +2133,28 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
     ) -> Result<(String, Option<f64>), String> {
+        self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
+    }
+
+    fn review_if_current(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        account: &crate::compactor::ReviewAccount,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), String> {
+        let purpose = crate::brain::reaction_wake::JudgePurpose::MemoryReview;
+        self.pi_memory_review(ask, purpose, Some(current), account)
+            .unwrap_or_else(|| Err("A verified Pi memory review account is required.".into()))
+    }
+
+    fn judge_for(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        purpose: crate::brain::reaction_wake::JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
+        if let Some(result) = self.pi_memory_review(ask, purpose, None, &ReviewAccount::default()) {
+            return result;
+        }
         if let Some(h) = ask.harness.as_deref() {
             let mine = self.harness();
             let catalog = self.port.harness_catalog().unwrap_or(Value::Null);
@@ -1848,7 +2170,15 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         self.overrides
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(node, (ask.harness.clone(), Some(ask.model.clone())));
+            .insert(
+                node,
+                NodeOverride {
+                    purpose,
+                    harness: ask.harness.clone(),
+                    model: ask.model.clone(),
+                    effort: ask.effort.clone(),
+                },
+            );
         let answer = self
             .open(node, None, self.cache_ttl.get(), false, true)
             .map_err(|e| e.message)
@@ -2208,14 +2538,33 @@ pub fn slot_preset(base: &str, k: usize) -> String {
     format!("{base}-slot-{k}")
 }
 
+/// acpmux's highest built-in compactor slot (`optchat-compact-<id>-slot-63`,
+/// acpmux `config/chief_builtins.rs`): a slot past it gets no isolated env.
+pub const MAX_PRESET_SLOT: usize = 63;
+
 /// The compactor's acpmux presets (`optchat-compact-<home id>-slot-<k>`, one
 /// per slot), which every compactor session requires.
 /// OPTCHAT_CHIEF_ISOLATE=0 does not touch them.
 pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Family) -> Vec<Preset> {
+    compactor_presets_at(paths, home, harness, family, 0)
+}
+
+/// `compactor_presets` for slots `offset..offset + compactor_slot_count()`:
+/// each family compaction may follow (compactor_follow.rs) has its own
+/// range, as acpmux fills a slot preset's env from its harness's family and
+/// knows only the `-slot-<k>` names.
+pub fn compactor_presets_at(
+    paths: &Paths,
+    home: &Path,
+    harness: &str,
+    family: Family,
+    offset: usize,
+) -> Vec<Preset> {
     let base = format!("optchat-compact-{}", home_id(home));
+    let slots = offset..offset + compactor_slot_count();
     if family == Family::Codex {
         // Codex: the slot's own CODEX_HOME and the Chief's compactor cache key.
-        return (0..compactor_slot_count())
+        return slots
             .map(|k| Preset {
                 name: slot_preset(&base, k),
                 harness: harness.to_owned(),
@@ -2237,12 +2586,9 @@ pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Fami
                             .display()
                             .to_string(),
                     ),
-                    (
-                        CODEX_CACHE_KEY_ENV.to_owned(),
-                        codex_cache_key(home, "compact"),
-                    ),
                 ])
                 .into_iter()
+                .chain(codex_preset_env(home, "compact"))
                 .chain(crate::codex_home::chief_codex(paths).map(|c| {
                     (
                         crate::codex_home::CODEX_PATH_ENV.to_owned(),
@@ -2259,33 +2605,35 @@ pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Fami
     // No cmux agent tools (acpmux `agent_tools.rs`); `--strict-mcp-config`
     // already keeps them out, this says so for every harness.
     env.insert("ACPMUX_AGENT_TOOLS".to_owned(), "0".to_owned());
-    // No CLAUDE_CONFIG_DIR of its own (cx-1hpt): the user's Claude login
-    // lives with the user's Claude home, and a plain `claude` compactor in
-    // an empty one cannot sign in. The slot's project settings (every tool
-    // denied, no hooks, no auto-memory, no bundled skills), the env below
-    // and the preset's flags keep the session isolated; `end` deletes its
-    // transcript there.
-    // One sticky subrouter account for every node of this Chief, so nodes
-    // read each other's cached context (claude-sr; harmless elsewhere).
-    env.insert(
-        SUBROUTER_SESSION_KEY_ENV.to_owned(),
-        codex_cache_key(home, "compact"),
-    );
-    env.insert(SUBROUTER_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
-    for key in [
-        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-        "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS",
-        // A refusal must reach the host, whose fallback model is probed.
-        "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
-    ] {
-        env.insert(key.to_owned(), "1".to_owned());
-    }
-    env.extend(crate::session_dir::claude_session_env());
-    // Claude Code flags and system prompts: a Claude harness only (claude,
-    // claude-sr, ...); another harness keeps the old layout.
+    // Claude Code env, flags and system prompts: a Claude harness only
+    // (claude, claude-sr, ...); another harness keeps a clean env.
     let claude = family == Family::Claude;
-    (0..compactor_slot_count())
+    if claude {
+        // No CLAUDE_CONFIG_DIR of its own (cx-1hpt): the user's Claude login
+        // lives with the user's Claude home, and a plain `claude` compactor in
+        // an empty one cannot sign in. The slot's project settings (every tool
+        // denied, no hooks, no auto-memory, no bundled skills), the env below
+        // and the preset's flags keep the session isolated; `end` deletes its
+        // transcript there.
+        // One sticky subrouter account for every node of this Chief, so nodes
+        // read each other's cached context (claude-sr; harmless elsewhere).
+        env.insert(
+            SUBROUTER_SESSION_KEY_ENV.to_owned(),
+            codex_cache_key(home, "compact"),
+        );
+        env.insert(SUBROUTER_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
+        for key in [
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+            "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+            "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS",
+            // A refusal must reach the host, whose fallback model is probed.
+            "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
+        ] {
+            env.insert(key.to_owned(), "1".to_owned());
+        }
+        env.extend(crate::session_dir::claude_session_env());
+    }
+    slots
         .map(|k| Preset {
             name: slot_preset(&base, k),
             harness: harness.to_owned(),
@@ -2335,6 +2683,27 @@ pub fn derived_alternate(harness: &str, admitted: &[String]) -> Option<String> {
         .then(|| own.to_owned())
 }
 
+/// Whether `model` is a Claude-specific model id or alias that must never be
+/// sent to a non-Claude harness (Codex, Antigravity, Gemini, ...).
+pub fn is_claude_only_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let bare = lower.strip_prefix("anthropic/").unwrap_or(&lower);
+    let base = bare.split('[').next().unwrap_or(bare);
+    base.starts_with("claude-") || matches!(base, "haiku" | "sonnet" | "opus" | "claude")
+}
+
+/// Drops a Claude-only model when `family` is not `Family::Claude`.
+pub fn sanitize_model_for_family(family: Family, model: Option<String>) -> Option<String> {
+    let model = model.and_then(|m| {
+        let trimmed = m.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    });
+    match model {
+        Some(m) if family != Family::Claude && is_claude_only_model(&m) => None,
+        other => other,
+    }
+}
+
 /// The default compactor model of `family`'s harness (None: the harness's
 /// own default model).
 pub fn compactor_model_for(family: Family) -> Option<String> {
@@ -2366,12 +2735,12 @@ pub fn compactor_spec(
     family: Family,
     model: Option<&str>,
 ) -> CompactorSpec {
-    let name = format!("optchat-compact-{}", home_id(home));
     CompactorSpec {
         work: compactor_work(home),
+        turn_session: paths.session.clone(),
         transcript_dirs: vec![paths.compactor_config.clone(), user_claude_home()],
-        preset: name.clone(),
-        name,
+        preset: format!("optchat-compact-{}", home_id(home)),
+        name: format!("optchat-compact-{}", home_id(home)),
         harness: harness.to_owned(),
         family,
         codex_home: paths.compactor_codex.clone(),
@@ -2381,6 +2750,7 @@ pub fn compactor_spec(
         chief: home_id(home),
         user_env: crate::session_dir::host_user_env(),
         fast: false,
+        slot_offset: 0,
     }
 }
 
@@ -2429,5 +2799,58 @@ pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRou
             let _ = config;
             Ok(CompactRoute::Acpmux)
         }
+    }
+}
+
+#[cfg(test)]
+mod over_budget_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    /// 2026-12-07: 16 compactor sessions on a machine at load 66-370; 90 of
+    /// 244 nodes timed out with no prompt. Over budget, two work; when the
+    /// load falls, the waiting nodes go on without a slot freeing.
+    #[test]
+    fn an_over_budget_machine_runs_at_most_two_compactor_sessions_and_widens_when_it_has_room() {
+        let over = Arc::new(AtomicBool::new(true));
+        let read = over.clone();
+        // Spare slots: on the base a freed slot would start a warm session here.
+        let slots = Slots::with_budget(16, 4, Box::new(move || read.load(Ordering::SeqCst)));
+        let holding = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                let slots = slots.clone();
+                let holding = holding.clone();
+                std::thread::spawn(move || {
+                    let _got = slots.acquire(None, true);
+                    holding.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while holding.load(Ordering::SeqCst) < OVER_BUDGET_SESSIONS && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The cap is an upper bound: no later read may see more than two.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(holding.load(Ordering::SeqCst), OVER_BUDGET_SESSIONS);
+        assert!(!slots.rewarm(4), "no warm session starts over budget");
+
+        over.store(false, Ordering::SeqCst);
+        let deadline = Instant::now() + BUDGET_RECHECK + Duration::from_secs(5);
+        while holding.load(Ordering::SeqCst) < 6 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(holding.load(Ordering::SeqCst), 6, "the width is 16 again");
+        for w in workers {
+            w.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_session_width_is_the_setting_unless_the_machine_is_over_budget() {
+        assert_eq!(session_width(16, false), 16);
+        assert_eq!(session_width(16, true), OVER_BUDGET_SESSIONS);
+        assert_eq!(session_width(1, true), 1);
     }
 }

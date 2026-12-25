@@ -37,6 +37,7 @@ import mmap
 import select
 import os
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -103,14 +104,16 @@ def _readable(fds, timeout=None):
     return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
-def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S) -> dict:
-    """Wait (bounded) for the 1-minute load under LIMIT; the wait and the load it launched at go in the report."""
-    started = time.monotonic()
-    load = os.getloadavg()[0]
-    while load >= limit and time.monotonic() - started < max_s:
-        time.sleep(2)  # bounded settle before a timed launch, not synchronization
-        load = os.getloadavg()[0]
-    return {"waited_s": round(time.monotonic() - started, 1), "load1": round(load, 2), "settled": load < limit}
+def settle_load(limit: float = SETTLE_LOAD, max_s: float = SETTLE_MAX_S, *, load1=lambda: os.getloadavg()[0],
+                clock=time.monotonic, sleep=time.sleep) -> dict:
+    """Wait (bounded) for the 1-minute load under LIMIT; the wait and the load it launched at go in the report.
+    LOAD1, CLOCK and SLEEP are a test's to replace."""
+    started = clock()
+    load = load1()
+    while load >= limit and clock() - started < max_s:
+        sleep(2)  # bounded settle before a timed launch, not synchronization
+        load = load1()
+    return {"waited_s": round(clock() - started, 1), "load1": round(load, 2), "settled": load < limit}
 # --arms=premain: what a new copy's pre-main is made of. Each arm is its own new copy and home, warmed in one way only,
 # and every launch of the run (the base arms too) keeps a `log stream` of the first-exec subsystems (PREMAIN_LOG), each
 # event timed from the spawn (NFL-PREMAIN lines):
@@ -746,6 +749,17 @@ def round_once(smoke, mount_app: Path, bundle_id: str, executable: str, seconds:
     return rows
 
 
+
+def exit_on_signals() -> None:
+    """SIGTERM, SIGHUP and SIGINT end the run through its finally blocks: each round stops the app it launched and
+    deletes its /tmp/cmux-nfl-* root. A caller's timeout or a closed ssh sends SIGTERM or SIGHUP, which by default
+    end Python at once; the launched app (its parent is then launchd) kept running for days on a fleet mini and
+    held its memory (2026-12-09..12-13: three NIGHTLY copies and 38 processes)."""
+    def leave(signum: int, _frame) -> None:
+        raise SystemExit(128 + signum)
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, leave)
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dmg", required=True)
@@ -757,6 +771,7 @@ def main(argv: list[str] | None = None) -> int:
                              "the PREWARM_ARMS; update: the UPDATE_ARMS only, no base arm; premain: the PREMAIN_ARMS and a log "
                              "stream of every launch")
     args = parser.parse_args(argv)
+    exit_on_signals()
     more = {"extra": EXTRA_ARMS, "prewarm": PREWARM_ARMS, "adhoc": ADHOC_ARMS, "update": UPDATE_ARMS,
             "premain": PREMAIN_ARMS}.get(args.arms, ())
     os.umask(0o022)

@@ -245,34 +245,53 @@ def allow_without_reason(root):
 
 def _allow_scan(root, crates_dir):
     bad = []
-    for dirpath, dirnames, filenames in os.walk(crates_dir):
-        rel = os.path.relpath(dirpath, crates_dir).replace("\\", "/")
-        parts = rel.split("/")
-        if parts[0] in FROZEN_FIXTURES:
-            dirnames[:] = []
+    if not os.path.isdir(crates_dir):
+        return bad
+    skip_dirs = frozenset({"target", "tests", "benches", "examples", "fuzz"})
+    rel_top = os.path.relpath(crates_dir, root)
+    init_prefix = "" if rel_top == "." else rel_top + os.sep
+    stack = [(crates_dir, init_prefix, 0)]
+    while stack:
+        dirpath, rel_prefix, depth = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                entries = list(it)
+        except OSError:
             continue
-        if len(parts) >= 2 and parts[1] in ("tests", "benches", "examples", "fuzz", "target"):
-            dirnames[:] = []
-            continue
-        dirnames[:] = [d for d in dirnames if d not in ("target", "tests", "benches", "examples", "fuzz")]
-        for name in filenames:
-            if not name.endswith(".rs") or name in ("build.rs",) or name.endswith("_tests.rs") or name == "tests.rs":
-                continue
-            path = os.path.join(dirpath, name)
+        subdirs = []
+        for entry in entries:
+            name = entry.name
             try:
-                text = open(path, encoding="utf-8", errors="replace").read()
+                if entry.is_dir(follow_symlinks=False):
+                    if depth == 0 and name in FROZEN_FIXTURES:
+                        continue
+                    if name in skip_dirs:
+                        continue
+                    subdirs.append((entry.path, f"{rel_prefix}{name}{os.sep}", depth + 1))
+                    continue
             except OSError:
                 continue
+            if not name.endswith(".rs") or name in ("build.rs", "tests.rs") or name.endswith("_tests.rs"):
+                continue
+            try:
+                with open(entry.path, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                continue
+            if b"allow" not in raw and b"expect" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
             for match in ALLOW_ATTR.finditer(text):
                 kind, body = match.group(1), match.group(2)
                 lints = [l for l in LINT_NAME.findall(body) if l in LINTS]
                 if lints and kind == "expect":
                     line = text.count("\n", 0, match.start()) + 1
-                    bad.append(f"{os.path.relpath(path, root)}:{line}: use allow, not expect, for {', '.join(lints)} "
+                    bad.append(f"{rel_prefix}{name}:{line}: use allow, not expect, for {', '.join(lints)} "
                                "(the plain clippy run does not enable these lints, so expect is unfulfilled)")
                 elif lints and not REASON.search(body):
                     line = text.count("\n", 0, match.start()) + 1
-                    bad.append(f"{os.path.relpath(path, root)}:{line}: allow({', '.join(lints)}) needs reason = \"...\"")
+                    bad.append(f"{rel_prefix}{name}:{line}: allow({', '.join(lints)}) needs reason = \"...\"")
+        stack.extend(reversed(subdirs))
     return bad
 
 
@@ -395,7 +414,11 @@ def merges_adding(root, since, locations):
     for loc in locations:
         name, _, rest = loc.partition(":")
         line = rest.split(":", 1)[0]
-        rel = "cmux-tui/" + name.split("cmux-tui/", 1)[-1]
+        # The span's file is relative to the cmux-tui workspace (or a runner's absolute path): normalise it, so a
+        # crate whose sources sit in a sibling folder (cmux-tui-lib's `crates/cmux-tui-lib/../cmux-tui/src/...`)
+        # is blamed on the file it names. Splitting at the first "cmux-tui/" left every cmux-tui-lib hit unplaced,
+        # so that crate's base red named no merge.
+        rel = os.path.normpath("cmux-tui/" + (name.split("/cmux-tui/", 1)[-1] if os.path.isabs(name) else name))
         if not line.isdigit():
             unplaced.append(loc)
             continue

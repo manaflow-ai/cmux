@@ -1,5 +1,5 @@
 public import CmuxNextActions
-public import CmuxNextCloud
+import CmuxNextCloud
 import CmuxNextDaemon
 import Foundation
 
@@ -28,12 +28,6 @@ public struct AgentShareActions {
     /// The consent sheet's dialog id. Only the person answers it (`DebugDialog.userOnly`): the debug
     /// socket's press would let the asking script approve its own link.
     public static let consentDialogIdentifier = "cmux.dialog.agentShareConsent"
-
-    /// Whether the signed-in person owns the Cloud machine `links` reaches (its owner link resolves).
-    public nonisolated static func ownsCloudMachine(_ links: CloudMachineLinks) -> @MainActor @Sendable () async -> Bool {
-        let ownerLink = links.ownerLink
-        return { await ownerLink() != nil }
-    }
 
     let host: any AgentShareHost
 

@@ -228,7 +228,7 @@ fn own_network(peer: &Peer) -> tokio::sync::watch::Sender<u64> {
     changes
 }
 
-/// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+/// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 /// faster". A Wi-Fi switch, a VPN or an address change leaves an ssh link riding a route that is
 /// gone. It used to wait out the silence budget (measured 7.0 s from the change to the first
 /// answer); now it pings at once and redials when nothing answers within `NETWORK_PROBE`.
@@ -651,6 +651,40 @@ async fn a_wake_drops_a_dead_link_within_the_network_probe() {
         worst = worst.max(took);
     }
     eprintln!("wake to drop, worst of 4: {} ms", worst.as_millis());
+}
+
+/// A link with a long `ping_every` (past `SleepWatch::EVERY`) still spawns the fallback
+/// `wake_check` interval and drops a dead link after sleep within `SleepWatch::EVERY + NETWORK_PROBE`.
+#[tokio::test(start_paused = true)]
+async fn a_long_ping_interval_still_drops_a_dead_link_after_wake() {
+    use crate::store::test_clock;
+    test_clock::follow_tokio();
+    let (tx, _rx) = mpsc::channel(8);
+    let mut peer = Peer::new("p", "ws://127.0.0.1:9", None, None, tx);
+    let timings = &mut Arc::get_mut(&mut peer).expect("only this test holds it").timings;
+    timings.ping_every = Duration::from_secs(30);
+    timings.quiet_ping_every = None;
+    timings.ping_misses = 10;
+    timings.handshake = Duration::from_secs(3_600);
+    let (ours, _theirs) = tokio::io::duplex(1 << 16);
+    let client = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
+    let mut out_rx = peer.out_rx.lock().await.take().unwrap();
+    let link = peer.clone();
+    let serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let woke = tokio::time::Instant::now();
+    test_clock::advance(60 * 60 * 1_000);
+    let ended = tokio::time::timeout(Duration::from_secs(30), serving).await;
+    test_clock::reset();
+    let why = ended.expect("the link ends").unwrap().expect_err("the link ends with why");
+    let bound =
+        SleepWatch::EVERY + crate::peer::network::NETWORK_PROBE + Duration::from_millis(100);
+    assert!(why.contains("after this computer woke"), "{why}");
+    assert!(
+        woke.elapsed() <= bound,
+        "long ping interval took {:?} (bound {bound:?})",
+        woke.elapsed()
+    );
 }
 
 /// The stop condition of the short probe: a peer that proved slow (a short probe dropped a link

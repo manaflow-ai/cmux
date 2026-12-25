@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -41,19 +40,10 @@ public final class SettingsHistoryPage: PageProvider {
     }
 
     /// The page part over this daemon's settings owner (the home daemon's, as the app's writes go).
-    public convenience init(daemon service: DaemonService, settings: SettingsController,
-                            writer: @escaping @MainActor (PageCallContext) -> SettingWriter, personOnly: PageError) {
-        let daemon = service.settingsFile
-        self.init(read: { try await daemon.history() },
-                  write: { try await daemon.historyWrite($0, params: $1, idempotencyKey: $2) },
-                  settings: settings, writer: writer, personOnly: personOnly)
-    }
-
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard Self.ops.contains(op) else { throw PageError.unknownOp(op) }
         if op == "cmux.settings.history" {
             guard let data = try await read() else { throw PageError.unknownOp(op) }
-            // main-actor-ok: one settings history row's JSON (a few hundred bytes)
             return try JSONDecoder().decode(JSONValue.self, from: data)
         }
         let writer = self.writer(context)
@@ -78,13 +68,11 @@ public final class SettingsHistoryPage: PageProvider {
         let answer: Data?
         do {
             answer = try await write("settings." + op.dropFirst("cmux.settings.".count),
-                                    // main-actor-ok: one settings history row's fields (a few hundred bytes)
                                     JSONEncoder().encode(JSONValue.object(fields)), key)
         } catch {
             throw PageError.failed(error, code: "cmux.settings.history_refused")
         }
         guard let answer else { throw PageError.unknownOp(op) }
-        // main-actor-ok: the daemon's one-row write answer (a few hundred bytes)
         let written = try JSONDecoder().decode(JSONValue.self, from: answer)
         // The page reads the scope next; this load makes it current, as reset_all does.
         await settings.reload()
@@ -102,18 +90,16 @@ extension SettingsHistoryPage {
     /// The palette's Undo Settings Change (`settings.undo` in the action catalog): the settings
     /// history's undo of the newest change of any writer, as the action's origin (the person's run
     /// writes as `app`, so it takes back a user-only row; an agent's run, as itself, may not).
-    public static func bindUndo(into registry: ActionRegistry, daemon service: DaemonService) {
+    public static func bindUndo(into registry: ActionRegistry, write: @escaping @Sendable (String, Data, String, String) async throws -> Data?) {
         registry.bindEffect("settings.undo", effect: { invocation in
-            let daemon = service.settingsFile
             let origin = invocation.origin == .user ? "app" : invocation.origin.rawValue
             // action-wait-allow: the settings file is the daemon's; an undo shows only once its owner wrote the earlier text back
             return .waiting(.daemonEcho) {
                 do {
-                    let written = try await daemon.historyWrite("settings.undo", params: Data("{}".utf8),
-                                                                idempotencyKey: UUID().uuidString, origin: origin)
+                    let written = try await write("settings.undo", Data("{}".utf8), UUID().uuidString, origin)
                     return written == nil ? ActionWorkFailure(SettingsWriterDisconnected().description) : nil
                 } catch {
-                    return ActionWorkFailure(String(describing: error))
+                    return ActionWorkFailure(log: String(describing: error))
                 }
             }
         })

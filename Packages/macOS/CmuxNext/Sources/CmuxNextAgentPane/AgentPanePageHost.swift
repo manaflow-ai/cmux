@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextApps
 import CmuxNextPages
 
 /// The agent page host's pieces that need no view state of their own: making the page and the
@@ -7,7 +6,7 @@ import CmuxNextPages
 enum AgentPanePageHost {
     /// The page view for the bundled page in `root` (`testRoot`: a test's fixture), nil when the page host refuses that root.
     static func makePage(root: URL, testRoot: Bool = false, provider: AgentPageProvider, renderRate: AgentPaneRenderRate,
-                         chromium: (any PageChromiumHosting)?, panelProvider: (any PageProvider)? = nil,
+                         chromium: (any PageChromiumHosting)?, panelProvider: (any PageProvider)? = nil, customizeRoute: PageRoute? = nil,
                          resources: AgentPageResources? = nil, chatModel: AgentPaneModel? = nil) -> PageWebView? {
         // The agent page's files live in this module's bundle, not the page host's.
         PageID.registerBundledRoot(root, for: PageDescriptor.agent.id)
@@ -16,13 +15,13 @@ enum AgentPanePageHost {
         var routes = [PageRoute(prefix: AgentPageOps.namespace, provider: provider),
                       PageRoute(prefix: AgentPaneChatRows.prefix, provider: chatRows)]
         // App panels add their mounts' visible slices (`cmux.page.visibleSlice`).
-        if let panels = panelProvider as? AppsPanelsPageProvider { routes += panels.routes } else if let panelProvider {
-            routes.append(PageRoute(prefix: AppsPanelsPageProvider.namespace, provider: panelProvider))
+        if let panels = panelProvider as? any PagePanelsProvider { routes += panels.routes } else if let panelProvider {
+            routes.append(PageRoute(prefix: PagePanelsConstants.namespace, provider: panelProvider))
         }
         // The Customize bar's verbs (`cmux.customize.run`): the bundled CLI's, on this Mac.
-        routes.append(PageRoute(prefix: CustomizeChatPage.namespace, provider: CustomizeChatPage.shared))
+        if let customizeRoute { routes.append(customizeRoute) }
         // The app sections' bundle images (`__appbundle/`), for this page's own mounts.
-        if let resources, let panels = panelProvider as? AppsPanelsPageProvider {
+        if let resources, let panels = panelProvider as? any PagePanelsProvider & PageDynamicResourceSource {
             resources.appBundles = panels
             panels.servesBundleImages = true
         }
@@ -39,6 +38,17 @@ enum AgentPanePageHost {
         // The composer menu's edits run as the page view's own responder actions.
         provider.onEdit = { [weak page] command in page?.performEdit(command.selector) }
         if let page { chatRows.watch(page) }
+        // Inject `window.__cmuxNewTabContext` at document start for cold Chromium New Tab loads so the
+        // page renders immediately without a post-mount `newTab.context` round trip. Guarded by
+        // `sessionStorage.__cmuxBecameChat` (set only when transitioning to an actual chat session) so
+        // reloading an untouched New Tab keeps synchronous injection while reloading a chat never re-injects New Tab state.
+        page?.initialDocumentScript = { [weak chatModel] in
+            guard let model = chatModel, model.sessionId == nil, var newTab = model.newTab else { return nil }
+            model.newTabSharedGeneration = nil
+            newTab.start = model.startFolders.local(of: model)
+            guard let json = model.newTabScriptValue(newTab, always: true) else { return nil }
+            return "try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
+        }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }
         // The chat page's setup, commit and paint as launch marks (`chat_page.*`); the first of each name is kept.
@@ -82,6 +92,11 @@ enum AgentPanePageHost {
         view.model.sessionInfo.announced = nativeSessionInfo
         events.append(.sessionInfoHost(nativeSessionInfo))
         events.append(AgentPaneNotice.event(view.paneNotices))
+        if let shown = view.model.shownSubagent ?? AgentPaneShownSubagent(reveal: view.model.pendingRevealTurn, session: view.model.sessionId),
+           shown.subagent(of: view.model.sessionId) != nil {
+            let tone = SubagentTabTitles.shared.tone(of: shown.subagent, of: shown.session)
+            events.append(.revealTurn(AgentPaneShownSubagent.revealPrefix + shown.subagent, tone: tone, session: shown.session))
+        }
         if !view.customization.isEmpty { events += AgentPageEvent.customization(view.customization) }
         return events
     }

@@ -157,8 +157,9 @@ pub(super) fn start(
                 }
                 note = harnesses.recv() => {
                     match note {
+                        // A hidden page hears it when it shows (`hidden_list.rs`).
                         Ok(note) if conn.watch_all.load(Ordering::SeqCst) => {
-                            harness_admin::watch_note(&conn, note)
+                            conn.watch_note_or_owe(note);
                         }
                         // Lagged: a newer change follows with the full list.
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -173,11 +174,21 @@ pub(super) fn start(
                     let hears = !super::view::a_link(&conn)
                         && conn.watch_all.load(Ordering::SeqCst);
                     match note {
-                        Ok(note) if hears => harness_admin::watch_note(&conn, note),
+                        Ok(note) if hears => {
+                            if conn.is_list_hidden() {
+                                conn.rows_left_out.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                harness_admin::watch_note(&conn, note);
+                            }
+                        }
                         // Fell behind: a note carries one change, so each peer's last one again.
                         Err(broadcast::error::RecvError::Lagged(_)) if hears => {
-                            for note in hub.peer_states().snapshot() {
-                                harness_admin::watch_note(&conn, note);
+                            if conn.is_list_hidden() {
+                                conn.rows_left_out.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                for note in hub.peer_states().snapshot() {
+                                    harness_admin::watch_note(&conn, note);
+                                }
                             }
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -185,9 +196,14 @@ pub(super) fn start(
                     }
                     continue;
                 }
-                // Every connection hears a catalog change: no watch or attach is needed.
+                // Every connection hears a catalog change: no watch or attach is needed. One that
+                // asked nothing yet does not: it read no catalog, and its first line may still
+                // take it from JSON-RPC (`stream.rs`: a v2 upgrade, a pipe, a phone's lane),
+                // whose client reads the next line as its answer.
                 changed = catalog.recv() => {
                     match changed {
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_))
+                            if conn.requests.load(Ordering::SeqCst) == 0 => {}
                         Ok(summary) => conn.send(&Message::notification(crate::catalog::EVENT_CHANGED, summary)),
                         Err(broadcast::error::RecvError::Lagged(_)) => conn.send(&Message::notification(
                             crate::catalog::EVENT_CHANGED, hub.catalog.summary(),

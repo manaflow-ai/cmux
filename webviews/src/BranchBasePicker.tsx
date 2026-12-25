@@ -335,16 +335,34 @@ export function BranchBasePicker({
       const next = computePopoverStyle(button.getBoundingClientRect());
       setPopoverStyle((previous) => (previous && samePopoverStyle(previous, next) ? previous : next));
     };
+    let frame = 0;
+    const scheduleReposition = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
+    };
+    const onScroll = (event: Event) => {
+      const button = buttonRef.current;
+      if (!button) return;
+      const target = event.target;
+      // Only a scroller containing the Base button moves it; scrolling the popover's own branch
+      // list or unrelated diff panes cannot move the anchor.
+      if (target instanceof Node && !target.contains(button)) return;
+      scheduleReposition();
+    };
     reposition();
-    window.addEventListener("resize", reposition);
+    window.addEventListener("resize", scheduleReposition, { passive: true });
     // Capture phase so scrolling ANY ancestor (not just window) repositions it.
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // Text Size changes the popover's width and gaps (branchBasePopover.ts) without a resize.
     const stopScale = onInterfaceScaleChange(reposition);
     return () => {
+      if (frame) window.cancelAnimationFrame(frame);
       stopScale();
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", scheduleReposition);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
 

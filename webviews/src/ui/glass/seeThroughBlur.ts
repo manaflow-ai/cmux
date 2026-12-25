@@ -65,6 +65,13 @@ export function overlaps(a: DOMRectReadOnly, b: DOMRectReadOnly): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
+/** Whether the element paints: one hidden by `visibility`, `display` or `content-visibility` shows
+ * nothing for an underlay to hide. */
+function paints(element: Element, view: Window): boolean {
+  if (typeof element.checkVisibility === "function") return element.checkVisibility({ visibilityProperty: true });
+  return view.getComputedStyle(element).visibility !== "hidden";
+}
+
 /** The surface's hole in `target`'s own box (the filter's user space is the element's border box). */
 export function holeIn(
   surface: DOMRectReadOnly,
@@ -323,18 +330,27 @@ export function attachSeeThroughBlur(
       const box = child.getBoundingClientRect();
       if (!overlaps(rect, box)) continue;
       const hole = holeIn(rect, box, look);
-      under.push({ target: child, box, hole, key: JSON.stringify([box.width, box.height, hole]) });
+      const key = `${box.width},${box.height},${hole.x},${hole.y},${hole.width},${hole.height},${hole.radius},${hole.blur},${hole.refraction.band},${hole.refraction.shift},${hole.refraction.blur}`;
+      under.push({ target: child, box, hole, key });
     }
     let unblurrable = false;
     if (shown && keepUnderlayOver)
       for (const element of keepUnderlayOver(surface)) {
         watch(element, false);
-        if (overlaps(rect, element.getBoundingClientRect())) unblurrable = true;
+        // Only a composer that paints: a parked chat's dock (PaneBody.tsx PARKED_DOCK_STYLE) stays
+        // mounted under New Tab, hidden at the pane's foot, and a long suggestions list over it
+        // dropped the App's glass for the opaque underlay (Lucas, 2026-12-01).
+        if (overlaps(rect, element.getBoundingClientRect()) && paints(element, view)) unblurrable = true;
       }
-    surface.toggleAttribute(OVER_ATTRIBUTE, blurrable && !unblurrable);
-    surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
-    const keep = new Set(under.map((entry) => entry.target));
-    for (const target of covered.keys()) if (!keep.has(target)) release(target);
+    const over = blurrable && !unblurrable;
+    if (surface.hasAttribute(OVER_ATTRIBUTE) !== over) surface.toggleAttribute(OVER_ATTRIBUTE, over);
+    if (surface.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE) !== unblurrable) {
+      surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);
+    }
+    if (covered.size > 0) {
+      const keep = new Set(under.map((entry) => entry.target));
+      for (const target of covered.keys()) if (!keep.has(target)) release(target);
+    }
     for (const { target, box, hole, key } of under) {
       let entry = covered.get(target);
       if (!entry) {

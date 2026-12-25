@@ -83,6 +83,122 @@ fn care_each_removed_worktree_is_one_log_line_with_its_reason_idle_age_and_archi
     );
 }
 
+/// cmux#85944: the daemon marks the pass its worker starts as automatic, so that pass keeps a
+/// finished worktree made by hand and takes the one cmux made; Clean up now would take both.
+/// The real `care_if_due`, in a process of its own on a scratch `$HOME`, with every family but
+/// the worktrees off (they would act on this machine's `/tmp`, images and caches).
+#[cfg(unix)]
+#[test]
+fn care_the_daemons_own_pass_keeps_a_worktree_made_by_hand() {
+    const CHILD: &str = "ACPMUX_CARE_AUTOMATIC_TEST";
+    if std::env::var_os(CHILD).is_some() {
+        tokio::runtime::Runtime::new().unwrap().block_on(automatic_pass_in_scratch_home());
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("acpmux-care-auto-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(root.join(".acpmux")).unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    let families: serde_json::Map<String, Value> = cmux_worktree_care::caches::family_names()
+        .into_iter()
+        .map(|name| (name.to_string(), json!(false)))
+        .collect();
+    let settings = root.join("settings.json");
+    std::fs::write(&settings, json!({"care": {"families": families}}).to_string()).unwrap();
+    let module = module_path!().split_once("::").unwrap().1;
+    let name = format!("{module}::care_the_daemons_own_pass_keeps_a_worktree_made_by_hand");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .env("HOME", &root)
+        .env("ACPMUX_TEST_ACCOUNT_HOME", &root)
+        .env("ACPMUX_HOME", root.join(".acpmux"))
+        .env(crate::user_settings::CONFIG_OVERRIDE, &settings)
+        .env_remove("CMUX_NEXT_CHIEF_ROOT")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+async fn automatic_pass_in_scratch_home() {
+    use std::path::Path;
+    // Before anything runs: this home is the scratch one and no other family may act.
+    let home = dirs::home_dir().unwrap();
+    assert!(home.starts_with(std::fs::canonicalize(std::env::temp_dir()).unwrap()), "{home:?}");
+    let off = crate::care_machine::families_off();
+    for name in cmux_worktree_care::caches::family_names() {
+        assert!(off.iter().any(|f| f == name), "{name} is on");
+    }
+
+    // A month old by every sign.
+    let days = Duration::from_secs(30 * 24 * 3600);
+    let then = std::time::SystemTime::now() - days;
+    let date = format!("@{} +0000", now_ms() / 1000 - days.as_secs());
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "user.name=t"])
+            .args(["-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_AUTHOR_DATE", &date)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let app = home.join("Projects/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let by_hand = home.join("Projects/app-wt");
+    let by_cmux = home.join(".cmux/worktrees/app/lane");
+    git(&app, &["worktree", "add", "-q", "-b", "topic", by_hand.to_str().unwrap()]);
+    git(&app, &["worktree", "add", "-q", "-b", "cmux/lane", by_cmux.to_str().unwrap()]);
+    let mut stack = vec![app.clone(), by_hand.clone(), by_cmux.clone()];
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        }
+        std::fs::File::open(&path).unwrap().set_modified(then).unwrap();
+    }
+
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Local;
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &home.join("st")).unwrap());
+    let action = |report: &Value, path: &Path| {
+        let items = report["items"].as_array().unwrap();
+        let item = items.iter().find(|i| i["path"] == json!(path)).expect("listed");
+        item["verdict"]["action"].as_str().unwrap().to_owned()
+    };
+    let asked = hub.care_pass(false, Vec::new()).await.unwrap();
+    assert_ne!(action(&asked, &by_hand), "keep", "{asked}");
+    assert_ne!(action(&asked, &by_cmux), "keep", "{asked}");
+
+    // A busy host holds the pass back: looked at again, as the worker's tick does.
+    let mut report = Value::Null;
+    for _ in 0..100 {
+        hub.care_if_due("tick").await;
+        report = hub.care_last_report().unwrap();
+        if report["applied"] == json!(true) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(report["applied"], json!(true), "no automatic pass ran: {report}");
+    assert_eq!(action(&report, &by_hand), "keep", "{report}");
+    assert_ne!(action(&report, &by_cmux), "keep", "{report}");
+    assert!(by_hand.join(".git").exists(), "{report}");
+    assert!(!by_cmux.exists(), "{report}");
+    hub.shutdown_all().await;
+}
+
 /// #54378: a care pass that panicked ended the daemon's one cleanup worker for good. The
 /// supervised worker starts again and takes a next wake (a second armed panic holds it there,
 /// so the test runs no real pass over this machine's worktrees).

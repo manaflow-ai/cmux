@@ -16,9 +16,11 @@ public struct TabSwitchMorph {
 
     public static var isOn: Bool { tunable.value }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     /// CIE L* (0 black, 100 white) of `color` in sRGB; nil when it has no RGB reading.
     public static func lightness(of color: CGColor) -> Double? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let rgb = color.converted(to: space, intent: .defaultIntent, options: nil),
+        guard let space = srgbSpace, let rgb = color.converted(to: space, intent: .defaultIntent, options: nil),
               let c = rgb.components, c.count >= 3 else { return nil }
         func linear(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         let y = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
@@ -38,8 +40,17 @@ public struct TabSwitchMorph {
     /// Eases `host`'s ground from `from` to `to` (`Motion.panes`, crossfade timing). This is the chrome half of `veil+chrome`: a view layer cannot veil a Chromium page, whose window draws above it; nothing when fades do not animate in
     /// `window` or the ground did not change.
     public static func run(on host: NSView, from: CGColor?, to: CGColor?, in window: NSWindow?) {
-        guard eases(from: from, to: to), let from, let to, let layer = host.layer, Motion.panes.animatesFades else { return }
-        Motion.panes.set(layer, "backgroundColor", to: to, fade: .crossfade, from: from)
+        guard let layer = host.layer else { return }
+        let morphing = layer.animation(forKey: "backgroundColor") != nil
+        let start = (morphing ? layer.presentation()?.backgroundColor : nil) ?? from
+        guard let start, let to, (morphing && start != to) || eases(from: start, to: to), Motion.panes.animatesFades else {
+            if morphing {
+                layer.removeAnimation(forKey: "backgroundColor")
+                if let to { Motion.setModel(layer, "backgroundColor", to) }
+            }
+            return
+        }
+        Motion.panes.set(layer, "backgroundColor", to: to, fade: .crossfade, from: start)
     }
 }
 
@@ -47,7 +58,8 @@ extension PaneContentAreaView {
     /// Runs `swap` (a tab switch), then eases this area's ground from the one it showed before to the one it shows now
     /// when `on` (``TabSwitchMorph``).
     public func easesGround(_ on: Bool, _ swap: () -> Void) {
-        let from = on ? groundColor : nil
+        let presented = layer?.animation(forKey: "backgroundColor") != nil ? layer?.presentation()?.backgroundColor : nil
+        let from = on ? (presented ?? groundColor) : nil
         swap()
         if on { TabSwitchMorph.run(on: self, from: from, to: groundColor, in: window) }
     }

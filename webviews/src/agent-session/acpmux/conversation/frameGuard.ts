@@ -13,6 +13,9 @@
 
 type Observer = { observe(node: Element): void; unobserve(node: Element): void; disconnect(): void };
 
+const defaultObserver = (callback: () => void): Observer | undefined =>
+  typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined;
+
 export type FrameGuardOptions = {
   /// The read: reports whether the offset moved since the last read (`FrameGuard.moved`).
   read: () => void;
@@ -21,6 +24,8 @@ export type FrameGuardOptions = {
   /// The scroller, or null once it is gone.
   node: () => Element | null;
   idleMs: number;
+  /// Whether the guard reads on though the offset stood still `idleMs` (asked at each of its frames).
+  keep?: () => boolean;
   now?: () => number;
   requestFrame?: (callback: () => void) => number;
   cancelFrame?: (handle: number) => void;
@@ -49,7 +54,8 @@ export class FrameGuard {
   /// offset it last handled (a guard made after the transcript's row observer read the step a measure
   /// had already put back: a drag's row stood still a frame, then leapt).
   private makeObserver() {
-    return this.options.observer?.(() => {
+    const factory = "observer" in this.options ? this.options.observer : defaultObserver;
+    return factory?.(() => {
       if (!this.stopped) this.options.read();
     });
   }
@@ -95,7 +101,8 @@ export class FrameGuard {
     if (this.stopped || !this.options.node()) return;
     this.options.frame?.();
     this.watch();
-    if (this.now() - this.movedAt < this.options.idleMs) this.handle = this.requestFrame(this.tick);
+    if (this.now() - this.movedAt < this.options.idleMs || this.options.keep?.())
+      this.handle = this.requestFrame(this.tick);
   };
 
   private watch() {

@@ -17,7 +17,7 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
     /// What Chief Actions lists, in this order (each runs on the shown Chief, as from the palette).
     /// Undock Chief is there too (cmux#37372: "Chief needs an obvious way to undock"); it refuses when not docked.
     public static let actions: [ActionID] = ["home.stopChief", "home.stopAllAgents", "home.toggleChiefSettings",
-                                             "chief.openMemoryInspector", "chief.openUsage", "home.undockChief", "home.newChief"]
+                                             "chief.openMemoryInspector", "home.undockChief", "home.newChief"]
     private let chief: ChiefSidebar
     private weak var registry: ActionRegistry?
     private var watch: Task<Void, Never>?
@@ -107,7 +107,10 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
     func actionsMenu() -> NSMenu? {
         guard let registry else { return nil }
         let menu = NSMenu()
-        for id in Self.actions { if let item = registry.makeMenuItem(for: id) { menu.addItem(item) } }
+        for id in Self.actions {
+            if id == "home.newChief", registry.unavailableReason(for: id) != nil { continue }
+            if let item = registry.makeMenuItem(for: id) { menu.addItem(item) }
+        }
         return menu
     }
 }

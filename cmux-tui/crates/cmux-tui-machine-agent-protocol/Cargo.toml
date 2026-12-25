@@ -10,7 +10,7 @@ publish.workspace = true
 base64.workspace = true
 serde.workspace = true
 subtle.workspace = true
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 serde_json.workspace = true

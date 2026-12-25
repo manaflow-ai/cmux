@@ -2,7 +2,7 @@
 //!
 //! The system's proxy settings decide, per destination, as URLSession does:
 //! on iOS and macOS CFNetwork's (a manual HTTP, HTTPS or SOCKS proxy, a PAC
-//! file or script, WPAD, an MDM payload: [`super::apple`]), elsewhere the
+//! file or script, WPAD, an MDM payload: `super::apple`), elsewhere the
 //! `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy` environment
 //! variables. The answer is a list of hops to try in order (a PAC file's
 //! `PROXY a:8080; PROXY b:8080; DIRECT`). An HTTP proxy carries the
@@ -11,19 +11,26 @@
 //! it has them (HTTP Basic, SOCKS5 RFC 1929).
 //!
 //! A proxy that asks for NTLM or Kerberos (Negotiate) sign-in fails with
-//! [`EgressError::ProxyAuthUnsupported`], which says so: the link has no
+//! [`crate::EgressError::ProxyAuthUnsupported`], which says so: the link has no
 //! NTLM or Kerberos client (PROTOCOL.md "Corporate networks" has why).
 
+#[cfg(feature = "net")]
 use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
+#[cfg(feature = "net")]
 use std::sync::Mutex;
+#[cfg(feature = "net")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "net")]
 use base64::Engine;
+#[cfg(feature = "net")]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(feature = "net")]
 use tokio::net::TcpStream;
 
+#[cfg(feature = "net")]
 use super::EgressError;
 
 /// The proxy settings a connection follows.
@@ -204,23 +211,35 @@ fn has_port(url: &str) -> bool {
 /// machine (`localhost`, a loopback address), a link-local address, or a
 /// tailnet address (Tailscale's `100.64.0.0/10` and `fd7a:115c:a1e0::/48`,
 /// which the WireGuard or tailnet interface carries, never a proxy).
+#[inline]
+fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
+    haystack
+        .len()
+        .checked_sub(suffix.len())
+        .and_then(|start| haystack.as_bytes().get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
+}
+
+#[inline]
+fn v4_never_proxied(v4: std::net::Ipv4Addr) -> bool {
+    v4.is_loopback()
+        || v4.is_link_local()
+        || in_network(IpAddr::V4(v4), IpAddr::V4([100, 64, 0, 0].into()), 10)
+}
+
 pub fn never_proxied(host: &str) -> bool {
-    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".localhost") {
+    if host.eq_ignore_ascii_case("localhost") || ends_with_ascii_ci(host, ".localhost") {
         return true;
     }
     let Ok(ip) = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() else {
         return false;
     };
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_link_local()
-                || in_network(ip, IpAddr::V4([100, 64, 0, 0].into()), 10)
-        }
+        IpAddr::V4(v4) => v4_never_proxied(v4),
         IpAddr::V6(v6) => {
             v6.is_loopback()
-                || v6.to_ipv4_mapped().is_some_and(|v4| never_proxied(&v4.to_string()))
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().is_some_and(v4_never_proxied)
+                || (v6.segments().first().copied().unwrap_or(0) & 0xffc0) == 0xfe80
                 || in_network(ip, IpAddr::V6([0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0].into()), 48)
         }
     }
@@ -229,10 +248,9 @@ pub fn never_proxied(host: &str) -> bool {
 /// Whether a `no_proxy` list (`*`, `example.com`, `.example.com`,
 /// `10.0.0.0/8`, `::1`) names `host`.
 pub fn no_proxy_matches(list: &str, host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     let ip = host.parse::<IpAddr>().ok();
     list.split([',', ' ']).map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
-        let entry = entry.to_ascii_lowercase();
         if entry == "*" {
             return true;
         }
@@ -242,7 +260,14 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
             return in_network(ip, net, bits);
         }
         let entry = entry.trim_start_matches("*.").trim_start_matches('.');
-        host == entry || host.ends_with(&format!(".{entry}"))
+        host.eq_ignore_ascii_case(entry)
+            || host.len().checked_sub(entry.len() + 1).is_some_and(|dot| {
+                host.as_bytes().get(dot) == Some(&b'.')
+                    && host
+                        .as_bytes()
+                        .get(dot + 1..)
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(entry.as_bytes()))
+            })
     })
 }
 
@@ -320,7 +345,12 @@ pub fn hops_from_entries(
                             SystemEntry::Direct => push(&mut hops, Hop::Direct),
                             SystemEntry::Http(server) => push(&mut hops, Hop::Http(server)),
                             SystemEntry::Socks(server) => push(&mut hops, Hop::Socks5(server)),
-                            other => tracing::debug!(?other, "a PAC answer the link cannot use"),
+                            other => {
+                                #[cfg(feature = "net")]
+                                tracing::debug!(?other, "a PAC answer the link cannot use");
+                                #[cfg(not(feature = "net"))]
+                                let _ = other;
+                            }
                         }
                     }
                 }
@@ -329,7 +359,10 @@ pub fn hops_from_entries(
                 None => push(&mut hops, Hop::Direct),
             },
             SystemEntry::Other(kind) => {
+                #[cfg(feature = "net")]
                 tracing::debug!(%kind, "a system proxy kind the link cannot use");
+                #[cfg(not(feature = "net"))]
+                let _ = kind;
             }
         }
     }
@@ -339,190 +372,243 @@ pub fn hops_from_entries(
     hops
 }
 
-/// How long the system's answer for a destination is kept: a PAC file is
-/// fetched and run once per destination in this time, not per connection.
-const CACHE_FOR: Duration = Duration::from_secs(30);
-/// Bound on asking the system (PAC fetch and run included): past it, direct.
-const SYSTEM_WAIT: Duration = Duration::from_secs(5);
+#[cfg(feature = "net")]
+mod net_lookup {
+    use super::*;
 
-/// A destination: host, port and whether TLS runs on it.
-type CacheKey = (String, u16, bool);
-/// Each destination's hops and when the system gave them.
-type Cache = Mutex<HashMap<CacheKey, (Instant, Vec<Hop>)>>;
+    /// How long the system's answer for a destination is kept: a PAC file is
+    /// fetched and run once per destination in this time, not per connection.
+    const CACHE_FOR: Duration = Duration::from_secs(30);
+    /// Cap on distinct cached hosts and per-host port entries so bursty traffic stays bounded.
+    const MAX_CACHE_HOSTS: usize = 512;
+    const MAX_ENTRIES_PER_HOST: usize = 16;
+    /// Bound on asking the system (PAC fetch and run included): past it, direct.
+    const SYSTEM_WAIT: Duration = Duration::from_secs(5);
 
-fn cache() -> &'static Cache {
-    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
+    /// A destination: host, port and whether TLS runs on it.
+    type CacheKey = (String, u16, bool);
+    /// Each destination's cached entries keyed by lowercased host so cache lookups borrow `&str`.
+    type HostEntries = Vec<(u16, bool, Instant, Vec<Hop>)>;
+    type Cache = Mutex<HashMap<String, HostEntries>>;
 
-/// Forget every destination's answer: the network changed, and its proxy
-/// settings (a PAC URL from DHCP, a VPN's proxy) may have too.
-pub fn forget() {
-    cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-}
-
-fn cached(key: &CacheKey) -> Option<Vec<Hop>> {
-    let cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache.get(key).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, hops)| hops.clone())
-}
-
-fn remember(key: CacheKey, hops: &[Hop]) {
-    let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-    cache.insert(key, (Instant::now(), hops.to_vec()));
-}
-
-/// The cached answer for `host:port` (`secure`: TLS), if one is still fresh:
-/// what a caller that must not wait checks before it races the lookup.
-pub fn cached_hops(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
-    cached(&(host.to_ascii_lowercase(), port, secure))
-}
-
-/// The environment's override of the system settings (`CMUX_MOBILE_DEV_PROXY`).
-fn dev_override() -> Option<Vec<Hop>> {
-    let text = std::env::var("CMUX_MOBILE_DEV_PROXY").ok()?;
-    match text.trim() {
-        "" => None,
-        "direct" | "DIRECT" => Some(vec![Hop::Direct]),
-        text => parse_proxy_url(text).map(|hop| vec![hop]),
+    fn cache() -> &'static Cache {
+        static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(HashMap::new()))
     }
-}
 
-/// The system's hops to `host:port`, asking the OS (blocking: a PAC file may
-/// be fetched and run).
-fn system_hops_blocking(host: &str, port: u16, secure: bool) -> Vec<Hop> {
-    if never_proxied(host) {
-        return vec![Hop::Direct];
+    fn lower_host(host: &str) -> std::borrow::Cow<'_, str> {
+        if host.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(host.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(host)
+        }
     }
-    if let Some(hops) = dev_override() {
-        return hops;
-    }
-    #[cfg(target_vendor = "apple")]
-    {
-        let scheme = if secure { "https" } else { "http" };
-        super::apple::hops_for_url(&format!("{scheme}://{}/", authority(host, port)))
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    {
-        let _ = port;
-        env_hops(host, secure, |name| std::env::var(name).ok())
-    }
-}
 
-/// The hops to try, in order, for a connection to `host:port` (`secure`:
-/// TLS). The system's answer is cached for [`CACHE_FOR`].
-pub async fn hops(host: &str, port: u16, secure: bool, config: &ProxyConfig) -> Vec<Hop> {
-    match config {
-        ProxyConfig::Direct => vec![Hop::Direct],
-        ProxyConfig::Fixed(hops) if hops.is_empty() => vec![Hop::Direct],
-        ProxyConfig::Fixed(hops) => hops.clone(),
-        ProxyConfig::System => {
-            let key = (host.to_ascii_lowercase(), port, secure);
-            if let Some(hops) = cached(&key) {
-                return hops;
+    /// Forget every destination's answer: the network changed, and its proxy
+    /// settings (a PAC URL from DHCP, a VPN's proxy) may have too.
+    pub fn forget() {
+        cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+
+    fn cached_for(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
+        let host = lower_host(host);
+        let cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.get(host.as_ref())?.iter().find_map(|(p, s, at, hops)| {
+            (*p == port && *s == secure && at.elapsed() < CACHE_FOR).then(|| hops.clone())
+        })
+    }
+
+    pub(super) fn remember(key: CacheKey, hops: &[Hop]) {
+        let (host, port, secure) = key;
+        let now = Instant::now();
+        let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.retain(|_, entries| {
+            entries.retain(|(_, _, at, _)| at.elapsed() < CACHE_FOR);
+            !entries.is_empty()
+        });
+        if !cache.contains_key(&host)
+            && cache.len() >= MAX_CACHE_HOSTS
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entries)| entries.iter().map(|(_, _, at, _)| *at).max())
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+        let entries = cache.entry(host).or_default();
+        if let Some(slot) = entries.iter_mut().find(|(p, s, _, _)| *p == port && *s == secure) {
+            slot.2 = now;
+            slot.3 = hops.to_vec();
+        } else {
+            if entries.len() >= MAX_ENTRIES_PER_HOST
+                && let Some((idx, _)) =
+                    entries.iter().enumerate().min_by_key(|(_, (_, _, at, _))| *at)
+            {
+                entries.swap_remove(idx);
             }
-            let owned = host.to_owned();
-            let asked =
-                tokio::task::spawn_blocking(move || system_hops_blocking(&owned, port, secure));
-            let hops = match tokio::time::timeout(SYSTEM_WAIT, asked).await {
-                Ok(Ok(hops)) => hops,
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "the system proxy lookup failed; connecting directly");
-                    vec![Hop::Direct]
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        host,
-                        "the system proxy lookup took too long; connecting directly"
-                    );
-                    vec![Hop::Direct]
-                }
-            };
-            remember(key, &hops);
-            hops
+            entries.push((port, secure, now, hops.to_vec()));
         }
     }
-}
 
-/// [`hops`] without waiting: the cached answer, else the system's asked now
-/// on this thread (an HTTP client's proxy callback, which cannot await).
-/// [`warm`] first keeps PAC off the caller's thread.
-pub fn hops_now(host: &str, port: u16, secure: bool, config: &ProxyConfig) -> Vec<Hop> {
-    match config {
-        ProxyConfig::System => {
-            let key = (host.to_ascii_lowercase(), port, secure);
-            if let Some(hops) = cached(&key) {
-                return hops;
+    /// The cached answer for `host:port` (`secure`: TLS), if one is still fresh:
+    /// what a caller that must not wait checks before it races the lookup.
+    pub fn cached_hops(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
+        cached_for(host, port, secure)
+    }
+
+    /// The environment's override of the system settings (`CMUX_MOBILE_DEV_PROXY`).
+    fn dev_override() -> Option<Vec<Hop>> {
+        let text = std::env::var("CMUX_MOBILE_DEV_PROXY").ok()?;
+        match text.trim() {
+            "" => None,
+            "direct" | "DIRECT" => Some(vec![Hop::Direct]),
+            text => parse_proxy_url(text).map(|hop| vec![hop]),
+        }
+    }
+
+    /// The system's hops to `host:port`, asking the OS (blocking: a PAC file may
+    /// be fetched and run).
+    fn system_hops_blocking(host: &str, port: u16, secure: bool) -> Vec<Hop> {
+        if never_proxied(host) {
+            return vec![Hop::Direct];
+        }
+        if let Some(hops) = dev_override() {
+            return hops;
+        }
+        #[cfg(target_vendor = "apple")]
+        {
+            let scheme = if secure { "https" } else { "http" };
+            crate::apple::hops_for_url(&format!("{scheme}://{}/", authority(host, port)))
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            let _ = port;
+            env_hops(host, secure, |name| std::env::var(name).ok())
+        }
+    }
+
+    /// The hops to try, in order, for a connection to `host:port` (`secure`:
+    /// TLS). The system's answer is cached for `CACHE_FOR`.
+    pub async fn hops(host: &str, port: u16, secure: bool, config: &ProxyConfig) -> Vec<Hop> {
+        match config {
+            ProxyConfig::Direct => vec![Hop::Direct],
+            ProxyConfig::Fixed(hops) if hops.is_empty() => vec![Hop::Direct],
+            ProxyConfig::Fixed(hops) => hops.clone(),
+            ProxyConfig::System => {
+                if let Some(hops) = cached_for(host, port, secure) {
+                    return hops;
+                }
+                let key = (host.to_ascii_lowercase(), port, secure);
+                let owned = host.to_owned();
+                let asked =
+                    tokio::task::spawn_blocking(move || system_hops_blocking(&owned, port, secure));
+                let hops = match tokio::time::timeout(SYSTEM_WAIT, asked).await {
+                    Ok(Ok(hops)) => hops,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "the system proxy lookup failed; connecting directly");
+                        vec![Hop::Direct]
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            host,
+                            "the system proxy lookup took too long; connecting directly"
+                        );
+                        vec![Hop::Direct]
+                    }
+                };
+                remember(key, &hops);
+                hops
             }
-            let hops = system_hops_blocking(host, port, secure);
-            remember(key, &hops);
-            hops
         }
-        ProxyConfig::Fixed(hops) if !hops.is_empty() => hops.clone(),
-        ProxyConfig::Fixed(_) | ProxyConfig::Direct => vec![Hop::Direct],
+    }
+
+    /// [`hops`] without waiting: the cached answer, else the system's asked now
+    /// on this thread (an HTTP client's proxy callback, which cannot await).
+    /// [`warm`] first keeps PAC off the caller's thread.
+    pub fn hops_now(host: &str, port: u16, secure: bool, config: &ProxyConfig) -> Vec<Hop> {
+        match config {
+            ProxyConfig::System => {
+                if let Some(hops) = cached_for(host, port, secure) {
+                    return hops;
+                }
+                let key = (host.to_ascii_lowercase(), port, secure);
+                let hops = system_hops_blocking(host, port, secure);
+                remember(key, &hops);
+                hops
+            }
+            ProxyConfig::Fixed(hops) if !hops.is_empty() => hops.clone(),
+            ProxyConfig::Fixed(_) | ProxyConfig::Direct => vec![Hop::Direct],
+        }
+    }
+
+    /// The proxy an HTTP client with one proxy and no SOCKS (reqwest's
+    /// `Proxy::custom`) sends a request for `url` through: the first HTTP proxy the
+    /// system names for it, unless the settings go direct before it; `None` is
+    /// direct. It reads the cached answer, else asks on this thread ([`hops_now`]):
+    /// [`warm`] the origin first.
+    pub fn http_proxy_url(url: &url::Url) -> Option<String> {
+        let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
+        let secure = matches!(url.scheme(), "https" | "wss");
+        let port = url.port_or_known_default()?;
+        for hop in hops_now(host, port, secure, &ProxyConfig::System) {
+            match hop {
+                Hop::Direct => return None,
+                Hop::Http(server) => return Some(server.http_url()),
+                Hop::Socks5(_) => {}
+            }
+        }
+        None
+    }
+
+    /// Ask the system for `url`'s proxy now, off this thread, so a later
+    /// [`hops_now`] finds it cached.
+    pub async fn warm(url: &str) {
+        let Ok(url) = url::Url::parse(url) else { return };
+        let Some(host) = url.host_str() else { return };
+        let secure = matches!(url.scheme(), "https" | "wss");
+        let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
+        let _ = hops(
+            host.trim_start_matches('[').trim_end_matches(']'),
+            port,
+            secure,
+            &ProxyConfig::System,
+        )
+        .await;
+    }
+
+    /// Bound on reading a proxy's answer head.
+    const MAX_HEAD: usize = 16 * 1024;
+
+    /// The proxy's answer to `CONNECT`, up to the blank line, read byte by byte
+    /// so not one byte of the tunnel is taken.
+    pub(super) async fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
+        let mut head = Vec::with_capacity(256);
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).await? == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "the proxy closed the connection before it answered",
+                ));
+            }
+            head.push(byte[0]);
+            if head.len() > MAX_HEAD {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the proxy's answer is too long",
+                ));
+            }
+        }
+        Ok(String::from_utf8_lossy(&head).into_owned())
     }
 }
 
-/// The proxy an HTTP client with one proxy and no SOCKS (reqwest's
-/// `Proxy::custom`) sends a request for `url` through: the first HTTP proxy the
-/// system names for it, unless the settings go direct before it; `None` is
-/// direct. It reads the cached answer, else asks on this thread ([`hops_now`]):
-/// [`warm`] the origin first.
-pub fn http_proxy_url(url: &url::Url) -> Option<String> {
-    let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
-    let secure = matches!(url.scheme(), "https" | "wss");
-    let port = url.port_or_known_default()?;
-    for hop in hops_now(host, port, secure, &ProxyConfig::System) {
-        match hop {
-            Hop::Direct => return None,
-            Hop::Http(server) => return Some(server.http_url()),
-            Hop::Socks5(_) => {}
-        }
-    }
-    None
-}
-
-/// Ask the system for `url`'s proxy now, off this thread, so a later
-/// [`hops_now`] finds it cached.
-pub async fn warm(url: &str) {
-    let Ok(url) = url::Url::parse(url) else { return };
-    let Some(host) = url.host_str() else { return };
-    let secure = matches!(url.scheme(), "https" | "wss");
-    let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
-    let _ = hops(
-        host.trim_start_matches('[').trim_end_matches(']'),
-        port,
-        secure,
-        &ProxyConfig::System,
-    )
-    .await;
-}
-
-/// Bound on reading a proxy's answer head.
-const MAX_HEAD: usize = 16 * 1024;
-
-/// The proxy's answer to `CONNECT`, up to the blank line, read byte by byte
-/// so not one byte of the tunnel is taken.
-async fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
-    let mut head = Vec::with_capacity(256);
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        if stream.read(&mut byte).await? == 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "the proxy closed the connection before it answered",
-            ));
-        }
-        head.push(byte[0]);
-        if head.len() > MAX_HEAD {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "the proxy's answer is too long",
-            ));
-        }
-    }
-    Ok(String::from_utf8_lossy(&head).into_owned())
-}
+#[cfg(feature = "net")]
+use net_lookup::read_head;
+#[cfg(all(test, feature = "net"))]
+use net_lookup::remember;
+#[cfg(feature = "net")]
+pub use net_lookup::{cached_hops, forget, hops, hops_now, http_proxy_url, warm};
 
 /// The authentication schemes of a 407's `Proxy-Authenticate` headers
 /// (`Basic`, `NTLM`, `Negotiate`, `Digest`).
@@ -562,6 +648,7 @@ pub fn is_plain_host(host: &str) -> bool {
 
 /// Tunnel `stream` (connected to `proxy`) to `host:port` with `CONNECT`,
 /// sending Basic credentials when the system has them.
+#[cfg(feature = "net")]
 pub(crate) async fn http_connect(
     mut stream: TcpStream,
     proxy: &ProxyServer,
@@ -631,6 +718,7 @@ pub(crate) async fn http_connect(
 /// Tunnel `stream` (connected to `proxy`) to `host:port` with SOCKS5,
 /// sending the host name (the proxy resolves it) and, when the system has
 /// them, the user name and password (RFC 1929).
+#[cfg(feature = "net")]
 pub(crate) async fn socks5_connect(
     mut stream: TcpStream,
     proxy: &ProxyServer,
@@ -731,6 +819,7 @@ mod tests {
 
     /// A destination name with a line break or a space never reaches the
     /// proxy: it would end the CONNECT line and smuggle headers in.
+    #[cfg(feature = "net")]
     #[tokio::test]
     async fn a_connect_target_that_would_inject_headers_is_refused() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -876,6 +965,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn forget_clears_cached_answers() {
         remember(("forget.example".into(), 443, true), &[http("p", 1)]);

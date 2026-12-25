@@ -2,11 +2,6 @@
 //! Sharing.app` in older builds; bundle id `<app id>.screen-sharing`, executable
 //! `Contents/MacOS/cmux-screen-sharing serve`), and the join's facts the registration carries.
 //!
-//! The join (lane share-join-zero-touch, `acpmux::screen_share`) installs a verified copy of the
-//! helper beside the daemon's state and keeps the machine's screen-share status; until that
-//! module is in this tree, [`installed`], [`share_by_join_here`] and [`status`] read the files
-//! it writes, each marked `TODO(share-join-zero-touch)`, so the swap to its API is one line each.
-//!
 //! In order, a share runs: `CMUX_SCREEN_HELPER_APP`, the join's install, then a helper of the
 //! cmux app holding this binary, cmux NIGHTLY or cmux in /Applications. The join's install runs
 //! where it is, checked against cmux's Developer ID requirement (the floor). A helper inside an
@@ -29,9 +24,7 @@ const APPS: [&str; 2] = cmux_signed_bundle::INSTALLED_APPS;
 /// The join's folder under the acpmux home (`screen_share::DIR`) and its files.
 const JOIN_DIR: &str = "screen-sharing";
 const JOIN_HELPER_RECORD: &str = "helper.json";
-const JOIN_STATUS_RECORD: &str = "status.json";
 const JOIN_MARK: &str = "joined-from-another-device";
-const STATUS_SCHEMA: &str = "cmux.screen-share.status/1";
 /// What the last share resolved, for `share-host status`.
 const RESOLVED_RECORD: &str = "helper.json";
 /// The grants the helper last read in its own process (`<helper> permissions`).
@@ -56,17 +49,6 @@ pub(crate) fn share_by_join_here(home: &Path) -> bool {
     let Ok(Some(credential)) = crate::machine_record::load_at(home) else { return false };
     let marked = home.join(JOIN_DIR).join(JOIN_MARK).is_file();
     marked || credential.joined_by.as_deref() != Some(crate::machine_record::JOINED_BY_SIGN_IN)
-}
-
-/// The machine's screen-share status (`cmux.screen-share.status/1`) the hub record carries, or
-/// None when there is none to send (`PUT /v1/devices/:id/screen-share` is then skipped).
-///
-/// TODO(share-join-zero-touch): `serde_json::to_value(crate::screen_share::current(home)).ok()`;
-/// until then the status the join last kept, never a probe.
-pub(crate) fn status(home: &Path) -> Option<Value> {
-    let text = std::fs::read_to_string(home.join(JOIN_DIR).join(JOIN_STATUS_RECORD)).ok()?;
-    let status: Value = serde_json::from_str(&text).ok()?;
-    (status.get("schema").and_then(Value::as_str) == Some(STATUS_SCHEMA)).then_some(status)
 }
 
 /// Whether `id` is a cmux Screen Sharing helper's bundle id.
@@ -125,10 +107,11 @@ pub(crate) fn sources(
     out
 }
 
-/// The folder of the one copy of the helper with bundle id `bundle_id`, the same folder the
-/// cmux-tui daemon's Computer Use and the app stage it in.
-pub(crate) fn staging_root(user_home: &Path, bundle_id: &str) -> PathBuf {
-    cmux_signed_bundle::helper_folder(user_home, bundle_id)
+/// The folder of the copy of `helper` (bundle id `bundle_id`): its build's own, keyed by the app
+/// that carries it (`cmux_signed_bundle::folder_for`), the same folder the cmux-tui daemon's
+/// Computer Use and the app stage that build's helper in.
+pub(crate) fn staging_root(user_home: &Path, helper: &Path, bundle_id: &str) -> PathBuf {
+    cmux_signed_bundle::folder_for(user_home, helper, bundle_id)
 }
 
 /// This daemon's folder of the per-digest layout before the fixed path
@@ -199,7 +182,7 @@ fn resolve_one(source: &Source, user_home: &Path) -> Result<Resolved, String> {
             // The copy must be the source's own code, signed as the source is.
             let requirement = cmux_signed_bundle::designated_requirement(bundle)?;
             let parts = cmux_signed_bundle::digest_parts(EXECUTABLE);
-            let root = staging_root(user_home, &id);
+            let root = staging_root(user_home, bundle, &id);
             let staged = cmux_signed_bundle::stage(bundle, &root, &parts, |copy| {
                 cmux_signed_bundle::verify(copy, &requirement)
             })?;
@@ -223,7 +206,37 @@ fn keep(home: &Path, resolved: &Resolved) {
         "at": crate::store::now_ms(),
     });
     let file = super::dir(home).join(RESOLVED_RECORD);
-    let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
+    let _ = write_record_if_changed(&file, &record);
+}
+
+/// Whether two persisted helper records agree on every field except their `"at"` timestamp.
+fn same_record_ignoring_at(existing: &Value, next: &Value) -> bool {
+    let Some((existing, next)) = existing.as_object().zip(next.as_object()) else {
+        return false;
+    };
+    let count = |map: &serde_json::Map<String, Value>| {
+        map.keys().filter(|key| key.as_str() != "at").count()
+    };
+    count(existing) == count(next)
+        && next
+            .iter()
+            .filter(|(key, _)| key.as_str() != "at")
+            .all(|(key, value)| existing.get(key) == Some(value))
+}
+
+/// Persists `record` only when `file` is missing, unreadable, or differs in any field other than
+/// `"at"`, avoiding redundant atomic file rewrites on repeated readiness probes.
+fn write_record_if_changed(file: &Path, record: &Value) -> bool {
+    let unchanged = cmux_hub_host::identity::read_private(file)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|existing| same_record_ignoring_at(&existing, record));
+    if unchanged {
+        return false;
+    }
+    let _ = cmux_hub_host::identity::write_private(file, record.to_string().as_bytes());
+    true
 }
 
 /// What the last share resolved, as `share-host status` shows it, with the join's install and
@@ -241,6 +254,11 @@ pub(crate) fn status_json(home: &Path) -> Value {
             None
         }
     });
+    status_records(home)
+}
+
+/// The helper diagnostics already recorded by the running host.
+pub(super) fn status_records(home: &Path) -> Value {
     let read = |name: &str| {
         cmux_hub_host::identity::read_private(&super::dir(home).join(name))
             .ok()
@@ -298,16 +316,74 @@ pub(crate) fn read_grants_once(home: &Path, find: impl FnOnce() -> Option<PathBu
 /// as when it captures) and keeps what it read for `share-host status`. A helper too old to
 /// answer, or one that fails, leaves the last reading as it was.
 pub(crate) fn read_grants(home: &Path, executable: &Path) {
+    let _ = probe_grants(home, executable);
+}
+
+/// A fresh reading for readiness. A failed probe never reuses a previous grant result.
+pub(super) fn probe_grants(home: &Path, executable: &Path) -> Result<Value, &'static str> {
     let mut command = cmux_process::Command::new(executable);
     command.arg("permissions");
     #[cfg(target_os = "macos")]
     command.disclaim_responsibility().new_session();
-    let Ok(output) = command.output() else { return };
+    let output = command
+        .output_within(std::time::Duration::from_secs(10))
+        .map_err(|_| "the permission check could not run or timed out")?;
     if !output.status.success() {
-        return;
+        return Err("the permission check exited unsuccessfully");
     }
     let printed = String::from_utf8_lossy(&output.stdout);
-    let Some(record) = grants_record(executable, &printed, crate::store::now_ms()) else { return };
+    let record = grants_record(executable, &printed, crate::store::now_ms())
+        .ok_or("the permission check returned no grant result")?;
     let file = super::dir(home).join(GRANTS_RECORD);
-    let _ = cmux_hub_host::identity::write_private(&file, record.to_string().as_bytes());
+    let _ = write_record_if_changed(&file, &record);
+    Ok(record)
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod record_write_tests {
+    use super::*;
+
+    #[test]
+    fn write_record_if_changed_skips_unchanged_rewrite_and_writes_on_change() -> std::io::Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(GRANTS_RECORD);
+        let first = json!({
+            "screen_recording": true,
+            "accessibility": false,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 100,
+        });
+        assert!(write_record_if_changed(&file, &first));
+
+        // Only the timestamp changed: skip disk write and keep the original file intact.
+        let same_later = json!({
+            "screen_recording": true,
+            "accessibility": false,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 200,
+        });
+        assert!(!write_record_if_changed(&file, &same_later));
+        let stored: Value = serde_json::from_slice(
+            &cmux_hub_host::identity::read_private(&file).ok().flatten().unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null);
+        assert_eq!(stored.get("at"), Some(&json!(100)));
+
+        // A grant flipped: rewrite with the updated record.
+        let granted = json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "listed_as": "cmux NIGHTLY Helper",
+            "at": 300,
+        });
+        assert!(write_record_if_changed(&file, &granted));
+        let stored_after: Value = serde_json::from_slice(
+            &cmux_hub_host::identity::read_private(&file).ok().flatten().unwrap_or_default(),
+        )
+        .unwrap_or(Value::Null);
+        assert_eq!(stored_after.get("accessibility"), Some(&json!(true)));
+        assert_eq!(stored_after.get("at"), Some(&json!(300)));
+        Ok(())
+    }
 }

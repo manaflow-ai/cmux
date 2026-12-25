@@ -1,7 +1,7 @@
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextSidebar
-import CmuxNextTabs
+import CmuxNextFavicons; import CmuxNextTabs
 import CmuxNextWorkspaceNaming
 import Foundation
 
@@ -15,7 +15,7 @@ extension AppServices {
         let address = cache.pageRequests.proxiedTabs.appFetchableFavicon(
             live.map { $0.state.faviconURL?.absoluteString } ?? recordFavicon, key: key, page: live)
         let profile = known.map { browserProfiles.engineProfile(for: $0.tab, incognito: $0.incognito) } ?? browserProfiles.engineProfile(forTab: key)
-        return favicons.face(for: address, profile: profile, tab: live, page: live?.state.url ?? (known?.tab.url ?? machines.local.store.tab(id: key)?.url).flatMap { URL(string: $0) }, persist: !(known?.incognito ?? cache.browserTabs.isIncognitoTab(key)))
+        return favicons.face(for: address, profile: profile, tab: live.map { tab in TabFaviconLiveTab(readFavicon: { [weak tab] in tab?.favicon }, keepsOrigin: { [weak tab] in switch tab?.state.phase { case .committed, .finished, nil: true; case .idle, .provisional, .failed: false } }, fetch: { [weak tab] url in guard let tab else { return nil }; return .some(await tab.fetchFavicon(url)) }) }, page: live?.state.url ?? (known?.tab.url ?? machines.local.store.tab(id: key)?.url).flatMap { URL(string: $0) }, persist: !(known?.incognito ?? cache.browserTabs.isIncognitoTab(key)))
     }
 
     /// What the sidebar row of `workspace` shows of its front tab, or a

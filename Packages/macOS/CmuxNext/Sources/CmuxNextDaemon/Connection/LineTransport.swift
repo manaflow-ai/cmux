@@ -13,16 +13,8 @@ public enum TransportCloseReason: Sendable, Equatable {
     case lost(String)
 }
 
-/// One JSON Lines connection to a cmux-tui Unix socket (raw protocol v12).
-///
-/// The app's reader pool (``LineReaderPool``, a few threads for every
-/// socket) splits lines and routes them without touching any actor: responses resume their waiter by `id` (FIFO fallback for the
-/// id-less `bad request` envelope, which is safe because commands start
-/// serially per connection; a plain `identify` and `ping` are answered before
-/// the queue, #32724, but always carry an id), and events go to `onEvent` on
-/// the pool's thread, which other sockets share: a handler never blocks, it pauses (``pauseReading()``).
-/// The server drops slow readers (4,096-event mailbox, 2 s write deadline),
-/// so the reader never blocks on the main actor.
+/// JSON Lines over a Unix socket. The shared reader pool routes replies by ID (FIFO for
+/// id-less errors) and delivers events off main. Never block a reader. Pause it instead.
 final class LineTransport: Sendable {
     /// `index` counts events on this transport from 1, in wire order.
     typealias EventHandler = @Sendable (_ name: String, _ line: Data, _ index: UInt64) -> Void
@@ -131,6 +123,8 @@ final class LineTransport: Sendable {
     }
 
     private let state = Mutex(State())
+    /// ``onFirstPending(_:)``'s handler.
+    private let firstPending = Mutex<(@Sendable () -> Void)?>(nil)
     private let socket: Mutex<Socket>
     /// Reads this socket among the app's others.
     private let readerPool: LineReaderPool
@@ -146,8 +140,7 @@ final class LineTransport: Sendable {
     /// The slow request log this transport's requests are recorded in (``SlowRequestLog``); nil: none.
     let slowLog: SlowRequestLog?
 
-    /// The bridge child of this connection (``DaemonBridge``), killed and
-    /// reaped when the connection closes.
+    /// Closing a bridge reaps its child process.
     private let child: BridgeChild?
 
     /// - Parameter writerLimit: The most bytes the writer queues before it refuses a write (``SocketWriter``).
@@ -228,11 +221,8 @@ final class LineTransport: Sendable {
 
     var isClosed: Bool { state.withLock { $0.closed != nil } }
 
-    /// Whether the process at the other end of the socket still exists: the kernel's peer pid
-    /// (`LOCAL_PEERPID`, fixed at connect) answers `kill(pid, 0)`. False for a bridged connection, whose
-    /// peer is the bridge child, not the daemon, and once the transport closed (``isClosed``: a close, a failed
-    /// write, the reader's end), even while its descriptor is still open. A stopped (SIGSTOP) or
-    /// busy daemon is alive: only its exit, or EOF on the socket, says it is gone.
+    /// LOCAL_PEERPID identifies the daemon only on a direct, open socket.
+    /// A busy or stopped process still counts as alive.
     var peerProcessIsAlive: Bool {
         guard child == nil, !isClosed else { return false }
         let pid = socket.withLock { socket -> pid_t? in
@@ -246,11 +236,8 @@ final class LineTransport: Sendable {
     }
     func setStreamHandler(_ handler: (@Sendable (_ streamID: String, _ line: Data) -> Void)?) { state.withLock { $0.streamHandler = handler } }
 
-    /// Sends one command and returns the raw `ok:true` response line.
-    /// `body` receives the allocated id and returns the encoded JSON object
-    /// without the trailing newline. With a `timeout`, a request whose connection moves no byte for that long
-    /// (none of a request written, none of a line read: ``TransportProgress``) fails with `DaemonError.timedOut`;
-    /// the late reply is dropped when it comes (architecture.md 5a). A reply still arriving is never cut off.
+    /// Encode one command without a newline and return the raw reply. The deadline
+    /// measures transport silence (TransportProgress). Late replies are discarded.
     func request(cmd: String, timeout: Duration?, _ body: (UInt64) throws -> Data) async throws -> Response {
         // The daemon-request probe (`debug.daemon_requests`) and the slow request log: send to reply, or to the failure.
         guard latency != nil || slowLog != nil else { return try await exchange(cmd: cmd, timeout: timeout, body) }
@@ -334,8 +321,12 @@ final class LineTransport: Sendable {
         if case .failure(let error) = submit(nil, body) { throw error }
     }
 
-    /// Pending waiter count (tests).
+    /// Pending waiter count: requests that wait on a reply (the heartbeat asks a local daemon only while one does).
     var pendingWaiterCount: Int { state.withLock { $0.pending.count } }
+
+    /// Called (outside every lock) when a request starts waiting on a reply while none did: the heartbeat's
+    /// wake from an idle connection (``ConnectionHeartbeat``). Nil stops.
+    func onFirstPending(_ handler: (@Sendable () -> Void)?) { firstPending.store(handler) }
 
     /// Writes one id-less line (`loopback-forward-v1`) ordered with every other write.
     func sendLine(_ payload: Data) -> Bool {
@@ -352,6 +343,7 @@ final class LineTransport: Sendable {
     func submit(_ waiter: Waiter?, _ body: (UInt64) throws -> Data) -> Result<UInt64, any Error> {
         var writeFailure: String?
         var submittedID: UInt64 = 0
+        var wasIdle = false
         let early: (any Error)? = socket.withLock { socket -> (any Error)? in
             let id: UInt64
             switch state.withLock({ state -> Result<UInt64, DaemonError> in
@@ -366,6 +358,7 @@ final class LineTransport: Sendable {
             do { payload = try body(id) } catch { return error }
             if let waiter {
                 state.withLock { state in
+                    wasIdle = state.pending.isEmpty
                     state.pending.updateValue(waiter, forKey: id)
                     state.order.append(id)
                     state.eventCountAtSend[id] = state.eventCount
@@ -386,6 +379,7 @@ final class LineTransport: Sendable {
             if case .reply(_, let slot)? = waiter { slot.resolve(.failure(early)) }
             return .failure(early)
         }
+        if wasIdle, let handler = firstPending.load() { handler() }
         if let writeFailure {
             end(.lost(writeFailure))
             return .failure(DaemonError.connectionClosed(reason: writeFailure))
@@ -393,13 +387,28 @@ final class LineTransport: Sendable {
         return .success(submittedID)
     }
 
+    /// Serialize with submit, including callers outside the connection actor. Claim
+    /// the close before unlocking so a concurrent mutation cannot slip through.
+    func closeIfOnlyIdentifiesPending() {
+        let claimed = socket.withLock { _ in
+            state.withLock { state in
+                guard state.closed == nil, state.pending.values.allSatisfy({ waiter in
+                    if case .expired = waiter { return true } // only a slot for a late reply
+                    return waiter.cmd == IdentifyRequest.command
+                }) else { return false }
+                state.closed = .closedByClient
+                return true
+            }
+        }
+        if claimed { close() }
+    }
+
     /// Closes the socket; pending requests fail with `.connectionClosed`.
     func close() {
         end(.closedByClient)
     }
 
-    /// Ends the connection for `reason`: pending requests fail, and the socket shuts down, so the reader reads EOF
-    /// and posts `onClose` (the owner reconnects unless it closed the connection itself).
+    /// Fail waiters and deliver EOF to the reader so the owner can reconnect.
     private func end(_ reason: TransportCloseReason) {
         failAll(reason)
         socket.withLock { socket in
@@ -410,23 +419,21 @@ final class LineTransport: Sendable {
         child?.terminate()
     }
 
-    /// The close detail of a connection the daemon refused at its connection limit
-    /// (`{"type":"refused","code":"server.busy"}`, then EOF): the daemon is alive and busy.
+    /// A live daemon refused a connection at its connection limit.
     static let busyRefusal = "refused: the session is at its connection limit (server.busy)"
 
     /// The `code` of a `cmux.protocol/2` refusal line (`type: "refused"`); a machine's link
     /// refusal (`link.refused`) adds its reason, failed check and detail.
     private struct Refusal: Decodable { var code: String?; var reason: String?; var check: String?; var detail: String? }
 
-    /// The daemon's busy refusal line is waiting unread at the front of `fd`'s receive buffer
-    /// (`MSG_PEEK`, never blocks): the connection was refused, not broken.
+    /// Check for a queued refusal without consuming it.
     static func hasPendingBusyRefusal(fd: Int32) -> Bool {
         var buffer = [UInt8](repeating: 0, count: 512)
         let count = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, MSG_PEEK | MSG_DONTWAIT) }
         guard count > 0 else { return false }
         let head = buffer.prefix(count)
         guard let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
-              (try? JSONDecoder().decode(RefusalLine.self, from: Data(line))) == RefusalLine(type: "refused", code: "server.busy")
+              (try? JSONCoders.decode(RefusalLine.self, from: Data(line))) == RefusalLine(type: "refused", code: "server.busy")
         else { return false }
         return true
     }

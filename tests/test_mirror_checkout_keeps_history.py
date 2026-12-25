@@ -12,6 +12,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = "./.github/actions/mirror-checkout"
 
@@ -23,7 +30,7 @@ def truthy(v):
 def problems(root=ROOT):
     out = []
     for wf in sorted((root / ".github/workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text()) or {}
+        doc = _safe_load_yaml(wf.read_text()) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             by_id = {s.get("id"): s for s in steps if isinstance(s, dict) and s.get("id")}
@@ -71,5 +78,29 @@ def main():
     return 0
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case (a tmp_path test gets a fresh
+    directory): a direct run judges every one."""
+    import inspect
+    import tempfile
+    import unittest
+
+    def case(f):
+        if "tmp_path" not in inspect.signature(f).parameters:
+            return unittest.FunctionTestCase(f)
+        def run():
+            with tempfile.TemporaryDirectory() as d:
+                f(Path(d))
+        run.__name__ = f.__name__
+        return unittest.FunctionTestCase(run)
+    tests.addTests(case(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
+    import unittest
+
+    if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
+        sys.exit(1)
     sys.exit(main())

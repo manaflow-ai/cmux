@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// The Swift side of the shared sidebar tree edits (`cmux-layout-reducer` `sidebar_edits`, JSON op `sidebar_edits`).

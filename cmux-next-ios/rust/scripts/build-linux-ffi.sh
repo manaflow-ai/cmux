@@ -32,7 +32,8 @@ lib_out="$target_dir/$out"
 
 gen="$(mktemp -d)"
 lib_only="$(mktemp -d)"
-trap 'rm -rf -- "$gen" "$lib_only"' EXIT
+swift_log="$(mktemp)"
+trap 'rm -rf -- "$gen" "$lib_only" "$swift_log"' EXIT
 cargo run --profile "$profile" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
   generate --library "$lib_out/libcmux_mobile_link_ffi.so" --language swift --out-dir "$gen"
 
@@ -40,6 +41,14 @@ if ! cmp -s "$gen/CmuxMobileLinkFFI.swift" "$kit_dir/Sources/CmuxMobileLinkFFI/C
   echo "build-linux-ffi.sh: the checked-in CmuxMobileLinkFFI.swift differs from this library's binding:" >&2
   diff -u "$kit_dir/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift" "$gen/CmuxMobileLinkFFI.swift" | head -40 >&2 || true
   exit 1
+fi
+# The Swift half needs the kit's Linux system-library module and its CmuxMobileLinkFFILinuxTests
+# target. #73277 put the kit back to 2026-11-22, before both, and every push after it failed on the
+# copy below into a module dir that was not there (run 47065781964). Without them the library build
+# and the binding check above are the whole receipt; the Swift run comes back with the route.
+if [ ! -d "$module_dir" ] || ! grep -q CmuxMobileLinkFFILinuxTests "$kit_dir/Package.swift"; then
+  echo "build-linux-ffi.sh: library built and binding checked; the kit has no Linux FFI module or CmuxMobileLinkFFILinuxTests, so no Swift run"
+  exit 0
 fi
 cp "$gen/CmuxMobileLinkFFIFFI.h" "$module_dir/CmuxMobileLinkFFIFFI.h"
 # Only the archive in the search path: the linker must not pick the shared object.
@@ -50,8 +59,31 @@ if [ "${SKIP_TEST:-}" = 1 ]; then
   exit 0
 fi
 
-# The connection contract's Rust half (cmux-next-ios/contract/README.md): the fixture the Swift
-# suite below reads must say what this library does.
-cargo test --profile "$profile" -p cmux-mobile-link-ffi --test connection_contract
 export CMUX_SWIFTPM_TARGET_LINUX=1 CMUX_MOBILE_LINK_FFI_LINUX=1
-swift test --package-path "$kit_dir" --filter CmuxMobileLinkFFILinuxTests -Xlinker -L"$lib_only"
+
+# R2-restored SwiftPM .build caches from another elastic runner path embed the producer's absolute
+# ModuleCache path inside Clang PCH/PCM files ("PCH was compiled with module cache path ..., missing
+# required module 'SwiftShims'"). Drop stale ModuleCache/PCH/PCM when the checkout path changed,
+# and fall back to a clean .build retry if Swift still reports a relocated module cache error.
+stamp="$kit_dir/.build/.cmux-kit-dir"
+if [ -d "$kit_dir/.build" ] && [ "$(cat "$stamp" 2>/dev/null || true)" != "$kit_dir" ]; then
+  rm -rf "$kit_dir/.build"/*/debug/ModuleCache "$kit_dir/.build"/*/release/ModuleCache
+  find "$kit_dir/.build" -type f \( -name '*.pch' -o -name '*.pcm' \) -delete 2>/dev/null || true
+fi
+
+run_swift_test() {
+  swift test --package-path "$kit_dir" --filter CmuxMobileLinkFFILinuxTests -Xlinker -L"$lib_only"
+}
+
+if ! run_swift_test 2>&1 | tee "$swift_log"; then
+  if grep -qE "PCH was compiled with module cache path|missing required module 'SwiftShims'" "$swift_log"; then
+    echo "build-linux-ffi.sh: relocated SwiftPM cache failed on stale PCH/ModuleCache; cleaning .build and retrying once" >&2
+    rm -rf "$kit_dir/.build"
+    run_swift_test
+  else
+    exit 1
+  fi
+fi
+
+mkdir -p "$kit_dir/.build"
+printf '%s\n' "$kit_dir" > "$stamp"

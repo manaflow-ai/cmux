@@ -1,4 +1,5 @@
 import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import Foundation
 
 /// The sizes of closes that landed while others were pending (`LayoutModel.landedCloseSizes`), until the daemon
@@ -7,6 +8,29 @@ nonisolated struct LandedCloseSizes: Codable, Equatable {
     var ratios: [String: Double] = [:]
     var widths: [String: Double] = [:]
     var isEmpty: Bool { ratios.isEmpty && widths.isEmpty }
+
+    /// Drops unsent close-equalization sizes superseded by a reopen (a screen gaining a pane)
+    /// or a daemon ratio change on the same split.
+    mutating func pruneStale(from old: [LayoutScreen], to new: [LayoutScreen]) {
+        guard !isEmpty else { return }
+        for screen in new {
+            guard let before = old.first(where: { $0.id == screen.id }) else { continue }
+            if !Set(screen.layout.panes).isSubset(of: before.layout.panes) {
+                for key in Array(ratios.keys) where screen.layout.ratio(of: SplitID(key)) != nil {
+                    ratios.removeValue(forKey: key)
+                }
+                for column in screen.layout.columns { widths.removeValue(forKey: column.id.rawValue) }
+                continue
+            }
+            for key in Array(ratios.keys) {
+                let split = SplitID(key)
+                if let prev = before.layout.ratio(of: split), let curr = screen.layout.ratio(of: split),
+                   abs(curr - prev) > 0.002 {
+                    ratios.removeValue(forKey: key)
+                }
+            }
+        }
+    }
 }
 
 /// A reply of the pane close rules, run by cmux-layout-reducer (`pane_close`, ops `pane_close_*` of
@@ -108,7 +132,7 @@ nonisolated extension ScreenLayout: Codable {
 nonisolated enum LayoutRules {
     /// Rust's answer to `operation` (nil when it does not answer).
     static func call<Reply: Decodable>(_ operation: String, _ request: some Encodable) -> Reply? {
-        guard let request = try? JSONEncoder().encode(request) else { return nil }
+        guard let request = try? JSONCoders.encode(request) else { return nil }
         var capacity = 2 * request.count + 1024
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity)
@@ -123,7 +147,7 @@ nonisolated enum LayoutRules {
             }
             if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
             guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         return nil
     }

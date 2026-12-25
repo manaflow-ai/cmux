@@ -1,5 +1,6 @@
 import type React from "react";
 import type { StringKey } from "./i18n";
+import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
 
 /// Picker copy. English defaults until the host passes localized labels, as the rest of the pane does today.
 export const PICKER_LABELS = {
@@ -88,7 +89,7 @@ export function isPlan(modeId: string): boolean {
 }
 
 // The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux and the app enforce.
-const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions"];
+const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoapprove", "skippermissions", "allowall"];
 
 /// Modes that skip approvals (such as "Full access") draw in the theme's warning color: lowercased,
 /// without `-`, `_` or spaces, the id contains a full-access marker.
@@ -103,10 +104,17 @@ export function unrestricted(modeId: string): boolean {
  *  its ink is about 13 × 12 px, Claude Code's. */
 export const RETURN_GLYPH_PATH = "M13.1 3.45v4.1a1.2 1.2 0 0 1-1.2 1.2H2.9M6.7 4.95 2.9 8.75l3.8 3.8";
 export const LEVEL_KEYS: Record<string, StringKey> = {
+  off: "effort.level.off",
+  false: "effort.level.off",
+  none: "effort.level.none",
+  thinking: "effort.level.thinking",
+  true: "effort.level.thinking",
+  minimal: "effort.level.minimal",
   low: "effort.level.low",
   medium: "effort.level.medium",
   high: "effort.level.high",
   xhigh: "effort.level.xhigh",
+  "extra-high": "effort.level.xhigh",
   max: "effort.level.max",
   ultra: "effort.level.ultra",
   // A new chat that starts on Ultracode (its saved pick); never a level row (reasoningChoices).
@@ -168,7 +176,7 @@ export function modelFamily(name: string): string | undefined {
 }
 
 /// The plain levels a catalog row can list (`PickerModel.efforts`).
-const PLAIN_LEVELS = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const PLAIN_LEVELS = new Set(["off", "none", "thinking", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
 /// The Reasoning section's rows: the agent's levels, named by the pane, narrowed to what the
 /// running model supports when its catalog row says. The agent-owned default sentinel is omitted,
@@ -202,7 +210,18 @@ export function effortTakes(effort: string, offered: readonly string[], ultracod
 }
 
 /// The reasoning ladder, lowest first: how far apart two levels are when a model lacks one.
-const LEVEL_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+/// Off and None are one rung (no reasoning), and so are Thinking (reasoning on, no level) and Low.
+const LEVEL_LADDER: readonly (readonly string[])[] = [
+  ["off", "none"],
+  ["minimal"],
+  ["low", "thinking"],
+  ["medium"],
+  ["high"],
+  ["xhigh"],
+  ["max"],
+  ["ultra"],
+];
+const rungOf = (level: string) => LEVEL_LADDER.findIndex((rung) => rung.includes(level));
 
 /// The level another model keeps when it lacks the chat's (#48444: model, reasoning and Fast are
 /// independent): `now` itself where `levels` has it, else the closest one up or down the ladder. On a
@@ -213,11 +232,11 @@ export function nearestLevel(now: string | undefined, levels: readonly Choice[])
   if (!now || levels.length === 0) return undefined;
   const wanted = now === "ultracode" ? "xhigh" : now;
   if (levels.some((choice) => choice.id === wanted)) return wanted;
-  const at = LEVEL_LADDER.indexOf(wanted);
+  const at = rungOf(wanted);
   if (at < 0) return undefined;
   let best: { choice: Choice; distance: number; rank: number } | undefined;
   for (const choice of levels) {
-    const rank = LEVEL_LADDER.indexOf(choice.id);
+    const rank = rungOf(choice.id);
     if (rank < 0) continue;
     const distance = Math.abs(rank - at);
     const better =
@@ -251,14 +270,26 @@ export function carriedEffortForModel(
 /// `modelId` (e.g. `agy acp` dropped `gemini-4-neon` mid-session after a background model refresh).
 /// Switching in place would fail with `Unknown model ID`; holding a same-harness fork lets the
 /// next message spawn a fresh process on that model with the transcript carried over.
+///
+/// `kind` is the harness's (`_acpmux/harnesses`). acpmux's own Claude adapter (`claude-stdio`) starts
+/// Claude Code on any model id, and its option lists only aliases and the releases its build knew: a
+/// newer release the menu offers (Opus 5.6) is missing there though the chat runs it. A pick of it
+/// forked the chat instead of switching it back, so its list never means a model was dropped.
 export function sessionDroppedModel(
   modelId: string | undefined,
   configOptions:
-    | readonly { id: string; category?: string | null; options?: readonly { value: string }[] }[]
+    | readonly {
+        id: string;
+        category?: string | null;
+        currentValue?: unknown;
+        options?: readonly { value: string }[];
+      }[]
     | undefined,
+  kind?: string,
 ): boolean {
-  if (!modelId || !configOptions) return false;
+  if (!modelId || !configOptions || kind === CLAUDE_STDIO_KIND) return false;
   const option = configOptions.find((candidate) => candidate.category === "model" || candidate.id === "model");
-  if (!option?.options?.length) return false;
+  // The model the session runs was not dropped, listed or not.
+  if (!option?.options?.length || option.currentValue === modelId) return false;
   return !option.options.some((choice) => choice.value === modelId);
 }

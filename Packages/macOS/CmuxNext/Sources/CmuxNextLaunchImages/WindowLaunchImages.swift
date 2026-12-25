@@ -1,9 +1,8 @@
 public import AppKit
 import CCmuxLaunchImageFFI
 import CmuxNextCompat
-public import CmuxNextControl
-public import CmuxNextDesign
 public import CmuxNextWakeups
+import os
 
 /// Saves each window's last frame for the next launch's stage 0 (`LaunchShell`): a capture of the
 /// window, published into the launch image store (cmux-launch-image) and keyed in the launch record
@@ -20,7 +19,9 @@ public final class WindowLaunchImages {
     /// True once the app is quitting: no new captures but the quit's own.
     private let isTerminating: @MainActor () -> Bool
     private let work: BackgroundWork
-    private let record: AppLaunchRecord
+    private let setRecordImage: @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void
+    private let isLiveResizing: @MainActor (NSWindow) -> Bool
+    private let encodePNG: @Sendable (CGImage) -> Data?
     /// The window as the person sees it, Chromium's pages painted in (the app's `AppWindowImage`): the
     /// window server alone leaves a browser tab or app page blank. Nil: no image now.
     private let image: @MainActor (NSWindow) async -> CGImage?
@@ -36,6 +37,20 @@ public final class WindowLaunchImages {
     private let timer = DemandTimer(owner: "WindowLaunchImages")
     /// Windows in a live resize or full screen transition when last seen: captured once it ends.
     private var resizing: Set<String> = []
+    /// How often the schedule tries a capture again by itself after it published nothing: its waits double
+    /// from 0.75 s to 48 s, a minute and a half in all. A later failure is not reported to the schedule, which
+    /// then holds that capture as started: nothing is due until the window next changes, hides or shows (any
+    /// of them drops a started capture and makes one due after the schedule's wait). Reported every time, a
+    /// window whose capture can never publish (its image over the store's size cap, or not the window's size)
+    /// was captured once a minute for as long as the app ran, nothing changed and nobody at the Mac, and a
+    /// capture costs a Chromium PNG encode on the main thread for each page the window shows (a nightly
+    /// build's window, 2026-12-08: one stall a minute for over an hour, no image published in the whole run).
+    static let retries = 7
+    /// Captures in a row that published nothing, by window; a published one clears its window's.
+    private var failures: [String: Int] = [:]
+    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "launch-image")
+    /// How a capture's publish ended: the store's image, the PNG's size when the store refused it, or no PNG.
+    private enum Publish: Sendable { case done(Published), refused(bytes: Int), notEncoded }
 
     /// The system's appearance, as stage 0 reads it before the app sets its own (`LaunchShell.prepare`).
     public static var systemIsDark: Bool {
@@ -44,14 +59,20 @@ public final class WindowLaunchImages {
     }
 
     public init(windows: @escaping @MainActor () -> [(id: String, window: NSWindow)], isTerminating: @escaping @MainActor () -> Bool,
-                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?, record: AppLaunchRecord, bundleID: String?) {
+                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?,
+                setRecordImage: @escaping @MainActor (_ windowID: String, _ image: LaunchImageRef?) -> Void,
+                isLiveResizing: @escaping @MainActor (NSWindow) -> Bool = { $0.inLiveResize },
+                encodePNG: @escaping @Sendable (CGImage) -> Data?,
+                build: String, directory: URL?) {
         liveWindows = windows
         self.image = image
         self.isTerminating = isTerminating
         self.work = work
-        self.record = record
-        build = LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:])
-        directory = bundleID.map { LaunchShellPaths.images(in: LaunchTimesFile.supportDirectory(bundleID: $0)) }
+        self.setRecordImage = setRecordImage
+        self.isLiveResizing = isLiveResizing
+        self.encodePNG = encodePNG
+        self.build = build
+        self.directory = directory
     }
 
     private static var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
@@ -80,7 +101,7 @@ public final class WindowLaunchImages {
         let live = windows
         for (id, window) in live {
             guard let schedule = schedule(id) else { continue }
-            let inResize = Motion.isLiveResizing(window)
+            let inResize = isLiveResizing(window)
             if inResize, resizing.insert(id).inserted { _ = cmux_launch_image_schedule_note(schedule, 4, now) }
             if !inResize, resizing.remove(id) != nil { _ = cmux_launch_image_schedule_note(schedule, 5, now) }
             _ = cmux_launch_image_schedule_note(schedule, Self.shown(window) ? 3 : 2, now)
@@ -133,7 +154,7 @@ public final class WindowLaunchImages {
         for running in pending.values.map(\.task) { await running.value }
         var captures: [Task<Void, Never>] = []
         for (id, window) in windows {
-            guard let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
+            guard window.isVisible, let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
             captures.append(Task { await capture(id: id, window: window, schedule: schedule) })
         }
         for capture in captures { await capture.value }
@@ -144,7 +165,7 @@ public final class WindowLaunchImages {
         forget(id)
         resizing.remove(id)
         guard let directory else { return }
-        record.setImage(nil, forWindow: id)
+        setRecordImage(id, nil)
         queue(id) { [work] in
             _ = try? await work.run(.bestEffort, mayBlock: .files) { cmux_launch_image_remove_window(directory.path, id) }
         }
@@ -152,6 +173,7 @@ public final class WindowLaunchImages {
 
     private func forget(_ id: String) {
         if let schedule = schedules.removeValue(forKey: id) { cmux_launch_image_schedule_free(schedule) }
+        failures[id] = nil
     }
 
     private func capture(id: String, window: NSWindow, schedule: OpaquePointer) async {
@@ -160,27 +182,51 @@ public final class WindowLaunchImages {
         let scale = window.backingScaleFactor
         let expected = (width: Int((window.frame.width * scale).rounded()), height: Int((window.frame.height * scale).rounded()))
         let live = windows.map(\.id)
-        let shot = await image(window).flatMap { abs($0.width - expected.width) <= 1 && abs($0.height - expected.height) <= 1 ? $0 : nil }
-        let published = try? await work.run(.userVisible, mayBlock: .files) { () -> Published? in
-            guard let shot, let png = shot.unfilteredPNGData() else { return nil }
+        let taken = await image(window)
+        let shot = taken.flatMap { abs($0.width - expected.width) <= 1 && abs($0.height - expected.height) <= 1 ? $0 : nil }
+        let encodePNG = encodePNG
+        let publish = try? await work.run(.userVisible, mayBlock: .files) { () -> Publish in
+            guard let shot, let png = encodePNG(shot) else { return .notEncoded }
             try? FileManager.checked.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             var out = CmuxLaunchImage()
             let ok = png.withUnsafeBytes { bytes in
                 cmux_launch_image_publish(directory.path, id, bytes.bindMemory(to: UInt8.self).baseAddress, png.count, &out)
             }
-            guard ok else { return nil }
+            guard ok else { return .refused(bytes: png.count) }
             Self.prune(directory, live: live)
-            return Published(generation: out.generation, pixelWidth: out.pixel_width, pixelHeight: out.pixel_height)
+            return .done(Published(generation: out.generation, pixelWidth: out.pixel_width, pixelHeight: out.pixel_height))
         }
         // The schedule is freed when its window closes; a capture that outlived it has nothing to report.
         guard schedules[id] == schedule else { return }
-        guard let published = published ?? nil, cmux_launch_image_schedule_is_current(schedule, epoch) else {
-            _ = cmux_launch_image_schedule_note(schedule, 6, Self.nowMs)
+        guard case .done(let published)? = publish, cmux_launch_image_schedule_is_current(schedule, epoch) else {
+            let failed = failures[id, default: 0] + 1
+            failures[id] = failed
+            let retried = failed <= Self.retries
+            // Why, in the log, for the first failures of a run and the one that ends the retries. A capture the
+            // window changed under is the schedule's own path (that change already made one due): no line.
+            let why: String?
+            if let taken, shot == nil {
+                why = "its image is \(taken.width) x \(taken.height) px, the window \(expected.width) x \(expected.height)"
+            } else if taken == nil {
+                why = "the window gave no image"
+            } else {
+                switch publish {
+                case .refused(let bytes)?: why = "the store refused its \(bytes) byte PNG"
+                case .done?: why = nil
+                case .notEncoded?, nil: why = "its PNG was not written"
+                }
+            }
+            if let why, failed <= Self.retries + 1 {
+                let line = "\(why); \(failed) in a row, \(retried ? "tried again" : "waits for the window to change")"
+                logger.error("launch image of window \(id, privacy: .public) not published: \(line, privacy: .public)")
+            }
+            if retried { _ = cmux_launch_image_schedule_note(schedule, 6, Self.nowMs) }
             arm()
             return
         }
-        record.setImage(LaunchRecordImage(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth,
-                                          pixelHeight: published.pixelHeight), forWindow: id)
+        failures[id] = nil
+        setRecordImage(id, LaunchImageRef(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth,
+                                          pixelHeight: published.pixelHeight))
         _ = cmux_launch_image_schedule_note(schedule, 7, Self.nowMs)
     }
 
@@ -193,25 +239,38 @@ public final class WindowLaunchImages {
         }
     }
 
-    /// The launch record's entry for `window` (`WindowRecordSaver`): its frame and display, its backdrop colour
-    /// (`background`), its last frame's image, its workspace and shown tabs, stamped for stage 0.
-    public static func snapshot(id: String, window: NSWindow, background color: ThemeRGB, image: LaunchRecordImage?,
-                                workspaceID: String, tabIDs: [String]) -> LaunchRecordWindowSnapshot {
-        let rgba = (LayoutCacheTheme.byte(color.red), LayoutCacheTheme.byte(color.green), LayoutCacheTheme.byte(color.blue), LayoutCacheTheme.byte(color.alpha))
-        return stamped(LaunchRecordWindowSnapshot(id: id, frame: window.frame, displayID: LayoutCacheDisplay.id(of: window.screen),
-            backgroundRGBA: rgba, barRGBA: rgba, imageKey: image?.key ?? "", imagePixelSize: (image?.pixelWidth ?? 0, image?.pixelHeight ?? 0),
-            workspaceID: workspaceID, tabIDs: tabIDs), for: window)
+    /// Display, color and stage-0 stamp fields for `window` (`WindowRecordSaver`).
+    public static func windowStamp(for window: NSWindow, screen: NSScreen?, displayID: UInt32,
+                                   rgba: (UInt8, UInt8, UInt8, UInt8)) -> LaunchWindowStamp {
+        LaunchWindowStamp(
+            displayID: displayID,
+            rgba: rgba,
+            backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor),
+            screenFrame: screen?.frame ?? .zero,
+            appearance: systemIsDark ? 1 : 0,
+            appearanceFollowsSystem: true,
+            fullscreen: window.styleMask.contains(.fullScreen))
     }
+}
 
-    /// `snapshot` with what stage 0 checks before it draws the image (cmux-launch-shell `plan`): the display's
-    /// frame and scale, the system's appearance (the record's is compared with the launch's), full screen.
-    static func stamped(_ snapshot: LaunchRecordWindowSnapshot, for window: NSWindow) -> LaunchRecordWindowSnapshot {
-        var snapshot = snapshot
-        snapshot.backingScale = Double(window.screen?.backingScaleFactor ?? 0)
-        snapshot.screenFrame = window.screen?.frame ?? .zero
-        snapshot.appearance = systemIsDark ? 1 : 0
-        snapshot.appearanceFollowsSystem = true
-        snapshot.fullscreen = window.styleMask.contains(.fullScreen)
-        return snapshot
+/// Published launch image key and dimensions reported back to `AppLaunchRecord`.
+public nonisolated struct LaunchImageRef: Hashable, Sendable {
+    public var key: String
+    public var pixelWidth: UInt32
+    public var pixelHeight: UInt32
+
+    public init(key: String, pixelWidth: UInt32, pixelHeight: UInt32) {
+        self.key = key; self.pixelWidth = pixelWidth; self.pixelHeight = pixelHeight
     }
+}
+
+/// Display and appearance stamp captured for a window in the launch record.
+public nonisolated struct LaunchWindowStamp: Sendable {
+    public var displayID: UInt32
+    public var rgba: (UInt8, UInt8, UInt8, UInt8)
+    public var backingScale: Double
+    public var screenFrame: NSRect
+    public var appearance: UInt8
+    public var appearanceFollowsSystem: Bool
+    public var fullscreen: Bool
 }

@@ -1,5 +1,5 @@
 import CmuxAgentCursor
-import CmuxNextAgentCursor
+import CmuxNextAgentCursor; import CmuxNextDesign
 import QuartzCore
 
 /// App wiring of agent cursors that is not part of `AppServices` itself.
@@ -39,17 +39,12 @@ enum AgentCursorWiring {
         let services = controller.services
         let slot = AgentCursorWindowSlot(
             resolver: services.agentCursorVisibility.resolver(forWindow: controller.state.id),
-            // Every browser agent cursor is gray (user, 2026-10-20); the name
-            // tag tells agents apart.
-            color: { _ in AgentCursorLayer.gray },
-            // Who drives and where, for a session whose caller is known
-            // (user, 2026-10-20); else the agent's name.
+            // Who drives and where, for a session whose caller is known (user, 2026-10-20); else the agent's name.
             label: { [weak services] session in
-                services?.agentCursorTagLinks.label(for: session) ?? AgentCursorSessionLabel(sessionID: session).text
-            },
-            glassLayer: { [weak controller] in (controller?.window as? ShellWindow)?.overlayLayer.agentCursorGlassLayer }
-        ) { [weak controller] in (controller?.window as? ShellWindow)?.overlayLayer.agentCursorLayer ?? CALayer()
-        }
+                if session == "cmux" { return nil }
+                return services?.agentCursorTagLinks.label(for: session) ?? AgentCursorSessionLabel(sessionID: session).text
+            }, motion: motionPolicy
+        ) { [weak controller] in (controller?.window as? ShellWindow)?.overlayLayer.agentCursorLayer ?? CALayer() }
         slot.onUntrack = { [weak services] target in services?.agentCursorVisibility.untrack(target) }
         // The tags are links: the overlay routes the mouse to them while any shows.
         slot.onTagsChange = { [weak controller] in
@@ -61,7 +56,6 @@ enum AgentCursorWiring {
     }
 
     /// Every window's cursor slot, for lease fan-out.
-    static func slots(in services: AppServices) -> [AgentCursorWindowSlot] {
-        services.windows.controllers.map(\.agentCursor)
-    }
+    static var motionPolicy: AgentCursorMotionPolicy { AgentCursorMotionPolicy(animatesMovementInLayer: { Motion.cursor.animatesMovement(in: Motion.window(showing: $0)) }, cursorSpeed: { Motion.cursor.agentCursorSpeed(in: Motion.window(showing: $0)) }, glideSpeed: { Motion.cursor.agentCursorGlideSpeed($0, realTime: $1, in: Motion.window(showing: $2)) }, idleFade: { Motion.cursor.scheduledFade(.cursorHide, "opacity", from: 1, to: 0, after: $0, on: $1) }) }
+    static func slots(in services: AppServices) -> [AgentCursorWindowSlot] { services.windows.controllers.map(\.agentCursor) }
 }

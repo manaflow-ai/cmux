@@ -45,7 +45,7 @@ public final class AgentUnsentDrafts {
         unreadable = UnreadableFile()
         guard let store else { return }
         let data = store.read()
-        if let data, let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+        if let data, let decoded = try? JSONCoders.decode([String: String].self, from: data) {
             drafts = decoded
             undelivered = decoded
         } else {
@@ -99,7 +99,6 @@ public final class AgentUnsentDrafts {
         model.tabKey = { key() }
         let slotted = { [weak self] in self?.slot(key(), machine: machine()) ?? key() }
         model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slotted()) }
-        model.onCloudStartQueue = { [weak self] text in self?.queue(text, for: slotted()) }
         model.onNewChatLeftover = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             leave(text, inWindow: window)
@@ -234,7 +233,7 @@ public final class AgentUnsentDrafts {
             // On the file's queue, before the write: an unreadable file is kept beside it, so what
             // it held can still be recovered; a failed move throws, which leaves the file as it is.
             try unreadable.setAside(url)
-            return drafts.isEmpty ? nil : try JSONEncoder().encode(drafts)
+            return drafts.isEmpty ? nil : try JSONCoders.encode(drafts)
         }
     }
 

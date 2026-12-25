@@ -98,18 +98,27 @@ fn platform_profile_id(linux: bool) -> String {
 #[cfg(target_os = "linux")]
 fn linux_identity_sources() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("bwrap.rs", include_str!("../linux_sandbox/bwrap.rs")),
-        ("bwrap/aliases.rs", include_str!("../linux_sandbox/bwrap/aliases.rs")),
-        ("bwrap/home.rs", include_str!("../linux_sandbox/bwrap/home.rs")),
-        ("keeper.rs", include_str!("../linux_sandbox/keeper.rs")),
-        ("init.rs", include_str!("../linux_sandbox/init.rs")),
-        ("seccomp.rs", include_str!("../linux_sandbox/seccomp.rs")),
-        ("proxy.rs", include_str!("../linux_sandbox/proxy.rs")),
-        ("supervisor.rs", include_str!("../linux_sandbox/supervisor.rs")),
-        ("supervisor/mutations.rs", include_str!("../linux_sandbox/supervisor/mutations.rs")),
-        ("supervisor/locking.rs", include_str!("../linux_sandbox/supervisor/locking.rs")),
-        ("lookup.rs", include_str!("../linux_sandbox/lookup.rs")),
-        ("rules.rs", include_str!("../linux_sandbox/rules.rs")),
+        ("bwrap.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap.rs")),
+        (
+            "bwrap/aliases.rs",
+            include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap/aliases.rs"),
+        ),
+        ("bwrap/home.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap/home.rs")),
+        ("keeper.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/keeper.rs")),
+        ("init.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/init.rs")),
+        ("seccomp.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/seccomp.rs")),
+        ("proxy.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/proxy.rs")),
+        ("supervisor.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor.rs")),
+        (
+            "supervisor/mutations.rs",
+            include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor/mutations.rs"),
+        ),
+        (
+            "supervisor/locking.rs",
+            include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor/locking.rs"),
+        ),
+        ("lookup.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/lookup.rs")),
+        ("rules.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/rules.rs")),
     ]
 }
 
@@ -1346,7 +1355,7 @@ impl Hub {
         let m = session.meta();
         m.remote_origin
             && self.config.try_read().map_or(true, |cfg| {
-                super::resolve::session_profile(&cfg, &m.harness, &m.cwd, true)
+                super::resolve::session_profile_for_meta(&cfg, &m)
                     .map_or(true, |p| p.kind == crate::config::HarnessKind::ClaudeStdio)
             })
     }

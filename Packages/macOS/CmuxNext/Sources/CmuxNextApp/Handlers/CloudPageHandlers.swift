@@ -9,7 +9,7 @@ enum CloudPageHandlers {
         let page = CloudPageService(services: context.services)
         context.services.pages.register(page)
         registry.bind("palette.openCloudPane", run: { invocation in
-            try page.open(focus: invocation.allowsViewChange, route: invocation.arguments["route"]?.stringValue)
+            try context.services.settingsWindow.show(section: nil, focus: invocation.allowsViewChange, route: "#/settings/cloud")
         })
     }
 }

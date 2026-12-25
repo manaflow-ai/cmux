@@ -4,7 +4,7 @@ use super::*;
 /// answered by `answer` instead of the small model.
 async fn chat(answer: Option<&'static str>) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -623,6 +623,7 @@ async fn distinct_topics_while_the_receiver_is_busy_coalesce_into_one_paced_dige
     let busy = DigestPace {
         running: Some(("an earlier digest".into(), std::time::Instant::now())),
         period: slow,
+        last_sent: None,
     };
     hub.surge_digest_pace.lock().unwrap().insert(s.id.clone(), busy);
     // Three distinct actionable topics, one per 30-second pass, while the chat's earlier digest
@@ -841,11 +842,11 @@ fn consensus_is_off_unless_turned_on() {
     assert!(consensus_enabled_with(None, Some("1")));
 }
 
-/// The first pass reads every chat's subscriptions, which brings a cold-archived chat's log back
-/// (a large one: seconds of decode, hash and sync). That read runs off the runtime: a one-thread
-/// runtime keeps running its other tasks while the archive comes back (RFD 0124 R2).
+/// A surge triage pass must never unpack unrelated, closed, or cold-archived chats when
+/// looking up thread owners (0 bytes of `cold.zst` rehydrated on boot), and when the recipient
+/// itself is rehydrated off-runtime, the one-thread runtime keeps ticking (RFD 0124 R2).
 #[tokio::test(flavor = "current_thread")]
-async fn a_cold_chat_brought_back_for_the_subscriber_read_stalls_no_runtime() {
+async fn a_cold_chat_is_never_rehydrated_for_the_subscriber_read() {
     use crate::config::{Config, StoreMode};
     use crate::store::REHYDRATE_PAUSES;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -857,70 +858,75 @@ async fn a_cold_chat_brought_back_for_the_subscriber_read_stalls_no_runtime() {
     }
     let root =
         Root(std::env::temp_dir().join(format!("acpmux-surge-cold-{}", uuid::Uuid::now_v7())));
-    let old = format!("old-{}", uuid::Uuid::now_v7());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let old_closed = format!("old-closed-{}", uuid::Uuid::now_v7());
+    let old_granted = format!("old-granted-{}", uuid::Uuid::now_v7());
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
     {
         let store = crate::store::open(&cfg.store, &root.0).unwrap();
-        let meta = json!({
-            "schema": crate::store::META_SCHEMA, "id": old, "name": "an old chat",
-            "harness": "fake", "cwd": "/tmp", "status": "closed", "createdAt": 1,
-            "updatedAt": 2, "lastSeq": 2, "eventCount": 2,
-        });
-        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
-        for seq in 1..=2u64 {
-            let msg = json!({"text": format!("question {seq} {}", "q".repeat(400))});
-            let record = EventRecord {
-                seq,
-                at: 1_000 + seq,
-                dir: "mux".into(),
-                kind: "user_message".into(),
-                msg,
-                host_seq: None,
-            };
-            store.append(&old, &record).unwrap();
+        for (id, status) in [(&old_closed, "closed"), (&old_granted, "idle")] {
+            let meta = json!({
+                "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+                "harness": "fake", "cwd": "/tmp", "status": status, "createdAt": 1,
+                "updatedAt": 2, "lastSeq": 2, "eventCount": 2,
+            });
+            store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+            for seq in 1..=2u64 {
+                let msg = json!({"text": format!("question {seq} {}", "q".repeat(400))});
+                let record = EventRecord {
+                    seq,
+                    at: 1_000 + seq,
+                    dir: "mux".into(),
+                    kind: "user_message".into(),
+                    msg,
+                    host_seq: None,
+                };
+                store.append(id, &record).unwrap();
+            }
+            store.close_log(id);
         }
-        store.close_log(&old);
         store.flush().unwrap();
     }
     let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root.0).unwrap());
-    hub.cold_archive_request(hub.resolve(&old).unwrap(), true).await.unwrap();
+    hub.cold_archive_request(hub.resolve(&old_closed).unwrap(), true).await.unwrap();
+    hub.cold_archive_request(hub.resolve(&old_granted).unwrap(), true).await.unwrap();
     hub.set_surge_inbox(Some(true));
     let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
     let s = hub.new_session(req).await.unwrap();
+    // Even if `old_granted` was previously granted ownership of `review`, a cold-archived chat
+    // must not be unpacked on disk by a background triage pass.
+    hub.append(
+        &s,
+        "mux",
+        triage::GRANT_KIND,
+        json!({"threadId": "review", "ownerSessionId": old_granted, "active": true}),
+    );
     hub.set_surge_triager(Some(Arc::new(|_| Some("1 this".to_owned()))));
     hub.surge_triage_due.lock().unwrap().insert(s.id.clone(), false);
     hold(&hub, &s, "m1", "review", "result", "pick a base for #12");
 
-    // A task that counts every 5 ms it gets to run, and a pause that stands in a large
-    // archive's decode, counting how often that task ran meanwhile.
-    let ticks = Arc::new(AtomicU64::new(0));
-    let t = ticks.clone();
-    let ticker = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            t.fetch_add(1, Ordering::SeqCst);
-        }
-    });
-    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (t, r) = (ticks.clone(), ran.clone());
-    let pause = move || {
-        let before = t.load(Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(500));
-        r.lock().unwrap().push(t.load(Ordering::SeqCst) - before);
+    let unpacked = Arc::new(AtomicU64::new(0));
+    let bump = {
+        let unpacked = unpacked.clone();
+        Arc::new(move || {
+            unpacked.fetch_add(1, Ordering::SeqCst);
+        })
     };
-    assert!(hub.store.is_cold(&old), "the old chat is archived before the pass");
-    REHYDRATE_PAUSES.lock().unwrap().insert(old.clone(), Arc::new(pause));
+    assert!(hub.store.is_cold(&old_closed));
+    assert!(hub.store.is_cold(&old_granted));
+    REHYDRATE_PAUSES.lock().unwrap().insert(old_closed.clone(), bump.clone());
+    REHYDRATE_PAUSES.lock().unwrap().insert(old_granted.clone(), bump);
     let end = hub.surge_triage_pass(&s).await;
-    REHYDRATE_PAUSES.lock().unwrap().remove(&old);
-    ticker.abort();
+    REHYDRATE_PAUSES.lock().unwrap().remove(&old_closed);
+    REHYDRATE_PAUSES.lock().unwrap().remove(&old_granted);
     end.unwrap();
-    let ran = ran.lock().unwrap().clone();
-    assert!(!ran.is_empty(), "the pass's subscriber read brought the cold chat back");
-    assert!(
-        ran.iter().all(|&n| n > 0),
-        "the runtime ran no task while a cold chat came back for the pass: {ran:?}"
+    assert_eq!(
+        unpacked.load(Ordering::SeqCst),
+        0,
+        "surge triage must not unpack cold-archived sessions"
     );
+    assert!(hub.store.is_cold(&old_closed), "unrelated closed cold chat stayed archived");
+    assert!(hub.store.is_cold(&old_granted), "granted idle cold chat stayed archived");
 }

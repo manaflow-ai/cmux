@@ -15,7 +15,7 @@ public import QuartzCore
 ///
 /// ```swift
 /// // The composition root:
-/// let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: true))
+/// let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: hooks))
 /// let requests = FrameBatchQueue(owner: "Control.frames", budgeted: .automation, on: mainWork)
 ///
 /// // A test drives the frames by hand:
@@ -50,6 +50,13 @@ public final class MainWorkScheduler {
             guard let self else { return }
             self.budget.tickOwnsWindow = running
             if running { self.renderPasses?.start() } else { self.renderPasses?.stop() }
+        }
+        // In headless mode (no display link), wake deferred budgeted clients as soon as a motion hold ends.
+        if renderPasses != nil {
+            budget.motionHold.onSchedulerWake = { [weak frames] in
+                guard let frames, !frames.clients.isEmpty, !frames.hasLink else { return }
+                MainRunLoopBlock.perform { [weak frames] in frames?.frameDidFire(timestamp: nil) }
+            }
         }
     }
 

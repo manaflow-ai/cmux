@@ -200,6 +200,38 @@ pub trait Underlay: Send + 'static {
     fn take_path_change(&mut self) -> bool {
         false
     }
+
+    /// Asked right after [`Underlay::take_path_change`] answered true:
+    /// whether that change put the session on a route unlike the old one (a
+    /// LAN left for a relay), so the tunnel's TCP also forgets what the old
+    /// route taught it: its round trip, its congestion model and its delay
+    /// window start over as a new connection's do. False keeps them, and the
+    /// report only has TCP resend at once: the answer for a silence that
+    /// ended on the same route, and for every carrier that does not say.
+    /// The iPhone link's carrier says; no other carrier does.
+    fn moved_to_new_route(&self) -> bool {
+        false
+    }
+
+    /// Whether small datagrams overtake queued large ones on this carrier's
+    /// routes (a relay's send classes, a copy sent on a second route). Auto
+    /// repair then stops reading every gap as a loss once it has seen a gap
+    /// fill late ([`crate::ultra_auto`]). A carrier that does not ask has
+    /// every gap read as before. The iPhone link's carrier asks; no other
+    /// carrier does.
+    fn reorders(&self) -> bool {
+        false
+    }
+
+    /// Whether the route the session is on now is a direct path inside one local network (the
+    /// iPhone and the Mac on the same Wi-Fi). Bulk connections then aim their delay window at
+    /// [`crate::delay_window::LAN_TARGET`]: under the wide-area target Wi-Fi's own round-trip
+    /// swings of tens of milliseconds read as a queue the window built, and it shrank toward
+    /// its floor (3.3 Mbit/s of file data on a Wi-Fi LAN, 2026-12-19). Interactive traffic still goes first in the pacer and
+    /// is marked for the Wi-Fi voice queue. A carrier that does not say keeps the window.
+    fn on_direct_lan(&self) -> bool {
+        false
+    }
 }
 
 /// A datagram socket: Tokio's UDP socket, or a simulated one in tests.

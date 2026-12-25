@@ -23,12 +23,18 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const INSTRUMENT: &str = include_str!("../../../../schemas/instrument/instrument.json");
-const DESIGN_SCALE: &str = include_str!("../../../../schemas/design-scale/design-scale.json");
-const TYPE_SCALE: &str = include_str!("../../../../schemas/type-scale/type-scale.json");
-const SCENE_TYPE: &str = include_str!("../../../../schemas/type-scale/scene-type.json");
-const LAYOUT_GRID: &str = include_str!("../../../../schemas/layout-grid/layout-grid.json");
-const MOTION_SCALE: &str = include_str!("../../../../schemas/motion-scale/motion-scale.json");
+static INSTRUMENT: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/instrument/instrument.json"));
+static DESIGN_SCALE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/design-scale/design-scale.json"));
+static TYPE_SCALE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/type-scale/type-scale.json"));
+static SCENE_TYPE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/type-scale/scene-type.json"));
+static LAYOUT_GRID: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/layout-grid/layout-grid.json"));
+static MOTION_SCALE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../schemas/motion-scale/motion-scale.json"));
 
 /// Where the component manifest is, relative to a checkout's root.
 pub const MANIFEST_PATH: &str = "webviews/src/ui/components.generated.json";
@@ -90,7 +96,8 @@ fn parsed(text: &str) -> Value {
 fn sources() -> &'static [Value; 6] {
     static SOURCES: OnceLock<[Value; 6]> = OnceLock::new();
     SOURCES.get_or_init(|| {
-        [INSTRUMENT, DESIGN_SCALE, TYPE_SCALE, SCENE_TYPE, LAYOUT_GRID, MOTION_SCALE].map(parsed)
+        [&INSTRUMENT, &DESIGN_SCALE, &TYPE_SCALE, &SCENE_TYPE, &LAYOUT_GRID, &MOTION_SCALE]
+            .map(|packed| parsed(&packed.inflate()))
     })
 }
 

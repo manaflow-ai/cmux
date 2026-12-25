@@ -6,7 +6,7 @@
 // (VirtualTranscript.tsx `DrawnHeight.open`, model.ts `RowHeights`): a height drawn with a run, a
 // group, a call, a thought, a card or a message open never places the row once the reader closed it
 // (or the other way), which left a hole between activity rows (Leo, 2026-11-17: "why is there this
-// big gap when i have shit expanded").
+// big gap when i have stuff expanded").
 //
 // The stores: the reader's disclosure choices (transcriptDisclosureModel.ts, which runs, groups,
 // calls and prompts open by), the messages they opened (incomingOpened.ts, which "Received N
@@ -20,7 +20,7 @@ import { cardOpen } from "../turnChanges/openStore";
 import { inboxThreadKey } from "./inboxNotice";
 import { messageOpened } from "./incomingOpened";
 import { thoughtChoicesNaming } from "./thoughtChoices";
-import { choicesNaming } from "./transcriptDisclosureModel";
+import { choicesNaming, sessionKeepThoughts } from "./transcriptDisclosureModel";
 
 /// The ids a row's disclosures are keyed under: its own and its calls'.
 function keyedIds(row: AcpmuxRow, into: string[]): void {
@@ -38,6 +38,7 @@ export function rowOpenState(sessionId: string | undefined, row: AcpmuxRow): str
   let flags = "";
   if (row.foldOpen) flags += "w";
   if (row.runOpen) flags += "r";
+  if (row.kind === "activity" && sessionKeepThoughts(sessionId)) flags += "k";
   if (messageOpened(sessionId, row.id)) flags += "m";
   if (row.inboxThread && messageOpened(sessionId, inboxThreadKey(row.id, row.inboxThread.threadId))) flags += "t";
   if (cardOpen(row.id)) flags += "c";

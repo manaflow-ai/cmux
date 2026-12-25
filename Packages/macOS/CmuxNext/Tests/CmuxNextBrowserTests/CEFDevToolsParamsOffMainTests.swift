@@ -97,6 +97,23 @@ import Testing
         #expect(results == [#"{"n":0}"#, #"{"n":1}"#, #"{"n":2}"#])
     }
 
+    /// `CEFTab.load(_:)` called right after a large `Page.addScriptToEvaluateOnNewDocument` queues
+    /// in `devToolsOrder` and never overtakes the unsent document script.
+    @Test func loadWaitsBehindLargeDocumentScriptInDevToolsOrder() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.attachedTab()
+        let methods: Set = ["Page.addScriptToEvaluateOnNewDocument", "loadURL"]
+        _ = tab.startDevTools(method: "Page.addScriptToEvaluateOnNewDocument", params: ["source": Self.script, "runImmediately": true])
+        let url = try #require(URL(string: "cmux-page://agent/"))
+        tab.load(url)
+        #expect(Recorder.sent(["loadURL"]).isEmpty, "loadURL waits while the large document script encodes off main")
+        await rig.until { Recorder.sent(methods).count == 2 }
+        #expect(Recorder.sent(methods).map(\.method) == ["Page.addScriptToEvaluateOnNewDocument", "loadURL"])
+        #expect(Recorder.sent(["loadURL"]).first?.params == url.absoluteString)
+        #expect(rig.runtime.devToolsOrder.waiting(Rig.browser) == 0, "the line empties")
+    }
+
     /// An agent's `browser screenshot` (`CEFTab.snapshot`): the answer is a viewport PNG as base64, megabytes for a
     /// Retina window; its base64 and PNG decode must not run on the main actor.
     @Test func aLargeScreenshotAnswerIsDecodedOffTheMainActor() async throws {
@@ -152,8 +169,8 @@ import Testing
             return done
         }
         #expect(done)
-        #expect(Recorder.sent(["Memory.simulatePressureNotification"]).map(\.params) == [#"{"level":"critical"}"#],
-                "3 hidden pages, one browser-process purge")
+        #expect(Recorder.sent(["Memory.simulatePressureNotification"]).map(\.params) == [#"{"level":"moderate"}"#],
+                "3 hidden pages, one moderate browser-process notice")
     }
 
     /// A hidden page that cannot take the notice (it closes meanwhile) does not cost the round: the next one takes it,
@@ -310,6 +327,10 @@ private nonisolated enum Recorder {
             Recorder.lastMessage = Recorder.nextMessage
             return Recorder.nextMessage
         }
+        let loadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void = { _, url in
+            let text = url.map { String(cString: $0) } ?? ""
+            Recorder.calls.append(Call(method: "loadURL", params: text, paramsBytes: text.utf8.count))
+        }
         let freeze: @convention(c) (Int32, Int32) -> Int32 = { _, _ in
             Recorder.calls.append(Call(method: "Page.setWebLifecycleState", params: "", paramsBytes: 0))
             return 1
@@ -320,6 +341,7 @@ private nonisolated enum Recorder {
             case "cmux_shim_fork_api_version": unsafeBitCast(version, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_create_window": unsafeBitCast(createWindow, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_devtools_call": unsafeBitCast(devToolsCall, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_load_url": unsafeBitCast(loadURL, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_frozen": unsafeBitCast(freeze, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }

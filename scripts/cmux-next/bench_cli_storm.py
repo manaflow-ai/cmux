@@ -100,10 +100,59 @@ def result(response):
 
 
 def run(argv):
-    return subprocess.run(argv, capture_output=True, text=True).stdout
+    return subprocess.run(argv, capture_output=True, text=True, timeout=15).stdout
+
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+
+
+def _linux_rss_kb(pid: int, proc: str = "/proc") -> int:
+    try:
+        with open(f"{proc}/{pid}/statm", "r", encoding="ascii") as fh:
+            parts = fh.read().split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1]) * _PAGE_KIB
+    except OSError:
+        pass
+    return 0
+
+
+def _linux_pid_comm(pid: int, proc: str = "/proc") -> str:
+    try:
+        return os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        pass
+    try:
+        with open(f"{proc}/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _linux_pid_for_needle(needle: str, proc: str = "/proc") -> int | None:
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw and needle in raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace"):
+                    return int(name)
+    except OSError:
+        return None
+    return None
 
 
 def rss_kb(pid):
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_rss_kb(int(pid))
     out = run(["ps", "-o", "rss=", "-p", str(pid)]).strip()
     return int(out) if out else 0
 
@@ -118,13 +167,19 @@ def footprint_mb(pid):
 
 
 def app_bundle(pid):
-    out = run(["ps", "-o", "comm=", "-p", str(pid)]).strip()
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        out = _linux_pid_comm(int(pid))
+    else:
+        out = run(["ps", "-o", "comm=", "-p", str(pid)]).strip()
     marker = ".app/"
     return out[: out.index(marker) + 4] if marker in out else None
 
 
 def pid_for_tag(tag):
-    out = run(["pgrep", "-f", f"cmux DEV {tag}.app/Contents/MacOS/cmux DEV"]).split()
+    needle = f"cmux DEV {tag}.app/Contents/MacOS/cmux DEV"
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_pid_for_needle(needle)
+    out = run(["pgrep", "-f", needle]).split()
     return int(out[0]) if out else None
 
 
@@ -510,6 +565,15 @@ def ptys_in_use():
     """Allocated pseudo-terminals on this Mac (devfs creates /dev/ttysNNN
     while a PTY is open)."""
     return len([name for name in os.listdir("/dev") if name.startswith("ttys") and name[4:].isdigit()])
+
+
+def uptime():
+    """Seconds on the app's input clock: CLOCK_UPTIME_RAW (mach_absolute_time,
+    the clock of NSEvent timestamps and the typing probe) on macOS. Linux has
+    no CLOCK_UPTIME_RAW and no app: there (the storm worker's tests against a
+    fake daemon) it is CLOCK_MONOTONIC, which also stops while the host
+    sleeps. Both ends of a storm window read this one function."""
+    return time.clock_gettime(getattr(time, "CLOCK_UPTIME_RAW", time.CLOCK_MONOTONIC))
 
 
 def summarize(samples):

@@ -16,7 +16,8 @@ struct SettingsCategoryHomesTests {
     }
 
     @Test func sidebarRowsLiveOnTheSidebarPage() {
-        // The sidebar's keys stay in Keyboard; Show All Chats on New Tab is a New Tab row.
+        // The sidebar's keys stay in Keyboard; Show All Chats on New Tab is a New Tab row. Archived
+        // workspaces left the sidebar for a Sidebar card (cmux#51734).
         let elsewhere: Set = [
             "sidebar.numbering", "sidebar.cmd9", "sidebar.stepping", "sidebar.steppingWraps", "sidebar.showChats",
         ]
@@ -26,16 +27,16 @@ struct SettingsCategoryHomesTests {
                 .map { "\(category.spec.id): \($0)" }
         }
         #expect(misplaced.isEmpty, "sidebar rows outside Sidebar: \(misplaced)")
-        #expect(Self.categories.first { $0.spec.id == "sidebar" }?.spec.trail == [.spaces])
+        #expect(Self.categories.first { $0.spec.id == "sidebar" }?.spec.trail == [.spaces, .archivedWorkspaces])
     }
 
     @Test func generalHoldsNoTabPaneOrViewerRows() {
-        let general = Self.rows("general")
+        // Work style (tabs.newTabTemplate: GUI or Terminals, what Cmd-T and Cmd-N open) is General's first row.
+        let general = Self.rows("general").filter { $0 != "tabs.newTabTemplate" }
         #expect(!general.contains { $0.hasPrefix("tabs.") || $0.hasPrefix("layout.") })
         #expect(!general.contains { $0.hasPrefix("diff.") || $0.hasPrefix("markdown.") })
         #expect(Self.home(of: "tabs.newTabPosition") == "tabs")
-        // New Tab's own rows live on its page (its widgets were retired on 2026-11-11, 4f3b29a4073c).
-        #expect(Self.home(of: "tabs.newTabTemplate") == "newTab")
+        #expect(Self.home(of: "tabs.newTabTemplate") == "general")
     }
 
     @Test func eachToolOwnsItsFont() {

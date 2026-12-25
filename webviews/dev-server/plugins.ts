@@ -193,7 +193,7 @@ export function devServerTokenFrom(
 ): string | undefined {
   const fromEnv = env.CMUX_WEB_DEV_TOKEN?.trim();
   if (fromEnv) return fromEnv;
-  const config = env.CMUX_NEXT_CONFIG_FILE ?? path.join(os.homedir(), ".config", "cmux", "cmux-next.json");
+  const config = env.CMUX_NEXT_CONFIG_FILE ?? path.join(os.homedir(), ".config", "cmux-next", "cmux-next.json");
   const raw = read(path.join(path.dirname(config), "web-dev.json"));
   if (!raw) return undefined;
   try {

@@ -20,12 +20,14 @@
     )
 )]
 
+pub mod api;
 mod frame;
 mod relay;
 pub mod reliable;
 mod rpc;
 mod version;
 
+pub use api::{WorkspaceApiManifest, WorkspaceApiMethod};
 pub use frame::{
     FrameDecodeError, FrameFlags, Lane, LanePolicy, MAX_FRAME_PAYLOAD, MAX_WIRE_FRAME_BYTES,
     REMOTE_PROTOCOL_VERSION, SessionId, WireFrame,
@@ -66,5 +68,15 @@ pub const REMOTE_SESSION_MESSAGE_MAX_BYTES: usize = 32 * 1024 * 1024;
 /// render attach responses need the larger server-to-client budget.
 pub const REMOTE_CLIENT_MESSAGE_MAX_BYTES: usize = 16 * 1024 * 1024;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "schema"))]
 mod wire_lockstep;
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn schemars_is_gated_behind_schema_feature() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(manifest.contains("schema = [\"dep:schemars\"]"));
+        assert!(manifest.contains("optional = true"));
+    }
+}

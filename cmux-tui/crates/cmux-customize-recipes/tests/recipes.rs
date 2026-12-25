@@ -131,6 +131,17 @@ fn the_claude_code_look_tucks_the_transcript_to_the_composers_plus() {
 }
 
 #[test]
+fn the_claude_code_look_keeps_its_foot_avatar_and_search_row_in_view() {
+    // Claude's Code tab always draws the avatar and search at the sidebar's foot; Show Sidebar Controls
+    // Only on Hover would fade them out until the pointer is over the sidebar (parity r30d).
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let on = |key: &str| profile.settings.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on("sidebar.controlsOnHover"), Some(false), "the foot row hides until hover");
+    assert_ne!(on("sidebar.showProfileControl"), Some(false), "the avatar is turned off");
+    assert_ne!(on("sidebar.showSearchButton"), Some(false), "the search button is turned off");
+}
+
+#[test]
 fn every_shortcut_a_recipe_binds_is_an_action_cmux_has() {
     for recipe in RECIPES {
         let profile = recipe.profile().unwrap();
@@ -184,9 +195,18 @@ fn the_engine_previews_every_recipe_and_discard_takes_it_back() {
 fn the_guide_offers_try_it_for_every_recipe() {
     for recipe in RECIPES {
         let command = format!("cmux customize use {GUIDE_DIR}/{}.json", recipe.name);
-        assert!(GUIDE.contains(&command), "the guide has no Try it for {}: {command}", recipe.name);
-        assert!(GUIDE.contains(recipe.title), "the guide does not name {}", recipe.title);
-        assert!(GUIDE.contains(recipe.ask), "the guide does not give the ask for {}", recipe.name);
+        let guide_text = GUIDE.get();
+        assert!(
+            guide_text.contains(&command),
+            "the guide has no Try it for {}: {command}",
+            recipe.name
+        );
+        assert!(guide_text.contains(recipe.title), "the guide does not name {}", recipe.title);
+        assert!(
+            guide_text.contains(recipe.ask),
+            "the guide does not give the ask for {}",
+            recipe.name
+        );
     }
 }
 

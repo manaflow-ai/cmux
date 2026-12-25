@@ -38,7 +38,6 @@
     "agent-session/acpmux/changeIcons.tsx#SplitView",
     "agent-session/acpmux/changeIcons.tsx#Wrap",
     "agent-session/acpmux/changes/Counts.tsx#Counts",
-    "agent-session/acpmux/chips/FileKindIcon.tsx#FileKindIcon",
     "agent-session/acpmux/chips/LinkChips.tsx#ForeignFileRef",
     "agent-session/acpmux/chips/LinkChips.tsx#SiblingFileChip",
     "agent-session/acpmux/composer/DropOverlay.tsx#DropOverlay",
@@ -89,8 +88,6 @@
     "agent-session/acpmux/rows/PlanBuildRow.tsx#PlanBuildRow",
     "agent-session/acpmux/rows/PresetApprovalRow.tsx#PresetApprovalRow",
     "agent-session/acpmux/rows/PresetApprovalRow.tsx#ReadOnlyPresetApprovalRow",
-    "agent-session/acpmux/rows/PromptCoachRow.tsx#PromptCoachRow",
-    "agent-session/acpmux/rows/PromptCoachRow.tsx#ReadOnlyPromptCoachRow",
     "agent-session/acpmux/rows/SubagentStartedRow.tsx#SubagentStartedRow",
     "agent-session/acpmux/rows/WalkthroughRow.tsx#WalkthroughRow",
     "agent-session/acpmux/session-info/WindowedRows.tsx#WindowedRows",
@@ -167,7 +164,6 @@
     "pages/onboarding/parts.tsx#OnboardingContext",
     "pages/server-cards/ServerCardsPage.tsx#ServerCardsPage",
     "pages/settings/components/AppearanceBar.tsx#AppearanceBar",
-    "pages/settings/components/CloudEnvironmentsCard.tsx#CloudEnvironmentsCard",
     "pages/settings/components/DensityCard.tsx#DensityCard",
     "pages/settings/components/DensityCard.tsx#DensityPreview",
     "pages/settings/components/EndpointForm.tsx#EndpointForm",
@@ -206,12 +202,5 @@
     "viewer-empty/DiffEmptyState.tsx#DiffEmptyState",
     "viewer-empty/icons.tsx#EmptyIcon"
   ],
-  "pages": [
-    "cmux.certificate",
-    "cmux.cookie-import",
-    "cmux.server-cards",
-    "cmux.setup-card",
-    "cmux.site-data",
-    "cmux.site-settings"
-  ]
+  "pages": ["cmux.certificate", "cmux.server-cards", "cmux.setup-card", "cmux.site-data", "cmux.site-settings"]
 }

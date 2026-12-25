@@ -1,13 +1,14 @@
 public import CmuxNextBrowserImport
+import CmuxNextWakeups
 import Foundation
 public import Observation
 
 /// Import step: detect browsers, check the profiles to bring and which of
 /// bookmarks, history, sign-ins (cookies) and passwords. A browser whose
-/// profile folder cmux has no grant for is listed by name; Allow Access
-/// explains the grant (`explainingAccess`), then Continue opens the open
-/// panel at that folder; this step reads only granted folders (the bookmark
-/// and cookie importers outside onboarding still detect directly). With passwords
+/// profile folder cmux has no grant for is listed by name. Setup opens the
+/// macOS panel directly. Other flows explain the grant first. This step
+/// reads only granted folders (the bookmark and cookie importers outside
+/// onboarding still detect directly). With passwords
 /// checked, Import first shows the Keychain explainer (`confirmingPasswords`):
 /// one line naming the Keychain item macOS will ask about, and nothing is
 /// read until Begin Importing. Import then runs it in place, row
@@ -46,7 +47,7 @@ public final class ImportStepModel {
     public private(set) var sources: [BrowserSource] = []
     /// Browsers on this Mac whose profile folder has no grant yet (nothing in it was read).
     public private(set) var awaitingAccess: [ImportBrowser] = []
-    /// The open panel is up for the browser being explained.
+    /// A browser folder panel is open.
     public private(set) var requestingAccess = false
     /// The last open panel ended without the browser's folder.
     public private(set) var accessNotGranted = false
@@ -71,7 +72,9 @@ public final class ImportStepModel {
     /// to profile id); the rest get their own matching profile.
     public private(set) var targets: [String: String] = [:]
     @ObservationIgnored private let services: any OnboardingServices
-    @ObservationIgnored private var task: Task<Void, Never>?
+    /// Optional caller filter for browser families shown in the picker.
+    @ObservationIgnored var browserFilter: ((ImportBrowser, URL?) -> Bool)?
+    @ObservationIgnored private var task: Task<Void, Never>?; @ObservationIgnored private var importRunID = 0
     /// The plan being run, and each started row's count so far (progress
     /// counts are cumulative over the plan; a row's first report is its base).
     @ObservationIgnored private var running: ImportPlan?
@@ -91,10 +94,15 @@ public final class ImportStepModel {
     /// Profiles whose passwords the user agreed to import, on the consent screen.
     public private(set) var passwordConsent: Set<String> = []
 
-    /// Allow Access on a browser that has no grant: the explainer, nothing opened yet.
-    public func askAccess(_ browser: ImportBrowser) {
-        guard canEditSelection || isFinished, awaitingAccess.contains(browser) else { return }
+    /// Setup keeps the list in place behind the panel. Other import surfaces
+    /// still use the explainer and its separate Continue action.
+    public func askAccess(_ browser: ImportBrowser, showExplainer: Bool = true) {
+        guard !requestingAccess, canEditSelection || isFinished, awaitingAccess.contains(browser) else { return }
         accessNotGranted = false
+        guard showExplainer else {
+            openAccessPanel(for: browser)
+            return
+        }
         accessReturnPhase = phase
         phase = .explainingAccess(browser)
     }
@@ -123,6 +131,10 @@ public final class ImportStepModel {
     /// grant looks for browsers again, so its profiles join the list.
     public func continueAccess() {
         guard let browser = explainingAccess, !requestingAccess else { return }
+        openAccessPanel(for: browser)
+    }
+
+    private func openAccessPanel(for browser: ImportBrowser) {
         requestingAccess = true
         accessNotGranted = false
         accessRequest += 1
@@ -131,8 +143,11 @@ public final class ImportStepModel {
             let granted = await services.requestFolderAccess(for: browser)
             guard let self, self.accessRequest == request else { return }
             self.requestingAccess = false
-            guard self.explainingAccess == browser else { return }
-            if granted { self.redetect() } else { self.accessNotGranted = true }
+            if granted {
+                self.redetect()
+            } else if self.explainingAccess == browser {
+                self.accessNotGranted = true
+            }
         }
     }
 
@@ -169,32 +184,9 @@ public final class ImportStepModel {
 
     public func importPasswordsFromCSV() { services.importPasswordsFromCSV(into: mergeTarget) }
 
-    /// The kinds every profile row is shown for.
-    public static let offeredKinds: [ImportDataKind] = [.bookmarks, .history, .openTabs, .extensions, .cookies, .searchEngines]
-    /// Offered unchecked: the search engine is one setting for every profile, and open tabs and
-    /// extensions open a workspace per profile (its pages, its extensions' store pages), so each
-    /// happens only when asked.
-    public static let optInKinds: Set<ImportDataKind> = [.openTabs, .extensions, .searchEngines]
-
-    /// The one line of checkboxes: passwords too when this build can save them.
-    public var kindChoices: [ImportDataKind] { passwordStore ? Self.offeredKinds + [.passwords] : Self.offeredKinds }
-
     init(services: any OnboardingServices) {
         self.services = services
     }
-
-    /// Profiles with something to bring, in detection order.
-    public var profiles: [BrowserSourceProfile] {
-        sources.flatMap { source in
-            source.profiles.filter { profile in
-                source.needsFullDiskAccess || profile.needsFullDiskAccess
-                    || Self.offeredKinds.contains { profile.availability(of: $0).isImportable }
-            }
-        }
-    }
-
-    /// Browsers whose data macOS blocks until the user grants Full Disk Access.
-    public var needsFullDiskAccess: Bool { sources.contains(where: \.needsFullDiskAccess) }
 
     /// Finds the browsers once, when the person opens Import from Browser or
     /// asks to check again. Detection reads other apps' data (Safari's files,
@@ -205,6 +197,41 @@ public final class ImportStepModel {
     public func detect() {
         guard phase == .idle else { return }
         redetect()
+    }
+
+    /// Authentication and the Settings list refresh can outlast the drag.
+    /// Probe only Safari until it is readable, then refresh the picker once.
+    func waitForSafariAccess(
+        delays: [Duration] = [.milliseconds(350), .seconds(1), .seconds(2), .seconds(4), .seconds(6), .seconds(8), .seconds(10)]
+    ) async -> Bool {
+        guard let directory = profiles.first(where: { $0.browser == .safari })?.path,
+              let helper = services.safariImportHelperURL else { return false }
+        for delay in delays {
+            if delay > .zero {
+                // concurrency-allow: bounded retries after a helper drop while macOS completes the grant.
+                var backoff = Backoff(initial: delay, maximum: delay, jitter: 0)
+                do { try await backoff.wait(owner: "onboarding.safari.grant") } catch { return false }
+            }
+            guard !Task.isCancelled, phase == .ready, !requestingAccess, needsFullDiskAccess,
+                  services.safariImportHelperURL == helper else { return false }
+            guard await services.canReadSafari(at: directory) else { continue }
+            guard !Task.isCancelled, services.safariImportHelperURL == helper else { return false }
+            if await recheckSafariAccess() { return true }
+        }
+        return false
+    }
+
+    /// A drop only tells us that a destination accepted the drag. Wait for the
+    /// same authenticated scan used by the picker before leaving Settings.
+    func recheckSafariAccess() async -> Bool {
+        guard phase == .ready, !requestingAccess, needsFullDiskAccess else { return false }
+        redetect()
+        await task?.value
+        guard !Task.isCancelled, phase == .ready else { return false }
+        return profiles.contains { profile in
+            profile.browser == .safari && !profile.needsFullDiskAccess &&
+                (profile.availability(of: .bookmarks).isImportable || profile.availability(of: .history).isImportable)
+        }
     }
 
     /// The window ended while browsers were still being looked for: stop
@@ -226,11 +253,12 @@ public final class ImportStepModel {
         accessNotGranted = false
         task?.cancel()
         phase = .detecting
+        let browserFilter = self.browserFilter
         task = Task { [weak self, services] in
             // A cancelled scan (stopDetecting, a newer redetect) stops before its next probe.
-            let found = await services.detectBrowsers()
+            let found = await services.detectBrowsers().filter { browserFilter?($0.browser, $0.appURL) ?? true }
             guard !Task.isCancelled else { return }
-            let awaiting = await services.browsersAwaitingAccess()
+            let awaiting = await services.browsersAwaitingAccess().filter { browserFilter?($0, nil) ?? true }
             guard !Task.isCancelled else { return }
             let chromiumPasswords = found.contains { $0.profiles.contains { $0.availability(of: .passwords).isImportable } }
             let store = chromiumPasswords ? await services.canImportPasswords() : false
@@ -239,17 +267,26 @@ public final class ImportStepModel {
             guard !Task.isCancelled else { return }
             let earlier = await services.earlierImportTargets()
             guard let self, !Task.isCancelled else { return }
-            targetChoices = choices
-            // A source imported into another profile before goes there again, if that profile is still here.
-            targets = earlier.filter { _, id in choices.contains { $0.id == id } }
+            let previousProfileIDs = Set(profiles.map(\.id))
             sources = Self.edgeFirst(found)
+            let profileIDs = Set(profiles.map(\.id))
+            let newProfileIDs = profileIDs.subtracting(previousProfileIDs)
+            targetChoices = choices
+            let destinationIDs = Set(choices.map(\.id))
+            // Use saved destinations for new rows. An existing row's missing target means New Profile.
+            // Built aside and written once, only on a change: a rescan that moves nothing wakes no view.
+            let keptTargets = targets
+                .merging(earlier.filter { newProfileIDs.contains($0.key) }) { current, _ in current }
+                .filter { profileIDs.contains($0.key) && destinationIDs.contains($0.value) }
+            if keptTargets != targets { targets = keptTargets }
             awaitingAccess = awaiting
             // Checked like the rest the first time it is offered; Import asks before anything is read.
             if store, !passwordStore, presetKinds?.contains(.passwords) ?? true { kinds.insert(.passwords) }
-            if !store { kinds.remove(.passwords) }
+            if !store, kinds.contains(.passwords) { kinds.remove(.passwords) }
             passwordStore = store
-            // Everything is checked to start with: the common case is "bring it all".
-            selectedProfiles = Set(profiles.map(\.id))
+            // A folder grant or rescan can discover new profiles without changing existing selections.
+            let keptSelection = selectedProfiles.intersection(profileIDs).union(newProfileIDs)
+            if keptSelection != selectedProfiles { selectedProfiles = keptSelection }
             phase = .ready
         }
     }
@@ -263,8 +300,8 @@ public final class ImportStepModel {
         return edges + sources.filter { !edge.contains($0.browser) }
     }
 
-    public func isSelected(_ profile: BrowserSourceProfile) -> Bool { selectedProfiles.contains(profile.id) }
-
+    /// Setup shows locked rows as unchecked until the next successful detection.
+    var excludeBlockedProfiles = false
     /// Where `profile`'s row is in the current or last import.
     public func rowState(_ profile: BrowserSourceProfile) -> RowState {
         switch phase {
@@ -316,7 +353,7 @@ public final class ImportStepModel {
     public func setTarget(_ target: String?, for profile: BrowserSourceProfile) {
         guard canEditSelection, mergeTarget == nil, profiles.contains(profile) else { return }
         guard let target, targetChoices.contains(where: { $0.id == target }) else {
-            targets[profile.id] = nil
+            if targets[profile.id] != nil { targets[profile.id] = nil }
             return
         }
         targets[profile.id] = target
@@ -334,46 +371,6 @@ public final class ImportStepModel {
     public func toggle(_ kind: ImportDataKind) {
         guard canEditSelection, kindChoices.contains(kind) else { return }
         if kinds.remove(kind) == nil { kinds.insert(kind) }
-    }
-
-    public var canEditSelection: Bool {
-        switch phase {
-        case .ready, .cancelled, .failed: true
-        default: false
-        }
-    }
-
-    /// The checked profiles and kinds; passwords only from profiles the
-    /// user agreed to on the consent screen.
-    public var plan: ImportPlan {
-        ImportPlan(items: profiles.filter { selectedProfiles.contains($0.id) }.map { profile in
-            ImportPlan.Item(profile: profile, kinds: passwordConsent.contains(profile.id) ? kinds : kinds.subtracting([.passwords]),
-                            target: targets[profile.id])
-        }, mergeTarget: mergeTarget, keepsHistoryInSync: keepsHistoryInSync && kinds.contains(.history))
-    }
-
-    /// Checked profiles with passwords to bring: the consent screen's list.
-    public var passwordProfiles: [BrowserSourceProfile] {
-        guard kinds.contains(.passwords) else { return [] }
-        return profiles.filter { selectedProfiles.contains($0.id) && $0.availability(of: .passwords).isImportable }
-    }
-
-    /// The Keychain items macOS will ask about ("Microsoft Edge Safe Storage"), one per browser, in list order.
-    public var passwordKeychainItems: [String] {
-        var items: [String] = []
-        for profile in passwordProfiles where !items.contains(profile.browser.safeStorageService ?? "") {
-            if let service = profile.browser.safeStorageService { items.append(service) }
-        }
-        return items
-    }
-
-    /// Whether a Firefox profile is among them: its key is in the profile, not the Keychain.
-    public var passwordsIncludeFirefox: Bool { passwordProfiles.contains { $0.browser.family == .firefox } }
-
-    public var isConfirmingPasswords: Bool { phase == .confirmingPasswords }
-
-    public var canStart: Bool {
-        (canEditSelection && !plan.items.isEmpty) || (isConfirmingPasswords && !authorizing)
     }
 
     /// Touch ID (or the Mac's password) is up, before any Keychain read.
@@ -428,23 +425,22 @@ public final class ImportStepModel {
             return
         }
         let plan = plan
-        running = plan
-        bases = [:]
-        rowCounts = [:]
+        running = plan; bases = [:]; rowCounts = [:]
+        importRunID += 1; let runID = importRunID
         phase = .importing(nil)
         startedAt = .now
         task = Task { [weak self, services] in
             do {
                 let summary = try await services.runImport(plan) { progress in
-                    guard let self, case .importing = self.phase else { return }
+                    guard let self, self.importRunID == runID, case .importing = self.phase else { return }
                     self.record(progress)
                     self.phase = .importing(progress)
                 }
-                self?.phase = .finished(summary)
+                if let self, self.importRunID == runID { self.phase = .finished(summary) }
             } catch is CancellationError {
-                self?.phase = .cancelled
+                if let self, self.importRunID == runID { self.phase = .cancelled }
             } catch {
-                self?.phase = .failed(error.localizedDescription)
+                if let self, self.importRunID == runID { self.phase = .failed(error.localizedDescription) }
             }
         }
     }
@@ -487,8 +483,12 @@ public final class ImportStepModel {
     }
 
     public func cancel() {
-        endAuthorization()
+        importRunID += 1; endAuthorization()
         if explainingAccess != nil { cancelAccess() }
+        if requestingAccess {
+            accessRequest += 1
+            requestingAccess = false
+        }
         guard let task else { return }
         task.cancel()
         self.task = nil

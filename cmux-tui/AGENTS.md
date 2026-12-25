@@ -1,5 +1,7 @@
 # cmux-tui agent instructions
 
+[Source and test ownership](README.md#source-and-test-ownership): choose the owning Cargo package and focused test before building.
+
 To verify on hosted runners, commit and push the exact branch head to manaflow-ai/cmux, then use the hosted entry point from the repository root:
 
 ```bash

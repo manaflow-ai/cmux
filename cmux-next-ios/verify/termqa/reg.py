@@ -97,7 +97,7 @@ def install(build):
         sim.tap_el(p[0])
         sim.wait_any([dict(contains="Connect your Mac"), dict(label="Workspaces", kind="RadioButton")], timeout=20)
     if sim.find(contains="Connect your Mac"):
-        sim.wait(ident="connect-mac.status", timeout=30)
+        sim.wait(ident="connect-mac.mac.allowed", timeout=90)  # the rig Mac allowed the phone
         rigsetup.continue_probe(sim)
     if sim.wait(label="Turn on notifications", timeout=3):
         sim.tap_q(label="Not now", kind="Button")
@@ -358,7 +358,7 @@ def s1350(sim, mac, j, agent, name):
     cards0 = sorted(e.label for e in sim.find(kind="Button") if (e.label or "").startswith("e2e-"))
     # + -> New Claude Chat (refused by the Mac's cwd policy).
     # The grid bar's (+) is a pop-up "New": "New Claude Chat" (old builds) or
-    # "New Agent Chat With…" -> Claude (newer builds).
+    # "New Agent Chat" (newer builds).
     labels, menu, menu_labels = [], None, []
     menu = open_claude_item(sim, menu_labels)
     if menu:
@@ -384,7 +384,7 @@ def s1350(sim, mac, j, agent, name):
 
 def open_claude_item(sim, seen):
     """The grid bar's (+) -> the Claude item. Old builds: a pop-up "New" with "New
-    Claude Chat"; newer: "New Agent Chat With…" -> Claude. The (+) is found by
+    Claude Chat"; newer: "New Agent Chat". The (+) is found by
     label "New" (any kind) or "Add"/"plus", and the menu's items by substring,
     since UIMenu items reach the AX tree as buttons or cells. Every label seen is
     kept in `seen` for the verdict's evidence."""

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Who drives a Chief's computer: the Chief, or the person who took over (Chief computer take-over).
 /// One owner per computer kind: the Worker's ChiefBrainDO for a Cloud Chief's own sandbox
@@ -52,8 +52,8 @@ public struct HomeChiefComputerControlSource {
     public var observe: (_ onChange: @escaping @MainActor () -> Void) -> AnyObject
     public var takeOver: () async throws -> Void
     public var handBack: () async throws -> Void
-    /// Sends one input while the person holds control. Nil when input travels another way (a Cloud
-    /// machine's interactive desktop, ``openInteractive``).
+    /// Sends one input while the person holds control. Nil when input travels only another way (a
+    /// Cloud machine's interactive desktop, ``openInteractive``, when no one runs input on the machine).
     public var send: ((HomeChiefComputerInput) async throws -> Void)?
     /// Opens the computer's full interactive desktop (a Cloud machine). Nil for a sandbox.
     public var openInteractive: (() -> Void)?

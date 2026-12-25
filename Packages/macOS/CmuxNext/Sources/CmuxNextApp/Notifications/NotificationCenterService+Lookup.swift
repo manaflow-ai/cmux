@@ -74,7 +74,7 @@ extension NotificationCenterService {
     /// The badge count now: the store's unread tabs and Home's unread conversations.
     func currentUnreadCount() -> Int {
         let home = services?.home.unreadConversations ?? []
-        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue)) + (services?.machines.cloud.reduce(0) { $0 + $1.daemon.store.unreadBadge() } ?? 0) // and each Cloud machine's (cmux#66086)
+        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue))
     }
 
     /// Sets the Dock tile's unread count (``DockBadge``: written only when it changes, and again
@@ -183,9 +183,9 @@ extension NotificationCenterService {
             for pane in screen.panes {
                 guard let id = shownTab(pane) ?? self.shownTab(of: pane), let shown = pane.tabs.first(where: { $0.id == id }) else { continue }
                 if readsOnSight(shown) { continue }
-                // A chat that is thinking, on any machine, rings nothing (Leo, 2026-11-06). One whose turn ended rings
-                // until the person goes into it, only with the opt-in agent chat ring (`notifications.attention.agentChats`).
-                if let chat = shown.agentSession, AgentTurnStateStore.shared.isWorking(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == key.machine }) { continue }
+                // A chat whose turn runs, on any machine, rings nothing (Leo, 2026-11-06; one left only background work rings, cmux#74457).
+                // One whose turn ended rings until the person goes into it, only with the opt-in ring (`notifications.attention.agentChats`).
+                if let chat = shown.agentSession, AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == key.machine }) { continue }
                 let agentChatLook = shown.agentSession != nil && attention.rings(agentChat: true)
                 if agentChatLook, key.machine == MachineRegistry.localID, let finished = agentFinished[shown.id] {
                     marks[LayoutPaneID(pane.id)] = AttentionMark(color: preferences.sources[.agent]?.color, generation: finished,
@@ -288,8 +288,8 @@ extension NotificationCenterService {
         let newest = tabs.filter(\.hasUnread).map { $0.notification?.notification.rawValue ?? 1 }.max() ?? 0
         let key = highlightKey(for: workspace)
         // A restarted daemon has new notification IDs; discard only that machine's old session.
-        dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session }
-        dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session }
+        if dismissedHighlights.contains(where: { $0.key.machine == key.machine && $0.key.session != key.session }) { dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session } }
+        if dismissedMarks.contains(where: { $0.key.machine == key.machine && $0.key.session != key.session }) { dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session } }
         // Hide first (a refused read must not bring the ring back), then read and blink.
         for tab in tabs where tab.showsUnread || agentFinished[tab.id] != nil {
             if key.machine == MachineRegistry.localID, agentFinished[tab.id] != nil { agentFinished[tab.id] = nil; quietAgentFinishes.remove(tab.id) }

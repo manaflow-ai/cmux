@@ -2,17 +2,34 @@
 """Exercise the Linux route CLI and the real required-status gate."""
 
 import ast
+import contextlib
+import io
 import json
-import re
+import multiprocessing
 import os
+import pathlib
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+# `python3 -I` does not put the tests directory on sys.path.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
@@ -25,7 +42,6 @@ from test_ci_change_areas import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/detect_linux_guard_changes.py"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import detect_linux_guard_changes
@@ -197,11 +213,49 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                 _, groups = route_decision([changed])
                 self.assertEqual(groups, GROUPS)
 
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "product_tree_groups"), "router predates product-tree scoping")
+    def test_a_product_tree_path_runs_ci_and_the_groups_that_scan_that_tree(self):
+        """A product file no guard step runs (Sources/, webviews/, cmux-tui/) is not an unknown input to a pull request
+        into main: it runs `ci` and the groups whose steps, or the tests and scripts they run, name its tree."""
+        readers = workflow_guard_groups._tree_readers()
+        for changed, tree in (("Sources/AppDelegate.swift", "Sources/"), ("webviews/src/a.ts", "webviews/"),
+                              ("cmux-tui/crates/x/src/lib.rs", "cmux-tui/")):
+            with self.subTest(changed=changed):
+                _, groups = route_decision([changed])
+                self.assertIn("ci", groups)
+                self.assertNotEqual(groups, GROUPS)
+                self.assertLessEqual(set(readers[tree]), set(groups))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_names_tree"), "router predates product-tree scoping")
+    def test_a_tree_is_named_as_a_path_not_inside_a_longer_name(self):
+        names = workflow_guard_groups._names_tree
+        self.assertTrue(names('ROOT / "Sources" / "App.swift"', "Sources/"))
+        self.assertTrue(names("python3 ios/tests/check.py", "ios/"))
+        self.assertFalse(names("Resources/Info.plist", "Sources/"))
+        self.assertFalse(names("webviews/src/a.ts", "web/"))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_tree_readers"), "router predates product-tree scoping")
+    def test_an_unreadable_guard_workflow_runs_every_group_for_a_product_path(self):
+        original = workflow_guard_groups.GUARD_WORKFLOW
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "ci-guards.yml"
+            broken.write_text("jobs:\n  something-else:\n    steps: []\n", encoding="utf-8")
+            workflow_guard_groups.GUARD_WORKFLOW = broken
+            workflow_guard_groups._workflow_path_owners.cache_clear()
+            workflow_guard_groups._tree_readers.cache_clear()
+            try:
+                self.assertEqual(detect_linux_guard_changes.classify_test_groups(
+                    ["Sources/AppDelegate.swift"], event="pull_request", macos="false"), GROUPS)
+            finally:
+                workflow_guard_groups.GUARD_WORKFLOW = original
+                workflow_guard_groups._workflow_path_owners.cache_clear()
+                workflow_guard_groups._tree_readers.cache_clear()
+
     def test_guard_step_scanner_matches_yaml(self):
         # The router reads ci-guards.yml without PyYAML. Hold its scanner to the
         # real parser on the real workflow, field by field.
         text = GUARD_WORKFLOW.read_text(encoding="utf-8")
-        job = yaml.safe_load(text)["jobs"]["workflow-guard-tests"]
+        job = _safe_load_yaml(text)["jobs"]["workflow-guard-tests"]
         self.assertEqual(
             job["strategy"]["matrix"]["group"],
             "${{ fromJSON(inputs.linux_guard_test_groups) }}",
@@ -331,7 +385,8 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             "if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
             + LABEL_EVENT_GUARD
             # A failed router skips its jobs on a PR (#58306).
-            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') }}",
+            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped')"
+            + " && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}",
             block,
         )
 
@@ -794,6 +849,7 @@ class FeatGuardRoutingTests(unittest.TestCase):
         PR failures was the change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md)."""
         for path in (
             ".github/workflows/nightly.yml", ".github/warm-sources.json", ".github/nightly-step-coverage.json",
+            ".github/nightly-step-coverage.d/nightly--build--x.json",
             "scripts/ci/nightly-sparkle-key.sh", "scripts/ci/resume-stapled-app-notarization.sh",
             "scripts/ci/poll-notary-submission.py", "scripts/ci/nightly-steps/release-notes-sign.sh",
             "tests/test_nightly_next_identity.py", "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py",
@@ -868,13 +924,143 @@ class FeatGuardRoutingTests(unittest.TestCase):
         self.assertEqual(self.feat(["scripts/ci/workflow_guard_groups.py"]), detect_linux_guard_changes.FEAT_ROUTED)
 
     def test_main_routing_is_unchanged_by_the_feat_rule(self):
-        # ci.yml's rule for pull requests into main: an unknown product path still runs every group.
-        self.assertEqual(
-            detect_linux_guard_changes.classify_test_groups(
-                ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift"], event="pull_request", macos="false"),
-            GROUPS,
-        )
+        # ci.yml's rule for pull requests into main. A product path no guard step runs takes `ci` and the groups that
+        # scan its tree (cmux-infra#8837: 64 of 137 main-bound heads on 2026-12-14/15 ran every group); an unknown
+        # path outside the product trees still runs every group. The feat rule above does not change either.
+        def main(path):
+            return detect_linux_guard_changes.classify_test_groups([path], event="pull_request", macos="false")
+
+        self.assertEqual(main("new-area/input"), GROUPS)
+        product = main("Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift")
+        if not hasattr(workflow_guard_groups, "product_tree_groups"):
+            # ci-stable's scripts/ci before cmux-infra#8837 lands: the old rule, every group.
+            self.assertEqual(product, GROUPS)
+            return
+        self.assertIn("ci", product)
+        self.assertNotEqual(product, GROUPS)
+        self.assertLessEqual(set(main("webviews/src/a.ts")), set(product) | {"ci", "release-ios", "quality-determinism"})
+        names = workflow_guard_groups._names_tree
+        self.assertTrue(names('ROOT / "Sources" / "App.swift"', "Sources/"))
+        self.assertFalse(names("Resources/Info.plist", "Sources/"))
+        self.assertFalse(names("webviews/src/a.ts", "web/"))
+
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    return (result.testsRun, len(result.skipped), failures, errors)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_CI_LINUX_GUARD_ROUTING_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    all_failures = []
+    all_errors = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, failures, errors in pool.imap_unordered(_run_case_worker, work, chunksize=1):
+            total_run += tests_run
+            total_skipped += skipped
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    if total_skipped:
+        sys.stderr.write(f"OK (skipped={total_skipped})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

@@ -63,9 +63,7 @@ final class MacScreenButton: NSButton, MacScreenInked {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func pressed() {
-        onPress()
-    }
+    @objc private func pressed() { onPress() }
 
     /// The first click in an inactive window (the approval panel over another app) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -123,9 +121,9 @@ final class MacScreenButton: NSButton, MacScreenInked {
     /// Draws the title at the type scale's size now (a button made once, in the toolbar).
     func reloadType() { refresh() }
 
-    private var labelFont: NSFont { role == .primary ? MacScreenType.emphasized : MacScreenType.body }
+    private var labelFont: NSFont { role == .icon ? MacScreenType.body : MacScreenType.emphasized }
     private var horizontalPadding: CGFloat { role == .icon ? Metrics.space1 : (compact ? Metrics.space3 : Metrics.space4) }
-    private var minHeight: CGFloat { compact || role == .icon ? 22 : 26 }
+    private var minHeight: CGFloat { role == .icon ? 24 : (compact ? 26 : 30) }
 
     override var intrinsicContentSize: NSSize {
         let content: NSSize
@@ -141,10 +139,7 @@ final class MacScreenButton: NSButton, MacScreenInked {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -176,6 +171,8 @@ final class MacScreenButton: NSButton, MacScreenInked {
     private func refresh() {
         layer?.backgroundColor = fill.cgColor
         layer?.cornerRadius = Metrics.buttonCornerRadius
+        layer?.borderWidth = (role == .plain || role == .destructive) && colors.borders ? 1 : 0
+        layer?.borderColor = colors.separator.cgColor
         alphaValue = isEnabled ? 1 : 0.45
         let color = foreground
         if symbol != nil {
@@ -188,21 +185,22 @@ final class MacScreenButton: NSButton, MacScreenInked {
     }
 
     /// The title, then the key that presses it, smaller and fainter (SwiftUI's `.secondary` of the label's ink).
+    private static let centeredTruncatingStyle: NSParagraphStyle = {
+        let s = NSMutableParagraphStyle(); s.alignment = .center; s.lineBreakMode = .byTruncatingTail; return s
+    }()
+
     private func title(color: NSColor) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
         let label = NSMutableAttributedString(string: text, attributes: [
             NSAttributedString.Key.foregroundColor: color,
             NSAttributedString.Key.font: labelFont,
-            NSAttributedString.Key.paragraphStyle: paragraph,
+            NSAttributedString.Key.paragraphStyle: Self.centeredTruncatingStyle,
         ])
         guard let hint else { return label }
         let caption = MacScreenType.caption
         label.append(NSAttributedString(string: " " + hint.glyph, attributes: [
             NSAttributedString.Key.foregroundColor: color.withAlphaComponent(color.alphaComponent * 0.5),
             NSAttributedString.Key.font: caption,
-            NSAttributedString.Key.paragraphStyle: paragraph,
+            NSAttributedString.Key.paragraphStyle: Self.centeredTruncatingStyle,
         ]))
         // The gap between the title and its key: `Metrics.space2`, not a space's width.
         let space: CGFloat = NSAttributedString(string: " ", attributes: [NSAttributedString.Key.font: caption]).size().width
@@ -287,7 +285,8 @@ final class MacScreenMenuButton: NSButton, MacScreenInked {
         let menu = makeMenu()
         menu.appearance = effectiveAppearance
         menu.font = MacScreenType.body
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + 4 : -4), in: self)
+        let gap = PopupPlacement.defaultGap
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.height + gap : -gap), in: self)
     }
 }
 
@@ -315,112 +314,5 @@ extension NSMenuItem {
         item.target = action
         item.state = checked ? .on : .off
         return item
-    }
-}
-
-/// An on/off switch in the theme: on, its track is the theme's focus color
-/// (never the system blue); the size of the system's switch.
-@MainActor
-final class MacScreenSwitch: NSControl, MacScreenInked {
-    var isOn = false {
-        didSet {
-            guard isOn != oldValue else { return }
-            setAccessibilityValue(isOn ? 1 : 0)
-            refresh(animated: window != nil)
-        }
-    }
-    var onChange: (Bool) -> Void = { _ in }
-    private let track = CALayer()
-    private let knob = CALayer()
-    private var colors = MacScreenColors()
-    private static let size = NSSwitch().intrinsicContentSize
-
-    init(id: String, label: String) {
-        super.init(frame: NSRect(origin: .zero, size: Self.size))
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.addSublayer(track)
-        layer?.addSublayer(knob)
-        knob.shadowOpacity = 0.25
-        knob.shadowRadius = 1
-        knob.shadowOffset = CGSize(width: 0, height: -0.5)
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.checkBox)
-        setAccessibilitySubrole(.switch)
-        setAccessibilityLabel(label)
-        setAccessibilityValue(0)
-        setAccessibilityIdentifier(id)
-        refresh(animated: false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var intrinsicContentSize: NSSize { Self.size }
-    override var isEnabled: Bool { didSet { refresh(animated: false) } }
-    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
-    override var canBecomeKeyView: Bool { acceptsFirstResponder }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    func apply(_ colors: MacScreenColors) {
-        self.colors = colors
-        refresh(animated: false)
-    }
-
-    override func layout() {
-        super.layout()
-        refresh(animated: false)
-    }
-
-    override func mouseDown(with event: NSEvent) {}
-
-    override func mouseUp(with event: NSEvent) {
-        guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        flip()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " {
-            if isEnabled { flip() }
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard isEnabled else { return false }
-        flip()
-        return true
-    }
-
-    private func flip() {
-        isOn.toggle()
-        onChange(isOn)
-    }
-
-    private func refresh(animated: Bool) {
-        guard animated else { return Motion.feedback.transaction(nil) { applyState() } }
-        Motion.feedback.transaction(spring: .selection, in: window) { applyState() }
-    }
-
-    private func applyState() {
-        let size = bounds.size == .zero ? Self.size : bounds.size
-        track.frame = CGRect(origin: .zero, size: size)
-        track.cornerRadius = size.height / 2 // radius-allow: the system switch's capsule track, not a button face
-        let inset: CGFloat = 2
-        // The system switch's knob: a capsule 1.6 times as wide as it is tall (32 × 20 in a 54 × 24 track).
-        let knobHeight = size.height - inset * 2
-        let knobWidth = min(size.width - inset * 2, (knobHeight * 1.6).rounded())
-        knob.frame = CGRect(x: isOn ? size.width - inset - knobWidth : inset, y: inset, width: knobWidth, height: knobHeight)
-        knob.cornerRadius = knobHeight / 2 // radius-allow: the switch knob, a capsule
-        // Off, the system switch's track is the ink at 10% (light gray on light, a lift on dark) and its knob is
-        // a light gray in dark mode; on, the track is the theme's focus color.
-        track.backgroundColor = (isOn ? colors.focus : colors.primary.withAlphaComponent(0.1)).cgColor
-        track.borderWidth = isOn ? 0 : 0.5
-        track.borderColor = colors.separator.cgColor
-        knob.backgroundColor = (colors.isDark && !isOn ? NSColor(white: 0.886, alpha: 1) : NSColor.white).cgColor
-        alphaValue = isEnabled ? 1 : 0.45
     }
 }

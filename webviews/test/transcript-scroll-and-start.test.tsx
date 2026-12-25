@@ -2,6 +2,8 @@
 // Regressions in VirtualTranscript and AcpmuxDirectClient:
 // - Slow trackpad scroll-up with horizontal drift (deltaX != 0, deltaY = 0) or >200 ms pauses
 //   between -2 px steps must still release follow instead of ratcheting and snapping back.
+// - Gentle scroll-up steps whose wheel comes after their scroll event release follow (#85425), while a
+//   shrink clamp at the end just after a wheel down does not.
 // - Alternating tiny settle nudges (-2, +2, -1, +3) at the end still stay followed.
 // - A 1-turn short chat with canLoadOlder=true from pre-turn metadata (all promptCount turns already
 //   loaded) opens from the top, not the foot; and a foot-anchored short chat never locks scrolling
@@ -44,6 +46,8 @@ const replacements: Record<string, unknown> = {
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  // The transcript reads which list draws it from here (list/listFlag.ts).
+  localStorage: dom.window.localStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
@@ -61,6 +65,8 @@ const { createRoot } = await import("react-dom/client");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
+const { forgetOpenHolds } = await import("../src/agent-session/acpmux/transcript/openHold");
+const LIST_FLAG = "cmux.acpmux.anchoredList";
 
 afterAll(async () => {
   await settleReact();
@@ -182,6 +188,77 @@ test("slow trackpad scroll-up with >200 ms pauses releases follow instead of rat
   }
 });
 
+// #85425 ("sometimes i scroll and it doesnt let me go up unless i scroll very hard"): WebKit scrolls a
+// passive-wheel scroller on its scrolling thread and can hand the page the scroll before its wheel. Gentle
+// scroll steps whose wheel has not arrived yet still let go of the latest row once they pass the deadband,
+// instead of staying followed under the 64 px end band until a streamed commit pins them back.
+test("gentle scroll-up steps whose wheel comes late release follow", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const rows = turnView(longTurns, new Set());
+  const changes: boolean[] = [];
+  try {
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="scroll-before-wheel"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          onFollowingChange={(following) => changes.push(following)}
+        />,
+      );
+      await nextFrame();
+    });
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const end0 = scrollerEnd(scroller);
+    for (let step = 0; step < 3; step += 1) {
+      await act(async () => {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 2);
+        scroller.dispatchEvent(new dom.window.Event("scroll"));
+        await nextFrame();
+      });
+    }
+    expect(changes.at(-1)).toBe(false);
+    expect(scroller.scrollTop).toBe(end0 - 6);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+// The other side of #85425: content shrinking under a followed view at its end clamps the offset up to the new
+// end. Just after the reader's own input (a wheel down at the end), that clamp is no reader move: follow stays.
+test("a shrink clamp at the end just after a wheel down stays followed", async () => {
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const rows = turnView(longTurns, new Set());
+  const changes: boolean[] = [];
+  try {
+    await act(async () => {
+      root.render(
+        <VirtualTranscript
+          sessionId="shrink-clamp"
+          rows={rows}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+          onFollowingChange={(following) => changes.push(following)}
+        />,
+      );
+      await nextFrame();
+    });
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const spacer = scroller.querySelector<HTMLElement>(":scope > .acpmux-spacer")!;
+    await act(async () => {
+      scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 3, deltaMode: 0, bubbles: true }));
+      // A row at the bottom shrinks by 6 px: the browser clamps the offset to the new end.
+      spacer.style.height = `${parseFloat(spacer.style.height) - 6}px`;
+      scroller.scrollTop = scrollerEnd(scroller);
+      scroller.dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(changes.includes(false)).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("alternating trackpad settle nudges at the end stay followed", async () => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const rows = turnView(longTurns, new Set());
@@ -215,7 +292,14 @@ test("alternating trackpad settle nudges at the end stay followed", async () => 
   }
 });
 
-test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls", async () => {
+// Each list by name: where a short chat opens is the same in both, the foot-anchored chat's scroll range is not.
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const SHORT_OPENS =
+  "brand-new, 1-turn, and cut 2-turn short chats open from the top, while a foot-anchored chat still scrolls (%s list)";
+test.each(["shipped", "anchored"] as const)(SHORT_OPENS, async (list) => {
+  dom.window.localStorage.setItem(LIST_FLAG, list === "anchored" ? "1" : "0");
+  // Where a chat rests is remembered by its id for the page: the other list's run is not this one's.
+  forgetOpenHolds();
   const root = createRoot(dom.window.document.getElementById("root")!);
   const shortRows = turnView(
     [
@@ -247,6 +331,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="one-turn-baseline"
           rows={shortRows}
           canLoadOlder={false}
@@ -268,6 +353,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="one-turn-local-or-cloud"
           rows={shortRows}
           canLoadOlder
@@ -291,6 +377,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="two-turn-cut"
           rows={shortRows}
           canLoadOlder
@@ -306,6 +393,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="two-turn-cut"
           rows={twoShortTurns}
           canLoadOlder={false}
@@ -326,6 +414,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="running-cut"
           rows={shortRows}
           working
@@ -342,6 +431,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     await act(async () => {
       root.render(
         <VirtualTranscript
+          streams={list === "anchored"}
           sessionId="running-cut"
           rows={shortRows}
           working={false}
@@ -354,7 +444,15 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
       await nextFrame();
     });
     const end = scrollerEnd(scroller);
-    expect(end).toBeGreaterThan(0);
+    // The shipped list's content is the view plus the room under the rows, so the chat scrolls by that
+    // room. The anchored list's is the view: its rows rest at the foot with nothing to scroll.
+    if (list === "shipped") expect(end).toBeGreaterThan(0);
+    else {
+      expect(end).toBe(0);
+      expect(
+        Number.parseFloat(dom.window.document.querySelector<HTMLElement>('[data-row-id="u1"]')!.style.top || "0"),
+      ).toBeGreaterThan(baselineTop);
+    }
     await act(async () => {
       scroller.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -40, deltaMode: 0, bubbles: true }));
       scroller.scrollTop = Math.max(0, end - 40);
@@ -364,6 +462,7 @@ test("brand-new, 1-turn, and cut 2-turn short chats open from the top, while a f
     expect(scroller.scrollTop).toBe(Math.max(0, end - 40));
   } finally {
     await act(async () => root.unmount());
+    dom.window.localStorage.removeItem(LIST_FLAG);
   }
 });
 

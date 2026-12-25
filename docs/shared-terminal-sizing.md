@@ -54,7 +54,7 @@ replay every case. A behavior change starts with a new fixture.
 
 A participant is one attached view: `id` (host-scoped, unique while attached),
 `user_id` (verified Stack user id, set by the host or relay, never by the leaf),
-`display_name`, `device_kind` (`mac`, `iphone`, `ipad`, `tui`, `browser`,
+`display_name`, `device_kind` (`mac`, `iphone`, `ipad`, `android`, `tui`, `browser`,
 `linux`, `windows`, `unknown`), `device_name`, `device_id`, `via` (relay participant id, if any),
 `viewport` (`cols`, `rows`, absent until reported) and `counts_override`
 (`true`, `false` or absent).
@@ -62,7 +62,8 @@ A participant is one attached view: `id` (host-scoped, unique while attached),
 `device_id` is a stable per-install id that tells two devices of one user
 apart. A Mac sends a one-way digest of its host device id (so the size state
 never carries its pairing identity; every view from one Mac shares it), an
-iPhone or iPad its vendor identifier, and a cmux-tui client its host name.
+iPhone or iPad its vendor identifier, an Android phone or tablet its stable install id,
+and a cmux-tui client its host name.
 Older clients send none.
 
 A participant **counts toward size** when it is attached, has a viewport, and:
@@ -268,6 +269,19 @@ cmux-mobile-host releases it for a phone channel that closes on purpose, a
 removed phone and its own exit (cmux-next-ios/PROTOCOL.md, "Terminal size
 claims"). A Mac, TUI or desktop view that leaves never holds
 the grid.
+
+The Mac's person takes the grid back at once: input or a focus click (and
+Take over) in one of this Mac's own views of a terminal ends every phone's
+claim on it, whatever the policy, and ends a departed phone's hold. The phone
+stays attached and stops counting; its same-size lease refreshes do not bring
+the claim back. The phone's own input or focus, a new size (rotation) or a
+new claim after a release counts again. So a phone that keeps claiming a
+terminal its person left (a page the app still counts as shown) never pins
+the Mac's grid past the person's next key. Only a phone that lists
+`host-grid-view-v1` yields; an older one keeps its ceiling, since a wider
+grid would garble it. This is a daemon rule (`terminal_sizing/handheld_yield.rs`),
+like the agent layout hold: the engine sees the yielded view without a
+viewport, and the fixtures do not change.
 
 - The hold covers only the terminals the departed view showed; a disconnect
   ends the holds of the terminals it touched, not every hold.
@@ -522,12 +536,13 @@ keeps the legacy claim and resize path, and phones behind it are not forwarded.
 
 - `set-client-info` gains optional `user_id`, `display_name`, `device_kind`,
   `device_name`, `device_id`. Relay identities take the same fields.
-- `device_kind` `linux` and `windows` name the GPUI desktop app on Linux and
-  Windows. They reach only connections that send `open-device-kinds-v1` (they
-  read a kind they do not know as `unknown`); other connections get `unknown`.
-  A phone defers to them as to a Mac or TUI of the same user (Rust and Swift
-  reducers, fixture "phone defers to a counting linux or windows desktop of
-  the same user").
+- `device_kind` `android` names the Android phone or tablet. It is a handheld
+  for sizing, distinct from `iphone` and `ipad`, and reaches connections that
+  send `open-device-kinds-v1`; older connections receive `unknown`. `linux` and
+  `windows` name the GPUI desktop app on Linux and Windows and follow the same
+  capability gate. A phone defers to a counting desktop of the same user, and
+  Android participates in the same handheld floor and priority rules (Rust and
+  Swift reducers).
 - `attach-surface` responses gain `participant` (the host id of this view).
 - A relay sub-view (a phone behind a Mac) has no byte stream:
   `resize-attached-view {surface, view: "mobile:<client_id>", identity:

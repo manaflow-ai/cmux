@@ -12,8 +12,8 @@ pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tap
 pub(crate) use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
-    render_terminal_output_plain, run_placement_for_surface, terminal_exit_snapshot_in_state,
-    terminal_output_read_result,
+    ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
+    run_placement_for_surface, terminal_exit_snapshot_in_state, terminal_output_read_result,
 };
 mod terminal_records;
 #[cfg(test)]
@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-mod tree_edit;
+pub(crate) mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,
@@ -145,13 +145,13 @@ pub use results::TerminalCloseResult;
 pub use results::TerminalMoveResult;
 pub use results::TerminalPlacementResult;
 use results::TerminalReservationRequest;
-pub use results::TerminalResolution;
 use results::TreeCloseTarget;
 use results::WorkspaceMutationAuthority;
 pub use results::WorkspaceMutationResult;
 pub use results::WorkspacePlacement;
 use results::terminal_env_field;
 pub(crate) use results::validate_terminal_env;
+pub use results::{TabTerminal, TerminalResolution};
 mod guards;
 use guards::CLIENT_FOCUS_MEMORY_LIMIT;
 use guards::ClientFocusRecord;
@@ -236,12 +236,14 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
 mod shell_state_save;
 mod tree_revision;
 mod viewport_scroll;
+pub(crate) mod workspace_label;
 mod workspace_name;
 use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
@@ -370,9 +372,11 @@ mod terminal_reap;
 pub(crate) use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
 pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
+pub(crate) use hookless_agent::HooklessProbe;
 pub(crate) mod terminal_respawn;
 mod terminal_sizing;
 pub(crate) use terminal_sizing::host_policy;
@@ -657,6 +661,7 @@ pub struct Mux {
     #[cfg(test)]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
+    program_resume: Mutex<program_resume::ProgramResumeState>, // OSC 7577 (program_resume.rs)
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     #[cfg(test)]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -793,6 +798,8 @@ pub struct Mux {
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,
+    /// Sidebar row names by workspace key (mux/workspace_label.rs); a leaf lock.
+    workspace_labels: Mutex<Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>>,
     /// Git HEAD lookups keyed by directory, with their background refresh.
     git_heads: Arc<presentation::GitHeadCache>,
     /// One revision of everything `list-workspaces` shows (mux/tree_revision.rs).
@@ -833,7 +840,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)
@@ -936,6 +943,8 @@ pub struct Mux {
     pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
     /// The Linux and Windows Computer Use worker (computer_use_host.rs).
     pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
+    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
     /// paths read published facts and routes instead of taking the registry and session locks.
     pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
@@ -1262,18 +1271,17 @@ impl Mux {
 
 impl Drop for Mux {
     fn drop(&mut self) {
-        if let Some(maintenance) =
+        self.browser_providers.wake_waiters();
+        if let Some(m) =
             self.journal_maintenance.get_mut().unwrap_or_else(PoisonError::into_inner).take()
         {
-            maintenance.stop();
+            m.stop();
         }
         self.stop_output_cleanup();
         self.journal_plugin.shutdown();
         self.finalize_terminal_journal("mux drop", false);
         self.journal_kernel.shutdown();
-        if let Ok(runtime) = self.browser_runtime.get_mut()
-            && let Some(runtime) = runtime.take()
-        {
+        if let Some(runtime) = self.browser_runtime.get_mut().ok().and_then(Option::take) {
             runtime.shutdown();
         }
     }

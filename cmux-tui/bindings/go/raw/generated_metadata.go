@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a"
+	SDKIRSHA256        = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8"
 )
 
 type Authority string
@@ -65,6 +65,9 @@ var commandMetadata = map[string]CommandMetadata{
 	"ack-tab-notifications":              {Name: "ack-tab-notifications", GoMethod: "AckTabNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"add-screens-to-screen-group":        {Name: "add-screens-to-screen-group", GoMethod: "AddScreensToScreenGroup", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"add-tabs-to-tab-group":              {Name: "add-tabs-to-tab-group", GoMethod: "AddTabsToTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"api-describe":                       {Name: "api-describe", GoMethod: "APIDescribe", Authority: AuthorityControl, Since: 12, Capability: "api-describe-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"api-list":                           {Name: "api-list", GoMethod: "APIList", Authority: AuthorityControl, Since: 12, Capability: "api-list-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"api-llms":                           {Name: "api-llms", GoMethod: "APILlms", Authority: AuthorityControl, Since: 12, Capability: "api-list-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"apply-layout":                       {Name: "apply-layout", GoMethod: "ApplyLayout", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"attach-surface":                     {Name: "attach-surface", GoMethod: "AttachSurface", Authority: AuthorityFrontend, Since: 5, Capability: "", Stream: "attach", FieldSince: map[string]uint32{"mode": 7}, FieldCapabilities: map[string]string{"cols": "attach-initial-size", "expected_generation": "attach-identity-v1", "expected_terminal_id": "attach-identity-v1", "hybrid_frame": "agent-cli-hybrid-v1", "hybrid_stream": "agent-cli-hybrid-v1", "output_coalesce_ms": "attach-output-coalesce-v1", "replay_history_rows": "attach-replay-history-rows-v1", "replay_history_start": "attach-replay-history-window-v1", "resume_generation": "terminal-resume-v1", "resume_max_bytes": "terminal-resume-bounded-v1", "resume_offset": "terminal-resume-v1", "rows": "attach-initial-size", "snapshot": "terminal-snapshot-v1", "snapshot_images": "terminal-snapshot-images-v1", "snapshot_local_history": "terminal-snapshot-local-history-v1", "snapshot_version": "terminal-snapshot-v1", "viewer_backlog_bytes": "terminal-snapshot-v1"}},
 	"bind-conversation-tab-session":      {Name: "bind-conversation-tab-session", GoMethod: "BindConversationTabSession", Authority: AuthorityControl, Since: 12, Capability: "agent-session-tabs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -88,14 +91,14 @@ var commandMetadata = map[string]CommandMetadata{
 	"clear-history":                      {Name: "clear-history", GoMethod: "ClearHistory", Authority: AuthorityControl, Since: 9, Capability: "clear-history-v1", Stream: "", FieldSince: map[string]uint32{"fallback_key": 9}, FieldCapabilities: map[string]string{"fallback_key": "clear-history-key-v1"}},
 	"clear-window-title":                 {Name: "clear-window-title", GoMethod: "ClearWindowTitle", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"client-focus":                       {Name: "client-focus", GoMethod: "ClientFocus", Authority: AuthorityControl, Since: 12, Capability: "client-focus-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"close-pane":                         {Name: "close-pane", GoMethod: "ClosePane", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"end_terminals": "batch-close-v1"}},
+	"close-pane":                         {Name: "close-pane", GoMethod: "ClosePane", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1", "end_terminals": "batch-close-v1"}},
 	"close-provider-managed-workspace":   {Name: "close-provider-managed-workspace", GoMethod: "CloseProviderManagedWorkspace", Authority: AuthorityProviderAuthority, Since: 9, Capability: "provider-managed-workspace-authority-v2", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"close-screen":                       {Name: "close-screen", GoMethod: "CloseScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"end_terminals": "batch-close-v1"}},
 	"close-screen-group":                 {Name: "close-screen-group", GoMethod: "CloseScreenGroup", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"close-surface":                      {Name: "close-surface", GoMethod: "CloseSurface", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"close-tab-group":                    {Name: "close-tab-group", GoMethod: "CloseTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"end_terminals": "batch-close-v1"}},
-	"close-tabs":                         {Name: "close-tabs", GoMethod: "CloseTabs", Authority: AuthorityControl, Since: 12, Capability: "batch-close-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"reason": "close-reason-v1"}},
-	"close-terminal":                     {Name: "close-terminal", GoMethod: "CloseTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"close-surface":                      {Name: "close-surface", GoMethod: "CloseSurface", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1"}},
+	"close-tab-group":                    {Name: "close-tab-group", GoMethod: "CloseTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1", "end_terminals": "batch-close-v1"}},
+	"close-tabs":                         {Name: "close-tabs", GoMethod: "CloseTabs", Authority: AuthorityControl, Since: 12, Capability: "batch-close-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1", "reason": "close-reason-v1"}},
+	"close-terminal":                     {Name: "close-terminal", GoMethod: "CloseTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"tab": 12}, FieldCapabilities: map[string]string{"tab": "terminal-by-tab-v1"}},
 	"close-workspace":                    {Name: "close-workspace", GoMethod: "CloseWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12, "expected_generation": 7, "expected_revision": 7, "key": 7, "mutation_id": 7, "origin": 7}, FieldCapabilities: map[string]string{"end_terminals": "batch-close-v1", "if_empty": "close-workspace-if-empty-v1", "key": "workspace-registry-v1", "reason": "close-reason-v1"}},
 	"cloud-attachment-link":              {Name: "cloud-attachment-link", GoMethod: "CloudAttachmentLink", Authority: AuthorityLocalAdmin, Since: 12, Capability: "cloud-attachments-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"cloud-attachment-read":              {Name: "cloud-attachment-read", GoMethod: "CloudAttachmentRead", Authority: AuthorityLocalAdmin, Since: 12, Capability: "cloud-attachments-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -174,6 +177,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"delete-saved-tab-group":             {Name: "delete-saved-tab-group", GoMethod: "DeleteSavedTabGroup", Authority: AuthorityControl, Since: 12, Capability: "saved-tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-terminal-commands":           {Name: "delete-terminal-commands", GoMethod: "DeleteTerminalCommands", Authority: AuthorityLocalAdmin, Since: 12, Capability: "terminal-command-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"delete-workspace-group":             {Name: "delete-workspace-group", GoMethod: "DeleteWorkspaceGroup", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"describe-api":                       {Name: "describe-api", GoMethod: "DescribeAPI", Authority: AuthorityControl, Since: 12, Capability: "api-describe-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"detach-attached-view":               {Name: "detach-attached-view", GoMethod: "DetachAttachedView", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-detach-v1", Stream: "", FieldSince: map[string]uint32{"view": 12}, FieldCapabilities: map[string]string{"view": "shared-sizing-v1"}},
 	"detach-client":                      {Name: "detach-client", GoMethod: "DetachClient", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"by": 12, "surface": 12}, FieldCapabilities: map[string]string{"by": "shared-sizing-v1", "surface": "shared-sizing-v1"}},
 	"device-setup":                       {Name: "device-setup", GoMethod: "DeviceSetup", Authority: AuthorityLocalAdmin, Since: 12, Capability: "device-setup-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -206,14 +210,14 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-bookmarks":                     {Name: "list-bookmarks", GoMethod: "ListBookmarks", Authority: AuthorityControl, Since: 12, Capability: "bookmarks-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-clients":                       {Name: "list-clients", GoMethod: "ListClients", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-notifications":                 {Name: "list-notifications", GoMethod: "ListNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"list-personal":                      {Name: "list-personal", GoMethod: "ListPersonal", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"list-personal":                      {Name: "list-personal", GoMethod: "ListPersonal", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: map[string]uint32{"known": 12}, FieldCapabilities: map[string]string{"known": "list-personal-known-v1"}},
 	"list-saved-screen-groups":           {Name: "list-saved-screen-groups", GoMethod: "ListSavedScreenGroups", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-saved-tab-groups":              {Name: "list-saved-tab-groups", GoMethod: "ListSavedTabGroups", Authority: AuthorityControl, Since: 12, Capability: "saved-tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-tab-groups":                    {Name: "list-tab-groups", GoMethod: "ListTabGroups", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-terminal-commands":             {Name: "list-terminal-commands", GoMethod: "ListTerminalCommands", Authority: AuthorityLocalAdmin, Since: 12, Capability: "terminal-command-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-terminals":                     {Name: "list-terminals", GoMethod: "ListTerminals", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspace-groups":              {Name: "list-workspace-groups", GoMethod: "ListWorkspaceGroups", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1"}},
+	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "have": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "have": "list-workspaces-have-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1", "snapshot": "list-workspaces-snapshot-v1"}},
 	"live-auto":                          {Name: "live-auto", GoMethod: "LiveAuto", Authority: AuthorityLocalAdmin, Since: 12, Capability: "live-auto-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-listening-tcp":              {Name: "machine-listening-tcp", GoMethod: "MachineListeningTcp", Authority: AuthorityControl, Since: 12, Capability: "machine-listening-tcp-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-usage":                      {Name: "machine-usage", GoMethod: "MachineUsage", Authority: AuthorityControl, Since: 12, Capability: "machine-usage-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -231,10 +235,10 @@ var commandMetadata = map[string]CommandMetadata{
 	"move-tab-group":                     {Name: "move-tab-group", GoMethod: "MoveTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"move-tab-group-to-column":           {Name: "move-tab-group-to-column", GoMethod: "MoveTabGroupToColumn", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"move-tab-group-to-new-workspace":    {Name: "move-tab-group-to-new-workspace", GoMethod: "MoveTabGroupToNewWorkspace", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"move-tab-group-to-split":            {Name: "move-tab-group-to-split", GoMethod: "MoveTabGroupToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"move-tab-group-to-split":            {Name: "move-tab-group-to-split", GoMethod: "MoveTabGroupToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"sizing": "split-sizing-policy-v1"}},
 	"move-tab-to-column":                 {Name: "move-tab-to-column", GoMethod: "MoveTabToColumn", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"dock": 12, "keep_focus": 12, "pane_id": 12, "respawn": 12}, FieldCapabilities: map[string]string{"dock": "dock-columns-v1", "keep_focus": "tab-split-keep-focus-v1", "pane_id": "tab-column-client-pane-v1", "respawn": "tab-column-respawn-v1"}},
 	"move-tab-to-new-workspace":          {Name: "move-tab-to-new-workspace", GoMethod: "MoveTabToNewWorkspace", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"name": "tab-workspace-name-v1"}},
-	"move-tab-to-split":                  {Name: "move-tab-to-split", GoMethod: "MoveTabToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"keep_focus": 12, "respawn": 12}, FieldCapabilities: map[string]string{"keep_focus": "tab-split-keep-focus-v1", "respawn": "tab-split-respawn-v1"}},
+	"move-tab-to-split":                  {Name: "move-tab-to-split", GoMethod: "MoveTabToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"keep_focus": 12, "pane_id": 12, "respawn": 12}, FieldCapabilities: map[string]string{"keep_focus": "tab-split-keep-focus-v1", "pane_id": "tab-split-client-pane-v1", "respawn": "tab-split-respawn-v1", "sizing": "split-sizing-policy-v1"}},
 	"move-tab-to-workspace":              {Name: "move-tab-to-workspace", GoMethod: "MoveTabToWorkspace", Authority: AuthorityControl, Since: 12, Capability: "tab-workspace-move-v1", Stream: "", FieldSince: map[string]uint32{"transaction": 12}, FieldCapabilities: map[string]string{"transaction": "tab-drag-v1"}},
 	"move-terminal":                      {Name: "move-terminal", GoMethod: "MoveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"move-workspace":                     {Name: "move-workspace", GoMethod: "MoveWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"expected_generation": 7, "expected_revision": 7, "key": 7, "mutation_id": 7, "origin": 7}, FieldCapabilities: map[string]string{"key": "workspace-registry-v1"}},
@@ -262,6 +266,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"ping":                               {Name: "ping", GoMethod: "Ping", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-census":                     {Name: "process-census", GoMethod: "ProcessCensus", Authority: AuthorityLocalAdmin, Since: 12, Capability: "process-census-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"process-info":                       {Name: "process-info", GoMethod: "ProcessInfo", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"program-resume-records":             {Name: "program-resume-records", GoMethod: "ProgramResumeRecords", Authority: AuthorityControl, Since: 12, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-blob":                           {Name: "put-blob", GoMethod: "PutBlob", Authority: AuthorityControl, Since: 12, Capability: "icon-assets-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-frontend-projection":            {Name: "put-frontend-projection", GoMethod: "PutFrontendProjection", Authority: AuthorityControl, Since: 7, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"put-session":                        {Name: "put-session", GoMethod: "PutSession", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -293,7 +298,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"report-focus":                       {Name: "report-focus", GoMethod: "ReportFocus", Authority: AuthorityControl, Since: 12, Capability: "client-focus-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"resize-attached-view":               {Name: "resize-attached-view", GoMethod: "ResizeAttachedView", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-lease-v1", Stream: "", FieldSince: map[string]uint32{"identity": 12, "view": 12}, FieldCapabilities: map[string]string{"identity": "shared-sizing-v1", "view": "shared-sizing-v1"}},
 	"resize-surface":                     {Name: "resize-surface", GoMethod: "ResizeSurface", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"resolve-terminal":                   {Name: "resolve-terminal", GoMethod: "ResolveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"resolve-terminal":                   {Name: "resolve-terminal", GoMethod: "ResolveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"tab": 12}, FieldCapabilities: map[string]string{"tab": "terminal-by-tab-v1"}},
 	"restart-tab":                        {Name: "restart-tab", GoMethod: "RestartTab", Authority: AuthorityControl, Since: 12, Capability: "tab-restart-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"run":                                {Name: "run", GoMethod: "Run", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"key": 9}, FieldCapabilities: nil},
 	"save-screen-group":                  {Name: "save-screen-group", GoMethod: "SaveScreenGroup", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -302,7 +307,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"select-screen":                      {Name: "select-screen", GoMethod: "SelectScreen", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"select-tab":                         {Name: "select-tab", GoMethod: "SelectTab", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"select-workspace":                   {Name: "select-workspace", GoMethod: "SelectWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"send":                               {Name: "send", GoMethod: "Send", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"paste": 7}, FieldCapabilities: map[string]string{"expect_agent": "send-expect-agent-v1", "expect_foreground": "send-expect-foreground-v1", "key": "send-key-v1", "submit": "send-expect-agent-v1", "terminal_id": "terminal-input-while-creating-v1"}},
+	"send":                               {Name: "send", GoMethod: "Send", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"paste": 7}, FieldCapabilities: map[string]string{"expect_agent": "send-expect-agent-v1", "expect_foreground": "send-expect-foreground-v1", "input_id": "send-input-id-v1", "submit": "send-expect-agent-v1", "terminal_id": "terminal-input-while-creating-v1"}},
 	"send-key":                           {Name: "send-key", GoMethod: "SendKey", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"server-stats":                       {Name: "server-stats", GoMethod: "ServerStats", Authority: AuthorityLocalAdmin, Since: 12, Capability: "server-stats-v1", Stream: "", FieldSince: map[string]uint32{"restore_progress": 12}, FieldCapabilities: nil},
 	"set-attach-visibility":              {Name: "set-attach-visibility", GoMethod: "SetAttachVisibility", Authority: AuthorityFrontend, Since: 12, Capability: "attach-visibility-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -314,33 +319,34 @@ var commandMetadata = map[string]CommandMetadata{
 	"set-divider-visible":                {Name: "set-divider-visible", GoMethod: "SetDividerVisible", Authority: AuthorityControl, Since: 12, Capability: "split-divider-visibility-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-frontend-browser-history":       {Name: "set-frontend-browser-history", GoMethod: "SetFrontendBrowserHistory", Authority: AuthorityControl, Since: 12, Capability: "frontend-browser-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-host-size-policy":               {Name: "set-host-size-policy", GoMethod: "SetHostSizePolicy", Authority: AuthorityControl, Since: 12, Capability: "host-size-policy-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"set-layout-sizes":                   {Name: "set-layout-sizes", GoMethod: "SetLayoutSizes", Authority: AuthorityControl, Since: 12, Capability: "layout-sizes-batch-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"set-layout-sizes":                   {Name: "set-layout-sizes", GoMethod: "SetLayoutSizes", Authority: AuthorityControl, Since: 12, Capability: "layout-sizes-batch-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"expected_layout_revision": "layout-revision-fence-v1"}},
 	"set-personal-terminal":              {Name: "set-personal-terminal", GoMethod: "SetPersonalTerminal", Authority: AuthorityControl, Since: 12, Capability: "personal-terminals-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-personal-workspace":             {Name: "set-personal-workspace", GoMethod: "SetPersonalWorkspace", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: map[string]uint32{"remote_localhost": 12}, FieldCapabilities: map[string]string{"remote_localhost": "personal-remote-localhost-v1"}},
 	"set-profile-follows":                {Name: "set-profile-follows", GoMethod: "SetProfileFollows", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-ratio":                          {Name: "set-ratio", GoMethod: "SetRatio", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"set-row-heights":                    {Name: "set-row-heights", GoMethod: "SetRowHeights", Authority: AuthorityControl, Since: 12, Capability: "rows-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"set-row-heights":                    {Name: "set-row-heights", GoMethod: "SetRowHeights", Authority: AuthorityControl, Since: 12, Capability: "rows-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"expected_layout_revision": "layout-revision-fence-v1"}},
 	"set-screen-metadata":                {Name: "set-screen-metadata", GoMethod: "SetScreenMetadata", Authority: AuthorityControl, Since: 12, Capability: "screen-metadata-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-screen-pinned":                  {Name: "set-screen-pinned", GoMethod: "SetScreenPinned", Authority: AuthorityControl, Since: 12, Capability: "screen-metadata-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-session-icon":                   {Name: "set-session-icon", GoMethod: "SetSessionIcon", Authority: AuthorityControl, Since: 12, Capability: "session-icon-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-size-counts":                    {Name: "set-size-counts", GoMethod: "SetSizeCounts", Authority: AuthorityControl, Since: 12, Capability: "shared-sizing-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-size-policy":                    {Name: "set-size-policy", GoMethod: "SetSizePolicy", Authority: AuthorityControl, Since: 12, Capability: "shared-sizing-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"set-split-ratio":                    {Name: "set-split-ratio", GoMethod: "SetSplitRatio", Authority: AuthorityControl, Since: 8, Capability: "", Stream: "", FieldSince: map[string]uint32{"transaction": 9}, FieldCapabilities: map[string]string{"transaction": "layout-undo-v1"}},
+	"set-split-ratio":                    {Name: "set-split-ratio", GoMethod: "SetSplitRatio", Authority: AuthorityControl, Since: 8, Capability: "", Stream: "", FieldSince: map[string]uint32{"transaction": 9}, FieldCapabilities: map[string]string{"expected_layout_revision": "layout-revision-fence-v1", "transaction": "layout-undo-v1"}},
 	"set-tab-pinned":                     {Name: "set-tab-pinned", GoMethod: "SetTabPinned", Authority: AuthorityControl, Since: 12, Capability: "tab-metadata-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-terminal-command-history":       {Name: "set-terminal-command-history", GoMethod: "SetTerminalCommandHistory", Authority: AuthorityLocalAdmin, Since: 12, Capability: "terminal-command-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-terminal-idle-policy":           {Name: "set-terminal-idle-policy", GoMethod: "SetTerminalIdlePolicy", Authority: AuthorityControl, Since: 12, Capability: "terminal-idle-close-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-terminal-keep":                  {Name: "set-terminal-keep", GoMethod: "SetTerminalKeep", Authority: AuthorityControl, Since: 12, Capability: "terminal-reap-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-terminal-tail-pin":              {Name: "set-terminal-tail-pin", GoMethod: "SetTerminalTailPin", Authority: AuthorityControl, Since: 12, Capability: "terminal-tail-pin-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"set-viewport-pane-width":            {Name: "set-viewport-pane-width", GoMethod: "SetViewportPaneWidth", Authority: AuthorityControl, Since: 9, Capability: "viewport-column-resize-v1", Stream: "", FieldSince: map[string]uint32{"transaction": 9}, FieldCapabilities: map[string]string{"transaction": "layout-undo-v1"}},
+	"set-viewport-pane-width":            {Name: "set-viewport-pane-width", GoMethod: "SetViewportPaneWidth", Authority: AuthorityControl, Since: 9, Capability: "viewport-column-resize-v1", Stream: "", FieldSince: map[string]uint32{"transaction": 9}, FieldCapabilities: map[string]string{"expected_layout_revision": "layout-revision-fence-v1", "transaction": "layout-undo-v1"}},
 	"set-window-title":                   {Name: "set-window-title", GoMethod: "SetWindowTitle", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"set-workspace-label":                {Name: "set-workspace-label", GoMethod: "SetWorkspaceLabel", Authority: AuthorityControl, Since: 12, Capability: "workspace-label-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"set-workspace-metadata":             {Name: "set-workspace-metadata", GoMethod: "SetWorkspaceMetadata", Authority: AuthorityControl, Since: 12, Capability: "workspace-metadata-v1", Stream: "", FieldSince: map[string]uint32{"keep_awake": 12, "marked_unread": 12, "pinned": 12}, FieldCapabilities: map[string]string{"keep_awake": "workspace-keep-awake-v1", "marked_unread": "notification-mark-unread-v1", "pinned": "workspace-pin-v1"}},
 	"shell-read":                         {Name: "shell-read", GoMethod: "ShellRead", Authority: AuthorityControl, Since: 12, Capability: "shell-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"shell-run":                          {Name: "shell-run", GoMethod: "ShellRun", Authority: AuthorityControl, Since: 12, Capability: "shell-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"shell-stop":                         {Name: "shell-stop", GoMethod: "ShellStop", Authority: AuthorityControl, Since: 12, Capability: "shell-runs-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"shutdown-daemon":                    {Name: "shutdown-daemon", GoMethod: "ShutdownDaemon", Authority: AuthorityLocalAdmin, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12, "force": 10, "if_idle": 12, "keep_layout": 12, "restart": 12}, FieldCapabilities: map[string]string{"end_terminals": "terminal-reap-v1", "force": "daemon-handoff-force-v1", "if_idle": "daemon-stop-if-idle-v1", "keep_layout": "end-terminals-keep-layout-v1"}},
+	"shutdown-daemon":                    {Name: "shutdown-daemon", GoMethod: "ShutdownDaemon", Authority: AuthorityLocalAdmin, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12, "force": 10, "hand_listener_to": 12, "if_idle": 12, "keep_layout": 12, "restart": 12}, FieldCapabilities: map[string]string{"end_terminals": "terminal-reap-v1", "force": "daemon-handoff-force-v1", "hand_listener_to": "daemon-takeover-v1", "if_idle": "daemon-stop-if-idle-v1", "keep_layout": "end-terminals-keep-layout-v1"}},
 	"sidebar-plugin":                     {Name: "sidebar-plugin", GoMethod: "SidebarPlugin", Authority: AuthorityFrontend, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"snapshot-request":                   {Name: "snapshot-request", GoMethod: "SnapshotRequest", Authority: AuthorityFrontend, Since: 12, Capability: "terminal-snapshot-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"split":                              {Name: "split", GoMethod: "Split", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"around": 12, "before": 12, "cwd": 12, "env": 12, "keep": 12, "kind": 12, "pane_id": 12, "shell_args": 12, "split_id": 12, "tab_id": 12, "terminal_id": 12, "url": 12}, FieldCapabilities: map[string]string{"around": "split-around-v1", "before": "split-before-v1", "cwd": "terminal-env-v1", "env": "terminal-env-v1", "keep": "terminal-reap-v1", "kind": "pane-browser-kind-v1", "pane_id": "split-client-keys-v1", "shell_args": "terminal-shell-args-v1", "split_id": "split-client-split-id-v1", "tab_id": "split-client-keys-v1", "terminal_id": "terminal-placement-env-v1", "url": "pane-browser-kind-v1"}},
+	"split":                              {Name: "split", GoMethod: "Split", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"around": 12, "before": 12, "cwd": 12, "env": 12, "keep": 12, "kind": 12, "pane_id": 12, "shell_args": 12, "split_id": 12, "tab_id": 12, "terminal_id": 12, "url": 12}, FieldCapabilities: map[string]string{"around": "split-around-v1", "before": "split-before-v1", "cwd": "terminal-env-v1", "env": "terminal-env-v1", "keep": "terminal-reap-v1", "kind": "pane-browser-kind-v1", "pane_id": "split-client-keys-v1", "shell_args": "terminal-shell-args-v1", "sizing": "split-sizing-policy-v1", "split_id": "split-client-split-id-v1", "tab_id": "split-client-keys-v1", "terminal_id": "terminal-placement-env-v1", "url": "pane-browser-kind-v1"}},
 	"subscribe":                          {Name: "subscribe", GoMethod: "Subscribe", Authority: AuthorityFrontend, Since: 5, Capability: "", Stream: "subscribe", FieldSince: map[string]uint32{"surface": 9, "tree_events": 7}, FieldCapabilities: map[string]string{"surface": "surface-subscribe-filter"}},
 	"subscribe-activity":                 {Name: "subscribe-activity", GoMethod: "SubscribeActivity", Authority: AuthorityLocalAdmin, Since: 12, Capability: "vm-activity-v1", Stream: "subscribe", FieldSince: nil, FieldCapabilities: nil},
 	"swap-pane":                          {Name: "swap-pane", GoMethod: "SwapPane", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -458,6 +464,7 @@ var eventMetadata = map[string]EventMetadata{
 	"scroll-changed":                    {Name: "scroll-changed", Since: 6, Capability: "", Streams: []string{"subscribe", "attach-byte", "attach-render", "attach-browser"}, Emission: "emitted"},
 	"selection-changed":                 {Name: "selection-changed", Since: 12, Capability: "tree-selection-deltas-v1", Streams: []string{"subscribe-deltas"}, Emission: "emitted"},
 	"settings-changed":                  {Name: "settings-changed", Since: 12, Capability: "settings-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
+	"sidebar-doc-changed":               {Name: "sidebar-doc-changed", Since: 12, Capability: "sidebar-doc-deltas-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"size-state":                        {Name: "size-state", Since: 12, Capability: "shared-sizing-v1", Streams: []string{"subscribe", "attach-byte", "attach-render"}, Emission: "emitted"},
 	"stash-changed":                     {Name: "stash-changed", Since: 12, Capability: "stash-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"status":                            {Name: "status", Since: 5, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
@@ -530,10 +537,13 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 318)
+	result := make([]CommandMetadata, 0, 324)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["api-describe"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["api-list"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["api-llms"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["apply-layout"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["attach-surface"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["bind-conversation-tab-session"]))
@@ -643,6 +653,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-saved-tab-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-terminal-commands"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["delete-workspace-group"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["describe-api"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-attached-view"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["detach-client"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["device-setup"]))
@@ -731,6 +742,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["ping"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-census"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["process-info"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["program-resume-records"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-blob"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-frontend-projection"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["put-session"]))
@@ -802,6 +814,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["set-terminal-tail-pin"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-viewport-pane-width"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-window-title"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["set-workspace-label"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["set-workspace-metadata"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["shell-read"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["shell-run"]))
@@ -853,7 +866,7 @@ func AllCommandMetadata() []CommandMetadata {
 }
 
 func AllEventMetadata() []EventMetadata {
-	result := make([]EventMetadata, 0, 102)
+	result := make([]EventMetadata, 0, 103)
 	var metadata EventMetadata
 	metadata = eventMetadata["activity-changed"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
@@ -1078,6 +1091,9 @@ func AllEventMetadata() []EventMetadata {
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["settings-changed"]
+	metadata.Streams = append([]string(nil), metadata.Streams...)
+	result = append(result, metadata)
+	metadata = eventMetadata["sidebar-doc-changed"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["size-state"]

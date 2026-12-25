@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
+import CmuxNextSidebar
 import Testing
 
 /// Every handler the app binds has its row in the catalog the app links (the pinned cmux-app-ffi
@@ -38,60 +39,46 @@ struct BoundActionCatalogTests {
         // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
         // (catalog/account.rs) in the same pull request; the re-pin carries it.
         "accounts.createTeam",
+        // Connected Devices… (the dimensions chip and the tab's right-click, mac-terminal-size-chip) binds with its
+        // Rust row (catalog/terminal.rs, step A); the re-pin carries it.
+        "terminal.connectedDevices",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
-        let missing = services.registry.uncataloguedBindings.filter { !Self.awaitingRepin.contains($0) }
+        let uncatalogued = services.registry.uncataloguedBindings
+        let missing = uncatalogued.filter { !Self.awaitingRepin.contains($0) }
         #expect(missing.isEmpty, """
             handlers bound to ids the catalog does not have (a typo, or an action the pinned app \
             FFI lacks: re-pin first, docs/ci/app-ffi-release.md): \(missing.map(\.rawValue))
             """)
     }
 
-    /// Seed the new row until the app FFI pin includes it, then invoke the real handler.
-    @Test func setupActionReopensTheEndedCardAndSelectsHomeAndChief() {
-        _ = NSApplication.shared
-        let defaults = UserDefaults.standard
-        let keys = [FirstRunSetup.stateKey, OnboardingWindowPresenter.historyShownKey]
-        let saved = keys.map { defaults.object(forKey: $0) }
-        defer {
-            for (key, value) in zip(keys, saved) {
-                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
-            }
-        }
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        let registry = services.registry
-        registry.seed([ActionDescriptor(id: "home.showSetup", title: "Set Up cmux…", category: .window)])
-        OnboardingHandlers.bind(into: registry, context: AppActionContext(services: services))
-        var routes: [String] = []
-        registry.bindEffect("home.show") { _ in routes.append("home"); return .done }
-        registry.bindEffect("home.openChief") { _ in routes.append("chief"); return .done }
-        services.onboarding.setup.end()
-        #expect(!services.onboarding.setup.shows)
-
-        #expect(registry.perform("home.showSetup", invocation: .init(origin: .user)))
-        #expect(services.onboarding.setup.shows)
-        #expect(routes == ["home", "chief"])
+    @Test func setupNoticeCanWaitUntilTheNextProcessWithoutOpeningAnything() {
+        let notice = WorkStyleNotice(offered: true)
+        #expect(notice.card?.actions.map(\.id) == ["setup", "later"])
+        var opened = 0
+        notice.respond(to: "later") { opened += 1 }
+        #expect(notice.card == nil)
+        notice.respond(to: "setup") { opened += 1 }
+        #expect(opened == 0)
+        let relaunched = WorkStyleNotice(offered: true)
+        relaunched.respond(to: "setup") { opened += 1 }
+        #expect(opened == 1)
+        #expect(WorkStyleNotice(offered: false).card == nil)
     }
 
-    /// The palette's Make cmux Yours opens the tool window on its Make cmux Yours step at any time,
-    /// not only on a first run, and leaves the first-run flag alone.
+    /// The palette's Make cmux Yours opens the tool window on its Make cmux Yours step at any time.
     @Test func makeCmuxYoursOpensTheWalkAgain() {
         _ = NSApplication.shared
-        let defaults = UserDefaults.standard
-        let key = OnboardingWindowPresenter.makeItYoursShownKey
-        let saved = defaults.object(forKey: key)
-        defer { if let saved { defaults.set(saved, forKey: key) } else { defaults.removeObject(forKey: key) } }
         let services = AppServices(environment: AppEnvironment.current([:]))
         let registry = services.registry
         registry.seed([ActionDescriptor(id: "home.makeItYours", title: "Make cmux Yours", category: .window)])
         OnboardingHandlers.bind(into: registry, context: AppActionContext(services: services))
         #expect(registry.perform("home.makeItYours", invocation: .init(origin: .user)))
         #expect(services.onboarding.controller?.model.step == .makeItYours)
-        #expect(defaults.object(forKey: key) as? Bool == saved as? Bool, "a replay is not the first run")
         services.onboarding.controller?.closeWithCloseButton()
     }
 

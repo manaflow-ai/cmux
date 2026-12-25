@@ -95,23 +95,27 @@ pub(crate) fn check(m: &Value) -> Vec<Issue> {
             if name == "cmux.widget/1" {
                 widget_rules(&at, imp, &mut out);
             }
-            for (list, key) in [
-                ("commands", "name"),
-                ("items", "id"),
-                ("buttons", "action"),
-                ("actions", "id"),
-                ("chips", "id"),
-            ] {
-                let mut seen = std::collections::HashSet::new();
-                let entries = imp.pointer(&format!("/options/{list}")).and_then(Value::as_array);
-                for (i, entry) in entries.into_iter().flatten().enumerate() {
-                    let Some(name) = entry.get(key).and_then(Value::as_str) else { continue };
-                    if !seen.insert(name) {
-                        out.push(Issue::error(
-                            format!("{at}/options/{list}/{i}/{key}"),
-                            "interface.options.duplicate",
-                            format!("{name} is listed twice"),
-                        ));
+            if let Some(options) = imp.get("options").and_then(Value::as_object) {
+                for (list, key) in [
+                    ("commands", "name"),
+                    ("items", "id"),
+                    ("buttons", "action"),
+                    ("actions", "id"),
+                    ("chips", "id"),
+                ] {
+                    let Some(entries) = options.get(list).and_then(Value::as_array) else {
+                        continue;
+                    };
+                    let mut seen = std::collections::HashSet::with_capacity(entries.len());
+                    for (i, entry) in entries.iter().enumerate() {
+                        let Some(name) = entry.get(key).and_then(Value::as_str) else { continue };
+                        if !seen.insert(name) {
+                            out.push(Issue::error(
+                                format!("{at}/options/{list}/{i}/{key}"),
+                                "interface.options.duplicate",
+                                format!("{name} is listed twice"),
+                            ));
+                        }
                     }
                 }
             }

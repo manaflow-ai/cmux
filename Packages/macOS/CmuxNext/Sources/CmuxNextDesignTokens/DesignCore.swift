@@ -1,5 +1,5 @@
 internal import CCmuxDesignFFI
-package import CmuxNextCompat
+import CmuxNextCompat
 public import Foundation
 
 /// The design system's rules live in Rust (cmux-tui/crates/cmux-design-core); this is the one
@@ -94,8 +94,36 @@ public nonisolated struct DesignCore: Sendable {
     public final class Cache: Sendable {
         private let limit: Int
         private let replies = Mutex<[Key: any Sendable]>([:])
+        private let keyedReplies = Mutex<[RequestKey: any Sendable]>([:])
 
         public init(limit: Int = 4096) { self.limit = max(1, limit) }
+
+        /// The kept reply for a request that is its own key, or the op's answer kept for next time. A hit hashes
+        /// the request and never encodes it: the JSON-keyed form below builds an encoder and encodes the request on
+        /// every read, which was most of a hit's cost on a layout's hot path (4.6% of a window resize step's main
+        /// thread, try5 window drags, 2026-12-02). Swift picks this form for every Hashable request. The ops are
+        /// pure on their request, so equal requests get equal replies. A fallback is not kept, so a later read
+        /// retries the op.
+        public func value<Request: Encodable & Hashable & Sendable, Reply: Decodable & Sendable>(
+            _ op: String, _ request: Request, as _: Reply.Type = Reply.self,
+            else fallback: @autoclosure () -> Reply
+        ) -> Reply {
+            let key = RequestKey(op: op, request: request)
+            // Unwrap the lookup before the cast: a miss (`nil` of `(any Sendable)?`) cast `as? Reply` succeeds as
+            // `.some(nil)` when Reply is itself Optional, so every miss of an optional reply (`wallpaper.accentHue`)
+            // answered nil without calling the op (#72683; Art Color lost every work's hue).
+            if let stored = keyedReplies.withLock({ $0[key] }), let hit = stored as? Reply { return hit }
+            let reply: Reply
+            do { reply = try DesignCore.call(op, request) } catch {
+                assertionFailure("\(error) (a CCmuxAppFFI pin without the op?)")
+                return fallback()
+            }
+            keyedReplies.withLock { replies in
+                if replies.count >= limit { replies.removeAll(keepingCapacity: true) }
+                replies[key] = reply
+            }
+            return reply
+        }
 
         /// The kept reply, or ``DesignCore/value(_:_:as:else:)``'s answer kept for next time.
         /// A fallback is not kept, so a later read retries the op.
@@ -109,7 +137,7 @@ public nonisolated struct DesignCore: Sendable {
                 return fallback()
             }
             let key = Key(op: op, body: body)
-            if let hit = replies.withLock({ $0[key] }) as? Reply { return hit }
+            if let stored = replies.withLock({ $0[key] }), let hit = stored as? Reply { return hit }
             let reply: Reply
             do { reply = try DesignCore.decode(op, DesignCore.raw(op, body)) } catch {
                 assertionFailure("\(error) (a CCmuxAppFFI pin without the op?)")
@@ -133,6 +161,23 @@ public nonisolated struct DesignCore: Sendable {
             let op: String
             let body: Data
         }
+
+        /// An op and a Hashable request: equal when the op and the request are (a request of another type never is).
+        private struct RequestKey: Hashable, Sendable {
+            let op: String
+            let request: any Hashable & Sendable
+
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.op == rhs.op && same(lhs.request, rhs.request) }
+
+            func hash(into hasher: inout Hasher) {
+                hasher.combine(op)
+                hasher.combine(request)
+            }
+
+            private static func same<Request: Hashable>(_ request: Request, _ other: any Hashable) -> Bool {
+                (other as? Request) == request
+            }
+        }
     }
 
     // MARK: - Internals
@@ -142,17 +187,13 @@ public nonisolated struct DesignCore: Sendable {
     private static let emptyBody = Data("{}".utf8)
 
     static func encode<Request: Encodable>(_ op: String, _ request: Request) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        encoder.nonConformingFloatEncodingStrategy = .convertToString(
-            positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        do { return try encoder.encode(request) } catch {
+        do { return try JSONCoders.encodeSortedNonConformingFloats(request) } catch {
             throw Failure(op: op, code: nil, detail: "encode: \(error)")
         }
     }
 
     static func decode<Reply: Decodable>(_ op: String, _ data: Data) throws -> Reply {
-        do { return try JSONDecoder().decode(Reply.self, from: data) } catch {
+        do { return try JSONCoders.decode(Reply.self, from: data) } catch {
             throw Failure(op: op, code: nil, detail: "decode: \(error)")
         }
     }

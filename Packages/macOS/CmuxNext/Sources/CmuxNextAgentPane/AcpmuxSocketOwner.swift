@@ -1,5 +1,5 @@
 import Darwin
-public import Foundation
+import Foundation
 import os
 import CmuxNextCompat
 import CmuxNextWakeups
@@ -92,7 +92,8 @@ public nonisolated struct AcpmuxSocketOwner: Equatable, Sendable {
             return await exited(pid)
         }
         do {
-            _ = try request(id: 3, method: "_acpmux/shutdown", params: ["reason": "app: person restart: another install's daemon taken over"],
+            _ = try request(id: 3, method: "_acpmux/shutdown",
+                            params: ["reason": "app: person restart: another install's daemon taken over", "expectedPid": pid],
                             on: descriptor, initialize: false, until: Date().addingTimeInterval(5))
         } catch AcpmuxServerPeer.Refusal.closed {
             // The daemon may close the connection as it stops, before its reply.

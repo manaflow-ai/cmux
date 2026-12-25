@@ -1,6 +1,6 @@
 # iPhone app loading placeholders: inventory
 
-Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
+Leo, 2026-11-24: "wow this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
 Also (ask-6e4dab7cf1): "the loading has layout shifts and placeholder states that likely dont need to be so placeholder and better diffed".
 
 The rule: a screen the phone has seen before draws what it last had (cached rows, the last transcript, the last frame) and updates in place.
@@ -75,18 +75,6 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 | Where | Shows | Owner | Stand-in |
 |---|---|---|---|
 | `CmuxMobileWorkspaces/ScreensPage.swift:80` | spinner 'Loading screens from Mac…' until list arrives | none | persist last screens per workspace; draw it |
-
-### New task / agent chooser
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/AgentChooser.swift:50` | spinner 'Loading agents…' | none | draw last-known agents list |
-
-### Task composer
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/TaskComposerScreen.swift:365` | disabled 'Loading agents…' menu button | none | reuse last agents list |
 
 ### Cloud automations
 
@@ -169,9 +157,9 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 
 ## Kept on purpose
 
-21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's skeleton when no frame was ever cached, and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
+21 hits are real waits with nothing to cache: first sign-in and pairing, billing purchases, voice and call setup, the terminal's loading mark when no frame was ever cached (a dot-matrix prompt, `TerminalLoadingMark`; grey bars until 2026-12-17), and older-page loading in a conversation. Each gets a `placeholder-ok:` reason when it is next edited.
 The other spinners are mostly in-flight actions the person started (send, connect, retry buttons).
 
 ## Proof
 
-Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/try.sh PR` on the phone, screen-recorded from launch and from a workspace switch).
+Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/review.sh --tag <task-slug>` on the phone, screen-recorded from launch and from a workspace switch).

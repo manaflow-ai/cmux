@@ -2,6 +2,7 @@
 // An open draws the body at full height and fades its ink in over the micro step (120 ms). A close fades the ink out over the exit lead (exitLead.ts, 40 ms) while keeping height, then removes the body in one frame.
 // Only opacity moves, so VirtualTranscript's observer places rows once before paint, not every frame. The chevron turns on the fold's token (conversation.css `.cv-rotor`).
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
@@ -181,8 +182,8 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     cancelRunning();
     // A box a close left pinned shut reopens at its own size.
     if (node) pin(node, undefined);
-    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for") plays no fade; the thread's slide is the motion.
-    const full = node && !node.closest("[data-bottom-fold]") && animates() ? foldMs(node) : 0;
+    // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for", `data-bottom-stack-fold`: a bottom-pinned disclosure collapse) plays no fade; the thread's slide is the motion.
+    const full = node && !node.closest("[data-bottom-fold], [data-bottom-stack-fold]") && animates() ? foldMs(node) : 0;
     const shut = () => {
       if (node) pin(node, 0);
       setClosing(false);
@@ -227,15 +228,13 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     animation.oncancel = land;
     settling.set(node, land);
     // Reduce Motion can leave fade tokens nonzero while the move token is zero: the fade lands at once.
-    const Observer = node.ownerDocument.defaultView?.MutationObserver;
-    const root = node.ownerDocument.documentElement;
-    if (Observer && root) {
-      const observer = new Observer(() => {
+    stopMotionWatch.current = observeRootAttributes(
+      node.ownerDocument,
+      ["style", "data-agent-motion", "data-cmux-motion"],
+      () => {
         if (running.current === animation && foldMs(node) <= 0) land();
-      });
-      observer.observe(root, { attributes: true, attributeFilter: ["style", "data-agent-motion", "data-cmux-motion"] });
-      stopMotionWatch.current = () => observer.disconnect();
-    }
+      },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of `open` plays the fold
   }, [open]);
   useLayoutEffect(

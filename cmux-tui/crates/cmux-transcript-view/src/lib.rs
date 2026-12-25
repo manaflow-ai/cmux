@@ -23,11 +23,10 @@
 //! Read-only: nothing here sends to the agent; the React transcript stays the chat's own view.
 
 use std::collections::VecDeque;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde_json::Value;
 
+mod narration;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -67,20 +66,35 @@ struct Row {
     /// `messageId` of a reply, `toolCallId` of a tool call.
     key: Option<String>,
     text: String,
-    /// The wrap for `width_bits` (the width's `f32` bits): byte ranges of `text`'s laid-out tail.
-    wrap: Option<(u32, Vec<(usize, usize)>)>,
+    /// Classification of the current reply text, computed only when the row is laid out.
+    reply_style: Option<Style>,
+    /// Width bits (`f32::to_bits`) for which `wrap_lines` is valid; `None` when dirty.
+    wrap_width: Option<u32>,
+    /// Cached byte ranges of `text`'s laid-out tail (reused across chunks without reallocating).
+    wrap_lines: Vec<(usize, usize)>,
 }
 
 impl Row {
     fn new(kind: Kind, key: Option<String>, text: String) -> Self {
-        Self { kind, key, text, wrap: None }
+        Self { kind, key, text, reply_style: None, wrap_width: None, wrap_lines: Vec::new() }
     }
 
-    fn style(&self) -> Style {
+    fn text_changed(&mut self) {
+        self.reply_style = None;
+        self.wrap_width = None;
+    }
+
+    fn style(&mut self) -> Style {
         match self.kind {
             Kind::User => Style::User,
-            Kind::Reply if is_work_narration(&self.text) => Style::Quiet,
-            Kind::Reply => Style::Reply,
+            Kind::Reply => {
+                if let Some(style) = self.reply_style {
+                    return style;
+                }
+                let style = if is_work_narration(&self.text) { Style::Quiet } else { Style::Reply };
+                self.reply_style = Some(style);
+                style
+            }
             Kind::Thought => Style::Thought,
             Kind::Tool => Style::Tool,
         }
@@ -89,7 +103,7 @@ impl Row {
 
 /// The page's glyph advances, in CSS px: printable ASCII measured once by the Worker's canvas, and one
 /// width for every other character.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Advance {
     ascii: [f32; 95],
     other: f32,
@@ -115,6 +129,15 @@ impl Advance {
         slot.and_then(|slot| self.ascii.get(slot)).copied().unwrap_or(self.other)
     }
 
+    #[inline]
+    fn of_ascii(&self, b: u8) -> f32 {
+        if (32..=126).contains(&b) {
+            self.ascii.get(usize::from(b - 32)).copied().unwrap_or(self.other)
+        } else {
+            self.other
+        }
+    }
+
     fn text(&self, text: &str) -> f32 {
         text.chars().map(|c| self.of(c)).sum()
     }
@@ -132,6 +155,8 @@ pub struct Line<'a> {
 #[derive(Debug, Default)]
 pub struct Transcript {
     rows: VecDeque<Row>,
+    /// Glyph metrics used by every cached wrap, including currently hidden rows.
+    wrap_advance: Option<Advance>,
 }
 
 impl Transcript {
@@ -171,26 +196,35 @@ impl Transcript {
 
     /// One event record (`{kind, msg}`). True when the rows changed.
     pub fn event(&mut self, event: &Value) -> bool {
-        let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
-        let msg = event.get("msg").unwrap_or(&Value::Null);
-        let update = msg.pointer("/params/update").unwrap_or(&Value::Null);
+        let Some(kind) = event.get("kind").and_then(Value::as_str) else {
+            return false;
+        };
         let changed = match kind {
             "user_message" => {
-                let text = msg.get("text").and_then(Value::as_str).unwrap_or("");
+                let text = event
+                    .get("msg")
+                    .and_then(|msg| msg.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 self.push(Row::new(Kind::User, None, text.to_owned()));
                 true
             }
             "agent_message_chunk" => {
+                let update = event_update(event);
                 let key = update.get("messageId").and_then(Value::as_str);
                 self.append(Kind::Reply, key, chunk_text(update))
             }
-            "agent_thought_chunk" => self.append(Kind::Thought, None, chunk_text(update)),
+            "agent_thought_chunk" => {
+                let update = event_update(event);
+                self.append(Kind::Thought, None, chunk_text(update))
+            }
             "tool_call" => {
+                let update = event_update(event);
                 let key = update.get("toolCallId").and_then(Value::as_str).map(str::to_owned);
                 self.push(Row::new(Kind::Tool, key, tool_line(update)));
                 true
             }
-            "tool_call_update" => self.tool_update(update),
+            "tool_call_update" => self.tool_update(event_update(event)),
             _ => false,
         };
         while self.rows.len() > KEEP {
@@ -213,7 +247,7 @@ impl Transcript {
                 return false;
             }
             last.text.push_str(chunk);
-            last.wrap = None;
+            last.text_changed();
             return true;
         }
         self.push(Row::new(kind, key.map(str::to_owned), chunk.to_owned()));
@@ -239,51 +273,70 @@ impl Transcript {
             return false;
         }
         row.text = text;
-        row.wrap = None;
+        row.text_changed();
         true
     }
 
     /// The lines the viewport shows, top to bottom: the newest row's last line sits `pad` above the
     /// bottom, each row `gap` below the one before it.
     pub fn layout(&mut self, view: &View, advance: &Advance) -> Vec<Line<'_>> {
+        // A new measurement can change wrapping without changing the viewport's width.
+        if self.wrap_advance.as_ref() != Some(advance) {
+            self.wrap_advance = Some(advance.clone());
+            for row in &mut self.rows {
+                row.wrap_width = None;
+            }
+        }
         let width = (view.width - 2.0 * view.pad).max(view.line_height);
         let bits = width.to_bits();
-        let mut out = Vec::new();
         let mut bottom = view.height - view.pad;
-        for (index, row) in self.rows.iter_mut().enumerate().rev() {
+        let mut visible_count = 0usize;
+        for row in self.rows.iter_mut().rev() {
             if bottom <= 0.0 {
                 break;
             }
-            let style = row.style();
-            let base = row.text.len().saturating_sub(tail(&row.text).len());
-            if !matches!(&row.wrap, Some((at, _)) if *at == bits) {
-                row.wrap = Some((bits, wrap(tail(&row.text), width, advance)));
+            let _ = row.style();
+            if row.wrap_width != Some(bits) {
+                let slice = tail(&row.text);
+                wrap_into(slice, width, advance, &mut row.wrap_lines);
+                row.wrap_width = Some(bits);
             }
-            let wrapped = row.wrap.as_ref().map(|(_, lines)| lines.as_slice()).unwrap_or(&[]);
-            for &(start, end) in wrapped.iter().rev() {
+            for _ in &row.wrap_lines {
                 if bottom <= 0.0 {
                     break;
                 }
-                out.push((
-                    index,
-                    base.saturating_add(start),
-                    base.saturating_add(end),
-                    style,
-                    bottom,
-                ));
+                visible_count = visible_count.saturating_add(1);
+                bottom -= view.line_height;
+            }
+            bottom -= view.gap;
+        }
+        let mut lines = Vec::with_capacity(visible_count);
+        let mut bottom = view.height - view.pad;
+        for row in self.rows.iter().rev() {
+            if bottom <= 0.0 {
+                break;
+            }
+            let style = match row.kind {
+                Kind::User => Style::User,
+                Kind::Reply => row.reply_style.unwrap_or(Style::Reply),
+                Kind::Thought => Style::Thought,
+                Kind::Tool => Style::Tool,
+            };
+            let base = row.text.len().saturating_sub(tail(&row.text).len());
+            for &(start, end) in row.wrap_lines.iter().rev() {
+                if bottom <= 0.0 {
+                    break;
+                }
+                let lo = base.saturating_add(start);
+                let hi = base.saturating_add(end);
+                lines.push(Line { text: row.text.get(lo..hi).unwrap_or(""), style, y: bottom });
                 bottom -= view.line_height;
             }
             bottom -= view.gap;
         }
         // Collected newest-first; the page draws top to bottom.
-        out.reverse();
-        out.into_iter()
-            .map(|(index, start, end, style, y)| Line {
-                text: self.rows.get(index).and_then(|row| row.text.get(start..end)).unwrap_or(""),
-                style,
-                y,
-            })
-            .collect()
+        lines.reverse();
+        lines
     }
 }
 
@@ -299,24 +352,56 @@ pub struct View {
     pub pad: f32,
 }
 
+fn event_update(event: &Value) -> &Value {
+    event
+        .get("msg")
+        .and_then(|msg| msg.get("params"))
+        .and_then(|params| params.get("update"))
+        .unwrap_or(&Value::Null)
+}
+
 fn chunk_text(update: &Value) -> &str {
-    update.pointer("/content/text").and_then(Value::as_str).unwrap_or("")
+    update
+        .get("content")
+        .and_then(|content| content.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
 }
 
 /// A tool call's one line: its title, and its status once it is not running.
 fn tool_line(update: &Value) -> String {
     let title = update.get("title").and_then(Value::as_str).unwrap_or("");
-    let tool = update.pointer("/_meta/claude/tool").and_then(Value::as_str).unwrap_or("");
-    let head = match (tool.is_empty(), title.is_empty()) {
-        (true, true) => return String::new(),
-        (false, true) => tool.to_owned(),
-        (true, false) => title.to_owned(),
-        (false, false) => format!("{tool} {title}"),
-    };
-    match update.get("status").and_then(Value::as_str) {
-        Some(status @ ("failed" | "completed")) => format!("{head} ({status})"),
-        _ => head,
+    let tool = update
+        .get("_meta")
+        .and_then(|meta| meta.get("claude"))
+        .and_then(|claude| claude.get("tool"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if tool.is_empty() && title.is_empty() {
+        return String::new();
     }
+    let status = match update.get("status").and_then(Value::as_str) {
+        Some(status @ ("failed" | "completed")) => Some(status),
+        _ => None,
+    };
+    let cap = tool.len()
+        + usize::from(!tool.is_empty() && !title.is_empty())
+        + title.len()
+        + status.map_or(0, |s| s.len() + 3);
+    let mut out = String::with_capacity(cap);
+    if !tool.is_empty() {
+        out.push_str(tool);
+        if !title.is_empty() {
+            out.push(' ');
+        }
+    }
+    out.push_str(title);
+    if let Some(status) = status {
+        out.push_str(" (");
+        out.push_str(status);
+        out.push(')');
+    }
+    out
 }
 
 /// The text's last [`TAIL_BYTES`], cut at a character boundary.
@@ -334,8 +419,88 @@ fn tail(text: &str) -> &str {
 /// Greedy word wrap to `width`: byte ranges of `text`, one per line. A hard line break ends a line;
 /// a word wider than the line is broken between characters.
 pub fn wrap(text: &str, width: f32, advance: &Advance) -> Vec<(usize, usize)> {
+    let mut lines = Vec::with_capacity((text.len() / 64).max(1));
+    wrap_into(text, width, advance, &mut lines);
+    lines
+}
+
+fn wrap_ascii_into(bytes: &[u8], width: f32, advance: &Advance, lines: &mut Vec<(usize, usize)>) {
+    let space = advance.of_ascii(b' ');
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut start: Option<usize> = None;
+    let mut end = 0usize;
+    let mut used = 0.0f32;
+    while i < len {
+        let Some(&b) = bytes.get(i) else { break };
+        if b == b'\n' {
+            if let Some(begin) = start.take() {
+                lines.push((begin, end));
+            }
+            i += 1;
+            continue;
+        }
+        if b == b' ' {
+            i += 1;
+            continue;
+        }
+        let word_start = i;
+        let mut wide = 0.0f32;
+        while let Some(&wb) = bytes.get(i) {
+            if wb == b' ' || wb == b'\n' {
+                break;
+            }
+            wide += advance.of_ascii(wb);
+            i += 1;
+        }
+        let word_end = i;
+        match start {
+            Some(_) if used + space + wide <= width => {
+                used += space + wide;
+                end = word_end;
+            }
+            _ => {
+                if let Some(begin) = start.take() {
+                    lines.push((begin, end));
+                }
+                if wide <= width {
+                    start = Some(word_start);
+                    end = word_end;
+                    used = wide;
+                    continue;
+                }
+                let mut begin = word_start;
+                let mut run = 0.0f32;
+                let mut k = word_start;
+                while k < word_end {
+                    let Some(&wb) = bytes.get(k) else { break };
+                    let w = advance.of_ascii(wb);
+                    if run + w > width && k > begin {
+                        lines.push((begin, k));
+                        begin = k;
+                        run = 0.0;
+                    }
+                    run += w;
+                    k += 1;
+                }
+                start = Some(begin);
+                end = word_end;
+                used = run;
+            }
+        }
+    }
+    if let Some(begin) = start {
+        lines.push((begin, end));
+    }
+}
+
+fn wrap_into(text: &str, width: f32, advance: &Advance, lines: &mut Vec<(usize, usize)>) {
+    lines.clear();
+    if text.is_ascii() {
+        wrap_ascii_into(text.as_bytes(), width, advance, lines);
+        return;
+    }
     let space = advance.of(' ');
-    let mut lines = Vec::new();
     let mut offset: usize = 0;
     for para in text.split('\n') {
         let mut start: Option<usize> = None;
@@ -388,108 +553,9 @@ pub fn wrap(text: &str, width: f32, advance: &Advance) -> Vec<(usize, usize)> {
         }
         offset = offset.saturating_add(para.len()).saturating_add(1);
     }
-    lines
 }
 
-/// The narration patterns, compiled once. A pattern that fails to compile leaves this `None`, and
-/// every reply then draws as a normal answer instead of crashing the viewport.
-struct Narration {
-    all_pending: Regex,
-    action: Regex,
-    clause: Regex,
-    ed_adjective_after: Regex,
-    finding_verbs: Regex,
-    ellipsis: Regex,
-    sentence_end: Regex,
-    eed: Regex,
-}
-
-static NARRATION: LazyLock<Option<Narration>> = LazyLock::new(|| {
-    Some(Narration {
-        all_pending: Regex::new(
-            r"(?i)^(?:both|the|all) [^,;:|]+\b(?:still running|still pending|are running|are pending)$",
-        )
-        .ok()?,
-        action: Regex::new(
-            r"(?i)^(?:(?:let me|i['’]ll|i will) (?:check|read|look|inspect|search|run|test|review|verify|wait)|(?:i['’]m |i am )?(?:checking|reading|looking|inspecting|searching|running|testing|reviewing|verifying|waiting))\b",
-        )
-        .ok()?,
-        clause: Regex::new(
-            r"(?i)[,;:|]|\b(?:am|is|are|was|were|has|have|had|can|could|should|would|will|because|but|however|therefore|means?|shows?|reveals?|than)\b",
-        )
-        .ok()?,
-        ed_adjective_after: Regex::new(
-            r"(?i)^(?:the|a|an|its|this|that|these|those|each|every|all|any|my|your|our|their|some|both|for|of|in|on|from|with|to|at|by|and|or|newly|recently)$",
-        )
-        .ok()?,
-        finding_verbs: Regex::new(
-            r"(?i)^(?:found|took|made|gave|got|came|went|ran|saw|left|broke|said|told|kept|held|brought|knew|lost|won|beat|fell|grew|stood|meant|cost|finds|takes|makes|gives|gets|works|fails|passes|helps|saves|costs|beats|wins|needs|breaks|returns|stays|matches|fixes|causes|leads|keeps|hides|drops|skips|hangs|crashes|seems|looks|turns|proves|confirms)$",
-        )
-        .ok()?,
-        ellipsis: Regex::new(
-            r"\.{3,}|…",
-        )
-        .ok()?,
-        sentence_end: Regex::new(
-            r"[.!?](?:\s+|$)",
-        )
-        .ok()?,
-        eed: Regex::new(
-            r"(?i)(?:eed|need)$",
-        )
-        .ok()?,
-    })
-});
-
-/// Whether a reply is only short progress narration ("Let me check the logs."), which draws quiet.
-/// The port of webviews turns.ts `isWorkNarration` (Leo, 2026-11-13: unknown prose can be a brief
-/// answer, so every sentence must be a recognizable action with no finding in it).
-pub fn is_work_narration(text: &str) -> bool {
-    let text = text.trim();
-    let Some(p) = NARRATION.as_ref() else {
-        return false;
-    };
-    if text.is_empty() {
-        return false;
-    }
-    let joined = p.ellipsis.replace_all(text, ".");
-    let sentences: Vec<&str> =
-        p.sentence_end.split(&joined).filter(|part| !part.trim().is_empty()).collect();
-    !sentences.is_empty()
-        && sentences.len() <= 2
-        && sentences.iter().all(|part| {
-            let note = part.trim();
-            if p.all_pending.is_match(note) {
-                return true;
-            }
-            let Some(action) = p.action.find(note) else {
-                return false;
-            };
-            let rest = note.get(action.end()..).unwrap_or("");
-            !p.clause.is_match(rest) && !has_finite_verb(p, rest)
-        })
-}
-
-/// Whether the words after a narration's action hold a finite verb ("Checking the cache found no
-/// errors."): the first word is the action's object, never a verb.
-fn has_finite_verb(p: &Narration, rest: &str) -> bool {
-    let words: Vec<String> = rest
-        .split_whitespace()
-        .map(|word| {
-            word.chars().filter(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-')).collect()
-        })
-        .collect();
-    words.iter().zip(words.iter().skip(1)).any(|(before, word)| {
-        p.finding_verbs.is_match(word)
-            || (is_ed_word(word) && !p.eed.is_match(word) && !p.ed_adjective_after.is_match(before))
-    })
-}
-
-/// A word of two or more letters and then "ed" (turns.ts `/^[\p{L}]{2,}ed$/u`).
-fn is_ed_word(word: &str) -> bool {
-    word.strip_suffix("ed")
-        .is_some_and(|stem| stem.chars().count() >= 2 && stem.chars().all(char::is_alphabetic))
-}
+pub use narration::is_work_narration;
 
 #[cfg(test)]
 mod tests;

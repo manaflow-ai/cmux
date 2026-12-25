@@ -1,40 +1,33 @@
 import AppKit
+import CmuxNextActions
 import Testing
 @testable import CmuxNextAgentPane
 
 @MainActor @Suite struct AgentForkMenuTests {
-    @Test func rightClickForksImmediatelyAndOffersAllDestinationsSeparately() throws {
+    @Test func rightClickForksImmediatelyWithoutForkToSubmenu() throws {
         var forked: [Int] = []
-        var placed: [[String: String]] = []
         let menu = NSMenu()
-        AgentPaneContextMenu.rebuild(menu, target: .init(text: "Hello", forkSeq: 42), devTools: false,
-            actions: .init(copy: { _ in }, fork: { forked.append($0) }, page: { name, params in
-                #expect(name == "chat.fork")
-                placed.append(params)
-            }))
+        AgentPaneContextMenu.rebuild(menu, target: .init(text: "Hello", forkSeq: 42, sideChat: true), devTools: false,
+            actions: .init(copy: { _ in }, fork: { forked.append($0) }, page: { _, _ in }))
         let primary = try #require(menu.items.first { $0.title == AgentPaneMenuStrings.forkFromHere })
         #expect(primary.submenu == nil)
         _ = (primary.target as? NSObject)?.perform(primary.action)
         #expect(forked == [42])
-        let destinations = try #require(menu.items.first { $0.title == AgentForkMenu.title }?.submenu)
-        let rows = destinations.items.filter { !$0.isSeparatorItem }
-        #expect(rows.count == AgentForkDestination.allCases.count)
-        for item in rows { _ = (item.target as? NSObject)?.perform(item.action) }
-        #expect(placed.compactMap { $0["placement"] } == AgentForkDestination.allCases.map(\.rawValue))
-        #expect(placed.allSatisfy { $0["throughSeq"] == "42" })
+        #expect(menu.items.contains { $0.title == AgentPaneMenuStrings.openInSideChat })
+        #expect(!menu.items.contains { $0.title == AgentForkMenu.title }, "10-way Fork to… submenu is removed from message right-click")
     }
 
-    /// u18673: Fork to… offers a new column on either side and a new row, and keeps the ten rows
-    /// short by grouping them: splits, then strip columns and rows, then tab, workspace and window.
-    @Test func forkToGroupsSplitsStripAndElsewhereBetweenSeparators() {
-        let menu = AgentForkMenu.menu { _ in }
-        var groups: [[String]] = [[]]
-        for item in menu.items {
-            if item.isSeparatorItem { groups.append([]) } else { groups[groups.count - 1].append(item.title) }
+    /// The tab's Fork to… menu offers the four split directions and no more (#86436): one group, each row
+    /// forking its own way. The other destinations stay in the palette, so each keeps a catalog action.
+    @Test func forkToOffersTheFourSplitsAndTheRestStayInThePalette() {
+        var forked: [AgentForkDestination] = []
+        let menu = AgentForkMenu.menu { forked.append($0) }
+        #expect(menu.items.map(\.title) == ["Right", "Left", "Above", "Below"], "no separators, no other destination")
+        for item in menu.items { _ = (item.target as? NSObject)?.perform(item.action) }
+        #expect(forked == [.right, .left, .up, .down])
+        for destination in AgentForkDestination.allCases {
+            #expect(ActionCatalog.all.contains { $0.id == destination.actionID }, "\(destination) is in no palette row")
         }
-        let ids = AgentForkMenu.groups.map { $0.map(\.rawValue) }
-        #expect(ids == [["right", "left", "up", "down"], ["columnRight", "columnLeft", "row"], ["tab", "workspace", "window"]])
-        #expect(groups.map(\.count) == [4, 3, 3])
     }
 
     /// The new destinations name a strip column or a row, never a split direction.

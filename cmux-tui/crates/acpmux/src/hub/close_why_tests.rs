@@ -9,7 +9,7 @@ use crate::store::SubsessionLink;
 use std::path::Path;
 
 async fn hub_with_chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -202,4 +202,36 @@ async fn a_reopened_chat_carries_no_close_until_it_closes_again() {
     let logged = closes(&hub, &chat);
     assert_eq!(logged.len(), 2);
     assert_eq!(hub.session_list_summary(&chat)["close"]["reason"], "second");
+}
+
+#[tokio::test]
+async fn close_and_purge_forget_bridge_delivered_ids() {
+    let (hub, chat) = hub_with_chat().await;
+    let other_id = format!("unrelated-{}", chat.id);
+    {
+        let mut ids = bridge::delivered_ids();
+        ids.entry(chat.id.clone()).or_default().insert("p-1".to_owned());
+        ids.entry(other_id.clone()).or_default().insert("p-other".to_owned());
+    }
+
+    hub.kill(&chat, false).await.unwrap();
+    assert!(
+        !bridge::delivered_ids().contains_key(&chat.id),
+        "closing a session must evict its cached bridge delivered ids"
+    );
+    assert!(
+        bridge::delivered_ids().contains_key(&other_id),
+        "closing one session must not affect another session"
+    );
+
+    // Re-populate as if a bridged resend occurred before purge, then purge.
+    bridge::delivered_ids().entry(chat.id.clone()).or_default().insert("p-2".to_owned());
+    hub.kill(&chat, true).await.unwrap();
+    assert!(
+        !bridge::delivered_ids().contains_key(&chat.id),
+        "purging a session must evict its cached bridge delivered ids"
+    );
+
+    bridge::forget_delivered_ids(&other_id);
+    assert!(!bridge::delivered_ids().contains_key(&other_id));
 }

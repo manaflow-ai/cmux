@@ -50,10 +50,27 @@ impl Hub {
         self.record_preview_format(session, crate::agent::pinned_preview_format(&cmd));
         let std_cmd = cmd.as_std();
         let hosts = crate::agent_host::hosts_dir();
-        let env = if meta.remote_origin {
+        let mut env = if meta.remote_origin {
             crate::agent::command_env_cleared(&cmd)
         } else {
             crate::agent::command_env(&cmd)
+        };
+        let codex_broker_cache = if codex_bridge {
+            use crate::codex_app_server::broker_cache;
+
+            let relay = broker_cache::session_relay(
+                meta.remote_origin,
+                meta.vm_boundary,
+                &session.id,
+                std::path::Path::new(&meta.cwd),
+            );
+            env.retain(|(key, _)| key != broker_cache::SESSION_RELAY_ENV);
+            if let Some(path) = &relay {
+                env.push((broker_cache::SESSION_RELAY_ENV.into(), path.clone()));
+            }
+            relay.or_else(|| broker_cache::local_root(meta.remote_origin))
+        } else {
+            None
         };
         // The class it runs at once its start is over, from the harness's own env: its profile's
         // value as resolved (`cpu_class.rs`). It starts at normal class.
@@ -70,12 +87,14 @@ impl Hub {
             cwd: meta.cwd.clone(),
             codex_bridge,
             codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
+            codex_broker_cache,
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,
             buffer_cap: crate::agent_host::DEFAULT_BUFFER_CAP,
             cwd_pin: crate::cwd_pin::CwdPin::current(),
             orphan_exit: None,
+            interrupt_servers: Vec::new(),
             prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
             holder: None,
             copilot_scratch: scratch
@@ -109,7 +128,7 @@ impl Hub {
         let servers =
             LaunchServers::read(&launch, meta.family.clone().unwrap_or_default(), profile.kind)
                 .await;
-        spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
+        servers.configure_host(&mut spec, self.orphan_exit());
         let launched = |child: Arc<ChildAgent>| {
             child.record_launch(servers.clone());
             child.set_run_class(run_class);
@@ -192,6 +211,8 @@ impl Hub {
         let record = crate::agent_host::program_wait::spawn(launcher, spec)
             .await
             .map_err(|error| HostStartFailed { error, started: None })?;
+        // Its record is written: the rows' view of the hosts reads it (`host_view.rs`).
+        self.hosts_changed(None);
         // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
         // it: a harness that already ended leaves the pid to a process of this user at most.
         if let Some(pid) = record.harness_pid {

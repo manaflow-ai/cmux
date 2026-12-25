@@ -297,6 +297,7 @@ impl Mux {
             #[cfg(test)]
             terminal_create_after_terminal_reservation: Mutex::new(None),
             pending_terminal_hosts: Mutex::new(HashMap::new()),
+            program_resume: Mutex::new(Default::default()),
             reserved_in_process_terminals: Mutex::new(HashMap::new()),
             #[cfg(test)]
             viewport_split_after_spawn: Mutex::new(None),
@@ -401,6 +402,7 @@ impl Mux {
             notification_posts: Mutex::new(HashMap::new()),
             feed_local,
             presentation: Mutex::new(Arc::new(presentation)),
+            workspace_labels: Mutex::default(),
             git_heads: Arc::default(),
             tree_revision: tree_revision::TreeRevision::new(),
             resource_machine_service: OnceLock::new(),
@@ -418,7 +420,7 @@ impl Mux {
             journal_event_changed: Condvar::new(),
             reconnect_checkpoint_skip_reported: AtomicBool::new(false),
             journal_retention: Default::default(),
-            diagnostic_reporter: OnceLock::new(),
+            diagnostic_sinks: Default::default(),
             pending_diagnostics: Mutex::new(Vec::new()),
             #[cfg(test)]
             journal_segment_prepare_hook: Mutex::new(None),
@@ -480,6 +482,7 @@ impl Mux {
             remote_host: Default::default(),
             remote_agents: Default::default(),
             computer_use: Default::default(),
+            computer_use_reaper: Default::default(),
             input_lane,
             tree_reply_flight: Default::default(),
             workspace_delta: Default::default(),

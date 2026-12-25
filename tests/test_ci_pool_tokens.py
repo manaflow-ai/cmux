@@ -17,12 +17,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import copy
+import functools
 import threading
 import unittest
 from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "ci_pool_tokens.py"
@@ -76,7 +86,7 @@ class Mint(unittest.TestCase):
             out = subprocess.run(["openssl", "genrsa", "2048"], capture_output=True, text=True, check=True).stdout
             cls.keys.append(out)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -153,8 +163,13 @@ class Mint(unittest.TestCase):
         self.assertIn("not minted: ci-pool-1: HTTP 500", done.stdout)
 
 
+@functools.lru_cache(maxsize=None)
+def _load_workflow(workflow: str) -> dict:
+    return _safe_load_yaml((WORKFLOWS / workflow).read_text())
+
+
 def steps(workflow: str, job: str) -> list[dict]:
-    return yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+    return copy.deepcopy(_load_workflow(workflow)["jobs"][job]["steps"])
 
 
 def step(workflow: str, job: str, name: str) -> dict:

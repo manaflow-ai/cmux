@@ -29,7 +29,7 @@ on waitpid for the app, and on kqueue NOTE_EXIT for the tag's daemon.
 each run (a first launch on a new Mac; cold mode only). --profile realistic
 seeds one priming launch with REALISTIC_WORKSPACES workspaces of three
 terminal tabs and a split, then splits the selected pane and opens an agent
-chat in it, so the measured launch restores a full sidebar, a terminal and
+chat in it (a session on the acpmux test agent with an answered turn), so the measured launch restores a full sidebar, a terminal and
 an agent pane. Its runs wait for the agent chat's first frame (agent_pane.painted,
 which both agent page hosts send) as well as the first terminal frame.
 --profile stress seeds one priming launch with the standard
@@ -259,10 +259,65 @@ def front_app(launch):
     return row
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+
+
+def _linux_user_commands(uid: int | None = None, proc: str = "/proc") -> list[tuple[int, str]]:
+    want_uid = os.getuid() if uid is None else uid
+    rows: list[tuple[int, str]] = []
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_uid != want_uid:
+                        continue
+                    with open(f"{proc}/{name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if raw:
+                    cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                    if cmd:
+                        rows.append((int(name), cmd))
+    except OSError:
+        return []
+    return rows
+
+
+def _linux_process_start_wall(pid: int, now: float, proc: str = "/proc") -> float | None:
+    try:
+        with open(f"{proc}/uptime", "r", encoding="ascii") as fh:
+            uptime = float(fh.read().split()[0])
+        with open(f"{proc}/{pid}/stat", "rb") as fh:
+            raw = fh.read()
+    except (OSError, ValueError, IndexError):
+        return None
+    rparen = raw.rfind(b")")
+    if rparen < 0:
+        return None
+    fields = raw[rparen + 2:].split()
+    if len(fields) < 20:
+        return None
+    try:
+        start_ticks = int(fields[19])
+    except ValueError:
+        return None
+    elapsed = max(0.0, uptime - (start_ticks / _CLK_TCK))
+    return now - int(elapsed)
+
+
 def pgrep(pattern):
     """Pids of THIS user's processes whose command matches (pgrep -U: another account's process of the same tag on a
     shared mini is never selected, signalled or counted)."""
-    out = subprocess.run(["pgrep", "-U", str(os.getuid()), "-f", pattern], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        me = os.getpid()
+        rx = re.compile(pattern)
+        return [pid for pid, cmd in _linux_user_commands() if pid != me and rx.search(cmd)]
+    out = subprocess.run(["pgrep", "-U", str(os.getuid()), "-f", pattern], capture_output=True, text=True, timeout=10).stdout
     return [int(p) for p in out.split() if int(p) != os.getpid()]
 
 
@@ -643,6 +698,14 @@ STEP_STARTED_WALL = {}
 SEED_FOCUS = "agent"
 # --chat-pane: with --focus terminal, the chat's pane (first or last).
 SEED_CHAT_PANE = "last"
+# The realistic profile's chat: a session on the acpmux test agent (idle_cost_agent.py, as bench_memory's FakeChats
+# make one) with its first turn answered, opened as a tab of the focused pane. A New Agent Chat chat has no session
+# until a person sends in it: it is a New Tab page, which marks agent_pane.newtab_painted, so the seeding launch
+# waited for AGENT_MARK in vain, wrote "terminals" and every measured relaunch had no chat row (launch-chat, 10 of 10
+# runs on the measure Macs, 2026-11-19). SEED_CHAT_KIND goes in the seeded marker: a tag seeded the old way seeds again.
+SEED_CHAT_ACTION = "agent.openSessionTab"
+SEED_CHAT_KIND = "session"
+SEED_CHAT_TEXT = "launch bench chat: what restores after a relaunch"
 # --hidden-screens: the realistic profile's shown workspace gets this many more screens, each a split of two
 # terminals, that are hidden at quit (its first screen shows). 0, the default, seeds the profile as before.
 HIDDEN_SCREENS = 0
@@ -763,7 +826,9 @@ def bundle_binary_hashes(app_bundle):
 def process_start_wall(pid):
     """A process's start time (seconds since the epoch): now minus its elapsed time (`ps -o etime`: [[dd-]hh:]mm:ss,
     no time zone, so a daylight-saving change cannot shift it), or None."""
-    out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_process_start_wall(int(pid), time.time())
+    out = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
     return wall_from_etime(out, time.time())
 
 
@@ -855,16 +920,22 @@ def read_daemons(tag):
     found += read_hosts(tag)
     homes = {os.path.realpath(d) for d in state_directories(tag)[1:3]}
     bundle_name = f"cmux DEV {tag}.app/"
-    for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2 or "acpmux daemon run" not in parts[1]:
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        _acpmux_rows = _linux_user_commands()
+    else:
+        _acpmux_rows = []
+        for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
+                                   text=True, timeout=10).stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                _acpmux_rows.append((int(parts[0]), parts[1]))
+    for pid, cmd in _acpmux_rows:
+        if "acpmux daemon run" not in cmd:
             continue
-        pid = int(parts[0])
         home = procargs_env(pid).get("ACPMUX_HOME")
         # Fail closed: an acpmux of any copy of this tag's app counts (it is judged by its binary), and so does one with
         # this tag's home, so a daemon in a home the bench does not know about is still found.
-        if bundle_name in parts[1] or (home and os.path.realpath(home) in homes):
+        if bundle_name in cmd or (home and os.path.realpath(home) in homes):
             found.append({"name": "acpmux", "pid": pid, "build_id": acpmux_build(pid), "exe": process_exe(pid),
                           "started_wall": process_start_wall(pid)})
     return found
@@ -889,8 +960,8 @@ def acpmux_build(pid):
 
 
 def read_hosts(tag):
-    """The tag's terminal hosts and holders (tag_teardown's own matching: --owner <bundle id>:<tag>@<daemon pid>, the
-    tag's host roots) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
+    """The tag's terminal hosts and holders (tag_teardown's own matching: a host's --owner <bundle id>:<tag>@<daemon
+    pid>, the tag's host roots and their holder sockets) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
     them an allowlisted environment with no ACPMUX_HOME). Hosts keep their binary until their terminal or agent ends
     (DAEMON SKEW 2703), so each is judged by its binary."""
     out = []
@@ -905,13 +976,19 @@ def read_hosts(tag):
     except (ImportError, OSError, AttributeError, TypeError, ValueError, SystemExit) as error:
         print(f"  {tag}: could not read the terminal hosts ({error})", file=sys.stderr)
     bundle_name = f"cmux DEV {tag}.app/"
-    for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
-                               text=True).stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and " __agent-host" in f" {parts[1]}":
-            pid = int(parts[0])
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        _host_rows = _linux_user_commands()
+    else:
+        _host_rows = []
+        for line in subprocess.run(["ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True,
+                                   text=True, timeout=10).stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                _host_rows.append((int(parts[0]), parts[1]))
+    for pid, cmd in _host_rows:
+        if " __agent-host" in f" {cmd}":
             exe = process_exe(pid)
-            if bundle_name in exe or bundle_name in parts[1]:
+            if bundle_name in exe or bundle_name in cmd:
                 out.append({"name": "agent-host", "pid": pid, "build_id": None, "exe": exe,
                             "started_wall": process_start_wall(pid)})
     return out
@@ -1068,16 +1145,28 @@ def seed_realistic(tag, scratch, timeout):
             # one, which a launch that ignores the saved focus would pick.
             index = 0 if SEED_CHAT_PANE == "first" else -1
             steps.append(("palette.goToTab", lambda: {"kind": "tab", "id": project_panes(app)[index]["tabs"][0]["id"]}))
-        steps.append(("palette.newAgentChat", None))
+        # A chat with a session and an answered turn (SEED_CHAT_ACTION): New Agent Chat's empty chat restores as a New
+        # Tab page, which marks agent_pane.newtab_painted and never AGENT_MARK.
+        session = seed_chat_session(tag)
+        if session:
+            steps.append((SEED_CHAT_ACTION, {"session": session}))
         agent = True
         for action, target in steps:
             target = target() if callable(target) else target
-            reply = app.call("action.run", {"action": action, **({"target": target} if target else {})})
+            if action == SEED_CHAT_ACTION:
+                # Shown in the focused pane, as a person's open does (focus): a script's run opens it unshown.
+                params = {"action": action, "args": target, "focus": True, "wait": True}
+            else:
+                params = {"action": action, **({"target": target} if target else {})}
+            reply = app.call("action.run", params)
             if not reply.get("ok"):
                 print(f"  {tag}: seeding without an agent chat ({action}: {reply.get('error')})", file=sys.stderr)
                 agent = False
                 break
         app.close()
+        if agent and not session:
+            print(f"  {tag}: seeding without an agent chat (no session on the test agent)", file=sys.stderr)
+            agent = False
         if agent and not prime.wait_for(AGENT_MARK, timeout):
             print(f"  {tag}: the seeded agent chat never loaded", file=sys.stderr)
             agent = False
@@ -1107,6 +1196,25 @@ def seed_realistic(tag, scratch, timeout):
         prime.quit()
     with open(seeded_marker(tag), "w") as out:
         out.write(f"agent focus={seed_layout()}\n" if agent else f"terminals focus={seed_layout()}\n")
+
+
+def seed_chat_session(tag):
+    """The realistic profile's chat (SEED_CHAT_ACTION): a session on the acpmux test agent in the tag's own acpmux,
+    its first turn answered; its id, or None (said on stderr)."""
+    import bench_memory as bm  # noqa: E402  (App, FakeChats: the test agent as a harness of the app)
+    import idle_cost_load as load  # noqa: E402  (new_session)
+    sock = next((path for path in socket_candidates(tag) if os.path.exists(path)), None)
+    if not sock:
+        print(f"  {tag}: no app socket for the seeded chat", file=sys.stderr)
+        return None
+    bundle = os.path.dirname(os.path.dirname(os.path.dirname(app_binary(tag))))
+    app = bm.App(bundle, sock)
+    try:
+        chats = bm.FakeChats(app, bundle, os.path.join(os.path.dirname(os.path.abspath(__file__)), "idle_cost_agent.py"))
+    except SystemExit as error:  # FakeChats says what failed (no harness, no acpmux socket)
+        print(f"  {tag}: no test agent for the seeded chat ({error})", file=sys.stderr)
+        return None
+    return load.new_session(app.cli_path, chats.env, SEED_CHAT_TEXT)
 
 
 def seed_hidden_screens(tag, timeout):
@@ -1185,7 +1293,8 @@ def seeded_agent(tag):
 
 def seed_layout():
     layout = SEED_FOCUS if SEED_FOCUS == "agent" or SEED_CHAT_PANE == "last" else f"{SEED_FOCUS}-chat-{SEED_CHAT_PANE}"
-    return f"{layout}-hidden{HIDDEN_SCREENS}" if HIDDEN_SCREENS else layout
+    layout = f"{layout}-hidden{HIDDEN_SCREENS}" if HIDDEN_SCREENS else layout
+    return f"{layout}+{SEED_CHAT_KIND}"
 
 
 def seeded_focus(tag):

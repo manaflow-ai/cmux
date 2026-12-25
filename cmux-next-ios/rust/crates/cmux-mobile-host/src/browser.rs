@@ -8,16 +8,16 @@
 //! secret), and then splices the channel:
 //!
 //! - host to phone: the carrier's bytes, unchanged (video shards, control).
-//! - phone to host: whole stream frames, each checked by [`filter_frame`]:
-//!   datagrams (input, feedback, clock probes) pass, control passes only for
-//!   the rb messages a viewer sends, `rb.navigate` only to an address
-//!   [`crate::browser_policy`] allows (otherwise the phone gets
-//!   `rb.navigate.refused {url, reason}`), and a second `hello` or bulk bytes
-//!   never reach the host.
-//! - The host's `rb.page` is checked the same way, so a link clicked inside
-//!   the page follows the phone's rules: a page that is not allowed is
-//!   taken back (`rb.history back`, or the last allowed page) and the phone
-//!   gets `rb.navigate.refused` instead of its `rb.page`.
+//! - phone to host: whole stream frames. A phone's pass as sent ([`filter_phone_frame`],
+//!   T45: any rb message, rd control and bulk bytes), except a second `hello` (hostd holds the
+//!   host's secret); its `rb.navigate` loads any address ([`crate::browser_policy::address`]),
+//!   and the host's file policy lets every file load ([`crate::browser_guard`]).
+//! - A machine peer's frames keep the rules a phone had before T45 ([`filter_frame`]):
+//!   datagrams (input, feedback, clock probes) pass, control passes only for the rb messages
+//!   a viewer sends, `rb.navigate` only to an address [`crate::browser_policy`] allows
+//!   (otherwise `rb.navigate.refused {url, reason}`), and a second `hello` or bulk bytes never
+//!   reach the host. Its host's `rb.page` is checked the same way: a page that is not allowed
+//!   is taken back (`rb.history back`, or the last allowed page).
 //!
 //! A host outlives its channel, so a phone that comes back (link drop,
 //! transport switch, tab switch) finds the page as it left it. A new channel
@@ -25,6 +25,17 @@
 //! At most `max_tabs` hosts run; opening another stops an idle host first,
 //! then a hidden tab's, then the least recently used one, whose channel
 //! closes `evicted` (the phone opens it again when it shows the tab).
+//!
+//! `browser {tab, preview: true}` is a preview host: the phone's hidden page for one tab
+//! card's picture (`browser-preview-v1`). It is never a reason to stop another host: the open
+//! is refused `no_room` when every host is taken, a tab that needs room stops a preview host
+//! before any other, and the host is stopped when its channel closes or [`PREVIEW_CAP`] after
+//! it opened, whichever is first, so nothing of a preview stays on the Mac between captures.
+//! One at a time: a second preview host is refused `no_room`, and one starts only once every
+//! host the app was asked to stop has exited (a host takes seconds to quit; the open waits
+//! [`PREVIEW_STOP_WAIT`] for it, then is refused `no_room`), so a row of captures never has
+//! more than one preview host's processes on the Mac.
+//! Its video always rides its channel (never the media lane).
 //!
 //! The phone says which tab it shows (`rb.visibility`, forwarded to the host
 //! too). With `video: "track"` the tab shown last owns the link's media lane:
@@ -53,6 +64,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, oneshot};
 
+use crate::browser_guard::{PageGuard, PageVerdict};
 use crate::services::{Peer, Refusal};
 
 /// The rd cap that carries rb input inside rd input datagrams.
@@ -61,6 +73,17 @@ const INPUT_SERVICE: &str = "input.service";
 /// How long a launched host has to print its listening line (CEF's first
 /// start on a cold cache takes several seconds).
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// How long a preview host's channel may stay open (a capture takes a second or two; the
+/// phone gives a page ten). Its host is stopped then, whatever the phone does.
+pub const PREVIEW_CAP: Duration = Duration::from_secs(20);
+
+/// How long a preview host's open waits for hosts that are still stopping to exit.
+pub const PREVIEW_STOP_WAIT: Duration = Duration::from_secs(10);
+
+/// A stop the app never reported as done is forgotten after this long (it no longer holds
+/// preview hosts back).
+const STOP_FORGOTTEN: Duration = Duration::from_secs(30);
 
 /// What a launcher starts.
 #[derive(Debug, Clone)]
@@ -85,6 +108,10 @@ pub struct RunningHost {
 pub type Launcher =
     Arc<dyn Fn(LaunchRequest) -> BoxFuture<'static, Result<RunningHost, String>> + Send + Sync>;
 
+/// Resolves when a preview host may start: true once every host that was asked to stop has
+/// exited, false when one is still running after the wait.
+pub type PreviewGate = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
 /// Why a viewer's splice ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -102,6 +129,8 @@ struct Entry {
     /// The phone shows this tab (its viewer's last `rb.visibility`; streams
     /// start shown). Hidden hosts are stopped before shown ones.
     visible: Arc<AtomicBool>,
+    /// A preview host (module docs): stopped before any other, and with its channel.
+    preview: bool,
 }
 
 /// A viewer's hold on a tab's host.
@@ -122,6 +151,8 @@ pub struct BrowserConfig {
     max_tabs: usize,
     hosts: Arc<Mutex<HashMap<String, Entry>>>,
     next_viewer: Arc<std::sync::atomic::AtomicU64>,
+    /// Asked before a preview host starts (None: nothing reports when a stopped host exits).
+    preview_gate: Option<PreviewGate>,
 }
 
 impl std::fmt::Debug for BrowserConfig {
@@ -147,7 +178,20 @@ impl BrowserConfig {
 
     /// `launcher` None refuses every open with `unavailable`.
     pub fn new(launcher: Option<Launcher>, max_tabs: usize) -> Self {
-        Self { launcher, max_tabs: max_tabs.max(1), hosts: Arc::default(), next_viewer: Arc::default() }
+        Self {
+            launcher,
+            max_tabs: max_tabs.max(1),
+            hosts: Arc::default(),
+            next_viewer: Arc::default(),
+            preview_gate: None,
+        }
+    }
+
+    /// Preview hosts start only when `gate` says the hosts asked to stop have exited
+    /// ([`BrowserBroker::preview_gate`]).
+    pub fn with_preview_gate(mut self, gate: PreviewGate) -> Self {
+        self.preview_gate = Some(gate);
+        self
     }
 
     /// Hosts are `exe --serve` processes; each tab's CEF cache lives in
@@ -172,28 +216,51 @@ impl BrowserConfig {
 
     /// The host for `tab`, launched when needed, now owned by a new viewer.
     pub(crate) async fn claim(&self, tab: &str, url: &str) -> Result<Claim, Refusal> {
+        self.claim_as(tab, url, false).await
+    }
+
+    /// A preview host for `tab` (module docs): started only when a host is free, so it stops
+    /// no other; [`Self::release_and_stop`] ends it with its viewer.
+    pub(crate) async fn claim_preview(&self, tab: &str, url: &str) -> Result<Claim, Refusal> {
+        // Waited for before the hosts are locked: a tab that opens meanwhile is not held up.
+        if let Some(gate) = &self.preview_gate
+            && !gate().await
+        {
+            return Err(Refusal::new("no_room", "a browser host on this Mac is still stopping"));
+        }
+        self.claim_as(tab, url, true).await
+    }
+
+    async fn claim_as(&self, tab: &str, url: &str, preview: bool) -> Result<Claim, Refusal> {
         let launcher = self
             .launcher
             .clone()
             .ok_or_else(|| Refusal::new("no_browser_host", "this Mac does not stream browser tabs"))?;
         let mut hosts = self.hosts.lock().await;
         hosts.retain(|_, entry| entry.host.guard.alive());
+        // A preview never takes over a tab's own host, and a tab never a preview's.
+        if hosts.get(tab).is_some_and(|entry| entry.preview != preview) {
+            return Err(Refusal::new("bad_request", "this tab's host is not a preview host"));
+        }
         let launched = !hosts.contains_key(tab);
         if launched {
+            if preview && (hosts.len() >= self.max_tabs || hosts.values().any(|entry| entry.preview)) {
+                return Err(Refusal::new("no_room", "no browser host on this Mac is free for a preview"));
+            }
             while hosts.len() >= self.max_tabs {
-                // Idle hosts go first, then hidden tabs', then the least
-                // recently used: the tab on the phone's screen goes last.
+                // A preview host goes first, then idle hosts, then hidden tabs', then the
+                // least recently used: the tab on the phone's screen goes last.
                 let Some(oldest) = hosts
                     .iter()
                     .min_by_key(|(_, entry)| {
                         let shown = entry.viewer.is_some() && entry.visible.load(Ordering::SeqCst);
-                        (entry.viewer.is_some(), shown, entry.last_used)
+                        (!entry.preview, entry.viewer.is_some(), shown, entry.last_used)
                     })
                     .map(|(tab, _)| tab.clone())
                 else {
                     break;
                 };
-                tracing::info!(tab = oldest, "browser: stopping the least recently used host");
+                tracing::info!(tab = oldest, "browser: stopping a host to make room");
                 if let Some(mut entry) = hosts.remove(&oldest)
                     && let Some((_, viewer)) = entry.viewer.take()
                 {
@@ -205,7 +272,7 @@ impl BrowserConfig {
             tracing::info!(tab, addr = %host.addr, "browser: host started");
             hosts.insert(
                 tab.to_owned(),
-                Entry { host, last_used: Instant::now(), viewer: None, visible: Arc::default() },
+                Entry { host, last_used: Instant::now(), viewer: None, visible: Arc::default(), preview },
             );
         }
         let entry = hosts.get_mut(tab).ok_or_else(|| Refusal::new("unavailable", "browser host vanished"))?;
@@ -231,12 +298,13 @@ impl BrowserConfig {
 
     /// Like [`Self::release`], and stops the host too when `viewer` still owned it: for a host
     /// that must not outlive its viewer (a Cloud desktop holds a VNC session to the machine,
-    /// which keeps it from pausing). A newer viewer's host is left alone.
+    /// which keeps it from pausing; a preview host is one hidden page for one picture). A newer
+    /// viewer's host is left alone.
     pub(crate) async fn release_and_stop(&self, tab: &str, viewer: u64) {
         let mut hosts = self.hosts.lock().await;
         if hosts.get(tab).is_some_and(|entry| entry.viewer.as_ref().is_some_and(|(id, _)| *id == viewer)) {
             hosts.remove(tab);
-            tracing::info!(tab, "surface: host stopped with its last viewer");
+            tracing::info!(tab, "host stopped with its last viewer");
         }
     }
 
@@ -292,6 +360,9 @@ const VIEWER_MESSAGES: &[&str] = &[
     "rb.find.stop",
 ];
 
+/// The check of each frame a viewer sends toward its host.
+pub(crate) type FrameFilter = fn(u8, &[u8]) -> FrameVerdict;
+
 /// What happens to one phone-to-host stream frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameVerdict {
@@ -302,7 +373,30 @@ pub enum FrameVerdict {
     Drop(&'static str),
 }
 
-/// Checks one stream frame the phone sent toward the host.
+/// Checks one stream frame a phone sent toward its host (T45): everything goes on but a second
+/// `hello`, which only hostd sends (it holds the host's secret); an `rb.navigate` goes through
+/// the tab's guard, which for a phone checks only that it names an address.
+pub fn filter_phone_frame(kind: u8, payload: &[u8]) -> FrameVerdict {
+    if kind != STREAM_CONTROL {
+        return FrameVerdict::Forward;
+    }
+    let Ok(control) = serde_json::from_slice::<Value>(payload) else {
+        return FrameVerdict::Drop("control is not JSON");
+    };
+    let rb = control.get("service").and_then(Value::as_str) == Some(SERVICE_REMOTE_BROWSER);
+    match (control.get("t").and_then(Value::as_str), control.pointer("/body/t").and_then(Value::as_str)) {
+        (Some("hello"), _) => FrameVerdict::Drop("hostd sends the hello"),
+        (Some("service"), Some("rb.navigate")) if rb => {
+            match control.pointer("/body/url").and_then(Value::as_str) {
+                Some(url) => FrameVerdict::Navigate(url.to_owned()),
+                None => FrameVerdict::Drop("rb.navigate without an address"),
+            }
+        }
+        _ => FrameVerdict::Forward,
+    }
+}
+
+/// Checks one stream frame a machine peer sent toward the host.
 pub fn filter_frame(kind: u8, payload: &[u8]) -> FrameVerdict {
     match kind {
         STREAM_DATAGRAM => FrameVerdict::Forward,
@@ -341,8 +435,10 @@ pub fn filter_frame(kind: u8, payload: &[u8]) -> FrameVerdict {
     }
 }
 
-/// The rd `hello` hostd sends for the phone.
-pub fn hello_frame(secret: &str, peer: &Peer) -> Vec<u8> {
+/// The rd `hello` hostd sends for the phone, with `cap` beside the input cap (a surface's
+/// [`crate::surface_input::FULL_INPUT`]: only hostd says it, since a phone's own hello never
+/// reaches a host).
+pub fn hello_frame(secret: &str, peer: &Peer, cap: Option<&str>) -> Vec<u8> {
     let hello = Control::Hello {
         user: "cmux-mobile-host".into(),
         install: peer.device_id.clone(),
@@ -352,7 +448,7 @@ pub fn hello_frame(secret: &str, peer: &Peer) -> Vec<u8> {
         max_datagram: MAX_DATAGRAM_DEFAULT,
         token: Some(SecretHex(secret.to_owned())),
         service: SERVICE_REMOTE_BROWSER.into(),
-        caps: vec![INPUT_SERVICE.into()],
+        caps: std::iter::once(INPUT_SERVICE).chain(cap).map(str::to_owned).collect(),
     };
     let mut out = Vec::new();
     let json = serde_json::to_vec(&hello).unwrap_or_default();
@@ -361,7 +457,7 @@ pub fn hello_frame(secret: &str, peer: &Peer) -> Vec<u8> {
 }
 
 /// An rb message hostd itself sends, as one rd stream frame.
-fn rb_frame(body: Value) -> Vec<u8> {
+pub(crate) fn rb_frame(body: Value) -> Vec<u8> {
     let control = serde_json::json!({"t": "service", "service": SERVICE_REMOTE_BROWSER, "body": body});
     let mut out = Vec::new();
     let _ = encode_stream_frame(STREAM_CONTROL, &serde_json::to_vec(&control).unwrap_or_default(), &mut out);
@@ -390,204 +486,13 @@ pub fn page_url(payload: &[u8]) -> Option<(String, bool)> {
     Some((url, body.get("can_go_back").and_then(Value::as_bool).unwrap_or(false)))
 }
 
-/// Pages a tab keeps as approved because the Mac showed them.
-const MAX_APPROVED: usize = 32;
-/// How long one read of the Mac's state answers the guard's checks: one
-/// `list-workspaces` per burst of page reports, not one per report.
-const VIEW_TTL: Duration = Duration::from_secs(2);
-/// Take-backs in a row (no phone navigation and no new allowed page between)
-/// after which the guard sends the host to `about:blank`: a page that bounces to a refused address on
-/// load would otherwise loop.
-const MAX_TAKE_BACKS: u32 = 3;
-/// How long a page must stay before the take-back count starts again.
-const SETTLED: Duration = Duration::from_secs(1);
-
-/// What a viewer's tab may show, and which page it shows (the guard of
-/// the phone's `rb.navigate` and the host's `rb.page`).
-pub(crate) struct PageGuard<'a> {
-    mac: &'a dyn crate::browser_policy::MacPages,
-    /// Pages this tab may load because the Mac showed them (its open
-    /// address first, kept). Files in shared folders are checked every time.
-    approved: Vec<String>,
-    /// The last page the phone was shown.
-    shown: Option<String>,
-    /// A page the host committed that is not allowed (being taken back).
-    blocked: Option<String>,
-    take_backs: u32,
-    /// When the guard last forwarded a new page: the take-back count starts again
-    /// only once a page stayed a while ([`SETTLED`]), so a page that forwards
-    /// itself on to one that bounces still counts.
-    shown_at: Option<Instant>,
-    view: Option<(Instant, crate::browser_policy::MacView)>,
-    /// The last `rb.file_policy` sent to the host (sent again only when it changes).
-    sent_policy: Option<Value>,
-}
-
-impl<'a> PageGuard<'a> {
-    fn new(mac: &'a dyn crate::browser_policy::MacPages, opened: Option<String>) -> Self {
-        Self {
-            mac,
-            approved: opened.into_iter().collect(),
-            shown: None,
-            blocked: None,
-            take_backs: 0,
-            shown_at: None,
-            view: None,
-            sent_policy: None,
-        }
-    }
-
-    fn approve(&mut self, url: &str) {
-        if !self.approved.iter().any(|a| a == url) {
-            if self.approved.len() >= MAX_APPROVED {
-                // The open address (index 0) stays; the oldest of the rest goes.
-                self.approved.remove(1.min(self.approved.len() - 1));
-            }
-            self.approved.push(url.to_owned());
-        }
-    }
-
-    async fn check(
-        &mut self,
-        url: &str,
-    ) -> Result<crate::browser_policy::Allowed, crate::browser_policy::Blocked> {
-        use crate::browser_policy::{Allowed, MacView, decide, needs_view};
-        let fresh = self.view.as_ref().is_some_and(|(at, _)| at.elapsed() < VIEW_TTL);
-        if needs_view(url) && !fresh {
-            self.view = Some((Instant::now(), self.mac.view().await));
-        }
-        let empty = MacView::default();
-        let view = self.view.as_ref().map_or(&empty, |(_, view)| view);
-        let allowed = decide(url, view, &self.approved)?;
-        if allowed == Allowed::MacShows {
-            self.approve(url);
-        }
-        Ok(allowed)
-    }
-
-    /// The phone's `rb.navigate`: the address the host loads (a shared file
-    /// at its resolved path), or why not.
-    /// Reads the Mac's state now (the splice's start, before the host loads anything).
-    async fn refresh_view(&mut self) {
-        self.view = Some((Instant::now(), self.mac.view().await));
-    }
-
-    /// The host's `rb.file_policy` (its per-load check of every `file:` navigation
-    /// and subresource) when it differs from the one sent: the shared folders and
-    /// the files the Mac showed this tab.
-    fn policy_update(&mut self) -> Option<Vec<u8>> {
-        let view = self.view.as_ref().map(|(_, view)| view.clone()).unwrap_or_default();
-        let body = file_policy(&view, &self.approved);
-        if self.sent_policy.as_ref() == Some(&body) {
-            return None;
-        }
-        self.sent_policy = Some(body.clone());
-        Some(rb_frame(body))
-    }
-
-    async fn navigate(&mut self, url: &str) -> Result<String, crate::browser_policy::Blocked> {
-        self.take_backs = 0;
-        Ok(match self.check(url).await? {
-            crate::browser_policy::Allowed::SharedFile(path) => {
-                crate::browser_policy::resolved_file_url(url, &path)
-            }
-            _ => url.to_owned(),
-        })
-    }
-}
-
-/// The `rb.file_policy` body for the Mac's state and a tab's approved pages: the
-/// shared folders as roots, and each page the Mac showed as one file (never its
-/// folder: its siblings load only when they are in a shared folder).
-fn file_policy(view: &crate::browser_policy::MacView, approved: &[String]) -> Value {
-    let roots: Vec<PathBuf> = view.roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
-    let mut files: Vec<PathBuf> = Vec::new();
-    for url in approved {
-        if let crate::browser_policy::Target::File(path) = crate::browser_policy::classify(url)
-            && let Ok(file) = std::fs::canonicalize(&path)
-            && !files.contains(&file)
-        {
-            files.push(file);
-        }
-    }
-    serde_json::json!({"t": "rb.file_policy", "roots": roots, "files": files})
-}
-
-/// What the guard does with one host `rb.page`.
-enum PageVerdict {
-    Forward,
-    Swallow,
-    /// Swallow, tell the phone, and send the host these bytes.
-    TakeBack {
-        to_phone: Vec<u8>,
-        to_host: Vec<u8>,
-    },
-}
-
-impl PageGuard<'_> {
-    async fn page(&mut self, url: &str, can_go_back: bool) -> PageVerdict {
-        if url.is_empty() {
-            return PageVerdict::Forward;
-        }
-        // The blocked page's later facts (title, loading) while the host goes back.
-        if self.blocked.as_deref() == Some(url) {
-            return PageVerdict::Swallow;
-        }
-        // The host left it: the same link followed again is taken back again.
-        let returned = self.blocked.take().is_some();
-        if self.shown.as_deref() == Some(url) {
-            // Back on the shown page after a take-back: it has to stay a while again
-            // before the count starts over (a page that bounces on load never does).
-            if returned {
-                self.shown_at = Some(Instant::now());
-            }
-            return PageVerdict::Forward;
-        }
-        match self.check(url).await {
-            Ok(_) => {
-                // The page before this one stayed a while: the bounce count starts again
-                // (a redirecting page, or one bouncing back to the shown page, never does).
-                if self.shown_at.is_some_and(|at| at.elapsed() >= SETTLED) {
-                    self.take_backs = 0;
-                }
-                self.shown_at = Some(Instant::now());
-                self.shown = Some(url.to_owned());
-                PageVerdict::Forward
-            }
-            Err(blocked) => {
-                // The shown page stayed a while (the person tapped a link on it): a
-                // fresh count, so refused links on a page that stays never blank it.
-                if self.shown_at.is_some_and(|at| at.elapsed() >= SETTLED) {
-                    self.take_backs = 0;
-                }
-                tracing::info!(
-                    ?blocked,
-                    "browser: the page went somewhere the phone may not load; taking it back"
-                );
-                self.blocked = Some(url.to_owned());
-                self.take_backs += 1;
-                let back = if self.take_backs > MAX_TAKE_BACKS {
-                    // A page that keeps going back to it: stop on the blank page.
-                    self.shown = None;
-                    serde_json::json!({"t": "rb.navigate", "url": "about:blank"})
-                } else if can_go_back {
-                    serde_json::json!({"t": "rb.history", "op": "back"})
-                } else {
-                    let to = self.shown.clone().unwrap_or_else(|| "about:blank".into());
-                    serde_json::json!({"t": "rb.navigate", "url": to})
-                };
-                PageVerdict::TakeBack { to_phone: refused_frame(url, blocked), to_host: rb_frame(back) }
-            }
-        }
-    }
-}
-
 /// `browser {tab, url?}`: see the module docs. `mac` answers what the Mac
-/// shares and shows ([`crate::browser_policy`]).
+/// shares and shows ([`crate::browser_policy`]); a `machine` peer's tab is held to it.
 pub async fn serve(
     config: &BrowserConfig,
     mac: &dyn crate::browser_policy::MacPages,
     peer: &Peer,
+    machine: bool,
     args: &Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
@@ -600,7 +505,11 @@ pub async fn serve(
         Some(url) => {
             use crate::browser_policy::Allowed;
             let url = url.trim().to_owned();
-            match crate::browser_policy::check(&url, mac, &[]).await {
+            let checked = match machine {
+                true => crate::browser_policy::check(&url, mac, &[]).await,
+                false => crate::browser_policy::address(&url).map(|()| Allowed::Web),
+            };
+            match checked {
                 Ok(Allowed::SharedFile(path)) => {
                     (crate::browser_policy::resolved_file_url(&url, &path), None)
                 }
@@ -611,14 +520,32 @@ pub async fn serve(
         }
         None => ("about:blank".to_owned(), None),
     };
-    let mut guard = PageGuard::new(mac, opened);
+    let mut guard = PageGuard::new(mac, opened, !machine);
     // A new host starts at a `file:` page only after its file policy is in place:
     // it starts blank, and hostd navigates once the policy is sent.
     let file_page = matches!(crate::browser_policy::classify(&url), crate::browser_policy::Target::File(_));
-    let claim = config.claim(tab, if file_page { "about:blank" } else { &url }).await?;
+    // `preview: true`: a phone's hidden page for one card picture (module docs).
+    let preview = !machine && args.get("preview").and_then(Value::as_bool) == Some(true);
+    let start = if file_page { "about:blank" } else { &url };
+    let claim = match preview {
+        true => config.claim_preview(tab, start).await?,
+        false => config.claim(tab, start).await?,
+    };
     let first = (claim.launched && file_page).then(|| url.clone());
     guard.refresh_view().await;
     let viewer = claim.viewer;
+    if preview {
+        // Stopped with its channel, also when this future is dropped (the link went away).
+        let ended = PreviewEnd { config: config.clone(), tab: tab.to_owned(), viewer };
+        let filter = filter_phone_frame;
+        let spliced = splice(claim, Some(guard), (filter, None), first, peer, sender, receiver, None);
+        let result = match tokio::time::timeout(PREVIEW_CAP, spliced).await {
+            Ok(result) => result,
+            Err(_) => Err(Refusal::new("preview_timeout", "the preview took too long; its host was stopped")),
+        };
+        ended.now().await;
+        return result;
+    }
     // `video: "track"`: the page's video on the link's media lane (a WebRTC
     // track or RTP inside the WireGuard tunnel) when the link has one;
     // otherwise (an older phone, or the lane off) on this channel.
@@ -629,19 +556,47 @@ pub async fn serve(
     // The phone's tag for this tab's lane frames (cmux_mobile_link::media::tag).
     let video_tag = args.get("video_tag").and_then(Value::as_u64).and_then(|tag| u32::try_from(tag).ok());
     let track = track.map(|video| (video, video_tag, crate::traffic::Kind::BrowserVideo));
-    let result = splice(claim, Some(guard), filter_frame, first, peer, sender, receiver, track).await;
+    let filter = if machine { filter_frame } else { filter_phone_frame };
+    let result = splice(claim, Some(guard), (filter, None), first, peer, sender, receiver, track).await;
     config.release(tab, viewer).await;
     result
 }
 
+/// Stops a preview host when its viewer is done: awaited at the end of its splice
+/// ([`PreviewEnd::now`]), and from a task when the splice is dropped instead.
+struct PreviewEnd {
+    config: BrowserConfig,
+    tab: String,
+    viewer: u64,
+}
+
+impl PreviewEnd {
+    async fn now(mut self) {
+        let tab = std::mem::take(&mut self.tab);
+        self.config.release_and_stop(&tab, self.viewer).await;
+    }
+}
+
+impl Drop for PreviewEnd {
+    fn drop(&mut self) {
+        if self.tab.is_empty() {
+            return;
+        }
+        let (config, tab, viewer) = (self.config.clone(), std::mem::take(&mut self.tab), self.viewer);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { config.release_and_stop(&tab, viewer).await });
+        }
+    }
+}
+
 /// Splices a viewer channel to its tab's host (a browser host, or a
 /// simulator surface's host, `surface.rs`): `filter` checks each phone frame,
-/// and `guard` (browser tabs only) checks addresses both ways.
+/// and `guard` (browser tabs only) checks addresses both ways; `cap` goes in hostd's hello.
 #[allow(clippy::too_many_arguments)] // one viewer's whole splice: its claim, checks, peer, channel and lane
 pub(crate) async fn splice(
     claim_of_host: Claim,
     mut guard: Option<PageGuard<'_>>,
-    filter: fn(u8, &[u8]) -> FrameVerdict,
+    (filter, cap): (FrameFilter, Option<&str>),
     first: Option<String>,
     peer: &Peer,
     sender: &ChannelSender,
@@ -679,7 +634,7 @@ pub(crate) async fn splice(
     let _ = stream.set_nodelay(true);
     let (mut host_read, mut host_write) = stream.into_split();
     // The hello, the file policy, then (a new host of a `file:` page) the page.
-    let mut start = hello_frame(secret, peer);
+    let mut start = hello_frame(secret, peer, cap);
     start.extend(guard.as_mut().and_then(PageGuard::policy_update).unwrap_or_default());
     if let Some(url) = first {
         start.extend(rb_frame(serde_json::json!({"t": "rb.navigate", "url": url})));
@@ -892,6 +847,7 @@ pub(crate) async fn splice(
                 tracing::info!(
                     frames = bridge.frames,
                     held_acks = bridge.held_acks,
+                    late_acks = bridge.late_acks,
                     host_datagrams = bridge.datagrams,
                     target_kbps = state.target_bps / 1000,
                     in_flight = state.in_flight_bytes,
@@ -901,6 +857,13 @@ pub(crate) async fn splice(
                     packets = state.packets_sent,
                     nacks = state.nacks_received,
                     keyframe_requests = state.keyframe_requests,
+                    frames_refused = state.frames_refused,
+                    keyframes_asked = state.keyframes.asked,
+                    keyframes_sent = state.keyframes.sent,
+                    keyframes_refused = state.keyframes.refused,
+                    keyframes_incomplete = state.keyframes.incomplete,
+                    keyframe_bytes = state.keyframes.last_bytes,
+                    keyframe_bytes_max = state.keyframes.max_bytes,
                     "browser: media lane"
                 );
             }
@@ -935,6 +898,9 @@ pub struct BrowserBroker {
     next: std::sync::atomic::AtomicU64,
     pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<BrowserAnswer>>>,
     alive: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    /// Hosts the app was asked to stop and has not reported gone yet (tab, when asked).
+    stopping: std::sync::Mutex<HashMap<String, Instant>>,
+    stopped: tokio::sync::Notify,
 }
 
 impl BrowserBroker {
@@ -976,6 +942,8 @@ impl BrowserBroker {
             next: std::sync::atomic::AtomicU64::new(1),
             pending: std::sync::Mutex::default(),
             alive: std::sync::Mutex::default(),
+            stopping: std::sync::Mutex::default(),
+            stopped: tokio::sync::Notify::new(),
         }
     }
 
@@ -993,6 +961,43 @@ impl BrowserBroker {
         if let Some(flag) = flag {
             flag.store(false, std::sync::atomic::Ordering::SeqCst);
         }
+        let stopped = self.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
+        if stopped.is_some() {
+            self.stopped.notify_waiters();
+        }
+    }
+
+    /// Resolves once every host the app was asked to stop has exited (`browser_gone`): true,
+    /// or false when one is still running `within` later.
+    pub async fn stops_done(&self, within: Duration) -> bool {
+        let done = async {
+            loop {
+                let stopped = self.stopped.notified();
+                tokio::pin!(stopped);
+                // Heard from here on: an exit reported between the look and the wait is not missed.
+                stopped.as_mut().enable();
+                {
+                    let mut stopping =
+                        self.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    stopping.retain(|_, asked| asked.elapsed() < STOP_FORGOTTEN);
+                    if stopping.is_empty() {
+                        return;
+                    }
+                }
+                stopped.await;
+            }
+        };
+        tokio::time::timeout(within, done).await.is_ok()
+    }
+
+    /// The gate of preview hosts ([`BrowserConfig::with_preview_gate`]): the hosts this broker
+    /// asked the app to stop have exited, waited for up to [`PREVIEW_STOP_WAIT`].
+    pub fn preview_gate(self: &Arc<Self>) -> PreviewGate {
+        let broker = Arc::clone(self);
+        Arc::new(move || {
+            let broker = Arc::clone(&broker);
+            Box::pin(async move { broker.stops_done(PREVIEW_STOP_WAIT).await })
+        })
     }
 
     /// A launcher that asks the app.
@@ -1056,6 +1061,9 @@ impl Drop for SuppliedGuard {
                 }
             }
             (self.broker.emit)(&(self.broker.stop)(self.tab.clone()));
+            let mut stopping = self.broker.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            stopping.retain(|_, asked| asked.elapsed() < STOP_FORGOTTEN);
+            stopping.insert(self.tab.clone(), Instant::now());
         }
     }
 }
@@ -1089,29 +1097,21 @@ async fn launch_process(
     let cache = cache_root.join(&request.tab);
     std::fs::create_dir_all(&cache).map_err(|e| format!("cache {}: {e}", cache.display()))?;
     let log = std::fs::File::create(cache.join("host.log")).map_err(|e| format!("host log: {e}"))?;
-    // `--use-mock-keychain` reaches Chromium through the host's argv: a host binary
-    // built without the switch in rb_shim.mm (the pin e9bed2bc) otherwise waits for
-    // the login Keychain's "Chromium Safe Storage" key it can never read, and every
-    // http(s) load hangs on about:blank (PR #22555 smoke).
-    let args =
-        ["--serve", "--listen", "127.0.0.1:0", "--lifeline", "--use-mock-keychain", "--url", &request.url];
-    launch_lifeline(exe, &args, &[("CMUX_RB_CACHE_DIR", cache.as_os_str())], log, "the browser host").await
-}
-
-/// Starts `exe ARGS` with the lifeline launch contract (`cmux-remote-browser-host` launch.rs):
-/// the new per-launch secret is its first stdin line, stdin stays open while the host may run,
-/// and it prints `{"listening":"ADDR"}` (loopback) on stdout once it takes connections. `what`
-/// names the host in errors.
-pub(crate) async fn launch_lifeline(
-    exe: &std::path::Path,
-    args: &[&str],
-    envs: &[(&str, &std::ffi::OsStr)],
-    log: std::fs::File,
-    what: &str,
-) -> Result<RunningHost, String> {
     let mut child = tokio::process::Command::new(exe)
-        .args(args)
-        .envs(envs.iter().copied())
+        // `--use-mock-keychain` reaches Chromium through the host's argv: a host binary
+        // built without the switch in rb_shim.mm (the pin e9bed2bc) otherwise waits for
+        // the login Keychain's "Chromium Safe Storage" key it can never read, and every
+        // http(s) load hangs on about:blank (PR #22555 smoke).
+        .args([
+            "--serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--lifeline",
+            "--use-mock-keychain",
+            "--url",
+            &request.url,
+        ])
+        .env("CMUX_RB_CACHE_DIR", &cache)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(log))
@@ -1125,9 +1125,9 @@ pub(crate) async fn launch_lifeline(
     let mut line = String::new();
     let read = tokio::time::timeout(LAUNCH_TIMEOUT, stdout.read_line(&mut line))
         .await
-        .map_err(|_| format!("{what} did not start in time"))?;
+        .map_err(|_| "the browser host did not start in time".to_owned())?;
     if !matches!(read, Ok(n) if n > 0) {
-        return Err(format!("{what} exited before listening"));
+        return Err("the browser host exited before listening".into());
     }
     let addr = serde_json::from_str::<Value>(line.trim())
         .ok()
@@ -1194,6 +1194,40 @@ mod tests {
         }
     }
 
+    /// T45: a phone's frames go on as sent but a second `hello`; machine peers keep
+    /// [`filter_frame`] (`viewer_messages_pass_and_host_ones_do_not`).
+    #[test]
+    fn t45_a_phones_frames_go_on_but_a_second_hello() {
+        for (frame, kind) in [
+            (rb(serde_json::json!({"t": "rb.clipboard.push", "seq": 1, "items": []})), STREAM_CONTROL),
+            (rb(serde_json::json!({"t": "rb.file_chooser.result", "files": []})), STREAM_CONTROL),
+            (rb(serde_json::json!({"t": "rb.permission.result", "allow": true})), STREAM_CONTROL),
+            (
+                control(serde_json::json!({"t": "service", "service": "desktop", "body": {"t": "rb.open"}})),
+                STREAM_CONTROL,
+            ),
+            (control(serde_json::json!({"t": "start", "key": "k", "mode": "m"})), STREAM_CONTROL),
+            (vec![0; 16], cmux_rd_proto::STREAM_BULK),
+            (vec![0x10, 4], STREAM_DATAGRAM),
+        ] {
+            assert_eq!(
+                filter_phone_frame(kind, &frame),
+                FrameVerdict::Forward,
+                "{}",
+                String::from_utf8_lossy(&frame)
+            );
+            assert!(matches!(filter_frame(kind, &frame), FrameVerdict::Drop(_) | FrameVerdict::Forward));
+        }
+        let navigate = rb(serde_json::json!({"t": "rb.navigate", "url": "javascript:alert(1)"}));
+        assert_eq!(
+            filter_phone_frame(STREAM_CONTROL, &navigate),
+            FrameVerdict::Navigate("javascript:alert(1)".into())
+        );
+        for frame in [control(serde_json::json!({"t": "hello", "token": "00"})), b"not json".to_vec()] {
+            assert!(matches!(filter_phone_frame(STREAM_CONTROL, &frame), FrameVerdict::Drop(_)));
+        }
+    }
+
     #[tokio::test]
     async fn the_broker_asks_the_app_and_tells_it_to_stop() {
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1238,6 +1272,17 @@ mod tests {
         drop(pending.await.unwrap().unwrap());
         let stop = events.lock().unwrap()[3].clone();
         assert_eq!(stop, serde_json::json!({"type": "browser_stop", "tab": "s6"}));
+
+        // s6 was asked to stop and is still quitting: a preview host waits for it. s4 exited
+        // by itself and holds nothing back.
+        assert!(!broker.stops_done(Duration::from_millis(20)).await);
+        let gate = broker.preview_gate();
+        let waiting = tokio::spawn(gate());
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        broker.gone("s6");
+        assert!(waiting.await.unwrap(), "the app said the host exited");
+        assert!(broker.stops_done(Duration::ZERO).await);
     }
 
     struct Alive;
@@ -1288,6 +1333,84 @@ mod tests {
         assert!(config.running_tabs().await.is_empty());
     }
 
+    /// A preview host (one hidden page for a tab card's picture) never costs another host:
+    /// refused when every host is taken, the first to go when a tab needs room, and stopped
+    /// with its viewer.
+    #[tokio::test]
+    async fn a_preview_host_is_refused_when_it_would_stop_another() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 2);
+        let _shown = config.claim("s1", "about:blank").await.unwrap();
+        let left = config.claim("s2", "about:blank").await.unwrap();
+        // s2's viewer left: its host stays idle with the page as the person left it.
+        config.release("s2", left.viewer).await;
+        let refused = config.claim_preview("cardpreview-1", "about:blank").await.err().unwrap();
+        assert_eq!(refused.code, "no_room");
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned(), "s2".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn one_preview_host_at_a_time_and_none_while_a_host_is_still_stopping() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let first = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.claim_preview("cardpreview-2", "about:blank").await.err().unwrap().code, "no_room");
+        config.release_and_stop("cardpreview-1", first.viewer).await;
+        assert!(config.claim_preview("cardpreview-2", "about:blank").await.is_ok());
+
+        // The app has not said the last stopped host exited: no preview host starts.
+        let held = BrowserConfig::new(Some(fake_launcher()), 4)
+            .with_preview_gate(Arc::new(|| Box::pin(async { false })));
+        assert_eq!(held.claim_preview("cardpreview-1", "about:blank").await.err().unwrap().code, "no_room");
+        assert!(held.running_tabs().await.is_empty());
+        // A tab's own host is never held back.
+        assert!(held.claim("s1", "about:blank").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_needs_room_stops_the_preview_host_first() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 3);
+        let _shown = config.claim("s1", "about:blank").await.unwrap();
+        let left = config.claim("s2", "about:blank").await.unwrap();
+        config.release("s2", left.viewer).await;
+        // The preview is the newest host and has a viewer: by age and use it would go last.
+        let mut preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.running_tabs().await.len(), 3);
+        let _third = config.claim("s3", "about:blank").await.unwrap();
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()]);
+        assert_eq!(preview.stopped.try_recv(), Ok(Stop::Evicted));
+    }
+
+    #[tokio::test]
+    async fn a_preview_host_stops_with_its_viewer_and_tabs_hosts_do_not() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let tab = config.claim("s1", "about:blank").await.unwrap();
+        let preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert!(preview.launched);
+        config.release_and_stop("cardpreview-1", preview.viewer).await;
+        config.release("s1", tab.viewer).await;
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned()]);
+        // The next capture starts a host again, and it stops again.
+        let again = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert!(again.launched);
+        // Dropped without its end (the link went away): stopped from a task.
+        drop(PreviewEnd { config: config.clone(), tab: "cardpreview-1".into(), viewer: again.viewer });
+        for _ in 0..100 {
+            if config.running_tabs().await.len() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_preview_never_takes_a_tabs_own_host() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let _tab = config.claim("s1", "about:blank").await.unwrap();
+        assert_eq!(config.claim_preview("s1", "about:blank").await.err().unwrap().code, "bad_request");
+        let _preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.claim("cardpreview-1", "about:blank").await.err().unwrap().code, "bad_request");
+    }
+
     #[tokio::test]
     async fn a_second_viewer_of_a_tab_replaces_the_first() {
         let config = BrowserConfig::new(Some(fake_launcher()), 2);
@@ -1314,167 +1437,6 @@ mod tests {
         assert!(!valid_tab("a/b"));
     }
 
-    struct NoMac(std::sync::atomic::AtomicUsize);
-    impl crate::browser_policy::MacPages for NoMac {
-        fn view(&self) -> BoxFuture<'_, crate::browser_policy::MacView> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async { crate::browser_policy::MacView::default() })
-        }
-    }
-
-    fn rb_body(frame: &[u8]) -> Value {
-        let mut deframer = StreamDeframer::default();
-        deframer.extend(frame);
-        let (kind, payload) = deframer.next_frame().unwrap().unwrap();
-        assert_eq!(kind, STREAM_CONTROL);
-        let control: Value = serde_json::from_slice(&payload).unwrap();
-        assert_eq!(control["service"], "rb/1");
-        control["body"].clone()
-    }
-
-    #[tokio::test]
-    async fn a_page_the_phone_may_not_load_is_taken_back() {
-        let mac = NoMac(Default::default());
-        let mut guard = PageGuard::new(&mac, Some("file:///Users/me/opened-by-mac.html".into()));
-        // The page the Mac opened, then the web: shown.
-        assert!(matches!(
-            guard.page("file:///Users/me/opened-by-mac.html", false).await,
-            PageVerdict::Forward
-        ));
-        assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        // A link out to a file that is not shared: swallowed, the phone told, the host sent back.
-        let PageVerdict::TakeBack { to_phone, to_host } =
-            guard.page("file:///Users/me/.ssh/id_ed25519", true).await
-        else {
-            panic!("not taken back")
-        };
-        let notice = rb_body(&to_phone);
-        assert_eq!(notice["t"], "rb.navigate.refused");
-        assert_eq!(notice["url"], "file:///Users/me/.ssh/id_ed25519");
-        assert_eq!(notice["reason"], "This file isn't in a folder this Mac shares with your iPhone.");
-        assert_eq!(notice["code"], "file_not_shared");
-        assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.history", "op": "back"}));
-        // Its later facts (title, loading) are swallowed too, then the page it went back to shows.
-        assert!(matches!(guard.page("file:///Users/me/.ssh/id_ed25519", true).await, PageVerdict::Swallow));
-        assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        // The same link followed again is taken back again, not swallowed.
-        assert!(matches!(
-            guard.page("file:///Users/me/.ssh/id_ed25519", true).await,
-            PageVerdict::TakeBack { .. }
-        ));
-        assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        // With no history (the page replaced itself), the host goes to the last shown page.
-        let PageVerdict::TakeBack { to_host, .. } = guard.page("chrome://settings", false).await else {
-            panic!("not taken back")
-        };
-        assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.navigate", "url": "https://example.com/"}));
-        // A page that keeps bouncing back to the shown page: the fourth take-back in a
-        // row stops on the blank page.
-        assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        let PageVerdict::TakeBack { to_host, .. } = guard.page("chrome://settings", true).await else {
-            panic!("not taken back")
-        };
-        assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.navigate", "url": "about:blank"}));
-        // A redirecting page (a new allowed page that did not stay) does not reset it.
-        assert!(matches!(guard.page("https://redirect.example/", true).await, PageVerdict::Forward));
-        let PageVerdict::TakeBack { to_host, .. } = guard.page("chrome://flags", true).await else {
-            panic!("not taken back")
-        };
-        assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.navigate", "url": "about:blank"}));
-        // Browsing on from a page that stayed starts the count again.
-        guard.shown_at = guard.shown_at.map(|at| at - SETTLED);
-        assert!(matches!(guard.page("https://example.org/", true).await, PageVerdict::Forward));
-        let PageVerdict::TakeBack { to_host, .. } = guard.page("chrome://flags", true).await else {
-            panic!("not taken back")
-        };
-        assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.history", "op": "back"}));
-        // Web pages never ask the Mac.
-        let before = mac.0.load(Ordering::SeqCst);
-        assert!(guard.navigate("https://cmux.com/").await.is_ok());
-        assert_eq!(mac.0.load(Ordering::SeqCst), before);
-    }
-
-    #[tokio::test]
-    async fn refused_links_on_a_page_that_stays_never_blank_it() {
-        let mac = NoMac(Default::default());
-        let mut guard = PageGuard::new(&mac, None);
-        assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        for i in 0..(MAX_TAKE_BACKS + 3) {
-            // The person reads the page a while, then taps a refused link.
-            guard.shown_at = guard.shown_at.map(|at| at - SETTLED);
-            let PageVerdict::TakeBack { to_host, .. } = guard.page(&format!("chrome://link-{i}"), true).await
-            else {
-                panic!("not taken back")
-            };
-            assert_eq!(rb_body(&to_host), serde_json::json!({"t": "rb.history", "op": "back"}), "link {i}");
-            assert!(matches!(guard.page("https://example.com/", true).await, PageVerdict::Forward));
-        }
-    }
-
-    #[test]
-    fn the_hosts_file_policy_names_the_shared_folders_and_the_macs_pages() {
-        let base = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(base.path()).unwrap().join("home");
-        let shared = home.join("work");
-        let downloads = home.join("Downloads");
-        for dir in [&shared, &downloads] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        std::fs::write(downloads.join("mac page.html"), "x").unwrap();
-        let view = crate::browser_policy::MacView { roots: vec![shared.clone()], browser_urls: vec![] };
-        let approved = vec![
-            crate::browser_policy::file_url(&downloads.join("mac page.html")),
-            "chrome://version/".to_owned(),
-        ];
-        let body = file_policy(&view, &approved);
-        assert_eq!(body["t"], "rb.file_policy");
-        // The Mac's page is one file; its folder (Downloads) is never a root.
-        assert_eq!(body["roots"], serde_json::json!([shared]));
-        assert_eq!(body["files"], serde_json::json!([downloads.join("mac page.html")]));
-    }
-
-    #[tokio::test]
-    async fn the_policy_is_sent_once_and_again_when_it_changes() {
-        let mac = NoMac(Default::default());
-        let mut guard = PageGuard::new(&mac, None);
-        guard.refresh_view().await;
-        let first = guard.policy_update().expect("first policy");
-        assert_eq!(rb_body(&first)["t"], "rb.file_policy");
-        assert!(guard.policy_update().is_none());
-        guard.approve("file:///");
-        assert!(guard.policy_update().is_some());
-    }
-
-    #[tokio::test]
-    async fn checks_share_one_read_of_the_mac_per_burst() {
-        let mac = NoMac(Default::default());
-        let mut guard = PageGuard::new(&mac, None);
-        assert!(guard.navigate("chrome://a").await.is_err());
-        assert!(guard.navigate("file:///b").await.is_err());
-        assert_eq!(mac.0.load(Ordering::SeqCst), 1);
-        // An old read is read again.
-        if let Some((at, _)) = guard.view.as_mut() {
-            *at -= VIEW_TTL;
-        }
-        assert!(guard.navigate("chrome://c").await.is_err());
-        assert_eq!(mac.0.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn the_open_address_stays_approved() {
-        let mac = NoMac(Default::default());
-        let opened = "file:///Users/me/opened-by-mac.html";
-        let mut guard = PageGuard::new(&mac, Some(opened.into()));
-        for i in 0..(MAX_APPROVED + 5) {
-            guard.approve(&format!("chrome://page-{i}"));
-        }
-        assert_eq!(guard.approved.len(), MAX_APPROVED);
-        assert_eq!(guard.approved[0], opened);
-        assert!(guard.navigate(opened).await.is_ok());
-        // A shared file is not remembered: with no folder shared it no longer loads.
-        assert!(guard.navigate("file:///Users/me/was-shared.html").await.is_err());
-    }
-
     #[test]
     fn host_pages_are_read() {
         let page =
@@ -1489,15 +1451,8 @@ mod tests {
     fn hello_carries_the_secret_and_the_rb_service() {
         let frame = hello_frame(
             "ab".repeat(32).as_str(),
-            &Peer {
-                device_id: "phone".into(),
-                session_id: "s".into(),
-                video: None,
-                session_exposure: None,
-                route: None,
-                path: None,
-                viewport: None,
-            },
+            &Peer { device_id: "phone".into(), session_id: "s".into(), video: None, session_exposure: None },
+            Some("input.extra"),
         );
         let mut deframer = StreamDeframer::default();
         deframer.extend(&frame);
@@ -1507,6 +1462,6 @@ mod tests {
         assert_eq!(value["t"], "hello");
         assert_eq!(value["service"], "rb/1");
         assert_eq!(value["token"], "ab".repeat(32));
-        assert_eq!(value["caps"][0], INPUT_SERVICE);
+        assert_eq!(value["caps"], serde_json::json!([INPUT_SERVICE, "input.extra"]));
     }
 }

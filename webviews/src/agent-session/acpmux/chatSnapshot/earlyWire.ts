@@ -9,7 +9,7 @@
 // with it otherwise (the bundle's own attach reads the chat's newest page, which holds them, and
 // takes over the one subscription acpmux keeps per chat and connection). A request still out past
 // `EARLY_OPEN_FRESH_MS` from its send is dropped. Every other frame comes in as it did.
-import { EARLY_OPEN_FRESH_MS, type EarlyAsk, type EarlyEvent, type EarlyWire } from "./earlyOpen";
+import { EARLY_OPEN_FRESH_MS, dropInbox, type EarlyAsk, type EarlyEvent, type EarlyWire } from "./earlyOpen";
 
 /// `replied` once its answer came; `as` the bundle's id for it once taken.
 type Ask = EarlyAsk & { state: "out" | "claimed" | "dropped"; as?: number | string; replied?: boolean };
@@ -39,7 +39,7 @@ export class EarlyFrames {
 
   /// The pushes that came before the bundle's socket opened, in order, once.
   takeInbox(): EarlyEvent[] {
-    return this.wire.inbox.splice(0);
+    return dropInbox(this.wire);
   }
 
   /// True when `text` is answered by the boot's request: the socket sends nothing.
@@ -56,10 +56,26 @@ export class EarlyFrames {
     const id = message?.id;
     if (typeof method !== "string") return false;
     const params = JSON.stringify(message?.params);
+    // When the bundle optimistically guesses `settled: true` before awaiting `initialize` (direct.ts
+    // `GUESSED_SETTLED`) while the boot already saw `initialize` lacked `settled-attach-v1` and sent
+    // the exact non-settled attach, reuse the early attach instead of discarding it and re-sending.
+    let withoutGuessedSettled: string | undefined;
+    if (
+      method === "_acpmux/attach" &&
+      this.wire.settledCapable === false &&
+      message?.params !== null &&
+      typeof message?.params === "object" &&
+      (message.params as { settled?: unknown }).settled === true
+    ) {
+      const { settled: _settled, ...rest } = message.params as Record<string, unknown>;
+      withoutGuessedSettled = JSON.stringify(rest);
+    }
     let claimed = false;
     for (const ask of this.asks) {
       if (ask.state !== "out" || ask.method !== method) continue;
-      if (!claimed && ask.params === params && (typeof id === "number" || typeof id === "string")) {
+      const paramsMatch =
+        ask.params === params || (withoutGuessedSettled !== undefined && ask.params === withoutGuessedSettled);
+      if (!claimed && paramsMatch && (typeof id === "number" || typeof id === "string")) {
         ask.state = "claimed";
         ask.as = id;
         claimed = true;

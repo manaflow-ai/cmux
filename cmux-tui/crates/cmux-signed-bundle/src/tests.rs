@@ -113,6 +113,77 @@ fn every_helper_has_one_fixed_folder_per_bundle_id() {
 }
 
 #[test]
+fn the_channel_app_keeps_the_helper_folder_and_every_other_build_gets_its_own() {
+    let home = Path::new("/Users/me");
+    let base = |id: &str| helper_folder(home, id);
+    let nightly = "com.cmuxterm.app.nightly.screen-sharing";
+    let dev = "com.cmuxterm.app.debug.screen-sharing";
+    // The channel's own app, and a helper outside any app: the path (and its approval) stays.
+    assert_eq!(build_helper_folder(home, nightly, Some("com.cmuxterm.app.nightly")), base(nightly));
+    assert_eq!(
+        build_helper_folder(home, "com.cmuxterm.app.screen-sharing", Some("com.cmuxterm.app")),
+        base("com.cmuxterm.app.screen-sharing")
+    );
+    assert_eq!(build_helper_folder(home, dev, Some("com.cmuxterm.app.debug")), base(dev));
+    assert_eq!(build_helper_folder(home, nightly, None), base(nightly));
+    // A side build and a tagged DEV build carry the channel's helper id: their own folder.
+    let side = "com.cmuxterm.app.nightly.side-glass-f7de48";
+    assert_eq!(build_helper_folder(home, nightly, Some(side)), base(nightly).join(side));
+    let tagged = "com.cmuxterm.app.debug.my-tag";
+    assert_eq!(build_helper_folder(home, dev, Some(tagged)), base(dev).join(tagged));
+    // An id that would make a path, or a folder the cleanup removes, is never one.
+    for odd in ["../x", "a/b", ".hidden", "x.", "", "0123456789abcdef", "a..b"] {
+        assert_eq!(build_helper_folder(home, nightly, Some(odd)), base(nightly), "{odd}");
+    }
+}
+
+/// NIGHTLY and a NIGHTLY side build carry the same helper id with different bytes. In one
+/// shared folder each staging replaced the other's copy (a LaunchServices re-registration each
+/// time, whose old database WindowServer kept). Each build in its own folder copies once and
+/// then reuses its copy.
+#[test]
+fn two_builds_of_one_helper_id_never_take_turns_replacing_one_copy() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let id = "com.cmuxterm.app.nightly.screen-sharing";
+    let parts = digest_parts("helper");
+    let nightly = bundle(&dir.path().join("nightly"), "cmux NIGHTLY Helper.app", "nightly");
+    let side = bundle(&dir.path().join("side"), "cmux NIGHTLY Helper.app", "side build");
+    let side_id = "com.cmuxterm.app.nightly.side-glass-f7de48";
+    let builds = [(&nightly, "com.cmuxterm.app.nightly"), (&side, side_id)];
+    let copies = std::cell::Cell::new(0_u32);
+    let counting = |from: &Path, to: &Path| {
+        copies.set(copies.get() + 1);
+        copy_tree(from, to)
+    };
+    let mut first: Vec<(PathBuf, u64)> = Vec::new();
+    for round in 0..5 {
+        for (index, (source, app)) in builds.iter().enumerate() {
+            let folder = build_helper_folder(&home, id, Some(app));
+            let staged = stage_with(source, &folder, &parts, &counting, |_| Ok(())).unwrap();
+            let inode = std::fs::metadata(&staged.app).unwrap().ino();
+            if round == 0 {
+                first.push((staged.app.clone(), inode));
+            } else {
+                assert_eq!((staged.app.clone(), inode), first[index], "round {round}: replaced");
+            }
+            let body = std::fs::read_to_string(staged.executable("helper")).unwrap();
+            assert_eq!(
+                body,
+                std::fs::read_to_string(source.join("Contents/MacOS/helper")).unwrap()
+            );
+        }
+    }
+    assert_eq!(copies.get(), 2, "one copy per build, then reused");
+    let base = helper_folder(&home, id);
+    assert_eq!(first[0].0, base.join("cmux NIGHTLY Helper.app"));
+    assert_eq!(first[1].0, base.join(side_id).join("cmux NIGHTLY Helper.app"));
+    // The channel's stager leaves the side build's folder alone.
+    assert_eq!(names(&base), [".lock", ".verified", "cmux NIGHTLY Helper.app", side_id]);
+}
+
+#[test]
 fn every_build_stages_to_the_same_path_and_replaces_the_copy_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("helper/com.cmuxterm.app.screen-sharing");
@@ -296,4 +367,63 @@ fn requirements_read_and_write_as_codesign_does() {
         Some("identifier \"a.b\" and anchor apple generic")
     );
     assert_eq!(parse_designated("Executable=/x\n"), None);
+}
+
+#[test]
+fn gatekeeper_prewarm_runs_only_for_fresh_verified_copies_before_swap() {
+    use std::cell::RefCell;
+
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("helper");
+    let parts = digest_parts("helper");
+    let source = bundle(dir.path(), "cmux NIGHTLY Helper.app", "one");
+    let final_app = folder.join("cmux NIGHTLY Helper.app");
+
+    let events: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let staged = stage_with_prewarm(
+        &source,
+        &folder,
+        &parts,
+        copy_tree,
+        |copied| {
+            events.borrow_mut().push(format!("check:{}", copied.exists()));
+            Ok(())
+        },
+        |copied| {
+            // Runs after check, on the staging copy, before the copy is swapped into final_app.
+            assert_ne!(copied, final_app);
+            assert!(!final_app.exists());
+            events.borrow_mut().push("prewarm".to_owned());
+        },
+    )
+    .unwrap();
+    assert_eq!(staged.app, final_app);
+    assert_eq!(&*events.borrow(), &["check:true", "prewarm"]);
+
+    // Reusing the already-staged matching copy skips prewarm.
+    events.borrow_mut().clear();
+    let reused = stage_with_prewarm(
+        &source,
+        &folder,
+        &parts,
+        copy_tree,
+        |_| Ok(()),
+        |_| events.borrow_mut().push("prewarm".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(reused, staged);
+    assert!(events.borrow().is_empty());
+
+    // A copy that fails signature verification is never prewarmed.
+    let bad_folder = dir.path().join("bad-helper");
+    let rejected = stage_with_prewarm(
+        &source,
+        &bad_folder,
+        &parts,
+        copy_tree,
+        |_| Err("bad signature".to_owned()),
+        |_| events.borrow_mut().push("prewarm".to_owned()),
+    );
+    assert!(rejected.is_err());
+    assert!(events.borrow().is_empty());
 }

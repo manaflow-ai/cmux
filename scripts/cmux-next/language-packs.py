@@ -7,8 +7,9 @@ Usage (stdlib only; run with `python3 -I`):
   language-packs.py measure APP [--keep LANG ...]
 
 Languages are APP/Contents/Info.plist CFBundleLocalizations minus "en", plus one per Chromium locale
-pak in APP/Contents/Resources/ChromiumLocales (minus --keep). Only the CmuxNext package's SwiftPM
-resource bundles (APP/Contents/Resources/CmuxNext_*.bundle) and those paks are split; every other
+pak in APP/Contents/Resources/ChromiumLocales (minus --keep). The CmuxNext, CmuxMessagesLab and CmuxHomeRender SwiftPM
+resource bundles (CmuxNext_*.bundle, CmuxMessagesLab_*.bundle, CmuxHomeRender_*.bundle) and those
+paks are split; every other
 bundle, framework, Sparkle and uBlock stays in the app. Inside those bundles it takes each L.lproj
 and each web page string table split per language (.../locales/L.js, the Settings page and the agent
 pane; English and loader.js stay).
@@ -41,6 +42,7 @@ the total installed bytes a split removes, and the packed size.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -52,12 +54,31 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import zlib
 
 BUNDLE_GLOB = "CmuxNext_*.bundle"
+# Resource bundles whose non-English .lproj catalogs split into language packs:
+# - CmuxNext_*.bundle: native macOS modules read through Bundle.localizedModule (inAppLanguage).
+# - CmuxMessagesLab_MessagesLabHome.bundle: Home transcript/previews read through
+#   MessagesLabHomeView.useStrings(packageStrings.inAppLanguage) and HomeMarkdownPreview(strings:).
+# - CmuxHomeRender_CmuxHomeRender.bundle: its Localizable.strings catalogs are iOS-only (macOS
+#   imports CmuxHomeRender only for colors/diagrams/motion), while en.lproj stays bundled and
+#   non-English catalogs activate through Bundle.activateLanguagePack(root:).
+# CmuxMessagesLab_MessagesLabSidebar.bundle and CmuxSpinner_*.bundle remain bundled until their
+# views support live bundle switching (including cached bitmaps and header labels).
+BUNDLE_GLOBS = (
+    "CmuxNext_*.bundle",
+    "CmuxMessagesLab_MessagesLabHome.bundle",
+    "CmuxHomeRender_CmuxHomeRender.bundle",
+)
 # Web page string tables split one file per language (webviews/scripts/pages/split-strings.mjs):
-# BUNDLE/Contents/Resources/<...>/locales/<lang>.js. The page's loader asks for its language's file
-# and the app serves it from the active pack (Bundle.languagePackFile); English and loader.js stay.
-WEB_LOCALES_DIR = "locales"
+# BUNDLE/Contents/Resources/<...>/{locales,pane-locales}/<lang>.js (or <lang>.js.deflate after
+# pack-webviews-chunks.py raw-deflated them). The page's loader asks for its language's file and
+# the app serves the inflated <lang>.js from the active pack (Bundle.languagePackFile); English and
+# loader.js stay in the app.
+WEB_LOCALES_DIRS = ("locales", "pane-locales")
+WEB_LOCALE_PACKED_SUFFIX = ".deflate"
 CHROMIUM_DIR = "ChromiumLocales"
 # The cmux languages whose Chromium catalog is not their own tag with "_" for "-".
 CHROMIUM_CATALOG = {"zh-Hans": "zh_CN", "zh-Hant": "zh_TW"}
@@ -115,9 +136,15 @@ def chromium_catalogs(app: Path) -> dict[str, Path]:
 
 
 def bundles(app: Path) -> list[Path]:
-    found = sorted((app / "Contents" / "Resources").glob(BUNDLE_GLOB))
-    if not found:
-        die(f"no {BUNDLE_GLOB} under {app}/Contents/Resources")
+    resources = app / "Contents" / "Resources"
+    cmux_next = sorted(resources.glob(BUNDLE_GLOB))
+    if not cmux_next:
+        die(f"no {BUNDLE_GLOB} under {resources}")
+    seen: dict[str, Path] = {}
+    for pattern in BUNDLE_GLOBS:
+        for bundle in sorted(resources.glob(pattern)):
+            seen[bundle.name] = bundle
+    found = [seen[name] for name in sorted(seen)]
     for bundle in found:
         if bundle.is_symlink() or not bundle.is_dir():
             die(f"{bundle} is not a directory")
@@ -130,16 +157,19 @@ def bundles(app: Path) -> list[Path]:
 def lproj_files(lproj: Path) -> list[Path]:
     """Every file under an .lproj, refusing symlinks and anything that is not a file or directory."""
     files = []
-    for root, dirs, names in os.walk(lproj):
-        for name in dirs + names:
-            path = Path(root) / name
-            if path.is_symlink():
-                die(f"{path} is a symlink; language packs carry none")
-        for name in names:
-            path = Path(root) / name
-            if not path.is_file():
-                die(f"{path} is not a regular file")
-            files.append(path)
+    stack = [os.fspath(lproj)]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_symlink():
+                    die(f"{entry.path} is a symlink; language packs carry none")
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    files.append(Path(entry.path))
+                else:
+                    die(f"{entry.path} is not a regular file")
     return sorted(files)
 
 
@@ -172,14 +202,58 @@ def selection(app: Path, keep: list[str]):
                 chosen[lang].append((bundle, lproj, lproj_files(lproj)))
             else:
                 left.add(lang)
-        for locales in sorted(p for p in resources.rglob(WEB_LOCALES_DIR) if p.is_dir() and not p.is_symlink()):
+        locale_dirs: list[Path] = []
+        lstack = [os.fspath(resources)]
+        while lstack:
+            lcur = lstack.pop()
+            try:
+                with os.scandir(lcur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                                continue
+                            if entry.name in WEB_LOCALES_DIRS:
+                                locale_dirs.append(Path(entry.path))
+                            elif not entry.name.endswith(".lproj"):
+                                lstack.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        for locales in sorted(locale_dirs):
             for lang in chosen:
-                web = locales / f"{lang}.js"
-                if web.is_symlink():
-                    die(f"{web} is a symlink; language packs carry none")
-                if web.is_file():
+                raw = locales / f"{lang}.js"
+                packed = locales / f"{lang}.js{WEB_LOCALE_PACKED_SUFFIX}"
+                for candidate in (raw, packed):
+                    if candidate.is_symlink():
+                        die(f"{candidate} is a symlink; language packs carry none")
+                if raw.is_file() and packed.is_file():
+                    die(f"both {raw} and {packed} exist; pack-webviews-chunks.py should leave only one")
+                web = raw if raw.is_file() else (packed if packed.is_file() else None)
+                if web is not None:
                     chosen[lang].append((bundle, web, [web]))
     return dict(sorted(chosen.items())), chromium, sorted(left)
+
+
+def is_packed_web_locale(path: Path) -> bool:
+    return path.parent.name in WEB_LOCALES_DIRS and path.name.endswith(".js" + WEB_LOCALE_PACKED_SUFFIX)
+
+
+def entry_relpath(path: Path, base: Path) -> str:
+    rel = path.relative_to(base).as_posix()
+    if is_packed_web_locale(path):
+        return rel[: -len(WEB_LOCALE_PACKED_SUFFIX)]
+    return rel
+
+
+def read_entry_bytes(path: Path) -> bytes:
+    raw = path.read_bytes()
+    if is_packed_web_locale(path):
+        try:
+            return zlib.decompress(raw, -15)
+        except zlib.error as err:
+            die(f"{path}: invalid raw-deflate web locale: {err}")
+    return raw
 
 
 def tar_bytes(entries: list[tuple[str, Path | None]]) -> bytes:
@@ -196,7 +270,7 @@ def tar_bytes(entries: list[tuple[str, Path | None]]) -> bytes:
                 info.mode = 0o755
                 tar.addfile(info)
             else:
-                data = source.read_bytes()
+                data = read_entry_bytes(source)
                 info.type = tarfile.REGTYPE
                 info.mode = 0o644
                 info.size = len(data)
@@ -218,12 +292,25 @@ def pack_entries(items, chromium: Path | None = None) -> list[tuple[str, Path | 
         directories = [d for d in [top, *top.parents] if d == bundle or bundle in d.parents]
         directories = [d for d in directories if d.is_dir()]
         if top.is_dir():
-            directories += [p for p in top.rglob("*") if p.is_dir() and not p.is_symlink()]
+            dstack = [os.fspath(top)]
+            while dstack:
+                dcur = dstack.pop()
+                try:
+                    with os.scandir(dcur) as it:
+                        for entry in it:
+                            try:
+                                if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                                    directories.append(Path(entry.path))
+                                    dstack.append(entry.path)
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
         for directory in directories:
             entries[directory.relative_to(base).as_posix()] = None
         entries[f"{bundle.name}/Contents/Info.plist"] = bundle / "Contents" / "Info.plist"
         for path in files:
-            entries[path.relative_to(base).as_posix()] = path
+            entries[entry_relpath(path, base)] = path
     return list(entries.items())
 
 
@@ -243,6 +330,24 @@ def zstd_compress(data: bytes) -> bytes:
     except ImportError:
         die("no zstd: install the zstd CLI (brew install zstd, apt-get install zstd) or run Python 3.14+")
     return zstd.compress(data, level=ZSTD_LEVEL)
+
+
+def pack_workers() -> int:
+    raw = os.environ.get("CMUX_LANGUAGE_PACKS_JOBS", "").strip()
+    if raw.isdigit() and int(raw) >= 1:
+        return int(raw)
+    return max(1, min(os.cpu_count() or 4, 8))
+
+
+def pack_one_language(items, pak: Path | None) -> tuple[bytes, str, float, float]:
+    started = time.monotonic()
+    archive = tar_bytes(pack_entries(items, pak))
+    tar_ready = time.monotonic()
+    data = zstd_compress(archive)
+    del archive
+    compressed = time.monotonic()
+    sha = hashlib.sha256(data).hexdigest()
+    return data, sha, tar_ready - started, compressed - tar_ready
 
 
 def mb(size: int) -> str:
@@ -287,18 +392,35 @@ def split(args) -> None:
         die(f"{app_pin} exists: this app was split already")
     if out.exists() and any(out.iterdir()):
         die(f"{out} is not empty")
+    selection_started = time.monotonic()
     chosen, chromium, left = selection(app, args.keep)
+    print(f"==> language pack selection: {len(chosen)} languages in {time.monotonic() - selection_started:.3f}s",
+          flush=True)
     stage = out / "stage"
     stage.mkdir(parents=True)
     packs = {}
     total_bytes = total_files = 0
+    work_items = []
     for lang, items in chosen.items():
         pak = chromium.get(lang)
         if not items and pak is None:
-            print(f"==> {lang}: no {lang}.lproj or {WEB_LOCALES_DIR}/{lang}.js in any {BUNDLE_GLOB} and no Chromium pak; no pack")
+            print(f"==> {lang}: no {lang}.lproj or web locale {lang}.js in any {BUNDLE_GLOB} and no Chromium pak; no pack",
+                  flush=True)
             continue
-        # Packed from the app (the same entries measure reads), then moved out of it.
-        data = zstd_compress(tar_bytes(pack_entries(items, pak)))
+        work_items.append((lang, items, pak))
+    # Compress all selected languages concurrently before moving files out of the app.
+    # Each language produces a deterministic tar + zstd -19 stream independent of others.
+    workers = pack_workers()
+    if workers > 1 and len(work_items) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(work_items))) as pool:
+            futures = [(lang, items, pak, pool.submit(pack_one_language, items, pak))
+                       for lang, items, pak in work_items]
+            packed_results = [(lang, items, pak, fut.result()) for lang, items, pak, fut in futures]
+    else:
+        packed_results = [(lang, items, pak, pack_one_language(items, pak))
+                          for lang, items, pak in work_items]
+    for lang, items, pak, (data, sha, tar_s, zstd_s) in packed_results:
+        staging_started = time.monotonic()
         stage_lang = stage / lang
         moved = 0
         if pak is not None:
@@ -309,20 +431,26 @@ def split(args) -> None:
         for bundle, top, files in items:
             moved += sum(f.stat().st_size for f in files)
             total_files += len(files)
-            dest = stage_lang / top.relative_to(bundle.parent)
+            packed_web = is_packed_web_locale(top)
+            dest = stage_lang / (entry_relpath(top, bundle.parent) if packed_web else top.relative_to(bundle.parent))
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(bundle / "Contents" / "Info.plist", stage_lang / bundle.name / "Contents" / "Info.plist")
-            shutil.move(str(top), str(dest))
+            if packed_web:
+                dest.write_bytes(read_entry_bytes(top))
+                top.unlink()
+            else:
+                shutil.move(str(top), str(dest))
         asset = out / f"{lang}.tar.zst"
         asset.write_bytes(data)
-        sha = hashlib.sha256(data).hexdigest()
         packs[lang] = {"sha256": sha, "size": len(data), "strings": bool(items),
                        "url": f"{base_url}/{sha}/{lang}.tar.zst"}
         if pak is not None:
             packs[lang]["chromium"] = pak.name[: -len(".lproj")]
         total_bytes += moved
         print(f"==> {lang}: {len(items)} bundles, Chromium {packs[lang].get('chromium', '-')}, "
-              f"{moved} bytes moved, pack {len(data)} bytes ({sha[:12]})")
+              f"{moved} bytes moved, pack {len(data)} bytes ({sha[:12]}); "
+              f"tar {tar_s:.3f}s, zstd {zstd_s:.3f}s, "
+              f"staging {time.monotonic() - staging_started:.3f}s", flush=True)
     chromium_dir = app / "Contents" / "Resources" / CHROMIUM_DIR
     if chromium_dir.is_dir() and not any(chromium_dir.iterdir()):
         chromium_dir.rmdir()

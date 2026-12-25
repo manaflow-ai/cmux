@@ -1,6 +1,6 @@
 #if os(iOS)
-import CmuxScreenKit
-import SwiftUI
+public import CmuxScreenKit
+public import SwiftUI
 
 /// One-tap Mac shortcuts under the session toolbar (Spotlight, Mission
 /// Control, the app switcher, editing keys), sent as key chords. Pass your
@@ -57,7 +57,7 @@ public struct MacShortcutsBar: View {
             HStack(spacing: 6) {
                 ForEach(shortcuts) { shortcut in
                     Button {
-                        ScreenKitHaptics.impact(.light)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         session.tap(shortcut.key, modifiers: shortcut.modifiers)
                     } label: {
                         Label(shortcut.id, systemImage: shortcut.symbol)

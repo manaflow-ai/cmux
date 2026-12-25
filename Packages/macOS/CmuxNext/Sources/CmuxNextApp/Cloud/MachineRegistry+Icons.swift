@@ -24,7 +24,7 @@ extension MachineRegistry {
     /// a Cloud machine's id, an SSH route (`SSHService.restore`) or a paired
     /// server's host (`ServerReachService.restore`); nil for anything else.
     static func machineID(transport: JSONValue?) -> String? {
-        guard let fields = transport.flatMap(SSHService.fields) else { return nil }
+        guard let fields = transport.flatMap(\.stringFields) else { return nil }
         switch fields["kind"] {
         case "local": return localID
         case "cloud": return fields["machine"]
@@ -56,6 +56,6 @@ extension MachineRegistry {
     /// its header's icon, else a Cloud machine's cloud, else its device's symbol.
     func shellTabIcon(machine machineID: String) -> TabIcon? {
         TabItem.shellMachineIcon(registry: TabUserIcon.shared.icon(icon(machine: machineID), asset: IconAssetImages.shared.tabIcon(owner: local)),
-                                 isCloud: session(machineID) != nil, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
+                                 isCloud: false, deviceSymbol: anyDaemon(machine: machineID)?.store.identity?.machineSymbol)
     }
 }

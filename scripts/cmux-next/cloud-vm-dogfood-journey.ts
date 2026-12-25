@@ -130,6 +130,7 @@ if (useSession) {
 }
 const bearer = sessionAuth ? sessionAuth.access : useService ? serviceKey : tenantKey;
 const teamHeaders: Record<string, string> = sessionAuth ? { "x-cmux-team-id": sessionAuth.team } : useService ? { "x-cmux-team-id": serviceTeam } : {};
+const cliTeam = sessionAuth?.team ?? (useService ? serviceTeam : "");
 if (bearer === "") {
   console.error("needs CMUX_VM_SMOKE_API_KEY, or CMUX_VM_SMOKE_SERVICE_KEY with CMUX_VM_SMOKE_SERVICE_TEAM, or --auth session");
   process.exit(2);
@@ -403,7 +404,7 @@ function cli(args: string[], timeoutMs = 5 * 60_000): Promise<{ code: number; st
   const startedAt = performance.now();
   return new Promise((resolve) => {
     const child = spawn(cliPath, cliArgv(args), {
-      env: { ...process.env, CMUX_VM_BASE_URL: origin.origin, CMUX_VM_API_KEY: bearer, ...(useService ? { CMUX_VM_TEAM_ID: serviceTeam } : {}) },
+      env: { ...process.env, CMUX_VM_BASE_URL: origin.origin, CMUX_VM_API_KEY: bearer, ...(cliTeam !== "" ? { CMUX_VM_TEAM_ID: cliTeam } : {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

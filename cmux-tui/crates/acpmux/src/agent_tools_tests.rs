@@ -250,10 +250,10 @@ fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     assert_eq!(env["ACPMUX_SESSION_ID"], "own-chat");
     assert_eq!(env[crate::cloud_repo_mcp::SESSION_ENV], "own-chat");
     assert_eq!(
-        env[crate::hub::person::CALLER_TOKEN_ENV],
-        crate::hub::person::caller_token("own-chat")
+        env[crate::person_tokens::CALLER_TOKEN_ENV],
+        crate::person_tokens::caller_token("own-chat")
     );
-    assert_eq!(env[crate::hub::person::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
+    assert_eq!(env[crate::person_tokens::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
     assert_eq!(env["CMUX_BIN"], "/bin/cmux");
 }
 
@@ -390,56 +390,25 @@ fn the_github_status_server_reaches_every_harness_kind() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The Chief's engine file reaches only the `cmux` server (its `cloud_computer` default machine),
-/// and a daemon's own value never does.
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn the_chief_engine_file_reaches_only_the_cmux_server() {
-    let server = |name: &str, env: Vec<(String, String)>| super::McpServer {
-        name: name.to_owned(),
-        command: "x".into(),
-        args: vec![],
-        env,
-    };
-    let stale = vec![(super::CHIEF_ENGINE_ENV.to_owned(), "/stale/engine.json".to_owned())];
-    let tools = super::AgentTools {
-        servers: vec![server("cmux", stale.clone()), server("cmux-cua", stale)],
-        cmux_for_agents: true,
-        ..Default::default()
-    };
-    let env = std::collections::BTreeMap::from([(
-        super::CHIEF_ENGINE_ENV.to_owned(),
-        "/chief/optchat/engine.json".to_owned(),
-    )]);
-    let scoped = tools.clone().scoped(&env);
-    let engine = |s: &super::McpServer| {
-        s.env
-            .iter()
-            .filter(|(k, _)| k == super::CHIEF_ENGINE_ENV)
-            .map(|(_, v)| v.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(engine(&scoped.servers[0]), ["/chief/optchat/engine.json"]);
-    assert!(engine(&scoped.servers[1]).is_empty());
-    let unset = tools.scoped(&std::collections::BTreeMap::new());
-    assert!(unset.servers.iter().all(|s| engine(s).is_empty()));
-}
+#[path = "agent_tools_chief_tests.rs"]
+mod chief;
 
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
+fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-rich-output").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-chat/SKILL.md").is_file());
-    assert!(!off.join("skills/cmux-chat").exists());
+    assert!(on.join("skills/cmux-rich-output/SKILL.md").is_file());
+    let gone = ["cmux-chat", "cmux-live", "cmux-ui-preview", "cmux-quota"];
+    assert!(gone.iter().all(|k| !on.join("skills").join(k).exists()));
+    assert!(!off.join("skills/cmux-rich-output").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
-/// A chat without computer use or the secrets server is not told about their skills: the
-/// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
-/// as the full plugin had it), and the tool rows and context sources say the same.
+/// A chat without computer use or the secrets server omits `cmux-computer-use` and `cmux-sudo`
+/// from the fitted plugin, tool rows, and context sources while keeping the remaining skills.
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
@@ -468,25 +437,21 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "agents", "cmux-rich-output"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
+    assert!(!fit.join("skills/cmux-chat").exists());
     assert!(!fit.join("hooks/hooks.json").exists());
     let rows: Vec<_> = without.tool_rows(true, true).into_iter().map(|r| r.id).collect();
     assert!(rows.contains(&"skill:cmux:cmux-browser".to_owned()), "{rows:?}");
     assert!(
-        !rows.iter().any(|r| r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo")),
+        !rows.iter().any(|r| {
+            r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo") || r.ends_with("cmux-chat")
+        }),
         "{rows:?}"
     );
     let parts: Vec<_> = without.context_parts(true).into_iter().map(|p| p.id).collect();
     assert!(!parts.iter().any(|p| p == "cmux-source-skill-cmux-cmux-computer-use"), "{parts:?}");
-    // A plugin without the chat skill (`agents.guidance.claude` off) stays without it.
-    let no_chat = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
-    let fit = super::AgentTools { plugin_dir: Some(no_chat), ..without }.fit_skills();
-    let fit = fit.plugin_dir.unwrap();
-    assert!(
-        !fit.join("skills/cmux-chat").exists() && !fit.join("skills/cmux-computer-use").exists()
-    );
 }
 
 /// The composer's Cloud options choose a chat's hosted MCP servers (`hosted_mcp_select.rs`):
@@ -951,7 +916,10 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     for json in [Some(r#"{"agents": {"cmuxMcp": "off"}}"#), Some(r#"{"agents.cmuxMcp": "off"}"#)] {
         let names = names(json, &none);
         assert!(!names.contains(&"cmux".to_owned()), "{json:?}: {names:?}");
-        assert!(names.contains(&crate::acpmux_mcp::SERVER_NAME.to_owned()), "{json:?}: {names:?}");
+        assert!(
+            names.contains(&crate::acpmux_mcp_names::SERVER_NAME.to_owned()),
+            "{json:?}: {names:?}"
+        );
         let chief = std::collections::BTreeMap::from([(
             super::MCP_TOOLS_ENV.to_owned(),
             super::CHIEF_TURN_TOOLS.to_owned(),
@@ -1029,7 +997,7 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1120,7 +1088,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1128,7 +1096,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
     let argv = vec![codex.to_string_lossy().into_owned(), "app-server".to_owned()];
     let names = |cwd: Option<&std::path::Path>| {
         let codex = cwd.map(|cwd| super::CodexLaunch { cwd, argv: &argv, answer: None });
-        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex)
+        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex, None)
             .as_array()
             .unwrap()
             .iter()
@@ -1310,6 +1278,48 @@ fn codex_is_asked_once_per_launch_and_again_by_the_next() {
     assert_eq!(calls(), 2);
 }
 
+/// An ACP adapter launch (not `codex app-server`) is answered by the codex it runs: the profile's
+/// `CODEX_PATH` (a Chief turn's preset names the Chief's own codex there), not only a `codex` on
+/// PATH or the managed one. With no other codex on the machine the launch had no answer, so a
+/// Chief turn on the adapter lost its `cmux` server (base red `a_chief_turn_gets_cmux_and_folded_
+/// acpmux_tools`, 2026-12-06).
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn an_adapter_launch_asks_the_codex_its_profile_names() {
+    use crate::codex_cmux_entry::CmuxEntry;
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let codex = fake_codex(root.path());
+    // Another codex on the launch's PATH, which must not be the one asked.
+    let other = root.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let on_path = fake_codex(&other);
+    codex_answers(&other, Some("http"));
+    let path = format!("{}:/usr/bin:/bin", on_path.parent().unwrap().display());
+    // A stand-in adapter, as a profile names one.
+    let argv = vec!["python3".to_owned(), "adapter.py".to_owned()];
+    let mut env = std::collections::BTreeMap::from([
+        ("CODEX_PATH".to_owned(), codex.to_string_lossy().into_owned()),
+        ("PATH".to_owned(), path),
+    ]);
+    // No `Default` for `&Path`; each field is the case under test.
+    let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: None }; // struct-literal-ok
+    let entry = super::persons_cmux_entry_under(false, launch, &env);
+    assert_eq!(entry, CmuxEntry::None, "the profile's codex answered: no `cmux` of its own");
+    assert!(!entry.skips(), "a sure answer keeps cmux's server");
+    let calls = std::fs::read_to_string(root.path().join("calls")).unwrap_or_default();
+    assert_eq!(calls.trim(), "mcp get cmux --json", "asked with no options: {calls}");
+    assert!(!other.join("calls").exists(), "the codex on PATH was not asked");
+    codex_answers(root.path(), Some("http"));
+    assert!(super::persons_cmux_entry_under(false, launch, &env).is_http());
+    // Without `CODEX_PATH` the `codex` on the launch's PATH answers, as before.
+    env.remove("CODEX_PATH");
+    codex_answers(root.path(), Some("/opt/x"));
+    assert!(super::persons_cmux_entry_under(false, launch, &env).is_http());
+    assert!(other.join("calls").exists());
+}
+
 /// One start asks Codex once, off the runtime (`warm_codex_answer`), and everything the start
 /// reads shares that answer: its tool rows, its `mcpServers`, the person's entry env keys.
 #[cfg(acpmux_tests_rest)]
@@ -1332,7 +1342,7 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&answer) };
     let tools = super::AgentTools::default();
     let _ = tools.clone().without_cmux_beside_an_http_entry(launch, &env);
-    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch));
+    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch), None);
     assert!(super::person_entry_env(&servers, launch, &env, "s-1").is_some());
     let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
@@ -1431,93 +1441,9 @@ fn an_agent_switched_off_gets_the_answer_off() {
     assert!(tools.scoped(&off).servers.is_empty());
 }
 
-/// acpmux's own servers' instructions go in Claude Code's appended system prompt, the prefix
-/// every chat shares in the prompt cache, and the servers leave them out of `initialize`, so a
-/// chat reads them once. The text never names the session: two chats in two folders get the same
-/// bytes, or the shared system prompt cache would break for every new chat.
 #[cfg(acpmux_tests_rest)]
-#[test]
-fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
-    let root = std::env::temp_dir().join(format!("acpmux-mcp-prompt-{}", uuid::Uuid::now_v7()));
-    std::fs::create_dir_all(&root).unwrap();
-    let inputs = super::Inputs {
-        acpmux: Some(crate::self_command::SelfCommand::new(
-            std::path::PathBuf::from("/usr/local/lib/cmux/cmux-tui"),
-            vec!["acp".into()],
-        )),
-        secrets: true,
-        offers: true,
-        subsessions: true,
-        forum: true,
-        ..memory_inputs(&root, None)
-    };
-    let chat = |session: &str, cwd: &std::path::Path| {
-        let mut tools = resolve(&inputs).for_session(session).folded();
-        let prompt = tools.instructions_in_prompt();
-        (tools.via_gateway_on(None, session, cwd), prompt)
-    };
-    let (tools, one) = chat("01a2-chat-one", &root.join("repo-a"));
-    let (_, two) = chat("01a2-chat-two", &root.join("repo-b"));
-    let one = one.expect("no instructions moved");
-    assert_eq!(Some(&one), two.as_ref(), "two chats' appended prompts differ");
-    assert!(!one.contains("01a2-chat") && !one.contains("repo-"), "{one}");
-    assert!(one.starts_with(super::INSTRUCTIONS_HEADING), "{one}");
-    let at = |name: &str| one.find(&format!("## {name}\n")).unwrap_or_else(|| panic!("{one}"));
-    assert!(at("acpmux") < at("cmux-sessions") && at("cmux-sessions") < at("cmux-subsessions"));
-    assert!(one.contains(crate::offer_mcp::INSTRUCTIONS), "{one}");
-    assert!(one.contains(&crate::subsession_mcp::instructions()), "{one}");
-    assert!(one.contains("with bg_start"), "{one}");
-    // The servers with instructions are told they are in the prompt; the rest keep their env.
-    let flag = |name: &str| {
-        let server = tools.servers.iter().find(|s| s.name == name).unwrap();
-        server
-            .env
-            .iter()
-            .any(|(k, v)| k == crate::tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV && v == "1")
-    };
-    assert!(flag("acpmux") && flag("cmux-sessions") && flag("cmux-subsessions"));
-    assert!(!flag(crate::forum_mcp::SERVER_NAME) && !flag(crate::secret_mcp::SERVER_NAME));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// Behind the `cmux` server (code mode) acpmux's servers are its upstreams, whose instructions
-/// it relays itself: none move, and nothing is told to leave them out.
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn folded_servers_keep_their_instructions() {
-    let server = |name: &str, word: &str| super::McpServer {
-        name: name.to_owned(),
-        command: "x".into(),
-        args: vec![word.to_owned()],
-        env: vec![],
-    };
-    let mut tools = super::AgentTools {
-        servers: vec![server("cmux", "mcp"), server(crate::offer_mcp::SERVER_NAME, "offer-mcp")],
-        cmux_for_agents: true,
-        ..Default::default()
-    }
-    .folded();
-    let before = tools.clone();
-    assert_eq!(tools.instructions_in_prompt(), None);
-    assert_eq!(tools, before);
-}
-
-/// The moved text joins the one appended system prompt Claude Code reads (it takes only the
-/// last `--append-system-prompt`), after what is there; a file or `=` form is left alone.
-#[cfg(acpmux_tests_rest)]
-#[test]
-fn the_moved_instructions_join_the_last_appended_prompt() {
-    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
-    let mut args = words(&["--append-system-prompt", "rules", "--model", "m"]);
-    super::append_system_prompt(&mut args, "MCP");
-    assert_eq!(args, words(&["--append-system-prompt", "rules\n\nMCP", "--model", "m"]));
-    let mut args = words(&["--model", "m"]);
-    super::append_system_prompt(&mut args, "MCP");
-    assert_eq!(args, words(&["--model", "m", "--append-system-prompt", "MCP"]));
-    assert!(super::takes_appended_prompt(&words(&["--append-system-prompt", "x"])));
-    assert!(!super::takes_appended_prompt(&words(&["--append-system-prompt-file", "f"])));
-    assert!(!super::takes_appended_prompt(&words(&["--append-system-prompt=x"])));
-}
+#[path = "agent_tools_instructions_tests.rs"]
+mod instructions;
 
 #[cfg(acpmux_tests_rest)]
 #[test]

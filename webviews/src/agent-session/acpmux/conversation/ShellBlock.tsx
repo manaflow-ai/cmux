@@ -8,6 +8,7 @@
 // the reader scrolled up. By default the output wraps its long lines down under their start, but a
 // table keeps each printed row on its own line, columns aligned, its right edge fading while more
 // lies past (blockWrap.ts `outputWraps`); Wrap lines flips every output block the other way.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { cornerAction } from "./cornerActions";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
@@ -34,6 +35,9 @@ export function ShellBlock({
   footer,
   live = false,
   took,
+  pending = false,
+  reserve = false,
+  holdExit = false,
 }: {
   id?: string;
   /** Bumped when Find in Chat reveals the call: shows the whole output, not only its end. */
@@ -51,6 +55,15 @@ export function ShellBlock({
   live?: boolean;
   /** How long the finished command took ("4.2s", "1h 4m 3s"), beside the label; its row draws no time. */
   took?: string;
+  /** Its output is being read (a background task's, backgroundTaskOutput.ts): a quiet placeholder in
+   *  the output box until it comes. */
+  pending?: boolean;
+  /** The output box keeps the height a cut output fills (eight lines), whatever comes, so output
+   *  landing in a card drawn before it never moves the rows under it. */
+  reserve?: boolean;
+  /** The exit code's line stands, empty, until a code comes: a failed task's code read later lands
+   *  in it instead of pushing the output down. */
+  holdExit?: boolean;
 }) {
   const t = useT();
   const raw = useOutput(output, reveal);
@@ -106,13 +119,15 @@ export function ShellBlock({
         </span>
       </div>
       {rest && <ShellCommand command={rest} />}
-      {exitCode !== undefined && exitCode !== 0 && (
+      {exitCode !== undefined && exitCode !== 0 ? (
         // Between the command and its output, in the error tone, as Claude Code desktop opens a
         // failed call ("$ ls fixtures", "Exit code 1", then what it printed). The block's own words,
         // not the output: Find in Chat does not count them (chatFind.ts).
         <div className="cv-shell__exit" data-find-skip>
           {t("shell.exit", { code: exitCode })}
         </div>
+      ) : (
+        holdExit && <div className="cv-shell__exit" data-held="" aria-hidden="true" />
       )}
       {/* Empty (a command with no output yet), it draws nothing (conversation.css). */}
       <pre
@@ -121,6 +136,8 @@ export function ShellBlock({
         data-wrap={wrap}
         data-preview={preview.attribute}
         data-live={live || undefined}
+        data-reserve={reserve || undefined}
+        aria-busy={pending || undefined}
         {...SIDEWAYS_SCROLLER}
       >
         {marked && (
@@ -136,6 +153,13 @@ export function ShellBlock({
               startLine={shownStartLine}
               lineWindow={preview.cut && !live ? lineWindow : undefined}
             />
+          </span>
+        ) : pending ? (
+          // Three faint bars where the output will print; no words to read or find.
+          <span className="cv-shell__pending" aria-hidden="true" data-find-skip="">
+            <span />
+            <span />
+            <span />
           </span>
         ) : null}
       </pre>
@@ -208,23 +232,28 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
     const view = box.ownerDocument.defaultView;
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
-    const first = box.querySelector(".cv-shell__output");
-    const watched = new Set<Element>(first ? [first] : []);
-    const watchOutput = () => {
-      const output = box.querySelector(".cv-shell__output");
-      if (output && !watched.has(output)) {
-        watched.add(output);
-        sized.observe(output);
-      }
-      measure();
+    const stops = new Map<Element, () => void>();
+    const watchNode = (node: Element | null) => {
+      if (!node || stops.has(node)) return;
+      stops.set(node, observeElementResize(node, measure));
     };
-    const sized = new view.ResizeObserver(measure);
-    const changed = new view.MutationObserver(watchOutput);
-    sized.observe(box);
-    if (first) sized.observe(first);
+    watchNode(box);
+    watchNode(box.querySelector(".cv-shell__output"));
+    const changed = new view.MutationObserver(() => {
+      const output = box.querySelector(".cv-shell__output");
+      for (const [el, stop] of stops) {
+        if (el !== box && el !== output) {
+          stop();
+          stops.delete(el);
+        }
+      }
+      watchNode(output);
+      measure();
+    });
     changed.observe(box, { childList: true });
     return () => {
-      sized.disconnect();
+      for (const stop of stops.values()) stop();
+      stops.clear();
       changed.disconnect();
     };
   }, [ref, watching]);
@@ -240,7 +269,12 @@ function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): 
 /// one lookup of the output and one assignment.
 function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, following: boolean) {
   const away = useRef(false);
-  const watch = useRef<{ resize: ResizeObserver; output: Element | null } | null>(null);
+  const watch = useRef<{
+    onResize: () => (() => void) | undefined;
+    stopBox: () => void;
+    output: Element | null;
+    stopOutput: (() => void) | null;
+  } | null>(null);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || !following) return;
@@ -250,15 +284,24 @@ function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, foll
     box.addEventListener("scroll", onScroll, { passive: true });
     const view = box.ownerDocument.defaultView;
     if (view?.ResizeObserver) {
-      const resize = new view.ResizeObserver(() => {
-        if (!away.current) box.scrollTop = box.scrollHeight;
-      });
-      resize.observe(box);
-      watch.current = { resize, output: null };
+      const onResize = () => {
+        if (away.current) return undefined;
+        const nextTop = box.scrollHeight;
+        return () => {
+          if (!away.current) box.scrollTop = nextTop;
+        };
+      };
+      watch.current = {
+        onResize,
+        stopBox: observeElementResize(box, onResize),
+        output: null,
+        stopOutput: null,
+      };
     }
     return () => {
       box.removeEventListener("scroll", onScroll);
-      watch.current?.resize.disconnect();
+      watch.current?.stopOutput?.();
+      watch.current?.stopBox();
       watch.current = null;
     };
   }, [ref, following]);
@@ -268,8 +311,8 @@ function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, foll
     const current = watch.current;
     const output = box.querySelector(".cv-shell__output");
     if (current && output !== current.output) {
-      if (current.output) current.resize.unobserve(current.output);
-      if (output) current.resize.observe(output);
+      current.stopOutput?.();
+      current.stopOutput = output ? observeElementResize(output, current.onResize) : null;
       current.output = output;
     }
     if (!away.current) box.scrollTop = box.scrollHeight;

@@ -1,6 +1,6 @@
 // Nothing animates out of the view (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1:
 // "inside the view only"; hq#18682). Leo, 2026-11-22: "your chat folds or whatever, i scroll down,
-// some bullshit ABOVE folds...? and plays an animation!? so there's some bullshit animation where i
+// some nonsense ABOVE folds...? and plays an animation!? so there's some nonsense animation where i
 // dont expect it to be, which is horrendous."
 //
 // The transcript's overscan mounts up to four viewports of rows the reader cannot see, and each row's
@@ -15,6 +15,7 @@
 // here. What is asserted is which motions were finished, never any timing.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { MOTION_MS } from "../src/motion/scale.generated";
 import { endOffscreenMotion, outOfView } from "../src/agent-session/acpmux/conversation/offscreenMotion";
 
 /// A stand-in for one of the engine's animations: everything offscreenMotion.ts reads of it, and a
@@ -499,6 +500,516 @@ test("the commits of one frame have their motions read once, in that frame, not 
     expect(reads).toBe(10);
   } finally {
     proto.getAnimations = motionsOf;
+    stop();
+    sheet.close();
+  }
+});
+
+test("historical rows matching no finite stylesheet animation skip getAnimations; animated mounts and class changes still finish", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const style = sheet.window.document.createElement("style");
+  style.textContent = `
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+    .cv-fade-word { animation-name: word-in; animation-duration: ${MOTION_MS.micro}ms; }
+    .cv-spinner { animation: spin 800ms linear infinite; }
+  `;
+  sheet.window.document.head.append(style);
+
+  const doc = sheet.window.document;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  let docReads = 0;
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+  let elReads = 0;
+  const origElGet = sheet.window.Element.prototype.getAnimations;
+  sheet.window.Element.prototype.getAnimations = function (this: Element, opts?: GetAnimationsOptions) {
+    elReads += 1;
+    return origElGet.call(this, opts);
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // Mounting 20 plain historical rows and an infinite spinner triggers zero getAnimations calls.
+    for (let i = 0; i < 20; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -3000 + i * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -3000 + i * 60, height: 20 });
+    }
+    const spinRow = sheet.add(sheet.scroller, "acpmux-row", { top: -800, height: 60 });
+    const spinner = sheet.add(spinRow, "cv-spinner", { top: -800, height: 20 });
+    active.push({ animation: sheet.loop(), target: spinner });
+    await sheet.flush();
+    expect(docReads).toBe(0);
+    expect(elReads).toBe(0);
+
+    // A row with a stylesheet finite animation still triggers one document.getAnimations() scan and finishes.
+    const entering = sheet.add(sheet.scroller, "acpmux-row acpmux-row--enter", { top: -600, height: 60 });
+    const enterAnim = sheet.fade();
+    active.push({ animation: enterAnim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+    expect(elReads).toBe(0);
+    expect(enterAnim.finished).toBe(1);
+
+    // A descendant matching a stylesheet finite animation finishes too.
+    const hostRow = sheet.add(sheet.scroller, "acpmux-row", { top: -500, height: 60 });
+    const word = sheet.add(hostRow, "cv-fade-word", { top: -500, height: 20 });
+    const wordAnim = sheet.fade();
+    active.push({ animation: wordAnim, target: word });
+    await sheet.flush();
+    expect(wordAnim.finished).toBe(1);
+
+    // Inline style animation still finishes.
+    const inlineRow = sheet.add(sheet.scroller, "acpmux-row", { top: -400, height: 60 });
+    inlineRow.setAttribute("style", "top: -400px; height: 60px; animation: fade 200ms");
+    const inlineAnim = sheet.fade();
+    active.push({ animation: inlineAnim, target: inlineRow });
+    await sheet.flush();
+    expect(inlineAnim.finished).toBe(1);
+
+    // A class mutation starting a CSS transition on an existing row is never skipped.
+    const plainRow = sheet.add(sheet.scroller, "acpmux-row", { top: -300, height: 60 });
+    await sheet.flush();
+    const readsBeforeClass = docReads;
+    const rollAnim = sheet.roll();
+    active.push({ animation: rollAnim, target: plainRow });
+    plainRow.classList.add("acpmux-row--working");
+    await sheet.flush();
+    expect(docReads).toBe(readsBeforeClass + 1);
+    expect(rollAnim.finished).toBe(1);
+
+    // An infinite animation firing animationstart forces zero getBoundingClientRect calls.
+    const proto = sheet.window.HTMLElement.prototype;
+    const origRect = proto.getBoundingClientRect;
+    let rectReads = 0;
+    proto.getBoundingClientRect = function (this: HTMLElement) {
+      rectReads += 1;
+      return origRect.call(this);
+    };
+    try {
+      sheet.plays(spinner, sheet.loop());
+      spinner.dispatchEvent(new sheet.window.Event("animationstart", { bubbles: true }));
+      expect(rectReads).toBe(0);
+    } finally {
+      proto.getBoundingClientRect = origRect;
+    }
+  } finally {
+    sheet.window.Element.prototype.getAnimations = origElGet;
+    stop();
+    sheet.close();
+  }
+});
+
+test("large stylesheets defer CSSOM animation scan past initial load, then cache per sheet for flings", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  const bigStyle = doc.createElement("style");
+  const rules: string[] = [];
+  for (let i = 0; i < 240; i += 1) rules.push(`.bench-rule-${i} { color: red; }`);
+  rules.push(`.acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }`);
+  bigStyle.textContent = rules.join("\n");
+  doc.head.append(bigStyle);
+
+  let docReads = 0;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // First load: >200 uncached rules defers the CSSOM scan past first paint, falling back
+    // conservatively to one document.getAnimations() pass on the initial load frame.
+    const row1 = sheet.add(sheet.scroller, "acpmux-row", { top: -600, height: 60 });
+    sheet.add(row1, "acpmux-row__line", { top: -600, height: 20 });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Flush the post-paint deferred CSSOM scan (next rAF + setTimeout(0)) to populate the cache.
+    await sheet.flush();
+
+    // Subsequent historical row mounts now hit the cached selector with zero getAnimations calls.
+    for (let i = 0; i < 10; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -2000 + i * 60, height: 60 });
+      sheet.add(row, "acpmux-row__line", { top: -2000 + i * 60, height: 20 });
+    }
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Appending a small dynamic <style> reuses the cached big sheet and still skips plain rows.
+    const dynStyle = doc.createElement("style");
+    dynStyle.textContent = ".dynamic-plain { opacity: 1; }";
+    doc.head.append(dynStyle);
+    const row2 = sheet.add(sheet.scroller, "acpmux-row", { top: -900, height: 60 });
+    sheet.add(row2, "acpmux-row__line", { top: -900, height: 20 });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+
+    // Real finite animations on newly mounted rows still finish offscreen.
+    const entering = sheet.add(sheet.scroller, "acpmux-row acpmux-row--enter", { top: -700, height: 60 });
+    const anim = sheet.fade();
+    active.push({ animation: anim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(2);
+    expect(anim.finished).toBe(1);
+  } finally {
+    stop();
+    sheet.close();
+  }
+});
+
+test("animation: none rules (including Chromium shorthand serialization and universal *) never cause selector churn on historical mounts", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  const style = doc.createElement("style");
+  style.textContent = `
+    :root[data-agent-motion="off"] * { animation: none; }
+    .cv-worked .cv-command__bg { animation: none; }
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+  `;
+  doc.head.append(style);
+
+  // Emulate Chromium CSSOM serialization for `animation: none`: `animationName === "none"` while
+  // `animation` shorthand serializes as `"auto ease 0s 1 normal none running none"`.
+  const cssSheet = doc.styleSheets[0]!;
+  for (let i = 0; i < cssSheet.cssRules.length; i += 1) {
+    const rule = cssSheet.cssRules[i] as CSSStyleRule;
+    if (rule.selectorText?.includes("cv-command__bg") || rule.selectorText?.includes("data-agent-motion")) {
+      Object.defineProperty(rule.style, "animationName", { configurable: true, get: () => "none" });
+      Object.defineProperty(rule.style, "animation", {
+        configurable: true,
+        get: () => "auto ease 0s 1 normal none running none",
+      });
+    }
+  }
+
+  let docReads = 0;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  const elProto = sheet.window.Element.prototype;
+  const origMatches = elProto.matches;
+  const origQuerySelector = elProto.querySelector;
+  const origQuerySelectorAll = elProto.querySelectorAll;
+  let matchesCalls = 0;
+  let queryCalls = 0;
+  try {
+    // Prime the index with one row mount before counting steady-state fling calls.
+    sheet.add(sheet.scroller, "acpmux-row", { top: -1200, height: 60 });
+    await sheet.flush();
+
+    elProto.matches = function (this: Element, selector: string) {
+      matchesCalls += 1;
+      return origMatches.call(this, selector);
+    } as typeof elProto.matches;
+    elProto.querySelector = function (this: Element, selector: string) {
+      queryCalls += 1;
+      return origQuerySelector.call(this, selector);
+    };
+    elProto.querySelectorAll = function (this: Element, selector: string) {
+      queryCalls += 1;
+      return origQuerySelectorAll.call(this, selector);
+    };
+
+    const mounted: HTMLElement[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const row = sheet.add(sheet.scroller, "acpmux-row", { top: -3000 + i * 60, height: 60 });
+      const body = sheet.add(row, "cv-worked", { top: -3000 + i * 60, height: 40 });
+      sheet.add(body, "cv-command__bg", { top: -3000 + i * 60, height: 20 });
+      mounted.push(row);
+    }
+    await sheet.flush();
+    for (const row of mounted) row.remove();
+    await sheet.flush();
+
+    expect(docReads).toBe(0);
+    expect(matchesCalls).toBe(0);
+    expect(queryCalls).toBe(0);
+  } finally {
+    elProto.matches = origMatches;
+    elProto.querySelector = origQuerySelector;
+    elProto.querySelectorAll = origQuerySelectorAll;
+    stop();
+    sheet.close();
+  }
+});
+
+test("subject-indexed finite-animation lookup avoids querySelector on fling rows while catching class, attr, tag, and inline animations", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  const style = doc.createElement("style");
+  style.textContent = `
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+    :where([data-enter]:not([data-presence])) { animation: ui-enter ${MOTION_MS.micro}ms ease-out both; }
+    .cv-worked--live[data-roll="odd"] > .cv-worked__count { animation: cv-roll-in-odd ${MOTION_MS.standard}ms ease-out both; }
+    .cv-table-block.cv-enter tbody tr { animation: cv-enter-fade ${MOTION_MS.standard}ms ease-out backwards; }
+    .cv-spinner { animation: cv-spin 800ms linear infinite; }
+  `;
+  doc.head.append(style);
+
+  let docReads = 0;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  const elProto = sheet.window.Element.prototype;
+  const origMatches = elProto.matches;
+  const origQuerySelector = elProto.querySelector;
+  let matchesCalls = 0;
+  let queryCalls = 0;
+  try {
+    // Prime index.
+    sheet.add(sheet.scroller, "acpmux-row", { top: -1500, height: 60 });
+    await sheet.flush();
+
+    elProto.matches = function (this: Element, selector: string) {
+      matchesCalls += 1;
+      return origMatches.call(this, selector);
+    } as typeof elProto.matches;
+    elProto.querySelector = function (this: Element, selector: string) {
+      queryCalls += 1;
+      return origQuerySelector.call(this, selector);
+    };
+
+    // Mount 25 historical rows with non-live `.cv-worked__count` and plain prose: zero querySelector
+    // and zero getAnimations; matches only runs for the specific candidate `.cv-worked__count`.
+    for (let i = 0; i < 25; i += 1) {
+      // Build the row subtree detached before appending to the scroller, matching React virtualized mounts.
+      const row = doc.createElement("div");
+      row.className = "acpmux-row";
+      row.style.top = `${-4000 + i * 60}px`;
+      row.style.height = "60px";
+      const prose = sheet.add(row, "cv-prose", { top: -4000 + i * 60, height: 20 });
+      sheet.add(prose, "cv-p", { top: -4000 + i * 60, height: 20 });
+      const worked = sheet.add(row, "cv-worked", { top: -4000 + i * 60, height: 20 });
+      sheet.add(worked, "cv-worked__count", { top: -4000 + i * 60, height: 20 });
+      sheet.scroller.append(row);
+    }
+    await sheet.flush();
+    expect(queryCalls).toBe(0);
+    expect(docReads).toBe(0);
+    expect(matchesCalls).toBe(25);
+
+    // Real finite animations across class, attribute, tag-with-ancestor, and inline style all finish.
+    const rowAttr = sheet.add(sheet.scroller, "acpmux-row", { top: -800, height: 60 });
+    const enterChild = sheet.add(rowAttr, "cv-card", { top: -800, height: 20 });
+    enterChild.setAttribute("data-enter", "");
+    const attrAnim = sheet.fade();
+    active.push({ animation: attrAnim, target: enterChild });
+
+    const rowRoll = sheet.add(sheet.scroller, "acpmux-row", { top: -700, height: 60 });
+    const liveWorked = sheet.add(rowRoll, "cv-worked--live", { top: -700, height: 20 });
+    liveWorked.setAttribute("data-roll", "odd");
+    const rollCount = sheet.add(liveWorked, "cv-worked__count", { top: -700, height: 20 });
+    const rollAnim = sheet.fade();
+    active.push({ animation: rollAnim, target: rollCount });
+
+    const rowTable = sheet.add(sheet.scroller, "acpmux-row", { top: -600, height: 60 });
+    const tableBlock = sheet.add(rowTable, "cv-table-block cv-enter", { top: -600, height: 40 });
+    const table = doc.createElement("table");
+    const tbody = doc.createElement("tbody");
+    const tr = doc.createElement("tr");
+    tbody.append(tr);
+    table.append(tbody);
+    tableBlock.append(table);
+    const trAnim = sheet.fade();
+    active.push({ animation: trAnim, target: tr });
+
+    await sheet.flush();
+    expect(queryCalls).toBe(0);
+    expect(attrAnim.finished).toBe(1);
+    expect(rollAnim.finished).toBe(1);
+    expect(trAnim.finished).toBe(1);
+  } finally {
+    elProto.matches = origMatches;
+    elProto.querySelector = origQuerySelector;
+    stop();
+    sheet.close();
+  }
+});
+
+test("active scroll frames coalesce transitionrun/animationstart to post-paint with zero synchronous layout, and non-paint/infinite events skip getAnimations", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  const style = doc.createElement("style");
+  style.textContent = `
+    .cv-spinner { animation: cv-spin 800ms linear infinite; }
+    .acpmux-row--enter { animation: row-in ${MOTION_MS.standard}ms ease-out; }
+  `;
+  doc.head.append(style);
+
+  const offRow = sheet.add(sheet.scroller, "acpmux-row", { top: 600, height: 60 });
+  const offActions = sheet.add(offRow, "cv-turn-actions", { top: 620, height: 20 });
+  const offTime = sheet.add(offRow, "cv-turn-time", { top: 620, height: 20 });
+  const onRow = sheet.add(sheet.scroller, "acpmux-row", { top: 100, height: 60 });
+  const onActions = sheet.add(onRow, "cv-turn-actions", { top: 120, height: 20 });
+  const spinRow = sheet.add(sheet.scroller, "acpmux-row", { top: 700, height: 60 });
+  const spinner = sheet.add(spinRow, "cv-spinner", { top: 700, height: 20 });
+
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  let docReads = 0;
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+  let elReads = 0;
+  const origElGet = sheet.window.Element.prototype.getAnimations;
+  sheet.window.Element.prototype.getAnimations = function (this: Element, opts?: GetAnimationsOptions) {
+    elReads += 1;
+    return origElGet.call(this, opts);
+  };
+  const proto = sheet.window.HTMLElement.prototype;
+  const origRect = proto.getBoundingClientRect;
+  let rectReads = 0;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    rectReads += 1;
+    return origRect.call(this);
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // Prime the stylesheet index once so `infiniteOnlyNames` knows `cv-spin`.
+    sheet.add(sheet.scroller, "acpmux-row", { top: -1000, height: 60 });
+    await sheet.flush();
+    docReads = 0;
+    elReads = 0;
+    rectReads = 0;
+
+    // 1. Even while idle, non-paint transitionrun (`height`) and infinite-only animationstart (`cv-spin`)
+    // skip `getAnimations` and `getBoundingClientRect` completely.
+    const heightEv = new sheet.window.Event("transitionrun", { bubbles: true });
+    Object.defineProperty(heightEv, "propertyName", { value: "height" });
+    offActions.dispatchEvent(heightEv);
+
+    const spinEv = new sheet.window.Event("animationstart", { bubbles: true });
+    Object.defineProperty(spinEv, "animationName", { value: "cv-spin" });
+    spinner.dispatchEvent(spinEv);
+
+    expect(docReads).toBe(0);
+    expect(elReads).toBe(0);
+    expect(rectReads).toBe(0);
+
+    // 2. During an active scroll frame, multiple hover `transitionrun` events do ZERO synchronous
+    // `getAnimations` or `getBoundingClientRect` calls, then coalesce into one post-paint flat scan.
+    const offActionAnim = sheet.roll();
+    const offTimeAnim = sheet.roll();
+    const onActionAnim = sheet.roll();
+    active.push(
+      { animation: offActionAnim, target: offActions },
+      { animation: offTimeAnim, target: offTime },
+      { animation: onActionAnim, target: onActions },
+    );
+
+    sheet.scroller.dispatchEvent(new sheet.window.Event("scroll"));
+    for (const el of [offActions, offTime, onActions]) {
+      const ev = new sheet.window.Event("transitionrun", { bubbles: true });
+      Object.defineProperty(ev, "propertyName", { value: "opacity" });
+      el.dispatchEvent(ev);
+    }
+
+    // Zero synchronous style/layout work inside the scroll-frame event dispatch!
+    expect(docReads).toBe(0);
+    expect(elReads).toBe(0);
+    expect(rectReads).toBe(0);
+
+    // Flush the frame + post-paint callback: one flat `doc.getAnimations()` finishes offscreen motions
+    // and leaves the visible motion running.
+    await sheet.flush();
+    await sheet.flush();
+    expect(docReads).toBe(1);
+    expect(elReads).toBe(0);
+    expect(offActionAnim.finished).toBe(1);
+    expect(offTimeAnim.finished).toBe(1);
+    expect(onActionAnim.finished).toBe(0);
+  } finally {
+    proto.getBoundingClientRect = origRect;
+    sheet.window.Element.prototype.getAnimations = origElGet;
+    stop();
+    sheet.close();
+  }
+});
+
+test("many stylesheets reuse O(1) head-epoch cache across fling mounts and invalidate when a new style tag is appended", async () => {
+  const sheet = page({ top: 0, height: 300 });
+  const doc = sheet.window.document;
+  for (let i = 0; i < 12; i += 1) {
+    const s = doc.createElement("style");
+    s.textContent = `.many-sheet-${i} { color: red; }`;
+    doc.head.append(s);
+  }
+
+  let docReads = 0;
+  const active: Array<{ animation: ReturnType<typeof sheet.fade>; target: Element }> = [];
+  (doc as unknown as { getAnimations: () => Animation[] }).getAnimations = () => {
+    docReads += 1;
+    return active.map(({ animation, target }) => {
+      Object.assign(animation.effect, { target });
+      return animation as unknown as Animation;
+    });
+  };
+
+  const stop = endOffscreenMotion(sheet.scroller);
+  try {
+    // Prime index on first mount.
+    sheet.add(sheet.scroller, "acpmux-row", { top: -1500, height: 60 });
+    await sheet.flush();
+    expect(docReads).toBe(0);
+
+    // Wrap `cssRules` getter on sheet 0 to verify steady-state mounts do not walk all sheets.
+    const firstSheet = doc.styleSheets[0]!;
+    const origRules = firstSheet.cssRules;
+    let ruleReads = 0;
+    Object.defineProperty(firstSheet, "cssRules", {
+      configurable: true,
+      get() {
+        ruleReads += 1;
+        return origRules;
+      },
+    });
+
+    for (let i = 0; i < 5; i += 1) {
+      sheet.add(sheet.scroller, "acpmux-row", { top: -2000 + i * 60, height: 60 });
+      await sheet.flush();
+    }
+    expect(ruleReads).toBe(0);
+    expect(docReads).toBe(0);
+
+    // Appending a new `<style>` with a finite animation invalidates the cache immediately.
+    const lateStyle = doc.createElement("style");
+    lateStyle.textContent = `.late-enter { animation: late-in ${MOTION_MS.standard}ms ease-out; }`;
+    doc.head.append(lateStyle);
+
+    const entering = sheet.add(sheet.scroller, "acpmux-row late-enter", { top: -900, height: 60 });
+    const anim = sheet.fade();
+    active.push({ animation: anim, target: entering });
+    await sheet.flush();
+    expect(docReads).toBe(1);
+    expect(anim.finished).toBe(1);
+  } finally {
     stop();
     sheet.close();
   }

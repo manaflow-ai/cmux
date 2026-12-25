@@ -19,7 +19,7 @@ fn a_policy_claim_is_believed_only_from_an_unchanged_config_entry() {
     assert_eq!(claim_distrust(&meta, &cfg), None);
     assert!(asks_before_tools(&meta, &cfg));
     // In a mode that skips approvals, a believed claim still does not hold.
-    meta.modes = Some(json!({"currentModeId": "bypassPermissions"}));
+    meta.modes = Some(json!({"currentModeId": "bypassPermissions"}).into());
     assert!(!asks_before_tools(&meta, &cfg));
     meta.modes = None;
     let lane = cfg.harnesses.get_mut("lane").unwrap();
@@ -31,7 +31,7 @@ fn a_policy_claim_is_believed_only_from_an_unchanged_config_entry() {
     assert_eq!(claim_distrust(&meta, &cfg), Some("not_a_config_entry"));
     // No claim at all: nothing to believe.
     meta.harness = "lane".to_owned();
-    meta.agent_capabilities = Some(json!({}));
+    meta.agent_capabilities = Some(json!({}).into());
     assert!(!claims_asks(&meta));
 }
 
@@ -87,7 +87,7 @@ fn gemini_permission_modes_keep_local_policy_and_explicit_launch_choices() {
 
 #[tokio::test]
 async fn gemini_permission_modes_settle_and_switch_through_the_harness() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"gemini": {
             "argv": ["python3", fake], "family": "gemini",
@@ -239,7 +239,7 @@ fn a_refused_chat_says_its_fix_and_is_not_started_again_until_it_changes() {
     let e = require_enforced_as(&meta, &cfg, true).unwrap_err();
     assert!(e.message.ends_with("start it with `--policy approve-all`."), "{}", e.message);
     // A harness with a mode that keeps the policy, whose agent did not take it.
-    meta.modes = Some(json!({"currentModeId": "bypassPermissions"}));
+    meta.modes = Some(json!({"currentModeId": "bypassPermissions"}).into());
     let refused =
         Refused { policy: PermissionPolicy::Ask, meta: &meta, wanted: Some("default"), new: false };
     let e = unenforceable(&refused, "it does not run in its mode that asks (default)");
@@ -263,7 +263,7 @@ fn a_refused_chat_says_its_fix_and_is_not_started_again_until_it_changes() {
     assert!(latch.held(&key).is_none(), "a changed key drops the refusal");
     latch.hold(key.clone(), &e);
     moved = meta.clone();
-    moved.modes = Some(json!({"currentModeId": "default"}));
+    moved.modes = Some(json!({"currentModeId": "default"}).into());
     assert_ne!(refusal_key(&moved, cfg.permission_policy, "digest"), key, "its mode");
     assert_ne!(refusal_key(&meta, cfg.permission_policy, "other"), key, "its harness entry");
     moved = meta.clone();

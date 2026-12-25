@@ -131,6 +131,24 @@ ar rcs "$CI_TOOLS/zlib/lib/libz.a" "${objs[@]}"
 # manifest). A runner with no rustup gets it the way setup-cmux-tui-rust does, from a checksummed rustup-init.
 rust = '''
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+# Every runner user's jobs on one host share one rustup home, and rustup empties its downloads/ after each install:
+# two jobs installing at once removed each other's .partial ("could not rename 'downloaded' file ... No such file or
+# directory", pr pipeline / ios, run 49901504095). Each install here holds the lock setup-cmux-tui-rust's install holds
+# (RUSTUP_HOME/cmux-toolchain.lock, fcntl flock: macOS has no flock(1)), so one host installs one toolchain at a time.
+rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+rustup_locked() {
+  mkdir -p "$rustup_home"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o666)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.execvp(sys.argv[2], sys.argv[2:])' "$rustup_home/cmux-toolchain.lock" "$@"
+  else
+    echo "::warning::no python3 to lock $rustup_home; installing without the lock" >&2
+    "$@"
+  fi
+}
 if [ ! -x "$cargo_bin/rustup" ]; then
   # The ios job runs on a Mac: rustup-init for its triple, checked with the shasum macOS ships.
   case "$(uname -s)" in
@@ -143,9 +161,30 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   echo "$sum  $CI_TOOLS/rustup-init" | sha256 -c -
   chmod +x "$CI_TOOLS/rustup-init"
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
-  RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
+  RUSTUP_INIT_SKIP_PATH_CHECK=yes rustup_locked "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
-"$cargo_bin/rustup" toolchain install 1.94.0 --profile minimal --component clippy,rustfmt
+rust_version=1.94.0
+# Use a complete pinned toolchain on a warm runner without syncing the release channel.
+# Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
+  || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
+  || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
+  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+fi
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
+# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
+# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
+# each here, one at a time. A warm runner only probes (no install, no channel sync).
+git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u | while IFS= read -r ch; do
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+    || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
+    || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
+    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+  fi
+done
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -218,12 +257,15 @@ chmod +x "$CI_TOOLS/bin/valgrind"
 # ci-cache-receipts.yml). `inputs` is each one's former path filter.
 [step.indexnow]
 job = "linux"
+# reads_diff = false: pure-tree unit tests for IndexNow notifier; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "IndexNow notification tests"
 about = "the IndexNow notifier's tests (scripts/ci/notify-indexnow.py)"
 inputs = [
   ".github/workflows/indexnow.yml",
   "scripts/ci/notify-indexnow.py",
+  "scripts/ci/deadline_http.py",
   "tests/test_indexnow_notification.py",
   "tests/workflow_jobs.py",
   "scripts/ci/gh_expressions.py",
@@ -237,6 +279,8 @@ run = "python3 tests/test_indexnow_notification.py"
 # This runs it on the pull request that adds one. Python, offline; it reads the crates' .rs files for the consts.
 [step.static-capability-runtime-only]
 job = "linux"
+# reads_diff = false: pure-tree check that runtime-added capabilities match check-daemon-capabilities.sh; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Runtime-added capabilities are runtime_only"
 about = "every capability identify_capabilities adds at runtime and the app lists is in check-daemon-capabilities.sh's runtime_only, so the nightly's static check passes"
@@ -255,6 +299,8 @@ run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
 
 [step.update-replay-diagnostics]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of update-e2e.py diagnostics; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 60
 title = "Signed update replay diagnostics"
 about = "staging failures retain bounded status and check-response evidence without changing the replay verdict"
@@ -270,6 +316,8 @@ run = "python3 tests/test_update_e2e_diagnostics.py"
 [step.cargo-proc-macros-unstripped]
 job = "linux"
 timeout = 120
+# reads_diff = false: it reads the tracked Cargo.toml files of the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Cargo proc-macros unstripped"
 about = "every Cargo.toml whose release profile strips also sets `[profile.release.build-override] strip = false`, so Xcode 27's strip can't break proc-macro dylibs (rustc E0463)"
 inputs = ["**/Cargo.toml", "tests/test_cargo_proc_macros_unstripped.py"]
@@ -281,6 +329,8 @@ run = "python3 tests/test_cargo_proc_macros_unstripped.py"
 # Under a second, offline.
 [step.cmux-tui-lib-deps]
 job = "linux"
+# reads_diff = false: pure-tree Cargo.toml dependency parity check between cmux-tui and cmux-tui-lib; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 60
 title = "cmux-tui-lib carries cmux-tui's dependencies"
 about = "every crate in cmux-tui's manifest, with each feature it turns on, is in cmux-tui-lib's too, since cmux-tui-lib compiles cmux-tui/src"
@@ -289,6 +339,8 @@ run = "python3 scripts/ci/check-cmux-tui-lib-deps.py"
 
 [step.reusable-workflow-permissions]
 job = "linux"
+# reads_diff = false: pure-tree static permission check across local reusable workflow call sites; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Reusable workflow permissions"
 about = "every local `uses: ./.github/workflows/*.yml` call stays within its caller's permissions, so no workflow fails at startup"
@@ -306,6 +358,8 @@ run = "python3 tests/test_ci_reusable_workflow_permissions.py"
 # request that breaks the list, reading the sources with Linux's #if branches. Offline, under a second.
 [step.linux-action-export-sources]
 job = "linux"
+# reads_diff = false: pure-tree check-linux-export-sources.py scan over CmuxNextActions; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 60
 title = "Linux action exporter sources are complete"
 about = "every type a file in LinuxActionExports/sources.txt names is declared in a listed file, so the generated-files check stays on Linux"
@@ -314,6 +368,7 @@ inputs = [
   "Packages/macOS/CmuxNext/LinuxActionExports/**",
   "scripts/cmux-next/check-linux-export-sources.py",
 ]
+ignore = ["**/*.md"]
 run = "python3 scripts/cmux-next/check-linux-export-sources.py"
 
 # A nightly runs-on label or picker output with no declared fallback used to pass here and fail afterwards: the
@@ -322,8 +377,13 @@ run = "python3 scripts/cmux-next/check-linux-export-sources.py"
 # pull request red until cmux 6b9c53cd declared them. CI only warned (ci-guards.yml --advisory). This fails the pull
 # request that adds such a name, a runs-on variable or single-host label, judging only what the change adds against
 # its base (HEAD^1 of the merge commit). Offline, a few seconds.
+# land_gate (2026-12-06): a landing head ran only ci-workflow-shape-guards' --advisory scan, which warns, so #75617
+# (CMUX_TUI_NIGHTLY_RUNNER, CMUX_TUI_PUBLISH_RUNNER) and the CI_OVERFLOW_LINUX_L/_XL workflows merged undeclared and
+# the build-fleet runner label policy test went red on 83 feat-cmux-next runs-on lines. The controller's land-gates
+# check now runs this strict scan too.
 [step.runs-on-fallbacks-declared]
 job = "linux"
+land_gate = true
 timeout = 180
 title = "New runs-on names declare a fallback"
 about = "a runs-on variable, single-host label, nightly label or nightly picker output this change adds is declared in .github/single-host-fallbacks.json"
@@ -346,6 +406,8 @@ python3 scripts/cmux-next/check-single-host-fallbacks.py --new-since "$base"
 [step.compile-preflight-rules]
 job = "linux"
 timeout = 60
+# reads_diff = false: it runs test_ci_compile_preflight.py on the tree and throwaway git fixtures, never the diff (shadow key only).
+reads_diff = false
 title = "Compile preflight rules"
 about = "the compile preflight runs on every tier, skips only heads no web bundle reads, and names the bundler's errors"
 inputs = [
@@ -358,11 +420,13 @@ inputs = [
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/pr_router.json",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "scripts/ci/workflow_paths_cover_inputs.py",
   "scripts/cmux-next/web-bundle-key.py",
   "scripts/cmux-next/build-web-bundles.sh",
   "tests/test_ci_compile_preflight.py",
 ]
+ignore = ["**/*.md"]
 run = "python3 -I tests/test_ci_compile_preflight.py"
 
 # Packages/Shared/CmuxAgentCursor is vendored verbatim from manaflow-ai/cmux-cua at CMUX_CUA_PINNED_SHA
@@ -370,6 +434,8 @@ run = "python3 -I tests/test_ci_compile_preflight.py"
 # without a re-sync.
 [step.vendored-agent-cursor]
 job = "linux"
+# reads_diff = false: pure-tree verification of vendored Packages/Shared/CmuxAgentCursor; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Vendored agent cursor"
 about = "Packages/Shared/CmuxAgentCursor is the pinned upstream copy, unedited"
@@ -385,6 +451,8 @@ run = "python3 tests/test_vendored_cmux_agent_cursor.py"
 # Native split detector fixtures exercise the same acceptance command used on dev captures.
 [step.new-tab-split-acceptance]
 job = "linux"
+# reads_diff = false: pure-tree fixture acceptance tests for New Tab split detector; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "New Tab split first-frame acceptance"
 about = "reject late or blank split content against an independently settled frame"
@@ -393,6 +461,7 @@ inputs = [
   "scripts/cmux-next/fixtures/new-tab-split-baseline/**",
   "tests/test_new_tab_split_acceptance.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 if ! python3 -c 'from PIL import Image, ImageChops' 2>/dev/null; then
   detector_python="$CI_TOOLS/new-tab-split-python"
@@ -405,30 +474,59 @@ python3 tests/test_new_tab_split_acceptance.py
 [step.r2-upload]
 job = "linux"
 timeout = 300
+# reads_diff = false: it runs local unit tests and mock-server checks on the release/R2 scripts and workflows in the tree, never the diff (shadow key only).
+reads_diff = false
 title = "R2 upload tests"
 about = "the release uploaders and publishers: R2 object upload, GitHub release publication, the cmux-tui artifact retry, Mac live delivery"
 inputs = [
   ".github/workflows/nightly.yml",
   ".github/workflows/release.yml",
   ".github/workflows/cmux-tui-artifacts.yml",
+  ".github/runners.json",
   "scripts/ci/publish-release-assets.py",
   "scripts/ci/finalize-release.py",
+  "scripts/ci/gh_budget_wait.sh",
   "tests/test_github_release_publication.py",
   "scripts/ci/upload-r2-object.py",
   "tests/test_ci_r2_upload_python.sh",
   "tests/test_r2_upload_requests.py",
   "scripts/ci/cmux_tui_artifacts_retry.py",
+  "scripts/ci/cmux_tui_tree_handoff.py",
+  "scripts/ci/gh_http.py",
+  "scripts/ci/gh_pages.py",
+  "scripts/ci/job_deadline.py",
+  "scripts/ci/deadline_http.py",
   "tests/test_cmux_tui_artifacts_retry.py",
+  "scripts/ci/cmux-machine-channel-point.sh",
   "tests/test_mac_live_delivery.py",
   # What test_mac_live_delivery.py reads through tests/runs_on_labels.py.
   "tests/runs_on_labels.py",
   "tests/workflow_jobs.py",
   "tests/test_ci_fleet_rule_lints.py",
+  "tests/allowlist_json.py",
   "tests/fleet-rule-allowlist.json",
   "scripts/ci/gh_expressions.py",
+  "scripts/ci/one_linux_label.py",
   "scripts/ci/repair-nightly-appcast-content-types.py",
+  # Helper scripts invoked by scripts/ci/cmux-machine-channel-point.sh (Wave 16 false-hit closure).
+  "scripts/cmux-next/web-ota-pointer.py",
+  "scripts/ci/cmux_tui_tree_key.py",
+  "scripts/ci/timeout.sh",
+  "scripts/ci/protocol_skew_check.py",
+  "scripts/ci/cmux-machine-channel.py",
+  "scripts/ci/nightly_version.py",
+  "scripts/ci/screen_sharing_helper_release.py",
+  "scripts/ci/cmux_tui_queued_leg_watch.py",
+  "scripts/ci/job_deadline.sh",
+  "scripts/cmux-next/git_batch.py",
 ]
 run = '''
+# Isolate tests from runner-host ~/.cache/glaeda/gh/budget.json and shared RUNNER_TEMP/gh-budget-wait state.
+r2_tmp="$(mktemp -d)"
+trap 'rm -rf "$r2_tmp"' EXIT
+export GLAEDA_GH_DIR="$r2_tmp/glaeda-gh"
+export RUNNER_TEMP="$r2_tmp/runner-temp"
+mkdir -p "$GLAEDA_GH_DIR" "$RUNNER_TEMP"
 bash tests/test_ci_r2_upload_python.sh
 python3 tests/test_github_release_publication.py
 # finalize-release.py runs only at real publish time; at least prove it loads.
@@ -457,13 +555,17 @@ inputs = [
   ".github/workflows/nightly*.yml",
   ".github/workflows/cmux-tui*.yml",
   ".github/nightly-step-coverage.json",
+  ".github/nightly-step-coverage.d/*.json",
+  "tests/nightly_step_coverage.py",
   "tests/test_nightly_*",
   "tests/test_cmux_tui_*",
   "tests/test_ci_recovery_runs_after_a_timeout.py",
+  "scripts/ci/nightly_golden.py",
   "scripts/ci/nightly_guard_steps.py",
   "tests/test_nightly_guard_steps.py",
 ]
 run = '''
+python3 tests/test_nightly_golden.py
 python3 tests/test_nightly_guard_steps.py
 python3 scripts/ci/nightly_guard_steps.py
 '''
@@ -476,9 +578,21 @@ python3 scripts/ci/nightly_guard_steps.py
 [step.cdn-user-agent]
 job = "linux"
 timeout = 300
+# reads_diff = false: it reads tracked .py/.json files of the tree, never the diff (shadow key only).
+reads_diff = false
 title = "CDN readers name their client"
 about = "every read of a cmux CDN host (files-next.cmux.com and the rest) sends a User-Agent, since the CDN refuses Python-urllib's default with 403 error code 1010"
 inputs = ["**/*.py", "**/*.json"]
+# tracked() in tests/test_ci_cdn_user_agent.py skips tests/, tests_v2/, test_*.py, *_test.py, and node_modules/;
+# mirror those skips here so test-only edits do not bust cdn-user-agent's cache key (Wave 19).
+ignore = [
+  "tests/**",
+  "tests_v2/**",
+  "**/test_*.py",
+  "**/*_test.py",
+  "**/node_modules/**",
+  "!tests/test_ci_cdn_user_agent.py",
+]
 # pr_scope = false: its `**` globs route on no pull request under --pr-scope (#57511).
 pr_scope = false
 run = '''
@@ -492,6 +606,8 @@ job = "linux"
 timeout = 300
 title = "CI tooling guards (timing readout, repo variables, iOS fast verdict, proof record and UI proof, routed jobs, pair scope)"
 about = "the ci guard group's quick unit tests: the CI timing readout, the repository variable check, the iOS fast verdict, the proof record and UI proof verdict, routed job dependencies and pair-run attachment selection"
+# reads_diff = false: runs 10 pure-tree CI guard test scripts against the checked-out workflows and scripts.
+reads_diff = false
 inputs = [
   ".github/workflows/*",
   "scripts/ci/ci_timing_readout.py",
@@ -501,6 +617,12 @@ inputs = [
   "scripts/ci/proof_record.py",
   "scripts/ci/ui_proof_verdict.py",
   "scripts/cmux-next/hot-verify.py",
+  "scripts/cmux-next/bench_launch.py",
+  "scripts/measure/hot-apply-nightly.py",
+  "scripts/measure/ext-reload-nightly.py",
+  "scripts/measure/look-keys-readback.py",
+  "scripts/measure/try-pr-live-code.sh",
+  "tests/test_bench_control_socket.py",
   "scripts/ci/ios_verify.py",
   "scripts/ci/ios_gate_screen_diff.py",
   "scripts/ci/ios-verify.sh",
@@ -517,7 +639,11 @@ inputs = [
   "tests/test_ci_routed_jobs_check_needs.py",
   "scripts/ci/cmux_next_pair_e2e.py",
   "tests/test_cmux_next_pair_e2e_guards.py",
+  "scripts/ci/pr_router.py",
+  "scripts/ci/base_red_excuse.py",
+  "scripts/ci/cmux_next_pair_start_on_send.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 python3 tests/test_ci_timing_readout.py || status=1
@@ -529,6 +655,7 @@ python3 -I tests/test_ci_proof_record.py || status=1
 python3 -I tests/test_ci_ui_proof_verdict.py || status=1
 python3 tests/test_ci_routed_jobs_check_needs.py || status=1
 python3 tests/test_cmux_next_pair_e2e_guards.py || status=1
+python3 tests/test_bench_control_socket.py || status=1
 exit "$status"
 '''
 
@@ -560,6 +687,9 @@ inputs = [
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
   "tests/test_ci_workflow_file_size.py",
+  "tests/test_ci_workflow_growth_warn.py",
+  "scripts/ci/workflow_growth_warn.py",
+  "scripts/ci/new_red_only.sh",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
@@ -574,9 +704,27 @@ done
 python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory > "$CI_TOOLS/shape-fallbacks.log" 2>&1 &
 pids+=("$!:fallbacks")
 status=0
+# A red guard runs again through new_red_only.sh, one at a time: it fails only on a red the base lacks, the same base
+# comparison python-tests-reading-changes makes, so a base red never blocks an unrelated pull request (12-08: the
+# no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
-  if ! wait "${p%%:*}"; then status=1; echo "::error title=workflow shape guard red::${p#*:}"; cat "$CI_TOOLS/shape-${p#*:}.log"; fi
+  t="${p#*:}"
+  if wait "${p%%:*}"; then
+    # Successful guard output is normally quiet; retain actionable size warnings.
+    if [[ "$t" == workflow_file_size ]]; then
+      grep "^::warning::" "$CI_TOOLS/shape-$t.log" || true
+    fi
+    continue
+  fi
+  if [[ "$t" == fallbacks ]]; then
+    status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
+  fi
+  scripts/ci/new_red_only.sh "workflow shape guard $t" -- python3 "tests/test_ci_$t.py" || status=1
 done
+# Advisory, never the step's status: a ::warning naming the pull request (or its head commit) that grows a workflow
+# by more than 5,000 bytes, while it is open, ahead of the 480,000-byte guard above (nightly.yml regrew 4.5 KB past
+# it within two hours on 2026-12-11).
+python3 scripts/ci/workflow_growth_warn.py "$(git rev-parse HEAD^1)" --pr "${GATE_PR:-${PR_NUMBER:-}}" || true
 exit "$status"
 '''
 
@@ -584,6 +732,8 @@ exit "$status"
 # cmux#65465) compiled only in the kit's macOS swift test, after merge. This reads the Swift text in under a second.
 [step.mobile-live-tests-ios-only-types]
 job = "linux"
+# reads_diff = false: pure-tree #if os(iOS) guard over CmuxMobileLiveTests; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "CmuxMobileLiveTests name iOS-only types only under #if os(iOS)"
 about = "a CmuxMobileLiveTests file (also built by the kit's macOS swift test) names a type CmuxMobileLive declares only for iOS only inside an #if os(iOS) or #if canImport(UIKit) region"
@@ -592,6 +742,7 @@ inputs = [
   "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/**",
   "tests/test_mobile_live_tests_guard_ios_only_types.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 -I tests/test_mobile_live_tests_guard_ios_only_types.py
 '''
@@ -603,6 +754,8 @@ python3 -I tests/test_mobile_live_tests_guard_ios_only_types.py
 # main's workflows come into a scratch sparse checkout, never a fetch into the shared checkout beside other steps.
 [step.workflow-twins]
 job = "linux"
+# Fetches live origin/main over the network; its verdict changes when main moves even on an identical tree and diff.
+reuse = false
 timeout = 300
 title = "Workflow twins match main's runner and token floor"
 about = "every workflow both main and feat-cmux-next carry (same job ids and triggers) lands each job on the same runner labels and makes the same job_token_floor.py calls in both copies; the jobs that already differed are scripts/ci/workflow_twins_known_drift.tsv, and a new one fails"
@@ -634,13 +787,21 @@ python3 -I scripts/ci/workflow_twins.py --other-dir "$repo"
 # once green on feat-cmux-next (#64401); test_ci_fork_runner_routing.py (115 s) stays out of this 120 s step.
 [step.workflow-runner-guards]
 job = "linux"
-# 22 s on the pool (11-28), the main tip fetched at depth 1.
-timeout = 120
+# reuse = false: test_ci_owned_pool_sources.py fetches live origin/main (like workflow-twins) and
+# new_red_only.sh compares against HEAD^1, neither of which step_key hashes.
+reuse = false
+# land_gate: a landing head runs it. cmux#80765 changed 21 workflows' runs-on and tests/test_ci_runner_set.py, landed
+# with that test red (this step never started on its landing head; python-tests-reading-changes dropped the file past
+# its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
+land_gate = true
+# 22 s on the pool (11-28), the main tip fetched at depth 1. A red file runs again on the base (new_red_only.sh), so the
+# step keeps room for that second run: it ran past 120 s on cmux#81354's and cmux#81601's land gates (12-12), and past
+# 300 s on cmux#81535's pr pipeline (12-13: test_ci_owned_pool_sources.py took 141 s on the head and again on the base).
+timeout = 600
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
   ".github/workflows/*",
-  "scripts/ci/owned_pool_rescue.py",
   "scripts/ci/owned_pool_sources.py",
   "scripts/ci/check_runs_on_pools.py",
   "tests/test_ci_owned_pool_sources.py",
@@ -648,12 +809,27 @@ inputs = [
   "tests/test_ci_paid_queue_pin.py",
   "tests/workflow_jobs.py",
   "tests/git_fixture_env.py",
+  # What test_ci_runner_set.py imports and reads besides the workflows.
+  "scripts/ci/owned_linux_spill.py",
+  "tests/fork_pool.py",
+  ".github/runners.json",
+  "scripts/ci/new_red_only.sh",
 ]
+# Each file through new_red_only.sh: it fails only on a red the base lacks. Run bare, a red the base already had (main
+# twins drifted from main, runner-set cases behind a moved job) failed the land gates of every pull request that
+# touched a workflow (cmux#81354, cmux#81601, 12-12), none of which added it.
 run = '''
 status=0
-python3 tests/test_ci_owned_pool_sources.py || status=1
-python3 tests/test_ci_runner_set.py || status=1
-python3 tests/test_ci_paid_queue_pin.py || status=1
+unknown=0
+# Each path written out: tests/test_ci_step_table.py finds the land gate that runs tests/test_ci_runner_set.py by it.
+for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py tests/test_ci_paid_queue_pin.py; do
+  scripts/ci/new_red_only.sh "workflow runner guard $(basename "$t" .py)" -- python3 "$t"
+  rc=$?
+  # 75: the base re-run ran out of time, so whether the base shares the red is unknown (new_red_only.sh printed its
+  # `ci-step: no verdict:` line). Not this change's red: the step ends with no verdict unless another file is red.
+  if (( rc == 75 )); then unknown=1; elif (( rc != 0 )); then status=1; fi
+done
+(( status == 0 && unknown == 1 )) && exit 75
 exit "$status"
 '''
 
@@ -665,6 +841,9 @@ exit "$status"
 # problems". Inputs are one-directory globs so --pr-scope keeps them (`.github/workflows/**` is left to the batch).
 [step.guard-steps-reached]
 job = "linux"
+# reuse = false: scripts/ci/guards_reached.sh diffs HEAD against HEAD^1 to choose which
+# ci-guards.yml steps run, re-runs reds on HEAD^1, and reads files outside these 1-level globs (live audit false hit).
+reuse = false
 # land_gate: the land tier starts pr-pipeline on a landing head only for nightly and land_gate steps.
 land_gate = true
 timeout = 900
@@ -706,6 +885,10 @@ inputs = [
   "skills/cmux-customization/templates/**",
   "workers/device-hub/src/**",
   "docs/privacy.md",
+  # docs/privacy.md's connects table is generated from hosts.txt: an edit to either side must run the check
+  # (#75214 edited the table by hand and left feat-cmux-next red; a hosts.txt-only edit ran nothing).
+  "cmux-tui/crates/cmux-egress/hosts.txt",
+  "scripts/privacy_hosts_from_gate.py",
   "docs/network-requirements.md",
   "config/network/allowlist.json",
   "config/iroh/managed-relay-catalog.json",
@@ -714,6 +897,7 @@ inputs = [
   "tests/test_outbound_hosts.py",
   "tests/test_network_allowlist.py",
   "tests/test_egress_gate.py",
+  "tests/allowlist_json.py",
   "tests/test_egress_seeded.py",
   "tests/test_classic_cloud_routes.py",
   "scripts/ci/egress_scan_guards.sh",
@@ -725,18 +909,11 @@ run = "scripts/ci/egress_scan_guards.sh"
 # and #66095 added a docs/privacy.md row (tests/test_egress_gate.py). Step inputs are kept by hand and drift from what the
 # tests read, so this step derives the map: scripts/ci/focused_tests.py selects the linux-guard tests that name, import or
 # read (a path, or a folder they enumerate, through the tests/ helpers they import) a changed path, and this runs them
-# through new_red_only.sh. ci/test-reads.txt (`inputs_from`) lists every path a linux-guard test reads, generated by `--write`; land_gate keeps
-# the whole list on a landing head; no selection passes.
+# through new_red_only.sh. ci/test-reads.txt (`inputs_from`) lists every path a linux-guard test reads, built as the
+# table loads (ci_steps.BUILT_INPUTS, never committed); land_gate keeps the whole list on a landing head; no selection
+# passes.
 # tests/test_python_tests_reading_changes.py is the detector.
-[step.python-tests-reading-changes]
-job = "linux"
-land_gate = true
-timeout = 900
-title = "Python tests that read a changed file, judged against the base"
-about = "runs the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
-inputs = ["scripts/ci/new_red_only.sh"]
-inputs_from = "ci/test-reads.txt"
-run = "scripts/ci/new_red_only.sh python-tests-reading-changes -- python3 scripts/ci/python_tests_reading_changes.py"
+# Split into ci/steps.d/python-tests-reading-changes-1..4.toml (one part of the selection each).
 
 # tests/test_ci_owned_mac_jobs_no_sudo.py counts the sudo calls in every script a job that can reach an owned Mac
 # runs, but it was only in ci-guards.yml's ci group, which a feat-cmux-next pull request skips (cdn-user-agent,
@@ -749,6 +926,8 @@ job = "linux"
 # post-merge batch, the very gap this step closes; at 5 s it costs nothing on the pull request.
 pr_scope = false
 timeout = 120
+# reads_diff = false: it scans tracked workflows and scripts in the tree for sudo calls, never the diff (shadow key only).
+reads_diff = false
 title = "No new sudo on jobs that can reach an owned Mac"
 about = "a job that can land on an owned mini, and every script it runs, adds no sudo call beyond the counted, explained ones in tests/test_ci_owned_mac_jobs_no_sudo.py"
 inputs = [
@@ -767,6 +946,8 @@ python3 tests/test_ci_owned_mac_jobs_no_sudo.py
 
 [step.skill-contracts]
 job = "linux"
+# reads_diff = false: pure-tree browser/settings/bug-triage skill and socket schema tests; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "cmux skill contracts"
 about = "the browser, settings and bug-triage skills agree with the CLI, the settings schema and their fixtures"
@@ -804,6 +985,8 @@ exit "$rc"
 
 [step.cache-receipts]
 job = "linux"
+# reads_diff = false: pure-tree test_ci_cache_restore_receipt.py and check-test-determinism.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 # A pull request runs it on every workflow change (--pr-scope keeps its whole route): the read-only guard says no
 # pull request job holds the cache-writer credentials, and a poisoned cache found after landing is already written.
@@ -823,6 +1006,7 @@ inputs = [
   "tests/test_ci_cache_restore_receipt.py",
   "tests/test_ci_pull_request_caches_are_read_only.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_ci_cache_restore_receipt.py
 python3 scripts/check-test-determinism.py --roots tests/test_ci_cache_restore_receipt.py --strict
@@ -877,6 +1061,8 @@ CMUX_STRINGS_BEST_EFFORT="" node webviews/scripts/pages/gen-strings.mjs
 
 [step.labels-manifest]
 job = "linux"
+# reads_diff = false: pure-tree sync_labels.py --dry-run validation of .github/labels.json; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Labels manifest"
 about = "the label manifest (.github/labels.json) parses and fits GitHub's limits; labels-sync.yml applies it on main"
@@ -890,11 +1076,13 @@ run = "python3 scripts/ci/sync_labels.py --dry-run"
 # Every scripts/cmux-next/test-*-cpp.sh runs (tests/test_ci_step_table.py holds it).
 [step.shim-cpp]
 job = "linux"
+# reads_diff = false: pure-tree header-only CEF shim C++ unit tests; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 needs = ["zlib"]
 timeout = 300
 title = "CEF shim C++ tests"
-about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store), compiled and run with clang++"
+about = "the CEF shim's header-only rules (downloads, password reveal, switches, local files, agent URLs, proxies, DevTools, cmux-page://, the host wire, file chooser, helper signals, Web Store, frame identifiers), compiled and run with clang++"
 inputs = [
   "Packages/macOS/CmuxNext/CEFShim/**",
   "scripts/cmux-next/test-shim-downloads-cpp.sh",
@@ -918,9 +1106,12 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
+  "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 rc=0
 ./scripts/cmux-next/test-shim-downloads-cpp.sh || rc=1
@@ -941,6 +1132,8 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''
 
@@ -979,6 +1172,8 @@ exit "$rc"
 [step.swift-acpmux-protocol]
 job = "linux"
 timeout = 300
+# reads_diff = false: it checks every Swift acpmux call in the tree against acpmux-protocol.json and the allowlist, never the diff (shadow key only).
+reads_diff = false
 title = "Swift acpmux calls are in the protocol"
 about = "every acpmux method and param key the Swift app names is in the acpmux protocol, or in the allowlist with its reason"
 inputs = [
@@ -990,6 +1185,7 @@ inputs = [
   "scripts/ci/swift-acpmux-protocol-allowlist.txt",
   "tests/test_check_swift_acpmux_protocol.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 rc=0
 # Red on a planted drifted method, pane method and param key, and on a stale allowlist entry.
@@ -1007,9 +1203,11 @@ exit "$rc"
 # on the pull request that changes the snapshot's inputs, so the stale surface fails there.
 [step.api-compat-surface]
 job = "linux"
+# reads_diff = false: pure-tree api-compat-check (--acpmux, --registry) over committed specs; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 600
 title = "daemon and acpmux protocol compat snapshots are current"
-about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+about = "api-compat-check, --acpmux and --registry: every protocol break has a compat rule, spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema, and spec/api-registry.json's method counts and digests match each spec (#81431 left the acpmux row stale)"
 needs = ["rust"]
 inputs = [
   "cmux-tui/spec/sdk-schema.json",
@@ -1019,27 +1217,56 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
   "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+  "cmux-tui/spec/api-registry.json",
+  "cmux-tui/spec/resource-operations-v2.json",
+  "cmux-tui/spec/browser-host-operations.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json",
+  "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.compat.json",
   "cmux-tui/crates/cmux-api-compat/**",
+  # Cargo workspace/lock/toolchain inputs for `cargo run --locked -p cmux-api-compat` and
+  # registry.rs SCAN_DIRS (cmux-tui/spec, cmux-tui/crates/*/spec, cmux-next-ios/rust/crates/*).
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  ".cargo/**",
+  "cmux-tui/spec/*.json",
+  "cmux-tui/crates/*/spec/*.json",
+  "cmux-next-ios/rust/crates/*/*.json",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/**",
 ]
 ignore = [
   "cmux-tui/crates/cmux-api-compat/**/*.md",
 ]
 run = '''
 rc=0
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --registry || rc=1
 exit "$rc"
 '''
 
 # cmux-tui-windows-check (cargo check --target x86_64-pc-windows-gnu) runs only in the post-merge
 # batch, so a unix-only use in acpmux reached feat-cmux-next three times (batches 45693869119,
 # 45720080410, 45726394764; fixed forward by #54573). This names the same uses on the PR in seconds.
+# pr_scope = false: its inputs are whole-crate globs, which --pr-scope left to the post-merge batch, so the
+# scan never ran on the pull requests it exists for (#82116 landed std::os::unix in an acpmux test).
 [step.unix-only-on-windows]
 job = "linux"
 timeout = 120
-title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build on Windows (unix-only uses)"
-about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
+pr_scope = false
+# reads_diff = false: it scans the named Rust crates in the tree for unguarded unix-only items, never the diff (shadow key only).
+reads_diff = false
+title = "acpmux, cmux-tui and Computer Use build on Windows (unix-only uses)"
+about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host, cmux-browser-host or cmux-computer-use outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/acpmux/**",
@@ -1049,15 +1276,19 @@ inputs = [
   "cmux-tui/crates/cmux-host/**",
   "cmux-tui/crates/cmux-browser-host/**",
   "cmux-tui/crates/cmux-tui-lib/**",
+  "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
 python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# Cover Computer Use before adding it to the shared Windows-check crate list.
+python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -1067,6 +1298,8 @@ exit "$rc"
 # `inputs` is each one's former pull_request path filter.
 [step.app-platform]
 job = "linux"
+# reads_diff = false: pure-tree check-app-platform.sh runtime, SDK, samples, and first-party app tests; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 300
 title = "App platform (runtime, SDK, samples, first-party forks)"
@@ -1077,6 +1310,8 @@ inputs = [
   "samples/apps/**",
   "first-party-apps/**",
   "examples/extensions/**",
+  # The SDK the example extensions bundle: build.ts packs them with it.
+  "cmux-tui/crates/cmux-extension-sdk/typescript/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/**",
   "scripts/cmux-next/check-app-platform.sh",
   "scripts/cmux-next/sync-app-runtime.sh",
@@ -1086,16 +1321,23 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "cmux-tui/spec/resource-operations-v2.json",
 ]
+ignore = ["**/*.md"]
 run = "bash scripts/cmux-next/check-app-platform.sh"
 
 [step.mux]
 job = "linux"
+# reads_diff = false: pure-tree mux bun test suite on frozen lockfile; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 300
 title = "mux bun test"
 about = "the mux brain host's bun test suite (mux/), on its frozen lockfile"
 needs = ["bun"]
-inputs = ["mux/**"]
+inputs = [
+  "mux/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
+  "scripts/ci/ensure-bun.sh",
+]
 run = '''
 cd mux
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1104,6 +1346,8 @@ bun test
 
 [step.automation-bench]
 job = "linux"
+# reads_diff = false: pure-tree bun test over tests/automation-bench; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 300
 title = "Automation bench scoreboard"
@@ -1121,6 +1365,8 @@ run = "bun test tests/automation-bench"
 # one for a real 5 s outage must pass. The classes and their design-outs: docs/cmux-next/spurious-ui.md.
 [step.recording-shifts]
 job = "linux"
+# reads_diff = false: pure-tree flicker-check.py seeded YUV4MPEG2 fixture tests; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Recording layout-shift check (seeded fixtures)"
 about = "scripts/cmux-next/flicker-check.py finds the jump, flash, blink and staggered frames planted in seeded YUV4MPEG2 recordings and passes the clean ones"
@@ -1133,6 +1379,8 @@ run = "python3 -I scripts/cmux-next/tests/test_flicker_check.py"
 
 [step.cloud-vm-image-lock]
 job = "linux"
+# reads_diff = false: pure-tree Bun tests for Cloud VM image lock, sshd policy, and bake/promote workflows; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 300
 title = "Cloud VM image lock"
@@ -1154,6 +1402,7 @@ inputs = [
   ".github/workflows/cloud-vm-image-bake.yml",
   ".github/workflows/cloud-vm-image-promote.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd web
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1170,6 +1419,8 @@ bun test tests/vm-image-cmux-vm-lock.test.ts tests/vm-image-cmux-vm-sshd.test.ts
 # and #65271). About 2 s after the install, and only when these inputs change. Leo: "Then fix it test-first in one PR."
 [step.vm-image-pins]
 job = "linux"
+# reads_diff = false: pure-tree Bun tests verifying devbox manifest and cmux-rd lock pins; never reads git diff or HEAD^1.
+reads_diff = false
 land_gate = true
 timeout = 300
 title = "Cloud image pins follow their sources"
@@ -1186,6 +1437,7 @@ inputs = [
   "web/tests/vm-image-manifest.test.ts",
   "web/tests/vm-image-cmux-vm-lock.test.ts",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd web
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1201,6 +1453,8 @@ bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
 job = "linux"
 land_gate = true
 timeout = 900
+# reads_diff = false: it checks workflows, ci/steps.toml, and ci/run on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "The step table's rules on the landing head (test_ci_step_table.py)"
 about = "the workflows, ci/steps.toml and ci/run still agree once the pull request is merged with its base"
 inputs = [
@@ -1209,8 +1463,10 @@ inputs = [
   "ci/run",
   "scripts/ci/ci_steps.py",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "tests/test_ci_step_table.py",
 ]
+ignore = ["**/*.md"]
 run = 'python3 tests/test_ci_step_table.py'
 
 # ci-artifact-transport.yml's two halves. Its Python tests ran on every change to its list; its Worker half
@@ -1218,17 +1474,23 @@ run = 'python3 tests/test_ci_step_table.py'
 # the Python side installs no node.
 [step.ci-artifact-transport]
 job = "linux"
+# reads_diff = false: pure-tree Python unit tests for artifact transport and R2/LAN fallback; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "CI artifact transport"
 about = "the CI artifact transport's and fallback's Python tests (node product cache, LAN product source, R2 artifact and canary, rpath relocation, parallel download)"
 inputs = [
   ".github/workflows/ci.yml",
   ".github/workflows/ci-macos.yml",
+  ".github/workflows/nightly.yml",
   "workers/ci-artifacts/**",
+  "scripts/ci/_vendor/**",
+  "scripts/ci/ci_process_tree.py",
   "scripts/ci/restore-r2-artifact.py",
   "scripts/ci/parallel_artifact_download.py",
   "scripts/ci/deadline_http.py",
   "tests/test_ci_parallel_artifact_transport.py",
+  "tests/test-execution.d/ci.toml",
   "scripts/ci/node_product_cache.py",
   "docs/ci/node-product-cache-maintenance.md",
   "scripts/ci/peer_product_source.py",
@@ -1243,8 +1505,10 @@ inputs = [
   "tests/test_ci_r2_artifact.py",
   ".github/actions/download-test-product/action.yml",
   "scripts/ci/measure-r2-artifact-run.py",
+  "tests/fleet_test_host.py",
   "tests/git_fixture_env.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 tests/test_node_product_cache.py
 python3 tests/test_lan_product_source.py
@@ -1256,6 +1520,8 @@ python3 tests/test_ci_parallel_artifact_transport.py
 
 [step.ci-artifact-worker]
 job = "linux"
+# reads_diff = false: pure-tree workers/ci-artifacts typecheck and miniflare tests; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 360
 # broker.test.mjs times its deadlines in wall-clock milliseconds: beside the other linux steps "concurrent cold misses
@@ -1265,6 +1531,7 @@ title = "CI artifact Worker"
 about = "the artifact Worker (workers/ci-artifacts) typechecks and passes its tests against local R2 and Durable Objects; its dependencies install without scripts"
 needs = ["node"]
 inputs = ["workers/ci-artifacts/**"]
+ignore = ["**/*.md"]
 run = '''
 cd workers/ci-artifacts
 npm ci --ignore-scripts --no-audit --no-fund
@@ -1287,6 +1554,8 @@ job = "linux"
 tier = "push"
 land_gate = true
 timeout = 300
+# reads_diff = false: it regenerates src/schema.d.ts from workers/cmux-vm/openapi.json and typechecks the SDK on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux VM SDK"
 about = "the @cmux/vm SDK's generated schema (src/schema.d.ts) matches workers/cmux-vm/openapi.json, and the SDK typechecks"
 needs = ["bun"]
@@ -1303,6 +1572,7 @@ inputs = [
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd workers/cmux-vm/sdk
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1368,6 +1638,8 @@ inputs = [
   "scripts/ci/git_fetch_retry.py",
   "tests/test_submodule_forward_only.py",
   "tests/git_fixture_env.py",
+  "scripts/ci/init-submodule.sh",
+  "scripts/ci/r2-cache.sh",
   ".github/workflows/ci-guards.yml",
 ]
 run = '''
@@ -1378,7 +1650,8 @@ status=0
 python3 scripts/ci/submodule_forward_only.py || status=1
 python3 tests/test_submodule_forward_only.py || status=1
 # A change to the lock, a Ghostty gitlink or the detector also downloads every mirrored copy and checks it.
-git submodule update --init --depth 1 ghostty ghostty-next
+bash scripts/ci/init-submodule.sh ghostty
+bash scripts/ci/init-submodule.sh ghostty-next
 args=()
 if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
   args+=(--online)
@@ -1422,13 +1695,36 @@ inputs = [
   "tests/git_fixture_env.py",
   "scripts/ci/new_red_only.sh",
 ]
+# Mirrors scripts/ci/persisted_formats.py::is_test_path() strictly under the source roots (Wave 21),
+# keeping persisted-formats/** fixtures and tests/test_ci_persisted_formats.py intact.
+ignore = [
+  "**/*.md",
+  "cmux-tui/crates/*/src/**/tests/**",
+  "cmux-tui/crates/*/src/**/fixtures/**",
+  "cmux-tui/crates/*/src/**/*_test.rs",
+  "cmux-tui/crates/*/src/**/*_tests.rs",
+  "cmux-tui/crates/*/src/**/test.rs",
+  "cmux-tui/crates/*/src/**/tests.rs",
+  "Packages/*/*/Sources/**/Tests/**",
+  "Packages/*/*/Sources/**/tests/**",
+  "Packages/*/*/Sources/**/fixtures/**",
+  "cmux-next-ios/*/Sources/**/Tests/**",
+  "cmux-next-ios/*/Sources/**/tests/**",
+  "cmux-next-ios/*/Sources/**/fixtures/**",
+  "webviews/src/**/__tests__/**",
+  "webviews/src/**/tests/**",
+  "webviews/src/**/fixtures/**",
+  "webviews/src/**/*.test.*",
+  "webviews/src/**/*.spec.*",
+  "webviews/src/**/node_modules/**",
+]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
 status=0
 scripts/ci/new_red_only.sh "Persisted formats registry" -- python3 -I scripts/ci/persisted_formats.py --base "$base" || status=1
 if ! git diff --quiet "$base" HEAD -- scripts/ci/persisted_formats.py tests/test_ci_persisted_formats.py tests/git_fixture_env.py; then
-  python3 -I tests/test_ci_persisted_formats.py || status=1
+  scripts/ci/new_red_only.sh "Persisted formats fixtures" -- python3 -I tests/test_ci_persisted_formats.py || status=1
 fi
 exit "$status"
 '''
@@ -1466,11 +1762,27 @@ inputs = [
   "scripts/cmux-next/classic-ids-baseline.d/*.tsv",
   "scripts/ci/new_red_only.sh",
 ]
+# Mirrors scripts/cmux-next/check-state-roots.sh SR_PRUNE/IDS_PRUNE and test-file skips (Wave 21).
 ignore = [
+  "**/*.md",
   "**/node_modules/**",
+  "**/target/**",
+  "**/.build/**",
+  "**/tests/**",
+  "**/Tests/**",
+  "**/fixtures/**",
+  "**/benches/**",
   "**/*.test.*",
   "**/*.spec.*",
   "**/__tests__/**",
+  "**/*tests.rs",
+  "**/*Tests.swift",
+  "webviews/**/dist/**",
+  "webviews/**/test_*",
+  "webviews/**/*_test.*",
+  "scripts/cmux-next/**/dist/**",
+  "scripts/cmux-next/**/test_*",
+  "scripts/cmux-next/**/*_test.*",
 ]
 run = '''
 scripts/ci/new_red_only.sh "No literal state roots" -- bash scripts/cmux-next/check-state-roots.sh .
@@ -1490,6 +1802,13 @@ inputs = [
   "scripts/cmux-next/ffi-caller-baseline.txt",
   "scripts/cmux-next/ffi_caller_ratchet.py",
   "scripts/ci/new_red_only.sh",
+]
+# Mirrors scripts/cmux-next/ffi_caller_ratchet.py::is_test_source() (Wave 21).
+ignore = [
+  "**/*.md",
+  "Packages/**/Tests/**",
+  "Packages/**/*Tests/**",
+  "**/.build/**",
 ]
 run = '''
 scripts/ci/new_red_only.sh "FFI caller ratchet" -- python3 -I scripts/cmux-next/ffi_caller_ratchet.py
@@ -1514,6 +1833,17 @@ inputs = [
   "scripts/cmux-next/baseline_renames.py",
   "scripts/cmux-next/spawn-owner-baseline.tsv",
   "scripts/ci/new_red_only.sh",
+]
+# Mirrors scripts/cmux-next/check-spawn-owner.py SKIP_DIRS (Wave 21).
+ignore = [
+  "**/*.md",
+  "cmux-tui/crates/**/tests/**",
+  "cmux-tui/crates/**/benches/**",
+  "cmux-tui/crates/**/examples/**",
+  "cmux-tui/crates/**/fixtures/**",
+  "cmux-tui/crates/**/target/**",
+  "cmux-tui/crates/**/.build/**",
+  "cmux-tui/crates/**/node_modules/**",
 ]
 run = '''
 base="$(git rev-parse HEAD^1)"
@@ -1617,7 +1947,9 @@ inputs = [
   "tests/test_xcode_build_timeline.py",
   "tests/test_dev_landing_place.py",
   "tests/test_dev_build_stop.py",
+  "docs/ci/cmux-next-workflow-notes.md",
 ]
+ignore = [".github/*.md", "scripts/ci/*.md"]
 run = '''
 group() { awk -v g=checks-structure '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }
 scripts/ci/new_red_only.sh "Checks job structure" -- bash -c "$(declare -f group); group | scripts/ci/run-checks-concurrently.sh"
@@ -1655,9 +1987,11 @@ exit "$status"
 # already has warns. The whole-tree runs stay in their jobs.
 [step.next-crash-safety]
 job = "linux"
-timeout = 300
+# 600, not 300: test_check_appkit_nil_arguments.py alone took 247 s of the 300 on a loaded worker (owned-scw-1,
+# cmux#75457 land gates job 9385594bc58d), and the check after it ran past the limit with both green.
+timeout = 600
 title = "No new crash-class hit in the modules a change touches (cmux NEXT)"
-about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket or tuple do/catch in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
+about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch, AppKit unimplemented-init trap or nonnull override of an AppKit method macOS calls with nil in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
 land_gate = true
 # The tuple do/catch rule reads every tracked Swift file; crash_ratchet.py the package closure's Sources, the app's
 # Tests (env writes) and every cmux-tui crate's src.
@@ -1665,16 +1999,30 @@ inputs = [
   "**/*.swift",
   "cmux-tui/crates/*/src/**/*.rs",
   "scripts/cmux-next/check-crash-safety.sh",
+  "scripts/cmux-next/check-appkit-init-traps.py",
+  "scripts/cmux-next/check-appkit-nil-arguments.py",
+  "scripts/cmux-next/tests/test_check_appkit_nil_arguments.py",
   "scripts/cmux-next/crash_ratchet.py",
   "scripts/cmux-next/crash-safety-baseline.json",
   "scripts/cmux-next/crash-allowlist.json",
   "scripts/cmux-next/env-write-allowlist.json",
   "scripts/ci/new_red_only.sh",
 ]
+# Fail-closed Wave 21 ignores: keeps Swift Tests/ (env_write) and Rust *_tests.rs (cfg(test) mod decls).
+ignore = [
+  "**/*.md",
+  "**/node_modules/**",
+  "**/.build/**",
+  "**/target/**",
+  "cmux-tui/crates/*/src/**/fixtures/**",
+  "cmux-tui/crates/*/src/**/benches/**",
+  "cmux-tui/crates/*/src/**/examples/**",
+]
 run = '''
 base="$(git rev-parse HEAD^1)"
 tip="$(git rev-parse HEAD)"
 git cat-file -e "$base^{commit}"
+scripts/ci/new_red_only.sh "next-crash-safety test_check_appkit_nil_arguments.py" -- python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
 scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
 '''
 
@@ -1689,6 +2037,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-main-actor-work.py",
   "scripts/cmux-next/main-actor-work-baseline.json",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
@@ -1791,8 +2140,14 @@ inputs = [
   "webviews/src/diff/**",
   ".github/workflows/ci-web.yml",
   "scripts/ci/web_subareas.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt
 cd webviews
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
@@ -1965,9 +2320,10 @@ exit "$status"
 # run every test there. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
 [step.web-tests-affected]
 job = "linux"
+# reuse = false: reads $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, ~93 dead writes/day; Wave 19).
+reuse = false
 timeout = 300
 pr_scope = false
-needs = ["bun"]
 title = "Web tests the change reaches"
 about = "the web bun test files whose imports or read paths hold a changed file (scripts/ci/web_tests_affected.py), on a pull request"
 inputs = ["**"]
@@ -1975,6 +2331,10 @@ run = '''
 [ -n "${CI_PATHS_FILE:-}" ] || { echo "No change list: the web-tests shards run every web test."; exit 0; }
 picked="$(python3 -I scripts/ci/web_tests_affected.py "$CI_PATHS_FILE")" || picked=""
 [ -n "$picked" ] || { echo "No web test reaches a changed path."; exit 0; }
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
 mapfile -t files <<<"$picked"
 echo "Web tests the change reaches (${#files[@]}):"; printf '  %s\n' "${files[@]}"
 cd web
@@ -2040,6 +2400,9 @@ bun run vercel-build
 [step.security-holes]
 job = "linux"
 timeout = 300
+# reuse = false: ratchet.py diffs --base HEAD^1 --head HEAD (not hashed by step_key) with inputs = ["**"]
+# (0% hit rate, ~100 dead writes/day; Wave 19).
+reuse = false
 # A pull request runs it on every change (not left to the post-merge batch, --pr-scope): a secret or a workflow hole
 # found after landing is already out.
 pr_scope = false
@@ -2068,6 +2431,8 @@ exit "$status"
 [step.tooling-tests-1]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 1 (release, publication and PR comment scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-asc-developer-id-app to tt-backdrop-art, those the change reaches"
 inputs = ["**"]
@@ -2112,6 +2477,8 @@ exit "$status"
 [step.tooling-tests-2]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 2 (fast gates, ratchets and test registries)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-fast-gates to tt-swift-cloud-http-tests, those the change reaches"
 inputs = ["**"]
@@ -2139,7 +2506,7 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
 status=0
-if want tt-fast-gates; then python3 tests/test_cmux_next_fast_gates.py && python3 tests/test_ci_entry_logs.py && python3 tests/test_ci_palette_coverage_gate.py || status=1; fi
+if want tt-fast-gates; then python3 tests/test_cmux_next_fast_gates.py && python3 tests/test_cmux_next_pr_swift_suites.py && python3 tests/test_ci_entry_logs.py && python3 tests/test_ci_palette_coverage_gate.py || status=1; fi
 if want tt-tip-swift-suite; then python3 tests/test_cmux_next_tip_swift_suite.py || status=1; fi
 if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_terminate.py || status=1; fi
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
@@ -2161,6 +2528,8 @@ exit "$status"
 [step.tooling-tests-3]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 3 (iOS simulator, App Store and selector scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-app-crate-licenses to tt-asc-review-package, those the change reaches"
 inputs = ["**"]
@@ -2193,7 +2562,10 @@ if want tt-bench-coverage-map; then python3 -I tests/test_bench_coverage_map.py 
 if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_step.py || status=1; fi
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
+if want tt-ios-ffi-xcode-default; then python3 -I tests/test_ios_ffi_xcode_default.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
+if want tt-ios-sim-appearance; then python3 -I tests/test_ios_sim_appearance.py || status=1; fi
+if want tt-ios-sim-keyboard; then python3 -I tests/test_ios_sim_keyboard.py || status=1; fi
 if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
@@ -2206,6 +2578,8 @@ exit "$status"
 [step.tooling-tests-4]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 4 (display suites, Swift package and media scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-display-suites to tt-media-publish-windows, those the change reaches"
 inputs = ["**"]
@@ -2245,6 +2619,8 @@ exit "$status"
 [step.tooling-tests-5]
 job = "linux"
 timeout = 300
+# reuse = false: diffs HEAD^1..HEAD + $CI_PATHS_FILE with inputs = ["**"] (0% hit rate, dead writes; Wave 19).
+reuse = false
 title = "Tooling tests 5 (measure, checkup, packaging and web routing scripts)"
 about = "cmux-next-guards.yml tooling-tests' steps tt-macho-candidates to tt-ci-step-table, those the change reaches"
 # `**` routes every change (pr_scope = false, below); the named inputs name what tt-ci-step-table reads.
@@ -2291,6 +2667,7 @@ if want tt-checkup-configuration; then python3 -I scripts/checkup/tests/configur
 if want tt-console-session-hop; then bash scripts/ci/tests/console-session-hop.test.sh || status=1; fi
 if want tt-media-build-app-local-tui; then bash scripts/ci/tests/media-build-app-local-tui.test.sh || status=1; fi
 if want tt-media-merge-base; then bash scripts/ci/tests/media-merge-base.test.sh || status=1; fi
+if want tt-gallery-build; then bash scripts/ci/tests/gallery-build.test.sh || status=1; fi
 if want tt-media-tree-submodules; then bash scripts/ci/tests/media-tree-submodules.test.sh || status=1; fi
 if want tt-launch-ready-cases; then python3 scripts/measure/tests/launch-ready-summary.test.py && bash scripts/measure/tests/launch-ready-cases.test.sh || status=1; fi
 if want tt-next-pkg; then bash scripts/cmux-next/tests/next-pkg.test.sh || status=1; fi
@@ -2309,6 +2686,8 @@ exit "$status"
 [step.agent-brands-drift]
 job = "linux"
 timeout = 300
+# reads_diff = false: it checks generated Swift/TS/Rust brand catalogs against design/agent-icons in the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Agent brand icons are generated from design/agent-icons"
 about = "the generated agent brand catalog (Swift, TS, Rust) matches design/agent-icons and every SVG keeps the rules and size budget; agent-brands.yml keeps the Swift tests on macOS"
 inputs = [
@@ -2323,10 +2702,13 @@ inputs = [
   "scripts/ci/xcode-pins.txt",
   ".xcode-version",
 ]
+ignore = ["**/*.md"]
 run = "python3 scripts/agent-icons/generate.py --check --sizes"
 
 [step.terminal-hang-release-gate]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of terminal-hang-release-gate.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Terminal hang release gate"
 about = "the terminal hang release gate (scripts/terminal-hang-release-gate.py) passes its tests; terminal-hang-diagnostics.yml keeps phase attribution on macOS"
@@ -2340,10 +2722,13 @@ inputs = [
   "scripts/terminal-hang-release-gate.py",
   "tests/test_terminal_hang_release_gate.py",
 ]
+ignore = ["**/*.md"]
 run = "python3 tests/test_terminal_hang_release_gate.py"
 
 [step.api-workerd-gate]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of api_workerd_infra_shards.py and backend.yml; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Backend test gate reruns API Worker shards that died without a verdict"
 about = "each api-workerd shard uploads its test verdict, scripts/ci/api_workerd_infra_shards.py sorts them into pass, fail and infra, and backend.yml's test gate reruns only the infra ones through scripts/ci/api-workerd-shard.sh (cmux#56511)"
@@ -2358,6 +2743,8 @@ run = "python3 tests/test_ci_api_workerd_infra_shards.py"
 
 [step.repair-nightly-appcast]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of repair-nightly-appcast-content-types.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "Nightly appcast Content-Type repair tests"
 about = "the nightly appcast Content-Type repair (scripts/ci/repair-nightly-appcast-content-types.py) passes its tests; the repair itself stays a dispatch of repair-nightly-appcast-content-types.yml"
@@ -2375,6 +2762,8 @@ run = "python3 tests/test_repair_nightly_appcast_content_types.py"
 job = "linux"
 tier = "push"
 timeout = 360
+# reads_diff = false: it checks daemon/remote licenses, notices, and release packaging tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux-next remote daemon packaging"
 about = "cmuxd-remote's licenses are allowed, its third-party notices and release verification pass their tests, and stable, nightly and rc daemon artifacts build with the go.mod Go and pass verification"
 needs = ["go"]
@@ -2387,6 +2776,7 @@ inputs = [
   "scripts/cmux-next/check_app_crate_licenses.py",
   "scripts/cmux-next/cargo-locks.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 # Every check runs after a red one, as the job's `!cancelled()` steps did.
 rc=0
@@ -2426,7 +2816,7 @@ python3 scripts/ci/pr_design_spec_check.py --body-file "$RUNNER_TEMP/design-body
 # Capture: a pull request that changes native app UI shows a real capture of it in its description (what
 # `cmux-ci capture` prints, the media-tour label, or a `No capture: <why>` line). It was the one description lint
 # that could turn its job red (exit 2 on bad input); as a step of the `advisory` job it warns, like the rest
-# ("Advisory checks never block", CI v2). Leo, 2026-10-31: "WE DONT NEED F***ING SCREENSHOTS JUST LET ME TRY
+# ("Advisory checks never block", CI v2). Leo, 2026-10-31: "We dont need screenshots just let me try
 # THE STUFF OUT". A media-tour label event re-runs it. When git could not list the paths it reads the files API.
 [step.capture]
 job = "advisory"
@@ -2459,6 +2849,8 @@ python3 scripts/ci/pr_capture_check.py --body-file "$RUNNER_TEMP/capture-body.md
 [step.bench-relevance-map]
 job = "linux"
 timeout = 180
+# reads_diff = false: it runs bench relevance-map and baseline unit tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Bench relevance map"
 about = "cmux-bench for-paths: the index matches the scan (model-based), a 2,000-path lookup under 1 s and flat at 10x, joined with the coverage map, fails open; per-area baselines: only own areas fetched, 3-of-3 >15% rule, fail open"
 inputs = [
@@ -2572,7 +2964,7 @@ python3 scripts/ci/pr_cloud_backend_check.py --body-file "$RUNNER_TEMP/cloud-bod
 # base-only update, a description edit) and names the steps to run with `--only`. None ever failed a pull
 # request and none does now.
 #
-# Leo, 2026-11-21: "we need to absolutely get that f***ing CI V2, that Borg design up and running everywhere.
+# Leo, 2026-11-21: "we need to absolutely get that CI V2, that Borg design up and running everywhere.
 # Like as much as possible, as fast as possible, as efficiently as possible".
 #
 # They run at once in the base checkout, so each writes only its own files under $RUNNER_TEMP (pr-size-*,
@@ -2776,14 +3168,17 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+feed_link=""
+if [ -n "${FEED_URL:-}" ]; then
+  feed_link="[HQ feed card](${FEED_URL}?pr=${PR}&view=all) · "
+fi
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.
 build_ref=$HEAD_SHA
 if [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then build_ref=$HEAD_REF; fi
 cat > "$RUNNER_TEMP/review-link.md" <<EOF
-Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): [HQ feed card](${feed_url}?pr=${PR}&view=all) · [gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
+Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): ${feed_link}[gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
 <details><summary>App of this head (app.zip, kept 1 day)</summary>
 
 \`gh workflow run reload-build.yml -R $REPOSITORY --ref feat-cmux-next -f tag=pr$PR -f ref=$build_ref -f platform=macos -f backend_mode=local\`
@@ -2902,6 +3297,9 @@ alone = true
 title = "Agent pane on real acpmux"
 about = "the agent pane's new-chat and picks-hold browser tests against a freshly built acpmux daemon"
 needs = ["bun", "node", "rust"]
+# ci/steps.d/agent-pane-real-acpmux.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+inputs_from = "ci/steps.d/agent-pane-real-acpmux.reads"
 inputs = [
   # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
   "scripts/ci/react-apps-check-fleet.sh",
@@ -2926,7 +3324,6 @@ inputs = [
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-app-host/**",
   "cmux-tui/crates/cmux-apps/**",
-  "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-bounded/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-braid-session/**",
@@ -3056,10 +3453,15 @@ inputs = [
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/playwright-apt-cache/**",
   ".github/workflows/ci-web.yml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 run = '''
 python3 -I scripts/ci/web_subareas.py has agent_pane || exit 0
 root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 (cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile)
 cd cmux-tui
 # The last feat-cmux-next push's daemon-tests build (read only; a miss builds cold): its dependencies are acpmux's.
@@ -3079,7 +3481,14 @@ target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import j
 export ACPMUX_BIN="$target_dir/debug/acpmux"
 cd "$root/webviews"
 "$root/scripts/ci/apt-no-service-restarts.sh"
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing: it runs apt under sudo, which some fleet runners refuse
+# without a password ("sudo: a terminal is required", run 48195422107), though their image holds
+# the libraries. cmux-next-perf-budgets.yml's Install Playwright browsers asks the same probe.
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
@@ -3154,7 +3563,12 @@ python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0
 root="$PWD"
 cd webviews
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing (sudo-less elastic runners; agent-pane-real-acpmux above).
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
@@ -3170,6 +3584,8 @@ bun test test/chat-flow-shift-budget-browser.test.ts
 [step.removed-ui]
 job = "linux"
 timeout = 120
+# reads_diff = false: it reads removed-ui.json and the tracked files under its rows, never the diff (shadow key only).
+reads_diff = false
 title = "Leo's UI removals stay removed"
 about = "no element on scripts/cmux-next/removed-ui.json (UI Leo asked to remove) is back in the tree, unless its row quotes Leo restoring it"
 inputs = [
@@ -3183,6 +3599,7 @@ inputs = [
   "scripts/cmux-next/check-removed-ui.py",
   "tests/test_check_removed_ui.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 python3 -I scripts/cmux-next/check-removed-ui.py || status=1
@@ -3225,12 +3642,17 @@ inputs = [
   ".github/workflows/cmux-next-web-lint.yml",
   "scripts/ci/fast_gate_webviews_checks.py",
 ]
+ignore = ["**/*.md"]
 run = '''
 cd webviews
-BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
-  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
+  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
 else
+  if python3 -I ../scripts/ci/fast_gate_webviews_checks.py --help 2>/dev/null | grep -q -- '--install-only'; then
+    python3 -I ../scripts/ci/fast_gate_webviews_checks.py --repo .. --install-only || exit 1
+  else
+    BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
+  fi
   bun run typecheck
 fi
 '''
@@ -3245,6 +3667,8 @@ tier = "push"
 # Finish the other steps before starting its own budget.
 alone = true
 timeout = 360
+# reads_diff = false: it runs test_web_lint_prepush.py on throwaway fixtures built from the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Web lint hook tests"
 about = "the pre-push web lint hook's integration tests pass independently of whole-tree typechecking"
 needs = ["bun", "node"]
@@ -3266,9 +3690,10 @@ inputs = [
   "tests/test_web_lint_prepush.py",
   "tests/git_fixture_env.py",
   "tests/real_git.py",
+  "tests/unittest_shard.py",
   ".github/workflows/cmux-next-web-lint.yml",
 ]
-run = "python3 tests/test_web_lint_prepush.py"
+run = '''printf '%s\n' 1/3 2/3 3/3 | xargs -P 3 -n 1 python3 tests/test_web_lint_prepush.py --shard'''
 
 # The webviews check:* ratchets (scripts/ci/fast_gate_webviews_checks.py: surface-bypass, catalog-unused,
 # fixed-waits, design-tokens, ...) on a landing head of the affected tier. Before this they ran only in ci-web's
@@ -3285,7 +3710,8 @@ run = "python3 tests/test_web_lint_prepush.py"
 # webviews-typecheck ran past its N s"). The bound now fits both passes under load; a real red still fails.
 [step.webviews-checks]
 job = "linux"
-tier = "push"
+# Pull request tier, so the controller's label-free land gates run it (ci_steps.controller_land_gates leaves push-tier
+# steps out): #76215, #77774 and #76935 merged with no ready-to-land label and nine webviews checks went red (Dec 8-10).
 land_gate = true
 timeout = 900
 title = "Webviews checks (check:*, new findings only)"
@@ -3298,6 +3724,7 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/fast_gate_webviews_checks.py",
 ]
+ignore = ["webviews/**/*.md"]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
@@ -3319,9 +3746,15 @@ tier = "push"
 # A cold gate-profile build of acpmux, then three Callgrind runs of a few seconds each.
 alone = true
 timeout = 2400
+# reads_diff = false: it builds and runs acpmux's Callgrind icount bench against icount_baseline.json on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "acpmux instruction counts (Callgrind)"
 about = "each acpmux hot-path case's Callgrind instruction count is within its tolerance of benches/icount_baseline.json"
 needs = ["rust", "valgrind"]
+# ci/steps.d/acpmux-icount.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+# No ignore: the bench builds acpmux, which compiles spec/acpmux-abi.compat.json and skills/*/SKILL.md in.
+inputs_from = "ci/steps.d/acpmux-icount.reads"
 inputs = [
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/acpmux-client/**",
@@ -3329,16 +3762,19 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
-]
-ignore = [
-  "cmux-tui/crates/acpmux/**/*.md",
-  "cmux-tui/crates/acpmux/spec/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
 ]
 run = '''
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_PROFILE_GATE_INCREMENTAL=false
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 cargo bench --profile gate -p acpmux --bench icount --locked -- check
 '''
 
@@ -3390,13 +3826,15 @@ PANIC_RATCHET_NAME_MERGES="$since" python3 .github/scripts/cmux-tui-clippy-chang
 '''
 
 # Per-PR memory: Leo, 2026-11-22 (ask-5b56389121), "i also want us to keep pursuing the ability to have infinite
-# f***ing tabs and workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs
+# tabs and workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs
 # the exclusive class and queues about 17 h at p90; this builds the base (HEAD^1 of the merge commit) and the merge
 # with no LTO on this runner and runs both interleaved three times at 100 hibernated items, so one runner's noise
 # hits both arms. Exit 2 (the harness could not run) passes: a broken harness is the harness's red, not the PR's.
 # A red names the next step: memory_bisect.py --good BASE --bad HEAD finds the commit in a range.
 [step.memory-per-item]
 job = "linux"
+# Reads HEAD^1 (memory-gate-linux.sh base=$(git rev-parse HEAD^1)); verdict depends on base commit, never reuse across parents.
+reuse = false
 alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
@@ -3438,10 +3876,12 @@ exit "$rc"
 # machine-protocol 26 s, hooks 28 s, server-core 12 s, cmux-sdk 49 s; nothing on a pull request that touches none.
 [step.cmux-next-daemon-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo tests of the small daemon crates plus test_ci_daemon_pr_crate_steps.py; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 timeout = 360
 title = "cmux_next_ daemon tests of the small members"
-about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core, cmux-sdk and cmux-auto-session (the gate's small members) pass on the pull request"
+about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core and cmux-sdk (the gate's small members) pass on the pull request"
 needs = ["rust"]
 inputs = [
   "cmux-tui/Cargo.toml",
@@ -3463,17 +3903,6 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
-  "cmux-tui/crates/cmux-auto-session/*",
-  "cmux-tui/crates/cmux-auto-session/fixtures/*",
-  "cmux-tui/crates/cmux-auto-session/src/*",
-  "cmux-tui/crates/cmux-auto-session/src/chunks/*",
-  "cmux-tui/crates/cmux-auto-session/src/cloud/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/wire/*",
-  "cmux-tui/crates/cmux-auto-session/tests/conformance/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -3496,6 +3925,7 @@ inputs = [
   "cmux-tui/crates/cmux-server-core/src/pg/*",
   "cmux-tui/crates/cmux-server-core/src/units/*",
   "cmux-tui/crates/cmux-server-core/tests/*",
+  "cmux-tui/crates/cmux-server-core/tests/it/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/*",
   "cmux-tui/crates/cmux-server-core/tests/fixtures/manifest/*",
   "cmux-tui/crates/cmux-tui-hooks/*",
@@ -3511,13 +3941,23 @@ inputs = [
   "cmux-tui/crates/cmux-tui-platform/src/process_resources/*",
   "cmux-tui/crates/cmux-unix-socket/*",
   "cmux-tui/crates/cmux-unix-socket/src/*",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/*",
+  ".cargo/*",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 -I tests/test_ci_daemon_pr_crate_steps.py
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 log="$(mktemp)"
 status=0
 # Each run must pass at least one test: a filter that matches nothing is red, as in the gate.
@@ -3527,7 +3967,6 @@ cargo test --locked -p cmux-tui-hooks --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-server-core --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --test machine_catalog_reads cmux_next_ 2>&1 | ran || status=1
-cargo test --locked -p cmux-auto-session --lib cmux_next_ 2>&1 | ran || status=1
 rm -f "$log"
 exit "$status"
 '''
@@ -3569,6 +4008,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests acpmux's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of acpmux"
 about = "the cmux_next_ tests of acpmux (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -3609,6 +4050,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/agent/command/*",
   "cmux-tui/crates/acpmux/src/agent_host/*",
   "cmux-tui/crates/acpmux/src/agent_host/host/*",
+  "cmux-tui/crates/acpmux/src/agent_host/link/*",
   "cmux-tui/crates/acpmux/src/agent_login/*",
   "cmux-tui/crates/acpmux/src/agent_tools/*",
   "cmux-tui/crates/acpmux/src/attach/*",
@@ -3636,9 +4078,12 @@ inputs = [
   "cmux-tui/crates/acpmux/src/cli/orchestrate/*",
   "cmux-tui/crates/acpmux/src/cli/run/*",
   "cmux-tui/crates/acpmux/src/codex_app_server/*",
+  "cmux-tui/crates/acpmux/src/collate/*",
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",
+  "cmux-tui/crates/acpmux/src/config/chief_builtins/*",
+  "cmux-tui/crates/acpmux/src/config/chief_builtins/handoff/*",
   "cmux-tui/crates/acpmux/src/cpu_class/*",
   "cmux-tui/crates/acpmux/src/daemon/*",
   "cmux-tui/crates/acpmux/src/daemon/handoff/*",
@@ -3650,12 +4095,14 @@ inputs = [
   "cmux-tui/crates/acpmux/src/harness_health/*",
   "cmux-tui/crates/acpmux/src/harness_health/channel/*",
   "cmux-tui/crates/acpmux/src/hub/*",
+  "cmux-tui/crates/acpmux/src/hub/agent_pairs/*",
   "cmux-tui/crates/acpmux/src/hub/auto_resume/*",
   "cmux-tui/crates/acpmux/src/hub/book_tee/*",
   "cmux-tui/crates/acpmux/src/hub/file_uploads/*",
   "cmux-tui/crates/acpmux/src/hub/fleet/*",
   "cmux-tui/crates/acpmux/src/hub/handoff/*",
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
+  "cmux-tui/crates/acpmux/src/hub/hosts/journal/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
   "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
@@ -3670,17 +4117,19 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
   "cmux-tui/crates/acpmux/src/hub/spawn/*",
   "cmux-tui/crates/acpmux/src/hub/start_gate/*",
+  "cmux-tui/crates/acpmux/src/hub/steer_end/*",
   "cmux-tui/crates/acpmux/src/hub/turns/*",
   "cmux-tui/crates/acpmux/src/hub/v1_source/*",
   "cmux-tui/crates/acpmux/src/hub/views/*",
   "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
   "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
   "cmux-tui/crates/acpmux/src/hypervisor/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/bwrap/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
+  "cmux-tui/crates/acpmux/src/mcp_gateway/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
@@ -3688,7 +4137,6 @@ inputs = [
   "cmux-tui/crates/acpmux/src/placement/*",
   "cmux-tui/crates/acpmux/src/pricing/*",
   "cmux-tui/crates/acpmux/src/protocol/*",
-  "cmux-tui/crates/acpmux/src/review_brief_fixtures/*",
   "cmux-tui/crates/acpmux/src/rows/*",
   "cmux-tui/crates/acpmux/src/server/*",
   "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
@@ -3708,11 +4156,13 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/requests/info/*",
   "cmux-tui/crates/acpmux/src/server/ws_shutdown/*",
   "cmux-tui/crates/acpmux/src/share_host/*",
+  "cmux-tui/crates/acpmux/src/sidecar_census/*",
   "cmux-tui/crates/acpmux/src/stats/*",
   "cmux-tui/crates/acpmux/src/store/*",
   "cmux-tui/crates/acpmux/src/store/cold_segments/*",
   "cmux-tui/crates/acpmux/src/store/journal_store/*",
   "cmux-tui/crates/acpmux/src/stress/*",
+  "cmux-tui/crates/acpmux/src/subsession_worktree/*",
   "cmux-tui/crates/acpmux/src/subscription_store/*",
   "cmux-tui/crates/acpmux/src/subscriptions/*",
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
@@ -3729,13 +4179,14 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/*",
   "cmux-tui/crates/acpmux/tests/agent_host/*",
   "cmux-tui/crates/acpmux/tests/auto_journey/*",
+  "cmux-tui/crates/acpmux/tests/person_allow/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
+  "cmux-tui/crates/acpmux/tests/deny_tests/*",
   "cmux-tui/crates/acpmux/tests/durable_agents/*",
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
   "cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/events/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-short/*",
@@ -3748,9 +4199,11 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/hub_carrier_cases/*",
   "cmux-tui/crates/acpmux/tests/hub_integration/*",
   "cmux-tui/crates/acpmux/tests/lane_reports/*",
+  "cmux-tui/crates/acpmux/tests/mobile_link_conditions/*",
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_tests/*",
   "cmux-tui/crates/acpmux/tests/support/*",
   "cmux-tui/crates/acpmux/tests/transfer_cli/*",
   "cmux-tui/crates/acpmux/tests/windows_daemon/*",
@@ -3770,6 +4223,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests cmux-tui-core's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of cmux-tui-core"
 about = "the cmux_next_ tests of cmux-tui-core (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -3786,6 +4241,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/data/*",
   "cmux-tui/crates/cmux-tui-core/examples/*",
   "cmux-tui/crates/cmux-tui-core/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/activity_stream/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/hello/*",
@@ -3793,6 +4249,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/blob_fetch/*",
   "cmux-tui/crates/cmux-tui-core/src/browser/*",
   "cmux-tui/crates/cmux-tui-core/src/browser/tests/*",
+  "cmux-tui/crates/cmux-tui-core/src/chief_registry/*",
   "cmux-tui/crates/cmux-tui-core/src/cloud_repos/*",
   "cmux-tui/crates/cmux-tui-core/src/computer_use_host/*",
   "cmux-tui/crates/cmux-tui-core/src/diagnostics/*",
@@ -3812,11 +4269,14 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
+  "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
+  "cmux-tui/crates/cmux-tui-core/src/launch_credential/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/journal_maintenance/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/notifications/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/pending_terminals/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/personal/*",
@@ -3838,6 +4298,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/prefill/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/shown/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_sizing/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_work/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/*",
@@ -3847,6 +4309,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/session_lists/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/snapshot_read/*",
   "cmux-tui/crates/cmux-tui-core/src/output_store/*",
+  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/remote_host/*",
   "cmux-tui/crates/cmux-tui-core/src/request_origin/*",
   "cmux-tui/crates/cmux-tui-core/src/resource/*",
@@ -3862,18 +4325,23 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
   "cmux-tui/crates/cmux-tui-core/src/server/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/activity/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_inventory_watch/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_transfer/*",
   "cmux-tui/crates/cmux-tui-core/src/server/client_registry/*",
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/helper_control/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/list_request_counts/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/prompt_redraw_tests/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_runs/*",
   "cmux-tui/crates/cmux-tui-core/src/state/*",
+  "cmux-tui/crates/cmux-tui-core/src/state/closed_pane_chain/*",
   "cmux-tui/crates/cmux-tui-core/src/state/project_sources/*",
   "cmux-tui/crates/cmux-tui-core/src/state/router/*",
   "cmux-tui/crates/cmux-tui-core/src/state/values/*",
@@ -3894,6 +4362,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/*",
   "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/tests/*",
+  "cmux-tui/crates/cmux-tui-core/src/terminal_metadata/*",
   "cmux-tui/crates/cmux-tui-core/src/tool_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/tree_wire/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/*",
@@ -3912,10 +4381,12 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/session_journal/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/tests/*",
   "cmux-tui/crates/cmux-tui-core/tests/*",
+  "cmux-tui/crates/cmux-tui-core/tests/it/*",
   "cmux-tui/crates/cmux-tui-core/tests/fixtures/*",
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
+  "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
 ]
@@ -3929,6 +4400,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests cmux-tui's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of cmux-tui"
 about = "the cmux_next_ tests of cmux-tui (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -3958,19 +4431,26 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/build_adopt/*",
   "cmux-tui/crates/cmux-tui/src/carrier/*",
   "cmux-tui/crates/cmux-tui/src/cli/*",
+  "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_config/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_names/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
+  "cmux-tui/crates/cmux-tui/src/cli/agents/chat/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/machine_ports/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/nightly/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/version/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_commands/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_focus/*",
@@ -4060,6 +4540,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/mcp/*",
   "cmux-tui/crates/cmux-tui/src/cli/mcp/code_mode/*",
   "cmux-tui/crates/cmux-tui/src/cli/mcp/tests/*",
+  "cmux-tui/crates/cmux-tui/src/cli/mcp/v2_tools/*",
   "cmux-tui/crates/cmux-tui/src/cli/mcp/workflow/*",
   "cmux-tui/crates/cmux-tui/src/cli/pack/*",
   "cmux-tui/crates/cmux-tui/src/cli/sandbox_run/*",
@@ -4071,6 +4552,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/setup/repo/*",
   "cmux-tui/crates/cmux-tui/src/cli/start_stages/*",
   "cmux-tui/crates/cmux-tui/src/cli/status/*",
+  "cmux-tui/crates/cmux-tui/src/cli/stress_mock/*",
   "cmux-tui/crates/cmux-tui/src/cli/terminal_talk/*",
   "cmux-tui/crates/cmux-tui/src/cli/tests/*",
   "cmux-tui/crates/cmux-tui/src/cli/theme_file/*",
@@ -4163,9 +4645,15 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 4200
+# reads_diff = false: it runs cmux-tui's idle_wakeups::cmux_next_ tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ idle daemon tests (idle_wakeups)"
 about = "an idle cmux-tui daemon does not wake up (the post-merge gate's idle_wakeups::cmux_next_ tests) on the pull request's merge commit"
 needs = ["rust", "zig"]
+# ci/steps.d/cmux-next-idle-wakeups.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
+# routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+# No ignore: its crates compile .md files in (acpmux skills/*/SKILL.md, README.md doc includes).
+inputs_from = "ci/steps.d/cmux-next-idle-wakeups.reads"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
@@ -4180,9 +4668,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-platform/**",
   "cmux-tui/crates/cmux-config/**",
   "cmux-tui/crates/cmux-usage-patterns/**",
-]
-ignore = [
-  "cmux-tui/crates/**/*.md",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py
@@ -4229,6 +4714,10 @@ if [ "$plan" = REUSED_ALL ]; then
 fi
 [ -n "$plan" ] || plan="$all_members"
 read -r -a members <<<"$plan"
+# cmux-next-base-linux.yml saves this build for the next base run when this step built here (even one cut at the
+# leg's deadline: every finished crate keeps its fingerprint). The bucket's other save comes from another runner
+# family, so its environment key never matched a base leg: every base run built 626 crates cold at one rustc.
+[ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
@@ -4248,8 +4737,10 @@ export ACPMUX_HOME="$home" ACPMUX_SOCKET=""
 log="$(mktemp /tmp/cmux-next-tests.XXXXXX.txt)"
 echo "cmux_next_ test members: ${members[*]}"
 status=1
+no_matches=0
 for attempt in 1 2 3; do
-  cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
+  # --no-fail-fast lets every remaining crate finish and record its per-crate verdict even if one crate fails.
+  cargo test --no-fail-fast "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
   if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
@@ -4259,6 +4750,7 @@ for attempt in 1 2 3; do
   if [ "$status" -eq 0 ]; then
     grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" && break
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)"
+    no_matches=1
     status=1
     break
   fi
@@ -4276,9 +4768,14 @@ esac
 # End the daemon of this home and its agents, then delete the home (a path this step made).
 acpmux="$(command -v acpmux || true)"
 [ -z "$acpmux" ] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
-rm -rf "$home" "$log"
-[ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
-rm -f "$crates"
+if [ "$no_matches" -eq 0 ]; then
+  if grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
+    python3 ../scripts/ci/crate_results.py post "$crates" --status "$status" --log "$log" || true
+  else
+    [ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
+  fi
+fi
+rm -rf "$home" "$log" "$crates"
 exit "$status"
 '''
 
@@ -4324,16 +4821,26 @@ inputs = [
   "scripts/cmux-next/linux-exports/*.py",
   "scripts/cmux-next/settings-exports.txt",
   "scripts/ci/new_red_only.sh",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "cmux-tui/.cargo/**",
+  ".cargo/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 status=0
 scripts/ci/new_red_only.sh "Settings export fresh" -- bash -c '
   rc=0; bash scripts/cmux-next/export-settings-linux.sh --check || rc=$?
   if [ "$rc" = 2 ]; then echo "::notice::the Linux settings export cannot decide; the Mac export decides"; exit 0; fi
   exit "$rc"' || status=1
+root="$PWD"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/cmux-tui/target}"
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 scripts/ci/new_red_only.sh "Settings keys published" -- \
   bash -c 'cd cmux-tui && cargo test -p cmux-config --locked --test published_keys cmux_next_' || status=1
 exit "$status"
@@ -4353,6 +4860,8 @@ exit "$status"
 # 6 s on an 8-CPU lane machine; the job's bound was 5 min.
 [step.risk-tier-tests]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of scripts/ci/risk_tier.py; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 300
 title = "risk tier tests"
 about = "the risk classifier's unit tests (scripts/ci/risk_tier.py) pass"
@@ -4380,10 +4889,12 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-concurrency.sh",
   "scripts/cmux-next/check-main-actor-work.py",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/cmux-next/swift_scope.py",
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",
   "tests/test_check_concurrency_caller_isolated.py",
+  "tests/test_check_concurrency_app_opens.py",
   "scripts/cmux-next/caller_isolation.py",
   "scripts/cmux-next/caller-isolated-blocking-pending.json",
   "scripts/ci/crash-class-gate.sh",
@@ -4406,6 +4917,7 @@ scripts/ci/crash-class-gate.sh "${scope[@]}" || status=1
 python3 -I tests/test_check_concurrency_generic_deinit.py || status=1
 python3 -I tests/test_check_concurrency_pipe_reads.py || status=1
 python3 -I tests/test_check_concurrency_caller_isolated.py || status=1
+python3 -I tests/test_check_concurrency_app_opens.py || status=1
 python3 -I tests/test_check_bridge_on_main.py || status=1
 python3 -I scripts/cmux-next/check-objc-selectors.py || status=1
 python3 -I scripts/cmux-next/check-cef-objc-contract.py || status=1
@@ -4437,6 +4949,10 @@ scripts/ci/new_red_only.sh "ObjC selector table" -- python3 -I scripts/cmux-next
 # The job's 2026-11 runs took about 2 min (its bound was 30). Its tests need no database.
 [step.cmux-vm-cloud]
 job = "linux"
+# reuse = false: narrow routing inputs (workers/cmux-vm/ and team-vm-api*) intentionally omit
+# backend/**, clients/ts/cloud/**, and cmux-tui/crates/cmux-cloud-wire/** that typecheck,
+# catalog:*, team-vm/server-pairing tests, and lint:size read (live audit false hit).
+reuse = false
 tier = "push"
 timeout = 360
 title = "cmux VM cloud API"
@@ -4493,11 +5009,15 @@ inputs = [
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
 ]
+ignore = ["**/*.md"]
 run = '''
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
+[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
 status=0
 cargo fmt -p cmux-cloud-cli -p cmux-cloud-wire --check || status=1
@@ -4516,6 +5036,8 @@ job = "linux"
 tier = "push"
 timeout = 2700
 alone = true
+# reads_diff = false: it runs the cmux-tui App Store shelf tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "App Store shelf"
 about = "every App Store listing installs and shows something (the three cmux-tui shelf tests run and pass)"
 needs = ["rust", "zig"]
@@ -4548,20 +5070,32 @@ bash scripts/ci/app-store-shelf-check.sh
 # crate whose license it does not accept: cmux#59540 added jpeg-encoder (IJG) and the nightly stopped there hours
 # after the merge. cmux-next-guards.yml's rust-notices-tree runs the same command only with full-ci, so a landing
 # head on the affected tier never ran it; this step does (pr_router.py nightly_gate_steps). The inputs are that
-# job's filter.
+# job's filter, plus cmux-rd's release license gate.
+# cmux-rd's license gate (cmux-tui/crates/cmux-rd-host/scripts/release.py license-gate, `cargo metadata` only, no
+# compile) runs here too, for both Linux targets: it stops a cmux-rd whose linked crates include a GPL-only or
+# unlicensed crate that OWN_CRATES does not name. Before, a pull request ran it only when cmux-rd-host's own files
+# changed (its release_features tests); a change elsewhere met it only after the merge (those tests in the post-merge
+# batch, the advisory rd-host macOS check, the channel build, where a stop only leaves cmux-rd out of the published
+# tree, and cmux-rd-release.yml): #70993 linked cmux-build-space, cmux-agent-pane-policy and cmux-unix-socket into
+# cmux-rd through cmux-hub-host's Cargo.toml, and the cmux-tui trees published after it carried no cmux-rd (fixed by
+# #73009).
 [step.rust-notices]
 job = "linux"
+# reads_diff = false: pure-tree third-party notice generation (--tui-source tree) and cmux-rd license gate; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
-# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace.
+# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
+# and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
 alone = true
 timeout = 1200
 title = "Rust third-party notices (as the nightly generates them)"
-about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted"
+about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted, and cmux-rd's release license gate passes for both Linux targets"
 needs = ["rust"]
 nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
   "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-build:Generate third-party notices (cmux-next)",
 ]
 inputs = [
   "**/Cargo.toml",
@@ -4571,12 +5105,20 @@ inputs = [
   "scripts/cmux-next/generate-third-party-notices.sh",
   "scripts/cmux-next/notices/**",
   "Packages/macOS/CmuxNext/Package.resolved",
+  "cmux-tui/crates/cmux-rd-host/scripts/release.py",
 ]
 run = '''
 export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
+status=0
 CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$RUNNER_TEMP/cmux-notices" \
   ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees || status=1
+# From cmux-tui/, so cargo takes its rust-toolchain.toml, as the generator's cmux-tui trees do.
+for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+  echo "cmux-rd license gate ($target):"
+  (cd cmux-tui && python3 -I crates/cmux-rd-host/scripts/release.py license-gate --target "$target") || status=1
+done
+exit "$status"
 '''
 
 # cmux-vm-clients.yml's rust job; its sdk job is the step cmux-vm-sdk, and `inputs` is the filter the two jobs
@@ -4611,10 +5153,12 @@ if grep -rIil freestyle workers/cmux-vm/cli workers/cmux-vm/sdk --exclude-dir=ta
   echo "::error::the cmux VM clients must not name the upstream provider"
   status=1
 fi
+root="$PWD"
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd workers/cmux-vm/cli
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
 if ! cargo fmt --all --check; then
   echo "::warning title=cmux-vm cli rustfmt::not rustfmt-clean; run cargo fmt --all in workers/cmux-vm/cli"
@@ -4647,9 +5191,14 @@ tier = "push"
 # Every test of the cmux-next-ios/rust workspace on all cores, and a scroll gate that times itself under load.
 alone = true
 timeout = 2700
+# reads_diff = false: it tests the cmux-next-ios/rust workspace and scroll gate on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "iOS matrix: protocol cells (Rust)"
 about = "the cmux-next-ios/rust workspace's tests and the matrix's rust cells, the Mac scroll to iPhone display gate, and the matrix report for the rust suite"
 needs = ["rust"]
+# ci/steps.d/ios-matrix-protocol.reads (`inputs_from`): every cmux-tui crate the phone workspace builds and the files it
+# includes from outside it (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
+inputs_from = "ci/steps.d/ios-matrix-protocol.reads"
 inputs = [
   "cmux-next-ios/rust/**",
   "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/**",
@@ -4668,12 +5217,39 @@ inputs = [
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/cmux-api-compat/**",
   "scripts/ci/ios_reliability_matrix.py",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "cmux-tui/crates/cmux-action-catalog/**",
+  "cmux-tui/crates/cmux-agent-pane-policy/**",
+  "cmux-tui/crates/cmux-build-space/**",
+  "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-message-preview/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
+  "cmux-tui/crates/cmux-rd-core/**",
+  "cmux-tui/crates/cmux-rd-engine/**",
+  "cmux-tui/crates/cmux-rd-ffi/**",
+  "cmux-tui/crates/cmux-rd-link/**",
+  "cmux-tui/crates/cmux-rd-proto/**",
+  "cmux-tui/crates/cmux-remote-browser/**",
+  "cmux-tui/crates/cmux-scope/**",
+  "cmux-tui/crates/cmux-share-approval/**",
+  "cmux-tui/crates/cmux-terminal-prediction/**",
+  "cmux-tui/crates/cmux-terminal-sizing/**",
+  "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-vnc/**",
+  "cmux-tui/crates/cmux-window-rules/**",
 ]
+ignore = ["**/*.md"]
 run = '''
 root="$PWD"
-out="${RUNNER_TEMP:-$CI_TOOLS}/matrix"
-mkdir -p "$out"
-export CARGO_TERM_COLOR=never
+out="$(mktemp -d "${RUNNER_TEMP:-$CI_TOOLS}/matrix.XXXXXX")"
+trap 'rm -rf "$out"' EXIT
+export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust
 rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal
 # Every suite, no early stop: the report decides what gates. The matrix cells time themselves, so they run one at a
@@ -4684,8 +5260,15 @@ rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.
 # Mac scroll to iPhone display (Leo, 2026-11-22, ask-0e9bbe35bb), Mac idle and Mac CPU busy (one spinning thread
 # per core), over the good-wifi shaper: red when either arm's p95 passes tests/scroll_to_display_baseline.json's limit.
 scroll=0
+# Held while the tree has no such test (#73277 put the phone and Mac host back to the 11-22 code, from before #51471);
+# it gates again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-host/tests/scroll_to_display.rs ]; then
+  echo "SCROLL-GATE held: crates/cmux-mobile-host/tests/scroll_to_display.rs is not in this tree (removed by #73277); gates again when it is back" \
+    | tee "$out/scroll.log"
+else
 cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
   2>&1 | tee "$out/scroll.log" || scroll=$?
+fi
 echo "Mac scroll to phone display (ms):"
 grep -E '^SCROLL-(ROW|GATE)' "$out/scroll.log" || echo 'no rows'
 cd "$root"
@@ -4745,6 +5328,8 @@ echo "no generated file drift"
 # step sees its edits or competes for its CPUs.
 [step.package-conventions-tests]
 job = "linux"
+# reads_diff = false: pure-tree unit tests of iOS package conventions and lint gates; never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 180
 title = "Package conventions lint tests"
 about = "the iOS package conventions lint's own tests (test_ios_package_conventions.py, test_pr_scoped_lint_gates.py)"
@@ -4770,6 +5355,7 @@ inputs = [
   "scripts/lint-namespace-types-baseline.txt",
   "scripts/lint-namespace-types-ratchet.txt",
 ]
+ignore = ["**/*.md"]
 run = '''
 python3 scripts/tests/test_ios_package_conventions.py
 python3 scripts/tests/test_pr_scoped_lint_gates.py
@@ -4837,6 +5423,8 @@ exit 0
 
 [step.ios-connection-notices]
 job = "linux"
+# reads_diff = false: pure-tree check-connection-notices.py --root scan (no --base flag); never reads git diff or HEAD^1.
+reads_diff = false
 timeout = 120
 title = "Phone connection notices"
 about = "a phone connection state waits QuietStatusGate's 10 s or carries an action (check-connection-notices.py)"
@@ -4853,6 +5441,8 @@ python3 -I scripts/cmux-next/check-connection-notices.py --root "$PWD"
 
 [step.ios-kit-macos]
 job = "ios"
+# reads_diff = false: pure-tree CmuxMobileLinkFFI + CmuxMobileKit macOS swift test (ios_app_package_paths.py --check closes inputs; git diff --exit-code checks dirty working tree only).
+reads_diff = false
 # The kit's macOS swift test, which ios-kit ran before its simulator leg: pr-pipeline.yml's `ios macos` job runs it
 # (`--only ios-kit-macos`) beside the `ios` job, which runs every other ios step, so neither leg waits on the other.
 # ios-kit reads this job's verdict (scripts/ci/ios_macos_leg.py): a red macOS leg still skips the simulator and turns
@@ -4881,9 +5471,11 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
+  "Packages/Shared/CmuxSentryTelemetry/**",
   "Packages/Shared/CmuxSpinner/**",
+  "Packages/Shared/CmuxSurfaceLatency/**",
+  "Packages/Shared/CmuxTelemetryUplink/**",
   "Packages/Shared/CmuxTheme/**",
   "Packages/Shared/CmuxVNC/**",
   "Packages/Shared/CmuxVNCWebRTC/**",
@@ -4899,10 +5491,13 @@ inputs = [
   "scripts/ci/ios_link_ffi_key.py",
   "scripts/ci/ios_link_ffi.sh",
   "scripts/ci/ios_sim_udid.py",
+  "scripts/ci/ios-sim-runtime-pin.txt",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
   "scripts/ci/fleet_client_fetch.py",
+  "scripts/ci/deadline_http.py",
+  "scripts/ci/hung_test_watchdog.py",
   # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
   "scripts/ci/fleet_ios_build.py",
   ".github/actions/setup-cmux-tui-rust/**",
@@ -4912,45 +5507,30 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-app-ffi/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
+  "cmux-tui/crates/cmux-embed/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
-  "cmux-tui/crates/cmux-proxy/**",
-  "cmux-tui/crates/cmux-process/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",
@@ -4958,13 +5538,14 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -4987,8 +5568,14 @@ if ! git diff --exit-code -- cmux-next-ios/; then
   exit 1
 fi
 status=0
-# The suites that bound wall-clock time or the process footprint run alone after the rest (among 2580 parallel tests
-# in one process they measured their neighbours). The Instant list bench stays in the kit workflow's push runs.
+# Swift Testing starts every test at once unless capped: on a busy Mac a thousand tests in flight made each one's
+# `.timeLimit(.minutes(1))` measure its neighbours (T38: 31 issues on a loaded fleet Mac). The cores, as
+# package-test-lane.sh and the simulator runs cap it (tests/test_ci_kit_test_width.py).
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
+# The tests that measure the process footprint run alone after the rest (among 2580 parallel tests in one process
+# they measured their neighbours): MockTerminalStreamMemoryTests, and the hub's footprint test, which runs only
+# with CMUX_KIT_MEASURED_ALONE=1. TerminalSelfRecoveryTests runs with the rest: its sessions run on a clock the test
+# moves (T38). The Instant list bench stays in the kit workflow's push runs.
 # CmuxMobileAuthTests, CmuxMobileDesignCoreTests, CmuxMobileModelTests, CmuxMobileNotificationsTests,
 # CmuxMobileRealtimeTests and CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit, which
 # pr-router.yml starts for every change this step's inputs reach in those modules), as cmux-next-ios-kit.yml's macOS
@@ -4997,11 +5584,13 @@ status=0
 # whole 2700 s, and the log named none of them) fails in 5 min instead: the watchdog names the open tests and
 # samples the test helper's stacks, so the red says which test hung and where.
 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS swift test" -- \
-  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip MockTerminalStreamMemoryTests \
   --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests \
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
-python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
-  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
+CMUX_KIT_MEASURED_ALONE=1 python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests \
+  --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats \
+  --filter ChatLongTurnMiddleLiveTests --filter ChatOlderPageReconnectLiveTests || status=1
 exit $status
 '''
 
@@ -5031,9 +5620,11 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
+  "Packages/Shared/CmuxSentryTelemetry/**",
   "Packages/Shared/CmuxSpinner/**",
+  "Packages/Shared/CmuxSurfaceLatency/**",
+  "Packages/Shared/CmuxTelemetryUplink/**",
   "Packages/Shared/CmuxTheme/**",
   "Packages/Shared/CmuxVNC/**",
   "Packages/Shared/CmuxVNCWebRTC/**",
@@ -5051,12 +5642,16 @@ inputs = [
   # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
   "scripts/ci/fleet_ios_build.py",
   "scripts/ci/ios_macos_leg.py",
+  "scripts/ci/github_refusal.py",
   "scripts/ci/ios_sim_udid.py",
+  "scripts/ci/ios-sim-runtime-pin.txt",
+  # The measured tests' run of their own after the rest (T43).
+  "scripts/ci/ios_kit_measured_alone.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
   "scripts/ci/fleet_client_fetch.py",
-  "scripts/ci/fleet_ios_build.py",
+  "scripts/ci/deadline_http.py",
   # The pool phone runs it at this commit (ios-sim-pool.sh submit).
   "scripts/ci/ios-sim-linux-test.sh",
   ".github/actions/setup-cmux-tui-rust/**",
@@ -5066,45 +5661,30 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-app-ffi/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
+  "cmux-tui/crates/cmux-embed/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
-  "cmux-tui/crates/cmux-process/**",
-  "cmux-tui/crates/cmux-proxy/**",
+  "cmux-tui/crates/cmux-focus-core/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
+  "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",
@@ -5112,13 +5692,14 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",
           "cmux-next-ios/scripts/**", "cmux-next-ios/backend/**",
           "!cmux-next-ios/scripts/instant_perf_table.py", "!cmux-next-ios/scripts/generate-launch-mark.swift",
           "!cmux-next-ios/scripts/check-notification-extension.sh", "!cmux-next-ios/scripts/check-production-binary.sh",
+          "!cmux-next-ios/scripts/kit_recheck_alone.py",
           "!cmux-next-ios/CmuxMobileKit/**/Resources/**",
           "!Packages/Shared/**/Resources/**", "!Packages/iOS/**/Resources/**",
           # A Rust crate's tests/, benches/ and examples/ sources are their own Cargo targets: the FFI's release build
@@ -5178,7 +5759,12 @@ mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once unless capped: uncapped, about 6,400 tests shared one main thread and the
+# waits, time limits and frame budgets failed a different set each run (run 51192632146: 13 failed tests, then 6). The
+# width is the cores, as every other kit run caps it (tests/test_ci_kit_test_width.py).
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
 mac_seconds=$(( $(date +%s) - mac_start ))
@@ -5203,6 +5789,27 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
+# @MainActor suites their frames measured those suites' work too (T43). Same products, no build.
+measured=0
+(cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+  --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+  -skip-testing:CmuxMobileInstantPerfTests -- \
+  xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+  -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
+  CODE_SIGNING_ALLOWED=NO -quiet) || measured=$?
+# A failed test runs once more with nothing beside it: one that passes alone was failed by a neighbour in the shared
+# process and is named in a warning; one that fails alone, a crash, a time out or a test that never ran stays red.
+if (( sim || measured )); then
+  recheck=0
+  (cd cmux-next-ios/CmuxMobileKit && python3 -I ../scripts/kit_recheck_alone.py \
+    --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-recheck" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+    --failed "$sim" "$bundle" --measured "$measured" "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" -- \
+    xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+    -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
+    CODE_SIGNING_ALLOWED=NO -quiet) || recheck=$?
+  if (( recheck )); then (( sim )) || sim=$measured; else sim=0; fi
+fi
 if [[ "$mode" == shadow && -f "$pool_dir/submitted" ]]; then
   # Advisory: the pool started before the swift tests, so a short wait is enough; its verdict never fails the step.
   pool="$(CMUX_IOS_SIM_POOL_DIR="$pool_dir" CMUX_IOS_SIM_POOL_WAIT=300 bash scripts/ci/ios-sim-pool.sh collect 2>/dev/null)"
@@ -5262,7 +5869,9 @@ mkdir -p "$out"
 bash scripts/ci/ios_link_ffi.sh 4
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 # Not -quiet: the report reads each test's result and its MATRIX lines.
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+(cd cmux-next-ios/CmuxMobileKit && \
+  TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO \
   -only-testing:CmuxMobileLiveTests/ConnectivityMatrixTests \
@@ -5289,9 +5898,9 @@ python3 scripts/ci/ios_reliability_matrix.py --ios "$out/ios.log" --json "$out/m
 # `remote`: it waits on the fleet's compile (submitted at the push) beside the job's other steps, using no CPU here.
 # A fork's head is not compiled by the fleet; its Mac Release compile (cmux-next.yml release-compile) compiles it.
 # No pass (a fail, or no verdict in 25 min): the Mac fallback compiles it (Leo, 2026-11-25: "having our mac fleet be
-# able to like... exist as fallbacks if we fucked up logic for linux and whatnot is still fine").
+# able to like... exist as fallbacks if we messed up logic for linux and whatnot is still fine").
 #
-# Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" and "we need to not only build, but use".
+# Leo, 2026-11-25: "stop waiting on ci to get these things in" and "we need to not only build, but use".
 job = "linux"
 timeout = 1800
 remote = true
@@ -5344,7 +5953,7 @@ esac
 # The test targets a landing head's Swift change reaches compile (`swift build --build-tests` on the build fleet's Linux
 # pool) before it merges. The swift-canary step above reads the fleet's app compile, which links no test target, and
 # since 2026-11-21 nothing compiled a pull request's test targets into feat-cmux-next: fleet-test-compile.yml was cut
-# from pull requests ("id rather we simply cut shit now and revisit later", Leo, 2026-11-21) and retired (#61890),
+# from pull requests ("id rather we simply cut stuff now and revisit later", Leo, 2026-11-21) and retired (#61890),
 # swift test skips them (2026-11-26-mac-jobs-after-merge), and land gates start only linux jobs. The tip test compile
 # (cmux-next-tip-test-compile.yml) then found each break after the merge: 11-21..11-28, 10 base-red fix-forwards of a
 # CmuxNext test target that stopped compiling (#54622 -> #56067, #55279 -> #55472, #53109, #47075, #57013, #57696,
@@ -5412,9 +6021,20 @@ fi
 args=(--repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" --phase test-compile --packages "$packages" --wait 1500 --no-record 180)
 pr_args=()
 [ "$pr" = "-" ] || pr_args=(--pr "$pr")
-word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$head" ${pr_args[@]+"${pr_args[@]}"} "${args[@]}")" || word=none
+# On a same-repo pull request, hand the wait off to the controller (--handoff, matching cmux-next-fast-gates.yml and
+# fleet-test-compile.yml): once the controller confirms it posts cmux-next/test-compile itself (status_poster=controller,
+# test_compile_status_poster.go), this step exits in seconds instead of holding the linux runner 20-25 min idle.
+# land-judge gates on cmux-next/test-compile (pending/failure refuse merge). If the compile already finished (pass/fail)
+# or the controller cannot post statuses, fleet_compile_result.py returns the verdict or waits as before.
+# CI_SWIFT_TEST_COMPILE_HANDOFF=0 opts out and waits synchronously.
+handoff_args=()
+if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$pr" != "-" ] && [ "${CI_SWIFT_TEST_COMPILE_HANDOFF:-1}" != "0" ]; then
+  handoff_args=(--handoff)
+fi
+word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$head" ${pr_args[@]+"${pr_args[@]}"} ${handoff_args[@]+"${handoff_args[@]}"} "${args[@]}")" || word=none
 case "$word" in
   pass) echo "every planned test target compiled at $head ($packages)"; exit 0 ;;
+  handed_off) echo "::notice title=Swift test compile::the controller posts the test-target compile of $packages at $head as the cmux-next/test-compile status; this step hands the wait off to it"; exit 0 ;;
   fail) ;;
   *) echo "::warning title=Swift test compile::no verdict ($word) at $head; the tip test compile checks it after the merge"; exit 0 ;;
 esac
@@ -5450,13 +6070,35 @@ exit 0
 job = "linux"
 tier = "push"
 timeout = 300
+# reads_diff = false: it runs workers/fleet-artifacts npm test on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Fleet artifact edge tests"
 about = "the fleet artifact edge Worker (workers/fleet-artifacts) passes its edge authentication and read-only deployment check tests (node --test)"
 needs = ["node"]
 inputs = ["workers/fleet-artifacts/**", ".github/workflows/fleet-artifact-cdn.yml"]
+ignore = ["**/*.md"]
 run = '''
 cd workers/fleet-artifacts
 npm test
+'''
+
+# The pre-land Swift typecheck: builds (Debug, Swift 6 mode) only the SwiftPM targets the change touches, on a warm
+# incremental .build, so an actor-isolation error or a missing `await` fails in minutes at the landing head instead of
+# after the 25-35 min app compile. Land-judge requires its verdict on a Swift-touching feat-cmux-next PR (missing or
+# pending refuses after a bound, not only a fail). cmux#79975 landed main-actor stat helpers called from detached
+# tasks and a missing await (WorkingURL.swift) with its compile queued; the base stayed red 37 min until #80006.
+# Leo, 2026-12-11: "these need to be guarded and caught super fast".
+[step.swift-isolation-typecheck]
+job = "mac"
+class = "named"
+land_gate = true
+timeout = 900
+title = "Swift typecheck (changed targets)"
+about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+run = '''
+[ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
+bash scripts/cmux-next/swift-isolation-typecheck.sh
 '''
 
 [step.mac-fast-tier]
@@ -5510,6 +6152,8 @@ tier = "push"
 pr_scope = false
 alone = true
 timeout = 1200
+# reads_diff = false: it builds and runs cmux-mobile-link roaming_gate on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "iOS roaming: same-session input recovery"
 about = "direct rebind and TURN reallocation preserve every input on the production input lane within two seconds"
 needs = ["rust"]
@@ -5538,6 +6182,8 @@ inputs = [
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-deadline/**",
   "cmux-tui/crates/cmux-egress/**",
+  "cmux-tui/crates/cmux-embed/**",
+  "cmux-tui/crates/cmux-embed-macros/**",
   "cmux-tui/crates/cmux-fault/**",
   "cmux-tui/crates/cmux-hop-relay/**",
   "cmux-tui/crates/cmux-json/**",
@@ -5568,11 +6214,23 @@ inputs = [
   "cmux-tui/vendor/crossterm/**",
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
 
+ignore = ["**/*.md"]
 run = '''
+root="$PWD"
+export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 cd cmux-next-ios/rust
-export CARGO_TERM_COLOR=never
+# Held while the tree has no such test (#73277 put the link back to the 11-22 code, from before #63083); it gates
+# again by itself once a replay brings the test back.
+if [ ! -f crates/cmux-mobile-link/tests/roaming_gate.rs ]; then
+  echo "ROAMING held: crates/cmux-mobile-link/tests/roaming_gate.rs is not in this tree (removed by #73277); gates again when it is back"
+  exit 0
+fi
 TIMEFORMAT='ROAMING_BUILD_AND_TEST wall_s=%R local_user_s=%U local_sys_s=%S'
 time cargo test --locked -p cmux-mobile-link --test roaming_gate -- --nocapture
 '''
@@ -5582,6 +6240,8 @@ job = "linux"
 tier = "push"
 pr_scope = false
 timeout = 300
+# reads_diff = false: it builds and runs the standalone phone-speed Callgrind icount bench on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Phone terminal instruction budgets"
 about = "Callgrind counts production phone terminal echo, streaming and rotation at 100 and 10000 seeded terminal lines"
 needs = ["rust", "valgrind"]
@@ -5594,9 +6254,16 @@ inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
 ]
+ignore = ["**/*.md"]
 run = '''
 set -euo pipefail
+root="$PWD"
+export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
+[ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
 python3 scripts/bench/phone-speed/check_lock.py
 export CARGO_TARGET_DIR="$PWD/scripts/bench/phone-speed/target"
 if [ -d "$CI_TOOLS/valgrind-root/usr/include" ]; then

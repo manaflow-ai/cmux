@@ -18,6 +18,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SCRIPT = ROOT / "scripts/ci/fleet_ios_build.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-ios-kit.yml"
 
@@ -112,6 +114,51 @@ def run(route, out, timeout=1500, queue_timeout=600):
 
 
 class FleetIOSBuild(unittest.TestCase):
+    def test_output_retry_keeps_pass_and_restarts_partial_download(self):
+        class Interrupted(Resp):
+            def read(self, size):
+                if self.tell():
+                    raise ConnectionResetError()
+                return super().read(size)
+
+        short = Resp(b"short")
+        short.length = 42
+        for fault, expected, gets in [(Interrupted(b"partial"), 0, 2), (502, 0, 2), (403, 2, 1),
+                                       (503, 2, 2), (429, 2, 1), (short, 0, 2)]:
+            with self.subTest(fault=fault):
+                route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}],
+                              tgz(FFI))
+                downloads = []
+
+                def opener(req, timeout):
+                    if req.full_url != fib.ROUTE:
+                        downloads.append(req)
+                        if fault == 503 or len(downloads) == 1:
+                            if isinstance(fault, int):
+                                raise urllib.error.HTTPError(req.full_url, fault, "x", {}, io.BytesIO())
+                            return fault
+                    return route(req, timeout)
+
+                dest = self.out / str(fault)
+                self.assertEqual(run(opener, dest), expected)
+                self.assertEqual(len(downloads), gets)
+                self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
+                self.assertEqual((dest / "CmuxMobileLinkFFI.swift").is_file(), expected == 0)
+
+    def test_output_respects_service_retry_after(self):
+        route = Route({"job": "j1"}, [{"verdict": "pass", "get_url": "https://store.example/out.tgz"}])
+        downloads = []
+
+        def opener(req, timeout):
+            if req.full_url == fib.ROUTE:
+                return route(req, timeout)
+            downloads.append(req)
+            raise urllib.error.HTTPError(req.full_url, 503, "busy", {"Retry-After": "60"}, io.BytesIO())
+
+        self.assertEqual(run(opener, self.out), 2)
+        self.assertEqual(len(downloads), 1)
+        self.assertEqual([b["op"] for b in route.bodies], ["submit", "status"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = Path(self.tmp.name) / "out"
@@ -297,7 +344,8 @@ class KitWorkflow(unittest.TestCase):
 
     def test_kit_sim_fleet_builds_on_linux_through_the_route(self):
         job = self.jobs["kit-sim-fleet"]
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        # Owner-only (its `if` names manaflow-ai/cmux): the one Linux label, behind the overflow switch or not.
+        self.assertTrue(runs_on_labels.is_one_linux_label(job["runs-on"], owner_only=True), job["runs-on"])
         self.assertEqual(job["permissions"].get("id-token"), "write")
         self.assertIn("CMUX_IOS_KIT_SIM_FLEET", job["if"])
         build = next(s for s in job["steps"] if s.get("id") == "build")
@@ -331,7 +379,8 @@ class KitWorkflow(unittest.TestCase):
 
     def test_every_pool_submit_selects_its_bundle_mode(self):
         for job_name, job in self.jobs.items():
-            for step in job["steps"]:
+            # A reusable-workflow call has no steps.
+            for step in job.get("steps") or []:
                 if step.get("run", "").strip() != "bash scripts/ci/kit_sim_fleet.sh pool":
                     continue
                 with self.subTest(job=job_name):

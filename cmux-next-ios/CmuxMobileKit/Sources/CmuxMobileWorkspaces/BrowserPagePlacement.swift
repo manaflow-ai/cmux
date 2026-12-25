@@ -1,10 +1,12 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
-/// Where a newly opened browser page shows while linked to its Mac: in this iPhone's
+/// Where a browser page shows while linked to its Mac: in this iPhone's
 /// own web view, or the Mac's browser streamed. Settings → Browser → Open New Pages
-/// (`BrowserOpenDefault`) picks the rule; with Automatic the page's address decides:
+/// (`BrowserOpenDefault`, Automatic by default) picks the rule; with Automatic the page's
+/// address decides:
 ///
 /// | Page | Automatic | Always on iPhone | Always Stream |
 /// |---|---|---|---|
@@ -14,11 +16,14 @@ import Foundation
 /// | Mac `localhost:<port>`, the Mac forwards it | phone | phone | stream |
 /// | Mac `localhost:<port>`, an older Mac | stream | stream | stream |
 /// | Private, LAN or tailnet host (`mac.local`, `*.ts.net`, `10.x`) | stream | phone | stream |
-/// | Other Mac-only page (`file:` image or folder, `view-source:`, `chrome:`) | stream | stream | stream |
+/// | Other Mac file the web view shows (`file:` picture, movie, PDF, text) | phone (read over the link) | phone | stream |
+/// | Other Mac-only page (`file:` folder, `view-source:`, `chrome:`) | stream | stream | stream |
 /// | Blank new tab (`about:blank`, no address yet) | stream | phone | stream |
 ///
-/// Decided once, when the tab first appears; Open on iPhone / Mirror from Mac on the
-/// tab's menu changes it afterwards and wins.
+/// Decided for every tab when it first appears (the tabs open before this iPhone first listed
+/// their Mac too), and for every tab again when the choice changes (`NativeBrowserTabs`). Open on
+/// iPhone / Mirror from Mac on a tab's menu, or browsing on its phone page, is the person's choice
+/// for that tab only and wins over every rule.
 public struct BrowserPagePlacement: Equatable, Sendable {
     public enum Target: String, Equatable, Sendable { case phone, stream }
 
@@ -51,7 +56,7 @@ public struct BrowserPagePlacement: Equatable, Sendable {
 
     public static func kind(of url: URL?) -> PageKind {
         guard let url, url.absoluteString != "about:blank", !url.absoluteString.isEmpty else { return .blank }
-        if isMacHTMLFile(url) { return .htmlFile }
+        if isMacPageFile(url) { return .htmlFile }
         switch PhoneReach(url) {
         case .macOnly: return .macOnly
         case .macLoopback: return .localhost
@@ -95,6 +100,21 @@ public struct BrowserPagePlacement: Equatable, Sendable {
         return ["html", "htm", "xhtml"].contains(url.pathExtension.lowercased())
     }
 
+    /// A Mac file this iPhone's web view shows as a page, read over the link with everything it
+    /// loads (`MacFileSchemeHandler`): an HTML page, and a picture, movie, sound, PDF or text file
+    /// opened on its own. A folder or a file the web view can't show stays the Mac's.
+    public static func isMacPageFile(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "file" else { return false }
+        if isMacHTMLFile(url) { return true }
+        return pageFileExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    static let pageFileExtensions: Set<String> = [
+        "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp", "ico",
+        "mp4", "m4v", "mov", "webm", "mp3", "m4a", "aac", "wav", "pdf",
+        "txt", "log", "md", "json", "csv", "xml",
+    ]
+
     /// Hosts whose pages are the person's signed-in session on the Mac: on a phone with
     /// no cookies they show a sign-in page or a 404, so Automatic streams them.
     static let signInHosts: [String] = [
@@ -127,12 +147,14 @@ public struct BrowserPagePlacement: Equatable, Sendable {
         }
     }
 
-    /// The tab notice after a page opened on this iPhone by itself (nil: no notice).
+    /// The tab notice after a page opened on this iPhone by itself (nil: no notice). A web page
+    /// says nothing: On iPhone is the default, and a page that opens signed out stays as it is
+    /// (Aziz, 2026-12-04); its Mac's sign-in comes through `MacSignIns` when the person allows it.
     public func notice(macName: String) -> String? {
         guard target == .phone else { return nil }
         switch reason {
-        case .htmlFile: return String(localized: "Opened on this iPhone from \(macName).")
-        default: return String(localized: "Opened on this iPhone. Sign-ins on \(macName) don't carry over.")
+        case .htmlFile: return String(localized: "Opened on this \(CmuxMobileDevice.name) from \(macName).")
+        default: return nil
         }
     }
 }

@@ -26,9 +26,7 @@ import { composerMachineAtRest } from "../agent-session/acpmux/composerMachineAt
 import { cloudStartJustGo } from "../agent-session/acpmux/cloudStartJustGo.experiment";
 import { sendDrawsFirst } from "../agent-session/acpmux/sendDrawsFirst.experiment";
 import { waitSpinnerDelay } from "../agent-session/acpmux/waitSpinnerDelay.experiment";
-import { cloudProgressLook } from "../pages/cloud-progress/cloudProgress.experiment";
 import { startRecoveryLook } from "../agent-session/acpmux/startRecovery.experiment";
-import { cloudStartAskLook } from "../agent-session/acpmux/cloudStartAsk.experiment";
 import { chatgptSignedInLook } from "../pages/shared/signIn/chatgptSignedIn.experiment";
 import { agentStartLook } from "../agent-session/acpmux/conversation/agentStart.experiment";
 import { composerUnpop } from "../agent-session/acpmux/conversation/unpop.experiment";
@@ -120,6 +118,7 @@ import { sentPasteJoin } from "../agent-session/acpmux/conversation/sentPasteJoi
 import { sentMessageLook } from "../agent-session/acpmux/conversation/sentMessageLook.experiment";
 import { readingLook } from "../agent-session/acpmux/readingLook.experiment";
 import { highContrastLook } from "../agent-session/acpmux/highContrastLook.experiment";
+import { transcriptColorLook } from "../agent-session/acpmux/transcriptColor.experiment";
 import { contextRingLook } from "../agent-session/acpmux/contextRingLook.experiment";
 import { shortcutKeycaps } from "../agent-session/acpmux/shortcutKeycaps.experiment";
 import { glassToolbarLook } from "../agent-session/acpmux/header/glassToolbar.experiment";
@@ -222,8 +221,6 @@ export const EXPERIMENTS: readonly Experiment[] = [
   backgroundTurnLook,
   cloudStartLook,
   cloudStartQuietLook,
-  cloudProgressLook,
-  cloudStartAskLook,
   chatgptSignedInLook,
   startRecoveryLook,
   agentStartLook,
@@ -283,6 +280,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   sentMessageLook,
   readingLook,
   highContrastLook,
+  transcriptColorLook,
   contextRingLook,
   contextRingMotion,
   planUsageLook,

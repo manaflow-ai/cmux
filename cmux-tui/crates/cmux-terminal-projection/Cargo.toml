@@ -1,5 +1,6 @@
 [package]
 name = "cmux-terminal-projection"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +13,43 @@ workspace = true
 
 [dependencies]
 unicode-segmentation.workspace = true
-unicode-width.workspace = true
+
+[features]
+# The byte-at-a-time feed (`src/feed_reference.rs`), for the fuzz targets in `fuzz/`.
+reference = []
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+unicode-width.workspace = true
 # The parity harness's oracle: Ghostty's VT core, the emulator the Mac pane
 # and the phone's surface both run.
 ghostty-vt = { path = "../ghostty-vt" }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "bench"
+path = "tests/bench.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "feed_throughput"
+path = "tests/feed_throughput.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "instant_perf"
+path = "tests/instant_perf.rs"
+
+# referenced by --test in CI/scripts; owns submodule(s): resize
+[[test]]
+name = "parity"
+path = "tests/parity.rs"
+
+# referenced by --test in CI/scripts
+[[test]]
+name = "projection"
+path = "tests/projection.rs"

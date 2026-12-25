@@ -109,7 +109,13 @@ fn a_resumed_chat_names_the_configured_model_provider() {
 
 #[test]
 fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
-    for close in [false, true] {
+    for (option, value, offered, close) in [
+        ("fast-mode", "priority", "priority", false),
+        ("fast-mode", "priority", "fast", false),
+        ("fast-mode", "priority", "priority", true),
+        ("service_tier", "fast", "priority", false),
+        ("service_tier", "fast", "priority", true),
+    ] {
         let tr = translator_with(false);
         #[cfg(unix)]
         {
@@ -127,12 +133,12 @@ fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
         let start =
             out.server.iter().find(|m| m["method"] == "thread/start").unwrap()["id"].clone();
         tr.from_server(&json!({"id":start,"result":{"thread":{"id":"t"},"model":"live-model"}}));
-        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":"fast-mode","value":"priority"}});
+        let pick = json!({"id":"pick","method":"session/set_config_option","params":{"sessionId":"t","configId":option,"value":value}});
         assert!(tr.from_client(&pick).is_empty());
         let out = if close {
             tr.server_closed("catalog connection closed")
         } else {
-            tr.from_server(&json!({"id":page,"result":{"data":[{"model":"live-model","serviceTiers":["priority"]}]}}))
+            tr.from_server(&json!({"id":page,"result":{"data":[{"model":"live-model","serviceTiers":[offered]}]}}))
         };
         let reply =
             split(out).hub.into_iter().map(|m| m.into_value()).find(|m| m["id"] == "pick").unwrap();
@@ -144,8 +150,14 @@ fn a_fast_pick_during_pagination_settles_after_the_last_page_or_close() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|v| v["id"] == "fast-mode" && v["currentValue"] == "priority")
+                    .any(|v| v["id"] == "fast-mode" && v["currentValue"] == offered)
             );
+            let prompt = split(tr.from_client(&json!({
+                "id":2,"method":"session/prompt",
+                "params":{"sessionId":"t","prompt":[{"type":"text","text":"go"}]}
+            })));
+            let turn = prompt.server.iter().find(|m| m["method"] == "turn/start").unwrap();
+            assert_eq!(turn["params"]["serviceTier"], offered);
         }
     }
 }
@@ -353,6 +365,21 @@ fn running_translator() -> Arc<Translator> {
 
 #[cfg(unix)]
 #[test]
+fn a_text_interrupt_waits_for_commands_held_by_broker_login() {
+    let tr = running_translator();
+    assert!(tr.can_yield_text());
+    tr.auth.lock().unwrap().login_id = Some(json!("login"));
+    assert!(!tr.can_yield_text());
+    let command = json!({"id":"pending","method":"item/commandExecution/requestApproval","params":{"threadId":"thread","itemId":"item","command":"pwd"}});
+    assert!(tap_kind(&command).is_none());
+    assert!(tr.from_server(&command).is_empty());
+    assert!(!tr.auth.lock().unwrap().held.is_empty());
+    tr.auth.lock().unwrap().login_id = None;
+    assert!(!tr.can_yield_text());
+}
+
+#[cfg(unix)]
+#[test]
 fn pending_login_never_queues_cancellation() {
     let tr = running_translator();
     let file = AccessFile {
@@ -414,4 +441,50 @@ fn renewal_never_steals_background_termination_reply() {
         let out = tr.from_server(&json!({"id":request["id"],"result":{"terminated":true}}));
         assert!(out.iter().any(|o| matches!(o, Out::Client(v) if v["id"] == "client-stop")));
     }
+}
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) is a Codex app-server launch, as a
+/// `sr2-codex` wrapper that runs the same words is; its other commands, and another program's
+/// `codex` word, are not.
+#[test]
+fn a_gateway_launchers_codex_app_server_is_a_launch() {
+    let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    for (program, args) in [
+        ("sr2", &["codex", "app-server"][..]),
+        ("/Users/x/bin/sr2", &["codex", "-c", "model=\"gpt-5\"", "app-server"][..]),
+        ("subrouter2", &["codex", "app-server", "--listen", "stdio://"][..]),
+        ("sr2-codex", &["app-server"][..]),
+    ] {
+        assert!(is_launch(program, &words(args)), "{program} {args:?}");
+    }
+    assert!(is_profile_launch(&words(&["sr2", "codex", "app-server"])));
+    assert!(is_profile_launcher(&words(&["sr2", "codex", "app-server"])));
+    for (program, args) in [
+        ("sr2", &["claude"][..]),
+        ("sr2", &["codex"][..]),
+        ("sr2", &["codex", "exec", "hi"][..]),
+        ("sr2", &["codex", "app-server", "generate-json-schema"][..]),
+        ("sr2", &["app-server"][..]),
+        ("sr", &["codex", "app-server"][..]),
+        ("claude", &["codex", "app-server"][..]),
+        ("codex", &["codex", "app-server"][..]),
+    ] {
+        assert!(!is_launch(program, &words(args)), "{program} {args:?}");
+    }
+    assert!(!is_profile_launcher(&words(&["sr2-codex", "app-server"])));
+    assert!(!is_profile_launcher(&words(&["codex", "app-server"])));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_text_interrupt_waits_for_the_provider_pin() {
+    let tr = running_translator();
+    let out =
+        tr.provider().outgoing(vec![Out::Server(json!({"method":"thread/fork","id":"fork"}))]);
+    assert!(!tr.can_yield_text(), "a config/read would delay the interrupt");
+    let Out::Server(ask) = out.first().unwrap() else { unreachable!() };
+    let reply = json!({"id": ask["id"], "result":{"config":{"model_provider":"openai"}}});
+    let resumed = tr.provider().answer(&reply).unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert!(tr.can_yield_text());
 }

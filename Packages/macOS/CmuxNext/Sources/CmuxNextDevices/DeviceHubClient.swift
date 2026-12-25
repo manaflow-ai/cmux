@@ -108,7 +108,7 @@ public actor DeviceHubClient {
         var request = URLRequest(url: url("/v1/auth/stack"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["token": stack])
+        request.httpBody = try JSONCoders.encode(["token": stack])
         // The session is the space's: the hub binds it to this header and refuses it in any other space.
         try buildSpace.apply(to: &request)
         let data = try await perform(request)
@@ -305,6 +305,10 @@ public actor DeviceHubClient {
         }
         try buildSpace.apply(to: &request)
         let account = try await accountSession()
+        // Account providers may complete an actor hop after their caller was
+        // cancelled. Do not let that late result turn a cancelled request into
+        // a signed network call.
+        try Task.checkCancellation()
         request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
         do { try signer.sign(&request) } catch { throw DeviceHubError.identity("\(error)") }
         return request
@@ -317,7 +321,7 @@ public actor DeviceHubClient {
     func call<Body: Encodable, Answer: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Body,
                                                   as type: Answer.Type) async throws -> Answer {
         let data: Data
-        do { data = try JSONEncoder().encode(body) } catch { throw DeviceHubError.decoding("request body: \(error)") }
+        do { data = try JSONCoders.encode(body) } catch { throw DeviceHubError.decoding("request body: \(error)") }
         return try await call(method, path, query: query, bodyData: data, as: type)
     }
 
@@ -353,7 +357,7 @@ public actor DeviceHubClient {
     }
 
     private func decode<Answer: Decodable>(_ type: Answer.Type, _ data: Data) throws -> Answer {
-        do { return try JSONDecoder().decode(type, from: data.isEmpty ? Data("{}".utf8) : data) } catch {
+        do { return try JSONCoders.decode(type, from: data.isEmpty ? Data("{}".utf8) : data) } catch {
             throw DeviceHubError.decoding("\(Answer.self): \(error)")
         }
     }

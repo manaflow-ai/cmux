@@ -45,6 +45,10 @@ pub struct TreeDecorations {
     /// Cause text of each terminal's last host loss, keyed by public
     /// terminal id (tab JSON `end.cause` for a `host_lost` end).
     pub terminal_loss_causes: HashMap<String, Value>,
+    /// What the tab of a terminal on its way lists (terminal_respawn/shown.rs), by public id.
+    pub pending_shown: HashMap<String, terminal_respawn::shown::PendingShown>,
+    /// Sidebar row names by workspace key (mux/workspace_label.rs).
+    pub workspace_labels: Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>,
 }
 
 /// Why a terminal has no runtime surface while its host may still run its
@@ -252,12 +256,45 @@ impl Mux {
         self.presentation.lock().unwrap().clone()
     }
 
-    /// Reload the presentation snapshot from the registry. The caller holds
-    /// the registry lock, so no other commit can interleave.
+    /// Reload the presentation snapshot from the registry (caller holds the registry lock).
     pub(crate) fn reload_presentation(&self, registry: &WorkspaceRegistry) -> anyhow::Result<()> {
-        let snapshot = registry.presentation_snapshot()?;
-        *self.presentation.lock().unwrap() = Arc::new(snapshot);
+        *self.presentation.lock().unwrap() = Arc::new(registry.presentation_snapshot()?);
+        self.browser_providers.wake_waiters();
         Ok(())
+    }
+
+    /// Incrementally updates the presentation cache for one commit (caller holds the registry lock),
+    /// avoiding a full [`Self::reload_presentation`] table scan (~70k rows in large sessions).
+    pub(crate) fn patch_presentation(&self, patch: impl FnOnce(&mut PresentationSnapshot)) {
+        let mut presentation = self.presentation.lock().unwrap_or_else(PoisonError::into_inner);
+        patch(Arc::make_mut(&mut *presentation));
+    }
+
+    /// Updates cached frontend-browser and optional conversation-tab rows after `put_frontend_browser`.
+    pub(crate) fn patch_frontend_browser_registered(
+        &self,
+        browser_id: &str,
+        record: &FrontendBrowserRecord,
+        conversation: Option<&crate::state::conversation_tabs_store::ConversationTabRecord>,
+    ) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.insert(browser_id.to_string(), record.clone());
+            if let Some(conversation) = conversation {
+                snapshot.conversation_tabs.insert(browser_id.to_string(), conversation.clone());
+            }
+        });
+        self.browser_providers.wake_waiters();
+    }
+
+    /// [`Self::patch_presentation`] after `delete_frontend_browser` removed the rows of a
+    /// browser whose creation failed: every cached record that those tables feed.
+    pub(crate) fn patch_frontend_browser_deleted(&self, browser_id: &str) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.remove(browser_id);
+            snapshot.conversation_tabs.remove(browser_id);
+            snapshot.app_tabs.remove(browser_id);
+            snapshot.remote_terminals.remove(browser_id);
+        });
     }
 
     /// Notifications, presentation, and tab directories for serializing the
@@ -280,6 +317,8 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            pending_shown: self.pending_shown_snapshot(None, false),
+            workspace_labels: self.workspace_labels_snapshot(),
         }
     }
 
@@ -379,6 +418,8 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes,
+            pending_shown: self.pending_shown_snapshot(Some(&terminals), false),
+            workspace_labels: self.workspace_labels_snapshot(),
         };
         (decorations, directories)
     }
@@ -435,6 +476,8 @@ impl Mux {
             pending_terminals,
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
+            pending_shown: self.pending_shown_snapshot(None, false),
+            workspace_labels: self.workspace_labels_snapshot(),
         }
     }
 
@@ -455,17 +498,7 @@ impl Mux {
         self.tab_tree_decorations_in_state(state, &surfaces)
     }
 
-    /// Each placed PTY tab's git branch, from the HEAD cache only (no
-    /// filesystem read), for an in-process frontend's tree snapshot. The
-    /// caller holds the state lock, as [`Self::tree_decorations_in_state`].
-    pub fn tab_git_branches_in_state(&self, state: &State) -> HashMap<SurfaceId, String> {
-        self.resolve_tab_directories(surface_directories_in_state(state), false)
-            .into_iter()
-            .filter_map(|(surface, directory)| Some((surface, directory.git_branch?)))
-            .collect()
-    }
-
-    fn resolve_tab_directories(
+    pub(in crate::mux) fn resolve_tab_directories(
         &self,
         directories: Vec<(SurfaceId, String)>,
         refresh: bool,
@@ -1076,7 +1109,7 @@ impl Mux {
         {
             let mut registry = self.workspace_registry.lock().unwrap();
             registry.put_frontend_browser(browser_id.as_str(), &record, None)?;
-            self.reload_presentation(&registry)?;
+            self.patch_frontend_browser_registered(browser_id.as_str(), &record, None);
         }
         match create(&browser_id, record.url.clone()) {
             Ok(surface) => {
@@ -1091,7 +1124,7 @@ impl Mux {
             Err(error) => {
                 let mut registry = self.workspace_registry.lock().unwrap();
                 if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
-                    let _ = self.reload_presentation(&registry);
+                    self.patch_frontend_browser_deleted(browser_id.as_str());
                 }
                 Err(error)
             }

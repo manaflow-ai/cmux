@@ -25,8 +25,11 @@ mod kinds;
 #[cfg(test)]
 mod kinds_tests;
 mod narration;
+mod streams;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thought_rows_tests;
 mod user;
 #[cfg(test)]
 mod user_tests;
@@ -36,14 +39,16 @@ use crate::row::{Phase, Row, RowKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Version 13 starts the turn header's clock at the turn's start record; version 12 writes no plan
-/// rows: an agent to-do list (`plan`) is read past, as cmux shows none (acpmux `todo_tools.rs`).
+/// Version 15 ends a thought where any other row starts (cmux#86064: a turn's thoughts went into one row).
+/// Version 14 draws no prompt coach card: an old log's `coach_offer` and `coach` records are read
+/// past, as cmux shows no prompt coach. Version 13 started the turn header's clock at the turn's
+/// start record; version 12 writes no plan rows: an agent to-do list (`plan`) is read past, as cmux shows none (acpmux `todo_tools.rs`).
 /// Version 11 wrote each row's phase (entering, live, settled, leaving) and takes rows back by
 /// the leave op; version 10 wrote the card rows, patched by their later records (decisions 253, 254); version
 /// 9 wrote what a user row says of its prompt and its sender, the ask rows and their decisions,
 /// and a turn end a prompt sent now went on under (decisions 231, 235, 236). A book of any other
 /// version rebuilds from raw.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 15;
 /// The translator's segment and the queue's records together.
 pub const MAX_STATE_BYTES: usize = MAX_TRANSLATOR_BYTES + 32 * MAX_QUEUE_ENTRIES;
 /// Every held state at its cap at once, with room left for the live turn: held steers 12 KB, asks
@@ -487,7 +492,7 @@ pub struct State {
     #[serde(skip)]
     queue: Vec<QueueEntry>,
     queue_overflowed: u64,
-    settled_prompts: Vec<u64>,
+    settled_prompts: std::collections::VecDeque<u64>,
     replayed_prompts: u64,
     forced_steers: u64,
     forced_rows: u64,
@@ -498,7 +503,7 @@ pub struct State {
     invalid_records: u64,
     dropped_tool_updates: u64,
     forced_tools: BTreeMap<u64, u64>,
-    forced_order: Vec<u64>,
+    forced_order: std::collections::VecDeque<u64>,
     #[serde(skip)]
     cut_fields: u64,
     #[serde(skip)]
@@ -520,7 +525,7 @@ pub struct State {
     /// A Stop the hub took for the running turn (`stopping`): its end is the Stop's.
     stopping: bool,
     /// Sender claims of prompts not echoed yet, by prompt hash, oldest first.
-    claims: Vec<(u64, String)>,
+    claims: std::collections::VecDeque<(u64, String)>,
     /// The newest settled user row, which its claim may still patch.
     claimable: Option<Claimable>,
     /// Claims that named no prompt this book holds or will hold (a steer settled before it).
@@ -861,6 +866,7 @@ impl State {
         }
     }
     fn row(&mut self, kind: RowKind, out: &mut input::Output<'_>) -> Result<OwnedRow, Error> {
+        self.end_thought_before(kind, out);
         if !matches!(kind, RowKind::User | RowKind::Group) {
             self.bound_counted_rows(63, out);
         }
@@ -1043,39 +1049,6 @@ impl State {
         self.group = Some(row);
         Ok(id)
     }
-    fn close_stream(stream: &mut Option<Stream>, out: &mut input::Output<'_>) {
-        if let Some(mut stream) = stream.take()
-            && stream.row.open
-        {
-            stream.row.open = false;
-            out.row(&stream.row);
-        }
-    }
-    fn close_row(row: &mut Option<OwnedRow>, out: &mut input::Output<'_>) {
-        if let Some(mut row) = row.take() {
-            row.open = false;
-            out.row(&row);
-        }
-    }
-    fn close_text(&mut self, out: &mut input::Output<'_>) {
-        if let Some(reply) = &self.reply {
-            self.fold.reply(&reply.facts);
-        }
-        Self::close_stream(&mut self.reply, out);
-        Self::close_stream(&mut self.thought, out);
-    }
-    fn close_reply_for_work(&mut self, out: &mut input::Output<'_>) {
-        if let Some(facts) = self.reply.as_ref().map(|reply| reply.facts.clone()) {
-            self.fold.reply(&facts);
-        }
-        if let Some(reply) = &mut self.reply {
-            if reply.row.open {
-                reply.row.open = false;
-                out.row(&reply.row);
-            }
-            reply.plain_next = true;
-        }
-    }
     fn mark_steer(&mut self) {
         if let Some(reply) = &self.reply {
             self.fold.reply(&reply.facts);
@@ -1196,7 +1169,7 @@ impl State {
             self.continued = Some(Continued { prompt, notice: end.clone() });
         }
         self.stopping = false;
-        out.row(&end);
+        out.row(&user::ended(end, status, self.group.as_ref()));
         if !status.is_empty()
             && let Some(group) = &mut self.group
             && group.field("status", status)
@@ -1291,9 +1264,9 @@ impl State {
     }
     fn settled_prompt(&mut self, hash: u64) {
         if self.settled_prompts.len() == 32 {
-            self.settled_prompts.remove(0);
+            self.settled_prompts.pop_front();
         }
-        self.settled_prompts.push(hash);
+        self.settled_prompts.push_back(hash);
     }
     fn settle_prompt(&mut self, hash: u64, hidden: bool, out: &mut input::Output<'_>) {
         if let Some(mut prompt) = self.prompts.remove(&hash) {
@@ -1614,7 +1587,7 @@ impl State {
     /// A prompt's sender claim, held until its user row came, or else not yet known.
     fn take_claim(&mut self, prompt: u64) -> Option<String> {
         let at = self.claims.iter().position(|(hash, _)| *hash == prompt)?;
-        Some(self.claims.remove(at).1)
+        self.claims.remove(at).map(|(_, from)| from)
     }
     /// A `sender_claim`: onto the prompt's user row, waiting or just settled (a patch), or held
     /// for the prompt's echo.
@@ -1648,16 +1621,16 @@ impl State {
             return;
         }
         self.claims.retain(|(held, _)| *held != hash);
-        let held = |claims: &[(u64, String)]| {
+        let held = |claims: &std::collections::VecDeque<(u64, String)>| {
             claims.iter().map(|(_, from)| from.len()).fold(from.len(), usize::saturating_add)
         };
         while !self.claims.is_empty()
             && (self.claims.len() >= MAX_HELD_CLAIMS || held(&self.claims) > MAX_HELD_CLAIM_BYTES)
         {
-            self.claims.remove(0);
+            self.claims.pop_front();
             self.unplaced_claims = self.unplaced_claims.saturating_add(1);
         }
-        self.claims.push((hash, from));
+        self.claims.push_back((hash, from));
     }
     fn text(
         &mut self,
@@ -1672,6 +1645,9 @@ impl State {
         }
         bounded(key)?;
         bounded(message)?;
+        if !thinking {
+            self.end_thought_before(RowKind::Text, out);
+        }
         let mut slot = if thinking { self.thought.take() } else { self.reply.take() };
         if slot.as_ref().is_some_and(|s| s.key != key) {
             if !thinking
@@ -1893,10 +1869,9 @@ impl State {
             self.forced_order.remove(pos);
         }
         if self.forced_order.len() == 64 {
-            let old = self.forced_order.remove(0);
-            self.forced_tools.remove(&old);
+            let _ = self.forced_order.pop_front().and_then(|old| self.forced_tools.remove(&old));
         }
-        self.forced_order.push(hash);
+        self.forced_order.push_back(hash);
         self.forced_tools.insert(hash, row_id);
     }
     fn end_session(&mut self, out: &mut input::Output<'_>) {

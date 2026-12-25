@@ -1,9 +1,5 @@
 @testable import CmuxTabsKit
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 import Testing
 
 struct TabZoomStateTests {
@@ -155,5 +151,46 @@ struct TabZoomStateTests {
         #expect(s.phase == .animating && s.velocity == 1)
         run(&s, seconds: 1.2)
         #expect(s.phase == .overview)
+    }
+
+    /// A card tapped while the grid arrives opens when the page is on its card: the zoom ends
+    /// there, within 2 pt of an iPhone page's width, about 0.27 s after it started moving,
+    /// instead of 0.35 s later when Safari's curve has settled (2026-12-15: a card tapped right
+    /// after the tabs button grew 0.84 s after the zoom out began).
+    @Test func aZoomOutEndsEarlyOnceThePageIsOnItsCard() {
+        var s = TabZoomState()
+        s.go(toOverview: true)
+        run(&s, seconds: 0.1)
+        // `settleIfArrivedAtOverview` is mutating: called outside `#expect`, whose expansion takes the value immutably.
+        let early = s.settleIfArrivedAtOverview()
+        #expect(!early && s.phase == .animating)
+        var t = 0.1
+        while !s.arrivedAtOverview, t < 1 {
+            s.step(1.0 / 60)
+            t += 1.0 / 60
+        }
+        #expect(t > 0.2 && t < 0.35, "arrived after \(t) s")
+        #expect(abs(1 - s.progress) <= TabZoomState.arrivedDistance)
+        let settled = s.settleIfArrivedAtOverview()
+        #expect(settled)
+        #expect(s.phase == .overview && s.progress == 1 && s.gridInteractive)
+        // The grid is settled: the card opens with Safari's zoom in from rest.
+        s.go(toOverview: false)
+        #expect(s.phase == .animating && s.curve == .zoomIn)
+    }
+
+    /// Only a zoom heading to the grid ends early: one turned back to the page, or a pinch,
+    /// is left alone.
+    @Test func onlyAZoomToTheGridEndsEarly() {
+        var s = TabZoomState(overview: true)
+        s.go(toOverview: false)
+        run(&s, seconds: 0.02)
+        let turnedBack = s.settleIfArrivedAtOverview()
+        #expect(!turnedBack && s.phase == .animating)
+        var pinched = TabZoomState()
+        pinched.beginInteraction()
+        pinched.updateInteraction(progress: 0.995, velocity: 0)
+        let held = pinched.settleIfArrivedAtOverview()
+        #expect(!held && pinched.phase == .interactive)
     }
 }

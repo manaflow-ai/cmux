@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxTheme
 public import Observation
 import CmuxNextCompat
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// A non-view object (controller, layer owner) that caches resolved theme
 /// colors and must refresh them on a theme change. Views need nothing: the
@@ -275,6 +275,7 @@ public final class ThemeStore {
     public func repaintAll(crossfade: Bool = false) {
         ThemeRepaint.batch {
             for window in NSApp?.windows ?? [] { refresh(window, crossfade: crossfade) }
+            root?.notifyResponders()
         }
         for responder in responders.allObjects {
             (responder as? any ThemeResponsive)?.themeDidChange()

@@ -220,6 +220,8 @@ impl SessionSlot {
     /// Attach the session and serve every parked connection (an answering
     /// thread hands its connection over within `ANSWER_READ_SLICE`).
     fn attach(&self, session: ServedSession) {
+        #[cfg(unix)]
+        super::takeover::trace::mark("attached");
         let parked = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match std::mem::replace(&mut *state, SlotState::Served(session.clone())) {
@@ -240,6 +242,9 @@ pub struct RestoringServer {
     attached: bool,
     slot: Arc<SessionSlot>,
     shutdown: Arc<AtomicBool>,
+    /// Taken over from a former owner: whether it released the session.
+    #[cfg(unix)]
+    previous_owner: Option<Arc<super::takeover::Received>>,
 }
 
 impl BoundSocket {
@@ -251,18 +256,55 @@ impl BoundSocket {
         cmux_flow_trace::init();
         // The restore's clock starts at the bind (`identify` reports it).
         let _ = crate::restore_progress::RestoreProgress::global();
-        let (path, listener, session) = self.into_parts();
+        let (path, listener, session, taken_over) = self.into_parts_taken_over();
         let slot = Arc::new(SessionSlot::restoring(session));
         let shutdown = Arc::new(AtomicBool::new(false));
-        if let Err(error) = spawn_accept_loop(listener, slot.clone(), shutdown.clone()) {
+        // A later owner may take this listener over (`takeover.rs`).
+        #[cfg(unix)]
+        let handover = super::takeover::register(&path, &listener, slot.clone());
+        if let Err(error) = spawn_accept_loop(
+            listener,
+            slot.clone(),
+            shutdown.clone(),
+            #[cfg(unix)]
+            handover,
+        ) {
             cleanup(&path);
             return Err(error.into());
         }
-        Ok(RestoringServer { path, attached: false, slot, shutdown })
+        #[cfg(unix)]
+        let previous_owner = match taken_over {
+            Some(previous) => {
+                Some(super::takeover::spawn_side_loop(previous.side, previous.pid, slot.clone())?)
+            }
+            None => None,
+        };
+        #[cfg(not(unix))]
+        let _ = taken_over;
+        Ok(RestoringServer {
+            path,
+            attached: false,
+            slot,
+            shutdown,
+            #[cfg(unix)]
+            previous_owner,
+        })
     }
 }
 
 impl RestoringServer {
+    /// When this socket was taken over (`take_over_session_socket`): wait
+    /// until the former owner released the session, so the restore can take
+    /// its lease. False when it did not within `within`.
+    pub fn wait_for_previous_owner(&self, within: Duration) -> bool {
+        #[cfg(unix)]
+        if let Some(previous) = &self.previous_owner {
+            return previous.wait_released(within);
+        }
+        let _ = within;
+        true
+    }
+
     /// Hand the socket to the restored session: parked and later connections
     /// are served by `mux`; the lifecycle endpoint stays not ready until the
     /// caller marks the returned server ready.
@@ -275,9 +317,6 @@ impl RestoringServer {
         // Publish the actual endpoint before any parked request is served.
         // A Cloud daemon may have been started with a custom --socket.
         let _ = mux.bound_socket_path.set(self.path.clone());
-        // Runs a former daemon left going get their machine cleanup again (cloud_runs.rs).
-        #[cfg(unix)]
-        super::cloud_runs::resume(&mux);
         self.slot.attach(ServedSession {
             mux: mux.clone(),
             render_service: Arc::new(RenderService::new()),
@@ -335,7 +374,10 @@ fn restoring_answer(session: &str, line: &[u8]) -> Option<Value> {
 
 /// `stream` for the protocol handler: the bytes read from it so far are
 /// replayed before the socket, and its reads block again.
-fn hand_over(stream: Box<dyn transport::Stream>, read: Vec<u8>) -> Box<dyn transport::Stream> {
+pub(super) fn hand_over(
+    stream: Box<dyn transport::Stream>,
+    read: Vec<u8>,
+) -> Box<dyn transport::Stream> {
     let _ = stream.set_read_timeout(None);
     if read.is_empty() {
         return stream;
@@ -414,6 +456,17 @@ mod tests {
 
     use super::{MAX_ANSWERED_LINE, MAX_PARKED_CONNECTIONS, SessionSlot, SlotState};
     use crate::server::listen::REFUSED_BUSY_LINE;
+
+    #[test]
+    fn handoff_gap_path4_side_eof_does_not_release_a_live_owner() {
+        let slot = Arc::new(SessionSlot::restoring("side-eof".into()));
+        let (incoming, outgoing) = UnixStream::pair().unwrap();
+        let previous =
+            crate::server::takeover::spawn_side_loop(incoming, std::process::id(), slot).unwrap();
+        drop(outgoing);
+
+        assert!(!previous.wait_released(Duration::from_millis(250)));
+    }
 
     /// A connection closed because the park is full gets the busy line, so a
     /// client that already wrote its request knows the daemon refused it and

@@ -105,7 +105,7 @@ enum CmuxStrings {
         String(localized: "home.replyQuote.remove", defaultValue: "Remove Quote", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var copyLink: String {
-        String(localized: "home.message.copyLink", defaultValue: "Copy Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+        String(localized: "home.message.copyLink", defaultValue: "Copy Message Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var notDelivered: String {
         String(localized: "label.notDelivered", defaultValue: "Not Delivered", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
@@ -247,32 +247,32 @@ enum CmuxStrings {
     // MARK: A message's preview (HomeQuotePreview, HomeMarkdownPreview): its words, never its Markdown
 
     /// A table named by its column titles: "Table: Before / After".
-    static func previewTable(_ columns: String) -> String {
-        String(format: String(localized: "home.preview.table", defaultValue: "Table: %@", table: "CmuxHome", bundle: .module), columns)
+    static func previewTable(_ columns: String, bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(format: String(localized: "home.preview.table", defaultValue: "Table: %@", table: "CmuxHome", bundle: bundle), columns)
     }
     /// A table whose columns have no titles.
-    static var previewTableUntitled: String {
-        String(localized: "home.preview.tableUntitled", defaultValue: "Table", table: "CmuxHome", bundle: .module)
+    static func previewTableUntitled(bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(localized: "home.preview.tableUntitled", defaultValue: "Table", table: "CmuxHome", bundle: bundle)
     }
     /// One picture with no words.
-    static var previewImage: String {
-        String(localized: "home.preview.image", defaultValue: "Image", table: "CmuxHome", bundle: .module)
+    static func previewImage(bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(localized: "home.preview.image", defaultValue: "Image", table: "CmuxHome", bundle: bundle)
     }
     /// Several pictures with no words: "2 images".
-    static func previewImages(_ n: Int) -> String {
-        String(format: String(localized: "home.preview.images", defaultValue: "%lld images", table: "CmuxHome", bundle: .module), n)
+    static func previewImages(_ n: Int, bundle: Bundle = MessagesLabLocalization.bundle) -> String {
+        String(format: String(localized: "home.preview.images", defaultValue: "%lld images", table: "CmuxHome", bundle: bundle), n)
     }
     /// A table card's one body row.
     static var previewOneRow: String {
-        String(localized: "home.preview.oneRow", defaultValue: "1 row", table: "CmuxHome", bundle: .module)
+        String(localized: "home.preview.oneRow", defaultValue: "1 row", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     /// A table card's body rows: "3 rows".
     static func previewRows(_ n: Int) -> String {
-        String(format: String(localized: "home.preview.rows", defaultValue: "%lld rows", table: "CmuxHome", bundle: .module), n)
+        String(format: String(localized: "home.preview.rows", defaultValue: "%lld rows", table: "CmuxHome", bundle: MessagesLabLocalization.bundle), n)
     }
     /// A quoted diagram.
     static var previewDiagram: String {
-        String(localized: "home.preview.diagram", defaultValue: "Diagram", table: "CmuxHome", bundle: .module)
+        String(localized: "home.preview.diagram", defaultValue: "Diagram", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
 
     static func tableOpenPicture(_ alt: String) -> String {
@@ -313,6 +313,25 @@ enum CmuxStrings {
     /// The viewer's place in its pictures: "2 of 4".
     static func pictureCounter(_ index: Int, _ count: Int) -> String {
         String(format: String(localized: "home.picture.counter", defaultValue: "%1$ld of %2$ld", table: "CmuxHome", bundle: MessagesLabLocalization.bundle), index, count)
+    }
+
+    // MARK: A web video's card (HomeWebVideos): "media.example.com · Load Video"
+
+    /// A video on a site that needs the person's click before any request.
+    static var webVideoLoad: String {
+        String(localized: "home.webVideo.load", defaultValue: "Load Video", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+    }
+    /// The video is downloading (it shows its first frame when done).
+    static var webVideoLoading: String {
+        String(localized: "home.webVideo.loading", defaultValue: "Loading\u{2026}", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+    }
+    /// No video came (refused, failed, or not a video): a click opens the link in the browser.
+    static var webVideoOpenInBrowser: String {
+        String(localized: "home.webVideo.openInBrowser", defaultValue: "Open in Browser", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+    }
+
+    static var webVideoShowInFinder: String {
+        String(localized: "home.webVideo.showInFinder", defaultValue: "Show in Finder", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
 
     // MARK: The transcript scroller's arrow and page parts (SequenceScroller)

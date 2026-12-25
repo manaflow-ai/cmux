@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextDesign
 public import CoreGraphics
 import CmuxAgentBrands
-import Foundation
+public import Foundation
 
 /// One row of palette results.
 public struct PaletteItem: Identifiable {
@@ -20,6 +20,9 @@ public struct PaletteItem: Identifiable {
     public var brand: String?
     /// A page's favicon (Search Tabs' browser rows), drawn as is in the symbol's place.
     public var image: CGImage?
+    /// `image` is a picture (a background's thumbnail) that fills the icon tile, as a theme's swatch strip does,
+    /// instead of an 18 pt favicon.
+    public var imageFillsTile = false
     /// Shortcut keycaps shown at the right edge, one badge per entry.
     public var keycaps: [String]?
     public var section: PaletteSection
@@ -146,6 +149,13 @@ public struct PaletteItem: Identifiable {
         if let closeCommand { commands.append(closeCommand) }
         return commands
     }
+
+    private static let relativeDateFormatter = RelativeDateTimeFormatter()
+
+    /// Formats `date` relative to `now` using a shared main-actor `RelativeDateTimeFormatter`.
+    public static func relativeDate(_ date: Date, relativeTo now: Date = Date()) -> String {
+        relativeDateFormatter.localizedString(for: date, relativeTo: now)
+    }
 }
 
 /// One line of the preview pane's Information list: a label and its value.
@@ -247,11 +257,15 @@ enum PaletteFacts {
         }
     }
 
-    /// "5 min. ago", "yesterday": how long ago `date` was.
-    static func relative(_ date: Date, now: Date) -> String {
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: min(date, now), relativeTo: now)
+        return formatter
+    }()
+
+    /// "5 min. ago", "yesterday": how long ago `date` was.
+    static func relative(_ date: Date, now: Date) -> String {
+        relativeFormatter.localizedString(for: min(date, now), relativeTo: now)
     }
 }

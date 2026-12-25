@@ -2,15 +2,22 @@ import Foundation
 @testable import CmuxNextBrowser
 import Testing
 
-/// Leo 2026-11-22 ("constant rerenders on every fucking page still"): a restored tab whose address is a file (a
+/// Leo 2026-11-22 ("constant rerenders on every page still"): a restored tab whose address is a file (a
 /// raw.githubusercontent .mp4) downloaded that file again at every relaunch. A restored page's own load, with no
 /// gesture, starts no download; a download the user starts, or cmux itself, still does.
 @MainActor @Suite(.serialized) struct CEFRestoredPageDownloadTests {
     final class Shim {
         var answers: [(id: Int32, path: String)] = []
+        /// Runs at the next answer, once.
+        var onAnswer: (() -> Void)?
         var starts: [(browser: Int32, url: String)] = []
         lazy var value = CEFDownloadShim(start: { [unowned self] browser, url in starts.append((browser, url)); return true },
-                                         answer: { [unowned self] id, path in answers.append((id, path)) },
+                                         answer: { [unowned self] id, path in
+                                             answers.append((id, path))
+                                             let answered = onAnswer
+                                             onAnswer = nil
+                                             answered?()
+                                         },
                                          control: { _, _ in })
     }
 
@@ -43,13 +50,18 @@ import Testing
         #expect(asked() == 1)
     }
 
-    @Test func aDownloadCmuxStartsGoesAheadOnARestoredPage() {
+    /// The download's path is its answer. The file's name is looked up off the main thread first (#59012), so the
+    /// answer comes after this call: the test waits for it, whichever answer it is.
+    @Test(.timeLimit(.minutes(1))) func aDownloadCmuxStartsGoesAheadOnARestoredPage() async {
         let shim = Shim()
         let (downloads, asked) = downloads(shim, refusing: [7])
         #expect(downloads.download(Self.video, browser: 7))
-        downloads.handle(.started(id: 3, browser: 7, url: Self.video, suggestedName: "clip.mp4", totalBytes: nil))
+        await withCheckedContinuation { (answered: CheckedContinuation<Void, Never>) in
+            shim.onAnswer = { answered.resume() }
+            downloads.handle(.started(id: 3, browser: 7, url: Self.video, suggestedName: "clip.mp4", totalBytes: nil))
+        }
         #expect(asked() == 0)
-        #expect(shim.answers.count == 1)
+        #expect(shim.answers.map(\.id) == [3])
         #expect(shim.answers.first?.path.isEmpty == false, "the download got a path: it runs")
     }
 }

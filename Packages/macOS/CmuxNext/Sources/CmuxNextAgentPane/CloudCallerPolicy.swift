@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What an agent in a Cloud chat may make this Mac do with the cmux CLI (cmux#66086): the
 /// one table of v2 operations a call from a Cloud machine may use, each scoped to the workspace
@@ -110,7 +110,7 @@ public nonisolated struct CloudCallerPolicy: Sendable {
     public let deniedFamilies: [(prefix: String, reason: Reason)] = [
         ("terminal.input.", .typesOnMac), ("browser.input.", .typesOnMac), ("sidebar_view.input", .typesOnMac),
         ("pane.run", .runsOnMac), ("workspace.run", .runsOnMac), ("git.worktree.setup.run", .runsOnMac),
-        ("cloud.runs.", .runsOnMac), ("credential.", .secrets), ("browser_import.", .secrets), ("history.", .secrets),
+        ("credential.", .secrets), ("browser_import.", .secrets), ("history.", .secrets),
         ("tab.create_terminal", .runsOnMac), ("terminal.", .reads),
         ("workspace.open_url", .opensOnMac), ("browser.navigate", .opensOnMac), ("browser.", .opensOnMac),
         ("tab.create_browser", .opensOnMac), ("closed.reopen", .opensOnMac), ("saved_tab_group.reopen", .opensOnMac),

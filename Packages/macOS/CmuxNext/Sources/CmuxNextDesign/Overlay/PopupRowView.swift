@@ -53,6 +53,7 @@ open class PopupRowView: NSView {
     public var isHighlighted = false { didSet { if oldValue != isHighlighted { needsDisplay = true } } }
     public var isEnabled = true {
         didSet {
+            guard isEnabled != oldValue else { return }
             titleLabel.ink = isEnabled ? .primary : .tertiary
             (leadingView as? ThemedLabel)?.ink = isEnabled ? .primary : .tertiary
             // VoiceOver says "dimmed", as for a disabled menu item or button.
@@ -66,7 +67,7 @@ open class PopupRowView: NSView {
 
     private var isHovering = false { didSet { if oldValue != isHovering { needsDisplay = true } } }
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
-    private var showsFocus = false { didSet { needsDisplay = true } }
+    private var showsFocus = false { didSet { if showsFocus != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
 
     public init(leading: NSView?, title: String, subtitle: String? = nil, trailing: NSView? = nil,
@@ -196,13 +197,7 @@ open class PopupRowView: NSView {
 
     open override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = nil
-        guard isInteractive else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                                  owner: self)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], enabled: isInteractive)
     }
 
     open override func mouseEntered(with event: NSEvent) {

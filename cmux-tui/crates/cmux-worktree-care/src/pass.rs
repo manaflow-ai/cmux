@@ -11,8 +11,9 @@ use serde::Serialize;
 use crate::archive;
 use crate::disk::{self, Usage};
 use crate::inventory::{self, Guarded, now_ms};
+use crate::made::MadeIn;
 use crate::policy::{self, Action, Pressure, Session, Settings, Verdict};
-use crate::procs::{Open, Uses};
+use crate::procs::{Open, Process, Uses};
 use crate::store::Store;
 
 /// How long measuring one worktree may take.
@@ -48,6 +49,10 @@ pub struct Options {
     /// Folders a pass never reads or acts on (`inventory::Guarded`): the
     /// privacy-protected ones, where a git run raises a prompt nobody asked for.
     pub guarded: Arc<Guarded>,
+    /// A pass nobody asked for: act only on worktrees cmux made in these
+    /// folders ([`MadeIn`]) and keep every other. `None` only when a person
+    /// or an agent asked for this pass: it considers them all.
+    pub made: Option<MadeIn>,
 }
 
 /// One worktree's line in a report.
@@ -141,7 +146,28 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     // No process list, no action: a worktree some program uses could go.
     let processes = (options.uses)()?;
     let session_dirs: Vec<PathBuf> = options.sessions.iter().map(|s| s.cwd.clone()).collect();
-    let repositories = inventory::repositories(&options.roots, &session_dirs, &*options.guarded);
+    // Only some folders: their own repositories, each with the folders in
+    // it, and no other repository or worktree read. A folder with no
+    // repository (gone, or never one) reads them all, as a whole pass does,
+    // so its leftover registration is still pruned.
+    let grouped = (!options.only.is_empty()).then(|| {
+        let mut grouped: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        for path in &options.only {
+            let common = inventory::common_dir(path)?;
+            match grouped.iter_mut().find(|(c, _)| *c == common) {
+                Some((_, paths)) => paths.push(path.clone()),
+                None => grouped.push((common, vec![path.clone()])),
+            }
+        }
+        Some(grouped)
+    });
+    let repositories: Vec<(PathBuf, Vec<PathBuf>)> = match grouped.flatten() {
+        Some(grouped) => grouped,
+        None => inventory::repositories(&options.roots, &session_dirs, &*options.guarded)
+            .into_iter()
+            .map(|common| (common, Vec::new()))
+            .collect(),
+    };
     let disk = options.roots.first().and_then(|root| disk::usage(root));
     let pressure = options
         .pressure
@@ -161,27 +187,30 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
     let started = std::time::Instant::now();
-    let spent = || started.elapsed() >= BUDGET;
-    for common in repositories {
-        if spent() {
-            report.errors.push(format!(
-                "{}: not read, the pass spent its {} s",
-                common.display(),
-                BUDGET.as_secs()
-            ));
-            continue;
-        }
-        let repo =
-            match inventory::scan_guarded(&common, &[], Arc::clone(&finished), &*options.guarded) {
-                Ok(repo) => repo,
-                Err(error) => {
-                    report.errors.push(format!("{}: {error}", common.display()));
-                    continue;
-                }
-            };
+    let deadline = started + BUDGET;
+    let scanned_repos =
+        inventory::scan_repos(&repositories, &finished, &*options.guarded, deadline);
+    for ((common, _), scanned) in repositories.into_iter().zip(scanned_repos) {
+        let repo = match scanned {
+            inventory::RepoScanOutcome::Ready(repo) => repo,
+            inventory::RepoScanOutcome::Error(error) => {
+                report.errors.push(format!("{}: {error}", common.display()));
+                continue;
+            }
+            inventory::RepoScanOutcome::TimedOut => {
+                report.errors.push(format!(
+                    "{}: not read, the pass spent its {} s",
+                    common.display(),
+                    BUDGET.as_secs()
+                ));
+                continue;
+            }
+        };
         let mut pruned = false;
         for worktree in &repo.worktrees {
-            if !options.only.is_empty() && !options.only.iter().any(|p| p == &worktree.path) {
+            if !options.only.is_empty()
+                && !options.only.iter().any(|p| inventory::same_path(p, &worktree.path))
+            {
                 continue;
             }
             // A parked checkout can contain writes made during or after its move.
@@ -202,15 +231,7 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
                 }
                 continue;
             }
-            let verdict = policy::decide(
-                worktree,
-                repo.main_root.as_deref(),
-                &options.sessions,
-                &processes,
-                pressure,
-                &options.settings,
-                now,
-            );
+            let verdict = judge(&repo, worktree, options, &processes, pressure, now);
             let facts = worktree.facts.as_ref().ok();
             let bytes = (options.measure && verdict.action != Action::Keep)
                 .then(|| measure(worktree, verdict.action, facts));
@@ -229,6 +250,35 @@ pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
         repos.push(repo);
     }
     Ok(Scan { report, repos, slots, pressure, finished, now, started })
+}
+
+/// The policy's verdict, except that a pass nobody asked for keeps what cmux
+/// is not known to have made, whatever the disk's pressure. The scan and the
+/// check right before an action both decide here.
+fn judge(
+    repo: &inventory::Repo,
+    worktree: &inventory::Worktree,
+    options: &Options,
+    processes: &[Process],
+    pressure: Pressure,
+    now: u64,
+) -> Verdict {
+    let mut verdict = policy::decide(
+        worktree,
+        repo.main_root.as_deref(),
+        &options.sessions,
+        processes,
+        pressure,
+        &options.settings,
+        now,
+    );
+    if verdict.action != Action::Keep
+        && options.made.as_ref().is_some_and(|made| !made.made(repo, worktree))
+    {
+        verdict.reason = format!("not known to be made by cmux ({})", verdict.reason);
+        verdict.action = Action::Keep;
+    }
+    verdict
 }
 
 /// Acts on item `index` of a scan (see [`act`]), recording its outcome.
@@ -287,15 +337,7 @@ fn act(
 ) -> Result<(u64, Option<String>), String> {
     let processes = (options.uses)()?;
     let fresh = inventory::rescan(repo, path)?;
-    let verdict = policy::decide(
-        &fresh,
-        repo.main_root.as_deref(),
-        &options.sessions,
-        &processes,
-        pressure,
-        &options.settings,
-        now_ms(),
-    );
+    let verdict = judge(repo, &fresh, options, &processes, pressure, now_ms());
     if verdict.action != planned.action {
         return Err(format!("it changed since the scan ({}); it stays", verdict.reason));
     }

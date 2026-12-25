@@ -32,6 +32,7 @@ extension DaemonLauncher {
     /// replaced; true refuses with ``ReplaceRefusal/heldCode``. Past that point the replace's own
     /// probe decides: it stops only an owner that does not answer.
     @concurrent public func replaceUnresponsive(unlessHeld held: (@Sendable () -> Bool)? = nil) async throws -> EnsureResult {
+        guard !configuration.attachOnly else { throw ReplaceRefusal(code: ReplaceRefusal.heldCode, message: "another app owns this daemon") }
         async let reapGrace = supportsReapGrace()
         let environment = await ensureEnvironment()
         let progress = configuration.binaryIsBundled
@@ -74,7 +75,7 @@ extension DaemonLauncher {
     }
 
     /// ``ensure()`` for the endpoint provider, recording how it ended in ``ensureOutcome``.
-    func ensureRecordingOutcome() async throws -> EnsureResult {
+    @concurrent func ensureRecordingOutcome() async throws -> EnsureResult {
         do {
             let ensured = try await ensure()
             ensureOutcome.note(nil, pid: ensured.pid)
@@ -89,11 +90,11 @@ extension DaemonLauncher {
         }
     }
 
-    /// One plain `server ensure` whose outcome feeds ``ensureOutcome`` (and so ``UnresponsiveOwnerWatch``), its
-    /// result dropped: the probe of a connected owner that leaves its heartbeat unanswered while its connection
-    /// stays open (``DaemonRecovery``), as the reconnect's ensure was while a missed heartbeat closed the connection.
-    public func probeOwner() async {
-        _ = try? await ensureRecordingOutcome()
+    /// Feed the owner watch as before, and distinguish a reachable local owner
+    /// from an unresponsive one when the app's existing socket is silent.
+    @concurrent @discardableResult public func probeOwner() async -> Bool {
+        guard let result = try? await ensureRecordingOutcome() else { return false }
+        return result.session == configuration.session
     }
 
     /// The JSON error of a failed `server ensure` (the last JSON line on stderr).
@@ -101,7 +102,7 @@ extension DaemonLauncher {
         let line = String(decoding: result.stderr, as: UTF8.self)
             .split(whereSeparator: \.isNewline)
             .last { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
-        return line.flatMap { try? JSONDecoder().decode(EnsureFailure.self, from: Data($0.utf8)) }
+        return line.flatMap { try? JSONCoders.decode(EnsureFailure.self, from: Data($0.utf8)) }
     }
 
     /// True for a plain ensure failure a stuck owner causes: the restore bound

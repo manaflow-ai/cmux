@@ -14,12 +14,14 @@ pub(crate) fn par_map<T: Sync, R: Send>(
     items: &[T],
     f: impl Fn(&T) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
-    if items.len() < 2 {
+    // As many threads as a pack may encode on here (`pack::with_encode_workers`): a background
+    // seal's checks and table reads stay on its lowered thread too.
+    let workers = crate::pack::encode_workers(items.len());
+    if items.len() < 2 || workers == 1 {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<Result<R>>>> = Mutex::new(items.iter().map(|_| None).collect());
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(items.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
@@ -138,14 +140,15 @@ impl Pack {
                 e.blob_refs((l - s.line) as usize, &mut refs);
             }
         }
-        let mut need = BTreeSet::new();
+        let mut segs_needed = BTreeSet::new();
         for n in refs {
-            let seg = self.blob_segment(n)?;
-            if self.cached(seg).is_none() {
-                need.insert(seg);
-            }
+            segs_needed.insert(self.blob_segment(n)?);
         }
-        let need: Vec<usize> = need.into_iter().collect();
+        let need: Vec<usize> = if let Ok(cache) = self.blobs.lock() {
+            segs_needed.into_iter().filter(|seg| !cache.contains_key(seg)).collect()
+        } else {
+            segs_needed.into_iter().collect()
+        };
         par_map(&need, |seg| self.segment_blobs(*seg).map(drop))?;
         Ok(())
     }
@@ -206,8 +209,25 @@ impl Pack {
         let events = par_map(&segs, |s| self.events(s))?;
         let parts: Vec<(&Segment, Events)> = segs.into_iter().zip(events).collect();
         self.load_blobs(&parts, &range)?;
-        let mut out = Vec::new();
-        let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob(n, o);
+        // Bounded by actual decoded event counts, never by untrusted manifest metadata.
+        let total: usize = parts
+            .iter()
+            .map(|(s, e)| {
+                let lo = range.start.max(s.line);
+                let hi = range.end.min(s.line + s.lines);
+                usize::try_from(hi.saturating_sub(lo)).unwrap_or(0).min(e.len())
+            })
+            .sum();
+        let mut out = Vec::with_capacity(total);
+        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
+        let mut blob = |n: u64, o: &mut Vec<u8>| {
+            let seg = self.blob_segment(n)?;
+            let b = match held.get(&seg) {
+                Some(b) => b,
+                None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
+            };
+            b.get((n - self.segment(seg)?.blob) as usize, o)
+        };
         for (s, e) in &parts {
             for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
                 let mut line = Vec::new();
@@ -241,7 +261,7 @@ impl Pack {
                     };
                     b.get((n - self.segment(seg)?.blob) as usize, o)
                 };
-                let mut text = Vec::with_capacity(s.raw as usize);
+                let mut text = Vec::new();
                 for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
                     e.line((l - s.line) as usize, &mut blob, &mut text)?;
                     if self.manifest.final_newline || l + 1 < self.manifest.lines {
@@ -314,15 +334,24 @@ impl Pack {
 
     /// Writes the whole log to `out`, each segment checked against its hash first.
     pub fn cat(&self, out: &mut dyn std::io::Write) -> Result<()> {
-        let mut blob = |n: u64, o: &mut Vec<u8>| self.push_blob(n, o);
+        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
+        let mut blob = |n: u64, o: &mut Vec<u8>| {
+            let seg = self.blob_segment(n)?;
+            let b = match held.get(&seg) {
+                Some(b) => b,
+                None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
+            };
+            b.get((n - self.segment(seg)?.blob) as usize, o)
+        };
         let segs: Vec<&Segment> = self.manifest.segments.iter().collect();
+        let mut raw = Vec::new();
         // A few segments at a time: the whole log is never held decoded at once.
         for group in segs.chunks(4) {
             let events = par_map(group, |s| self.events(s))?;
             let parts: Vec<(&Segment, Events)> = group.iter().copied().zip(events).collect();
             self.load_blobs(&parts, &(0..self.manifest.lines))?;
             for (s, e) in &parts {
-                let mut raw = Vec::with_capacity(s.raw as usize);
+                raw.clear();
                 for i in 0..e.len() {
                     e.line(i, &mut blob, &mut raw)?;
                     if self.manifest.final_newline || s.line + (i as u64) + 1 < self.manifest.lines

@@ -64,6 +64,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 #[path = "agent_pair_progress.rs"]
 mod progress;
+mod resume;
 pub(super) use progress::progress_record;
 
 /// `0` turns the guard off.
@@ -429,6 +430,43 @@ fn still_held(session: &str, records: Vec<EventRecord>, recorded: &HashSet<Strin
     owed
 }
 
+/// What a restore point carries of `session`'s pair records (`queue.rs` `QueueCarry`): the held
+/// messages still owed (`still_held`) and, for each peer, its last pause or resume, so a load
+/// from the point folds these and the records past it as a load of the whole log folds all of
+/// them. The records of settled holds (accepted, released, dropped) are left out: they change
+/// nothing a later record reads.
+pub(super) fn carried_records(
+    session: &str,
+    records: &[EventRecord],
+    recorded: &HashSet<String>,
+) -> Vec<EventRecord> {
+    let mut owed: HashSet<String> = still_held(session, records.to_vec(), recorded)
+        .held
+        .into_iter()
+        .map(|h| h.prompt_id)
+        .collect();
+    let peer = |r: &EventRecord| r.msg.get("peer").and_then(Value::as_str).map(str::to_owned);
+    let mut last: HashMap<Option<String>, usize> = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        if matches!(r.kind.as_str(), "agent_pair_paused" | "agent_pair_resumed") {
+            last.insert(peer(r), i);
+        }
+    }
+    let last: HashSet<usize> = last.into_values().collect();
+    records
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| match r.kind.as_str() {
+            "agent_pair_held" => {
+                r.msg.get("promptId").and_then(Value::as_str).is_some_and(|id| owed.remove(id))
+            }
+            "agent_pair_paused" | "agent_pair_resumed" => last.contains(i),
+            _ => false,
+        })
+        .map(|(_, r)| r.clone())
+        .collect()
+}
+
 impl Hub {
     /// The guard's settings from now on (the daemon sets them from its environment at start).
     pub fn set_agent_pair_guard(&self, guard: PairGuard) {
@@ -437,6 +475,13 @@ impl Hub {
 
     fn agent_pair_guard(&self) -> PairGuard {
         *self.agent_pairs.guard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many messages the paused pairs hold, for tests.
+    #[cfg(test)]
+    pub(super) fn pair_holds(&self) -> usize {
+        let state = self.pairs_state();
+        state.pairs.values().filter_map(|p| p.paused.as_ref()).map(|p| p.held.len()).sum()
     }
 
     fn pairs_state(&self) -> std::sync::MutexGuard<'_, PairsState> {
@@ -509,8 +554,7 @@ impl Hub {
         }
     }
 
-    /// The guard for one prompt into `session`: Ok to deliver it (its exchange counts once the
-    /// session accepts it), else the refusal of a held message (kept for the resume).
+    /// The guard for one prompt: count when accepted, else keep a held message for resume.
     pub(super) fn agent_pair_check(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -519,6 +563,7 @@ impl Hub {
         steer: bool,
         opts: &mut PromptOptions,
     ) -> Result<(), RpcError> {
+        super::inbox::bind_relay_thread(session, opts);
         let guard = self.agent_pair_guard();
         let Some(sender) = self.agent_message_sender(opts.provenance.as_ref()) else {
             return Ok(());
@@ -722,6 +767,18 @@ impl Hub {
         // A prompt that waits for the owner queues: never steered in, never stopping the turn.
         // Any other prompt keeps its own interrupt and steer-now, which need no `steer`.
         let held = crate::author::awaits_owner(opts.provenance.as_ref());
+        if opts.steer_only
+            && opts.interrupt_turn.is_some()
+            && (!steer
+                || held
+                || self.agent_message_sender(opts.provenance.as_ref()).is_some()
+                || super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
+                    .is_some()
+                || super::inbox::is_notice(opts.provenance.as_ref()))
+        {
+            // Approval and agent-pair queues outlive the targeted turn.
+            return Err(super::turn_cap::steer_unavailable(false));
+        }
         let steer = steer && !held;
         (opts.interrupt, opts.steer_now) = (opts.interrupt && !held, opts.steer_now && !held);
         self.agent_pair_check(session, &blocks, client, steer, &mut opts)?;
@@ -743,7 +800,8 @@ impl Hub {
             else {
                 return;
             };
-            tokio::spawn(async move {
+            let owner = hub.clone();
+            owner.scope.spawn_named("agent-pair-interrupt", async move {
                 // Checked again here: a chat that became a review box since stops for no
                 // other agent's message (`inbox.rs`).
                 if to.turn().is_some_and(|t| t.turn_id == turn_id)
@@ -876,294 +934,6 @@ impl Hub {
             .filter(|h| h.to == session)
             .count();
         (held, state.restored_drains.len())
-    }
-
-    /// Delivers what the pairs `restore_agent_pairs` found mid-resume still hold (`queue.rs`
-    /// `resume_queues`, after the daemon's startup).
-    pub(super) fn resume_agent_pair_drains(self: &Arc<Self>) {
-        let keys = std::mem::take(&mut self.pairs_state().restored_drains);
-        for key in keys {
-            let hub = self.clone();
-            tokio::spawn(async move {
-                hub.wait_startup().await;
-                hub.drain_pair(key).await;
-            });
-        }
-    }
-
-    /// After a restart, before the guard checks an agent's message: the sender's log too. A
-    /// pause the restart keeps may be only there (what the pair held for the sender), and the
-    /// receiver's log is read already (`turns/prompt_entry.rs` `prompt_with`, `log_load.rs`).
-    pub(super) async fn pair_logs(self: &Arc<Self>, provenance: Option<&Value>) {
-        if self.logs_loaded() {
-            return;
-        }
-        if let Some(sender) = self.agent_message_sender(provenance) {
-            self.session_log(&sender).await;
-        }
-    }
-
-    /// After a restart, before a pair of `session` is resumed: its log and its peers' logs, so
-    /// every pause it is in is restored with what both sides held (immediate once every log is
-    /// read).
-    pub(crate) async fn pair_peer_logs(self: &Arc<Self>, session: &Arc<Session>) {
-        self.session_log(session).await;
-        if self.logs_loaded() {
-            return;
-        }
-        let peers: Vec<String> =
-            self.pairs_state().peers.get(&session.id).into_iter().flatten().cloned().collect();
-        for peer in peers {
-            if let Ok(s) = self.resolve(&peer) {
-                self.session_log(&s).await;
-            }
-        }
-    }
-
-    /// The person prompted `session`: every pair it is in starts over, and a paused one is
-    /// resumed.
-    pub fn agent_pair_person_prompt(self: &Arc<Self>, session: &Session) {
-        self.agent_pair_resume_inner(&session.id, None, "person");
-    }
-
-    /// Every chat log is read: no pair needs a peer's log read first (`log_load.rs`).
-    pub(super) fn forget_pair_peers(&self) {
-        self.pairs_state().peers.clear();
-    }
-
-    /// `_acpmux/agent_pair_resume {sessionId, peerSessionId?}`: resumes the paused pairs of
-    /// `sessionId` (only the one with `peerSessionId` when given) and delivers what they held.
-    pub fn agent_pair_resume(self: &Arc<Self>, session: &str, peer: Option<&str>) -> Value {
-        let (resumed, delivered) = self.agent_pair_resume_inner(session, peer, "request");
-        json!({"sessionId": session, "resumed": resumed, "delivered": delivered})
-    }
-
-    /// The refusal of a resume from a connection that is not the person.
-    pub fn agent_pair_resume_refused() -> RpcError {
-        RpcError::new(-32000, "only the person resumes a paused agent pair (`hub/person.rs`)")
-            .with_data(json!({"reason": RESUME_REFUSED}))
-    }
-
-    /// Resumes and resets the pairs; how many were paused, and how many messages they held. A
-    /// person's prompt (`by` = `person`) leaves paused the pairs a taken-over chat holds
-    /// (`agent_hold.rs`): only Hand back or an explicit resume delivers those.
-    pub(super) fn agent_pair_resume_inner(
-        self: &Arc<Self>,
-        session: &str,
-        peer: Option<&str>,
-        by: &str,
-    ) -> (usize, usize) {
-        let mine = |(a, b): &PairKey| {
-            let other = if a == session {
-                b
-            } else if b == session {
-                a
-            } else {
-                return false;
-            };
-            peer.is_none_or(|p| p == other)
-        };
-        let kept: HashSet<PairKey> = if by == "person" {
-            let keys: Vec<PairKey> =
-                self.pairs_state().pairs.keys().filter(|k| mine(k)).cloned().collect();
-            keys.into_iter().filter(|(a, b)| self.pair_taken_over(a, b)).collect()
-        } else {
-            HashSet::new()
-        };
-        let mut resumed: Vec<(PairKey, usize)> = Vec::new();
-        {
-            let mut state = self.pairs_state();
-            // A pair not paused starts over; a paused one drains, then starts over.
-            state.pairs.retain(|key, pair| !mine(key) || pair.paused.is_some());
-            for (key, pair) in
-                state.pairs.iter_mut().filter(|(key, _)| mine(key) && !kept.contains(*key))
-            {
-                if let Some(paused) = pair.paused.as_mut()
-                    && !paused.draining
-                {
-                    paused.draining = true;
-                    resumed.push((key.clone(), paused.held.len()));
-                }
-            }
-        }
-        let pairs = resumed.len();
-        let mut delivered = 0;
-        for ((a, b), held) in resumed {
-            delivered += held;
-            let note = |peer: &str| json!({"peer": peer, "by": by, "delivered": held});
-            if let Ok(s) = self.resolve(&a) {
-                self.append(&s, "mux", "agent_pair_resumed", note(&b));
-            }
-            if let Ok(s) = self.resolve(&b) {
-                self.append(&s, "mux", "agent_pair_resumed", note(&a));
-            }
-            let hub = self.clone();
-            tokio::spawn(async move { hub.drain_pair((a, b)).await });
-        }
-        (pairs, delivered)
-    }
-
-    /// Delivers what a resumed pair holds, oldest first; each stays held until its receiver
-    /// accepts it (queued or started), however long that takes, and only then is the next sent.
-    /// Messages held meanwhile follow. Once it is empty the pair starts over. A message that
-    /// fails before acceptance stays held and pauses the pair again; one that fails
-    /// [`RELEASE_TRIES`] times is dropped, in both logs.
-    async fn drain_pair(self: Arc<Self>, key: PairKey) {
-        // After a restart, both receivers' held messages, merged in the order they were held,
-        // before the first is chosen: `log_load.rs` reads each log on its own.
-        for id in [&key.0, &key.1] {
-            if let Ok(s) = self.resolve(id) {
-                self.session_log(&s).await;
-            }
-        }
-        loop {
-            let next = {
-                let mut state = self.pairs_state();
-                let next = state
-                    .pairs
-                    .get(&key)
-                    .and_then(|p| p.paused.as_ref())
-                    .and_then(|p| p.held.front().cloned());
-                match &next {
-                    Some(h) => {
-                        state.releasing.insert(h.prompt_id.clone());
-                    }
-                    None => {
-                        state.pairs.remove(&key);
-                    }
-                }
-                next
-            };
-            let Some(h) = next else { return };
-            let Ok(session) = self.resolve(&h.to) else {
-                // Its receiver is gone: nothing can take it.
-                self.pairs_state().releasing.remove(&h.prompt_id);
-                self.settle_held(&key, &h.prompt_id);
-                crate::attach::held_dropped(&h.to, &h.prompt_id);
-                continue;
-            };
-            let (tx, mut rx) = mpsc::unbounded_channel::<Result<(), RpcError>>();
-            let accepted = tx.clone();
-            let took = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let took_it = took.clone();
-            // A held prompt's durable provenance carries the original outbox
-            // delivery id. Releasing it must reuse that id so the receiver's
-            // and sender's message projections remain one delivery after a
-            // pause, restart, and retry.
-            let mut opts = PromptOptions {
-                prompt_id: Some(h.prompt_id.clone()),
-                on_accepted: Some(Box::new(move |_| {
-                    took_it.store(true, Ordering::SeqCst);
-                    let _ = accepted.send(Ok(()));
-                })),
-                // A message a restart rebuilt may have run before: the log answers it.
-                resend: true,
-                control: h.control,
-                trust_gate: h.trust_gate,
-                // The moment to steer has passed: a released message waits its turn, and
-                // stops nothing (the turn running now may be the person's own prompt).
-                steer_only: false,
-                interrupt: false,
-                provenance: Some(h.provenance.clone()),
-                class: h.class,
-                ..PromptOptions::default()
-            };
-            // Held provenance is durable state, so restore the original delivery id and (for a
-            // peer-origin message) its sender identity before retrying the prompt.
-            super::message_events::restore_message_options(&mut opts, Some(&h.provenance));
-            let hub = self.clone();
-            let (blocks, client, steer) = (h.blocks.clone(), h.client.clone(), false);
-            let target = session.clone();
-            let prompt_id = h.prompt_id.clone();
-            tokio::spawn(async move {
-                let done = hub.prompt_with(&target, blocks, &client, steer, opts).await;
-                let _ = tx.send(done.map(|_| ()));
-                // Taken and answered: its files stay if it ran (`attach.rs`).
-                if took.load(Ordering::SeqCst) {
-                    crate::attach::held_released(&hub, &target.id, &prompt_id).await;
-                }
-            });
-            // Both ends gone with no word (the delivery task died): not accepted.
-            let outcome = rx
-                .recv()
-                .await
-                .unwrap_or_else(|| Err(RpcError::internal("the release ended unanswered")));
-            self.pairs_state().releasing.remove(&h.prompt_id);
-            match outcome {
-                Ok(()) => {
-                    self.append(
-                        &session,
-                        "mux",
-                        "agent_pair_released",
-                        json!({"promptId": h.prompt_id, "peer": h.from}),
-                    );
-                    self.settle_held(&key, &h.prompt_id);
-                }
-                Err(e) if h.failures + 1 >= RELEASE_TRIES => {
-                    tracing::warn!(session = %session.id, "held agent message dropped: {}", e.message);
-                    let note = |peer: &str| json!({"promptId": h.prompt_id, "peer": peer, "error": e.message});
-                    self.append(&session, "mux", "agent_pair_dropped", note(&h.from));
-                    if let Ok(sender) = self.resolve(&h.from) {
-                        self.append(&sender, "mux", "agent_pair_dropped", note(&h.to));
-                    }
-                    self.settle_held(&key, &h.prompt_id);
-                    crate::attach::held_dropped(&h.to, &h.prompt_id);
-                }
-                Err(e) => {
-                    tracing::warn!(session = %session.id, "held agent message not released: {}", e.message);
-                    {
-                        let mut state = self.pairs_state();
-                        if let Some(paused) =
-                            state.pairs.get_mut(&key).and_then(|p| p.paused.as_mut())
-                        {
-                            paused.draining = false;
-                            if let Some(front) =
-                                paused.held.iter_mut().find(|x| x.prompt_id == h.prompt_id)
-                            {
-                                front.failures += 1;
-                            }
-                        }
-                    }
-                    let note = |peer: &str, peer_name: &str| {
-                        json!({"peer": peer, "peerName": peer_name, "reason": "release_failed",
-                               "promptId": h.prompt_id, "error": e.message,
-                               "resume": method::MUX_AGENT_PAIR_RESUME})
-                    };
-                    let sender = self.resolve(&h.from).ok();
-                    let sender_name = sender
-                        .as_ref()
-                        .map(|s| s.read_meta(|m| m.name.clone()))
-                        .unwrap_or_default();
-                    self.append(&session, "mux", "agent_pair_paused", note(&h.from, &sender_name));
-                    self.mark_unread(&session);
-                    if let Some(sender) = sender {
-                        let receiver_name = session.read_meta(|m| m.name.clone());
-                        self.append(
-                            &sender,
-                            "mux",
-                            "agent_pair_paused",
-                            note(&h.to, &receiver_name),
-                        );
-                        self.mark_unread(&sender);
-                    }
-                    return;
-                }
-            }
-        }
-    }
-
-    /// Whether either session of a pair holds the other's messages for the person.
-    fn pair_taken_over(&self, a: &str, b: &str) -> bool {
-        let (Ok(a), Ok(b)) = (self.resolve(a), self.resolve(b)) else { return false };
-        Self::held_for_person(&a, &b) || Self::held_for_person(&b, &a)
-    }
-
-    /// Takes a released (or dropped) message off its pair's held queue.
-    fn settle_held(&self, key: &PairKey, prompt_id: &str) {
-        let mut state = self.pairs_state();
-        if let Some(paused) = state.pairs.get_mut(key).and_then(|p| p.paused.as_mut()) {
-            paused.settle(prompt_id);
-        }
     }
 }
 

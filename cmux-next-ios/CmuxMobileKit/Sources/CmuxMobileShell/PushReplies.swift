@@ -1,4 +1,5 @@
 #if os(iOS)
+import enum CmuxMobileDesign.CmuxMobileDevice
 import CmuxMobileAuth
 import CmuxMobileLive
 import CmuxMobileModel
@@ -18,8 +19,8 @@ extension LiveCoordinator {
     @MainActor
     static func forAccount(auth: CmuxMobileAuthModel, user: CmuxMobileAuthModel.User, base: URL, store: AppStore,
                            transport: CmuxMobileModel.TransportKind, watchesConnectivity: Bool = true) -> LiveCoordinator {
-        let api = LiveAPI(baseURL: base, buildSpace: auth.buildSpace) { [auth] in try await auth.serviceAccessToken(forceRefresh: $0, forAccount: user.id) }
-        let coordinator = LiveCoordinator(
+        let api = LiveAPI(baseURL: base, buildSpace: auth.buildSpace) { [auth] in try await auth.serviceAccessToken(forceRefresh: $0) }
+        return LiveCoordinator(
             store: store,
             api: api,
             identity: DeviceIdentity.load(userID: user.id),
@@ -33,9 +34,6 @@ extension LiveCoordinator {
             push: PushKeys.current(),
             watchesConnectivity: watchesConnectivity
         )
-        coordinator.terminalSizingPeers = TerminalSizingPeers(cache: auth.lastKnownList(screen: "terminal-sizing-peers"))
-        MacTabsCardSink.shared.attach(coordinator.tabs)
-        return coordinator
     }
 }
 
@@ -492,7 +490,7 @@ public final class PushReplies {
         switch reason {
         case "expired": String(localized: "Your reply arrived too late.")
         case "not_pending": String(localized: "This was already answered.")
-        case "not_paired": String(localized: "This iPhone isn't paired with that Mac any more.")
+        case "not_paired": String(localized: "This \(CmuxMobileDevice.name) isn't paired with that Mac any more.")
         default: String(localized: "Your Mac didn't accept the reply.")
         }
     }

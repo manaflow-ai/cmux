@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-public import CmuxNextDaemonService
 import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
@@ -222,7 +221,7 @@ extension DiffAgentGit: DiffCommentsStoring {
     public var supportsCommentThreads: Bool { link.supportsDiffCommentThreads }
 
     public func listComments(root: String) async throws(AgentPaneGitFailure) -> JSONValue {
-        try Self.parseComments(try await link.read("diff.comments.list", params: ["root": .string(root)]))
+        try Self.parseComments(try await link.readCommentsList(root: root))
     }
 
     public func saveComment(root: String, comment: JSONValue, key: String) async throws(AgentPaneGitFailure) -> JSONValue {

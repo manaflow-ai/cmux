@@ -2,6 +2,10 @@
 
 use super::*;
 
+// A sibling of this module (`mux.rs` is past its line budget).
+#[path = "unhosted_browsers.rs"]
+mod unhosted_browsers;
+
 impl Mux {
     pub(super) fn spawn_surface_in_workspace(
         self: &Arc<Self>,
@@ -158,12 +162,13 @@ impl Mux {
             {
                 return self.create_lazy_terminal(id, opts, tab_id, &terminal_hex, workspace_key);
             }
+            let had_prelaunched = prelaunched.is_some();
             let spawned = match prelaunched {
                 Some(prelaunched) => Surface::spawn_prelaunched(
-                    prelaunched.into_host().with_tab_id(tab_id),
+                    prelaunched.into_host().with_tab_id(tab_id.clone()),
                     Arc::downgrade(self),
                 ),
-                None => self.spawn_identity(tab_id, incognito).and_then(|identity| {
+                None => self.spawn_identity(tab_id.clone(), incognito).and_then(|identity| {
                     // Reopen Closed of an archived terminal (ARCHIVE-1).
                     let seed = self.terminal_respawns.take_seed(&terminal_hex).unwrap_or_default();
                     let launch = |standby| {
@@ -204,8 +209,25 @@ impl Mux {
             let surface = match spawned {
                 Ok(surface) => surface,
                 Err(error) => {
-                    if pty_reclaim::is_pty_exhaustion(&error) {
+                    let no_pty = pty_reclaim::is_pty_exhaustion(&error);
+                    if no_pty {
                         self.note_pty_exhausted();
+                    }
+                    #[cfg(unix)]
+                    if !had_prelaunched
+                        && !incognito
+                        && self.keep_failed_terminal_allowed(workspace_key, &opts, no_pty)
+                        && let Ok(failed_surface) = self.create_failed_terminal(
+                            id,
+                            opts,
+                            tab_id,
+                            &terminal_hex,
+                            workspace_key,
+                            &error,
+                            no_pty,
+                        )
+                    {
+                        return Ok(failed_surface);
                     }
                     let _ = self.persist_terminal_exit(
                         &terminal_hex,
@@ -569,6 +591,11 @@ impl Mux {
             .context("browser surface omitted its public tab identity")?
             .tab_id
             .clone();
+        // No provider will ever start it and the app is here: the app draws it, from its first
+        // `tab-added` (an empty pane otherwise, `unhosted_browsers`). Its bootstrap then skips it.
+        if let Err(error) = self.host_unhosted_browser_in_frontend(&surface) {
+            eprintln!("cmux: a new browser tab stays the daemon's: {error:#}");
+        }
         self.start_browser_bootstrap(
             surface.clone(),
             BrowserBootstrap::Provider { tab_id, url },

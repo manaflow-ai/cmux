@@ -12,117 +12,12 @@ use super::*;
 /// trust state into `$CODEX_HOME/config.toml` alongside hooks.json.
 pub(super) const CODEX_CONFIG_FILE: &str = "config.toml";
 
-/// Hook-state event label used in codex's persisted trust keys
-/// (codex-rs/hooks/src/lib.rs `hook_event_key_label`).
-pub(super) fn codex_event_state_label(event: &str) -> anyhow::Result<&'static str> {
-    Ok(match event {
-        "PreToolUse" => "pre_tool_use",
-        "PermissionRequest" => "permission_request",
-        "PostToolUse" => "post_tool_use",
-        "PreCompact" => "pre_compact",
-        "PostCompact" => "post_compact",
-        "SessionStart" => "session_start",
-        "SessionEnd" => "session_end",
-        "UserPromptSubmit" => "user_prompt_submit",
-        "SubagentStart" => "subagent_start",
-        "SubagentStop" => "subagent_stop",
-        "Stop" => "stop",
-        other => anyhow::bail!("codex hook event {other:?} has no trust-state label"),
-    })
-}
-
-/// codex clamps SessionEnd timeouts (default 1s, cap 3s) and floors all other
-/// timeouts (default 600s) before hashing, so the trusted hash must cover the
-/// normalized value, not the configured one
-/// (codex-rs/hooks/src/engine/discovery.rs `normalize_command_hook`).
-pub(super) fn codex_normalized_timeout(state_label: &str, timeout: Option<u64>) -> u64 {
-    if state_label == "session_end" {
-        timeout.unwrap_or(1).clamp(1, 3)
-    } else {
-        timeout.unwrap_or(600).max(1)
-    }
-}
-
-/// codex forces the matcher to None for events that do not support one
-/// (codex-rs/hooks/src/events/common.rs `matcher_pattern_for_event`).
-fn codex_normalized_matcher<'a>(state_label: &str, matcher: Option<&'a str>) -> Option<&'a str> {
-    match state_label {
-        "user_prompt_submit" | "stop" => None,
-        _ => matcher,
-    }
-}
-
-/// codex keeps `additionalContextLimit` only for events that can emit
-/// additional context, and drops the explicit default before hashing
-/// (codex-rs/hooks/src/engine/discovery.rs, DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT
-/// in codex-rs/hooks/src/output_spill.rs).
-fn codex_normalized_context_limit(state_label: &str, limit: Option<u64>) -> Option<u64> {
-    const DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT: u64 = 2_500;
-    match state_label {
-        "pre_tool_use" | "post_tool_use" | "session_start" | "user_prompt_submit"
-        | "subagent_start" => limit.filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
-        _ => None,
-    }
-}
-
-/// Reproduces codex's per-hook trust hash: sha256 over sorted-key compact JSON
-/// of the normalized hook identity (codex-rs/hooks/src/engine/discovery.rs
-/// `hook_hash` plus codex-rs/config/src/fingerprint.rs `version_for_toml`).
-/// Absent optional fields (matcher, commandWindows, statusMessage,
-/// additionalContextLimit) are omitted, exactly as codex's TOML round trip
-/// omits them. Keys are inserted in sorted order to match the canonical form.
-pub(super) fn codex_identity_trust_hash(
-    state_label: &str,
-    matcher: Option<&str>,
-    command: &str,
-    timeout: Option<u64>,
-    asynchronous: bool,
-    status_message: Option<&str>,
-    additional_context_limit: Option<u64>,
-) -> String {
-    use sha2::Digest as _;
-    let mut handler = Map::new();
-    if let Some(limit) = codex_normalized_context_limit(state_label, additional_context_limit) {
-        handler.insert("additionalContextLimit".into(), Value::from(limit));
-    }
-    handler.insert("async".into(), Value::Bool(asynchronous));
-    handler.insert("command".into(), Value::String(command.into()));
-    if let Some(message) = status_message {
-        handler.insert("statusMessage".into(), Value::String(message.into()));
-    }
-    handler.insert("timeout".into(), Value::from(codex_normalized_timeout(state_label, timeout)));
-    handler.insert("type".into(), Value::String("command".into()));
-    let mut identity = Map::new();
-    identity.insert("event_name".into(), Value::String(state_label.into()));
-    identity.insert("hooks".into(), Value::Array(vec![Value::Object(handler)]));
-    if let Some(matcher) = codex_normalized_matcher(state_label, matcher) {
-        identity.insert("matcher".into(), Value::String(matcher.into()));
-    }
-    let encoded = serde_json::to_vec(&Value::Object(identity))
-        .expect("codex hook identity serializes to JSON");
-    format!("sha256:{:x}", sha2::Sha256::digest(encoded))
-}
-
-/// Trust hash of the canonical hook shape the installer writes.
-pub(super) fn codex_trust_hash(state_label: &str, command: &str, timeout: u64) -> String {
-    codex_identity_trust_hash(state_label, None, command, Some(timeout), false, None, None)
-}
-
 /// codex canonicalizes `CODEX_HOME` when the environment variable is set and
 /// uses `~/.codex` verbatim otherwise (codex-rs/utils/home-dir/src/lib.rs
 /// `find_codex_home`), and its trust keys embed that resolved path. Mirror the
 /// resolution so the keys match what the codex process computes.
 pub(super) fn codex_state_key_hooks_path(path: &Path, from_env_override: bool) -> PathBuf {
-    if !from_env_override {
-        return path.to_path_buf();
-    }
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-        return path.to_path_buf();
-    };
-    match fs::canonicalize(parent) {
-        Ok(parent) => parent.join(name),
-        Err(_) => path.to_path_buf(),
-    }
+    codex_hook_state_key_path(path, from_env_override)
 }
 
 /// The cmux-owned handler as (group index, hook index, group, handler). codex
@@ -218,6 +113,7 @@ pub(super) fn codex_owned_trust_hashes() -> anyhow::Result<BTreeSet<String>> {
             let timeout = codex_hook_timeout(event);
             Ok([
                 codex_trust_hash(label, &hook_command("codex", event), timeout),
+                codex_trust_hash(label, &tmux_only_hook_command("codex", event), timeout),
                 codex_trust_hash(label, &journal_hook_command("codex", event), timeout),
                 codex_trust_hash(label, &legacy_hook_command("codex", event), timeout),
                 // Trust identities emitted before PreToolUse became a gate.

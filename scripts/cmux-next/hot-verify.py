@@ -4,8 +4,9 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP] [--readback]
+                       [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
+    hot-verify.py inspect --side NAME
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
 
@@ -34,7 +35,9 @@ a usage or git error. A plan never runs the change's own code: only these script
 `look` plans, then puts the change into a copy of APP running beside everything else (side-instance.sh NAME,
 default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
 
-  before/light.png, before/dark.png   the copy's main window before the change
+  before/light.png, before/dark.png   the copy's main window before the change, on the screen the change shows: with
+                                      no flow and no --state, the `cmux ui goto` route its paths pick (ui_routes.py)
+                                      is opened first (receipt.route; ui_shot_check.py fails a look left on Chief Home)
   after/light.png, after/dark.png     the same window with the change in
   steps/NAME.png                      the click-through after the change: --state (cmuxterm-hq
                                       build-fleet/pr_capture/nightly_steps.py's steps file), else a default
@@ -43,6 +46,10 @@ default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
                                       --no-video: with --kit, CuaDriver's recording of the display (its
                                       Screen Recording grant) cut to the window (ffmpeg, else AVFoundation);
                                       else media/record-window.swift
+  flow/before.mp4, flow/after.mp4     with --kit and no --state, when the change touches a look-flows/*.json flow's
+  flow/before.gif, flow/after.gif     paths (look_flow.py): the flow's steps on NIGHTLY's copy and on the copy with the
+  flow/before-NAME.png, after-NAME.png  change in, each as window-cut video, a GIF and its shots; receipt.flow says
+                                      which flow, which paths matched, and what failed (receipt.errors too)
   steps.json, receipt.json
   proof-record.md                     with --pr N --record: the proof record posted on the PR (every after and
                                       step shot with its sha256 and its pixel diff against the before shot of
@@ -81,14 +88,21 @@ live) until `hot-verify.py stop --side NAME`, which stops the copy and everythin
 change's web and Rust put in and left running, and no screenshots, video or steps. A later run reuses the kept copy
 when it came from the same APP and no layer of the last run would stay (reusable_copy); else it clones afresh. Its
 last stdout line is JSON {side, from, copy, copy_reused, socket, pid, plan, applied, errors, edit_to_live_s,
-phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build (no copy made). `extract --side NAME`
+run_to_socket_s, run_to_apply_complete_s, phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build
+(no copy made). The two run_to times start on entry to run (after any CLI-side revision resolution): the first
+ends at the child's validated control socket, the second when its planned layer application finishes. Unreached
+milestones are null. Neither measures first visible paint or input readiness; a background dev-server start can
+still be pending. edit_to_live_s keeps its earlier, narrower timing. `extract --side NAME`
 keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran and a patch of the change (JSON
 {branch, patch, files, ...}).
 `stop --remove` also deletes the copy.
 """
 from __future__ import annotations
 
+import ast
+import base64
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -103,7 +117,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -112,8 +128,12 @@ from xml.etree import ElementTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
+import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
+import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+import hot_verify_baseline_cache as baseline_cache  # noqa: E402
+from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -153,9 +173,60 @@ REASONS = {"swift-live": "Swift", "rebuild": "Swift, resources or manifests", "u
 RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "/cmux-tui/**/Cargo.toml",
                 "/cmux-tui/**/build.rs", "/cmux-tui/rust-toolchain.toml", "/cmux.xcodeproj/project.pbxproj"]
 RULES_KEEP = 2
-# A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
-# hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/", "!/ghostty-next/"]
+RULES_TREE_NAME = re.compile(r"[0-9a-f]{40}(?:-[0-9a-f]{16})?")
+# A head's webviews checkout for a dev server: an explicit allowlist of root files and the paths
+# webviews' install, generators, Vite dev server, gallery host, and seed_github_refs_wasm read,
+# plus any extra inputs web-bundle-key.py --inputs discovers at the head.
+# Previously ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"] checked out
+# ~81,873 blobs (Packages/, cmux-tui/, scripts/, tests/, docs/, backend/, ...), causing cold
+# cold blobless clones to spend 11+ minutes fetching 72,877 missing blobs on a web look.
+# gen-github-refs-wasm.mjs builds cmux-github-refs standalone (cmux#79487), and seed_github_refs_wasm
+# builds it standalone for pre-#79487 commits, so only cmux-tui's manifest/toolchain, cmux-github-refs,
+# and the protocol specs are needed (12 files instead of ~19,377).
+WEB_SPARSE = [
+    "/*",
+    "!/*/",
+    "/webviews/",
+    "!/webviews/test/",
+    "!/webviews/bench/",
+    "!/webviews/shots/",
+    "!/webviews/src/**/*.test.*",
+    "!/webviews/src/**/*.spec.*",
+    "!/webviews/src/**/*.bench.*",
+    "/schemas/",
+    "/config/",
+    "/clients/",
+    "/Resources/markdown-viewer/",
+    "/Resources/cmux-themes/",
+    "/Resources/ghostty/themes/",
+    "/Resources/theme-files/",
+    "/examples/",
+    "/release-notes/next/highlights/",
+    "/first-party-apps/*/preview/",
+    "/design/icons/",
+    "/scripts/lib/",
+    "/scripts/build-webviews-app.sh",
+    "/scripts/check-webviews-bun-version.sh",
+    "/scripts/webviews_bun_version.py",
+    "/scripts/cmux-next/build-agent-pane-web.sh",
+    "/scripts/cmux-next/build-agent-activity-web.sh",
+    "/scripts/cmux-next/build-pages-web.sh",
+    "/scripts/cmux-next/build-optchat-inspector-web.sh",
+    "/scripts/cmux-next/build-web-bundles.sh",
+    "/scripts/cmux-next/web-bundle-key.py",
+    "/cmux-tui/Cargo.toml",
+    "/cmux-tui/rust-toolchain.toml",
+    "/cmux-tui/crates/cmux-github-refs/",
+    "/cmux-tui/crates/acpmux/spec/",
+    "/cmux-tui/crates/cmux-pane-protocol/spec/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/",
+    "/Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+    "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings.d/",
+    "/Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/",
+    "/web/data/model-catalog/",
+    "/web/services/upstreamError.ts",
+]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -185,6 +256,7 @@ FLEET_CLIENT_CONFIG = Path.home() / ".local/share/cmux-fleet-client/client.json"
 REPAINT_LAUNCH = 20.0
 REPAINT_THEME = 10.0
 REPAINT_WEB = 20.0
+REPAINT_FLOW_WEB = 3.0
 REPAINT_DEV_SERVER = 30.0
 MAX_STEPS = 60
 ENGINES = ("webkit", "chromium")
@@ -245,6 +317,24 @@ def why_failed(output: str, most: int = 300) -> str:
     return " | ".join(reversed(kept))[:most] if kept else text[-most:]
 
 
+def hot_apply_why(done: subprocess.CompletedProcess, most: int = 400) -> str:
+    """Why a hot-apply.py run failed: the `error` of the receipt it prints as stdout's last line (with any part
+    its rollback could not put back), else why_failed of its output. hot-apply prints only its phase timings on
+    stderr, so `why_failed(stderr or stdout)` kept just "hot-apply: apply 39.8 s: fetch 32.2, ..." and hid the
+    reason: cmux#77484's two looks (2026-12-09) failed on the rust part with nothing else said."""
+    receipt: dict = {}
+    with contextlib.suppress(ValueError, IndexError):
+        receipt = json.loads((done.stdout or "").strip().splitlines()[-1])
+    said = str(receipt.get("error") or "").strip() if isinstance(receipt, dict) else ""
+    if said:
+        stuck = [part for part, step in (receipt.get("rollback") or {}).items()
+                 if isinstance(step, dict) and not step.get("ok")]
+        if stuck:
+            said += f" (rollback left {', '.join(stuck)} not put back)"
+        return said[:most]
+    return why_failed(done.stderr or done.stdout, most) or f"exited {done.returncode} and printed nothing"
+
+
 def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     """Why a step failed, never empty: its own words (why_failed of stderr, else stdout), else its exit status and
     that it printed nothing (an empty "web-overlay.sh server --local:" said nothing at all, 2026-11-22)."""
@@ -252,9 +342,28 @@ def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     return said or f"exited {done.returncode} and printed nothing"
 
 
+# A git call that the network cut short says one of these. A partial clone's checkout fetches its blobs then, so
+# one dropped transfer failed the whole look. cmux#72362's ui-proof at d1a7d874 (2026-12-02 12:41Z) ended with
+# 0 screens: "git checkout -q d1a7d874...: error: RPC failed; curl 18 Transferred a partial file | fatal: early EOF".
+TRANSIENT_GIT = re.compile(r"RPC failed|curl \d+|early EOF|unexpected disconnect|the remote end hung up|"
+                           r"Connection (?:reset|timed out|refused)|Could not resolve host|SSL_read|"
+                           r"index-pack failed|could not fetch .* from promisor remote", re.IGNORECASE)
+# How many times a git call the network cut short runs in all, and the wait before each retry (seconds, doubled).
+GIT_TRIES = 3
+GIT_RETRY_WAIT = 2.0
+
+
 def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, timeout: float = GIT_SECONDS) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+    """git ARGS in REPO, its stdout stripped. A run the network cut short (TRANSIENT_GIT) runs again, GIT_TRIES in
+    all; any other failure is final at once."""
+    for attempt in range(GIT_TRIES):
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+        if done.returncode == 0 or attempt == GIT_TRIES - 1 or not TRANSIENT_GIT.search(done.stderr or ""):
+            break
+        log(f"git {' '.join(args[:2])}: the network cut it short ({why_failed(done.stderr, 120)}); "
+            f"try {attempt + 2} of {GIT_TRIES}")
+        time.sleep(GIT_RETRY_WAIT * (2 ** attempt))
     if check and done.returncode != 0:
         raise Usage(f"git {' '.join(args[:3])}: {why_failed(done.stderr, 300)}")
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -270,6 +379,113 @@ def upstream(repo: Path) -> str:
     return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
 
 
+# One remote's fetch ends when it moves no byte for this long, so the next remote gets its turn (fetch-commit.sh's
+# CMUX_MEASURE_FETCH_STALL_S), and an attempt never runs past FETCH_SECONDS.
+FETCH_STALL_S = os.environ.get("CMUX_MEASURE_FETCH_STALL_S") or "60"
+FETCH_SECONDS = 300
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a fetch of the upstream repository goes, in order: origin when REPO has one, else the fleet's git cache
+    when the worker names it (CMUX_CI_GIT_PROXY, as measure/fetch-commit.sh and ui-proof-look.sh read it), then the
+    public repository as the bounded fallback. 2026-12-02: the NIGHTLY read-back on cmux-austin-mini-0 (step
+    36a14415) fetched afaeee23 straight from GitHub, which stalled 600 s, and the look ended with 0 shots while the
+    same run's step source came through the cache."""
+    if git(repo, "remote", "get-url", "origin", check=False):
+        return ["origin"]
+    proxy = os.environ.get("CMUX_CI_GIT_PROXY", "").rstrip("/")
+    return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
+
+
+# A person's own Mac, as the host registry names it (a PERSON_MAC_ROLES role in `roles` or `role_holders`; any of
+# its names, hostnames or aliases), never a list of host names here. A `--source pr:N` fetch of refs/pull/N/head into
+# a person's checkout ran for minutes at GBs of RSS on an already loaded laptop. There the fetch still runs (a
+# warning, never a refusal) but light: one pack thread, negotiation from feat-cmux-next's tip alone, no
+# auto-maintenance, no FETCH_HEAD, no submodules; `cmux-ci hot-verify N` plans it on a CI Mac instead.
+# CMUX_PERSON_MAC_ROLES (comma-separated) replaces the roles.
+PERSON_MAC_ROLES = tuple(r.strip() for r in (os.environ.get("CMUX_PERSON_MAC_ROLES") or "leo-mac,attended,leo-apps")
+                         .split(",") if r.strip())
+_PERSON_MAC: dict = {}
+
+
+def fleet_registry_paths() -> list[Path]:
+    """The host registry copies this host may have, first readable wins: $FLEET_REGISTRY, then ssh's copy."""
+    return [Path(p) for p in (os.environ.get("FLEET_REGISTRY"),
+                              Path.home() / ".ssh/config.d/fleet-registry.json") if p]
+
+
+def person_mac(host: str | None = None) -> str | None:
+    """Why HOST (default this one) is a person's own Mac (PERSON_MAC_ROLES in the first readable registry), else
+    None, also when no registry reads. Read once per process."""
+    short = (host or socket.gethostname()).split(".")[0].lower()
+    if "macs" not in _PERSON_MAC:
+        macs: dict[str, str] = {}
+        for path in fleet_registry_paths():
+            try:
+                reg = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            machines = reg.get("machines") if isinstance(reg, dict) else None
+            if not isinstance(machines, dict):
+                continue
+            roles = {name: set(entry.get("roles") or []) for name, entry in machines.items() if isinstance(entry, dict)}
+            for role, holders in (reg.get("role_holders") or {}).items():
+                for name in holders or []:
+                    roles.setdefault(name, set()).add(role)
+            for name, held in roles.items():
+                hit = sorted(held & set(PERSON_MAC_ROLES))
+                if hit:
+                    entry = machines.get(name) if isinstance(machines.get(name), dict) else {}
+                    for alias in [name, *(entry.get("hostnames") or []), *(entry.get("aliases") or [])]:
+                        macs[str(alias).split(".")[0].lower()] = f"{name}, registry role {'/'.join(hit)}"
+            break
+        _PERSON_MAC["macs"] = macs
+    return _PERSON_MAC["macs"].get(short)
+
+
+def light_fetch(repo: Path) -> tuple[list[str], list[str]]:
+    """(git options, fetch options) for a fetch into REPO: on a person's Mac (person_mac) the light ones, with one
+    warning line the first time; elsewhere none."""
+    why = person_mac()
+    if not why:
+        return [], []
+    if not _PERSON_MAC.get("warned"):
+        _PERSON_MAC["warned"] = True
+        log(f"warning: this is a person's Mac ({why}): fetching into {repo} light (one pack thread, negotiation "
+            f"from {BASE_BRANCH} alone); `cmux-ci hot-verify N` plans on a CI Mac and fetches nothing here")
+    tip = f"refs/remotes/origin/{BASE_BRANCH}"
+    has_tip = bool(git(repo, "rev-parse", "--verify", "-q", tip, check=False))
+    return (["-c", "pack.threads=1", "-c", "index.threads=1", "-c", "fetch.writeCommitGraph=false"],
+            ["--no-auto-maintenance", "--no-write-fetch-head", "--recurse-submodules=no",
+             *([f"--negotiation-tip={tip}"] if has_tip else [])])
+
+
+def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
+    """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
+    (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
+    error, or nothing when not CHECK.
+
+    ONE_COMMIT (a look at one commit, `--source sha:`) in a shallow clone fetches that commit alone (--depth=1):
+    2026-12-02 a NIGHTLY look on cmux26 fetched def23940 into a step's shallow source with no depth, git negotiated
+    the history behind it, and the fetch ran out its 600 s with no shot. A look reads that commit's tree, not its
+    history."""
+    depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
+                                                check=False) == "true" else []
+    errors = []
+    light_git, light_opts = light_fetch(repo)
+    for remote in fetch_remotes(repo):
+        try:
+            git(repo, *light_git, "fetch", "-q", "--no-tags", *light_opts, *depth, remote, *refspecs,
+                timeout=FETCH_SECONDS,
+                env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
+            return
+        except (Usage, subprocess.TimeoutExpired) as error:
+            errors.append(f"{remote}: {str(error)[-200:]}")
+            log(f"fetch {' '.join(refspecs)[:60]} from {remote} failed ({len(errors)} remote(s) tried)")
+    if check:
+        raise Usage(f"git fetch {' '.join(refspecs)[:80]}: every remote failed: {' || '.join(errors)}")
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -281,6 +497,46 @@ def cache_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library/Caches/cmux-next/hot-verify"
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-next/hot-verify"
+
+
+# Flocks this process keeps until it ends: a rules tree's in-use lock (rules_root) and a side's web pool lock
+# (web_checkout). Another process's recycle, prune or look leaves alone what one of them holds.
+HELD = contextlib.ExitStack()
+_HELD_PATHS: set[Path] = set()
+
+
+def hold_lock(path: Path, shared: bool = False) -> bool:
+    """PATH's flock, taken without waiting and kept until this process ends (HELD); False when another holds it."""
+    if path in _HELD_PATHS:
+        return True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    held = open(path, "a")
+    try:
+        fcntl.flock(held, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.close()
+        return False
+    _HELD_PATHS.add(path)
+    HELD.callback(held.close)
+    HELD.callback(_HELD_PATHS.discard, path)
+    return True
+
+
+def lock_held(path: Path) -> bool:
+    """Whether this process or another holds PATH's flock (hold_lock)."""
+    if path in _HELD_PATHS:
+        return True
+    try:
+        probe = open(path, "r")
+    except FileNotFoundError:
+        return False
+    with probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(probe, fcntl.LOCK_UN)
+    return False
 
 
 _HOT = None
@@ -306,7 +562,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -477,9 +733,13 @@ def snapshot_on_head(top: Path) -> tuple[str, str]:
     return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
+def git_common_dir(repo: Path, *, check: bool = True) -> str:
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=check)
+    return os.path.realpath(common) if common else ""
+
+
 def same_store(a: Path, b: Path) -> bool:
-    common = [Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve() for p in (a, b)]
-    return common[0] == common[1]
+    return git_common_dir(a) == git_common_dir(b)
 
 
 def resolve_source(repo: Path, spec: str) -> dict:
@@ -490,7 +750,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
+        fetch_upstream(repo, f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -499,7 +759,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
+            fetch_upstream(repo, value, one_commit=True)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -529,28 +789,67 @@ def needs_rules_root(repo: Path) -> bool:
                 and (repo / "cmux.xcodeproj/project.pbxproj").is_file())
 
 
+def rules_use(cache: Path, name: str) -> Path:
+    """The in-use lock of rules tree NAME: a process reading it holds this shared (rules_root) until it ends, so no
+    other caller moves or removes the tree under it. Beside the tree, not in it, so a move takes nothing along."""
+    return cache / f".{name}.use"
+
+
+def drop_rules_tree(cache: Path, old: Path) -> None:
+    git(old, "worktree", "remove", "--force", str(old), check=False)
+    shutil.rmtree(old, ignore_errors=True)
+    rules_use(cache, old.name).unlink(missing_ok=True)
+
+
+def recycle_rules_root(repo: Path, cache: Path, dest: Path, tip: str, store_key: str) -> bool:
+    """Moves the oldest kept rules worktree no process reads (rules_use) to DEST and checks TIP out there, once
+    RULES_KEEP of them exist: git rewrites only the files that differ between the two tips (tens), not the ~3.9k a
+    fresh checkout writes, which fseventsd counts one by one (2026-12-01: this cache's trees were ~7k new paths in a
+    32k-event minute). RULES_SPARSE is set again first, so a tree made under older patterns takes today's.
+    False when there is nothing to reuse or git refused: the caller makes a fresh one."""
+    trees = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name) and (p / ROUTE).is_file()),
+                   key=lambda p: p.stat().st_mtime)
+    free = [p for p in trees if p.name.endswith(f"-{store_key}") and not lock_held(rules_use(cache, p.name))]
+    if len(trees) < RULES_KEEP or not free:
+        return False
+    try:
+        git(repo, "worktree", "move", str(free[0]), str(dest))
+        rules_use(cache, free[0].name).unlink(missing_ok=True)
+        git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
+        git(dest, "checkout", "-q", "-f", "--detach", tip)
+    except (Usage, RuntimeError, OSError, subprocess.SubprocessError):
+        git(repo, "worktree", "remove", "--force", str(dest), check=False)
+        shutil.rmtree(dest, ignore_errors=True)
+        return False
+    return (dest / ROUTE).is_file()
+
+
 def rules_root(repo: Path) -> Path:
-    """A sparse worktree of REPO at origin/feat-cmux-next with RULES_SPARSE, made once per tip under the cache
-    (the newest RULES_KEEP kept). It shares REPO's objects and refs, so git answers there as in REPO."""
+    """A sparse worktree of REPO at origin/feat-cmux-next, keyed by tip and Git common directory. Separate clones
+    can have the same tip and different PR objects. The newest RULES_KEEP are kept, plus any with active readers."""
     tip = base_tip(repo)
+    store = git_common_dir(repo)
+    store_key = hashlib.sha256(os.fsencode(store)).hexdigest()[:16]
     cache = cache_dir() / "rules"
     cache.mkdir(parents=True, exist_ok=True)
-    dest = cache / tip
+    dest = cache / f"{tip}-{store_key}"
     with open(cache / ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (dest / ROUTE).is_file():
+        # A persistent runner can replace .git in place between jobs, leaving the old rules files behind.
+        if not (dest / ROUTE).is_file() or git_common_dir(dest, check=False) != store:
             git(repo, "worktree", "remove", "--force", str(dest), check=False)
             shutil.rmtree(dest, ignore_errors=True)
-            git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
-            git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
-            git(dest, "checkout", "-q", tip)
+            if not recycle_rules_root(repo, cache, dest, tip, store_key):
+                git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(dest), tip)
+                git(dest, "sparse-checkout", "set", "--no-cone", *RULES_SPARSE)
+                git(dest, "checkout", "-q", tip)
         os.utime(dest)
-        kept = sorted((p for p in cache.iterdir() if SHA.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
+        hold_lock(rules_use(cache, dest.name), shared=True)
+        kept = sorted((p for p in cache.iterdir() if RULES_TREE_NAME.fullmatch(p.name)), key=lambda p: p.stat().st_mtime,
                       reverse=True)
         for old in kept[RULES_KEEP:]:
-            if old != dest:
-                git(repo, "worktree", "remove", "--force", str(old), check=False)
-                shutil.rmtree(old, ignore_errors=True)
+            if old != dest and not lock_held(rules_use(cache, old.name)):
+                drop_rules_tree(cache, old)
     return dest
 
 
@@ -621,7 +920,6 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     h = hot()
     src = resolve_source(repo, source)
     head = src["head"]
-    rules = rules_for(repo)
     the_app = real_app(app)
     if base:
         base = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
@@ -640,12 +938,13 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
         # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
         # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
         out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
-               "layers": [], "needs_build": False, "build": {},
+               "layers": [], "needs_build": False, "build": {}, "changed": [], "flow": planned_flow([]), "flow_steps": [],
                "notes": src["notes"] + ["the app already contains SHA"]}
         if src.get("pr"):
             out["pr"] = src["pr"]
         out["fleet_app"] = can_build_swift_app(out)
         return out
+    rules = rules_for(repo)
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
@@ -694,7 +993,20 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # The web checks' router decides the web layer too: a change it routes the webview suite on (land-judge's
     # webview_routes) is a change to what the web bundles show, wherever its path lies (the settings schema,
     # the model catalog, the acpmux protocol IR ...).
-    web += [path for path in webview_routed(rules, changed_paths(repo, fork, head)) if path not in web]
+    changed = changed_paths(repo, fork, head)
+    # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
+    out["changed"] = list(changed)
+    # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
+    # without --video before it queues one (video_refusal).
+    out["flow"] = planned_flow(changed)
+    # Its steps, so the client asks for a worker that can deliver them (cmuxterm-hq build-fleet/hot-verify
+    # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
+    # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
+    out["flow_steps"] = planned_flow_steps(out["flow"])
+    galleries = planned_galleries(repo, changed)
+    if galleries:
+        out["galleries"] = galleries
+    web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
         out["build"][REASONS.get(kind, kind)] = list(paths)
@@ -736,8 +1048,8 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             out["notes"].append(f"the daemon is the change's own commits ({fork[:12]}..{head[:12]}) applied onto "
                                 f"the app's commit {base[:12]} ({onto[:12]}), not the head's tree: {skew[0]}")
             if not h.published(out["tree_key"]):
-                out["notes"].append("no CI build of that daemon is published: a look needs it built "
-                                    "(look --rust-binary)")
+                out["notes"].append("no CI build of that daemon is published: a look has CI publish it from a "
+                                    "scratch/ branch first (about 25 min), or takes one built (look --rust-binary)")
         elif skew:
             out["build"][skew[0]] = skew[1]
             out["notes"].append(why)
@@ -866,13 +1178,17 @@ def plan_text(planned: dict) -> str:
     lines += [f"head: {planned['head']}", f"base: {planned['base']}"]
     if planned.get("daemon_from"):
         lines.append(f"daemon_from: {planned['daemon_from']}")
+    if planned.get("galleries"):
+        lines.append("galleries: " + ", ".join(planned["galleries"][:5]))
     return "\n".join(lines) + "\n"
 
 
 def marker(head: str, app: str, layers: list[str], source: str) -> str:
     """The look's marker line (cmuxterm-hq build-fleet/hot-verify MARKER): checked before it is written."""
     app = re.sub(r"\s+", "-", app.strip()) or "unknown"
-    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers)} source={source} -->"
+    # No layers is "none", as plan_text says it: a look at the NIGHTLY's own commit (scripts/measure/nightly-look.sh)
+    # has none, and 2026-12-03 its read-back on cmux31 stopped at "not a hot-verify marker: ... layers= ..." with 0 shots.
+    line = f"<!-- cmux-hot-verify sha={head} app={app} layers={','.join(layers) or 'none'} source={source} -->"
     if not MARKER.fullmatch(line):
         raise ValueError(f"not a hot-verify marker: {line}")
     return line
@@ -935,8 +1251,11 @@ class Side:
             pid = int((app.parent / "pid").read_text().strip())
         except (OSError, ValueError, LookError):
             return None
-        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
-        exe = done.stdout.strip()
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            exe = _linux_pid_comm(pid)
+        else:
+            done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+            exe = done.stdout.strip()
         return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
 
     def env(self) -> dict:
@@ -957,7 +1276,21 @@ class Side:
 
     def remember(self, **fields) -> None:
         data = {**self.state(), **fields}
-        (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
+        target = self.dir() / STATE_FILE
+        # The lifecycle reader can run while a try changes its record. Publish the
+        # complete JSON in one rename so a reader never sees a truncated record.
+        partial = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=target.parent,
+                prefix=f".{STATE_FILE}.", delete=False,
+            ) as out:
+                partial = Path(out.name)
+                out.write(json.dumps(data, indent=2) + "\n")
+            os.replace(partial, target)
+        finally:
+            if partial is not None:
+                partial.unlink(missing_ok=True)
 
     def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
@@ -978,7 +1311,7 @@ class Side:
         if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
-                subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
                                timeout=60)
         recorder = state.get("recorder_pid")
         # Only the recorder this look started, by its pid and name: record-window, or the kit's own
@@ -989,7 +1322,8 @@ class Side:
         try:
             self.run("stop", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
-            errors.append(str(error))
+            # The copy may still be running. Keep its checkout and cleanup record for a retry.
+            return [str(error)]
         if not errors and state.get("capture_kit"):
             try:
                 finish_kit_home(self, state["capture_kit"])
@@ -997,12 +1331,14 @@ class Side:
             except (RuntimeError, OSError, ValueError, ImportError) as error:
                 errors.append(f"capture home cleanup: {error}")
         tree, repo = state.get("worktree"), state.get("repo")
-        if tree and repo:
+        if tree and repo and not pooled_web_tree(Path(tree)):
+            # A pooled tree (web_checkout) stays for the side's next look to move; a scratch one goes.
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
             self.remember(recorder_pid=None, recorder_name=None, worktree=None,
                           **({} if keep_server else {"dev_server": False, "dev_server_starter_pid": None,
-                                                     "dev_server_tree": None, "dev_server_port": None}))
+                                                     "dev_server_tree": None, "dev_server_port": None,
+                                                     "dev_server_head": None}))
         return errors
 
 
@@ -1015,7 +1351,19 @@ def dev_server_answers(port: int) -> bool:
         return False
 
 
-def kept_dev_server(state: dict, tree: Path | None) -> int | None:
+def pooled_web_tree(tree: Path) -> bool:
+    """Whether TREE is a side's pooled web tree (web_checkout): one path for every head it is moved to."""
+    return (cache_dir() / "web-trees") in Path(tree).parents
+
+
+def pool_serving(state: dict, tree: Path) -> bool:
+    """Whether the side's dev server (a run's kept one, a --watch look's) still answers from TREE: moving TREE to
+    another head would change the files under it."""
+    port = state.get("dev_server_port")
+    return state.get("dev_server_tree") == str(tree) and isinstance(port, int) and dev_server_answers(port)
+
+
+def kept_dev_server(state: dict, tree: Path | None, head: str | None = None) -> int | None:
     """The port of the dev server a last run started for checkout TREE (side state `dev_server_tree`, `dev_server_port`)
     when it still answers, else None. It serves the checkout's files as they are, so a repeat try of the same
     checkout, edited or not, needs no new server (goal team-dev-build-is-swap, probe run 46229652160: the first
@@ -1024,7 +1372,36 @@ def kept_dev_server(state: dict, tree: Path | None) -> int | None:
     port = state.get("dev_server_port")
     if tree is None or not isinstance(port, int) or state.get("dev_server_tree") != str(tree):
         return None
+    # A pooled tree's path is the same for every head: its server is kept only for the head it was started on
+    # (side state `dev_server_head`), never one checked out there since. A person's own checkout keeps its path as
+    # its identity: its server serves its files live, edited or not.
+    if pooled_web_tree(tree) and (head is None or state.get("dev_server_head") != head):
+        return None
     return port if dev_server_answers(port) else None
+
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_pid_comm(pid: int, proc: str = "/proc") -> str:
+    try:
+        return os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        pass
+    try:
+        with open(f"{proc}/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _linux_pid_command(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
 
 
 def starting_dev_server(pid: int) -> bool:
@@ -1035,34 +1412,32 @@ def starting_dev_server(pid: int) -> bool:
             return False
     except OSError:
         return False
-    done = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return "web-overlay.sh" in _linux_pid_command(pid)
+    done = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     return "web-overlay.sh" in done.stdout
 
 
 def process_runs(pid: int, name: str) -> bool:
     """PID is still a process whose command is NAME (a recorded pid never names another program)."""
-    done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        comm = _linux_pid_comm(pid)
+        if not comm:
+            return False
+        if Path(comm).name == name:
+            return True
+        try:
+            with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+                return fh.read().strip() == name
+        except OSError:
+            return False
+    done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     return Path(done.stdout.strip()).name == name
 
 
 def control_socket(pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one side-instance.sh named (NAMED) when it answers system.identify with
-    PID; else, for a copy made before it named one, each cmux socket is asked and the one that answers with PID
-    is it (scripts/measure/hot-apply-nightly.py)."""
-    if named and os.path.exists(named):
-        return named if rpc(named, "system.identify", timeout=5).get("pid") == pid else None
-    # No socket at the named path: an app older than CMUX_NEXT_SOCKET_PATH puts it by its key hash, so scan.
-    import glob
-    import pwd
-    homes = dict.fromkeys([os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir])
-    found = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        found.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for path in sorted(found):
-        reply = rpc(path, "system.identify", timeout=5)
-        if reply.get("pid") == pid:
-            return path
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return control_socket_for_pid(pid, named, named_authoritative=True)
 
 
 def rpc(path: str, method: str, params: dict | None = None, timeout: float = STEP_SECONDS) -> dict:
@@ -1200,23 +1575,77 @@ def window_id(pid: int) -> int | None:
 
 class Shooter:
     """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    kit, else screencapture of the window by its id. Never the display.
+
+    A fleet Mac whose step user has no Screen Recording grant fails every `screencapture -l` ("could not create
+    image from window"): cmux#78469's look (2026-12-10) recorded its drag frames in-app but took no still, so its
+    proof had no after/light.png. A copy whose socket is known (`sockets`, filled by the look's copy_of) is then
+    asked for its own window image, `debug.window_snapshot`, which a bench or DEV build serves without the grant; a
+    release build has no such method and the shot fails with both reasons."""
 
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
+        self.sockets: dict[int, str] = {}
+        self._window_ids: dict[int, int] = {}
+
+    def _resolve_window(self, pid: int, *, fresh: bool = False) -> int | None:
+        if not fresh and pid in self._window_ids:
+            return self._window_ids[pid]
+        wid = window_id(pid)
+        if wid is not None:
+            self._window_ids[pid] = wid
+        else:
+            self._window_ids.pop(pid, None)
+        return wid
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Every capture must produce a new file, including a retry into an existing output path.
+        path.unlink(missing_ok=True)
         if self.kit_steps is not None:
-            return self.kit_steps.window_shot([pid], path)
-        wid = window_id(pid)
+            method = self.kit_steps.window_shot([pid], path)
+            if not path.is_file() or path.stat().st_size == 0:
+                raise LookError("the kit's window shot wrote no image")
+            return method
+        cached = pid in self._window_ids
+        wid = self._resolve_window(pid)
         if wid is None:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+            return "screencapture"
+        if cached:
+            # Window ID may have changed (e.g. window reopened); refresh once before failing/falling back.
+            fresh_wid = self._resolve_window(pid, fresh=True)
+            if fresh_wid is not None and fresh_wid != wid:
+                wid = fresh_wid
+                path.unlink(missing_ok=True)
+                done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True,
+                                      text=True, timeout=30)
+                if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+                    return "screencapture"
+        why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        try:
+            _script_dir = str(Path(__file__).resolve().parent)
+            if _script_dir not in sys.path:
+                sys.path.insert(0, _script_dir)
+            import cmux_cu_capture as _cu
+            cu_cli = _cu.find_cmux_cli()
+            if cu_cli and _cu.is_available(cu_cli):
+                _cu.screenshot_window(cu_cli, wid, path)
+                return "cmux-computer-use"
+        except Exception as cu_err:
+            why += f"; cmux-computer-use: {str(cu_err)[:200]}"
+        sock = self.sockets.get(pid)
+        if sock:
+            # A stale file (the repaint watch's scratch shot) must never pass for this shot.
+            path.unlink(missing_ok=True)
+            answer = rpc(sock, "debug.window_snapshot", {"path": str(path)}, timeout=40)
+            if "error" not in answer and path.is_file() and path.stat().st_size > 0:
+                return "debug.window_snapshot"
+            why += f"; debug.window_snapshot: {str(answer.get('error') or 'wrote no file')[:200]}"
+        raise LookError(why)
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -1227,6 +1656,12 @@ LOOK_CLIP = "hot_verify_look"
 LOOK_VIDEO_MAX_BYTES = 30 << 20
 # The most the kit's Recorder may hand over before the cut and the fit: the display for a look's whole length.
 RAW_VIDEO_MAX_BYTES = 2 << 30
+# The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
+# minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
+SELF_RECORD = "window.record"
+SELF_FPS = 120
+SELF_SECONDS = 600
+SELF_MBPS = 4
 
 
 class Video:
@@ -1239,15 +1674,26 @@ class Video:
     asks for the grant of a process that has none and cannot be given one (a PPPC payload never allows
     ScreenCapture). Every look on a fleet worker on 2026-11-15/16 said "no Screen Recording grant" while CuaDriver
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
-    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
+    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4.
 
-    def __init__(self, out: Path, kit=None):
+    First of all, when SOCK is given and the copy answers `window.record` (every build that has it, release NIGHTLY
+    included): the copy films its own windows and menus (WindowRecordControl.swift, ScreenCaptureKit's
+    currentProcess content, no Screen Recording grant) at SELF_FPS, every frame the window server composites, on a
+    1/SELF_FPS clock, so the movie reads SELF_FPS (ffprobe r_frame_rate). CuaDriver's recording and record-window
+    stay for a copy without it. Leo, 2026-12-14: 120 Hz videos on every UI PR."""
+
+    def __init__(self, out: Path, kit=None, stem: str = "video", sock: str | None = None):
         self.out = out
-        self.mov = out / ".video.mov"
+        self.stem = stem
+        self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
+        self.mov = out / f".{stem}.mov"
+        self.timestamps = out / f".{stem}-timestamps.json"
         self.process = None
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
         self.pid = None
+        self.sock = sock
+        self.self_recording = False
         self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
 
     @property
@@ -1258,16 +1704,24 @@ class Video:
     def binary(self) -> Path:
         return swift_tool(HERE / "media/record-window.swift", "-parse-as-library")
 
-    def start(self, pid: int) -> int:
+    def start(self, pid: int) -> int | None:
         self.pid = pid
+        why = self.start_self()
+        if why is None:
+            return None  # no recorder process: the copy films itself, and its stop ends that
+        if why:
+            self.facts["self_record"] = why
         if self.recorder is not None:
             try:
-                self.recorder.start(self.out, LOOK_CLIP)
+                self.recorder.start(self.out, self.clip)
             except (OSError, ValueError, RuntimeError) as error:
                 raise LookError(f"CuaDriver's recording did not start: {str(error)[:300]}") from error
             return self.recorder.process.pid
         self.mov.unlink(missing_ok=True)
-        self.process = subprocess.Popen([str(self.binary()), str(pid), str(self.mov)], stdin=subprocess.PIPE,
+        self.timestamps.unlink(missing_ok=True)
+        self.process = subprocess.Popen(
+            [str(self.binary()), str(pid), str(self.mov), "--timestamps", str(self.timestamps)],
+            stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         import selectors
         with selectors.DefaultSelector() as ready:
@@ -1277,12 +1731,56 @@ class Video:
         said = self.stop_process()
         raise LookError(f"the window recording did not start: {said}")
 
+    def start_self(self) -> str | None:
+        """The copy's own `window.record` started into self.mov: None once it captures, "" when the copy has no
+        such method (an older NIGHTLY), else why it did not start."""
+        if not self.sock:
+            return ""
+        probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
+        if "error" in probe:
+            return ""
+        self.mov.unlink(missing_ok=True)
+        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        if "error" in started:
+            return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
+        self.self_recording = True
+        self.facts = {"by": SELF_RECORD, "fps": SELF_FPS, "windows": started.get("windows"),
+                      "size": [started.get("width"), started.get("height")]}
+        deadline, read = time.monotonic() + 15, {}
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("capturing"):
+                return None
+            if read.get("error") or read.get("written"):
+                break
+            time.sleep(0.2)
+        self.stop_self()
+        self.self_recording = False
+        self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
+        return f"{SELF_RECORD} did not capture within 15 s: {json.dumps(read, default=str)[:300]}"
+
+    def stop_self(self) -> dict:
+        """Ends the copy's own recording and waits (up to 60 s) for its movie to be written; its last counts."""
+        rpc(self.sock, SELF_RECORD, {"action": "stop"})
+        read: dict = {}
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("written") or "error" in read:
+                break
+            time.sleep(0.25)
+        return read
+
     @property
     def running(self) -> bool:
-        return self.process is not None or (self.recorder is not None and self.recorder.running)
+        return self.self_recording or self.process is not None or (self.recorder is not None and self.recorder.running)
 
     def abandon(self) -> None:
         """End a recording a failed look left running, keeping nothing."""
+        if self.self_recording:
+            self.self_recording = False
+            self.stop_self()
         if self.recorder is not None and self.recorder.running:
             self.recorder.close()
         self.stop_process()
@@ -1299,12 +1797,58 @@ class Video:
         return why_failed(err, 300)
 
     def stop(self) -> Path:
+        if self.self_recording:
+            return self.stop_own()
         if self.recorder is not None:
             return self.stop_cua()
         said = self.stop_process()
         if not self.mov.is_file() or self.mov.stat().st_size == 0:
             raise LookError(f"the window recording wrote nothing: {said}")
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
+        ffmpeg = shutil.which("ffmpeg")
+        tries = []
+        if ffmpeg:
+            # record-window's frames come on a 120 Hz clock (its --fps default): a 1/120 s track timescale keeps
+            # each one and makes the file read 120 fps (r_frame_rate 120/1) instead of the movie's 1/19200 ticks.
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-video_track_timescale",
+                          "120", "-movflags", "+faststart", str(mp4)])
+        if shutil.which("avconvert"):
+            tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
+                          "PresetPassthrough", "--replace"])
+        for argv in tries:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+            if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+                self.mov.unlink(missing_ok=True)
+                self.facts["window"] = True
+                if self.timestamps.is_file():
+                    self.facts["timestamps"] = str(self.timestamps)
+                    try:
+                        import ui_proof_clip  # noqa: E402
+                        self.facts["frame_budget"] = ui_proof_clip.analyze_timestamps_file(self.timestamps)
+                    except Exception:
+                        pass
+                return mp4
+        raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
+
+    def stop_own(self) -> Path:
+        """The copy's own recording ended into video.mp4 (its 1/SELF_FPS clock kept), with its counts in facts."""
+        self.self_recording = False
+        read = self.stop_self()
+        for side_file in (self.mov.with_name(self.mov.name + ".scan"),):
+            side_file.unlink(missing_ok=True)
+        frames = self.mov.with_name(self.mov.name + ".frames.json")
+        with contextlib.suppress(OSError, ValueError):
+            listed = json.loads(frames.read_text()).get("frames") or []
+            shown = [f[0] for f in listed if isinstance(f, list) and len(f) == 3 and f[2]]
+            if len(shown) > 1 and shown[-1] > shown[0]:
+                self.facts["frames"] = len(shown)
+                self.facts["frames_per_s"] = round((len(shown) - 1) / (shown[-1] - shown[0]), 1)
+        frames.unlink(missing_ok=True)
+        self.facts.update({k: read.get(k) for k in ("complete", "idle", "same_tick", "encoder_not_ready",
+                                                     "movie_status") if k in read})
+        if not self.mov.is_file() or self.mov.stat().st_size == 0:
+            raise LookError(f"{SELF_RECORD} wrote nothing: {json.dumps(read, default=str)[:300]}")
+        mp4 = self.out / f"{self.stem}.mp4"
         ffmpeg = shutil.which("ffmpeg")
         tries = []
         if ffmpeg:
@@ -1314,12 +1858,21 @@ class Video:
             tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
                           "PresetPassthrough", "--replace"])
         for argv in tries:
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
-            if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
-                self.mov.unlink(missing_ok=True)
-                self.facts["window"] = True
-                return mp4
-        raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+                    break
+        else:
+            # A QuickTime movie of one HEVC track plays under the .mp4 name too.
+            os.replace(self.mov, mp4)
+        self.mov.unlink(missing_ok=True)
+        # The copy's own windows only (ScreenCaptureKit's currentProcess content): never another app or the desktop.
+        self.facts["window"] = True
+        try:
+            fit_video(mp4)
+        except OSError as error:
+            raise LookError(f"the recording did not become video.mp4: {error}") from error
+        return mp4
 
     def stop_cua(self) -> Path:
         frame = window_frame(self.pid) if self.pid is not None else None
@@ -1338,7 +1891,7 @@ class Video:
             if capped is not None:
                 kit.MAX_CLIP_BYTES = capped
         clip = self.out / made["clip"]
-        mp4 = self.out / "video.mp4"
+        mp4 = self.out / f"{self.stem}.mp4"
         try:
             os.replace(clip, mp4)
             with contextlib.suppress(OSError):
@@ -1397,6 +1950,9 @@ def main_display_points() -> tuple[float, float] | None:
     return (rect.w, rect.h) if rect.w > 0 and rect.h > 0 else None
 
 
+_SWIFT_TOOL_LOCK = threading.Lock()
+
+
 def swift_tool(source: Path, *flags: str) -> Path:
     """SOURCE (a Swift file beside the engine) compiled once per source digest into the cache (a LookError when it
     does not compile). Callers name SOURCE as a literal join to HERE, quoted path and all: a fleet worker gets only the
@@ -1405,15 +1961,21 @@ def swift_tool(source: Path, *flags: str) -> Path:
     name = source.stem
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     binary = cache_dir() / f"{name}-{digest}"
-    if not binary.is_file():
+    if binary.is_file():
+        return binary
+    with _SWIFT_TOOL_LOCK:
+        if binary.is_file():
+            return binary
         binary.parent.mkdir(parents=True, exist_ok=True)
-        part = binary.with_name(f".{binary.name}.{os.getpid()}")
-        done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
-                              capture_output=True, text=True, timeout=300)
-        if done.returncode != 0:
+        part = binary.with_name(f".{binary.name}.{os.getpid()}.{threading.get_ident()}")
+        try:
+            done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
+                                  capture_output=True, text=True, timeout=300)
+            if done.returncode != 0:
+                raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
+            os.replace(part, binary)
+        finally:
             part.unlink(missing_ok=True)
-            raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
-        os.replace(part, binary)
     return binary
 
 
@@ -1605,7 +2167,7 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 answer = rpc(sock, "action.run", params)
                 ok = "error" not in answer
             elif kind == "rpc":
-                answer = rpc(sock, step["rpc"], step.get("params") or {})
+                answer = control_settings.send(lambda m, p: rpc(sock, m, p), step["rpc"], step.get("params") or {})
                 ok = "error" not in answer
             elif kind == "cmux":
                 done = subprocess.run([str(cli), "--socket", sock, *map(str, step["cmux"])], capture_output=True,
@@ -1626,12 +2188,88 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results
+
+
+# A kit with no text reader: a shot's "with"/"without" check then fails on its own, naming this path.
+NO_OCR = "/nonexistent/ocr"
+
+
+def kit_ocr(kit, run=subprocess.run) -> str:
+    """The kit's text reader (KIT/ocr.swift) compiled once per source version into the cache, as pr-capture's
+    ocr_tool does on a mini. A look passed NO_OCR here, so every shot with a "with"/"without" check failed "the
+    shot's text was not read: /nonexistent/ocr" (cmux#79121's look, 2026-12-10). NO_OCR when there is no source
+    or it does not compile."""
+    source = Path(kit.__file__).with_name("ocr.swift")
+    if not source.is_file():
+        return NO_OCR
+    reader = cache_dir() / f"ocr-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+    if os.access(reader, os.X_OK):
+        return str(reader)
+    reader.parent.mkdir(parents=True, exist_ok=True)
+    # Compiled to a private name, then moved: two looks on one worker never run a half-written binary.
+    partial = reader.with_name(f"{reader.name}.{os.getpid()}")
+    try:
+        done = run(["swiftc", "-O", str(source), "-o", str(partial)], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"hot-verify: the kit's text reader did not compile: {str(error)[:200]}", file=sys.stderr)
+        return NO_OCR
+    if done.returncode != 0 or not partial.is_file():
+        print(f"hot-verify: the kit's text reader did not compile: exit {done.returncode}: "
+              f"{(done.stderr or '').strip()[-300:]}", file=sys.stderr)
+        return NO_OCR
+    os.replace(partial, reader)
+    return str(reader)
+
+
+CHAT_SEND_RATE_LIMIT = re.compile(r"\brate_limited\b|at most \d+ messages in \d+ seconds", re.I)
+CHAT_SEND_RETRY_MAX = 6
+CHAT_SEND_RETRY_SLEEP_S = 2.5
+
+
+def wrap_kit_cli(base_cli, *, sleep=time.sleep, max_retries: int = CHAT_SEND_RETRY_MAX,
+                 wait_s: float = CHAT_SEND_RETRY_SLEEP_S):
+    """Retry `agents chat send` when the daemon's 10 s burst limit (5 sends / 10 s) refuses a fast history loop.
+
+    agent_message_policy rejects rate-limited sends before storing or delivering anything, so waiting for the
+    sliding burst window and retrying is idempotent and prevents multi-turn look flows (e.g. transcript-streaming
+    with history: 12) from flaking on fast Macs.
+    """
+    def wrapped(cli, socket_path, env, args):
+        is_chat_send = len(args) >= 3 and list(args[:3]) == ["agents", "chat", "send"]
+        for attempt in range(max_retries + 1):
+            done = base_cli(cli, socket_path, env, args)
+            if not is_chat_send or done.returncode == 0 or attempt >= max_retries:
+                return done
+            combined = f"{done.stdout or ''}\n{done.stderr or ''}"
+            if not CHAT_SEND_RATE_LIMIT.search(combined):
+                return done
+            sleep(wait_s)
+        return done
+    return wrapped
+
+
+def step_failure_note(answer, limit: int = 200) -> str:
+    """Concise error summary for a failed flow step, keeping chat turn/show/read errors ahead of long replies."""
+    if isinstance(answer, dict):
+        diag = []
+        for key in ("turn", "turns", "turn_error", "turn_expect", "show_error", "read_error"):
+            if key in answer and answer[key] not in (None, ""):
+                diag.append(f"{key}={answer[key]}")
+        if diag:
+            return "; ".join(diag)[:limit]
+    return str(answer or "failed")[:limit]
 
 
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
@@ -1646,7 +2284,18 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
-    runner = kit.Steps(steps, out, "/nonexistent/ocr", str(Path(kit.__file__).with_name("private-terms.json")))
+    # A missing --harness lets the CLI choose a real provider. Check the prepared profile before
+    # dispatch, including cleanup steps revalidated separately after each comparison pass.
+    for step in steps:
+        if "chat" in step:
+            profile = prepared.notes.get("fake_harness") if prepared is not None else None
+            requested = step["chat"].get("harness")
+            if not requested or not isinstance(profile, dict) or profile.get("id") != requested:
+                raise LookError("fakeHarness: no matching test agent for chat step")
+
+    runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
+    if callable(getattr(runner, "cli", None)):
+        runner.cli = wrap_kit_cli(runner.cli)
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -1662,7 +2311,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
     return results
 
 
-def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str,
+                     flow_fake=None):
     """Use the capture kit's preflight inside this copy, never the worker account's home.
 
     Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
@@ -1676,22 +2326,36 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     files = root / "kit"
     files.mkdir(exist_ok=True)
     fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
+    # The steps file's fakeHarness, else the look flow's (look_flow.py: a flow's chat runs on the test agent).
+    wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
+    spec = fake.normalize(wanted)
     if spec is not None:
+        # The fake agent also supports HTTP integration tests. A visual scenario must stay offline.
+        if spec.get("env", {}).get("FAKE_UPSTREAM_URL") or os.environ.get("FAKE_UPSTREAM_URL"):
+            raise LookError("fakeHarness: hot-verify does not allow FAKE_UPSTREAM_URL")
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        agent_source = git(repo, "show", f"{head}:{fake.AGENT_PATH}")
+        (files / "fake_agent.py").write_text(agent_source + "\n")
         folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
+        # The names come from the agent's own source (the kit's siblings_of), so a data file the head's agent starts
+        # reading is carried without a list to keep; an older kit without siblings_of still has its SIBLINGS list.
+        # Reading only SIBLINGS failed every chat look once hq#59733 dropped the list (cmux#80864, 2026-12-16).
+        siblings_of = getattr(fake, "siblings_of", None)
+        for name in siblings_of(agent_source) if callable(siblings_of) else fake.SIBLINGS:
             if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
                 (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
     # An inherited daemon/socket/config must never point this isolated copy at the caller's session.
     for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "XDG_CONFIG_HOME"):
         env.pop(key, None)
+    # The steps file's "tunables" (Debug Settings values, nightly_steps.check_tunables): the kit writes them into the
+    # copy's own override file. Not passed, a look of a Debug Settings look shot the default: cmux#79251's
+    # {"sidebar.bottomControls": "accountRow"} look showed the standard corner (2026-12-12).
+    tunables = data.get("tunables") if isinstance(data, dict) and isinstance(data.get("tunables"), dict) else None
     prepared = kit.prepare_home(env, "", root, account_home=str(home), kit=kit_path,
-                                engine=engine, fake_dir=files)
+                                engine=engine, fake_dir=files, tunables=tunables)
     try:
         if spec is not None and not isinstance(prepared.notes.get("fake_harness"), dict):
             raise LookError(f"fakeHarness: {prepared.notes.get('fake_harness', 'preparation failed')}")
@@ -1708,10 +2372,44 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     return env, prepared
 
 
+# The app's own arguments for a kit look's copy. A kit look launches the copy shown on a fresh defaults domain, so
+# cmux 2.0's first-launch walk opened full screen over the app and every click of the look landed on it (cmux#79121's
+# look, 2026-12-10: "Load video" never clicked, every step ok). --skip-onboarding is the app's switch that shows no
+# first-run walk (AppEnvironment.launchSteps); a look of the onboarding itself opens it from the palette
+# (Immersive Onboarding).
+KIT_APP_ARGS = ("--skip-onboarding",)
+
+
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
-    return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
-                              "ACPMUX_SOCKET", "XDG_CONFIG_HOME") for part in ("--env", f"{key}={env[key]}")]
+    keys = ["HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET",
+            "XDG_CONFIG_HOME"]
+    if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
+        keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
+    return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
+
+
+def host_world_launch_args(state_path: str | None = None, host_world_env: dict | None = None) -> list[str]:
+    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON
+    or a compiled Host-World flow's `host_world_env` mapping."""
+    merged: dict[str, object] = {}
+    if state_path:
+        try:
+            data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        raw = data.get("host_world_env") if isinstance(data, dict) else None
+        if isinstance(raw, dict):
+            merged.update(raw)
+    if isinstance(host_world_env, dict):
+        merged.update(host_world_env)
+    out: list[str] = []
+    for key in sorted(merged):
+        if isinstance(key, str) and key.startswith(("CMUX_HOST_WORLD_", "CMUX_UI_PROOF_")):
+            val = merged[key]
+            if isinstance(val, (str, int, float, bool)):
+                out.extend(["--env", f"{key}={val}"])
+    return out
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -1762,10 +2460,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def fetch_json(url: str) -> dict | None:
+def fetch_json(url: str, timeout: float = 60) -> dict | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
-                                    timeout=60) as answer:
+                                    timeout=timeout) as answer:
             data = json.loads(answer.read())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -1781,34 +2479,285 @@ def fetch_text(url: str) -> str | None:
         return None
 
 
-def published_web_key(repo: Path, planned: dict) -> str | None:
-    """The web bundles CI published for exactly the head: a pull request's own layer (its pointer names this
-    head), else the head's web source key when that key is published. None when neither is."""
+_DEFAULT_FETCH_JSON = fetch_json
+PUBLISHED_POINTER_SECONDS = 10
+
+
+def _fetch_pointer_json(url: str) -> dict | None:
+    """Fetch a small R2 pointer JSON with a bounded timeout while keeping 1-arg test mocks compatible."""
+    if fetch_json is _DEFAULT_FETCH_JSON:
+        return fetch_json(url, timeout=PUBLISHED_POINTER_SECONDS)
+    return fetch_json(url)
+
+
+def published_web_pointer_urls(planned: dict) -> list[str]:
+    """R2 pointer URLs CI publishes for PLANNED's head, in priority order: PR layer, push head pointer, ref layer."""
     head = planned["head"]
+    urls: list[str] = []
     if planned.get("pr"):
-        pointer = fetch_json(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+        urls.append(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+    urls.append(f"{WEB_BASE}/head/{head}.json")
+    urls.append(f"{WEB_BASE}/ref/{head}/latest.json")
+    return urls
+
+
+def fetch_published_web_pointer(planned: dict) -> str | None:
+    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently."""
+    head = planned["head"]
+    urls = published_web_pointer_urls(planned)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        answers = list(pool.map(_fetch_pointer_json, urls))
+    for pointer in answers:
         if pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key"))):
             return pointer["key"]
+    return None
+
+
+def published_web_key(repo: Path, planned: dict) -> str | None:
+    """The web bundles CI published for exactly the head: a pull request's own layer or CI head/ref pointer
+    naming this head, else the head's web source key when that key is published. None when neither is."""
+    head = planned["head"]
+    pointed = fetch_published_web_pointer(planned)
+    if pointed:
+        return pointed
     try:
         key = hot().web_key(repo, head)
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         log(f"no web source key for {head[:12]}: {error}")
         return None
-    return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
+    return key if _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
-def web_checkout(repo: Path, head: str, scratch: Path) -> Path:
-    """A sparse checkout of HEAD with its webviews and every input its bundles import."""
+# What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
+WEB_PACKAGES = ["webviews/bun.lock", "webviews/package.json"]
+
+
+def refresh_packages(tree: Path, before: str, head: str) -> None:
+    """web-overlay.sh's start installs webviews' packages only when node_modules is missing, so a pooled tree moved
+    from BEFORE to a HEAD whose lockfile differs gets them installed here, or loses node_modules for that start."""
+    modules = tree / "webviews/node_modules"
+    if not before or before == head or not modules.is_dir():
+        return
+    if not git(tree, "diff", "--name-only", before, head, "--", *WEB_PACKAGES, check=False):
+        return
+    if shutil.which("bun"):
+        try:
+            done = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=tree / "webviews", capture_output=True,
+                                  text=True, timeout=APPLY_SECONDS)
+            if done.returncode == 0:
+                return
+            log(f"bun install for {head[:12]}'s lockfile: {why_exited(done)}; the dev server's start installs anew")
+        except (OSError, subprocess.SubprocessError) as error:
+            log(f"bun install for {head[:12]}'s lockfile: {error}; the dev server's start installs anew")
+    shutil.rmtree(modules, ignore_errors=True)
+
+
+# How long `git ls-remote` may ask origin for its heads before the local refs answer instead: a loaded machine or
+# a slow link held `cmux app try` for GIT_SECONDS (600 s) on this one check.
+LS_REMOTE_SECONDS = 20
+
+
+def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
+    """The commits origin's branches point at. On timeout, use local `refs/remotes/origin/*` and the PR head
+    if GitHub confirms it is on origin. A nonzero `git ls-remote` exit raises Usage."""
+    try:
+        return git(repo, "ls-remote", "--heads", "origin", timeout=LS_REMOTE_SECONDS).split()
+    except subprocess.TimeoutExpired:
+        pass
+    tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
+    if head not in tips and pr and shutil.which("gh"):
+        try:
+            done = subprocess.run(["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
+                                   "isCrossRepository,headRefOid"], capture_output=True, text=True,
+                                  timeout=LS_REMOTE_SECONDS)
+            view = json.loads(done.stdout) if done.returncode == 0 else {}
+            if view.get("isCrossRepository") is False and view.get("headRefOid") == head:
+                tips.append(head)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+    return tips
+
+
+def inputs_script(tree: Path) -> Path:
+    """The web-bundle-key.py that names TREE's web inputs for its sparse patterns: this engine's own (the base
+    branch's, which resolves an import a sparse tree leaves off the disk), else the tree's. A head branched before
+    that fix named `web/services/upstreamError` with no .ts, so its look's tree had no such file (cmux#72893)."""
+    mine = HERE / "web-bundle-key.py"
+    return mine if mine.is_file() else tree / "scripts/cmux-next/web-bundle-key.py"
+
+
+# What gen-github-refs-wasm.mjs hashes into its `source` key besides the files (its PROFILE, as JSON.stringify writes it).
+GITHUB_REFS_PROFILE = {"CARGO_PROFILE_RELEASE_STRIP": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3"}
+# A generator that builds through the cmux-tui workspace, which a look's sparse tree cannot load (cmux#79487 fixed it).
+WORKSPACE_BUILD = re.compile(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""")
+
+
+def github_refs_key(tui: Path) -> str:
+    """gen-github-refs-wasm.mjs's sources(): the key its postinstall compares with the file's `source` line."""
+    crate = tui / "crates/cmux-github-refs"
+    files = [crate / "Cargo.toml", tui / "rust-toolchain.toml"]
+
+    def walk(folder: Path) -> None:
+        for entry in sorted(folder.iterdir(), key=lambda e: (e.name.lower(), e.name)):
+            if entry.is_dir():
+                walk(entry)
+            elif entry.name.endswith(".rs"):
+                files.append(entry)
+
+    walk(crate / "src")
+    digest = hashlib.sha256(json.dumps(GITHUB_REFS_PROFILE, separators=(",", ":")).encode())
+    for path in files:
+        digest.update(("/" + path.relative_to(tui).as_posix()).encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
+    """githubRefs.wasm.ts (gitignored, generated) for a head whose generator builds through the cmux-tui workspace:
+    in a look's sparse tree cargo cannot load the ~240 member manifests, the --best-effort postinstall only warns, and
+    Vite fails on githubRefsStore.ts's import, so the look shot the launch screen (cmux#77990, 2026-12-10). The crate
+    has no dependencies: it builds alone from a standalone manifest, and the file gets the key the head's generator
+    checks, so its postinstall skips. Best effort: a failure logs and leaves the head's own generator to try."""
+    gen = tree / "webviews/scripts/gen-github-refs-wasm.mjs"
+    out = tree / "webviews/src/githubRefs.wasm.ts"
+    tui = tree / "cmux-tui"
+    crate = tui / "crates/cmux-github-refs"
+    scratch = None
+    try:
+        if not gen.is_file() or not WORKSPACE_BUILD.search(gen.read_text()):
+            return
+        if not (crate / "Cargo.toml").is_file() or not (crate / "src").is_dir():
+            return
+        key = github_refs_key(tui)
+        if out.is_file() and out.read_text().split("\n")[1:2] == [f"// source {key}"]:
+            return
+        # A regex, not tomllib: a fleet Mac's python3 may predate 3.11.
+        root = (tui / "Cargo.toml").read_text() if (tui / "Cargo.toml").is_file() else ""
+        edition = (re.search(r'(?m)^edition\s*=\s*"([^"]+)"', root) or [None, "2024"])[1]
+        rust = (re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', root) or [None, "1.91"])[1]
+        # Its own folder per look: two looks at once must not wipe or overwrite each other's.
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="github-refs-", dir=cache_dir()))
+        shutil.copytree(crate / "src", scratch / "src")
+        if (tui / "rust-toolchain.toml").is_file():
+            shutil.copy2(tui / "rust-toolchain.toml", scratch / "rust-toolchain.toml")
+        (scratch / "Cargo.toml").write_text(
+            f'[package]\nname = "cmux-github-refs"\nversion = "0.1.0"\nedition = "{edition}"\n'
+            f'rust-version = "{rust}"\npublish = false\n\n[lib]\ncrate-type = ["rlib", "cdylib"]\n\n[workspace]\n')
+        # Its own target as well: in a shared one, another look's build of another head could replace the wasm
+        # between this build and its read (a no-dependency crate: a fresh build takes seconds).
+        target = scratch / "target"
+        env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
+        triple = "wasm32-unknown-unknown"
+        if shutil.which("rustup"):
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
+        done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
+                   cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
+        if done.returncode != 0:
+            log(f"cmux-github-refs on its own: {why_exited(done)}; the head's generator tries its own build")
+            return
+        wasm = (target / triple / "release/cmux_github_refs.wasm").read_bytes()
+        text = ("// Generated by webviews/scripts/gen-github-refs-wasm.mjs from cmux-tui crate cmux-github-refs: "
+                "do not edit.\n" + f"// source {key}\n" +
+                f'export const GITHUB_REFS_WASM =\n  "{base64.b64encode(wasm).decode()}";\n')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        (out.parent / f"{out.name}.tmp").write_text(text)
+        (out.parent / f"{out.name}.tmp").replace(out)
+        log(f"built cmux-github-refs on its own for {out.relative_to(tree)}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        log(f"cmux-github-refs on its own: {error}; the head's generator tries its own build")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
+    """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
+    there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
+    --watch look's) or another look of the side holds the pool's lock: then a scratch tree, as before the pool."""
     tree = scratch / "web-tree"
-    git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
-    git(tree, "checkout", "-q", head)
-    named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                           capture_output=True, text=True, timeout=120).stdout.split()
-    extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
-    if extra:
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    if pool is not None:
+        pooled = pool / "web-tree"
+        if pool_serving(state or {}, pooled):
+            log(f"the side's dev server still serves {pooled}: {head[:12]} goes to a scratch tree")
+        elif not hold_lock(pool / ".lock"):
+            log(f"another look of this side holds {pool}: {head[:12]} goes to a scratch tree")
+        else:
+            tree = pooled
+    if tree != scratch / "web-tree" and (tree / ".git").exists():
+        # The side's last tree, moved to HEAD: git rewrites only the files that differ, where a new worktree wrote
+        # every one of them (a fresh tree per look was the /var/folders churn fseventsd counted, 2026-12-01). -f and
+        # clean: the last head's edits to tracked files and its untracked files do not carry over; ignored files
+        # stay (node_modules, refreshed below when the lockfile differs; gen-strings' tables, each start rewrites).
+        try:
+            before = git(tree, "rev-parse", "HEAD", check=False)
+            git(tree, "checkout", "-q", "-f", "--detach", head)
+            git(tree, "clean", "-q", "-fd")
+            refresh_packages(tree, before, head)
+        except (Usage, RuntimeError, OSError, subprocess.SubprocessError):
+            git(repo, "worktree", "remove", "--force", str(tree), check=False)
+            shutil.rmtree(tree, ignore_errors=True)
+    if not (tree / ".git").exists():
+        tree.parent.mkdir(parents=True, exist_ok=True)
+        # A pooled tree whose folder went away (a cache sweep, a killed look) stays registered in REPO, and
+        # `worktree add` then refuses it: "is a missing but already registered worktree" (cmux#75271's look on
+        # a gui-01 Mac mini, 2026-12-08). Prune the stale record first.
+        git(repo, "worktree", "prune", check=False)
+        git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
+        git(tree, "checkout", "-q", head)
+    done = subprocess.run([sys.executable, str(inputs_script(tree)), str(tree), "--inputs"],
+                          capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
+    named = done.stdout.split()
+    extra = web_sparse_extra(named)
+    # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
+    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    missing_inputs(tree, named)
+    seed_github_refs_wasm(tree)
     return tree
+
+
+def web_sparse_extra(named: list[str]) -> list[str]:
+    """Extra non-cone sparse patterns from web-bundle-key.py --inputs not already in WEB_SPARSE.
+    Skips bare `webviews` so appending it never undoes WEB_SPARSE's !/webviews/test/ exclusions,
+    and keeps `:(glob)...` patterns so globbed inputs outside WEB_SPARSE are checked out too."""
+    existing = set(WEB_SPARSE)
+    extra: list[str] = []
+    for raw in named:
+        if raw.startswith(":(glob)"):
+            path = raw.removeprefix(":(glob)").strip("/")
+        elif raw.startswith(":"):
+            continue
+        else:
+            path = raw.strip("/")
+        if not path or path == "webviews":
+            continue
+        pattern = f"/{path}"
+        if pattern in existing or f"{pattern}/" in existing or pattern in extra:
+            continue
+        extra.append(pattern)
+    return extra
+
+
+def missing_inputs(tree: Path, named: list[str]) -> None:
+    """A LookError when an input web-bundle-key.py names is on no disk path of TREE after its sparse patterns: the
+    head's dev server would draw Vite's "Failed to resolve import" overlay, and the look shot it as the after
+    (cmux#72893, 2026-12-02: `web/services/upstreamError` named without its .ts matched no file, and the PR's
+    before/after showed a build error instead of the change). Globs (":(glob)...") and paths git does not track at
+    HEAD (a path the key names that no commit has: nothing a sparse pattern could add) are skipped."""
+    off_disk = [p for p in (p.rstrip("/") for p in named if not p.startswith(":")) if not (tree / p).exists()]
+    if not off_disk:
+        return
+    tracked = git(tree, "ls-files", "--cached", "--", *off_disk, check=False).splitlines()
+    absent = [p for p in off_disk if any(t == p or t.startswith(p + "/") for t in tracked)]
+    if absent:
+        raise LookError(f"the look's web tree lacks {len(absent)} input(s) its webviews import "
+                        f"({', '.join(absent[:4])}): its dev server would show a build error, not the change")
 
 
 # Besides the bundles' inputs, what webviews/dev-server and vite.config.ts read at start: the markdown viewer's
@@ -1904,30 +2853,331 @@ def tree_source_key(tree: Path, script: Path) -> str | None:
     return key
 
 
-def tree_web_key(tree: Path) -> str | None:
+# How long the head's published key may take to answer before the tree is hashed instead.
+HEAD_KEY_SECONDS = 3
+
+
+def head_web_key(tree: Path) -> str | None:
+    """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
+    head/<sha>.json after it publishes a pushed commit's bundles; for a squash merge, its PR's merged layer
+    pr/<N>/latest.json too), in one bounded round of fetches, when TREE is that commit
+    with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
+    and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
+    end to end (goal team-dev-build-is-swap)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if clean_tree_identity(tree) is None:
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head):
+        return None
+    return pointed_web_key(tree, head)
+
+
+def pointed_web_key(tree: Path, commit: str) -> str | None:
+    """The key CI published for COMMIT: head/COMMIT.json, or for a squash-merged "... (#N)" commit its PR's merged
+    layer pr/N/latest.json naming COMMIT as head; both read at once, each bounded. None when CI wrote neither."""
+    urls = [f"{WEB_BASE}/head/{commit}.json"]
+    # A squash-merged commit ("... (#N)") whose push predates head/<sha>.json (cmux#76849, 2026-12-09 20:34Z), or
+    # whose push publish failed, still has its PR's merged layer: the publish workflow writes pr/N/latest.json with
+    # head = merge = that commit. team-dev-build-swap 23:40Z 2026-12-09: commit 0a84d075c9db (#78374) had no head
+    # pointer, so its re-try hashed the tree (about 5 s) inside an apply of 7.2 s.
+    try:
+        subject = git(tree, "log", "-1", "--format=%s", commit, check=False).strip()
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        subject = ""
+    squashed = re.search(r"\(#(\d+)\)$", subject)
+    if squashed:
+        urls.append(f"{WEB_BASE}/pr/{squashed.group(1)}/latest.json")
+    with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
+        answers = list(pool.map(lambda url: fetch_json(url, timeout=HEAD_KEY_SECONDS), urls))
+    for value in answers:
+        key = str((value or {}).get("key"))
+        if (value or {}).get("head") == commit and re.fullmatch(r"[0-9a-f]{64}", key):
+            return key
+    return None
+
+
+# The web publish workflow, whose push paths name every file a web bundle builds from (web-bundle-key.py INPUTS and
+# what webviews sources import outside webviews/; tests/test_web_bundle_key_inputs.sh keeps the list complete).
+WEB_PUBLISH_WORKFLOW = ".github/workflows/cmux-next-web-bundle-publish.yml"
+# Files under webviews/ that the bundles hash but never ship: no Vite entry imports a test, a benchmark or their
+# fixtures, so the bundles built with or without an edit to one are the same files.
+UNSHIPPED_WEB = re.compile(r"^webviews/(?:test|tests|bench)/|^webviews/.+\.(?:test|spec|bench)\.[cm]?[jt]sx?$")
+
+
+def bundle_pathspecs(tree: Path, commit: str) -> list[str]:
+    """COMMIT's web publish push paths as git pathspecs (`webviews/**` is `:(glob)webviews/**`), read from git, so
+    a sparse TREE without the workflow file reads them too; empty when the workflow is not there or not parsed."""
+    text = git(tree, "show", f"{commit}:{WEB_PUBLISH_WORKFLOW}", check=False)
+    block = re.search(r"^  push:\n(?:    .*\n)*?    paths:\n((?:      .*\n|[ \t]*\n)+)", text or "", re.M)
+    if block is None:
+        return []
+    paths = []
+    for line in block.group(1).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        listed = re.fullmatch(r'- "([^"!]+)"', line)
+        if listed is None:
+            return []  # a form this reader does not know (a negation, an unquoted entry): trust nothing
+        paths.append(f":(glob){listed.group(1)}")
+    return paths
+
+
+def unshipped_edit_key(tree: Path) -> str | None:
+    """The published key of the newest first-parent ancestor of TREE's HEAD that changed a bundle input, when TREE
+    differs from it in no bundle input but tests, benchmarks and their fixtures (UNSHIPPED_WEB), edits and
+    untracked files included: its bundles are byte for byte the ones TREE builds. Else None. CI writes head/<sha>.json
+    only for a push that changes a bundle input, so the Nightly's own commit has none; and an edit to a webviews
+    benchmark fixture changes the source key though no bundle changes. Both took the cold path: hash the tree
+    (about 5 s), find no manifest, start a dev server and wait for it to serve the agent pane (team-dev-build-swap
+    probe run 48491866490, 2026-12-10: apply 18.5 s of its 19.3 s for a fixture edit on the Nightly's commit)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if not (tree / ".git").exists():
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        if not SHA.fullmatch(head):
+            return None
+        specs = bundle_pathspecs(tree, head)
+        if not specs:
+            return None
+        base = git(tree, "log", "--first-parent", "-1", "--format=%H", head, "--", *specs)
+        if not SHA.fullmatch(base):
+            return None
+        changed = git(tree, "diff", "--name-only", "-z", base, "--", *specs).split("\0")
+        untracked = git(tree, "ls-files", "-z", "--others", "--exclude-standard", "--", *specs).split("\0")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if any(path and not UNSHIPPED_WEB.search(path) for path in changed + untracked):
+        return None
+    return pointed_web_key(tree, base)
+
+
+CHEAP_UNREAD = object()
+
+
+def published_tree_key(tree: Path) -> str | None:
+    """TREE's published key from CI's pointers alone (head_web_key, then unshipped_edit_key): a few git reads and
+    one bounded round of fetches, never a hash of the tree. None when neither pointer names it."""
+    return head_web_key(tree) or unshipped_edit_key(tree)
+
+
+def tree_web_key(tree: Path, cheap: object = CHEAP_UNREAD) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
+    A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
+    pointer is written only after the bundles are. A tree that differs from its last published bundle-input commit
+    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key). CHEAP: what
+    published_tree_key already read for TREE (WebPrefetch), so it is not read twice."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
+    published = published_tree_key(tree) if cheap is CHEAP_UNREAD else cheap
+    if published:
+        return published
     key = tree_source_key(tree, script)
     if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
+WEB_KEY = re.compile(r"[0-9a-f]{64}")
+WEB_ARCHIVE = re.compile(r"web-bundles-[0-9a-f]{64}\.tar\.gz")
+FETCH_TRIES = 3
+
+
+def bundle_archive_module():
+    """web-bundle-archive.py, loaded once: its unpack refuses a member outside the destination or not a file."""
+    spec = importlib.util.spec_from_file_location("web_bundle_archive", HERE / "web-bundle-archive.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def fetch_bundles(key: str) -> Path:
     """The published bundles of KEY, unpacked once into the cache: a key names its inputs' content, so a later
-    try of the same web takes them with no download."""
+    try of the same web takes them with no download. Fetched in this process, as fetch-web-bundles.sh does
+    (manifest, archive checked against its sha256, web-bundle-archive.py unpack), with no bash, curl, shasum or
+    python started: those spawns were about 1 s of the 1.85-5.1 s fetch-web-bundles.sh took for one 22 MB key on
+    a Mac (2026-12-13), whose archive itself downloads in 0.3-0.7 s (team-dev-build-swap row of probe run
+    49038764636: apply 3.4 s)."""
     bundles = cache_dir() / "web-bundles" / key
     if (bundles / ".manifest.json").is_file():
         return bundles
+    if not WEB_KEY.fullmatch(key):
+        raise LookError(f"fetch bundles: bad key {key[:80]!r}")
+    if bundles.exists():
+        raise LookError(f"fetch bundles: refusing to replace {bundles} (not a directory a fetch wrote)")
     bundles.parent.mkdir(parents=True, exist_ok=True)
-    done = subprocess.run([str(HERE / "fetch-web-bundles.sh"), "--key", key, "--out", str(bundles)],
-                          capture_output=True, text=True, timeout=APPLY_SECONDS)
-    if done.returncode != 0:
-        raise LookError(f"fetch-web-bundles.sh --key {key[:12]}: {why_failed(done.stderr, 300)}")
+    base = f"{WEB_BASE}/{key}"
+    manifest_bytes = fetch_bytes(f"{base}/manifest.json", key, timeout=60)
+    try:
+        manifest = json.loads(manifest_bytes)
+    except ValueError as error:
+        raise LookError(f"fetch bundles {key[:12]}: manifest is not JSON: {error}") from None
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        raise LookError(f"fetch bundles {key[:12]}: manifest schema is not 1")
+    archive, sha = manifest.get("archive"), manifest.get("sha256")
+    if manifest.get("key") != key:
+        raise LookError(f"fetch bundles: manifest names key {str(manifest.get('key'))[:80]}, not {key}")
+    if not (isinstance(archive, str) and WEB_ARCHIVE.fullmatch(archive) and isinstance(sha, str)
+            and WEB_KEY.fullmatch(sha)):
+        raise LookError(f"fetch bundles {key[:12]}: bad manifest entry {str(archive)[:100]} {str(sha)[:80]}")
+    stage = Path(tempfile.mkdtemp(prefix=".web-bundles.", dir=bundles.parent))
+    try:
+        packed = stage.parent / f"{stage.name}.tar.gz"
+        try:
+            actual = download_hashed(f"{base}/{archive}", packed)
+            if actual != sha:
+                raise LookError(f"fetch bundles: {archive} has sha256 {actual}, the manifest says {sha}")
+            try:
+                bundle_archive_module().unpack(str(packed), str(stage))
+            except SystemExit as refused:
+                raise LookError(f"fetch bundles {key[:12]}: {refused}") from None
+        finally:
+            packed.unlink(missing_ok=True)
+        (stage / ".manifest.json").write_bytes(manifest_bytes)
+        try:
+            stage.rename(bundles)
+        except OSError:
+            # Another try fetched the same key first: its bundles are these bytes (a key names its content).
+            if not (bundles / ".manifest.json").is_file():
+                raise
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     return bundles
+
+
+def fetch_bytes(url: str, key: str, timeout: float) -> bytes:
+    """URL's body, tried FETCH_TRIES times; a 404 says CI published no bundles for KEY."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise LookError(f"fetch bundles: no bundle published for key {key} ({url}: HTTP 404)") from None
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: {url} failed: {last}")
+
+
+def download_hashed(url: str, out: Path) -> str:
+    """URL streamed into OUT, hashed as it arrives (no second read of the archive): its sha256."""
+    last = None
+    for attempt in range(FETCH_TRIES):
+        digest = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
+                                        timeout=60) as answer, open(out, "wb") as sink:
+                for chunk in iter(lambda: answer.read(1 << 20), b""):
+                    digest.update(chunk)
+                    sink.write(chunk)
+            return digest.hexdigest()
+        except urllib.error.HTTPError as error:
+            last = f"HTTP {error.code}"
+        except (urllib.error.URLError, OSError) as error:
+            last = str(error)[:200]
+        if attempt + 1 < FETCH_TRIES:
+            time.sleep(0.5 * (attempt + 1))
+    raise LookError(f"fetch bundles: archive download failed: {last}")
+
+
+class WebPrefetch:
+    """A run's web, looked up and fetched beside its plan and side phases: the checkout's published key from CI's
+    pointers (published_tree_key) and that key's bundles (fetch_bundles), in a thread started before the plan. The
+    apply then waits only for what is left. In the team-dev-build-swap row of probe run 49038764636 the apply
+    of a landed web-only commit took 3.4 s, the key and the fetch in turn after a 0.7 s plan (2026-12-12)."""
+
+    def __init__(self, tree: Path | None):
+        self.tree = tree
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.error: BaseException | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.thread = None
+        if tree is not None:
+            self.thread = threading.Thread(target=self._run, name="web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        began = time.monotonic()
+        try:
+            self.key = published_tree_key(self.tree)
+            self.steps_ms["key"] = round((time.monotonic() - began) * 1000)
+            if self.key:
+                fetched = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - fetched) * 1000)
+        except BaseException as error:  # noqa: BLE001 - kept for the apply, which fetches again
+            self.error = error
+
+    def take(self, tree: Path | None) -> "WebPrefetch | None":
+        """This prefetch, once done, when it read TREE; else None (the apply reads the key itself)."""
+        if self.thread is None or tree is None or Path(tree).resolve() != Path(self.tree).resolve():
+            return None
+        waited = time.monotonic()
+        self.thread.join(APPLY_SECONDS)
+        self.steps_ms["waited"] = round((time.monotonic() - waited) * 1000)
+        return None if self.thread.is_alive() else self
+
+
+class LookWebPrefetch:
+    """For a non-checkout look (pr:N, sha:SHA), resolve CI's published web pointer and unpack its bundle tarball in
+    a background thread while `side`, `before`, and `flow-before` run. Uses HTTP pointers + bundle cache only (zero
+    git calls on REPO), so it never contends with the look's checkout or app window."""
+
+    def __init__(self, planned: dict | None):
+        self.planned = dict(planned) if isinstance(planned, dict) else None
+        self.head = (self.planned or {}).get("head")
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.error: str | None = None
+        self.thread: threading.Thread | None = None
+        if self.planned and self.head:
+            self.thread = threading.Thread(target=self._run, name="look-web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            clock = time.monotonic()
+            self.key = fetch_published_web_pointer(self.planned)
+            self.steps_ms["key"] = round((time.monotonic() - clock) * 1000)
+            if self.key:
+                clock = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - clock) * 1000)
+        except BaseException as error:
+            self.error = str(error)
+
+    def take(self, head: str | None) -> "LookWebPrefetch | None":
+        """Wait for this prefetch and return it when it matches HEAD; else None."""
+        if self.thread is None or head is None or self.head != head:
+            return None
+        clock = time.monotonic()
+        self.thread.join()
+        self.steps_ms["waited"] = round((time.monotonic() - clock) * 1000)
+        return self
+
+
+def prefetch_source_tree(source: str) -> Path | None:
+    """The checkout a `dir:` source names, for WebPrefetch; None for any other source or a path git can't place."""
+    try:
+        return resolve_tree({}, source)
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
 
 
 def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
@@ -1940,7 +3190,7 @@ def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
     logged = cache_dir() / f"dev-server-start-{side.name}.log"
     logged.parent.mkdir(parents=True, exist_ok=True)
     with open(logged, "w") as out:
-        started = subprocess.Popen([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
+        started = subprocess.Popen(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
                                     "--port", str(free_port())], env=env, stdin=subprocess.DEVNULL, stdout=out,
                                    stderr=subprocess.STDOUT, start_new_session=True)
     side.remember(dev_server_starter_pid=started.pid)
@@ -1975,7 +3225,8 @@ def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | No
 
 
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None,
+              prefetch: WebPrefetch | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -1992,28 +3243,56 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
         applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
+    # PREFETCH (a run's): the key and bundles a thread read beside the plan (WebPrefetch); steps_ms says where the
+    # apply's time went (key, fetch, install; waited: for the prefetch).
+    steps: dict[str, int] = {}
+    ready = None
+    if prefetch is not None:
+        if src_tree is None and isinstance(prefetch, LookWebPrefetch):
+            ready = prefetch.take(head)
+        elif not settle:
+            ready = prefetch.take(src_tree)
+    if ready is not None:
+        steps.update(ready.steps_ms)
+    clock = time.monotonic()
     if src_tree is None:
-        key = published_web_key(repo, planned)
+        if ready is not None and ready.error is None and ready.key:
+            key = ready.key
+        else:
+            key = published_web_key(repo, planned)
+    elif settle:
+        key = None
+    elif ready is not None and ready.error is None:
+        key = tree_web_key(src_tree, cheap=ready.key)
     else:
-        key = None if settle else tree_web_key(src_tree)
+        key = tree_web_key(src_tree)
+    if ready is None or ready.error is not None or key != ready.key:
+        steps["key"] = round((time.monotonic() - clock) * 1000)
     if not settle and src_tree is not None:
         side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
-        bundles = fetch_bundles(key)
+        clock = time.monotonic()
+        if ready is not None and ready.key == key and ready.bundles is not None:
+            bundles = ready.bundles
+        else:
+            bundles = fetch_bundles(key)
+            steps["fetch"] = round((time.monotonic() - clock) * 1000)
         if page_log is not None:
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
             page_log.start()
-            served = subprocess.run([str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
+            served = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
                                     capture_output=True, text=True, timeout=60)
             if served.returncode != 0:
                 raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
             bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
-        done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
+        clock = time.monotonic()
+        done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
-        applied = {"how": "published bundles", "key": key}
+        steps["install"] = round((time.monotonic() - clock) * 1000)
+        applied = {"how": "published bundles", "key": key, "steps_ms": steps}
         if page_log is not None:
             applied["page_log"] = page_log.url
         if not settle and src_tree is not None and tree:
@@ -2028,28 +3307,36 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = git(repo, "ls-remote", "--heads", "origin", check=False).split()
+        origin_query_failed = False
+        try:
+            tips = origin_heads(repo, head, planned.get("pr"))
+        except Usage:
+            origin_query_failed = True
+            tips = []
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:
             merged = squash_landed(repo, planned.get("pr"))
         if head not in tips and not merged:
+            if origin_query_failed:
+                raise LookError(f"could not list origin branches to verify {head[:12]} for local dev server execution")
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
-        tree = web_checkout(repo, head, scratch)
+        tree = web_checkout(repo, head, scratch, cache_dir() / "web-trees" / side.name, side.state())
         side.remember(worktree=str(tree), repo=str(repo))
     # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
     # so web-overlay.sh finds it already running and only points the copy at it again.
-    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree)
+    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree, head)
     reused = port is not None
     if port is None:
         port = free_port()
     side.remember(dev_server=True)
-    done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
+    done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
-    if not settle and src_tree is not None:
-        side.remember(dev_server_tree=str(tree), dev_server_port=port)
+    # Every server, a look's too: a --watch look's server outlives it, and the next look of this side must see that
+    # it still serves the pooled tree (web_checkout) and which head it serves (kept_dev_server).
+    side.remember(dev_server_tree=str(tree), dev_server_port=port, dev_server_head=head)
     return {"how": "dev server", "port": port, **({"reused": "the last run's dev server of this checkout"} if reused else {})}
 
 
@@ -2062,8 +3349,7 @@ def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2122,17 +3408,29 @@ def provision_zig(src_tree: Path, run=None) -> float:
     return round(time.monotonic() - started, 3)
 
 
+def _cargo_build_env() -> dict[str, str]:
+    lib_dir = str(Path(__file__).resolve().parents[1] / "lib")
+    if lib_dir not in sys.path:
+        sys.path.insert(0, lib_dir)
+    try:
+        import rust_cache_env
+        return rust_cache_env.apply_rust_cache_env(os.environ)
+    except Exception:
+        return dict(os.environ)
+
+
 def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
     """cmux-tui built here with cargo. A build that stops for want of the pinned Zig installs it (provision_zig) and
     builds once more, so a person's first rust app try on a fresh Mac does not end at "install Zig". Returns the
     binary and the seconds the Zig install took (None when none was needed)."""
     run = run or subprocess.run
     argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
-    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    env = _cargo_build_env()
+    done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     zig_s = None
     if done.returncode != 0 and zig_pin_unmet(done.stderr):
         zig_s = provision_zig(src_tree, run=run)
-        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+        done = run(argv, cwd=src_tree / "cmux-tui", env=env, capture_output=True, text=True, timeout=3600)
     if done.returncode != 0:
         raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
     return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
@@ -2145,28 +3443,83 @@ def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
 RESTART_ACPMUX = ("--restart-acpmux",)
 
 
+# The change applied onto the app's commit (plan daemon_from) is a commit made here, which CI never saw, so no
+# daemon was ever published for its tree: every `cmux app try .` of a PR whose fork is behind the NIGHTLY ended at
+# "is not published: build that commit's cmux-tui and pass it as --rust-binary", and an agent host, which may not
+# build, had no way on (#81136 on an agent Mac, 2026-12-12). The tree goes to CI's own publisher instead: the same
+# tree under a commit with the caller's git identity (the plan's commit carries a placeholder one that push guards
+# refuse), pushed to a scratch/ branch (no push build runs there), the cmux-tui artifacts workflow dispatched on it,
+# and the run waits for the tree's completion.json, after which the published path below takes it as for any tree.
+# The tree key is of the tree, not the commit, so the key the plan named is the key that gets published.
+ONTO_PUBLISH_WORKFLOW = "cmux-tui-artifacts.yml"
+ONTO_PUBLISH_REPO = "manaflow-ai/cmux"
+ONTO_PUBLISH_WAIT_S = int(os.environ.get("CMUX_APP_TRY_ONTO_PUBLISH_S") or 3600)
+ONTO_PUBLISH_POLL_S = 30
+
+
+def publish_onto_tree(rules: Path, onto: str, key: str, run=None, published=None, sleep=time.sleep,
+                      clock=time.monotonic) -> str:
+    """Have CI publish the daemon of tree KEY (ONTO's tree) and wait until it is published. Returns the scratch
+    branch it pushed. Raises LookError, naming what failed, when a step fails or the wait passes its bound."""
+    run = run or subprocess.run
+    published = published or (lambda k: hot().published(k))
+    def step(argv: list[str], what: str, env: dict | None = None) -> str:
+        try:
+            done = run(argv, cwd=str(rules), capture_output=True, text=True, timeout=300, env=env)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {error}")
+        if done.returncode != 0:
+            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
+                            f"published, and {what} failed: {why_failed(done.stderr or done.stdout, 300)}")
+        return (done.stdout or "").strip()
+
+    # The plan's own dates: the same caller's rerun makes the same commit, so its branch is already there.
+    when = step(["git", "log", "-1", "--format=%cI", onto], "reading its date")
+    env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+    commit = step(["git", "commit-tree", f"{onto}^{{tree}}", "-p", f"{onto}^", "-m",
+                   f"hot-verify: daemon tree {key[:12]} for app try (scratch, not for merge)"],
+                  "making its commit with your git identity", env=env)
+    branch = f"scratch/hot-verify-{commit[:12]}"
+    log(f"no published daemon for the change applied onto the app's commit: CI publishes tree {key[:12]} from "
+        f"{branch} ({ONTO_PUBLISH_WORKFLOW}), about 25 min; the copy opens when it is there")
+    step(["git", "push", f"https://github.com/{ONTO_PUBLISH_REPO}.git",
+          f"{commit}:refs/heads/{branch}"], f"pushing it to {branch}")
+    if not published(key):
+        step(["gh", "workflow", "run", ONTO_PUBLISH_WORKFLOW, "-R", ONTO_PUBLISH_REPO, "--ref", branch],
+             f"dispatching {ONTO_PUBLISH_WORKFLOW} on {branch}")
+    end = clock() + ONTO_PUBLISH_WAIT_S
+    while not published(key):
+        if clock() >= end:
+            raise LookError(f"tree {key[:12]} was not published within {ONTO_PUBLISH_WAIT_S} s of dispatching "
+                            f"{ONTO_PUBLISH_WORKFLOW} on {branch}: see that workflow's run for the branch")
+        sleep(ONTO_PUBLISH_POLL_S)
+    return branch
+
+
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-               given: Path | None = None, head_binary: Path | None = None) -> dict:
+               given: Path | None = None, head_binary: Path | None = None,
+               restart_acpmux: bool = True) -> dict:
     """The change's daemon into the copy (hot-apply.py apply --branch --parts rust): the published build of the
     head's cmux-tui tree, else a local cargo build of a dir: source. A plan with daemon_from (the change applied
     onto the app's commit) takes that commit's published build, else GIVEN (look --rust-binary), never the
     head's: the head's daemon is the skew the plan stepped around. HEAD_BINARY (look --rust-binary-head) is a cmux-tui
     the caller built from the head itself: it goes in only when the head's tree has no published build (a sha:
     source of a lane head, whose tree CI never publishes), the published build otherwise."""
+    restart = RESTART_ACPMUX if restart_acpmux else ()
     onto = planned.get("daemon_from")
     if onto:
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
-                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
         if given is None and not hot().published(planned["tree_key"]):
-            raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
-                            "published: build that commit's cmux-tui and pass it as --rust-binary")
+            publish_onto_tree(rules, onto, planned["tree_key"])
         if given is not None:
             argv += ["--binary", str(given)]
         how = ("given binary of the change applied onto the app's commit" if given is not None
                else "published tree build of the change applied onto the app's commit")
         return run_hot_apply_rust(argv, side, how)
     argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", planned["head"], "--branch",
-            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
     if given is not None:
         # The look's own plan has no daemon_from, so a binary built for one (the worker's plan) is not this change's
         # daemon: swapping it in would label another daemon as the head's.
@@ -2207,8 +3560,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2243,13 +3595,29 @@ def daemon_logs(side) -> list[str]:
     return [path for _, path in sorted(found, reverse=True)[:DAEMON_LOG_FILES]]
 
 
-def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
-    """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
-    theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
-    rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
-    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
-                                           "appearance.theme", THEMES[mode])
+def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[str]:
+    """The copy in light or dark: its own appearance where the build serves debug.appearance, MODE's terminal theme
+    in appearance.theme's MODE slot, and appearance.mode pinned to MODE, which picks the slot the window shows.
+    Never the Mac's appearance. Returns the read-backs it could not make (the caller records them in the receipt).
+
+    appearance.theme alone is not a switch: cmux-config's theme_sides.rs stores `light:<Light>,dark:<Dark>` and a
+    write of one name fills only its own slot, so with appearance.mode at system the window kept the Mac's side
+    (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
+    same pixels)."""
+    appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    call = lambda method, params: rpc(sock, method, params, timeout=25)  # noqa: E731
+    # A new copy answers before its settings writer (its daemon) connects, or its first RPC times out under load:
+    # retried while "unavailable" (#64610) or timed out (25 s per try -> up to 3 tries within READY_SECONDS).
+    answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
+    if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
+            and "error" not in appearance:
+        # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
+        # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
+        # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
+        # which must not cost the look its shots.
+        said = control_settings.failure("settings.set appearance.theme", answer)
+        log(f"theme {mode}: by debug.appearance only; {said}")
+        return [f"by debug.appearance only, no settings read-back: {said}"]
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
@@ -2258,6 +3626,103 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
         if side is not None and pid is not None:
             said += "; " + launch_failure(pid, side.logs() + daemon_logs(side))
         raise LookError(said)
+    pinned = control_settings.settings_set(call, "appearance.mode", mode)
+    if "error" in pinned:
+        # The writer took appearance.theme a moment ago, so this is the setting itself: a build from before
+        # appearance.mode (schemas/settings/source/appearance.json), whose bare theme name may still switch the
+        # window. Recorded, and the read-back and theme_frames_differ judge the shots.
+        said = control_settings.failure(f"settings.set appearance.mode {mode!r}", pinned)
+        log(f"theme {mode}: {said}")
+        return [f"appearance.mode not pinned: {said}"] + verify_theme(sock, mode, paths=("appearance.theme",))
+    return verify_theme(sock, mode)
+
+
+def theme_slots(stored) -> dict | None:
+    """appearance.theme as stored, as {"light": name, "dark": name}: a pair `light:<Light>,dark:<Dark>` (either
+    order, cmux-config theme_sides.rs Slots::spec) by its slots, a bare name in both; None for a non-string."""
+    if not isinstance(stored, str):
+        return None
+    parts = {}
+    for part in stored.split(","):
+        side, colon, name = part.partition(":")
+        if not colon or side.strip() not in ("light", "dark"):
+            return {"light": stored.strip(), "dark": stored.strip()}
+        parts[side.strip()] = name.strip()
+    if set(parts) != {"light", "dark"}:
+        return {"light": stored.strip(), "dark": stored.strip()}
+    return parts
+
+
+def verify_theme(sock: str, mode: str, paths=("appearance.mode", "appearance.theme")) -> list[str]:
+    """LookError theme-not-applied when the copy does not read back as MODE after set_theme: appearance.mode is not
+    MODE, or appearance.theme's MODE slot (a bare name: the name) is not MODE's theme. cmux#81349's look (2026-12-13)
+    posted after/dark.png and after/light.png as the same bytes, dark rendered light, and nothing checked
+    (docs/handbook/look-shows-nothing-new.md in cmuxterm-hq). Returns a note per read-back the copy could not
+    answer (an error or a reply with no value); theme_frames_differ still checks those shots' pixels."""
+    skipped = []
+    for path, want, read in (("appearance.mode", mode, lambda value: value),
+                             ("appearance.theme", THEMES[mode], lambda value: (theme_slots(value) or {}).get(mode))):
+        if path not in paths:
+            continue
+        got = rpc(sock, "settings.get", {"path": path}, timeout=10)
+        if not isinstance(got, dict) or "error" in got or "value" not in got:
+            note = f"{path} read-back skipped: settings.get answered {str(got)[:200]}"
+            log(f"theme {mode}: {note}; the light/dark pixel check still runs")
+            skipped.append(note)
+            continue
+        if read(got["value"]) != want:
+            raise LookError(f"theme-not-applied: set {path} for {mode} to {want!r}, but settings.get reads "
+                            f"{got['value']!r}")
+    return skipped
+
+
+def theme_pair(stage: str, out: Path, sock: str, pid: int, repaint, shoot, receipt: dict, *, side=None,
+               first_changed: bool = False, tolerate: bool = False, on_first=None) -> bool:
+    """STAGE's light and dark shots, out/STAGE/{light,dark}.png, each after set_theme and its repaint, then
+    theme_frames_differ. A read-back the copy could not make goes in receipt["theme_readback_skipped"]. With
+    TOLERATE a theme-not-applied refusal removes both shots, goes in receipt["errors"] and returns False, so the
+    stage has no pair to post and the look goes on (the after stage: its steps still run); otherwise it raises."""
+    # Invalidate the previous pair before any theme command can fail. A fresh light shot may survive
+    # a later failure, but it must never form a pair with a dark shot from an earlier run.
+    for mode in ("light", "dark"):
+        (out / stage / f"{mode}.png").unlink(missing_ok=True)
+    try:
+        for index, mode in enumerate(("light", "dark")):
+            for note in set_theme(sock, mode, side, pid) or ():
+                receipt.setdefault("theme_readback_skipped", []).append(f"{stage} {mode}: {note}")
+            # The first theme may be the one the copy has: only a later switch must show a change.
+            repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or first_changed)
+            shot = out / stage / f"{mode}.png"
+            take = getattr(repaint, "take", None)
+            if not (isinstance(take, types.MethodType) and take(shot)):
+                shoot(pid, shot)
+            repaint.saw(shot)
+            if index == 0 and on_first is not None:
+                on_first()
+        theme_frames_differ(stage, out / stage / "light.png", out / stage / "dark.png")
+        return True
+    except LookError as error:
+        if not str(error).startswith("theme-not-applied"):
+            raise
+        # A pair showing one theme twice is never posted, whichever check found it.
+        for mode in ("light", "dark"):
+            (out / stage / f"{mode}.png").unlink(missing_ok=True)
+        if not tolerate:
+            raise
+        receipt["errors"].append(f"LookError: {error}")
+        return False
+
+
+def theme_frames_differ(stage: str, light: Path, dark: Path) -> None:
+    """LookError theme-not-applied when STAGE's light and dark shots are the same pixels (png_pixels): the theme
+    switch never reached the window, so the pair shows one theme twice (cmux#81349, 2026-12-13). Both shots are
+    removed first: a pair that shows one theme twice is never posted, and the look never counts as looked."""
+    digest = png_pixels(dark)
+    if png_pixels(light) == digest:
+        light.unlink(missing_ok=True)
+        dark.unlink(missing_ok=True)
+        raise LookError(f"theme-not-applied: the {stage} light and dark shots are the same pixels "
+                        f"({digest[:12]}); the copy did not switch theme")
 
 
 def png_pixels(path: Path) -> str:
@@ -2283,6 +3748,7 @@ class Repaint:
     def __init__(self, shoot: Shooter, pid: int, scratch: Path):
         self.shoot, self.pid, self.path = shoot, pid, scratch / "repaint.png"
         self.last = None
+        self.settled = False
 
     def pixels(self):
         try:
@@ -2293,19 +3759,39 @@ class Repaint:
 
     def saw(self, path: Path) -> None:
         """PATH is the look's latest shot of the window: a later wait(changed=True) waits to differ from it."""
+        self.settled = False
         with contextlib.suppress(OSError):
             self.last = png_pixels(path)
 
+    def take(self, dest: Path) -> bool:
+        """Reuse the settled frame already captured by wait() when valid, saving a redundant window shot."""
+        if not self.settled or not isinstance(self.last, str) or not self.path.is_file():
+            return False
+        try:
+            if self.path.stat().st_size <= 0:
+                return False
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.path, dest)
+            self.settled = False
+            return True
+        except OSError:
+            return False
+
     def wait(self, what: str, seconds: float, changed: bool = False) -> None:
+        self.settled = False
         began = time.monotonic()
         if changed and self.last is not None:
             last = self.last
             if not wait_until(lambda: self.pixels() != last, f"the window to change after {what}", seconds,
                               interval=0.2, raise_on_timeout=False):
                 log(f"the window did not change within {seconds:g} s after {what}; shooting it as it is")
+                # Pixels stayed identical for the full wait window; skip a redundant extra wait_stable pass.
+                self.settled = isinstance(self.last, str) and self.path.is_file()
+                return
         left = max(5.0, seconds - (time.monotonic() - began))
         try:
             self.last = wait_stable(self.pixels, f"the window after {what}", left, interval=0.2, reads=3)
+            self.settled = isinstance(self.last, str) and self.path.is_file()
         except StateWaitTimeout as error:
             log(f"{error}; shooting it as it is")
 
@@ -2374,6 +3860,100 @@ def command_look(args) -> int:
         return finish(out, receipt, phases, began, EXIT_FAILED)
 
 
+CONTROL_SOCKET_TIMEOUT_INFRA = re.compile(
+    r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+    r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+    r"the copy's control socket: nothing within [0-9.]+ s\b)",
+    re.I | re.S,
+)
+
+
+def is_control_socket_timeout_infra(ui_proof_verdict, text: str | None) -> bool:
+    """Whether TEXT is a non-crashed startup control-socket/theme timeout (never inside an app RPC answer)."""
+    text, answered = (text or "").strip(), False
+    wrap_re = getattr(ui_proof_verdict, "INFRA_WRAP", None)
+    if wrap_re is not None:
+        for _ in range(4):
+            wrap = wrap_re.match(text)
+            if not wrap:
+                break
+            answered = answered or wrap.group().startswith('{"error": "')
+            text = text[wrap.end():]
+    return (not answered) and bool(CONTROL_SOCKET_TIMEOUT_INFRA.match(text))
+
+
+def build_proof_record(ui_proof_verdict, out: Path, *, repo: str, pr: int, head: str,
+                       pushed_at: float | None = None, now: float | None = None) -> dict:
+    """Build a look's proof record, preserving flow/after-*.png captures and startup timeout infra labels.
+
+    `hot-verify.py --record` imports `scripts/ci/ui_proof_verdict.py` from this checkout (outside Actions'
+    ci-infra/stable overlay). When that copy predates flow-capture collection, backfill every missing
+    `flow/after-*.png` diffed against `flow/before-<stem>.png` (zero double-counting when already present),
+    backfill flow/clip videos if `video.mp4` is absent, and classify non-crashed control-socket/theme startup
+    timeouts as `infra: control socket timeout`.
+    """
+    kwargs = {"repo": repo, "pr": pr, "head": head, "pushed_at": pushed_at}
+    if now is not None:
+        kwargs["now"] = now
+    record = ui_proof_verdict.build_record(out, **kwargs)
+    captures = list(record.get("captures") or [])
+    seen = {c.get("name") for c in captures if isinstance(c, dict)}
+    added = []
+    for shot in sorted((out / "flow").glob("after-*.png")):
+        name = f"flow/{shot.name}"
+        if name in seen:
+            continue
+        data = shot.read_bytes()
+        before = shot.with_name("before-" + shot.name.removeprefix("after-"))
+        cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "new", "diff_ratio": None}
+        if before.is_file():
+            baseline = before.read_bytes()
+            ratio = ui_proof_verdict.diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
+            cap["diff_ratio"] = ratio
+            cap["verdict"] = "same" if same else "changed"
+        added.append(cap)
+        seen.add(name)
+    if added:
+        captures.extend(added)
+        record["captures"] = captures
+        selection = dict(record.get("selection") or {})
+        selection["flows"] = [c["name"] for c in captures]
+        record["selection"] = selection
+        visual = dict(record.get("visual") or {})
+        baselined = sum(1 for c in captures if c.get("verdict") in ("same", "changed"))
+        changed = sum(1 for c in captures if c.get("verdict") == "changed")
+        visual.update({"screens": len(captures), "baselined": baselined, "changed": changed, "diffed": baselined > 0})
+        record["visual"] = visual
+    if not record.get("video"):
+        films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+                 if p.is_file() and p.stat().st_size > 0]
+        if films:
+            record["video"] = str(films[0].relative_to(out))
+            visual = dict(record.get("visual") or {})
+            visual["video"] = True
+            record["visual"] = visual
+    runs = record.get("runs") or []
+    if runs and isinstance(runs[0], dict) and runs[0].get("result") == "fail":
+        receipt_path = out / "receipt.json"
+        receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+        errors = [str(e) for e in (receipt.get("errors") or [])]
+        follows = getattr(ui_proof_verdict, "INFRA_FOLLOWS", None)
+        primary = [e for e in errors if not (follows is not None and follows.search(e))]
+        broken = ui_proof_verdict.load_check(out)[0] if hasattr(ui_proof_verdict, "load_check") else []
+        if primary and not broken and all(
+            ui_proof_verdict.infra_reason(e) or is_control_socket_timeout_infra(ui_proof_verdict, e)
+            for e in primary
+        ):
+            label = next(
+                (ui_proof_verdict.infra_reason(e) or "control socket timeout" for e in primary),
+                "control socket timeout",
+            )
+            runs[0] = {**runs[0], "result": "error", "reason": f"infra: {label}"}
+            record["runs"] = runs
+    return record
+
+
 def command_look_recorded(args) -> int:
     """command_look, then with --record the proof record of the look at the PR's head posted on the PR: the
     screens diffed against the copied NIGHTLY's before shots (ci/proof-record/README.md, suite gui-flows, web-flows
@@ -2399,8 +3979,8 @@ def command_look_recorded(args) -> int:
         return code
     sys.path.insert(0, str(HERE.parent / "ci"))
     import ui_proof_verdict  # noqa: E402 - scripts/ci, beside the router that reads it
-    record = ui_proof_verdict.build_record(out, repo=args.repo_slug, pr=args.pr, head=head,
-                                           pushed_at=commit_time(Path(args.repo).resolve(), head))
+    record = build_proof_record(ui_proof_verdict, out, repo=args.repo_slug, pr=args.pr, head=head,
+                                pushed_at=commit_time(Path(args.repo).resolve(), head))
     from proof_record import render  # noqa: E402 - ui_proof_verdict put scripts/ci on the path
     body = out / "proof-record.md"
     body.write_text(render(record, ui_proof_verdict.summary(record)))
@@ -2444,23 +4024,849 @@ def stop_video(video: Video, receipt: dict, side, phases) -> None:
     return None
 
 
+
+# ---------------------------------------------------------------- the look's flow (look-flows/NAME.json)
+
+
+def make_flow_gif(mp4: Path, gif: Path) -> str | None:
+    """GIF from MP4 within look_flow.GIF_MAX_BYTES: ffmpeg when it is here, else media/make-gif.swift (AVFoundation and
+    ImageIO, on every Mac: no display worker has ffmpeg). None when GIF was written; else why not."""
+    if shutil.which("ffmpeg"):
+        return look_flow.make_gif(mp4, gif)
+    try:
+        tool = swift_tool(HERE / "media/make-gif.swift")
+    except LookError as error:
+        return f"no ffmpeg, and {error}"
+    why = "no GIF made"
+    for fps, width in look_flow.GIF_STEPS:
+        try:
+            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width),
+                                   str(look_flow.GIF_MAX_BYTES)], capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"make-gif: {error}"
+        if done.returncode == 2:
+            # make-gif.swift aborted early once the streaming GIF crossed GIF_MAX_BYTES: try the next smaller step.
+            why = (why_failed(done.stderr or done.stdout, 200)
+                   or f"the GIF exceeded {look_flow.GIF_MAX_BYTES >> 10} KiB at {width} px")
+            continue
+        if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
+            why = why_failed(done.stderr or done.stdout, 200) or f"make-gif exited {done.returncode}"
+            continue
+        if gif.stat().st_size <= look_flow.GIF_MAX_BYTES:
+            return None
+        why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {look_flow.GIF_MAX_BYTES >> 10}"
+    gif.unlink(missing_ok=True)
+    return why
+
+
+def finish_flow_gifs(futures: list[tuple[str, concurrent.futures.Future]], info: dict) -> None:
+    """Collect background flow GIF encodings into INFO in deterministic stage order."""
+    for stage, fut in futures:
+        try:
+            why = fut.result()
+        except Exception as error:
+            why = f"make-gif: {error}"
+        if why is not None:
+            info["errors"].append(f"flow {stage} gif: {why}")
+        else:
+            info["gif"] = True
+
+
+def broken_flows(changed: list) -> list[str]:
+    """Each flow file in look_flow.FLOW_DIR that is not a flow (look_flow.problems, the file-name rule) and that
+    CHANGED touches, as its own path or through its paths globs: "NAME.json: what is wrong"."""
+    out, folder = [], Path(look_flow.FLOW_DIR)
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError) as error:
+            manifest, bad = None, [str(error)]
+        else:
+            bad = look_flow.problems(manifest)
+            if not bad and manifest["name"] != path.stem:
+                bad = [f"name {manifest['name']!r} is not the file's name"]
+        if not bad:
+            continue
+        globs = manifest.get("paths") if isinstance(manifest, dict) else None
+        picks = (isinstance(globs, list) and all(isinstance(g, str) and g for g in globs)
+                 and look_flow.matched({"paths": globs}, changed))
+        if picks or any(c.endswith(f"look-flows/{path.name}") for c in changed):
+            out.append(f"{path.name}: {'; '.join(bad)}")
+    return out
+
+
+BUILTIN_RUN_STEP_KINDS = frozenset({"action", "rpc", "cmux", "wait", "shot", "waitFor"})
+HOST_WORLD_PATH_MIN_SCORE = 10
+
+
+def _load_ui_proof_suites():
+    """Import sibling ui_proof_suites.py on demand; returns None when absent in sparse/exported checkouts."""
+    mod = sys.modules.get("ui_proof_suites")
+    if mod is not None:
+        return mod
+    script = HERE / "ui_proof_suites.py"
+    if not script.is_file():
+        return None
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import ui_proof_suites as loaded  # noqa: E402
+        return loaded
+    except Exception:  # noqa: BLE001 - optional in sparse checkouts
+        return None
+
+
+def select_host_world_suite(changed, *, suite_name: str | None = None):
+    """Pick a Host-World scenario suite (via ui_proof_suites.plan_suites) by explicit --suite NAME or path triggers.
+
+    Returns (module, suite_dict, selected_entry) or (None, None, None). Explicit unknown --suite raises Usage."""
+    mod = _load_ui_proof_suites()
+    if suite_name:
+        if mod is None:
+            raise Usage(f"--suite {suite_name}: scripts/cmux-next/ui_proof_suites.py is not available")
+        try:
+            suites = mod.load_suites()
+        except Exception as error:  # noqa: BLE001
+            raise Usage(f"--suite {suite_name}: could not load Host-World suites: {error}") from None
+        plan = mod.plan_suites(suites, list(changed or []), cli_suites=[suite_name], max_suites=1)
+        if plan.get("unknown_suites"):
+            avail = ", ".join(s["name"] for s in suites)
+            raise Usage(f"--suite {suite_name}: unknown Host-World suite (available: {avail})")
+        selected = next((s for s in (plan.get("selected") or []) if s.get("name") == suite_name), None)
+        by_name = {s["name"]: s for s in suites}
+        if selected is None or suite_name not in by_name:
+            raise Usage(f"--suite {suite_name}: suite could not be selected")
+        return mod, by_name[suite_name], selected
+
+    changed_list = list(changed or [])
+    if mod is None or not changed_list:
+        return None, None, None
+    try:
+        suites = mod.load_suites()
+        plan = mod.plan_suites(suites, changed_list, max_suites=1)
+    except Exception:  # noqa: BLE001 - advisory selector must never crash planning
+        return None, None, None
+    selected_list = plan.get("selected") or []
+    if not selected_list:
+        return None, None, None
+    top = selected_list[0]
+    if int(top.get("score") or 0) < HOST_WORLD_PATH_MIN_SCORE or not top.get("matched_paths"):
+        return None, None, None
+    by_name = {s["name"]: s for s in suites}
+    suite = by_name.get(top.get("name"))
+    if suite is None:
+        return None, None, None
+    return mod, suite, top
+
+
+def planned_flow(changed) -> str | None:
+    """The name of the flow CHANGED's paths pick (look_flow.select, else a path-matched Host-World suite from
+    ui_proof_suites.plan_suites), None for the generic walk. A broken flow file the change touches (broken_flows)
+    fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13) added look-flows/annotation-scroll.json
+    with clicks no `look` step waited for or read back (look_flow.click_problems); this returned None, the plan read
+    flow:null with no reason, the client queued the generic walk, and the PR merged at 05:40Z with its declared flow
+    never run. A broken flow the change does not touch stays the generic walk (choose_flow names it in the receipt),
+    so one bad file does not stop every plan."""
+    changed = list(changed or [])
+    try:
+        flow, _ = look_flow.select(look_flow.load_flows(), changed)
+    except look_flow.FlowError:
+        mine = broken_flows(changed)
+        if mine:
+            raise Usage(f"the change's look flow is not one: {' | '.join(mine)}: fix the flow file "
+                        "(scripts/cmux-next/look_flow.py says what a flow needs); a broken flow is never dropped "
+                        "for the generic walk") from None
+        return None
+    if flow:
+        return flow["name"]
+    mod, suite, hw_selected = select_host_world_suite(changed)
+    if suite is not None and hw_selected is not None:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        if not mod.unsupported_native_actions([*(compiled.get("steps") or []), *(compiled.get("cleanup") or [])]):
+            return hw_selected["name"]
+    return None
+
+
+def planned_flow_steps(name: str | None) -> list:
+    """The steps of the flow NAME (planned_flow's answer), [] for the generic walk or a flow that is gone."""
+    if not name:
+        return []
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError:
+        flows = []
+    found = next((list(f.get("steps") or []) for f in flows if f.get("name") == name), None)
+    if found is not None:
+        return found
+    mod = _load_ui_proof_suites()
+    if mod is None:
+        return []
+    try:
+        suites = mod.load_suites()
+    except Exception:  # noqa: BLE001
+        return []
+    suite = next((s for s in suites if s.get("name") == name), None)
+    if suite is None:
+        return []
+    try:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        return list(compiled.get("steps") or [])
+    except Exception:  # noqa: BLE001
+        return list(suite.get("steps") or [])
+
+
+def planned_galleries(repo: Path, changed: list[str]) -> list[str]:
+    """Targeted `*.gallery.ts(x)` entries that mount CHANGED webview files (via scripts/cmux-next/proof_relevance.py).
+    Stored in `plan.galleries` so sparse CI publish jobs can report targeted galleries without checking out webviews/src."""
+    if not changed:
+        return []
+    script = HERE / "proof_relevance.py"
+    if not script.is_file():
+        return []
+    try:
+        mod = sys.modules.get("hot_verify_proof_relevance")
+        if mod is None or Path(getattr(mod, "__file__", "")) != script:
+            spec = importlib.util.spec_from_file_location("hot_verify_proof_relevance", script)
+            if spec is None or spec.loader is None:
+                return []
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["hot_verify_proof_relevance"] = mod
+            spec.loader.exec_module(mod)
+        return [entry["path"] for entry in mod.discover_galleries(list(changed), repo_root=repo)]
+    except Exception:  # noqa: BLE001 - optional advisory planner metadata
+        return []
+
+
+def video_refusal(flow: dict | None, no_video: bool) -> str | None:
+    """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
+    before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
+    no video and no GIF (--no-video)" at the end of a whole look)."""
+    if flow is None or not no_video:
+        return None
+    return (f"flow {flow['name']}: a flow's proof is its before and after video and GIF, and --no-video records "
+            "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
+
+
+def state_flow(path: str, steps: list, kit) -> dict | None:
+    """A --state that sets "compare": true, as a flow: its steps run on NIGHTLY's copy before the change goes in and
+    again after it, each pass recorded as flow/before.mp4 and flow/after.mp4 (flow_pass), so a fix whose settled
+    screen is the same before and after (a bounce, a jump, a shift) still shows as a change in motion. cmux#81320
+    (2026-12-12) took a composer-newline transcript bounce from ~23 px to 0.7 px; its --state steps ran only with the
+    change in, and its look read "the after frames are the same as before". The state's own recording steps are
+    dropped (the pass records the window, and CuaDriver runs one recording at a time); its "cleanup" steps run after
+    each pass. Needs the capture kit (its Recorder records the passes); else None and the state runs once, after."""
+    if kit is None:
+        return None
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict) or data.get("compare") is not True:
+        return None
+    kept = [step for step in steps if not (isinstance(step, dict) and "recording" in step)]
+    if not kept:
+        raise Usage(f"--state {path}: \"compare\": true runs the steps before and after the change, and every step "
+                    "is a recording step (each pass records the window itself): add the steps to compare")
+    cleanup = data.get("cleanup")
+    return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
+
+
+def _compile_host_world_suite(mod, suite: dict, selected_entry: dict, kit, scratch: Path, info: dict, *,
+                              explicit: bool = False):
+    """Materialize a Host-World suite's deterministic fixture, compile its flow.json, and validate against kit."""
+    suite_name = suite["name"]
+    matched_paths = list(selected_entry.get("matched_paths") or [])
+    hw_dir = scratch / "host-world" / suite_name
+    try:
+        fixture_manifest = mod.materialize_fixture(suite, hw_dir)
+        compiled = mod.suite_to_flow(suite, fixture_manifest)
+        flow_path = hw_dir / "flow.json"
+        flow_path.write_text(json.dumps(compiled, indent=2) + "\n", encoding="utf-8")
+    except Exception as error:  # noqa: BLE001 - fall back cleanly instead of crashing look
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    hw_meta = {
+        "suite": suite_name,
+        "title": suite.get("title", suite_name),
+        "fixture_id": fixture_manifest.get("fixture_id"),
+        "fixture_digest": fixture_manifest.get("digest_sha256"),
+        "backend": suite.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "flow_path": str(flow_path),
+        "explicit": bool(explicit),
+    }
+    raw_steps = list(compiled.get("steps") or [])
+    cleanup = list(compiled.get("cleanup") or [])
+    unsupported = mod.unsupported_native_actions([*raw_steps, *cleanup]) if hasattr(mod, "unsupported_native_actions") else []
+    if unsupported:
+        reason = ", ".join(unsupported)
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["steps_source"] = (f"generic walk: host-world suite {suite_name} uses conceptual actions "
+                                f"not supported natively ({reason})")
+        info["host_world_skipped"] = f"conceptual actions not supported natively ({reason})"
+        return None, load_steps(None, kit), info
+    if kit is None:
+        kit_kinds = sorted({
+            *(compiled.get("kit_step_kinds") or []),
+            *{
+                next((k for k in step if k not in ("name", "record")), "?")
+                for step in raw_steps
+                if isinstance(step, dict)
+            } - BUILTIN_RUN_STEP_KINDS,
+        })
+        if kit_kinds or cleanup:
+            reason = ", ".join(kit_kinds) if kit_kinds else "cleanup"
+            info["name"], info["matched_paths"] = suite_name, matched_paths
+            info["steps_source"] = (f"generic walk: host-world suite {suite_name} needs the capture kit for its "
+                                    f"{reason} steps")
+            info["host_world_skipped"] = f"needs capture kit ({reason})"
+            return None, load_steps(None, kit), info
+        info.update(
+            name=suite_name,
+            matched_paths=matched_paths,
+            steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+            host_world=hw_meta,
+        )
+        return None, raw_steps, info
+
+    try:
+        steps = kit.validate({"steps": raw_steps})
+    except (ValueError, KeyError, TypeError) as error:
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: the capture kit refused its steps: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    flow = {
+        "name": suite_name,
+        "suite": suite_name,
+        "title": compiled.get("title", suite_name),
+        "why": compiled.get("why", ""),
+        "backend": compiled.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "compare": bool(compiled.get("compare", True)),
+        "host_world_env": dict(compiled.get("host_world_env") or {}),
+        "steps": steps,
+        **({"cleanup": cleanup} if cleanup else {}),
+    }
+    info.update(
+        name=suite_name,
+        matched_paths=matched_paths,
+        steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+        host_world=hw_meta,
+    )
+    return flow, steps, info
+
+
+def _state_host_world_meta(state_path: str) -> dict | None:
+    """Extract Host-World metadata when --state points directly at a compiled `cmux.host-world-flow.v1` JSON."""
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != "cmux.host-world-flow.v1" or not data.get("suite"):
+        return None
+    env = data.get("host_world_env") if isinstance(data.get("host_world_env"), dict) else {}
+    return {
+        "suite": str(data["suite"]),
+        "title": str(data.get("title") or data["suite"]),
+        "fixture_digest": env.get("CMUX_HOST_WORLD_DIGEST"),
+        "backend": str(data.get("backend") or "host-world-native"),
+        "fps": int(data.get("fps") or 120),
+        "flow_path": str(Path(state_path).resolve()),
+        "explicit": True,
+    }
+
+
+def choose_flow(args, planned: dict, kit, scratch: Path):
+    """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
+    {name, matched_paths, steps_source, gif, errors, host_world?}. --state's steps win; else explicit --suite NAME;
+    else the legacy look-flow whose paths match what the change touches (look_flow.select); else a path-matched
+    Host-World scenario suite (ui_proof_suites.plan_suites); else the generic walk. A broken flow file, or a flow the
+    capture kit's validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
+    info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
+    if args.state:
+        info["steps_source"] = "--state"
+        steps = load_steps(args.state, kit)
+        flow = state_flow(args.state, steps, kit)
+        if flow is not None:
+            info.update(name=flow["name"], steps_source="--state, before and after")
+        hw_meta = _state_host_world_meta(args.state)
+        if hw_meta is not None:
+            info["host_world"] = hw_meta
+        return flow, (flow["steps"] if flow else steps), info
+
+    explicit_suite = getattr(args, "suite", None)
+    if explicit_suite:
+        mod, suite, selected = select_host_world_suite(list(planned.get("changed") or []), suite_name=explicit_suite)
+        return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=True)
+
+    try:
+        flows = look_flow.load_flows()
+    except look_flow.FlowError as error:
+        info["errors"].append(f"look-flows: {error}")
+        return None, load_steps(None, kit), info
+    changed = list(planned.get("changed") or [])
+    flow, paths = look_flow.select(flows, changed)
+    if flow is None:
+        mod, suite, selected = select_host_world_suite(changed)
+        if suite is not None and selected is not None:
+            return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=False)
+        return None, load_steps(None, kit), info
+    steps = look_flow.materialize(flow["steps"], scratch / "look-fixture.png")
+    if kit is None:
+        needs = sorted({next((k for k in step if k not in ("name", "record")), "?") for step in steps}
+                       - set(STEP_KINDS))
+        if needs:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["steps_source"] = (f"generic walk: flow {flow['name']} needs the capture kit for its "
+                                    f"{', '.join(needs)} steps")
+            return None, load_steps(None, kit), info
+    else:
+        try:
+            steps = kit.validate({"steps": steps, **({"engine": flow["engine"]} if flow.get("engine") else {})})
+        except (ValueError, KeyError, TypeError) as error:
+            info["name"], info["matched_paths"] = flow["name"], paths
+            info["errors"].append(f"flow {flow['name']}: the capture kit refused its steps: {str(error)[:300]}")
+            return None, load_steps(None, kit), info
+    look_flow.fixture_png(scratch / "look-fixture.png")
+    info.update(name=flow["name"], matched_paths=paths, steps_source=f"look-flows/{flow['name']}.json")
+    return flow, steps, info
+
+
+# The start both sides of a look with no route take (cmux#82857, 2026-12-14): a launch lands on Chief Home or on
+# workspace-1's New Tab page (cmux-window-rules launch.rs fresh_landing), and the head's fresh copy and NIGHTLY's
+# need not land alike, so a look shot two different screens and read the launch's difference as the change's. These
+# steps make the sidebar Chief plus workspace-1 and show a New Tab page whatever the launch opened: a bulk close never
+# closes the home workspace (layout_bulk.rs).
+LOOK_START = [
+    {"cmux": ["workspace", "create", "--empty", "--focus", "--name", "look-start"], "wait": 1.5},
+    {"cmux": ["workspace", "look-start", "close", "--others"], "wait": 1.0},
+    {"cmux": ["workspace", "look-start", "rename", "workspace-1"], "wait": 0.5},
+    {"cmux": ["tab", "new-page"], "wait": 2.0},
+]
+
+
+def route_plan(planned: dict, flow_info: dict, read=None, registry: dict | None = None) -> tuple[list[dict], dict]:
+    """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
+    scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
+    {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
+    chat change shot Chief (Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other").
+    A flow or --state steps file names its own screens and starts from the launch, so it keeps the launch screen."""
+    info = {"id": None, "matched_paths": [], "arrived": False, "note": None, "passes": []}
+    if not str(flow_info.get("steps_source") or "").startswith("generic walk"):
+        info["note"] = f"the steps ({flow_info.get('steps_source')}) name their own screens"
+        return [], info
+    try:
+        table = ui_routes.load()
+        entry, target, paths = ui_routes.pick_target(table, list(planned.get("changed") or []))
+        if entry is None or target is None:
+            info.update(id="look-start", note="no ui goto route shows the change's paths: both sides start from the "
+                        "same screen (Chief plus workspace-1, on a New Tab page)")
+            return list(LOOK_START), info
+        if entry["id"] == "settings":
+            surfaced = settings_route(planned, paths, info, read, target, registry)
+            if surfaced is not None:
+                return surfaced
+        shown, steps, skipped = ui_routes.expand(table, target)
+    except ui_routes.RouteError as error:
+        info["note"] = f"ui goto routes: {error}"
+        return [], info
+    info.update(id=shown, matched_paths=paths[:20])
+    if skipped:
+        info["debug_only"] = skipped  # a NIGHTLY copy is a release build: no debug.* fixtures
+    if entry["id"] == ui_routes.CHIEF:
+        info.update(arrived=True, note="Chief Home is the change's screen, and a launch opens it")
+        return [], info
+    return steps, info
+
+
+def settings_route(planned: dict, paths: list[str], info: dict, read, target: str, registry: dict | None = None):
+    """The steps to the Settings page the change draws (ui_routes.settings_surface, from the Settings page registry)
+    and the route record with its `surface` {category, title, setting, row, name}; None to take the file-name hint
+    variant TARGET names. A Settings change no page can be named for records `unreached`, the loud reason the record
+    fails with (ui_proof_verdict.py surface_problem), and takes no steps. Leo, 2026-12-15, on cutting the gate's noise:
+    cmux#83006's look clicked Settings, landed on General, shot the same pixels twice and posted nothing."""
+    try:
+        surface = ui_routes.settings_surface(list(planned.get("changed") or []), read or (lambda _path: None),
+                                             registry=registry)
+    except ui_routes.RouteError as error:
+        surface = {"category": None, "why": str(error)}
+    info["matched_paths"] = paths[:20]
+    if surface.get("category") is None:
+        if target != "settings":
+            info["note"] = f"no Settings page from the registry ({surface['why']}): the file-name hint {target}"
+            return None
+        name = "the Settings page this change draws"
+        info.update(id="settings", surface={"name": name, "why": surface["why"]}, note=surface["why"],
+                    unreached=ui_routes.surface_unreached(name, surface["why"]))
+        return [], info
+    name = f"Settings > {surface['title']}"
+    info.update(id=f"settings/{surface['category']}", surface={**surface, "name": name},
+                note=f"{name} ({surface['how']}: {surface['setting']})")
+    return ui_routes.surface_steps(surface), info
+
+
+SETTINGS_SCHEMA = "schemas/settings/settings-schema.json"
+
+
+def head_registry(repo: Path, planned: dict) -> dict | None:
+    """The Settings page registry as the change has it (SETTINGS_SCHEMA at its head, else its fork or base), None
+    when no commit's copy reads. A fleet look's engine is an export of hot-verify's own scripts, with no schemas/:
+    the engine's copy named no page, cmux#84001's look (step eff21763, 2026-12-15) recorded "no Settings page
+    registry" and shot the main window, and cmux#83006's (step e02188b8) fell back to a file-name hint."""
+    for ref in dict.fromkeys(r for r in (planned.get("head"), planned.get("fork"), planned.get("base")) if r):
+        try:
+            text = git(repo, "show", f"{ref}:{SETTINGS_SCHEMA}", check=False)
+        except (OSError, subprocess.SubprocessError, LookError, Usage):
+            continue
+        if not text:
+            continue
+        try:
+            return ui_routes.settings_registry(Path(f"{ref[:12]}:{SETTINGS_SCHEMA}"), text=text)
+        except ui_routes.RouteError:
+            continue
+    return None
+
+
+def unreached_refusal(route: dict) -> str | None:
+    """The loud reason a look stops before it launches a copy: the route names the change's surface and no step
+    reaches it (ui_routes.surface_unreached). Shots of another screen would read "not visible", which blames the
+    change for the look's miss (cmux#84001, 2026-12-15: "captures-identical" on the main window)."""
+    said = (route or {}).get("unreached")
+    return str(said) if said else None
+
+
+def web_pages(changed: list[str]) -> list[str]:
+    """The pages (webviews/src/pages/NAME/) the change's paths draw."""
+    return sorted({p.split("/")[3] for p in changed or [] if p.startswith("webviews/src/pages/") and p.count("/") >= 4})
+
+
+# The bundled pages of a cmux NEXT .app, and the same folder in a published bundles root (web-overlay.sh APP_PAGES, PAGES).
+APP_PAGES = "Contents/Resources/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages"
+BUNDLE_PAGES = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages"
+# Close the tab the route opened: the copy's page loaded NIGHTLY's bundle before the swap, and a reopened tab is a new
+# page, which loads what the overlay holds.
+REOPEN = [{"cmux": ["action", "run", "closeTab"], "wait": 1.0}]
+
+
+def page_chunks(index: Path) -> set[str]:
+    """The script and style files a page's index.html names (its hashed chunk names), empty when unread."""
+    try:
+        text = index.read_text(errors="replace")
+    except OSError:
+        return set()
+    return set(re.findall(r'(?:src|href)="[^"]*?([A-Za-z0-9_.-]+-[A-Za-z0-9]{6,}\.(?:js|css))"', text))
+
+
+def swap_proof(asked: list[str], page: str, bundles: Path, app: Path) -> dict:
+    """Whether the copy shows PAGE from the head's web: {"ok", "why"?, ...}. ASKED is what the copy asked the page
+    log's server for since the install (look_page_log.Sink.asked_since): the server answers 404, so the copy takes
+    each file from the overlay, and the names it asks for are the bundle it draws. BUNDLES is the installed bundles
+    root, APP the copy's app. Fails, naming it, when the head's page is NIGHTLY's own bundle, when the copy never
+    loaded the page again after the install, or when it asked only for NIGHTLY's chunks. cmux#83006's look (step
+    e02188b8, 2026-12-15) opened Settings > Appearance before the swap and shot it after with NIGHTLY's dropdown:
+    the reloaded overlay held the new tiles (its look with click-through steps showed them), the open page did not."""
+    mine = page_chunks(bundles / BUNDLE_PAGES / page / "index.html")
+    nightly = page_chunks(app / APP_PAGES / page / "index.html")
+    if mine and mine == nightly:
+        return {"ok": False, "page": page,
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (the head's pages/{page} names "
+                       f"NIGHTLY's own chunks, {', '.join(sorted(mine)[:2])}): the look cannot show the change"}
+    paths = [p.split("?")[0] for p in asked]
+    document = any(p.rstrip("/") in (f"/{page}", f"/{page}/index.html") for p in paths)
+    names = {p.rsplit("/", 1)[-1] for p in paths}
+    theirs, ours = sorted(names & (nightly - mine)), sorted(names & (mine - nightly))
+    if not document:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: the copy never loaded pages/{page} again after the install (it asked "
+                       f"its page server {len(paths)} times since, never for /{page}/): its shots would show "
+                       "NIGHTLY's bundled page"}
+    if theirs and not ours:
+        return {"ok": False, "page": page, "asked": len(paths),
+                "why": f"web swap did not take: served bundle hash == NIGHTLY's (pages/{page} loaded NIGHTLY's "
+                       f"{', '.join(theirs[:2])}, none of the head's {len(mine)} chunks)"}
+    return {"ok": True, "page": page, "asked": len(paths), "head_chunks": ours[:4]}
+
+
+def change_lines(repo: Path, planned: dict):
+    """READ(path) for settings_surface: the lines the change adds to PATH (a new file's whole text), None unread."""
+    start = planned.get("fork") or planned.get("base")
+
+    def read(path: str) -> str | None:
+        if not start or not planned.get("head"):
+            return None
+        try:
+            diff = git(repo, "diff", "--no-renames", "-U0", start, planned["head"], "--", path, check=False)
+        except (OSError, subprocess.SubprocessError, LookError):
+            return None
+        lines = [line[1:] for line in (diff or "").splitlines() if line.startswith("+") and not line.startswith("+++")]
+        return "\n".join(lines) or None
+    return read
+
+
+# action.run answers after about 2 s while the action goes on: {"error": {"code": "timeout", "data": {"state":
+# "in_progress", "not_run": false, ...}}}. That step was taken, not failed. cmux#79690 (2026-12-11, 12-12): the
+# agent-chat route's `workspace new --focus` answered so, arrive() stopped, and three looks shot Chief Home.
+IN_PROGRESS = (re.compile(r'"code"\s*:\s*"timeout"'), re.compile(r'"state"\s*:\s*"in_progress"'),
+               re.compile(r'"not_run"\s*:\s*false'))
+IN_PROGRESS_SETTLE = 8.0
+
+
+def still_running(said: str) -> bool:
+    """Whether SAID (a step's error reply) says the app took the step and is still running it."""
+    return all(p.search(said or "") for p in IN_PROGRESS)
+
+
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
+    """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
+    fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest.
+
+    ENV is the environment the copy was launched with (a kit look's prepare_kit_home env), else the side's. The
+    daemon's socket directory is scoped by HOME (cmux-daemon-launch-core runtime_scope): a kit copy runs on
+    capture/home, so a route step under the look's own HOME dialed another scope's socket and answered "no cmux
+    session is running" (cmux#74932 and about 15 other PRs, 2026-12-12: the look shot Chief Home)."""
+    cli = side.app() / "Contents/Resources/bin/cmux"
+    env = dict(env) if env is not None else {**os.environ, **side.env()}
+    done = []
+    for step in steps:
+        started = time.monotonic()
+        name = step.get("rpc") or " ".join(step.get("cmux") or [])
+        try:
+            if step.get("rpc"):
+                answer = control_settings.send(lambda m, p: rpc(sock, m, p), step["rpc"], step.get("params") or {})
+                ok, said = "error" not in answer, json.dumps(answer.get("error"), default=str)[:300]
+                running = not ok and still_running(json.dumps(answer, default=str))
+            else:
+                ran = subprocess.run([str(cli), "--app-socket", sock, *step["cmux"]], capture_output=True, text=True,
+                                     timeout=STEP_SECONDS, env=env)
+                ok, said = ran.returncode == 0, (ran.stderr or ran.stdout)[-300:].strip()
+                running = not ok and still_running(f"{ran.stdout}\n{ran.stderr}")
+        except (OSError, ValueError, LookError, subprocess.SubprocessError) as error:
+            ok, said, running = False, str(error)[:300], False
+        if running:
+            ok = True  # the app took the step and is still doing it: wait it out below, never stop the route here
+        done.append({"step": name, "ok": ok, "ms": round((time.monotonic() - started) * 1000),
+                     **({"in_progress": True} if running else {}), **({} if ok else {"error": said})})
+        if not ok:
+            break
+        time.sleep(min(float(step.get("wait") or 0) + (IN_PROGRESS_SETTLE if running else 0), MAX_WAIT))
+    got = bool(done) and all(d["ok"] for d in done)
+    info["passes"].append({"stage": stage, "ok": got, "steps": done})
+    info["arrived"] = all(p["ok"] for p in info["passes"])
+    if not got:
+        info["note"] = f"{stage}: {done[-1]['step']} failed: {done[-1].get('error')}" if done else f"{stage}: no steps"
+    return got
+
+
+def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> list[dict]:
+    """The flow's STEPS once on the copy (STAGE "before" or "after"), recorded as out/flow/STAGE.mp4 (the copy's window)
+    and STAGE.gif, its shots as out/flow/STAGE-NAME.png, then the flow's cleanup steps (the copy as the next pass
+    needs it). Returns the steps' results; what went wrong goes in info["errors"]."""
+    out, kit, pid = ctx["out"], ctx["kit"], ctx["pid"]
+    work = ctx["scratch"] / f"flow-{stage}"
+    folder = out / "flow"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = None
+    if not ctx["no_video"]:
+        video = Video(folder, kit, stage, sock=ctx["sock"])
+        try:
+            video.start(pid)
+        except LookError as error:
+            info["errors"].append(f"flow {stage} video: {error}")
+            video = None
+    results: list[dict] = []
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        results = run_kit_steps(kit, steps, pid, ctx["sock"], ctx["app"], work, env=ctx["env"],
+                                prepared=ctx["prepared"])
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        info["errors"].append(f"flow {stage} steps: {type(error).__name__}: {str(error)[:300]}")
+    finally:
+        mp4 = None
+        if video is not None:
+            try:
+                mp4 = video.stop()
+            except LookError as error:
+                info["errors"].append(f"flow {stage} video: {error}")
+            if video.running:
+                video.abandon()
+            info.setdefault("video", {})[stage] = video.facts
+            if mp4 is not None and not video.facts.get("window"):
+                # A clip that is still the whole display shows what else runs on that Mac: never shipped.
+                mp4.unlink(missing_ok=True)
+                mp4 = None
+                info["errors"].append(f"flow {stage} video: withheld, it is not the copy's window alone "
+                                      f"({video.facts.get('display', 'unknown')})")
+        if mp4 is not None:
+            pending_gifs = ctx.get("pending_gifs")
+            if isinstance(pending_gifs, list):
+                pending_gifs.append((stage, mp4, folder / f"{stage}.gif"))
+            else:
+                why = make_flow_gif(mp4, folder / f"{stage}.gif")
+                if why is not None:
+                    info["errors"].append(f"flow {stage} gif: {why}")
+                else:
+                    info["gif"] = True
+        elif video is None and ctx["no_video"]:
+            info["errors"].append(f"flow {stage}: no video and no GIF (--no-video)")
+    for index, entry in enumerate(results):
+        if entry.get("ok") is False:
+            info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
+                                  f"{step_failure_note(entry.get('answer'))}")
+    if len(results) < len(steps):
+        info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
+    shots = work / "steps"
+    for png in sorted(shots.glob("*.png")) if shots.is_dir() else []:
+        os.replace(png, folder / f"{stage}-{png.name}")
+    for entry in results:
+        if entry.get("shot"):
+            entry["shot"] = f"flow/{stage}-{Path(entry['shot']).name}"
+    if flow.get("cleanup"):
+        try:
+            cleanup_steps = kit.validate({"steps": flow["cleanup"]})
+            cleanup_results = run_kit_steps(kit, cleanup_steps, pid, ctx["sock"], ctx["app"],
+                                            work / "cleanup", env=ctx["env"], prepared=ctx["prepared"])
+            for index, entry in enumerate(cleanup_results):
+                if entry.get("ok") is False:
+                    info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
+                                          f"{step_failure_note(entry.get('answer'))}")
+            if len(cleanup_results) < len(cleanup_steps):
+                info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            info["errors"].append(f"flow {stage} cleanup: {str(error)[:300]}")
+    return results
+
+
+FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI", "muse": "Muse Code"}
+# The test agent's FAKE_STABLE_IDS seed: it names each cmux message id by its order in the chat, so a flow's before
+# and after passes echo the same text and their shots differ only by the change (cmux#74932, 2026-12-14: the two
+# passes' shots differed in the daemon's random msg_ ids alone).
+LOOK_ID_SEED = "look"
+
+
+def fake_chat_state(steps: list, scratch: Path, state: str | None = None, flow: dict | None = None) -> str | None:
+    """Bind every chat, including compare cleanup, to the isolated test agent.
+
+    The capture kit installs one profile. Both --state and path-selected flows must use it even when
+    called without a wrapper. Keep the scenario's switches and the original state file intact.
+    """
+    all_steps = [*steps, *((flow or {}).get("cleanup") or [])]
+    chats = [s["chat"] for s in all_steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    if not chats:
+        return state
+    data = json.loads(Path(state).read_text()) if state else {}
+    spec = data.get("fakeHarness", (flow or {}).get("fakeHarness"))
+    if spec is None or spec is False:
+        named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                      and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", c["harness"])), "claude")
+        spec = {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()), "family": named}
+    elif spec is True:
+        spec = {}
+    if not isinstance(spec, dict) or not isinstance(spec.get("env", {}), dict):
+        raise Usage("fakeHarness must be a boolean or an object with optional env settings")
+    # Match the kit's default id for fakeHarness: true and preserve explicit seeds.
+    named = spec.get("id", "fake")
+    for chat in chats:
+        chat["harness"] = named
+    # Built-in flows use a provider id for the look of that provider, even with a synthetic agent.
+    if not state and named in FAKE_CHAT_NAMES:
+        spec = {"name": FAKE_CHAT_NAMES[named], "family": named, **spec}
+    fake = {**spec, "id": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED, **spec.get("env", {})}}
+    path = scratch / "fake-chat-state.json"
+    path.write_text(json.dumps({"fakeHarness": fake, "tunables": data.get("tunables")}))
+    return str(path)
+
+
 def look(args, repo, planned, side, the_app, out, receipt, phases, began, built: bool = False) -> int:
     kit = load_kit(args.kit)
-    steps = load_steps(args.state, kit)
+    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
+    flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    home_state = fake_chat_state(steps, scratch, args.state, flow) if kit is not None else args.state
+    refused = video_refusal(flow, getattr(args, "no_video", False))
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise Usage(refused)
+    receipt["flow"] = flow_info
+    if isinstance(flow_info.get("host_world"), dict):
+        receipt["host_world"] = flow_info["host_world"]
+    route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned),
+                                               registry=head_registry(repo, planned))
+    refused = unreached_refusal(receipt["route"])
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        receipt["errors"].append(refused)
+        log(refused)
+        return finish(out, receipt, phases, began, EXIT_FAILED)
+    surface = receipt["route"].get("surface") or {}
+    if surface.get("category") and flow is None and kit is None and not args.state:
+        # The route opened the change's Settings page: its shot is the walk (the generic walk's New Tab and bare
+        # Settings would leave that page).
+        steps = [{"shot": "settings-" + re.sub(r"[^a-z0-9-]", "-", str(surface["category"]).lower())[:40]}]
+    # Steps that name shots run on both copies, before and after the change, each before its theme pair: the
+    # step shots are then a before/after pair the record diffs (before/steps/NAME.png against steps/NAME.png). Before
+    # this they ran on the after copy alone, the record diffed only the theme pair, which a click-through had left on
+    # another screen, and a look on the right page read "no change" (cmux#83006's steps/appearance-theme.png showed
+    # the new tiles; 2026-12-15).
+    paired = flow is None and kit is None and any(isinstance(s, dict) and "shot" in s for s in steps)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
     rules = rules_for(repo)
     src_tree = resolve_tree(planned, args.source)
-    scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     video = None
     prepared = None
     step_env = None
     page_log = None
+    look_web_prefetch: LookWebPrefetch | None = None
+    pending_gifs: list[tuple[str, Path, Path]] = []
+    gif_pool: concurrent.futures.ThreadPoolExecutor | None = None
+    gif_futures: list[tuple[str, concurrent.futures.Future]] = []
+    bc_cache: baseline_cache.BaselineCache | None = None
+    bc_key: baseline_cache.BaselineCacheKey | None = None
+    before_cache_stored = False
+    bc_telemetry: dict = {}
+
+    def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
+        """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        if (not getattr(args, "reuse_side", False) or kit is not None or built_app is not None
+                or bool(host_world_launch_args(args.state or hw_flow_path, hw_env))):
+            return None
+        if planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []):
+            return None
+        if not side.exists():
+            return None
+        state = side.state()
+        if state.get("look_app") != app_info(app) or state.get("look_engine") != engine:
+            return None
+        if state.get("look_mutated_binary"):
+            return None
+        pid = side.running_pid()
+        if pid is None:
+            return None
+        sock = control_socket(pid, side.socket())
+        if not sock:
+            return None
+        # Clear any web overlay or dev server from the prior look so before shots see clean base app.
+        with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
+            subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                           capture_output=True, text=True, timeout=60)
+        if isinstance(getattr(shoot, "sockets", None), dict):
+            shoot.sockets[pid] = sock
+        repaint = Repaint(shoot, pid, scratch)
+        repaint.wait("warm side reset", REPAINT_THEME)
+        receipt["side_reused"] = True
+        return pid, sock, repaint
 
     def copy_of(app: Path):
-        """A fresh side copy of APP, launched: its pid, control socket and repaint watch."""
+        """A fresh side copy of APP, launched (or reused when --reuse-side matches): pid, socket, repaint."""
         nonlocal prepared, step_env
+        reused = reusable_running_look(app)
+        if reused is not None:
+            return reused
         if side.exists():
             errors = side.stop()
             if errors:
@@ -2472,7 +4878,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, args.state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(
+                kit,
+                home_state,
+                repo,
+                planned["head"],
+                side,
+                engine,
+                flow_fake=None if args.state else (flow or {}).get("fakeHarness"),
+            )
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
@@ -2480,7 +4894,13 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["ffi_baseline"] = apply_ffi_baseline(rules, planned, side)
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
-        launch_args = ["--shown", *kit_launch_args(step_env)] if kit is not None else []
+        launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        hw_args = host_world_launch_args(args.state or hw_flow_path, hw_env)
+        if hw_args:
+            cut = launch_args.index("--") if "--" in launch_args else len(launch_args)
+            launch_args = [*launch_args[:cut], *hw_args, *launch_args[cut:]]
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
@@ -2488,7 +4908,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
+        if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
+            shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
+        side.remember(look_app=app_info(app), look_engine=engine,
+                      look_mutated_binary=bool(planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []) or built_app is not None))
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
         return pid, sock, repaint
@@ -2502,22 +4926,224 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             built_app = real_app(args.head_app)
             if built_app is None:
                 raise LookError(f"--head-app {args.head_app} is not an app")
+        elif built and getattr(args, "prebuilt_fleet_app", None):
+            # A caller (cmuxterm-hq's hot-verify kit) built the head's fleet app already, outside its cache lock.
+            built_app = real_app(args.prebuilt_fleet_app)
+            if built_app is None:
+                raise LookError(f"--prebuilt-fleet-app {args.prebuilt_fleet_app} is not an app")
         elif built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
                 built_app = build_swift_app(repo, planned, args.source, scratch)
-        with phases("side"):
-            pid, sock, repaint = copy_of(the_app)
-        with phases("before"):
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # The first theme may be the one the copy has: only a later switch must show a change.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
-                shoot(pid, out / "before" / f"{mode}.png")
-                repaint.saw(out / "before" / f"{mode}.png")
+        if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
+            look_web_prefetch = LookWebPrefetch(planned)
+
+        nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
+        app_version = str((receipt.get("app") or {}).get("version") or "")
+        paired_shot_names = [str(s["shot"]) for s in steps if isinstance(s, dict) and s.get("shot")] if paired else []
+        want_flow_video = bool(flow is not None and not args.no_video)
+        bc_bypass = baseline_cache.bypass_reason(
+            nightly_sha=nightly_sha_raw,
+            fresh_before=bool(getattr(args, "fresh_before", False)),
+            readback=bool(getattr(args, "readback", False)),
+            ffi_baseline=bool(planned.get("ffi_baseline")),
+            custom_base=bool(planned.get("custom_base")),
+        )
+        state_sha = ""
+        if bc_bypass is None and args.state:
+            try:
+                state_sha = baseline_cache.file_sha256(Path(args.state))
+            except OSError:
+                bc_bypass = "unreadable-state"
+        bc_cache: baseline_cache.BaselineCache | None = None
+        bc_key: baseline_cache.BaselineCacheKey | None = None
+        before_cached = False
+        before_cache_stored = False
+        bc_telemetry: dict = {
+            "enabled": baseline_cache.cache_enabled() and bc_bypass not in ("disabled", "fresh-before"),
+            "hit": False,
+            "stored": False,
+            "bypass_reason": bc_bypass,
+            "key": None,
+            "nightly_sha": nightly_sha_raw,
+            "saved_before_run": False,
+            "skipped_before_app_launch": False,
+        }
+        if bc_bypass is None:
+            hw_meta = flow_info.get("host_world") if isinstance(flow_info.get("host_world"), dict) else {}
+            geom = baseline_cache.detect_display_geometry(main_display_points_fn=main_display_points)
+            bc_key = baseline_cache.build_cache_key(
+                nightly_sha=nightly_sha_raw,
+                app_version=app_version,
+                flow_id=flow.get("name") if isinstance(flow, dict) else None,
+                suite_name=hw_meta.get("suite"),
+                fixture_digest=hw_meta.get("fixture_digest"),
+                route_id=receipt["route"].get("id"),
+                route_steps=route_steps,
+                paired=paired,
+                paired_steps=steps if paired else (),
+                flow_steps=steps if flow is not None else (),
+                flow_cleanup=(flow.get("cleanup") or ()) if isinstance(flow, dict) else (),
+                want_flow_video=want_flow_video,
+                kit_mode=kit is not None,
+                state_sha=state_sha,
+                engine=engine,
+                theme_mode="light+dark",
+                themes=THEMES,
+                display_scale=geom["display_scale"],
+                display_points=geom["display_points"],
+                window_size=geom["window_size"],
+            )
+            bc_cache = baseline_cache.BaselineCache()
+            with phases("baseline-cache"):
+                restored = bc_cache.restore(
+                    bc_key,
+                    out,
+                    expected_paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    want_flow_video=want_flow_video,
+                )
+            bc_telemetry["key"] = bc_key.key
+            bc_telemetry["nightly_sha"] = bc_key.nightly_sha
+            if restored.hit:
+                before_cached = True
+                meta = restored.metadata
+                if route_steps and isinstance(meta.get("route_before_pass"), dict):
+                    receipt["route"].setdefault("passes", []).append(dict(meta["route_before_pass"]))
+                    receipt["route"]["arrived"] = all(p.get("ok") for p in receipt["route"]["passes"])
+                if paired and isinstance(meta.get("before_steps"), list):
+                    receipt["before_steps"] = list(meta["before_steps"])
+                if isinstance(meta.get("theme_readback_skipped_before"), list) and meta["theme_readback_skipped_before"]:
+                    receipt.setdefault("theme_readback_skipped", []).extend(meta["theme_readback_skipped_before"])
+                if flow is not None:
+                    if isinstance(meta.get("flow_before_video"), dict):
+                        flow_info.setdefault("video", {})["before"] = dict(meta["flow_before_video"])
+                    if want_flow_video:
+                        gif_path = out / "flow" / "before.gif"
+                        mp4_path = out / "flow" / "before.mp4"
+                        if gif_path.is_file() and gif_path.stat().st_size > 0:
+                            flow_info["gif"] = True
+                        elif mp4_path.is_file():
+                            pending_gifs.append(("before", mp4_path, gif_path))
+                bc_telemetry.update(
+                    hit=True,
+                    saved_before_run=True,
+                    skipped_before_app_launch=built_app is not None,
+                    restored_files=list(restored.restored_files),
+                    restore_ms=restored.restore_ms,
+                    source=restored.source or "local",
+                )
+                log(
+                    f"baseline cache HIT ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                    f"restored {len(restored.restored_files)} files in {restored.restore_ms:.1f} ms, "
+                    f"skipping before run" + (" and NIGHTLY app launch" if built_app is not None else "")
+                )
+            elif restored.corrupt_reason:
+                bc_telemetry["corrupt_fallback"] = True
+                bc_telemetry["corrupt_reason"] = restored.corrupt_reason
+                log(f"baseline cache FALLBACK ({bc_key.key}): {restored.corrupt_reason}; running fresh before")
+        receipt["baseline_cache"] = bc_telemetry
+
+        pid, sock, repaint = None, None, None
+        if not (before_cached and built_app is not None):
+            with phases("side"):
+                pid, sock, repaint = copy_of(the_app)
+        before_ok = True
+        flow_before_results: list[dict] | None = None
+        if not before_cached:
+            readback_before_start = len(receipt.get("theme_readback_skipped") or [])
+            with phases("before"):
+                try:
+                    if route_steps:
+                        arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
+                    if paired:
+                        receipt["before_steps"] = run_steps(steps, pid, sock, side.app(), out / "before", shoot)
+                    theme_pair("before", out, sock, pid, repaint, shoot, receipt, side=side)
+                except LookError as error:
+                    if built_app is None:
+                        raise
+                    # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
+                    # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
+                    # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
+                    before_ok = False
+                    # A pair showing one theme twice is gone already (theme_pair): never posted as before.
+                    receipt["before_skipped"] = str(error)[:600]
+                    receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
+                    log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
+
+        def flow_ctx() -> dict:
+            return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
+                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video,
+                    "pending_gifs": pending_gifs}
+
+        if not before_cached and flow is not None and before_ok:
+            # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
+            with phases("flow-before"):
+                flow_before_results = flow_pass("before", flow, steps, flow_info, flow_ctx())
+
+        if not before_cached and bc_cache is not None and bc_key is not None:
+            store_skip = None
+            if not before_ok:
+                store_skip = "before-failed"
+            elif receipt.get("errors"):
+                store_skip = "receipt-errors"
+            elif flow is not None and flow_info.get("errors"):
+                store_skip = "flow-before-errors"
+            elif route_steps and not receipt["route"].get("arrived"):
+                store_skip = "route-not-arrived"
+            elif paired and not all(
+                isinstance(s, dict) and s.get("ok", not s.get("error"))
+                for s in (receipt.get("before_steps") or [])
+            ):
+                store_skip = "before-steps-failed"
+            elif flow is not None and (
+                flow_before_results is None
+                or len(flow_before_results) < len(steps)
+                or any(r.get("ok") is False for r in flow_before_results)
+            ):
+                store_skip = "flow-before-incomplete"
+            if store_skip is None:
+                route_before_pass = next(
+                    (p for p in (receipt["route"].get("passes") or []) if p.get("stage") == "before"),
+                    None,
+                )
+                readback_notes = list((receipt.get("theme_readback_skipped") or [])[readback_before_start:])
+                before_meta = {
+                    **({"route_before_pass": route_before_pass} if route_before_pass else {}),
+                    **({"before_steps": receipt["before_steps"]} if paired and "before_steps" in receipt else {}),
+                    **({"flow_before_video": (flow_info.get("video") or {}).get("before")}
+                       if flow is not None and (flow_info.get("video") or {}).get("before") else {}),
+                    **({"theme_readback_skipped_before": readback_notes} if readback_notes else {}),
+                }
+                flow_shot_rels = [
+                    str(r["shot"]) for r in (flow_before_results or [])
+                    if isinstance(r, dict) and r.get("shot")
+                ]
+                stored = bc_cache.store(
+                    bc_key,
+                    out,
+                    metadata=before_meta,
+                    paired_shots=paired_shot_names,
+                    flow_active=flow is not None,
+                    flow_shots=flow_shot_rels,
+                    want_flow_video=want_flow_video,
+                )
+                if stored.stored:
+                    before_cache_stored = True
+                    bc_telemetry["stored"] = True
+                    bc_telemetry["stored_files"] = list(stored.stored_files)
+                    log(
+                        f"baseline cache STORED ({bc_key.key}, nightly {bc_key.nightly_sha[:12]}): "
+                        f"{len(stored.stored_files)} files"
+                    )
+                else:
+                    bc_telemetry["store_skipped_reason"] = stored.skip_reason
+                    log(f"baseline cache store skipped ({bc_key.key}): {stored.skip_reason}")
+            else:
+                bc_telemetry["store_skipped_reason"] = store_skip
         def start_video():
             with phases("video"):
-                started = Video(out, kit)
+                started = Video(out, kit, sock=sock)
                 try:
                     side.remember(recorder_pid=started.start(pid), recorder_name=started.name)
                 except LookError as error:
@@ -2533,6 +5159,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("apply"):
             if built_app is not None:
                 pid, sock, repaint = copy_of(built_app)
+                if route_steps:
+                    # A new copy launched on Chief Home again.
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})
@@ -2547,37 +5176,87 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 if not getattr(args, "no_page_log", False):
                     config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
                     page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
-                applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
+                installed = time.time()
+                applied["web"] = apply_web(
+                    rules, planned, src_tree, side, scratch, page_log=page_log,
+                    **({"prefetch": look_web_prefetch} if look_web_prefetch is not None else {}),
+                )
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
-                # and settle (a change the main window does not show waits out the bound).
+                # and settle. When a look flow is about to open its own fresh pane (no route_steps, sitting on Chief
+                # Home), polling Chief Home for 20s waiting for pixels to change wastes time; just wait for settle.
                 dev = applied["web"].get("how") == "dev server"
-                repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                if (flow is not None and not route_steps) or (before_cached and built_app is None and route_steps):
+                    repaint.wait("the web reload", REPAINT_FLOW_WEB, changed=False)
+                else:
+                    repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                page = str(receipt["route"].get("id") or "").split("/")[0]
+                if before_cached and built_app is None and route_steps:
+                    # Before was restored from cache, so the route tab was never opened on NIGHTLY's bundle:
+                    # navigate directly on the newly installed overlay before taking after shots.
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    if page in web_pages(planned.get("changed") or []) and page_log is not None and applied["web"].get("key"):
+                        proof = swap_proof(page_log.asked_since(installed), page,
+                                           cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                        applied["web"]["proof"] = proof
+                        if not proof["ok"]:
+                            receipt["applied"] = applied
+                            raise LookError(proof["why"])
+                elif (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
+                        and applied["web"].get("key")):
+                    # The route's page opened before the swap, on NIGHTLY's bundle: open it again, then prove the
+                    # copy drew it from the head's bundles before any after shot.
+                    arrive("after", REOPEN + route_steps, sock, side, receipt["route"], env=step_env)
+                    repaint.wait("the reopened page", REPAINT_WEB)
+                    proof = swap_proof(page_log.asked_since(installed), page,
+                                       cache_dir() / "web-bundles" / applied["web"]["key"], side.app())
+                    applied["web"]["proof"] = proof
+                    if not proof["ok"]:
+                        receipt["applied"] = applied
+                        raise LookError(proof["why"])
+            elif before_cached and built_app is None and route_steps:
+                # Non-web hot-swap (e.g. rust-only) with cached before: open the route on the after copy.
+                arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
+                repaint.wait("the route", REPAINT_THEME)
         receipt["applied"] = applied
         with phases("after"):
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # A new copy's first theme may be the one it launched in, as before's was.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
-                shoot(pid, out / "after" / f"{mode}.png")
-                repaint.saw(out / "after" / f"{mode}.png")
-                if index == 0:
-                    receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
-                    pushed = commit_time(repo, planned["head"])
-                    if pushed is not None:
-                        receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
-        if video is not None and video.recorder is not None and any("recording" in s for s in steps):
-            # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
+            def first_shot() -> None:
+                receipt["edit_to_visible_s"] = round(time.monotonic() - handed, 3)
+                pushed = commit_time(repo, planned["head"])
+                if pushed is not None:
+                    receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            if paired:
+                receipt["steps"] = run_steps(steps, pid, sock, side.app(), out, shoot)
+            # A new copy's first theme may be the one it launched in, as before's was. A pair that shows one theme
+            # twice is removed and the look is not looked; the steps below still run, so their shots come back.
+            theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
+                       first_changed=(built_app is None and not before_cached), tolerate=True, on_first=first_shot)
+        if video is not None and video.recorder is not None and not video.self_recording and (
+                flow is not None or any("recording" in s for s in steps)):
+            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
-            receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
-                                              env=step_env, prepared=prepared) if kit is not None
-                                else run_steps(steps, pid, sock, side.app(), out, shoot))
+            if paired:
+                pass  # taken with the after shots, as with the before ones
+            elif flow is not None:
+                receipt["steps"] = flow_pass("after", flow, steps, flow_info, flow_ctx())
+            else:
+                receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
+                                                  env=step_env, prepared=prepared) if kit is not None
+                                    else run_steps(steps, pid, sock, side.app(), out, shoot))
         if video is not None:
             video = stop_video(video, receipt, side, phases)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
+        if pending_gifs:
+            if not shutil.which("ffmpeg"):
+                with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
+                    swift_tool(HERE / "media/make-gif.swift")
+            gif_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(pending_gifs)))
+            gif_futures = [(stage, gif_pool.submit(make_flow_gif, mp4, gif_dest))
+                           for stage, mp4, gif_dest in pending_gifs]
         if video is not None and video.running:
             video.abandon()
         if page_log is not None and page_log.server is not None:
@@ -2591,17 +5270,42 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # The copy keeps running with no sink: web-dev.json names no server again, so its pages load the
                 # overlay with the app's own start check, as a look without a page log leaves them.
                 with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-                    subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
+                    subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
                                    capture_output=True, text=True, timeout=60)
-        if not args.watch:
+        keep_warm = (bool(getattr(args, "keep_side", False)) and kit is None and built_app is None
+                     and not planned.get("ffi_baseline") and "rust" not in (planned.get("layers") or []))
+        if not args.watch and not keep_warm:
             with phases("stop"):
                 receipt["errors"] += side.stop()
             if prepared is not None:
                 prepared.finish()
             shutil.rmtree(scratch, ignore_errors=True)
+        elif keep_warm and not args.watch:
+            # Leave the warm side copy running for subsequent --reuse-side looks after clearing the overlay.
+            with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                               capture_output=True, text=True, timeout=60)
+            shutil.rmtree(scratch, ignore_errors=True)
+            log(f"keeping warm side {side.name} running for --reuse-side")
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
-    looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
+        if gif_futures:
+            with phases("flow-gif"):
+                finish_flow_gifs(gif_futures, flow_info)
+        if gif_pool is not None:
+            gif_pool.shutdown(wait=True)
+        if (before_cache_stored and bc_cache is not None and bc_key is not None
+                and flow is not None and (out / "flow" / "before.gif").is_file()
+                and not any(str(e).startswith("flow before gif:") for e in (flow_info.get("errors") or []))):
+            if bc_cache.attach_file(bc_key, out, "flow/before.gif", metadata_updates={"flow_gif": True}):
+                if "flow/before.gif" not in (bc_telemetry.get("stored_files") or []):
+                    bc_telemetry.setdefault("stored_files", []).append("flow/before.gif")
+    if flow is not None and "steps" not in receipt:
+        flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
+    receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
+    step_pairs = paired and any((out / "before" / "steps" / p.name).is_file() for p in (out / "steps").glob("*.png"))
+    looked = "applied" in receipt and (step_pairs or all((out / "after" / f"{mode}.png").is_file()
+                                                         for mode in ("light", "dark")))
     return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
 
 
@@ -2704,8 +5408,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
-            check=False)
+        fetch_upstream(repo, f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}", check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
         commit = git(repo, "rev-parse", "--verify", "-q", f"{build['commit']}^{{commit}}", check=False)
@@ -2927,6 +5630,32 @@ def emit(result: dict, phases, began: float, code: int) -> int:
 RESOURCE_NOT_DATA = (".plist", ".entitlements", ".sh", ".py", ".dylib", ".so", ".a")
 
 
+def web_bundle_outputs() -> tuple:
+    """The web bundles every app build makes from the head's own sources (web-bundle-key.py OUTPUTS, read here so
+    the list stays one: build-web-bundles.sh, WebUpdateTree.swift and this engine). A committed copy of one is
+    rebuilt by the fleet's complete app build (cmux-build.sh runs build-web-bundles.sh --force), so it rides in
+    that app like the head's Swift. cmux#78596 regenerated only Native/OptChat/optchat-chief/inspector/index.html
+    (RFD 0048: a generated file), planned `Swift, resources or manifests` with no .swift path, and was refused a
+    look, so cmux/ui-proof held it pending while the NEXT nightly failed on the stale page."""
+    key = HERE / "web-bundle-key.py"
+    try:
+        tree = ast.parse(key.read_text())
+    except (OSError, SyntaxError):
+        return ()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "OUTPUTS" for t in node.targets):
+            try:
+                return tuple(str(item) for item in ast.literal_eval(node.value))
+            except ValueError:
+                return ()
+    return ()
+
+
+def web_bundle_output(path: str) -> bool:
+    """Whether PATH is a web bundle output (web_bundle_outputs) or a file inside one."""
+    return any(path == out or path.startswith(out.rstrip("/") + "/") for out in web_bundle_outputs())
+
+
 def bundled_resource(path: str) -> bool:
     """Whether PATH is a data file the complete app bundles from a Resources/ folder (a theme file, an image, a
     JSON table). cmux#47278 changed only Resources/theme-files/*.json (Rust and web beside it): its plan named
@@ -2934,6 +5663,39 @@ def bundled_resource(path: str) -> bool:
     parts = path.split("/")
     return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+# The source trees of the helpers the app's Xcode project builds from source and bundles (Native/DiffSidecar,
+# Native/OptChat: $(SRCROOT) inputs, hot-apply.py bundled_inputs, so the plan names them under `Swift, resources or
+# manifests`).
+HELPER_SOURCE_ROOTS = ("Native/",)
+
+
+# The app packages every app build copies into the bundle (build-web-bundles.sh runs sync-app-runtime.sh --store:
+# first-party-apps/<name> with a BUNDLED or STORE marker, samples/apps/<name>; plain copies of committed packages).
+APP_PACKAGE_ROOTS = ("first-party-apps/", "samples/apps/")
+
+
+def app_package(path: str) -> bool:
+    """Whether PATH is a file of an app package the complete app bundles (APP_PACKAGE_ROOTS). cmux#79316 changed
+    first-party-apps/widget-projects (src, dist/main.js, preview/scenes.json) beside web: live_apply planned them
+    `Swift, resources or manifests` ("other app file") with no .swift path, so the look was refused a fleet app,
+    `--record` exited 3 and cmux/ui-proof stayed pending with no way to pass. Scripts and configuration
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(APP_PACKAGE_ROOTS) and path.count("/") >= 2 and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
+def helper_source(path: str) -> bool:
+    """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
+    and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
+    serves): its plan named `Swift, resources or manifests` with no .swift path, so no look was built, `--record`
+    exited 3, and cmux/ui-proof held a base-red fix pending with no way to pass. Configuration and scripts
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(HELPER_SOURCE_ROOTS) and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
 
 
 # Build reasons the head's complete fleet app answers whatever their paths: the fleet's cmux build
@@ -2946,8 +5708,31 @@ FLEET_APP_REASONS = {
     "Rust the app links (FFI), in the commits the app lacks",
     "Rust the app links (FFI): the app's release is not the change's",
 }
+# Committed files a generator writes whose bytes CI holds equal to a fresh run of it: the same list as cmux/ui-proof's
+# (scripts/ci/ui_proof_verdict.py CHECKED_OUTPUTS, from manaflow-ai/cmux-infra#3563; this engine can run as an export
+# of scripts/cmux-next without scripts/ci, so it keeps its own copy and scripts/cmux-next/tests/test_hot_verify.py
+# holds the two equal wherever both are read). The complete fleet app builds the head and bundles them (the inspector
+# page: build-web-bundles.sh, then optchat-chief's build.rs compiles it in), so a look can run. cmux#78596
+# (2026-12-09) regenerated the inspector page alone, planned `Swift, resources or manifests`, and --record refused.
+CHECKED_OUTPUTS = ("Native/OptChat/optchat-chief/inspector/index.html",)
+
+
+def checked_output(path: str) -> bool:
+    return path in CHECKED_OUTPUTS
+
+
 # A package manifest builds in the complete app like its sources.
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
+
+
+def cef_shim_source(path: str) -> bool:
+    """Inputs compiled by build-cef-shim.sh in a complete app, never a Swift-only swap."""
+    if path == "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h":
+        return True
+    root = "Packages/macOS/CmuxNext/CEFShim/src/"
+    name = path.removeprefix(root)
+    return (path.startswith(root) and "/" not in name and not name.startswith(".")
+            and name.endswith((".h", ".mm")))
 
 
 def can_build_swift_app(planned: dict) -> bool:
@@ -2955,7 +5740,8 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the CEF shim sources compiled by the complete app build (cef_shim_source),
+    the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -2971,7 +5757,9 @@ def can_build_swift_app(planned: dict) -> bool:
     # A Swift change that also adds or edits a crate a bundled helper uses (cmux#38466: a new cmux-conductor-import
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
-                             else (swift(path) or bundled_resource(path) or manifest(path))
+                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path)
+                                   or cef_shim_source(path))
                              for path in paths)
                for reason, paths in build.items())
 
@@ -2981,10 +5769,11 @@ SWAP_REASONS = {"Swift", "Swift, resources or manifests", "strings"}
 
 def swap_carries(planned: dict) -> bool:
     """Whether a swap of the head's Swift into NIGHTLY's copy (look --head-app, swap-binary.sh) carries every build
-    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the FFI and the web ABI need
+    reason in the plan: Swift, the packages' manifests and resources, strings. Helpers, the CEF shim, FFI and web ABI need
     the complete fleet app (can_build_swift_app); the plan's web and rust layers go in after the swap."""
     build = planned.get("build")
-    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS)
+    return bool(planned.get("needs_build") and isinstance(build, dict) and build and set(build) <= SWAP_REASONS
+                and not any(cef_shim_source(path) for paths in build.values() for path in paths))
 
 
 def _ci_client() -> str:
@@ -3113,12 +5902,10 @@ def build_swift_app(repo: Path, planned: dict, source: str, out: Path) -> Path:
 
 
 def reusable_copy(state: dict, the_app: Path, label: str, layers: list[str]) -> str | None:
-    """Why the kept copy must be made again for this try, or None when it can be reused as it is: stopped, the
-    layers put in, relaunched. A remake (APFS clone, ad hoc re-seal, lsregister) costs about 5 s, and a new
-    bundle's first launch pays about 1.7 s of policy check (goal team-dev-build-is-swap's Ceiling: a re-try's
-    side phase read 8.6 s). So a copy is reused when it was cloned from the same golden app at the same version,
-    under the same label, and this try's layers overwrite every layer the last try put in, so none of the last
-    branch's code stays behind."""
+    """Why the kept copy must be made again for this try, or None when it can be reused.
+    Reusing a copy skips the clone, re-seal, registration and cold launch. A copy is reused when it was cloned
+    from the same golden app at the same version under the same label, and this try overwrites every layer the
+    last try put in, so none of the last branch's code stays behind."""
     if state.get("try_from") != str(the_app):
         return "another golden app"
     if not state.get("try_app") or state.get("try_app") != app_info(the_app):
@@ -3146,9 +5933,14 @@ def command_run(args) -> int:
     if the_app is None:
         raise Usage("run needs --app APP: the app the copy is cloned from")
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
-              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
+              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None,
+              "run_to_socket_s": None, "run_to_apply_complete_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
+    # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
+    prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
     try:
         with phases("plan"):
             if args.pick:
@@ -3171,7 +5963,8 @@ def command_run(args) -> int:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
         if sys.platform != "darwin":
             raise LookError("a run launches the app: it needs macOS")
-        rules = rules_for(repo)
+        # No layer is classified or applied when the requested app already has the revision.
+        rules = rules_for(repo) if planned["layers"] else repo
         src_tree = resolve_tree(planned, args.source)
         scratch = Path(tempfile.mkdtemp(prefix="hot-verify-run-"))
         if can_build_swift_app(planned):
@@ -3189,23 +5982,25 @@ def command_run(args) -> int:
         label = args.label or f"cmux {side.name}"
         layers = sorted(planned["layers"])
         with phases("side"):
-            # The kept copy, when nothing it holds differs from what this try puts in (reusable_copy): stopped,
-            # not made again, so its relaunch is a warm one. Else a fresh clone: the last one, its dev server too,
-            # goes first. Its own Cloud session stays either way (side-instance.sh remove --keep-sign-in): a person
+            # Reuse the kept copy when nothing from the previous try would be left behind (reusable_copy).
+            # Otherwise remove the old copy and its dev server before cloning. Its own Cloud session stays
+            # either way (side-instance.sh remove --keep-sign-in): a person
             # signs a copy in once, not every try. A built app is new each time, so it always makes a fresh clone.
             remake = "no copy yet"
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
-                # below rewrites web-dev.json, which the running copy watches and reloads every page on
-                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
-                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
-                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
-                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                # A reused copy that still runs and takes only web, or nothing at all: no stop and no relaunch.
+                # The overlay install below rewrites web-dev.json, which the running copy watches and reloads every
+                # page on (web-overlay.sh); with no layers, the copy already runs the requested code.
+                if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
+                    side_mutation_started = True
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -3213,47 +6008,109 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
+            now_s = int(time.time())
+            try:
+                idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
+            except ValueError:
+                idle_ttl_s = 7200
+            try:
+                owner_pid = int(os.environ.get("CMUX_SIDE_TRY_OWNER_PID", ""))
+            except ValueError:
+                owner_pid = None
+            if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
+                owner_pid = None
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
-                          try_label=label, try_layers=layers)
-            launched = side.run("launch", timeout=launch_seconds())
-            found = re.search(r"pid (\d+)", launched)
-            if not found:
-                raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
-            pid = int(found.group(1))
-            named = side.socket()
-            sock = copy_socket(side, pid, named)
-        result.update(copy=str(side.app()), socket=sock, pid=pid)
+                          try_label=label, try_layers=layers,
+                          started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
+                          # A reused copy belongs to this invocation, even when it has no owner.
+                          owner_pid=owner_pid)
         try:
-            handed = time.monotonic()
+            handed = None
+            # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
+            # directly on the new build with no post-launch handoff, acpmux restart race, or SSH
+            # outside_login_session() skip leaving acpmux on the old build.
+            if built_app is None and "rust" in planned["layers"]:
+                handed = time.monotonic()
+                with phases("apply"):
+                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch,
+                                                           restart_acpmux=False)
+            with phases("side"):
+                launched = side.run("launch", timeout=launch_seconds())
+                found = re.search(r"pid (\d+)", launched)
+                if not found:
+                    raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
+                pid = int(found.group(1))
+                named = side.socket()
+                sock = copy_socket(side, pid, named)
+                result["run_to_socket_s"] = round(time.monotonic() - began, 3)
+            result.update(copy=str(side.app()), socket=sock, pid=pid)
+            if handed is None:
+                handed = time.monotonic()
             with phases("apply"):
-                if built_app is None and "rust" in planned["layers"]:
-                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
-                                                         kept=kept)
-            result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
+                                                         kept=kept, prefetch=prefetch)
+            applied_at = time.monotonic()
+            result["edit_to_live_s"] = round(applied_at - handed, 3)
+            result["run_to_apply_complete_s"] = round(applied_at - began, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)
     finally:
         golden_held.close()
+
+
+def inspect_side(side: Side) -> dict:
+    """Observe a named child once; this is not a capture or input authorization."""
+    result = {"schema": 1, "side": side.name, "state": "unavailable"}
+    if sys.platform != "darwin":
+        result["state"] = "unsupported_platform"
+        return result
+    if not side.exists():
+        return result
+    pid = side.running_pid()
+    if pid is None:
+        result["state"] = "stopped"
+        return result
+    # Inspect only this copy's named endpoint, without the launch-time socket scan.
+    named = side.socket()
+    if not named or rpc(named, "system.identify", timeout=2).get("pid") != pid:
+        result["state"] = "waiting_for_control"
+        return result
+    # Observe a window using the same child-specific selector as the existing look.
+    # A window observation is neither a committed frame nor a grant to view or drive it.
+    wid = window_id(pid)
+    if side.running_pid() != pid:
+        result["state"] = "instance_changed"
+        return result
+    result["state"] = "window_observed" if wid is not None else "waiting_for_window"
+    return result
+
+
+def command_inspect(args) -> int:
+    print(json.dumps(inspect_side(Side(args.side))), flush=True)
+    return EXIT_LOOKED
 
 
 def command_extract(args) -> int:
@@ -3301,6 +6158,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--side", default=DEFAULT_SIDE)
     p.add_argument("--kit")
     p.add_argument("--state")
+    p.add_argument("--suite", help="run a named Host-World UI proof suite (scripts/cmux-next/ui-proof-suites/*.json) directly")
     p.add_argument("--no-video", action="store_true")
     p.add_argument("--no-page-log", action="store_true",
                    help="no page/ (the agent pane's console and a DOM snapshot with each shot) for published web")
@@ -3309,6 +6167,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rust-binary-head", help="the cmux-tui built from the head itself, for a plan with no "
                    "daemon_from whose head tree CI has not published (a lane head): used only while it is unpublished")
     p.add_argument("--watch", action="store_true")
+    p.add_argument("--reuse-side", action="store_true",
+                   help="reuse an already-running warm copy of --app when eligible, skipping clone/seal/cold launch")
+    p.add_argument("--keep-side", action="store_true",
+                   help="keep the clean base side copy running after the look so later --reuse-side looks start warm")
+    p.add_argument("--fresh-before", action="store_true",
+                   help="bypass the persistent NIGHTLY baseline cache and capture fresh before shots")
     p.add_argument("--pr", type=int, help="the pull request a sha: source is the head of: its published web layer")
     p.add_argument("--record", action="store_true",
                    help="after a look at pull request --pr, post its proof record (cmux/ui-proof reads it: "
@@ -3322,6 +6186,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")
+    p.add_argument("--prebuilt-fleet-app", help="the head's fleet app a caller built (build_swift_app's result) "
+                   "before this look: used as the after app for a Swift-only plan instead of building one here")
     p.set_defaults(func=command_look_recorded)
     p = sub.add_parser("run")
     p.add_argument("--source", required=True)
@@ -3338,6 +6204,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=str(ROOT))
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=command_golden)
+    p = sub.add_parser("inspect", help="read a named side copy's process, control and window readiness")
+    p.add_argument("--side", required=True)
+    p.set_defaults(func=command_inspect)
     p = sub.add_parser("extract")
     p.add_argument("--side", required=True)
     p.add_argument("--out")

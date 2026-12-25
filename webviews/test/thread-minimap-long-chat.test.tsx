@@ -34,16 +34,28 @@ const replacements: Record<string, unknown> = {
   },
   // Kept, so a test that changes the transcript's height can tell the pane it resized.
   ResizeObserver: class {
-    constructor(private readonly callback: () => void) {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: (entries: { target: Element; contentRect: { height: number } }[]) => void) {
       resizeObservers.add(this);
     }
-    observe() {}
-    unobserve() {}
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
     disconnect() {
+      this.targets.clear();
       resizeObservers.delete(this);
     }
+    /// The pane resized: a report with an entry for each transcript scroller this observes, as a
+    /// browser's has (the rows kept their size). A callback always gets its entries.
     fire() {
-      this.callback();
+      this.callback(
+        [...this.targets]
+          .filter((target) => target.classList.contains("acpmux-scroll"))
+          .map((target) => ({ target, contentRect: { height: target.clientHeight } })),
+      );
     }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -66,12 +78,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { config
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 1040 });
 const offsets = new WeakMap<object, number>();
 // Read the pitch the mounted rail gives CSS; jsdom does not lay out its rows.
-const railPitch = () =>
-  Number.parseFloat(
-    dom.window.document
-      .querySelector<HTMLElement>(".acpmux-minimap__list")!
-      .style.getPropertyValue("--acpmux-minimap-pitch"),
-  );
+const railPitch = (list: HTMLElement) => Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-pitch"));
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
   get(this: object) {
@@ -89,11 +96,12 @@ dom.window.document.addEventListener(
     const tick = (event.target as HTMLElement).closest?.<HTMLElement>("[data-tick]");
     const list = tick?.closest<HTMLElement>(".acpmux-minimap__list");
     if (!tick || !list) return;
-    const top = Number(tick.dataset.tick) * railPitch();
+    const pitch = railPitch(list);
+    const top = Number(tick.dataset.tick) * pitch;
     const room = Number.parseFloat(list.parentElement!.style.height);
     const at = list.scrollTop;
-    if (top >= at && top + railPitch() <= at + room) return;
-    list.scrollTop = top < at ? top : top + railPitch() - room;
+    if (top >= at && top + pitch <= at + room) return;
+    list.scrollTop = top < at ? top : top + pitch - room;
     list.dispatchEvent(new dom.window.Event("scroll"));
   },
   true,
@@ -173,12 +181,11 @@ test("a 2,000-turn chat draws a bounded number of ticks, and the keyboard reache
     expect(ticks().length).toBeLessThanOrEqual(MAX_TICKS);
     expect(tick(TURNS - 1)).not.toBeNull();
     expect(tick(0)).toBeNull();
+    const pitch = railPitch(list);
     const height = [...list.children].reduce(
       (sum, child) =>
         sum +
-        (child.querySelector("[data-tick]")
-          ? railPitch()
-          : Number.parseFloat((child as HTMLElement).style.height) || 0),
+        (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
       0,
     );
     expect(height).toBe(TURNS * 10);
@@ -603,10 +610,8 @@ test("a scrolled rail hidden for lack of room comes back at its place, its rows 
     expect(list).not.toBe(before);
     expect(list.scrollTop).toBeGreaterThan(1000);
     const height = Number.parseFloat(list.parentElement!.style.height);
-    for (const row of [
-      Math.floor(list.scrollTop / railPitch()),
-      Math.floor((list.scrollTop + height) / railPitch()) - 1,
-    ])
+    const pitch = railPitch(list);
+    for (const row of [Math.floor(list.scrollTop / pitch), Math.floor((list.scrollTop + height) / pitch) - 1])
       expect(document.querySelector(`[data-tick="${row}"]`)).not.toBeNull();
     expect(document.querySelector(`[data-tick="1999"]`)).not.toBeNull();
   } finally {

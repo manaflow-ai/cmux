@@ -27,10 +27,6 @@ pub enum AutomationsRequest {
     },
 }
 
-/// The longest the brain waits before it reads the wall clock again while a
-/// schedule is active.
-const SCHEDULE_RECHECK: Duration = Duration::from_secs(60);
-
 /// The owner's update actions.
 pub const UPDATE_ACTIONS: [&str; 4] = ["pause", "resume", "delete", "run"];
 
@@ -146,6 +142,12 @@ impl Brain {
                 ("done", format!("deleted {} \"{}\"", gone.id, gone.name))
             }
             "run" => {
+                if self.usage_limit_held() {
+                    return Err(
+                        "automation run: Chief is paused after hitting a usage limit; switch engines or send a message first"
+                            .to_owned(),
+                    );
+                }
                 self.fire(index, now, None, "now, because it was asked to run now");
                 ("done", format!("{id} runs now"))
             }
@@ -188,6 +190,9 @@ impl Brain {
     /// When the brain must look at its automations next: the soonest
     /// schedule.
     pub(super) fn next_automation_due(&self) -> Option<Instant> {
+        if self.usage_limit_held() {
+            return None;
+        }
         let now = now_ms();
         let at = |ms: u64| Instant::now() + Duration::from_millis(ms.saturating_sub(now));
         self.state
@@ -196,17 +201,20 @@ impl Brain {
             .filter(|a| !a.paused)
             .filter_map(|a| a.next_ms)
             .min()
+            // The brain's timer counts time asleep (sleep_clock.rs): a 9:00
+            // fire after a night's sleep comes at wake, with no recheck each
+            // minute.
             .map(at)
-            // An Instant stands still while the Mac sleeps: look at the wall
-            // clock again at least once a minute, so a 9:00 fire after a
-            // night's sleep comes at wake, not hours later.
-            .map(|due| due.min(Instant::now() + SCHEDULE_RECHECK))
     }
 
     /// Fires every schedule due at `now_ms` (wall clock). A schedule missed
     /// while the host was down or the Mac slept fires once and goes on from
     /// now.
     pub fn fire_automations_at(&mut self, now_ms: u64) {
+        if self.usage_limit_held() {
+            return;
+        }
+        self.observe_sleep(now_ms);
         let due: Vec<usize> = self
             .state
             .automations
@@ -221,9 +229,10 @@ impl Brain {
             let late = now_ms.saturating_sub(at) / 1000;
             let why = if late > 60 {
                 format!(
-                    "at {}, {} min late: this Mac's Chief was not running then",
+                    "at {}, {} min late: {}",
                     crate::automations::local_time(at),
-                    late / 60
+                    late / 60,
+                    self.late_reason(at, now_ms)
                 )
             } else {
                 format!("at {}", crate::automations::local_time(at))
@@ -239,6 +248,9 @@ impl Brain {
 
     /// Something happened: every automation that waits for it fires, once.
     pub fn automation_event(&mut self, event: Event) {
+        if self.usage_limit_held() {
+            return;
+        }
         let now = (self.clock)();
         let firing: Vec<usize> = self
             .state
@@ -257,6 +269,16 @@ impl Brain {
             self.fire(index, now, Some(&key), &why);
         }
         self.save();
+    }
+
+    /// Advances any non-paused cron schedules that came due while Chief was
+    /// paused so resuming does not burst-fire stale schedules.
+    pub(super) fn reschedule_overdue_automations(&mut self, now_ms: u64) {
+        for automation in &mut self.state.automations {
+            if !automation.paused && automation.next_ms.is_some_and(|at| at <= now_ms) {
+                schedule(automation, now_ms);
+            }
+        }
     }
 
     /// Records a fire of automation `index` and queues its note.

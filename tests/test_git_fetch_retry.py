@@ -7,11 +7,16 @@ with "early EOF / fetch-pack: invalid index-pack output", killing the nightly.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import multiprocessing
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -31,6 +36,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 WARM_STEP = "Checkout build ref (warm nightly-next builder)"
@@ -471,15 +483,20 @@ class StopOnRefusal(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_the_warm_fetch_and_submodule_update_are_bounded(self) -> None:
-        doc = yaml.safe_load(nightly_text())
+        doc = _safe_load_yaml(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         self.assertEqual(step["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
         # The helper is taken from the workflow commit into RUNNER_TEMP, before anything touches the clone.
         self.assertIn('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"', script)
-        self.assertLess(script.index('git show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py"'),
+        # A cold checkout can put the repository in staging until promotion.
+        staged = 'git_work="$stage"' in script
+        repo = '"$git_work"' if staged else '"$GITHUB_WORKSPACE"'
+        git = 'git -C "$git_work"' if staged else 'git'
+        self.assertLess(script.index(f'{git} show "$WORKFLOW_SHA:scripts/ci/git_fetch_retry.py"'),
                         script.index("git -c protocol.version=2 fetch"))
-        self.assertIn('python3 "$fetch_retry" --tries 3 --timeout 600 --repo "$GITHUB_WORKSPACE" -- "$@"', script)
+        for tries in (1, 3):
+            self.assertIn(f'python3 "$fetch_retry" --tries {tries} --timeout 600 --repo {repo} -- "$@"', script)
         for command in ('git -c protocol.version=2 fetch --no-tags --no-recurse-submodules origin "$BUILD_SHA"',
                         "git -c protocol.version=2 -c core.hooksPath=/dev/null submodule update --init --force"
                         " --depth=1 --recursive"):
@@ -493,7 +510,7 @@ class Workflow(unittest.TestCase):
     def test_the_retry_wrapper_runs_from_a_fresh_workspace(self) -> None:
         # Extract the helper-fetch lines and the retry function and run them where the workspace has no
         # script and the workflow commit is not local: the cp/curl fallbacks must not abort under set -e.
-        doc = yaml.safe_load(nightly_text())
+        doc = _safe_load_yaml(nightly_text())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == WARM_STEP)
         script = step["run"]
         start = script.index('fetch_retry="$RUNNER_TEMP/git_fetch_retry.py"')
@@ -506,20 +523,24 @@ class Workflow(unittest.TestCase):
             body = ("set -euo pipefail\ncurl() { return 7; }\nmirror_ok=\"\"\n" + script[start:end]
                     + 'retry git status --short\necho done\n')
             env = {**os.environ, "RUNNER_TEMP": str(runner_temp), "GITHUB_WORKSPACE": str(workspace),
+                   "git_work": str(workspace),
                    "GITHUB_REPOSITORY": "o/r", "WORKFLOW_SHA": "0" * 40, "BUILD_SHA": "0" * 40}
             result = subprocess.run(["bash", "-c", body], cwd=workspace, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("unavailable; running git up to 3 times with the low-speed abort", result.stdout)
             self.assertTrue(result.stdout.strip().endswith("done"))
             # With the helper in the workflow commit's objects, it is used.
+            helpers = ("scripts/ci/git_fetch_retry.py", "scripts/ci/ci_process_tree.py")
             (workspace / "scripts/ci").mkdir(parents=True)
-            (workspace / "scripts/ci/git_fetch_retry.py").write_text((ROOT / "scripts/ci/git_fetch_retry.py").read_text())
+            for helper in helpers:
+                shutil.copyfile(ROOT / helper, workspace / helper)
             subprocess.run(["git", "-C", str(workspace), "add", "."], check=True)
             subprocess.run(["git", "-C", str(workspace), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
                            check=True)
             sha = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"], check=True, capture_output=True,
                                  text=True).stdout.strip()
-            (workspace / "scripts/ci/git_fetch_retry.py").unlink()
+            for helper in helpers:
+                (workspace / helper).unlink()
             result = subprocess.run(["bash", "-c", body], cwd=workspace, env={**env, "WORKFLOW_SHA": sha},
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -532,7 +553,7 @@ class BackendDeploys(unittest.TestCase):
     JOBS = ("deploy-staging", "deploy-dashboard-staging", "deploy-development")
 
     def setUp(self) -> None:
-        self.doc = yaml.safe_load((ROOT / ".github/workflows/backend.yml").read_text())
+        self.doc = _safe_load_yaml((ROOT / ".github/workflows/backend.yml").read_text())
 
     def test_a_failed_blobless_checkout_is_finished_through_the_helper(self) -> None:
         for name in self.JOBS:
@@ -557,5 +578,141 @@ class BackendDeploys(unittest.TestCase):
                             self.assertTrue("retry_git fetch" in line or "-- git fetch" in line, line)
 
 
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _run_case_worker(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=1)
+    result = runner.run(suite)
+    failures = [(str(t), tb) for t, tb in result.failures]
+    errors = [(str(t), tb) for t, tb in result.errors]
+    unexpected = [str(t) for t in result.unexpectedSuccesses]
+    return (result.testsRun, len(result.skipped), len(result.expectedFailures), failures, errors, unexpected)
+
+
+def _run_parallel_or_main() -> None:
+    if (
+        len(sys.argv) != 1
+        or os.environ.get('TEST_GIT_FETCH_RETRY_SERIAL') == "1"
+        or _available_cpus() <= 1
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+
+    loader = unittest.defaultTestLoader
+    work = []
+    for name, obj in list(globals().items()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method_name in loader.getTestCaseNames(obj):
+                work.append((name, method_name))
+
+    if len(work) <= 1:
+        unittest.main()
+        return
+
+    workers = min(len(work), min(_available_cpus(), 8))
+    t0 = time.monotonic()
+    total_run = 0
+    total_skipped = 0
+    total_expected_failures = 0
+    all_failures = []
+    all_errors = []
+    all_unexpected = []
+    with _managed_fork_pool(workers) as pool:
+        for tests_run, skipped, exp_fail, failures, errors, unexpected in pool.imap_unordered(
+            _run_case_worker, work, chunksize=1
+        ):
+            total_run += tests_run
+            total_skipped += skipped
+            total_expected_failures += exp_fail
+            all_failures.extend(failures)
+            all_errors.extend(errors)
+            all_unexpected.extend(unexpected)
+
+    elapsed = time.monotonic() - t0
+    for kind, items in (("ERROR", all_errors), ("FAIL", all_failures)):
+        for test_id, tb in items:
+            sys.stderr.write("=" * 70 + "\n")
+            sys.stderr.write(f"{kind}: {test_id}\n")
+            sys.stderr.write("-" * 70 + "\n")
+            sys.stderr.write(tb + "\n")
+    for test_id in all_unexpected:
+        sys.stderr.write("=" * 70 + "\n")
+        sys.stderr.write(f"UNEXPECTED SUCCESS: {test_id}\n")
+    sys.stderr.write("-" * 70 + "\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if all_failures or all_errors or all_unexpected:
+        parts = []
+        if all_failures:
+            parts.append(f"failures={len(all_failures)}")
+        if all_errors:
+            parts.append(f"errors={len(all_errors)}")
+        if total_skipped:
+            parts.append(f"skipped={total_skipped}")
+        if total_expected_failures:
+            parts.append(f"expected failures={total_expected_failures}")
+        if all_unexpected:
+            parts.append(f"unexpected successes={len(all_unexpected)}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    infos = []
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_expected_failures:
+        infos.append(f"expected failures={total_expected_failures}")
+    if infos:
+        sys.stderr.write(f"OK ({', '.join(infos)})\n")
+    else:
+        sys.stderr.write("OK\n")
+    sys.exit(0)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_or_main()

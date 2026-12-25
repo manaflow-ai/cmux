@@ -39,6 +39,7 @@ import json
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -185,11 +186,13 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def fetch_library(source: str, state: Path, fetch, fetch_kept) -> tuple[Path, str]:
@@ -237,7 +240,66 @@ def host_arch() -> str:
     return "arm64" if os.uname().machine in ("arm64", "aarch64") else "x86_64"
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = _run
+
+_MACHO_ARCH_NAMES = {
+    (0x0100000C, 0): "arm64",
+    (0x0100000C, 1): "arm64",
+    (0x0100000C, 2): "arm64e",
+    (0x01000007, 0): "x86_64",
+    (0x01000007, 3): "x86_64",
+    (0x01000007, 8): "x86_64h",
+    (7, 3): "i386",
+    (12, 9): "armv7",
+    (12, 11): "armv7s",
+    (12, 12): "armv7k",
+}
+
+
+def _macho_arch_name(cputype: int, cpusubtype: int) -> str | None:
+    return _MACHO_ARCH_NAMES.get((cputype, cpusubtype & 0x00FFFFFF))
+
+
+def _macho_archs(path: Path) -> list[str] | None:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    if len(head) < 12:
+        return None
+    magic = struct.unpack_from(">I", head, 0)[0]
+    if magic in (0xFEEDFACF, 0xFEEDFACE):
+        cputype, cpusubtype = struct.unpack_from(">II", head, 4)
+        name = _macho_arch_name(cputype, cpusubtype)
+        return [name] if name else None
+    if magic in (0xCFFAEDFE, 0xCEFAEDFE):
+        cputype, cpusubtype = struct.unpack_from("<II", head, 4)
+        name = _macho_arch_name(cputype, cpusubtype)
+        return [name] if name else None
+    if magic in (0xCAFEBABE, 0xBEBAFECA, 0xCAFEBABF, 0xBFBAFECA):
+        endian = ">" if magic in (0xCAFEBABE, 0xCAFEBABF) else "<"
+        entry_size = 20 if magic in (0xCAFEBABE, 0xBEBAFECA) else 32
+        nfat = struct.unpack_from(f"{endian}I", head, 4)[0]
+        if nfat == 0 or nfat > 64 or 8 + nfat * entry_size > len(head):
+            return None
+        out: list[str] = []
+        for idx in range(nfat):
+            cputype, cpusubtype = struct.unpack_from(f"{endian}II", head, 8 + idx * entry_size)
+            name = _macho_arch_name(cputype, cpusubtype)
+            if not name:
+                return None
+            out.append(name)
+        return out
+    return None
+
+
 def archs(path: Path) -> list[str]:
+    if _run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        parsed = _macho_archs(path)
+        if parsed is not None:
+            return parsed
     return _run("lipo", "-archs", str(path)).stdout.split()
 
 
@@ -322,10 +384,38 @@ def reseal(app: Path, work: Path) -> None:
 # ---------------------------------------------------------------- quit, swap, launch
 
 
+def _linux_app_pid(exe: str, real: str, proc: str = "/proc") -> int | None:
+    targets = (exe, real)
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                pid_s = entry.name
+                if not pid_s.isdigit():
+                    continue
+                try:
+                    link = os.readlink(f"{proc}/{pid_s}/exe").removesuffix(" (deleted)")
+                    if link in targets:
+                        return int(pid_s)
+                except OSError:
+                    pass
+                try:
+                    with open(f"{proc}/{pid_s}/cmdline", "rb") as fh:
+                        argv0 = fh.read().split(b"\x00", 1)[0].decode("utf-8", "replace")
+                    if argv0 in targets:
+                        return int(pid_s)
+                except OSError:
+                    pass
+    except OSError:
+        return None
+    return None
+
+
 def app_pid(app: Path) -> int | None:
     exe = str(executable(app))
     real = os.path.realpath(exe)
-    ps = subprocess.run(["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_app_pid(exe, real)
+    ps = subprocess.run(["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
     for line in ps.splitlines():
         pid, _, comm = line.strip().partition(" ")
         if comm.strip() in (exe, real):
@@ -374,8 +464,8 @@ REOPEN_BEHIND_ARGUMENT = "--cmux-update-reopened-behind"
 def is_frontmost(pid: int | None) -> bool:
     """Whether pid is the frontmost app now (lsappinfo). False when it is not, or when lsappinfo cannot say (ssh, no
     window server): a relaunch then stays behind, and a person who was in the app clicks it once, rather than a
-    relaunch nobody watched taking the keyboard from the app a person types in (Leo, 2026-10-31: "WHY THE F*** DOES
-    THE DEV BUILD KEEP STEALING F*** FOCUS")."""
+    relaunch nobody watched taking the keyboard from the app a person types in (Leo, 2026-10-31: "WHY DOES
+    the dev build keep stealing focus")."""
     if pid is None:
         return False
     try:

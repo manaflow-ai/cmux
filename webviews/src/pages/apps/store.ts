@@ -204,37 +204,37 @@ export class AppsStore {
     const lifetime = ++this.lifetime;
     this.starting = true;
     try {
-      try {
-        const unwatch = await this.client.subscribe<AppsChanged>(AppsOps.watch, () => {
+      const [watchResult, pageResult] = await Promise.allSettled([
+        this.client.subscribe<AppsChanged>(AppsOps.watch, () => {
           if (lifetime === this.lifetime) void this.reload();
-        });
-        if (lifetime !== this.lifetime) {
-          unwatch();
-          return;
-        }
-        this.unwatch = unwatch;
-      } catch (error) {
-        if (lifetime !== this.lifetime) return;
-        // Older owners without a change stream can still answer reads.
-        if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op")) {
-          this.set({ connection: "disconnected", loading: false, error: message(error) });
-          return;
-        }
-      }
-      try {
-        const unpage = await subscribePageStreams(this.client, {
+        }),
+        subscribePageStreams(this.client, {
           onConnection: (connected) => {
             if (lifetime === this.lifetime) this.onConnection(connected);
           },
-        });
-        if (lifetime !== this.lifetime) {
-          unpage();
+        }),
+      ]);
+      const unwatch = watchResult.status === "fulfilled" ? watchResult.value : undefined;
+      const unpage = pageResult.status === "fulfilled" ? pageResult.value : undefined;
+      if (lifetime !== this.lifetime) {
+        unwatch?.();
+        unpage?.();
+        return;
+      }
+      if (watchResult.status === "rejected") {
+        // Older owners without a change stream can still answer reads.
+        if (!(isPageError(watchResult.reason) && watchResult.reason.code === "cmux.protocol.unknown_op")) {
+          unpage?.();
+          this.set({ connection: "disconnected", loading: false, error: message(watchResult.reason) });
           return;
         }
+      } else {
+        this.unwatch = unwatch;
+      }
+      if (pageResult.status === "rejected") {
+        this.set(failure(pageResult.reason));
+      } else {
         this.unpage = unpage;
-      } catch (error) {
-        if (lifetime !== this.lifetime) return;
-        this.set(failure(error));
       }
       if (lifetime === this.lifetime) {
         // Whether the Features tab shows comes from the daemon's gate; a flip of the switch re-reads.
@@ -696,12 +696,19 @@ export class AppsStore {
     if (generation === this.generation) this.showIcons();
   }
 
-  // Mutations. The Install click is the consent (its required scopes only; the listing shows
-  // them before the click), so an install shows no card; uninstall, update and grant changes show
-  // a native confirmation in the host. The page waits for the owner's answer and re-reads.
+  // Mutations. The Install click is the consent only for an app that gets read scopes alone (the
+  // listing's `one_click`): it shows no card. An app that asks for more gets the host's native
+  // consent sheet, which lists the scopes and alone grants them (no grant without disclosure);
+  // uninstall, update and grant changes show one too. The page waits for the owner's answer and
+  // re-reads.
 
   install(app: string): Promise<void> {
-    return this.intent(AppsOps.install, { app, grant_optional: false });
+    // The card the person read (the open listing, else the list card's catalog row): the owner
+    // grants what it showed, and refuses the install if the app's scopes changed since.
+    const { detail, catalog } = this.snapshot;
+    const shown = detail?.id === app ? detail : catalog.find((row) => row.id === app);
+    const digest = shown?.scopes_digest;
+    return this.intent(AppsOps.install, { app, grant_optional: false, ...(digest ? { scopes_digest: digest } : {}) });
   }
 
   uninstall(app: string): Promise<void> {

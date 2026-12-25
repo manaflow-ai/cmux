@@ -20,6 +20,11 @@ name: cmux-next fast-tier seed
 on:
   push:
     branches: [feat-cmux-next]
+    paths-ignore:
+      - "images/cmux-vm/inputs.lock.json"
+      - "workers/cmux-vm/wrangler.jsonc"
+      - "docs/**.md"
+      - "*.md"
 
 permissions: {}
 
@@ -30,8 +35,8 @@ permissions: {}
 # landed, and every pull request's fast tier built CmuxNext cold (20 to 28 minutes).
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # 240, was 30: the seed warms Blacksmith, which the fast tier reaches only as overflow (the owned minis keep
   # their own builds), and its 856 Blacksmith macOS minutes a day (2026-11-23..24) bought a cache nothing read.
   # A push that changes a package input still seeds at once (the due check's inputs field), or within the coalesce
@@ -39,6 +44,15 @@ env:
   SEED_INTERVAL_MINUTES: "240"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-fast-tier-seed-run-push-{0}', github.ref) || format('cmux-next-fast-tier-seed-run-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
@@ -65,7 +79,9 @@ jobs:
     needs: coalesce
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is a fast-tier seed due
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 5
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -86,15 +102,16 @@ jobs:
       # restores warm only at the path it was built at. Its job mirrors the checkout there
       # ("Mirror the checkout to the pool's workspace"). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0"
       # drops it, as it drops the root on the minis.
-      # 50 minutes, not 30: a cold seed (nothing to restore, which is when a pool is due) built
-      # CmuxNext and its tests for 26.5 minutes and was cancelled 130 steps from the end (job
-      # 142337338824); with checkout, the save and the prune a seed needs about 40. Every seed
-      # cancelled at 30 minutes saved nothing, so the pool stayed due and the next window built
-      # it cold again (20 rounds from 2026-11-30 15Z to 2026-12-01 06Z saved no seed).
+      # 75 minutes, was 50 (and before that 30): jobs 156761833638 and 156796490878 on Dec 21
+      # were still compiling CmuxNext when their 50-minute deadlines cancelled them. Both skipped all saves;
+      # every new due window then repeats the cold build. Successful job 156761833545 needed another seven
+      # minutes after compiling to publish and clean up; job 156796490823 finished barely within 50 minutes.
+      # Allow for checkout, cold compilation and publication with a finite 75-minute bound. Each pool's
+      # concurrency still allows only one running producer; new pushes can replace pending work.
       SEED_POOLS: >-
-        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 50},
-        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 50},
-        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 50}]
+        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 75},
+        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 75},
+        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 75}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
       THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
@@ -176,13 +193,15 @@ jobs:
   # fast tier jobs on 2026-11-23 (job 137511000146); with the pin cached they fetch
   # nothing. A pin the bucket holds exits after one HEAD request.
   ghostty-next-gitdir:
-    needs: coalesce
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the ghostty-next submodule cache
     concurrency:
       group: cmux-next-ghostty-next-gitdir-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -197,6 +216,8 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             scripts/ci/zig-tarball-r2.sh
+            /scripts/ci/llvm-r2.sh
+            scripts/ci/llvm-toolchain.pin
             scripts/ci/zig-tarballs.sha256
             scripts/ci/zig-packages-r2.sh
             scripts/ci/zig-packages.lock
@@ -205,8 +226,13 @@ jobs:
             scripts/ghostty-zig-version.sh
             cmux-tui/build-support/notices/toolchains/toolchains.json
             cmux-tui/bindings/zig/build.zig.zon
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Save the ghostty-next git directory at its pin
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
@@ -233,6 +259,18 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         run: bash scripts/ci/zig-tarball-r2.sh seed
 
+      # The pinned LLVM 21 slim tree macos-cross-parity.yml's Linux build restores (scripts/ci/llvm-r2.sh fetch),
+      # cut once from the sha256-pinned upstream release (scripts/ci/llvm-toolchain.pin). A key the bucket holds
+      # costs one HEAD request; a failed seed is a miss for that job only.
+      - name: Save the pinned LLVM slim tree
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: bash scripts/ci/llvm-r2.sh seed
+
       # The Zig package archives scripts/ci/zig-packages.lock pins, which seed-zig-package-archives.sh
       # restores when GitHub refuses its release downloads (nightly run 45776501690, job 139764481921:
       # all 40 refused, so mirror-only Zig failed the source archive). A lock the bucket holds exits after
@@ -252,19 +290,22 @@ jobs:
   # (697 / 580 / 1,357 s at p90) on 2026-11-23. scripts/ci/toolchain-r2.sh restore reads these copies; a key
   # the bucket holds exits after one HEAD request, and a failed seed is only a miss for the readers.
   toolchains:
-    needs: coalesce
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the pinned Node, Bun and Rust copies
     concurrency:
       group: cmux-next-toolchains-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 30
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
+    timeout-minutes: 55
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -272,10 +313,16 @@ jobs:
             scripts/ci/lan_cache_fetch.py
             scripts/ci/toolchain-r2.sh
             scripts/ci/toolchain-archives.sha256
+            scripts/ci/ensure-openssl-pq.sh
             cmux-tui/rust-toolchain.toml
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Save the pinned Node, Bun and Rust
         continue-on-error: true
         timeout-minutes: 25
@@ -286,19 +333,61 @@ jobs:
           TOOLCHAIN_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
         run: bash scripts/ci/toolchain-r2.sh seed all
 
+      # All four Unix package legs also build the pane's Wasm target. Share one
+      # complete Rust bundle per host architecture instead of seeding four copies
+      # of the same compiler. A held key costs one HEAD; the existing writer
+      # environment and trusted runner restrictions apply to this step too.
+      - name: Save the complete Unix cross-target Rust bundle
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          TOOLCHAIN_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
+          TOOLCHAIN_R2_RUST_TARGETS: "wasm32-unknown-unknown aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
+        run: |
+          set -euo pipefail
+          key="$(bash scripts/ci/toolchain-r2.sh key rust)"
+          [[ "$key" == *-targets-*-v2 ]] || { echo "::warning::target-aware Rust cache helper not deployed"; exit 0; }
+          bash scripts/ci/toolchain-r2.sh seed rust
+
+      # Prebuilt OpenSSL 3.5+ (ML-DSA-87) binary for signed update envelope jobs
+      # (scripts/ci/ensure-openssl-pq.sh): avoids 180-300 s source builds on every cold
+      # Linux runner. A held key costs one HEAD request; a failed seed is only a miss.
+      - name: Save the pinned OpenSSL 3.5+ (ML-DSA-87) copy
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CMUX_OPENSSL_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          if grep -q -- '--seed)' scripts/ci/ensure-openssl-pq.sh \
+              && key="$(bash scripts/ci/ensure-openssl-pq.sh --cache-key 2>/dev/null)" \
+              && [[ "$key" == openssl-pq-* ]]; then
+            bash scripts/ci/ensure-openssl-pq.sh --seed
+          else
+            echo "::warning::R2-cached ensure-openssl-pq.sh helper not deployed via ci-infra/stable yet"
+          fi
+
   # The .deb files .github/actions/playwright-apt-cache restores, one key per week and engine set, in R2 instead
   # of the GitHub store (one 1,020 MB copy there on 2026-11-24, a tenth of its 10 GB cap). Downloaded in a bare
   # ubuntu:24.04 container, so the archive holds everything a runner image might lack and nothing older: the
   # GitHub copy grew by carrying each week's leftovers into the next. A week's key R2 already has costs one
   # HEAD request per push.
   playwright-apt:
-    needs: coalesce
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed Playwright's apt packages
     concurrency:
       group: cmux-next-playwright-apt-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -312,8 +401,13 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Save this week's Playwright apt packages
         # A failed seed is only a miss for the readers (they download from the mirror); it never reds this workflow.
         continue-on-error: true
@@ -338,9 +432,13 @@ jobs:
           done
 
   seed:
-    needs: due
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' }}
+    needs: [due]
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' && !cancelled() && needs.due.result == 'success' }}
     name: Seed the fast-tier build cache (${{ matrix.pool }})
+    # Cache seeding is opportunistic. A runner can refuse the job before any
+    # step starts (for example while its memory or disk admission is full), and
+    # that must leave the cache a miss rather than red the base workflow.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -379,6 +477,7 @@ jobs:
         run: chmod -R u+w "$GITHUB_WORKSPACE/.build/go-path" 2>/dev/null || true
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -387,6 +486,10 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The due job judged this pool by its workspace path's seeds, so the build runs
       # at that path: the checkout itself, an APFS clone of it beside it, or, on an
       # owned Mac (whose checkout is under its runner's own _work, not beside the
@@ -432,14 +535,14 @@ jobs:
           python3 -I scripts/ci/e2e_warm_derived_data.py record "$PWD" "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json"
           mv "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json" Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json
 
-      # The seed is the build. A red test entry still leaves a good build, so
-      # only the builds decide whether it saves.
+      # The seed needs the compiled Swift test products. The regular fast tier
+      # runs the suites. Leave the seed job's remaining time for publishing.
       - name: Run the fast tier
         id: tier
         if: ${{ steps.root.outputs.root != '' }}
         continue-on-error: true
         working-directory: ${{ matrix.workspace }}
-        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
+        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --build-only --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
 
       # Also after a failure or a cancel: end the daemon of this job's home and
       # its agents (shutdown never starts one), then delete the home.

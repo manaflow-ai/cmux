@@ -102,43 +102,45 @@ extension BrowserStreamConnection {
 public protocol BrowserStreamOpening: Sendable {
     /// `tab`: the tab's key on the Mac (`s<surface>`); `url`: its first page.
     func openBrowser(tab: String, url: String?, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
+    /// Opens a page nobody looks at (a browser card's picture, taken without opening its tab):
+    /// `tab` names the phone's preview host on the Mac, which starts blank, stops no other
+    /// host (the open is refused `no_room` instead) and is stopped when this stream closes.
+    /// Only for a Mac that says `browser-preview-v1`: an older Mac would start an ordinary
+    /// host and keep it. Its video rides its own channel, so it never takes the link's media
+    /// lane from the page on screen.
+    func openBrowserPreview(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
     /// The shown workspace has browser tabs: open the WebRTC media session
     /// beside a WireGuard link ahead of the first one (no-op otherwise).
     func warmMedia()
     /// Opens a Mac phone tab's simulator (`surface` service, `tab`: `s<surface>`):
     /// the same stream as a browser tab's, from the simulator's framebuffer.
     func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
-    /// Opens one connection to `port` on the Mac (`localhost` service,
-    /// PROTOCOL.md). A non-nil host is a named private host advertised by
-    /// `localhost-hosts-v1`; nil keeps the original loopback behavior.
-    func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel
-    /// Compatibility spelling for loopback-only callers.
+    /// Opens one connection to `port` on the Mac's loopback (`localhost` service,
+    /// PROTOCOL.md): a native browser tab's request to `localhost:<port>`.
     func openLocalhost(port: UInt16) async throws -> any LinkChannel
-    /// Opens the Mac's one-shot hand-off of a browser tab's cookies and local storage
-    /// for the tab's own site (`site-data` service, PROTOCOL.md): only from the
-    /// person's Open on iPhone, only when the Mac lists `site-data-handoff-v1`.
-    func openSiteData(tab: String, url: String) async throws -> any LinkChannel
+    /// Opens the Mac's one-shot hand-off of a browser tab's cookies and local storage for the
+    /// tab's own site (`site-data` service, PROTOCOL.md): only after the person allowed it on this
+    /// iPhone, only when the Mac lists `site-data-handoff-v1`. `trigger`: `open_on_iphone` or
+    /// `allowed_on_iphone`.
+    func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel
 }
 
 extension BrowserStreamOpening {
     public func warmMedia() {}
 
-    public func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
-        throw LinkError(code: "no_surface_host", message: "This Mac does not stream simulators")
+    public func openBrowserPreview(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        throw LinkError(code: "no_previews", message: "This link takes no card previews")
     }
 
-    public func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel {
-        guard host == nil else {
-            throw LinkError(code: "unknown_service", message: "This Mac does not forward named hosts")
-        }
-        return try await openLocalhost(port: port)
+    public func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        throw LinkError(code: "no_surface_host", message: "This Mac does not stream simulators")
     }
 
     public func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         throw LinkError(code: "unknown_service", message: "This Mac does not forward localhost")
     }
 
-    public func openSiteData(tab: String, url: String) async throws -> any LinkChannel {
+    public func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel {
         throw LinkError(code: "unknown_service", message: "This Mac does not hand over sign-ins")
     }
 }

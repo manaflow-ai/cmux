@@ -1,8 +1,8 @@
 internal import CmuxNextCompat
-package import CmuxNextWakeups
-package import CryptoKit
+import CmuxNextWakeups
+import CryptoKit
 public import Foundation
-package import os
+import os
 
 /// The recovery-draft backstop (R96 quit hook). Participants call `update`
 /// on every edit; after a short debounce on the injected clock the draft is
@@ -163,7 +163,7 @@ package nonisolated struct RecoveryDraftFiles {
             draft.fileModified = attributes[.modificationDate] as? Date
             draft.fileSize = (attributes[.size] as? NSNumber)?.int64Value
         }
-        guard let data = try? JSONEncoder().encode(draft) else { return }
+        guard let data = try? JSONCoders.encode(draft) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         chmod(directory.path, 0o700)
@@ -229,14 +229,14 @@ package nonisolated struct RecoveryDraftFiles {
         return drafts.filter { draft in
             let record = directory.appendingPathComponent(announcementName(draft.id))
             guard let data = try? Data(blockingContentsOf: record),
-                  let seen = try? JSONDecoder().decode(Announcement.self, from: data) else { return true }
+                  let seen = try? JSONCoders.decode(Announcement.self, from: data) else { return true }
             return seen != Announcement(draft)
         }
     }
 
     /// Writes the record that `draft`'s notice showed (temp + fsync + rename, 0600).
     @concurrent package static func markAnnounced(_ draft: RecoveryDraft, in directory: URL) async {
-        guard let data = try? JSONEncoder().encode(Announcement(draft)) else { return }
+        guard let data = try? JSONCoders.encode(Announcement(draft)) else { return }
         _ = writeAtomically(data, to: directory.appendingPathComponent(announcementName(draft.id)), in: directory)
     }
 
@@ -246,7 +246,7 @@ package nonisolated struct RecoveryDraftFiles {
             .compactMap { file in
                 // concurrency-allow: @concurrent, off the main actor
                 guard let data = try? Data(contentsOf: file) else { return nil }
-                return try? JSONDecoder().decode(RecoveryDraft.self, from: data)
+                return try? JSONCoders.decode(RecoveryDraft.self, from: data)
             }
             .sorted { $0.savedAt < $1.savedAt }
     }

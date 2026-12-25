@@ -67,6 +67,15 @@ first=$(sed -n 1p "$TMP/paths"); second=$(sed -n 2p "$TMP/paths")
 [[ ! -e "$TMP/existed" ]] || fail "a run started on a DerivedData that held earlier build state"
 [[ ! -e "$first" && ! -e "$second" ]] || fail "a run left its DerivedData behind"
 
+# 1b. In a fleet step (CI_JOB_DIR set) the fresh DerivedData goes in the step's job directory on the work
+#     volume, not in its TMPDIR, a small disk image per step (lib/build-scratch.sh; four Release compile steps
+#     ran out of space there on 2026-12-02), and is still removed.
+reset; mkdir -p "$TMP/work/jobs/j1"
+run CMUX_CI_WORK_ROOT="$TMP/work" CI_JOB_DIR="$TMP/work/jobs/j1" || fail "fleet run exited $?"
+fleet=$(sed -n 1p "$TMP/paths")
+[[ "$fleet" == "$TMP/work/jobs/j1/cmux-scheme-compile."* ]] || fail "fleet DerivedData $fleet is not in the job directory"
+[[ ! -e "$fleet" ]] || fail "a fleet run left its DerivedData behind"
+
 # 2. A failed fresh build keeps its status, removes its DerivedData and does
 #    not retry: a fresh directory has no stale modules to clear.
 reset
@@ -134,7 +143,31 @@ SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 CMUX_NEXT_SWIFT_COMPILATION_M
   || fail "kept build products survived into a cache build"
 [[ -e "$cas_dd/CompilationCache.noindex/v1.1/data" && -e "$cas_dd/SourcePackages/checkouts/pkg" ]] \
   || fail "the cache or the package checkouts were removed"
-grep -q 'COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472' "$TMP/args" || fail "no cache settings: $(cat "$TMP/args")"
+grep -Eq 'COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=(3221225472|10737418240)' "$TMP/args" || fail "no cache settings: $(cat "$TMP/args")"
+for want in SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES \
+  SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+  COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO \
+  "SWIFT_OTHER_PREFIX_MAPPINGS=" "CLANG_OTHER_PREFIX_MAPPINGS="; do
+  grep -Fq -- "$want" "$TMP/args" || fail "scheme cache missing $want: $(cat "$TMP/args")"
+done
+# Disk-aware CAS limit sizing: >= 60 GiB free uses 10 GiB (20 GiB bound); < 60 GiB uses 3 GiB (6 GiB bound).
+mkdir -p "$TMP/df-low" "$TMP/df-high"
+cat > "$TMP/df-low/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 100000000 90000000 10485760 90% /"
+EOF
+cat > "$TMP/df-high/df" <<'EOF'
+#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk 200000000 100000000 104857600 50% /"
+EOF
+chmod +x "$TMP/df-low/df" "$TMP/df-high/df"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' PATH="$TMP/df-low:$PATH" cmux_next_cas_limit_bytes "$cas_dd")" == "3221225472" ]] || fail "low-disk CAS limit was not 3 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' CMUX_NEXT_CAS_MAX_KIB='' PATH="$TMP/df-low:$PATH" cmux_next_cas_max_kib "$cas_dd")" == "$((6 * 1024 * 1024))" ]] || fail "low-disk CAS max KiB was not 6 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' PATH="$TMP/df-high:$PATH" cmux_next_cas_limit_bytes "$cas_dd")" == "10737418240" ]] || fail "high-disk CAS limit was not 10 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES='' CMUX_NEXT_CAS_MAX_KIB='' PATH="$TMP/df-high:$PATH" cmux_next_cas_max_kib "$cas_dd")" == "$((20 * 1024 * 1024))" ]] || fail "high-disk CAS max KiB was not 20 GiB"
+[[ "$(CMUX_NEXT_CAS_LIMIT_BYTES=4294967296 cmux_next_cas_limit_bytes "$cas_dd")" == "4294967296" ]] || fail "explicit CMUX_NEXT_CAS_LIMIT_BYTES override ignored"
 grep -q 'SWIFT_COMPILATION_MODE=singlefile' "$TMP/args" || fail "no SWIFT_COMPILATION_MODE"
 reset
 SC_ARG="$cas_dd" run CMUX_NEXT_COMPILATION_CACHE=1 STUB_CAS_FAIL_ONCE=1 || fail "a cache failure failed the build"

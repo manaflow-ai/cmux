@@ -3,6 +3,7 @@
 // Forward walk the views. Each stage is an iframe of frame.html with the same controls, so a
 // stage is isolated (its own document, globals, stylesheets and language) and is exactly what
 // the matrix runner screenshots. The shell's own colors are the current theme's tokens.
+import { startVisibleInterval } from "../../ui/visibleInterval";
 import { useRouterState } from "@tanstack/react-router";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { readyEntries, type EntryState } from "../entryStore";
@@ -341,18 +342,18 @@ function ErrorBanner({ states, status }: { states: readonly EntryState[]; status
 /** Date.now(), re-read once a minute (the revision's age). */
 let minuteNow = Date.now();
 const minuteListeners = new Set<() => void>();
-let minuteTimer: ReturnType<typeof setInterval> | undefined;
+let stopMinuteTimer: (() => void) | undefined;
 function subscribeMinute(listener: () => void): () => void {
   minuteListeners.add(listener);
-  minuteTimer ??= setInterval(() => {
+  stopMinuteTimer ??= startVisibleInterval(() => {
     minuteNow = Date.now();
     for (const each of minuteListeners) each();
   }, 30_000);
   return () => {
     minuteListeners.delete(listener);
-    if (minuteListeners.size === 0 && minuteTimer !== undefined) {
-      clearInterval(minuteTimer);
-      minuteTimer = undefined;
+    if (minuteListeners.size === 0 && stopMinuteTimer !== undefined) {
+      stopMinuteTimer();
+      stopMinuteTimer = undefined;
     }
   };
 }

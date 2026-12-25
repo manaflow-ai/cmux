@@ -64,7 +64,7 @@ enum RemoteBrowserPages {
         guard let executable = LocalRemoteBrowserHostLocator().executable() else {
             throw ActionFailure(message: RemoteBrowserStrings.hostNotInBuild(LocalRemoteBrowserHostLocator.environmentKey))
         }
-        let page = (url ?? localStartPage).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+        let page = (url ?? localStartPage).flatMap { ["http", "https", "view-source"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         startingLocalHosts += 1
         // task-owner: one host start; ends when the host listens or exits. The host then belongs to localHosts until its tab closes.
         Task { [weak pane] in
@@ -134,7 +134,7 @@ enum RemoteBrowserPages {
         // A host on another machine: its loopback over the machine's daemon link.
         let carrier = record.machine.map { services.remoteLocalhost.browserCarrier(machine: $0, port: record.endpoint.port) }
         guard let tab = RemoteBrowserSession.makeTab(record: record, id: BrowserTabID(rawValue: key), profile: profile,
-                                                     viewer: "cmux-next", token: try? credential.get(), carrier: carrier),
+                                                     viewer: "cmux-next", token: try? credential.get(), carrier: carrier, fetchFavicon: { await BrowserFaviconLoader.shared.favicon(at: $0, profile: $1) }),
               let session = RemoteBrowserSession.session(of: tab) else { return nil }
         let localHost = record.machine == nil ? localHosts[record.endpoint.port] : nil
         session.openTab = { [weak services] target, disposition, answer in

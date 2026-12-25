@@ -74,14 +74,15 @@ impl NetworkNode {
 
     /// Whether `host` (a URL's host, a name or an address) names this node.
     pub(crate) fn answers_to(&self, host: &str) -> bool {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host.trim_end_matches('.');
         if host.is_empty() {
             return false;
         }
-        let dns = self.dns_name.trim_end_matches('.').to_ascii_lowercase();
-        host == dns
-            || host == self.name.to_ascii_lowercase()
-            || (!dns.is_empty() && dns.split('.').next() == Some(host.as_str()))
+        let dns = self.dns_name.trim_end_matches('.');
+        host.eq_ignore_ascii_case(dns)
+            || host.eq_ignore_ascii_case(&self.name)
+            || (!dns.is_empty()
+                && dns.split('.').next().is_some_and(|label| label.eq_ignore_ascii_case(host)))
             || host.parse::<IpAddr>().is_ok_and(|ip| self.ips.contains(&ip))
     }
 }

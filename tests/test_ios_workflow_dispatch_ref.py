@@ -47,7 +47,7 @@ class IOSWorkflowDispatchRefTests(unittest.TestCase):
         triggers = workflow.get("on", workflow.get(True))
 
         self.assertIn("pull_request", triggers)
-        self.assertIn("merge_group", triggers)
+        self.assertNotIn("merge_group", triggers)
         self.assertIn("paths", triggers["pull_request"])
 
         ios_tests = workflow["jobs"]["ios-tests"]
@@ -240,6 +240,9 @@ class IOSNativeLintAdmissionTests(unittest.TestCase):
             {"swift_package": package, "test_filter": test_filter, "event_name": event_name},
             cancelled=cancelled,
         )
+
+    def test_a_pull_request_does_not_build_even_with_full_ci(self):
+        self.assertFalse(self.admitted("ios-simulator-build", event_name="pull_request"))
 
     def test_native_work_waits_for_lint_and_rejects_unsuccessful_lint(self):
         # The Linux package job holds no Mac, so it does not wait on lint; ios-tests gates on both.

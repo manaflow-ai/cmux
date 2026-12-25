@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
+import CmuxNextFirstPartyPages
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -228,6 +229,19 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     static func rangedResponse(to request: PageResourceRequest, range: String?,
                                source: any PageRangedResourceSource) async -> PageChromiumResponse {
         guard let resource = await source.rangedResource(for: request, range: range) else { return .notFound }
+        return chromiumResponse(resource)
+    }
+
+    /// The source's off-main read for `request` (``PageDetachedResourceSource``), as
+    /// ``rangedResponse(to:range:source:)`` answers it; nil when the source does not take it.
+    static func detachedResponse(to request: PageResourceRequest, range: String?,
+                                 source: any PageDetachedResourceSource) -> (@Sendable () async -> PageChromiumResponse)? {
+        guard let read = source.detachedResource(for: request, range: range) else { return nil }
+        return { await read().map(chromiumResponse) ?? .notFound }
+    }
+
+    /// A ranged answer as Chromium takes it: its type, status, body and range headers.
+    nonisolated static func chromiumResponse(_ resource: PageRangedResource) -> PageChromiumResponse {
         let type = resource.headers["Content-Type"].flatMap(validMIMEType) ?? "application/octet-stream"
         let kept = resource.headers.filter { $0.key == "Content-Range" || $0.key == "Accept-Ranges" }
         return PageChromiumResponse(status: resource.status, mimeType: type, body: resource.data, rangeHeaders: kept)
@@ -256,8 +270,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let body = PageArtifactFrame.document
         let headers = [
             "Content-Type": "text/html; charset=utf-8", "Content-Length": String(body.count), "Cache-Control": "no-store",
-            "Content-Security-Policy": PageArtifactFrame.csp, "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": PageArtifactFrame.csp, "Permissions-Policy": PageArtifactFrame.permissionsPolicy,
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         ]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             ?? HTTPURLResponse(url: url, mimeType: "text/html", expectedContentLength: body.count, textEncodingName: "utf-8")
@@ -330,23 +344,38 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         return Bundle.languagePackFile(for: file) ?? file
     }
 
+    private nonisolated static let mimeTypeRegex = try? NSRegularExpression(
+        pattern: #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
+    )
+
     /// `type` when it is a plain `type/subtype` with an optional `charset` (no header injection),
     /// else nil.
     nonisolated static func validMIMEType(_ type: String) -> String? {
-        let pattern = #"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?charset=[A-Za-z0-9_.-]+)?$"#
-        return type.range(of: pattern, options: .regularExpression) != nil ? type : nil
+        mimeTypeRegex?.firstMatch(in: type, range: NSRange(type.startIndex..., in: type)) != nil ? type : nil
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {
+        let ext = pathExtension.lowercased()
         // Module scripts need a JavaScript type, and UTType does not know every extension (.mjs).
-        switch pathExtension.lowercased() {
+        switch ext {
         case "js", "mjs": return "text/javascript"
         case "css": return "text/css"
-        case "html": return "text/html"
+        case "html", "htm": return "text/html"
         case "json": return "application/json"
         case "wasm": return "application/wasm"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "ico": return "image/vnd.microsoft.icon"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        case "txt": return "text/plain"
+        case "pdf": return "application/pdf"
+        case "": return "application/octet-stream"
         default: break
         }
-        return UTType(filenameExtension: pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

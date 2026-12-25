@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. RFD 0158 §1, the cache-prefix invariant's alarm (Leo,
-//! 2026-11-24: "RFD AND FUCKING GOOOOO" on harness magic; 2026-11-25: "we can't be letting
+//! 2026-11-24: "Rfd and gooooo" on harness magic; 2026-11-25: "we can't be letting
 //! important rfds like that take breaks"). A prefix break (tools, model or system prompt changed
 //! inside a session) is the main cost event of a long session: the next turn re-reads nothing and
 //! writes the whole context again. The daemon never edits the prefix itself, so what it can do is
@@ -133,7 +133,6 @@ pub(crate) fn observe(session: &str, msg: &mut Value, now_ms: u64, on: bool) {
 }
 
 /// Forgets `session`'s baseline (its session ended).
-#[allow(dead_code)]
 pub(crate) fn forget(session: &str) {
     LAST.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
 }

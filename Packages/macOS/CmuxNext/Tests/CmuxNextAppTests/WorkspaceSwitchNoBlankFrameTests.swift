@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 import CmuxNextWakeupsTestSupport
@@ -276,12 +277,39 @@ import CmuxNextWakeupsTestSupport
         let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
         WorkspaceSwitchRedrawHoldTests.show(old, in: root)
         let reserved = WorkspaceSwitchRedrawHoldTests.workspace(UnpaintedPage())
+        // As `WindowController.reservedContent` mounts it: laid out ahead at the window's size.
         reserved.setParked(true)
-        reserved.alphaValue = 0
-        root.contentHost.addSubview(reserved)
+        root.contentHost.addPrewarmedSubview(reserved)
         root.show(reserved)
         #expect(reserved.alphaValue == 1, "Cmd-N's pre-rendered view waited for its page")
         #expect(old.isHidden)
+    }
+
+    /// Cmd-N's reserved view holding an older size (`LiveResizeHoldingView`: a live resize's hold whose end has not
+    /// come) shows as any workspace shown at a new size does (#75150): `show` sizes it to the window, the outgoing
+    /// workspace stays until its page drew at that size, and no frame shows the page at the old one. A reserved view at the
+    /// window's size, the usual Cmd-N, waits for nothing (`cmdNsReservedViewShowsAtOnce`).
+    @Test func cmdNsReservedViewHoldingAnOlderSizeShowsOnceItsPageDrewAtTheNewOne() throws {
+        let (window, root) = WorkspaceSwitchRedrawHoldTests.root()
+        defer { window.close() }
+        let old = WorkspaceSwitchRedrawHoldTests.workspace(NSView())
+        WorkspaceSwitchRedrawHoldTests.show(old, in: root)
+        let page = WorkspaceSwitchRedrawHoldTests.DrawnPage()
+        let reserved = WorkspaceSwitchRedrawHoldTests.workspace(page)
+        reserved.setParked(true)
+        root.contentHost.addPrewarmedSubview(reserved)
+        try #require(page.frame.width > 0, "SETUP: the reserved page was not laid out: \(page.frame)")
+        // The size a hold kept: the window grew by 100 points in a drag that has not ended.
+        let host = root.contentHost.bounds.size
+        reserved.setFrameSize(NSSize(width: host.width - 100, height: host.height))
+        root.show(reserved)
+        #expect(page.asked == 1, "the page is asked to draw at the window's size")
+        #expect(reserved.alphaValue == 0, "a frame shows the page at its older size")
+        #expect(!old.isHidden, "neither workspace is on screen after the key")
+        page.redraw()
+        #expect(reserved.alphaValue == 1, "the reserved view stayed out of sight after its page drew")
+        #expect(old.isHidden, "the outgoing workspace stayed after the page drew")
+        #expect(reserved.frame.size == host, "shown at \(reserved.frame.size), not the window's \(host)")
     }
 
     @Test func aWorkspaceWhosePagesPaintedShowsAtOnce() {

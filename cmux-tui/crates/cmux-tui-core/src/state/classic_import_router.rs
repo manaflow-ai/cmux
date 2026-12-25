@@ -23,8 +23,9 @@
 //!   `baseline` are a launch's first contact (nothing made); `begin` backs up
 //!   the classic files read and marks the run in progress; `workspace` and
 //!   `group` record what was made; `finish` marks it completed. `decline`
-//!   keeps a launch's No (`declinedAt`): later launches skip with
-//!   `declined` until a run begins or finishes, which clears it.
+//!   records a No (`declinedAt`), which a run's begin or finish clears. The
+//!   launch's run imports without asking: neither a recorded No nor a
+//!   baseline holds classic's save back.
 //!
 //! A caller names a bundle id, never a path: the daemon reads only classic's
 //! inputs selected by the verified app's confirmed import. A newer build's
@@ -33,6 +34,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use cmux_classic_import::decode::{Error as DecodeError, STABLE_BUNDLE_ID};
 use cmux_classic_import::ledger::{self, Entry, Folder, Ledger, Load, Stage, State};
 use cmux_classic_import::plan::{self, Mode, Preview};
 use cmux_classic_import::read;
@@ -181,6 +183,26 @@ impl Places {
         })
     }
 
+    /// The save a run reads. The stable app updates in place, so its classic is gone and its own save
+    /// comes over at launch even while another channel's classic is open and saved later: waiting for
+    /// that one to quit would bring nothing.
+    fn read(&self, finder: &Finder, mode: Mode) -> Result<Option<read::Save>, DecodeError> {
+        let newest = read::read(finder, None, &self.home)?;
+        let other = newest.as_ref().is_some_and(|save| {
+            mode == Mode::Automatic
+                && finder.own_bundle_id.as_deref() == Some(STABLE_BUNDLE_ID)
+                && save.source.bundle_id != STABLE_BUNDLE_ID
+                && self.classic_running(&save.source)
+        });
+        if !other {
+            return Ok(newest);
+        }
+        let own = read::read_channel(finder, STABLE_BUNDLE_ID, &self.home).ok().flatten();
+        Ok(own
+            .filter(|own| !own.snapshot.is_empty() && !self.classic_running(&own.source))
+            .or(newest))
+    }
+
     fn classic_running(&self, source: &Source) -> bool {
         let root =
             RunningProbe::default_state_root(&self.probe_home, self.xdg_state_home.as_deref());
@@ -300,6 +322,13 @@ pub(crate) struct Record {
     pub(crate) event: Event,
     observed: Option<String>,
     fingerprint: Value,
+    resumes: Vec<ClassicResume>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+struct ClassicResume {
+    surface: crate::SurfaceId,
+    agent: cmux_classic_import::model::Agent,
 }
 
 impl Record {
@@ -379,11 +408,23 @@ impl Record {
                 ));
             }
         };
+        let resumes = fields
+            .get("terminal_resumes")
+            .map(|value| serde_json::from_value::<Vec<ClassicResume>>(value.clone()))
+            .transpose()
+            .map_err(|_| {
+                ResourceError::validation_invalid(
+                    Some("terminal_resumes"),
+                    "invalid terminal resumes",
+                )
+            })?
+            .unwrap_or_default();
         let mut fingerprint = fields.clone();
         fingerprint.insert("operation".into(), json!("classic_import.record"));
         Ok(Self {
             bundle_id: required(fields, "bundle_id")?.to_string(),
             event,
+            resumes,
             observed: text(fields, "observed")?.map(str::to_owned),
             fingerprint: Value::Object(fingerprint),
         })
@@ -532,15 +573,21 @@ impl Mux {
                     Decision::Skip(SkipReason::LedgerNotUsable)
                 }
                 Load::Ledger(ledger) if ledger.state == State::InProgress => Decision::Resume,
-                Load::Ledger(ledger) if ledger.declined_at.is_some() => {
-                    Decision::Skip(SkipReason::Declined)
-                }
                 _ if !available => Decision::Skip(SkipReason::NoClassicSession),
+                // The launch imports without asking. A No or a baseline an earlier
+                // build recorded made nothing, so neither holds classic's save back:
+                // only a finished run's stamp reads unchanged.
+                Load::Ledger(ledger) if ledger.declined_at.is_some() => Decision::Merge,
                 Load::Ledger(ledger)
-                    if ledger.observed_classic_files.as_ref() == Some(&observed)
-                        || ledger.baseline_classic_files.as_ref() == Some(&observed) =>
+                    if ledger.observed_classic_files.as_ref() == Some(&observed) =>
                 {
                     Decision::Skip(SkipReason::Unchanged)
+                }
+                Load::Ledger(ledger)
+                    if ledger.declined_at.is_none()
+                        && (ledger.observed_classic_files.is_some() || ledger.source.is_some()) =>
+                {
+                    Decision::Skip(SkipReason::AlreadyMigrated)
                 }
                 Load::Ledger(_) => Decision::Merge,
                 Load::None => Decision::FirstRun,
@@ -609,8 +656,19 @@ impl Mux {
         };
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
-            None => match read::read(&finder, None, &places.home) {
-                Ok(save) => (save, None),
+            None => match places.read(&finder, mode) {
+                Ok(save) => {
+                    if let Some(ref found) = save {
+                        for (path, err) in &found.skipped {
+                            self.report_internal_diagnostic(format!(
+                                "classic_import.plan: skipped unreadable candidate {} ({err}); fell back to {}",
+                                path.display(),
+                                found.source.path
+                            ));
+                        }
+                    }
+                    (save, None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
         };
@@ -658,6 +716,18 @@ impl Mux {
         let made = plan::plan(&save.snapshot, load.ledger().as_ref(), &live, &live_groups, mode);
         drop(save.snapshot);
         let mut made = if outline { made.outline() } else { made };
+        // While Classic owns the sessions, leave resume commands waiting for Return.
+        if running {
+            for window in &mut made.windows {
+                for workspace in window.workspaces.iter_mut().chain(window.dock.iter_mut()) {
+                    workspace.layout.for_each_tab(&mut |tab| {
+                        if let Some(agent) = &mut tab.agent {
+                            agent.auto_resume = false;
+                        }
+                    });
+                }
+            }
+        }
         // One reply carries the plan: past the control limit the connection closes.
         if let Err(too_large) = made.fit(PLAN_REPLY_BUDGET) {
             reply.insert("error".into(), json!(too_large.to_string()));
@@ -811,6 +881,15 @@ pub(crate) fn dispatch_in(
             let commit = mux
                 .classic_import_record(places.as_ref(), &mutation, &record)
                 .map_err(record_error)?;
+            if !commit.replayed
+                && let Event::Workspace { entry, .. } = &record.event
+                && entry.stage == Stage::Done
+                && let Some(workspace) = entry.next_workspace.as_deref()
+            {
+                for resume in &record.resumes {
+                    mux.resume_classic_terminal(workspace, resume.surface, &resume.agent);
+                }
+            }
             mutation_result(mux, commit.result, commit.revision, commit.replayed)
         }
         other => Err(ResourceError::validation_invalid(

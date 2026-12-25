@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextAgentPane
 public import CmuxNextCloud
 import CmuxNextCompat
@@ -46,7 +46,7 @@ extension SettingsModels: PageProvider {
                             agentKeys: TeamAgentKeys, policy: TeamModelsPolicy, cloudClaudeApproval: CloudClaudeApproval,
                             openSignInPage: @escaping @MainActor (URL, String) async -> Bool,
                             openClaudeCallback: CloudClaudeMachine.CallbackOpener? = nil,
-                            closeSignInPage: @escaping @MainActor (String) -> Void) -> SettingsModels {
+                            closeSignInPage: @escaping @MainActor (String) -> Void, personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }) -> SettingsModels {
         let models = SettingsModels(
             environment: environment, keys: KeychainModelKeyStore(environment: environment),
             openURL: { _ in },
@@ -59,7 +59,7 @@ extension SettingsModels: PageProvider {
             writeSpreadSetting: { on in
                 let value: JSONValue? = on == ModelsSettings.spreadUsageDefault ? nil : .bool(on)
                 try await settings.setSetting(at: ModelsSettings.spreadUsagePath, to: value, by: .user)
-            }, cloudClaudeApproval: cloudClaudeApproval)
+            }, cloudClaudeApproval: cloudClaudeApproval, personOnlyMessage: personOnlyMessage)
         models.presentSignInPage = openSignInPage
         models.presentClaudeCallback = openClaudeCallback
         models.dismissSignInPage = closeSignInPage
@@ -74,21 +74,6 @@ extension SettingsModels: PageProvider {
         SettingsModels(environment: environment, keys: KeychainModelKeyStore(environment: environment),
                        openURL: { NSWorkspace.shared.openInBackground($0) },
                        harnesses: SettingsHarnesses(environment: environment, openTerminal: { _ in false }, openSignInPage: { url, _ in await openSignInPage(url) }))
-    }
-
-    /// ``CloudSetup/run`` for the app: Set up Claude and Continue with ChatGPT connect in place, with no
-    /// Settings window and no terminal (Leo, 2026-11-25: one button, done when the chat starts; the
-    /// card's spinner is the progress). An acpmux that cannot, and the other buttons, `openSettings`.
-    public static func cloudSetupRun(environment: @escaping @MainActor () -> AcpmuxEnvironment?,
-                                     openSignInPage: @escaping @MainActor (URL) async -> (@MainActor () -> Void)?,
-                                     changed: @escaping @MainActor () -> Void,
-                                     openSettings: @escaping @MainActor (CloudSetup.Action) -> Void) -> @MainActor (CloudSetup.Action) async -> Void {
-        let connector = cloudSetup(environment: environment, openSignInPage: openSignInPage)
-        connector.onConnections = changed
-        return { action in
-            if action == .setUpClaude || action == .connectChatGPT, await connector.connectInPlace(action.rawValue) { return }
-            openSettings(action)
-        }
     }
 
     /// The app's mirror of `models.spreadUsage` into acpmux for its whole life: one push per change, from any

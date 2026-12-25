@@ -1,19 +1,20 @@
 // The chat's live computer-use preview card (`computerUsePreview`, CmuxNextAgentPane
 // AgentPaneComputerUsePreview). While the agent drives an app, the host pushes the app's name and
-// newest frame; at session end, `done` keeps the last frame. The host owns the card; the page draws
+// newest frame; at session end, `done` keeps the last frame, shown with its check for
+// COMPUTER_USE_PREVIEW_DONE_LINGER_MS before the card goes by itself (it comes back if the session
+// runs again). The host owns the card; the page draws
 // it and sends clicks as `chat.computerUsePreview {action}` (`open`: Agent Activity on the session,
 // `close`: hide). A module store, so a push arriving before the chat mounts is kept.
 //
-// The card never covers the chat: while shown, the column's end moves in by
-// `computerUsePreviewReserve` (`--cv-inset-end`). Its size follows the pane: small is a share of the
-// pane's width (`computerUsePreviewWidth`), enlarged a larger share of its width and height. A pane too narrow for that shows no card. With
-// Session Info open, the card sits under its card (session-info/underSessionInfo.ts). Floating, the
-// column keeps its room, so Session Info never reflows the chat; Settings Push always's column keeps
-// the chat clear of both.
+// The card floats over the chat and never moves or narrows it (2026-12-02: the column's reserve for it
+// shifted the chat as the card came, moved or went). Its size follows the pane: small is a share of the
+// pane's width (`computerUsePreviewWidth`), enlarged a larger share of its width and height. A pane
+// too narrow for that shows no card. With Session Info open, the card sits under its card
+// (session-info/underSessionInfo.ts).
 //
 // The person can drag, enlarge, fill the pane and dismiss it (Leo, 2026-11-22, asked where the preview
 // of the running situation was, and for "the ability to drag it around and" hide it). Dismissed, it is
-// gone for the session with nothing left in its place (no Show Preview chip, 2026-12-01). Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
+// gone for that run with nothing left in its place (no Show Preview chip, 2026-12-01); the session's next run shows it again. Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
 // each push carries `place {x, y, size}` and `hidden`; the page sends `chat.computerUsePreview
 // {action: "place", x?, y?, size?}` (`close` hides). Until the host agrees the page
 // shows the move at once (`moveComputerUsePreview`); a host sending no place keeps the page's.
@@ -33,8 +34,6 @@ import { usePaneView, viewStore } from "../paneViewStore";
 export const COMPUTER_USE_PREVIEW_WIDTH = { min: 180, share: 0.28, max: 320 } as const;
 /// The narrowest width the person can drag-resize the preview card down to.
 export const COMPUTER_USE_PREVIEW_MIN_WIDTH = 140;
-/// The room the card keeps beyond its width: 12px from the pane edge and a 12px gap to the column.
-const COMPUTER_USE_PREVIEW_MARGINS = 24;
 
 /// The small card's width in a pane `paneWidth` px wide.
 export function computerUsePreviewWidth(paneWidth: number): number {
@@ -42,11 +41,7 @@ export function computerUsePreviewWidth(paneWidth: number): number {
   return Math.round(Math.min(max, Math.max(min, paneWidth * share)));
 }
 
-/// The card's room at the chat's right in a pane `paneWidth` px wide: its width and margins.
-export function computerUsePreviewReserve(paneWidth: number): number {
-  return Math.round(computerUsePreviewWidth(paneWidth) + COMPUTER_USE_PREVIEW_MARGINS);
-}
-/// The narrowest pane that shows the card; narrower leaves too narrow a column.
+/// The narrowest pane that shows the card; narrower, the card would cover most of the chat.
 export const COMPUTER_USE_PREVIEW_MIN_PANE = 600;
 
 export type ComputerUsePreview = {
@@ -158,9 +153,86 @@ const sameTelepointers = (a?: ComputerUsePreviewTelepointers, b?: ComputerUsePre
 const cards = viewStore<ComputerUsePreview | null>(null);
 /// Moving and full size; on by default so the person can drag the preview anywhere in the pane.
 let controls = true;
+/** Most inactive pane views retained in per-view preview metadata maps (LRU); the page (`null`),
+ *  views holding a live card, and views with a pending linger timer are never evicted. */
+export const MAX_PREVIEW_VIEWS = 32;
+const viewOrder = new Set<string | null>();
+
+function dropViewState(view: string): void {
+  const pending = lingers.get(view);
+  if (pending) {
+    pending.cancel();
+    lingers.delete(view);
+  }
+  closedByView.delete(view);
+  settledByView.delete(view);
+  endedByView.delete(view);
+  widthsByView.delete(view);
+  movesByView.delete(view);
+  viewOrder.delete(view);
+  cards.drop(view);
+  shownBy.drop(view);
+}
+
+function hasLivePreviewCard(view: string): boolean {
+  const card = cards.get(view);
+  if (card === null) return false;
+  // Completed previews that already lingered out or were closed are hidden and safe to evict.
+  return !card.done || !goneHere(view, card.session);
+}
+
+function touchPreviewView(view: string | null): void {
+  viewOrder.delete(view);
+  viewOrder.add(view);
+  if (viewOrder.size <= MAX_PREVIEW_VIEWS) return;
+  for (const candidate of viewOrder) {
+    if (viewOrder.size <= MAX_PREVIEW_VIEWS) break;
+    if (candidate === null || candidate === view) continue;
+    if (hasLivePreviewCard(candidate) || lingers.has(candidate)) continue;
+    dropViewState(candidate);
+  }
+}
+
+/// Drops all retained preview state for a closed pane view.
+export function dropComputerUsePreviewView(view: string): void {
+  dropViewState(view);
+}
+
+/// Current per-view map occupancy, for tests.
+export function computerUsePreviewViewStats(): {
+  views: number;
+  closedViews: number;
+  settledViews: number;
+  endedViews: number;
+  widthViews: number;
+  moveViews: number;
+} {
+  return {
+    views: viewOrder.size,
+    closedViews: closedByView.size,
+    settledViews: settledByView.size,
+    endedViews: endedByView.size,
+    widthViews: widthsByView.size,
+    moveViews: movesByView.size,
+  };
+}
+
+function addBoundedSet(set: Set<string>, value: string, max: number): void {
+  set.delete(value);
+  set.add(value);
+  while (set.size > max) set.delete(set.values().next().value!);
+}
+
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value!);
+}
+
 /// Sessions closed in each view: hidden permanently at once, before the host's push.
 const closedByView = new Map<string | null, Set<string>>();
 function closedOf(view: string | null): Set<string> {
+  touchPreviewView(view);
   let closed = closedByView.get(view);
   if (!closed) {
     closed = new Set();
@@ -168,9 +240,74 @@ function closedOf(view: string | null): Set<string> {
   }
   return closed;
 }
+/// How long a done card stays (dimmed, with its check) before it goes by itself.
+export const COMPUTER_USE_PREVIEW_DONE_LINGER_MS = 3000;
+type LingerTimer = (run: () => void, ms: number) => () => void;
+const realTimer: LingerTimer = (run, ms) => {
+  const id = setTimeout(run, ms);
+  return () => clearTimeout(id);
+};
+let lingerTimer: LingerTimer = realTimer;
+/// Tests run the linger on their own clock; none puts the real one back.
+export function setComputerUsePreviewLingerTimer(timer?: LingerTimer): void {
+  lingerTimer = timer ?? realTimer;
+}
+/// Done sessions whose linger ran out, by view: hidden until the session runs again.
+const settledByView = new Map<string | null, Set<string>>();
+function settledOf(view: string | null): Set<string> {
+  touchPreviewView(view);
+  let settled = settledByView.get(view);
+  if (!settled) {
+    settled = new Set();
+    settledByView.set(view, settled);
+  }
+  return settled;
+}
+/// Each view's pending linger: the done session it waits on.
+const lingers = new Map<string | null, { session: string; cancel: () => void }>();
+/// Sessions whose run ended (a done push) since the person closed them, by view: the next running push is a new run.
+const endedByView = new Map<string | null, Set<string>>();
+function endedOf(view: string | null): Set<string> {
+  touchPreviewView(view);
+  let ended = endedByView.get(view);
+  if (!ended) {
+    ended = new Set();
+    endedByView.set(view, ended);
+  }
+  return ended;
+}
+/// Starts `view`'s linger for a done card, or ends it (and shows the session again) when it runs again.
+function followDone(next: ComputerUsePreview | null, view: string | null): void {
+  const pending = lingers.get(view);
+  if (next?.done) {
+    if (pending?.session === next.session || settledByView.get(view)?.has(next.session)) return;
+    pending?.cancel();
+    const session = next.session;
+    const linger = {
+      session,
+      cancel: lingerTimer(() => {
+        if (lingers.get(view) !== linger) return;
+        lingers.delete(view);
+        addBoundedSet(settledOf(view), session, 64);
+        notify(view);
+      }, COMPUTER_USE_PREVIEW_DONE_LINGER_MS),
+    };
+    lingers.set(view, linger);
+    return;
+  }
+  if (pending) {
+    pending.cancel();
+    lingers.delete(view);
+  }
+  if (next) settledByView.get(view)?.delete(next.session);
+}
+/// Whether `session`'s card is gone here: closed by the person, or done and lingered out.
+const goneHere = (view: string | null, session: string) =>
+  Boolean(closedByView.get(view)?.has(session) || settledByView.get(view)?.has(session));
 /// Manual drag-resize widths (px) chosen by the person, by view and session: kept across host frame pushes.
 const widthsByView = new Map<string | null, Map<string, number>>();
 function widthsOf(view: string | null): Map<string, number> {
+  touchPreviewView(view);
   let widths = widthsByView.get(view);
   if (!widths) {
     widths = new Map();
@@ -181,6 +318,7 @@ function widthsOf(view: string | null): Map<string, number> {
 /// The person's moves the host has not echoed, by view and session: drawn in that view until its push agrees.
 const movesByView = new Map<string | null, Map<string, ComputerUsePreviewMove>>();
 function movesOf(view: string | null): Map<string, ComputerUsePreviewMove> {
+  touchPreviewView(view);
   let moves = movesByView.get(view);
   if (!moves) {
     moves = new Map();
@@ -205,14 +343,14 @@ function withMoves(view: string | null): ComputerUsePreview | null {
   if (!card) return null;
   return withMove(
     card,
-    movesOf(view).get(card.session),
-    widthsOf(view).get(card.session),
-    closedOf(view).has(card.session),
+    movesByView.get(view)?.get(card.session),
+    widthsByView.get(view)?.get(card.session),
+    goneHere(view, card.session),
     controls,
   );
 }
 
-/// `card` with `move` and manual `width` over it; `closedHere`: closed on this page; `movable`: Labs controls on.
+/// `card` with `move` and manual `width` over it; `closedHere`: closed (or done and lingered out) on this page; `movable`: Labs controls on.
 function withMove(
   card: ComputerUsePreview,
   move: ComputerUsePreviewMove | undefined,
@@ -220,7 +358,7 @@ function withMove(
   closedHere: boolean,
   movable: boolean,
 ): ComputerUsePreview | null {
-  // Dismissed here or by the host: gone forever for this session, nothing left in its place.
+  // Dismissed here or by the host: gone for this run, nothing left in its place.
   if (closedHere || card.hidden === true || move?.hidden === true) return null;
   if (!movable) {
     // Top right card: only size follows the person.
@@ -288,18 +426,35 @@ export function setComputerUsePreview(value: unknown, view: string | null = null
   // Host had it hidden as asked here, now shows it with nothing pending: another surface restored it, so this page's close is over.
   if (
     next &&
-    closedOf(view).has(next.session) &&
+    closedByView.get(view)?.has(next.session) &&
     current?.session === next.session &&
     current.hidden === true &&
     next.hidden !== true &&
-    !movesOf(view).has(next.session)
+    !movesByView.get(view)?.has(next.session)
   )
-    closedOf(view).delete(next.session);
+    closedByView.get(view)?.delete(next.session);
+  // A closed session's run ended (done; a gone card alone may be the same run, its window closed).
+  if (next?.done && closedByView.get(view)?.has(next.session)) {
+    addBoundedSet(endedOf(view), next.session, 64);
+  }
+  // A new run of a session the person closed (running after its run ended, even with the card gone between): the close was for the run before.
+  if (next && !next.done && endedByView.get(view)?.has(next.session)) {
+    endedByView.get(view)?.delete(next.session);
+    closedByView.get(view)?.delete(next.session);
+    const pending = movesByView.get(view)?.get(next.session);
+    if (pending?.hidden !== undefined) {
+      const { hidden: _hidden, ...rest } = pending;
+      if (Object.keys(rest).length > 0) movesOf(view).set(next.session, rest);
+      else movesByView.get(view)?.delete(next.session);
+    }
+  }
+  followDone(next, view);
   cards.set(next, view);
+  touchPreviewView(view);
   // The host speaks for the place once its push matches the person's ask.
-  const moves = movesOf(view);
-  const move = next ? moves.get(next.session) : undefined;
-  if (next && move && echoes(next, move)) moves.delete(next.session);
+  const moves = movesByView.get(view);
+  const move = next ? moves?.get(next.session) : undefined;
+  if (next && move && echoes(next, move)) moves?.delete(next.session);
   notify(view);
 }
 
@@ -310,9 +465,13 @@ export function currentComputerUsePreview(view: string | null = null): ComputerU
 /// Hides `session`'s card here at once (close button); the host's push agrees later.
 export function closeComputerUsePreview(session: string, view: string | null = null): void {
   const closed = closedOf(view);
-  if (closed.has(session) && movesOf(view).get(session)?.hidden === true) return;
-  if (closed.size >= 64) closed.clear();
-  closed.add(session);
+  if (closed.has(session) && movesByView.get(view)?.get(session)?.hidden === true) return;
+  addBoundedSet(closed, session, 64);
+  // Closing a done card: its run is already over, so the session's next run shows.
+  const card = cards.get(view);
+  if (card?.session === session && card.done) {
+    addBoundedSet(endedOf(view), session, 64);
+  }
   moveComputerUsePreview(session, { hidden: true }, view);
 }
 
@@ -322,18 +481,15 @@ export function moveComputerUsePreview(
   move: ComputerUsePreviewMove,
   view: string | null = null,
 ): void {
-  const widths = widthsOf(view);
   if (move.width === null) {
-    widths.delete(session);
+    widthsByView.get(view)?.delete(session);
   } else if (typeof move.width === "number" && Number.isFinite(move.width) && move.width > 0) {
-    if (widths.size >= 16 && !widths.has(session)) widths.clear();
-    widths.set(session, Math.round(move.width));
+    setBoundedMap(widthsOf(view), session, Math.round(move.width), 16);
   }
   const { width: _width, ...hostMove } = move;
   if (Object.keys(hostMove).length > 0) {
     const moves = movesOf(view);
-    if (moves.size >= 16 && !moves.has(session)) moves.clear();
-    moves.set(session, { ...moves.get(session), ...hostMove });
+    setBoundedMap(moves, session, { ...moves.get(session), ...hostMove }, 16);
   }
   notify(view);
 }
@@ -342,7 +498,7 @@ export function moveComputerUsePreview(
 export const computerUsePreviewPlace = (preview: ComputerUsePreview): ComputerUsePreviewPlace =>
   preview.place ?? DEFAULT_COMPUTER_USE_PREVIEW_PLACE;
 
-/// Whether the card sits where the column keeps its room (top right, small, default width, shown); moved, larger, resized or hidden, the column reclaims it. With Labs controls off (`movable` false) the column keeps room at either size.
+/// Whether the card sits at its resting place (top right, small, default width, shown), drawn by the CSS's own top right with no `--cu-x`/`--cu-y`. With Labs controls off (`movable` false) it always does.
 export function computerUsePreviewDocked(preview: ComputerUsePreview, movable = true): boolean {
   if (preview.hidden) return false;
   if (!movable) return true;
@@ -430,18 +586,6 @@ export function useComputerUsePreviewRoom(): boolean {
   return useSyncExternalStore(subscribeRoom, hasRoom, hasRoom);
 }
 
-const subscribeWidth = (listener: () => void) => {
-  if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", listener);
-  return () => window.removeEventListener("resize", listener);
-};
-const paneReserve = () => computerUsePreviewReserve(typeof window === "undefined" ? 0 : window.innerWidth);
-
-/// The card's room at the column's end for this pane (one chat a page: the window is the pane, as the CSS's vw).
-export function useComputerUsePreviewReserve(): number {
-  return useSyncExternalStore(subscribeWidth, paneReserve, paneReserve);
-}
-
 /// Turns moving and full size on or off (Labs > Show Preview Features, paneSnapshot.ts applyPreview).
 export function setComputerUsePreviewControls(on: boolean): void {
   if (controls === on) return;
@@ -470,9 +614,9 @@ export function useComputerUsePreviewMoves(card: ComputerUsePreview | null): Com
   // The session's move, manual width and closed flag are the snapshots (a move stores a new object), so a memoized render (React Compiler) keys on them; an unused store read let the compiler keep the pre-move card.
   const view = usePaneView();
   const session = card?.session;
-  const moveOf = () => (session === undefined ? undefined : movesOf(view).get(session));
-  const widthOf = () => (session === undefined ? undefined : widthsOf(view).get(session));
-  const closedOfSession = () => session !== undefined && closedOf(view).has(session);
+  const moveOf = () => (session === undefined ? undefined : movesByView.get(view)?.get(session));
+  const widthOf = () => (session === undefined ? undefined : widthsByView.get(view)?.get(session));
+  const closedOfSession = () => session !== undefined && goneHere(view, session);
   const move = useSyncExternalStore(subscribe, moveOf, moveOf);
   const width = useSyncExternalStore(subscribe, widthOf, widthOf);
   const closedHere = useSyncExternalStore(subscribe, closedOfSession, closedOfSession);

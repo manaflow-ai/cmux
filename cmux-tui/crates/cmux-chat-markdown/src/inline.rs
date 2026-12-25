@@ -3,13 +3,11 @@
 //! bracket stack, then emphasis and strikethrough with the delimiter-run algorithm (flanking
 //! rules, rule of 3, openers bottom).
 
-use std::collections::HashMap;
-
-use crate::block::closing_ticks;
 use crate::chars::{
     at, canon_eq_opt, collect, grapheme_is_letter, grapheme_is_number, graphemes, is_alnum,
     is_ascii_punct, is_line_terminator, is_punct, is_ws,
 };
+use crate::inline_fast::{MarkStack, closing_ticks_tracked, is_plain_inline, trim_line_ends};
 use crate::{LinkPolicy, Refs, Span, Text, sanitize, style};
 
 #[derive(Clone, Debug)]
@@ -19,9 +17,12 @@ enum Node {
     Styled(String, u16, Option<String>),
     /// An image placeholder (never loaded): text, link, source.
     Image(String, Option<String>, String),
-    Delim(char, usize),
-    Open(u16),
-    Close(u16),
+    Delim {
+        ch: char,
+        count: usize,
+        open_after: MarkStack,
+        close_before: MarkStack,
+    },
     LinkOpen(String),
     LinkClose,
     Br,
@@ -46,12 +47,34 @@ struct Bracket {
     pos: usize,
 }
 
+pub(crate) fn parse_owned(
+    s: String,
+    breaks: bool,
+    refs: Option<&Refs>,
+    policy: &dyn LinkPolicy,
+) -> Text {
+    if is_plain_inline(&s) {
+        return Text { string: s, spans: Vec::new() };
+    }
+    parse(&s, breaks, refs, policy)
+}
+
 pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn LinkPolicy) -> Text {
-    let src: Vec<char> = s.chars().collect();
+    if is_plain_inline(s) {
+        return Text { string: s.to_owned(), spans: Vec::new() };
+    }
+    let mut src: Vec<char> = Vec::with_capacity(s.len());
+    src.extend(s.chars());
     let mut nodes: Vec<Node> = Vec::new();
     let mut delims: Vec<Delim> = Vec::new();
     let mut brackets: Vec<Bracket> = Vec::new();
-    let mut text: Vec<char> = Vec::new();
+    let mut text: Vec<char> = Vec::with_capacity(src.len().min(256));
+    let mut unclosed_ticks_mask: u64 = 0;
+    let mut max_remaining_tick: usize = usize::MAX;
+    // Where an escaped backtick split a run ("\\" then two or more backticks): the run the parser
+    // sees there is shorter than the raw run the unclosed-length cache counted, so the cache
+    // cannot rule out its closer and it scans.
+    let mut split_run_at: Option<usize> = None;
     let mut i = 0usize;
     let flush = |nodes: &mut Vec<Node>, text: &mut Vec<char>| {
         if !text.is_empty() {
@@ -66,6 +89,9 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
         match c {
             '\\' => {
                 if let Some(n) = next.filter(|&n| is_ascii_punct(n)) {
+                    if n == '`' {
+                        split_run_at = Some(i.saturating_add(2));
+                    }
                     text.push(n);
                     i = i.saturating_add(2);
                     continue;
@@ -82,14 +108,28 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
             '`' => {
                 let n = run(&src, i, '`');
                 let from = i.saturating_add(n);
-                if let Some(end) = closing_ticks(&src, from, n) {
+                let known_unclosed = split_run_at != Some(i)
+                    && (n > max_remaining_tick
+                        || (n <= 64 && (unclosed_ticks_mask & (1u64 << n.saturating_sub(1))) != 0));
+                let found = if known_unclosed {
+                    None
+                } else {
+                    match closing_ticks_tracked(&src, from, n) {
+                        Ok(end) => Some(end),
+                        Err((seen_twice_mask, max_seen_twice)) => {
+                            unclosed_ticks_mask |= !seen_twice_mask;
+                            max_remaining_tick = max_remaining_tick.min(max_seen_twice);
+                            None
+                        }
+                    }
+                };
+                if let Some(end) = found {
                     flush(&mut nodes, &mut text);
-                    let body: String = src
-                        .get(from..end)
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|&x| if x == '\n' { ' ' } else { x })
-                        .collect();
+                    let span = src.get(from..end).unwrap_or_default();
+                    let mut body = String::with_capacity(span.len());
+                    for &x in span {
+                        body.push(if x == '\n' { ' ' } else { x });
+                    }
                     nodes.push(Node::Styled(strip_code_space(body), style::CODE, None));
                     i = end.saturating_add(n);
                 } else {
@@ -152,7 +192,12 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
                     can_close = right && (!left || a_p);
                 }
                 flush(&mut nodes, &mut text);
-                nodes.push(Node::Delim(c, n));
+                nodes.push(Node::Delim {
+                    ch: c,
+                    count: n,
+                    open_after: MarkStack::default(),
+                    close_before: MarkStack::default(),
+                });
                 if can_open || can_close {
                     let node = nodes.len().saturating_sub(1);
                     delims.push(Delim { node, ch: c, count: n, orig: n, can_open, can_close });
@@ -297,7 +342,7 @@ pub(crate) fn parse(s: &str, breaks: bool, refs: Option<&Refs>, policy: &dyn Lin
     }
     flush(&mut nodes, &mut text);
     process_emphasis(&mut nodes, &mut delims, 0);
-    trim_line_ends(flatten(&nodes))
+    trim_line_ends(flatten(&nodes, s.len()))
 }
 
 /// The length of the run of `c` at `i`.
@@ -320,17 +365,30 @@ fn strip_code_space(code: String) -> String {
 
 // MARK: Emphasis
 
-fn process_emphasis(nodes: &mut Vec<Node>, delims: &mut Vec<Delim>, bottom: usize) {
-    // Openers bottom per (char, closer can open, closer count % 3).
-    let mut bottoms: HashMap<(char, bool, usize), usize> = HashMap::new();
+fn process_emphasis(nodes: &mut [Node], delims: &mut Vec<Delim>, bottom: usize) {
+    // Openers bottom per (char in {*, _, ~}, closer can open, closer count % 3).
+    let mut bottoms = [[[bottom; 3]; 2]; 3];
     let mut ci = bottom;
     while let Some(closer) = delims.get(ci).copied() {
         if !closer.can_close || closer.count == 0 {
             ci = ci.saturating_add(1);
             continue;
         }
-        let key = (closer.ch, closer.can_open, closer.orig % 3);
-        let floor = bottom.max(bottoms.get(&key).copied().unwrap_or(bottom));
+        let ch_idx = match closer.ch {
+            '*' => 0usize,
+            '_' => 1usize,
+            _ => 2usize,
+        };
+        let open_idx = usize::from(closer.can_open);
+        let mod_idx = closer.orig % 3;
+        let floor = bottom.max(
+            bottoms
+                .get(ch_idx)
+                .and_then(|a| a.get(open_idx))
+                .and_then(|a| a.get(mod_idx))
+                .copied()
+                .unwrap_or(bottom),
+        );
         let mut found = None;
         let mut oi = ci;
         while oi > floor {
@@ -355,7 +413,13 @@ fn process_emphasis(nodes: &mut Vec<Node>, delims: &mut Vec<Delim>, bottom: usiz
             }
         }
         let Some(found) = found else {
-            bottoms.insert(key, ci);
+            if let Some(slot) = bottoms
+                .get_mut(ch_idx)
+                .and_then(|a| a.get_mut(open_idx))
+                .and_then(|a| a.get_mut(mod_idx))
+            {
+                *slot = ci;
+            }
             ci = ci.saturating_add(1);
             continue;
         };
@@ -373,12 +437,16 @@ fn process_emphasis(nodes: &mut Vec<Node>, delims: &mut Vec<Delim>, bottom: usiz
         if let Some(d) = delims.get_mut(ci) {
             d.count = d.count.saturating_sub(used);
         }
-        // Marks: inner first. After the opener's node, before the closer's node.
-        if let Some(n) = delims.get(found).map(|d| d.node) {
-            insert_mark(nodes, delims, n.saturating_add(1), Node::Open(mark));
+        // Attach marks directly onto the opener/closer nodes in O(1), avoiding O(N) Vec::insert.
+        if let Some(n) = delims.get(found).map(|d| d.node)
+            && let Some(Node::Delim { open_after, .. }) = nodes.get_mut(n)
+        {
+            open_after.push(mark);
         }
-        if let Some(n) = delims.get(ci).map(|d| d.node) {
-            insert_mark(nodes, delims, n, Node::Close(mark));
+        if let Some(n) = delims.get(ci).map(|d| d.node)
+            && let Some(Node::Delim { close_before, .. }) = nodes.get_mut(n)
+        {
+            close_before.push(mark);
         }
         // Delimiters between them are literal.
         for d in delims.get_mut(found.saturating_add(1)..ci).unwrap_or_default() {
@@ -396,25 +464,11 @@ fn process_emphasis(nodes: &mut Vec<Node>, delims: &mut Vec<Delim>, bottom: usiz
     }
     // What matching left of each run prints as literal characters.
     for d in delims.get(bottom..).unwrap_or_default() {
-        if let Some(n) = nodes.get_mut(d.node) {
-            *n = Node::Delim(d.ch, d.count);
+        if let Some(Node::Delim { count, .. }) = nodes.get_mut(d.node) {
+            *count = d.count;
         }
     }
     delims.truncate(bottom);
-}
-
-/// Inserts a node at `at`, shifting the node index of every delimiter at or after it. An
-/// insertion point outside the nodes inserts nothing.
-fn insert_mark(nodes: &mut Vec<Node>, delims: &mut [Delim], at: usize, m: Node) {
-    if at > nodes.len() {
-        return;
-    }
-    nodes.insert(at, m);
-    for d in delims.iter_mut() {
-        if d.node >= at {
-            d.node = d.node.saturating_add(1);
-        }
-    }
 }
 
 // MARK: Flatten
@@ -461,9 +515,9 @@ impl Flat {
     }
 }
 
-fn flatten(nodes: &[Node]) -> Text {
+fn flatten(nodes: &[Node], cap: usize) -> Text {
     let mut f = Flat {
-        out: String::new(),
+        out: String::with_capacity(cap),
         spans: Vec::new(),
         len16: 0,
         run_start: 0,
@@ -472,10 +526,10 @@ fn flatten(nodes: &[Node]) -> Text {
         run_image: None,
     };
     let mut style_now = 0u16;
-    let mut counts: HashMap<u16, i64> = HashMap::new();
-    let mut links: Vec<String> = Vec::new();
+    let mut counts = [0u32; 6];
+    let mut links: Vec<&str> = Vec::new();
     for n in nodes {
-        let link_now = links.last().map(String::as_str);
+        let link_now = links.last().copied();
         match n {
             Node::Text(s) => {
                 f.set(style_now, link_now, None);
@@ -491,27 +545,29 @@ fn flatten(nodes: &[Node]) -> Text {
                 f.set(style_now | st, l2, Some(src));
                 f.emit(s);
             }
-            Node::Delim(ch, count) => {
+            Node::Delim { ch, count, open_after, close_before } => {
+                close_before.for_each_fifo(|s| {
+                    if let Some(c) = counts.get_mut(s.trailing_zeros() as usize) {
+                        *c = c.saturating_sub(1);
+                        if *c == 0 {
+                            style_now &= !s;
+                        }
+                    }
+                });
                 if *count > 0 {
                     f.set(style_now, link_now, None);
-                    let s: String = std::iter::repeat_n(*ch, *count).collect();
-                    f.emit(&s);
+                    f.out.extend(std::iter::repeat_n(*ch, *count));
+                    f.len16 = f.len16.saturating_add(count.saturating_mul(ch.len_utf16()));
                 }
-            }
-            Node::Open(s) => {
-                let c = counts.entry(*s).or_insert(0);
-                *c = c.saturating_add(1);
-                style_now |= s;
-            }
-            Node::Close(s) => {
-                let c = counts.entry(*s).or_insert(0);
-                *c = c.saturating_sub(1);
-                if *c <= 0 {
-                    style_now &= !s;
-                }
+                open_after.for_each_lifo(|s| {
+                    if let Some(c) = counts.get_mut(s.trailing_zeros() as usize) {
+                        *c = c.saturating_add(1);
+                    }
+                    style_now |= s;
+                });
             }
             Node::LinkOpen(d) => {
-                links.push(d.clone());
+                links.push(d.as_str());
                 style_now |= style::LINK;
             }
             Node::LinkClose => {
@@ -522,7 +578,8 @@ fn flatten(nodes: &[Node]) -> Text {
             }
             Node::Br => {
                 f.set(style_now, link_now, None);
-                f.emit("\n");
+                f.out.push('\n');
+                f.len16 = f.len16.saturating_add(1);
             }
         }
     }
@@ -530,83 +587,22 @@ fn flatten(nodes: &[Node]) -> Text {
     Text { string: f.out, spans: merge(f.spans) }
 }
 
-fn merge(spans: Vec<Span>) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
-    for x in spans {
-        if let Some(l) = out.last_mut()
-            && l.location.saturating_add(l.length) == x.location
+fn merge(mut spans: Vec<Span>) -> Vec<Span> {
+    // dedup_by passes the later span first and keeps the earlier span on a match.
+    // Extend that earlier span in place, preserving its metadata and allocation.
+    spans.dedup_by(|x, l| {
+        if l.location.saturating_add(l.length) == x.location
             && l.style == x.style
             && canon_eq_opt(l.link.as_deref(), x.link.as_deref())
             && canon_eq_opt(l.image.as_deref(), x.image.as_deref())
         {
             l.length = l.length.saturating_add(x.length);
+            true
         } else {
-            out.push(x);
+            false
         }
-    }
-    out
-}
-
-/// Trailing spaces of a line are not drawn (hard breaks are "\n"): spaces before each "\n" and
-/// at both ends go, and the spans move with the text.
-fn trim_line_ends(t: Text) -> Text {
-    let s = &t.string;
-    if !(s.contains(" \n") || s.ends_with(' ') || s.starts_with(' ')) {
-        return t;
-    }
-    let g = graphemes(s);
-    let applies = g.windows(2).any(|w| w.first() == Some(&" ") && w.get(1) == Some(&"\n"))
-        || g.last() == Some(&" ")
-        || g.first() == Some(&" ");
-    if !applies {
-        return t;
-    }
-    let u: Vec<u16> = s.encode_utf16().collect();
-    let mut keep = vec![true; u.len()];
-    for (k, x) in keep.iter_mut().zip(&u).rev() {
-        if *x != 32 {
-            break;
-        }
-        *k = false;
-    }
-    for (k, x) in keep.iter_mut().zip(&u) {
-        if *x != 32 {
-            break;
-        }
-        *k = false;
-    }
-    let mut j = 0usize;
-    while j < u.len() {
-        if u.get(j) == Some(&10) {
-            let mut y = j;
-            while y > 0 && u.get(y.saturating_sub(1)) == Some(&32) {
-                y = y.saturating_sub(1);
-                if let Some(k) = keep.get_mut(y) {
-                    *k = false;
-                }
-            }
-        }
-        j = j.saturating_add(1);
-    }
-    let mut map: Vec<usize> = Vec::with_capacity(u.len().saturating_add(1));
-    let mut out: Vec<u16> = Vec::with_capacity(u.len());
-    for (x, kept) in u.iter().zip(&keep) {
-        map.push(out.len());
-        if *kept {
-            out.push(*x);
-        }
-    }
-    map.push(out.len());
-    let spans = t
-        .spans
-        .into_iter()
-        .filter_map(|sp| {
-            let a = *map.get(sp.location)?;
-            let b = *map.get(sp.location.checked_add(sp.length)?)?;
-            (b > a).then(|| Span { location: a, length: b.saturating_sub(a), ..sp })
-        })
-        .collect();
-    Text { string: String::from_utf16_lossy(&out), spans }
+    });
+    spans
 }
 
 fn plain(ns: &[Node]) -> String {
@@ -614,7 +610,7 @@ fn plain(ns: &[Node]) -> String {
     for n in ns {
         match n {
             Node::Text(t) | Node::Styled(t, _, _) | Node::Image(t, _, _) => s.push_str(t),
-            Node::Delim(c, n) => s.extend(std::iter::repeat_n(*c, *n)),
+            Node::Delim { ch, count, .. } => s.extend(std::iter::repeat_n(*ch, *count)),
             Node::Br => s.push(' '),
             _ => {}
         }
@@ -760,18 +756,16 @@ fn is_email(body: &str) -> bool {
 /// whitespace or "<", minus trailing punctuation, an unbalanced ")" and a trailing entity-like
 /// "&x;". Returns (url, length).
 pub(crate) fn extended_autolink(s: &[char], i: usize) -> Option<(String, usize)> {
-    let has = |p: &str| {
-        let tail = s.get(i..).unwrap_or_default();
-        p.chars().count() <= tail.len() && p.chars().zip(tail).all(|(b, a)| lower_eq(*a, b))
-    };
-    let (start, prefix) = if has("https://") {
-        (i.saturating_add(8), "")
-    } else if has("http://") {
-        (i.saturating_add(7), "")
-    } else if has("www.") {
-        (i, "http://")
-    } else {
-        return None;
+    let tail = s.get(i..).unwrap_or_default();
+    let has =
+        |p: &[char]| p.len() <= tail.len() && p.iter().zip(tail).all(|(&b, &a)| lower_eq(a, b));
+    let (start, prefix) = match tail.first().copied() {
+        Some('h' | 'H') if has(&['h', 't', 't', 'p', 's', ':', '/', '/']) => {
+            (i.saturating_add(8), "")
+        }
+        Some('h' | 'H') if has(&['h', 't', 't', 'p', ':', '/', '/']) => (i.saturating_add(7), ""),
+        Some('w' | 'W') if has(&['w', 'w', 'w', '.']) => (i, "http://"),
+        _ => return None,
     };
     // Domain: alphanumerics, "-", "_", "."; at least one "."; no "_" in the last two labels.
     let mut j = start;
@@ -834,7 +828,11 @@ pub(crate) fn extended_autolink(s: &[char], i: usize) -> Option<(String, usize)>
 
 /// `Character(a).lowercased() == Character(b).lowercased()`.
 fn lower_eq(a: char, b: char) -> bool {
-    a == b || a.to_lowercase().eq(b.to_lowercase())
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        a == b || a.to_lowercase().eq(b.to_lowercase())
+    }
 }
 
 /// An email at "@" position `i`: the local part is the tail of the pending text. Returns (local
@@ -977,4 +975,52 @@ pub(crate) fn unescape(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod merge_span_tests {
+    use super::*;
+
+    fn span(location: usize, length: usize, style: u16, link: Option<&str>) -> Span {
+        Span { location, length, style, link: link.map(str::to_owned), image: None }
+    }
+
+    #[test]
+    fn merge_reuses_the_owned_span_buffer() {
+        let spans =
+            vec![span(0, 1, style::LINK, Some("one")), span(1, 2, style::LINK, Some("one"))];
+        let buffer = spans.as_ptr();
+        let merged = merge(spans);
+        assert_eq!(merged.as_ptr(), buffer);
+        assert_eq!(merged, vec![span(0, 3, style::LINK, Some("one"))]);
+    }
+
+    #[test]
+    fn merge_chains_keep_first_metadata_and_respect_boundaries() {
+        let first = span(0, 1, style::LINK, Some("é"));
+        let mut other_image = span(6, 1, style::LINK, Some("é"));
+        other_image.image = Some("different".to_owned());
+        let input = vec![
+            first.clone(),
+            span(1, 2, style::LINK, Some("e\u{301}")),
+            span(3, 1, style::LINK, Some("é")),
+            span(5, 1, style::LINK, Some("é")),
+            other_image.clone(),
+            span(7, 1, style::CODE, None),
+            span(8, 1, style::LINK, Some("other")),
+        ];
+        assert_eq!(
+            merge(input),
+            vec![
+                Span { length: 4, ..first },
+                span(5, 1, style::LINK, Some("é")),
+                other_image,
+                span(7, 1, style::CODE, None),
+                span(8, 1, style::LINK, Some("other")),
+            ]
+        );
+        assert!(merge(Vec::new()).is_empty());
+        let single = span(0, 1, style::CODE, None);
+        assert_eq!(merge(vec![single.clone()]), vec![single]);
+    }
 }

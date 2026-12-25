@@ -22,6 +22,7 @@ leaves the files as they are and says so: the app reads either form.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import os
 import sys
@@ -29,8 +30,22 @@ import tempfile
 from pathlib import Path
 
 # What runs only when a page draws a diagram or a chart (MarkdownPageResource.libraryFiles, Home's
-# Ondine renderer); vega-embed.min.js only the dev host loads.
-PACKED = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js")
+# Ondine renderer).
+PACKED = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js")
+# Classic markdown viewer and dev-server-only files copied into the app by Xcode's folder reference
+# for Resources/markdown-viewer/ that cmux-next never reads from the built app bundle (repo sources
+# stay untouched for webviews/dev-server, build-webviews-app.sh, and webviews tests).
+PRUNED_DEV_ONLY = (
+    "github-markdown.css",
+    "highlight-github-dark.css",
+    "highlight-github.css",
+    "highlight.min.js",
+    "markdown-sanitizer.js",
+    "marked.min.js",
+    "shell.html",
+    "vega-embed.min.js",
+    "viewer-navigation.js",
+)
 SUFFIX = ".xz"
 
 
@@ -59,37 +74,62 @@ def write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def _pack_one(folder: Path, name: str, cache: Path | None) -> tuple[str, int, int] | None:
+    raw_path, packed_path = folder / name, folder / (name + SUFFIX)
+    if not raw_path.is_file():
+        return None
+    raw = raw_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    packed = None
+    cached = cache / f"{digest}{SUFFIX}" if cache else None
+    if cached and cached.is_file():
+        packed = cached.read_bytes()
+        try:  # a cache entry is never trusted: it must unpack to this very source
+            import lzma
+
+            if lzma.decompress(packed) != raw:
+                packed = None
+        except Exception:
+            packed = None
+    if packed is None:
+        packed = pack_bytes(raw)
+        if cached:
+            cache.mkdir(parents=True, exist_ok=True)
+            write_atomic(cached, packed)
+    write_atomic(packed_path, packed)
+    # The unpacked bytes' SHA-256, inside the signed app: the app's own cache of the unpacked
+    # file is served only when it matches (PackedResource.swift).
+    write_atomic(folder / (name + SUFFIX + ".sha256"), digest.encode())
+    raw_path.unlink()
+    return (name, len(raw), len(packed))
+
+
 def pack_folder(folder: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
     """Packs every PACKED file `folder` holds raw; returns (name, raw bytes, packed bytes) for each."""
-    done = []
-    for name in PACKED:
-        raw_path, packed_path = folder / name, folder / (name + SUFFIX)
-        if not raw_path.is_file():
-            continue
-        raw = raw_path.read_bytes()
-        packed = None
-        cached = cache / f"{hashlib.sha256(raw).hexdigest()}{SUFFIX}" if cache else None
-        if cached and cached.is_file():
-            packed = cached.read_bytes()
-            try:  # a cache entry is never trusted: it must unpack to this very source
-                import lzma
+    present = [name for name in PACKED if (folder / name).is_file()]
+    if not present:
+        return []
+    workers = min(len(present), max(1, os.cpu_count() or 1))
+    if workers <= 1:
+        results = [_pack_one(folder, name, cache) for name in present]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(lambda n: _pack_one(folder, n, cache), present))
+    return [item for item in results if item is not None]
 
-                if lzma.decompress(packed) != raw:
-                    packed = None
-            except Exception:
-                packed = None
-        if packed is None:
-            packed = pack_bytes(raw)
-            if cached:
-                cache.mkdir(parents=True, exist_ok=True)
-                write_atomic(cached, packed)
-        write_atomic(packed_path, packed)
-        # The unpacked bytes' SHA-256, inside the signed app: the app's own cache of the unpacked
-        # file is served only when it matches (PackedResource.swift).
-        write_atomic(folder / (name + SUFFIX + ".sha256"), hashlib.sha256(raw).hexdigest().encode())
-        raw_path.unlink()
-        done.append((name, len(raw), len(packed)))
-    return done
+
+def prune_dev_only(folder: Path) -> list[tuple[str, int]]:
+    """Removes classic-viewer and dev-host-only files from the built app's markdown-viewer folder."""
+    removed: list[tuple[str, int]] = []
+    for name in PRUNED_DEV_ONLY:
+        for candidate in (name, name + SUFFIX, name + SUFFIX + ".sha256"):
+            path = folder / candidate
+            if path.is_symlink() or not path.is_file():
+                continue
+            size = path.stat().st_size
+            path.unlink()
+            removed.append((candidate, size))
+    return removed
 
 
 def main(argv: list[str]) -> int:
@@ -100,6 +140,8 @@ def main(argv: list[str]) -> int:
     if not args.folder.is_dir():
         print(f"pack-markdown-libraries: no {args.folder}; nothing to pack")
         return 0
+    for name, size in prune_dev_only(args.folder):
+        print(f"pruned {name}: {size} bytes")
     try:
         import lzma  # noqa: F401
     except ImportError:

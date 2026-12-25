@@ -37,7 +37,7 @@
 //! Revisions compare by equality only (a receiver applies an edit whose `base` equals the revision
 //! it holds), never by order: they count up by one per message with wrapping arithmetic.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// Test support: per-frame work counters and the flat-in-N contract of a list view.
@@ -73,21 +73,16 @@ impl<K: Eq + Hash + Clone, R> Rows<K, R> {
         let (expected, _) = rows.size_hint();
         let mut keys = Vec::with_capacity(expected);
         let mut values = Vec::with_capacity(expected);
+        let mut index = HashMap::with_capacity(expected);
         for (key, row) in rows {
+            let at = keys.len();
+            if index.insert(key.clone(), at).is_some() {
+                return Err(DuplicateKey(key));
+            }
             keys.push(key);
             values.push(row);
         }
-        Self::from_parts(keys, values)
-    }
-
-    fn from_parts(keys: Vec<K>, rows: Vec<R>) -> Result<Self, DuplicateKey<K>> {
-        let mut index = HashMap::with_capacity(keys.len());
-        for (at, key) in keys.iter().enumerate() {
-            if index.insert(key.clone(), at).is_some() {
-                return Err(DuplicateKey(key.clone()));
-            }
-        }
-        Ok(Self { keys, rows, index })
+        Ok(Self { keys, rows: values, index })
     }
 
     /// No rows.
@@ -267,70 +262,212 @@ impl<K: Eq + Hash + Clone, R: Clone + PartialEq> Window<K, R> {
     }
 }
 
-/// The minimal edit from `base` to `new`, in O(n log n): the kept rows keep their places along one
-/// longest increasing run of their new indices, and only the others move.
+/// The minimal edit from `base` to `new`: O(n) for stable key order or prefix/suffix-matched
+/// edits, otherwise O(m log m) over only the differing middle slice `m <= n`, hashing each middle
+/// base key at most once. The kept rows keep their places along one longest increasing run of
+/// their new indices, and only the others move.
 fn edit_between<K: Eq + Hash + Clone, R: Clone + PartialEq>(
     base: &Rows<K, R>,
     new: &Rows<K, R>,
 ) -> Edit<K, R> {
-    let mut removed = Vec::new();
-    // The kept rows in base order, each from its base index to its new index.
-    let mut kept = Vec::new();
-    for (from, key) in base.keys.iter().enumerate() {
-        match new.position(key) {
-            Some(to) => kept.push(Move { from, to }),
-            None => removed.push(from),
-        }
-    }
-    let targets: Vec<usize> = kept.iter().map(|step| step.to).collect();
-    let mut moved: Vec<Move> = kept
-        .into_iter()
-        .zip(longest_increasing(&targets))
-        .filter(|(_, keeps_place)| !keeps_place)
-        .map(|(step, _)| step)
-        .collect();
-    moved.sort_unstable_by_key(|step| step.to);
-    let mut inserted = Vec::new();
-    let mut changed = Vec::new();
-    for (at, (key, row)) in new.iter().enumerate() {
-        match base.get(key) {
-            None => inserted.push(Placed { at, key: key.clone(), row: row.clone() }),
-            Some(before) if before != row => {
+    let base_len = base.len();
+    let new_len = new.len();
+
+    // Common prefix of identical keys needs no hash lookup or LIS work.
+    let prefix = base.keys.iter().zip(&new.keys).take_while(|(a, b)| a == b).count();
+
+    // Stable key order needs no position lookup or increasing-subsequence search.
+    if prefix == base_len && prefix == new_len {
+        let mut changed = Vec::new();
+        for (at, (before, (key, row))) in base.rows.iter().zip(new.iter()).enumerate() {
+            if before != row {
                 changed.push(Placed { at, key: key.clone(), row: row.clone() });
             }
-            Some(_) => {}
+        }
+        return Edit {
+            removed: Vec::new(),
+            moved: Vec::new(),
+            inserted: Vec::new(),
+            changed,
+            count: new_len,
+        };
+    }
+
+    // Common suffix of identical keys (disjoint from `prefix`): because keys are unique, every
+    // prefix row precedes every middle row and every suffix row follows every middle row, so any
+    // LIS over all kept rows necessarily contains the entire prefix and suffix.
+    let max_suffix = base_len.min(new_len).saturating_sub(prefix);
+    let suffix = base
+        .keys
+        .iter()
+        .rev()
+        .zip(new.keys.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+
+    let base_end = base_len.saturating_sub(suffix);
+    let new_end = new_len.saturating_sub(suffix);
+    let base_mid_len = base_end.saturating_sub(prefix);
+    let new_mid_len = new_end.saturating_sub(prefix);
+
+    let mut removed = Vec::new();
+    let mut moved = Vec::new();
+    let mut inserted = Vec::new();
+    let mut changed = Vec::new();
+
+    // Prefix value changes (ascending new indices 0..prefix).
+    for (at, ((before, key), row)) in base
+        .rows
+        .iter()
+        .take(prefix)
+        .zip(new.keys.iter().take(prefix))
+        .zip(new.rows.iter().take(prefix))
+        .enumerate()
+    {
+        if before != row {
+            changed.push(Placed { at, key: key.clone(), row: row.clone() });
         }
     }
-    Edit { removed, moved, inserted, changed, count: new.len() }
+
+    if base_mid_len == 0 {
+        // Pure insertion into `prefix..new_end`: zero hash lookups and zero LIS work.
+        inserted.reserve(new_mid_len);
+        for (offset, (key, row)) in new
+            .keys
+            .get(prefix..new_end)
+            .unwrap_or_default()
+            .iter()
+            .zip(new.rows.get(prefix..new_end).unwrap_or_default())
+            .enumerate()
+        {
+            inserted.push(Placed {
+                at: prefix.saturating_add(offset),
+                key: key.clone(),
+                row: row.clone(),
+            });
+        }
+    } else if new_mid_len == 0 {
+        // Pure removal of `prefix..base_end`: zero hash lookups and zero LIS work.
+        removed.extend(prefix..base_end);
+    } else {
+        // Map each kept new-middle index to its base index while scanning `base_mid` once,
+        // eliminating the second HashMap lookup pass over `new`.
+        let mut base_for_new = vec![usize::MAX; new_mid_len];
+        let mut kept: Vec<Move> = Vec::with_capacity(base_mid_len.min(new_mid_len));
+        let mut last_to: Option<usize> = None;
+        let mut strictly_increasing = true;
+        for (offset, key) in base.keys.get(prefix..base_end).unwrap_or_default().iter().enumerate()
+        {
+            let from = prefix.saturating_add(offset);
+            match new.position(key) {
+                Some(to) => {
+                    if let Some(slot) = to.checked_sub(prefix).and_then(|i| base_for_new.get_mut(i))
+                    {
+                        *slot = from;
+                    }
+                    if let Some(prev) = last_to
+                        && to <= prev
+                    {
+                        strictly_increasing = false;
+                    }
+                    last_to = Some(to);
+                    kept.push(Move { from, to });
+                }
+                None => removed.push(from),
+            }
+        }
+        if !strictly_increasing {
+            moved = moved_outside_lis(&kept);
+        }
+        for (offset, ((key, row), &from)) in new
+            .keys
+            .get(prefix..new_end)
+            .unwrap_or_default()
+            .iter()
+            .zip(new.rows.get(prefix..new_end).unwrap_or_default())
+            .zip(&base_for_new)
+            .enumerate()
+        {
+            let at = prefix.saturating_add(offset);
+            if from == usize::MAX {
+                inserted.push(Placed { at, key: key.clone(), row: row.clone() });
+            } else if base.rows.get(from).is_some_and(|before| before != row) {
+                changed.push(Placed { at, key: key.clone(), row: row.clone() });
+            }
+        }
+    }
+
+    // Suffix value changes (ascending new indices new_end..new_len).
+    for (offset, ((before, key), row)) in base
+        .rows
+        .get(base_end..base_len)
+        .unwrap_or_default()
+        .iter()
+        .zip(new.keys.get(new_end..new_len).unwrap_or_default())
+        .zip(new.rows.get(new_end..new_len).unwrap_or_default())
+        .enumerate()
+    {
+        if before != row {
+            changed.push(Placed {
+                at: new_end.saturating_add(offset),
+                key: key.clone(),
+                row: row.clone(),
+            });
+        }
+    }
+
+    Edit { removed, moved, inserted, changed, count: new_len }
 }
 
-/// Marks the members of one longest strictly increasing subsequence of `values` (patience sorting
-/// with back links, O(n log n)). Ties between equally long subsequences go to the one that ends at
-/// the smallest last value found first, so the same input always marks the same rows.
-fn longest_increasing(values: &[usize]) -> Vec<bool> {
-    // tails[l]: the index (into `values`) of the smallest last value of an increasing subsequence
-    // of length l + 1 found so far; their values increase with l.
-    let mut tails: Vec<usize> = Vec::new();
-    // before[i]: the index before i in the subsequence that ends at i.
-    let mut before: Vec<Option<usize>> = Vec::with_capacity(values.len());
-    for (i, value) in values.iter().enumerate() {
-        let length =
-            tails.partition_point(|&tail| values.get(tail).is_some_and(|last| last < value));
-        before.push(length.checked_sub(1).and_then(|shorter| tails.get(shorter).copied()));
+/// Kept rows outside one longest strictly increasing subsequence of their `to` indices (patience
+/// sorting with back links, O(n log n), O(n) for nearly-sorted runs). Ties between equally long
+/// subsequences go to the one that ends at the smallest last value found first, so the same input
+/// always marks the same rows. Returned ascending by `to`.
+fn moved_outside_lis(kept: &[Move]) -> Vec<Move> {
+    let n = kept.len();
+    // tails[l]: the index (into `kept`) of the smallest last `to` of an increasing subsequence of
+    // length l + 1 found so far; their `to` values increase strictly with l.
+    let mut tails: Vec<usize> = Vec::with_capacity(n);
+    // before[i]: the index before `i` in the subsequence ending at `i`, or `usize::MAX` for none.
+    let mut before: Vec<usize> = Vec::with_capacity(n);
+    for (i, step) in kept.iter().enumerate() {
+        let value = step.to;
+        let length = if let Some(&last_tail) = tails.last()
+            && kept.get(last_tail).is_some_and(|last| last.to < value)
+        {
+            tails.len()
+        } else {
+            tails.partition_point(|&tail| kept.get(tail).is_some_and(|last| last.to < value))
+        };
+        before.push(
+            length
+                .checked_sub(1)
+                .and_then(|shorter| tails.get(shorter).copied())
+                .unwrap_or(usize::MAX),
+        );
         match tails.get_mut(length) {
             Some(tail) => *tail = i,
             None => tails.push(i),
         }
     }
-    let mut member = vec![false; values.len()];
-    let mut at = tails.last().copied();
-    while let Some(i) = at {
-        if let Some(mark) = member.get_mut(i) {
+    let mut member = vec![false; n];
+    let mut at = tails.last().copied().unwrap_or(usize::MAX);
+    while at != usize::MAX {
+        if let Some(mark) = member.get_mut(at) {
             *mark = true;
         }
-        at = before.get(i).copied().flatten();
+        at = before.get(at).copied().unwrap_or(usize::MAX);
     }
-    member
+    let moved_len = n.saturating_sub(tails.len());
+    let mut moved = Vec::with_capacity(moved_len);
+    for (&step, &keeps_place) in kept.iter().zip(&member) {
+        if !keeps_place {
+            moved.push(step);
+        }
+    }
+    moved.sort_unstable_by_key(|step| step.to);
+    moved
 }
 
 /// The receiver side of one window: the rows it shows and the revision they are at.
@@ -425,7 +562,7 @@ impl<K: Eq + Hash + Clone, R: Clone> Applied<K, R> {
                     return Err(ApplyError::Gap { held: self.revision, base });
                 }
                 if edit.is_structural() {
-                    self.rows = rebuilt(&self.rows, edit).map_err(ApplyError::Malformed)?;
+                    apply_structural(&mut self.rows, edit).map_err(ApplyError::Malformed)?;
                 } else {
                     replace_values(&mut self.rows, edit).map_err(ApplyError::Malformed)?;
                 }
@@ -460,91 +597,222 @@ fn replace_values<K: PartialEq, R>(
     Ok(())
 }
 
-/// The new list of a structural edit, built beside the base list (which stays as it is on a
-/// refusal).
-fn rebuilt<K: Eq + Hash + Clone, R: Clone>(
-    base: &Rows<K, R>,
+const STATE_STAY: u8 = 0;
+const STATE_REMOVED: u8 = 1;
+const STATE_MOVED: u8 = 2;
+
+#[derive(Clone, Copy)]
+enum SlotSource {
+    Empty,
+    Moved(usize),
+    Inserted(usize),
+}
+
+/// Applies a structural edit to `base`, validating the entire edit read-only before mutating
+/// anything so a refused edit leaves `base` untouched while accepted edits move existing rows
+/// without cloning them.
+fn apply_structural<K: Eq + Hash + Clone, R>(
+    base: &mut Rows<K, R>,
     edit: Edit<K, R>,
-) -> Result<Rows<K, R>, Malformed> {
+) -> Result<(), Malformed> {
+    let base_len = base.keys.len();
+    // Fast path: pure append (no removals, no moves, every insertion at or past `base_len`).
+    // Runs in O(inserted + changed) without touching existing rows or rebuilding `base.index`.
+    if edit.removed.is_empty()
+        && edit.moved.is_empty()
+        && edit.inserted.iter().all(|p| p.at >= base_len)
+    {
+        return apply_append(base, edit);
+    }
+
     let Edit { removed, moved, inserted, changed, count } = edit;
-    // The base rows that leave their place: removed, or moved to another index.
-    let mut gone = vec![false; base.keys.len()];
-    let mut leave = |from: usize| -> Result<(), Malformed> {
-        let slot = gone.get_mut(from).ok_or(Malformed::IndexOutOfRange)?;
-        if *slot {
+    let mut state = vec![STATE_STAY; base_len];
+    for &from in &removed {
+        let slot = state.get_mut(from).ok_or(Malformed::IndexOutOfRange)?;
+        if *slot != STATE_STAY {
             return Err(Malformed::BaseRowTwice);
         }
-        *slot = true;
-        Ok(())
-    };
-    for &from in &removed {
-        leave(from)?;
+        *slot = STATE_REMOVED;
     }
     // The new list holds the base rows that stay and the inserted ones: a `count` that differs is
     // refused here, before anything is allocated for it (a huge count would abort the process).
-    match base
-        .keys
-        .len()
-        .checked_sub(removed.len())
-        .and_then(|kept| kept.checked_add(inserted.len()))
-    {
+    match base_len.checked_sub(removed.len()).and_then(|kept| kept.checked_add(inserted.len())) {
         Some(expected) if count == expected => {}
         Some(expected) if count > expected => return Err(Malformed::TooFewRows),
         _ => return Err(Malformed::TooManyRows),
     }
-    let mut slots: Vec<Option<(K, R)>> = std::iter::repeat_with(|| None).take(count).collect();
-    let mut put = |at: usize, key: K, row: R| -> Result<(), Malformed> {
-        let slot = slots.get_mut(at).ok_or(Malformed::IndexOutOfRange)?;
-        if slot.is_some() {
+
+    let mut slots = vec![SlotSource::Empty; count];
+    for &Move { from, to } in &moved {
+        let st = state.get_mut(from).ok_or(Malformed::IndexOutOfRange)?;
+        if *st != STATE_STAY {
+            return Err(Malformed::BaseRowTwice);
+        }
+        *st = STATE_MOVED;
+        let slot = slots.get_mut(to).ok_or(Malformed::IndexOutOfRange)?;
+        if !matches!(*slot, SlotSource::Empty) {
             return Err(Malformed::NewIndexTwice);
         }
-        *slot = Some((key, row));
-        Ok(())
-    };
-    for Move { from, to } in moved {
-        leave(from)?;
-        let key = base.keys.get(from).ok_or(Malformed::IndexOutOfRange)?;
-        let row = base.rows.get(from).ok_or(Malformed::IndexOutOfRange)?;
-        put(to, key.clone(), row.clone())?;
+        *slot = SlotSource::Moved(from);
     }
-    for Placed { at, key, row } in inserted {
-        put(at, key, row)?;
+    for (ins_idx, placed) in inserted.iter().enumerate() {
+        let slot = slots.get_mut(placed.at).ok_or(Malformed::IndexOutOfRange)?;
+        if !matches!(*slot, SlotSource::Empty) {
+            return Err(Malformed::NewIndexTwice);
+        }
+        *slot = SlotSource::Inserted(ins_idx);
     }
-    // The rows that keep their places fill the free indices in base order.
-    let mut staying = base
-        .keys
-        .iter()
-        .zip(&base.rows)
-        .zip(&gone)
-        .filter(|(_, left)| !**left)
-        .map(|(pair, _)| pair);
-    let mut keys = Vec::with_capacity(count);
-    let mut rows = Vec::with_capacity(count);
-    for slot in slots {
-        let (key, row) = match slot {
-            Some(placed) => placed,
-            None => {
-                let (key, row) = staying.next().ok_or(Malformed::TooFewRows)?;
-                (key.clone(), row.clone())
-            }
-        };
-        keys.push(key);
-        rows.push(row);
+
+    // Fill free slots with staying base indices in base order (still read-only).
+    let mut staying = state.iter().enumerate().filter(|&(_, &st)| st == STATE_STAY).map(|(i, _)| i);
+    for slot in &mut slots {
+        if matches!(*slot, SlotSource::Empty) {
+            let from = staying.next().ok_or(Malformed::TooFewRows)?;
+            *slot = SlotSource::Moved(from);
+        }
     }
     if staying.next().is_some() {
         return Err(Malformed::TooManyRows);
     }
-    for Placed { at, key, row } in changed {
-        match keys.get(at) {
+
+    // Validate `changed` before touching `base` (exact key check against the planned layout).
+    for change in &changed {
+        let src = *slots.get(change.at).ok_or(Malformed::IndexOutOfRange)?;
+        let expected_key = match src {
+            SlotSource::Moved(from) => base.keys.get(from),
+            SlotSource::Inserted(ins_idx) => inserted.get(ins_idx).map(|p| &p.key),
+            SlotSource::Empty => None,
+        };
+        match expected_key {
             None => return Err(Malformed::IndexOutOfRange),
-            Some(held) if *held != key => return Err(Malformed::KeyMismatch),
+            Some(held) if *held != change.key => return Err(Malformed::KeyMismatch),
             Some(_) => {}
         }
-        if let Some(slot) = rows.get_mut(at) {
+    }
+
+    // Validate no duplicate keys in the resulting list: all surviving base keys are already
+    // unique, so only inserted keys can collide (with a non-removed base key or with each other).
+    if !inserted.is_empty() {
+        let mut seen_inserted: HashSet<&K> = HashSet::with_capacity(inserted.len());
+        for placed in &inserted {
+            if let Some(&orig) = base.index.get(&placed.key)
+                && state.get(orig).copied() != Some(STATE_REMOVED)
+            {
+                return Err(Malformed::DuplicateKey);
+            }
+            if !seen_inserted.insert(&placed.key) {
+                return Err(Malformed::DuplicateKey);
+            }
+        }
+    }
+
+    // Phase 2: infallible commit — move every surviving row out of `base` with zero `R::clone()`.
+    let mut old_keys: Vec<Option<K>> =
+        std::mem::take(&mut base.keys).into_iter().map(Some).collect();
+    let mut old_rows: Vec<Option<R>> =
+        std::mem::take(&mut base.rows).into_iter().map(Some).collect();
+    let mut ins_slots: Vec<Option<(K, R)>> =
+        inserted.into_iter().map(|p| Some((p.key, p.row))).collect();
+
+    base.index.clear();
+    if base.index.capacity() < count {
+        base.index.reserve(count.saturating_sub(base.index.len()));
+    }
+    let mut new_keys = Vec::with_capacity(count);
+    let mut new_rows = Vec::with_capacity(count);
+    for (at, src) in slots.into_iter().enumerate() {
+        let taken = match src {
+            SlotSource::Moved(from) => old_keys
+                .get_mut(from)
+                .and_then(Option::take)
+                .zip(old_rows.get_mut(from).and_then(Option::take)),
+            SlotSource::Inserted(ins_idx) => ins_slots.get_mut(ins_idx).and_then(Option::take),
+            SlotSource::Empty => None,
+        };
+        if let Some((key, row)) = taken {
+            base.index.insert(key.clone(), at);
+            new_keys.push(key);
+            new_rows.push(row);
+        }
+    }
+    for Placed { at, row, .. } in changed {
+        if let Some(slot) = new_rows.get_mut(at) {
             *slot = row;
         }
     }
-    Rows::from_parts(keys, rows).map_err(|_| Malformed::DuplicateKey)
+    base.keys = new_keys;
+    base.rows = new_rows;
+    Ok(())
+}
+
+/// O(inserted + changed) in-place append fast path for edits with no removals or moves and all
+/// insertions at `base.len()..count`. Validates completely before mutating `base`.
+fn apply_append<K: Eq + Hash + Clone, R>(
+    base: &mut Rows<K, R>,
+    edit: Edit<K, R>,
+) -> Result<(), Malformed> {
+    let Edit { inserted, changed, count, .. } = edit;
+    let base_len = base.keys.len();
+    let tail_len = inserted.len();
+    match base_len.checked_add(tail_len) {
+        Some(expected) if count == expected => {}
+        Some(expected) if count > expected => return Err(Malformed::TooFewRows),
+        _ => return Err(Malformed::TooManyRows),
+    }
+    let mut tail_order: Vec<Option<usize>> = vec![None; tail_len];
+    for (ins_idx, placed) in inserted.iter().enumerate() {
+        let rel = placed.at.checked_sub(base_len).ok_or(Malformed::IndexOutOfRange)?;
+        let slot = tail_order.get_mut(rel).ok_or(Malformed::IndexOutOfRange)?;
+        if slot.is_some() {
+            return Err(Malformed::NewIndexTwice);
+        }
+        *slot = Some(ins_idx);
+    }
+    for change in &changed {
+        let expected_key = if change.at < base_len {
+            base.keys.get(change.at)
+        } else {
+            change
+                .at
+                .checked_sub(base_len)
+                .and_then(|rel| tail_order.get(rel).copied().flatten())
+                .and_then(|ins_idx| inserted.get(ins_idx))
+                .map(|p| &p.key)
+        };
+        match expected_key {
+            None => return Err(Malformed::IndexOutOfRange),
+            Some(held) if *held != change.key => return Err(Malformed::KeyMismatch),
+            Some(_) => {}
+        }
+    }
+    let mut seen_inserted: HashSet<&K> = HashSet::with_capacity(tail_len);
+    for placed in &inserted {
+        if base.index.contains_key(&placed.key) || !seen_inserted.insert(&placed.key) {
+            return Err(Malformed::DuplicateKey);
+        }
+    }
+
+    // All checks passed: append in place with zero clones of existing rows.
+    let mut ins_slots: Vec<Option<(K, R)>> =
+        inserted.into_iter().map(|p| Some((p.key, p.row))).collect();
+    base.keys.reserve(tail_len);
+    base.rows.reserve(tail_len);
+    base.index.reserve(tail_len);
+    for (rel, ins_idx) in tail_order.into_iter().enumerate() {
+        if let Some((key, row)) = ins_idx.and_then(|i| ins_slots.get_mut(i).and_then(Option::take))
+        {
+            let at = base_len.saturating_add(rel);
+            base.index.insert(key.clone(), at);
+            base.keys.push(key);
+            base.rows.push(row);
+        }
+    }
+    for Placed { at, row, .. } in changed {
+        if let Some(slot) = base.rows.get_mut(at) {
+            *slot = row;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

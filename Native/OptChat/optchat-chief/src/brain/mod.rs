@@ -63,6 +63,7 @@ mod steer;
 mod transcript;
 mod turn_actions;
 mod turns;
+mod usage_limit_hold;
 mod wakes;
 mod watches;
 pub use reaction_wake::{JudgeAsk, ReactionJudge};
@@ -100,10 +101,18 @@ pub(crate) const HANDOFF_DEADLINE: std::time::Duration = std::time::Duration::fr
 
 /// How long a host whose binary was replaced waits for no turn to run: it
 /// still works, so only a turn that never ends brings the cut.
+/// How far a deadline may move before the brain's timer is armed again, and
+/// how long after a deadline the awake-clock backstop wait ends
+/// (`Brain::run`).
+const TIMER_SLACK: Duration = Duration::from_millis(250);
+
 pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
 pub enum Input {
+    /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
+    /// where there is none): everything due fires.
+    Tick,
     Daemon(Box<DaemonEvent>),
     Agents(Box<AgentEvent>),
     /// A turn worker settled the view and asks for its turn (None: nothing to
@@ -165,6 +174,11 @@ pub enum Input {
     /// The compactor's start-up probe: Err with the text the user must
     /// hear (the compactor cannot build a node), Ok when it built one.
     CompactorStatus(Result<(), String>),
+    /// A startup check whose route may already have been superseded.
+    StartupProbe(Result<(), String>),
+    /// Read current state on the brain thread. Delayed notifications
+    /// cannot restore a superseded profile's notice.
+    SummaryProgress,
     /// The turn loop's view of stuck lines (`stuck_notice`): Some with the
     /// notice for a line that cannot be built as things stand; None when no
     /// such line is left, which retracts only a notice this posted, never
@@ -205,10 +219,20 @@ pub enum Input {
         made: Option<crate::action_lifetime::Made>,
         /// It starts under the goal (goal.rs).
         goal: bool,
+        /// Its first prompt (view and task) and that prompt's id, kept until
+        /// its session shows it (`Brain::confirm_brief`).
+        brief: Option<crate::state::Brief>,
     },
     /// A subagent's first prompt (view and task) is sent: its inbox follows.
     SubagentPrompted {
         id: String,
+    },
+    /// The answer of a subagent's first prompt `prompt_id` was lost with its
+    /// acpmux link (`TurnSignal::Lost`): whether the prompt arrived is read
+    /// from its session, and it goes again if not (`Brain::brief_lost`).
+    SubagentPromptLost {
+        id: String,
+        prompt_id: String,
     },
     /// A subagent's task turn started at acpmux: `turn_started` after the
     /// echo of its task prompt `prompt_id` (`Spawner::forward_answer`).
@@ -301,9 +325,10 @@ pub enum Input {
     },
     /// The acpmux session of subagent `id` (`zoom("a<N>")`), None when
     /// there is no such subagent or it has none yet.
+    /// Subagent `id`'s session and the daemon it was made on (zoom).
     SubSession {
         id: String,
-        reply: Sender<Option<String>>,
+        reply: Sender<Option<(String, Option<String>)>>,
     },
     /// The running turn's view as its subagents get it (`spawn`): None
     /// outside a turn.
@@ -593,6 +618,9 @@ pub enum Input {
     },
 }
 
+/// The harness the compactor runs on now (compactor_follow.rs).
+pub type CompactorHarness = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// What chief.engine.get / chief.engine.set ask the brain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
@@ -707,6 +735,13 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The default model in the installed private Codex profile, for display only.
+    pub codex_default_model: Option<String>,
+    /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
+    /// when another non-brain harness exists: a turn on gemini, opencode,
+    /// antigravity, pi, etc. starts with it instead of falling back to the
+    /// Claude turn preset.
+    pub other_preset: Option<String>,
     /// The open-source brains (Hermes, OpenClaw; brain_home.rs): each brain harness's turn
     /// preset and whether it can run a turn. A turn engine.json puts on one that cannot runs on
     /// `harness` with a visible note.
@@ -770,6 +805,10 @@ const REPLY_BYTES: usize = 60_000;
 /// items of its head item's conversation and answers there (G9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Queued {
+    /// FIFO position for live input. Zero is reserved for explicit
+    /// front-of-queue notes and recovery, which never wait behind a
+    /// report. New hosts reconstruct order from the durable inbox.
+    arrival: u64,
     text: String,
     source: Source,
     /// The images of a human message, for the turn's prompt (never logged).
@@ -798,9 +837,16 @@ impl Queued {
                 self.source,
                 Source::Message {
                     requires_approval: false,
+                    report: false,
                     ..
                 }
             )
+    }
+
+    /// Relay identity and delegated permissions are independent. Relays
+    /// that cannot delegate still need their own restricted turn.
+    fn is_report(&self) -> bool {
+        matches!(self.source, Source::Message { report: true, .. })
     }
 
     /// The trusted agent session that sent this item, when it is one that
@@ -824,6 +870,9 @@ impl Queued {
                 ..
             } | Source::OwnerAction {
                 requires_approval: true
+            } | Source::ReplyCheck {
+                requires_approval: true,
+                ..
             } | Source::Resume {
                 requires_approval: true,
                 ..
@@ -847,6 +896,9 @@ enum Source {
         id: String,
         remote: Option<String>,
         requires_approval: bool,
+        /// A relay has a transport waiter even if unverified. This flag
+        /// grants no rights and must not be inferred from the text.
+        report: bool,
         /// The trusted acpmux session that sent it through the owner's CLI
         /// (`relay.trustedAgents`): its turn may tell and spawn the Chief's
         /// own subagents. None for every other message.
@@ -854,6 +906,12 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
+    /// A reply check is still work for the same messages, including
+    /// their original permission floor.
+    ReplyCheck {
+        answers: Vec<String>,
+        requires_approval: bool,
+    },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub
@@ -867,6 +925,7 @@ enum Source {
     /// The note that resumes a turn a host stop cut (`HostState::resumes`),
     /// with the cut messages' full text for the turn's prompt.
     Resume {
+        answers: Vec<String>,
         remote: bool,
         requires_approval: bool,
         cut: Vec<String>,
@@ -920,8 +979,12 @@ pub struct Brain {
     /// Highest conversation seq handled (queued or skipped).
     handled: u64,
     queue: VecDeque<Queued>,
+    last_arrival: u64,
+    usage_limit_hold_arrival: u64,
     phase: Phase,
     agents_up: bool,
+    /// The new link can be ready before the old worker reports its cut.
+    reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,
     /// Turn sessions left by a host that stopped mid-turn before it knew
     /// their id, removed by name once acpmux is up.
@@ -940,10 +1003,13 @@ pub struct Brain {
     owner_stopped: bool,
     /// This turn's send was refused for length once; its next send posts.
     length_refused: bool,
+    /// That refused send, until a send of the turn posts: the turn's end
+    /// posts it as is (`post_refused_send`).
+    length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
-    /// of the turn names them.
-    turn_landed: Vec<(String, String)>,
+    /// of the turn names them or their work (`wakes::Landed`).
+    turn_landed: Vec<(String, wakes::Landed)>,
     /// The words the turn posted (`send`, `reply`), to see whom it named.
     turn_posts: String,
     /// This turn was refused once for a landed report it had not told.
@@ -962,6 +1028,9 @@ pub struct Brain {
     /// The steer on its way into the running turn (`steer.rs`), and the
     /// last steer's number.
     steering: Vec<steer::Steering>,
+    /// Codex can answer the original prompt before it acknowledges a
+    /// correction. Keep both answer IDs in one reply even in that order.
+    deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -971,12 +1040,20 @@ pub struct Brain {
     /// The turn (its key) whose running work the steer deadline asked to
     /// move to the background, once a turn (`steer.rs`).
     backgrounded: Option<String>,
+    /// The turn (its key) whose unread steer waits for its running tool
+    /// call to end (`steer.rs`; logged once a turn).
+    waiting_tool: Option<String>,
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
     /// Turn sessions that are not kept but still run moved work: followed
     /// until their background turn ends, then ended (`background.rs`).
     draining: Vec<background::Draining>,
+    /// The followed session (kept or draining) that runs a turn Claude Code
+    /// started on its own now (`background.rs`): `stop` ends that turn.
+    background_live: Option<String>,
+    /// That turn was ended by the Chief's `stop`: its end posts nothing.
+    background_stopped: Option<String>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1036,6 +1113,9 @@ pub struct Brain {
     /// this machine's default daemon, placed_agents.rs): the home daemon's
     /// list never judges them gone.
     reported_elsewhere: std::collections::HashSet<String>,
+    /// Subagents this host run found on another acpmux daemon of the home
+    /// and told the Chief about (`spawns.rs` `sub_on_other_daemon`), once.
+    on_other_daemon: std::collections::HashSet<String>,
     cloud_idle_since: std::collections::BTreeMap<String, u64>,
     /// Peers whose last pause failed: when the next try may run and the
     /// error last logged. The waits come from `cloud_pause_backoff`.
@@ -1076,6 +1156,11 @@ pub struct Brain {
     /// stamps events): a subagent session that closed before it closed
     /// with the last host (`resume_closed`).
     born_ms: u64,
+    /// How long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`); tests set their own (`set_sleep_clock`).
+    sleep_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// The sleeps this host has seen, so a late wake can say the Mac slept.
+    sleeps: crate::sleep_clock::Sleeps,
     /// Each running subagent's folded events (sub_watch.rs), by id: kept
     /// between ticks so each tick reads only the new events.
     watches: HashMap<String, crate::sub_watch::Watch>,
@@ -1095,8 +1180,13 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
-    /// The harness the compactor runs on (`None` for the direct Messages API route).
-    compactor_harness: Option<String>,
+    /// The harness the compactor runs on now (`None` for the direct Messages API route): it
+    /// follows the turns' harness (compactor_follow.rs).
+    compactor_harness: Option<CompactorHarness>,
+    auxiliary_harness: Option<CompactorHarness>,
+    /// Harnesses the host prepared for selectable, deny-all memory sessions.
+    compactor_options: Option<Vec<String>>,
+    summary_route: Option<crate::compactor_follow::Pick>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1168,10 +1258,6 @@ pub struct Brain {
     /// None when the Chief is not in it (its messages are not read), else
     /// each participant and whether it is a person.
     side_member: HashMap<String, Option<HashMap<String, bool>>>,
-    /// The thread a reply to a waking group message goes into, by message
-    /// id: `(thread_root, parent)` (`membership::thread_target`). In memory
-    /// only: after a restart such a reply goes to the top level.
-    reply_threads: HashMap<String, (String, String)>,
     /// The seq of each user message of the Chief conversation, by id, and
     /// the newest seq it has (any author): whether a reply would sit right
     /// under the message it answers (`replies.rs`). In memory only: after a
@@ -1239,6 +1325,8 @@ pub struct Brain {
     /// While set, an adopted turn session still runs and no turn starts; at
     /// this time it is folded and ended anyway (`children::adopt_orphans`).
     orphan_wait: Option<Instant>,
+    /// Retry failed adoption without shortening a busy session’s grace period.
+    orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
     resume_at: Option<Instant>,
     /// The waits before such a turn runs again (`turns::UPSTREAM_RESUME_BACKOFF`).
@@ -1273,7 +1361,17 @@ impl Brain {
         let file = file.attach(chat.clone());
         let mut state = file.load();
         let acpmux = matches!(settings.engine, Engine::Acpmux);
+        // The kept turn session an update's handoff left: prompted again by the next turn
+        // when its shape still matches (`turns::KeptTurn::restore`).
+        let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
+        let previous_orphans = state.orphans.len();
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        recover::restrict_legacy_inbox(
+            &mut state,
+            settings.membership.owner != cmux_chief::rules::USER_LOCAL,
+            previous_orphans,
+        );
+        let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -1306,8 +1404,11 @@ impl Brain {
             mux_messages: HashSet::new(),
             handled,
             queue: VecDeque::new(),
+            last_arrival: 0,
+            usage_limit_hold_arrival: 0,
             phase: Phase::Idle,
             agents_up: false,
+            reconnected_during_turn: false,
             sessions: HashMap::new(),
             stale_sessions,
             outbox_timer: None,
@@ -1316,6 +1417,7 @@ impl Brain {
             fatal: None,
             stop_wanted: false,
             length_refused: false,
+            length_refused_send: None,
             turn_landed: Vec::new(),
             turn_posts: String::new(),
             landed_refused: false,
@@ -1326,11 +1428,15 @@ impl Brain {
             owner_stopped: false,
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
+            deferred_turn_end: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
+            waiting_tool: None,
             moved: None,
             draining: Vec::new(),
+            background_live: None,
+            background_stopped: None,
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -1342,13 +1448,13 @@ impl Brain {
             ttl_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             prewarm_ttl: None,
             prewarm_ours: None,
-            kept: None,
+            kept,
             keep_pending: None,
             ttl_stale: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chief,
             turn_ask: false,
             turn_from_automation: false,
-            last_turn_ask: false,
+            last_turn_ask: unverified,
             turn_relay: None,
             turn_denied: Vec::new(),
             repeat_denials: 0,
@@ -1364,6 +1470,7 @@ impl Brain {
             cloud_vms: None,
             cloud_idle,
             reported_elsewhere: Default::default(),
+            on_other_daemon: Default::default(),
             cloud_idle_since: Default::default(),
             cloud_pause_retry: Default::default(),
             cloud_pause_backoff: spawns::PAUSE_BACKOFF.to_vec(),
@@ -1383,6 +1490,8 @@ impl Brain {
             machine_over: None,
             clock: Arc::new(now_ms),
             born_ms: now_ms(),
+            sleep_clock: Arc::new(crate::sleep_clock::slept_ms),
+            sleeps: Default::default(),
             watches: HashMap::new(),
             sub_close_on_finish: false,
             resume_policy: Some(crate::auto_resume::ResumePolicy::default()),
@@ -1397,6 +1506,9 @@ impl Brain {
             settle_status: None,
             compactor_messages: false,
             compactor_harness: None,
+            auxiliary_harness: None,
+            compactor_options: None,
+            summary_route: None,
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1413,7 +1525,6 @@ impl Brain {
             side_handled: HashMap::new(),
             mux_pending: HashMap::new(),
             side_member: HashMap::new(),
-            reply_threads: HashMap::new(),
             message_seqs: HashMap::new(),
             newest_seq: 0,
             reacted: std::collections::HashSet::new(),
@@ -1440,6 +1551,7 @@ impl Brain {
             refused_in_row: 0,
             resume_at: None,
             orphan_wait: None,
+            orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
             handoff_at: None,
@@ -1459,11 +1571,13 @@ impl Brain {
         let resumes = brain.state.resumes.clone();
         for resume in resumes {
             brain.queue.push_back(Queued {
+                arrival: 0,
                 text: recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
                     cut: resume.messages,
+                    answers: resume.answers,
                 },
                 images: Vec::new(),
                 conversation: resume.conversation,
@@ -1514,8 +1628,30 @@ impl Brain {
     }
 
     /// The acpmux harness the compactor runs on (`None` for the direct API route).
-    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
+    pub fn with_compactor_harness(self, harness: Option<String>) -> Brain {
+        self.with_compactor_route(harness.map(|h| Arc::new(move || h.clone()) as CompactorHarness))
+    }
+
+    /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
+    pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
+        self
+    }
+
+    pub(crate) fn with_auxiliary_route(mut self, harness: Option<CompactorHarness>) -> Brain {
+        self.auxiliary_harness = harness;
+        self
+    }
+
+    pub fn with_summary_route(mut self, pick: Option<crate::compactor_follow::Pick>) -> Brain {
+        self.summary_route = pick;
+        self
+    }
+
+    /// None denotes an externally pinned route. Some(empty) still allows
+    /// clearing a saved route when no eligible harness remains.
+    pub fn with_compactor_options(mut self, options: impl Into<Option<Vec<String>>>) -> Brain {
+        self.compactor_options = options.into();
         self
     }
 
@@ -1668,6 +1804,26 @@ impl Brain {
         self.clock = clock;
     }
 
+    /// The clock of how long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`): a late wake reads it to say why.
+    pub fn set_sleep_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
+        self.sleep_clock = clock;
+        self.sleeps = Default::default();
+        self.observe_sleep(now_ms());
+    }
+
+    /// Reads the sleep clock at wall time `now_ms`: a sleep since the last
+    /// read is kept as the span that ends now.
+    pub(super) fn observe_sleep(&mut self, now_ms: u64) {
+        let slept = (self.sleep_clock)();
+        self.sleeps.observe(slept, now_ms);
+    }
+
+    /// Why something due at `due_ms` comes only at `now_ms`.
+    pub(super) fn late_reason(&self, due_ms: u64, now_ms: u64) -> String {
+        crate::sleep_clock::late_reason(due_ms, now_ms, self.born_ms, self.sleeps.spans())
+    }
+
     /// Caps the subagents at work at once (None: no cap, the default).
     pub fn set_max_live(&mut self, limit: Option<usize>) {
         self.max_live = limit;
@@ -1726,6 +1882,7 @@ impl Brain {
             self.outbox_timer,
             self.resume_at,
             self.orphan_wait,
+            self.orphan_retry,
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
@@ -1739,6 +1896,26 @@ impl Brain {
     pub fn run(mut self, rx: Receiver<Input>) -> String {
         self.rearm_auto_resumes();
         self.rearm_watches();
+        // The timers wait on the clock that counts sleep (sleep_clock.rs): a
+        // wait on an Instant stands still while the Mac sleeps, so a wake due
+        // during a sleep came late by the whole sleep. Where the platform has
+        // no such clock, the wait falls back to `recv_timeout`.
+        let tick = self.tx.clone();
+        let mut timer = match crate::sleep_clock::Timer::start(
+            move || tick.send(Input::Tick).is_ok(),
+            self.log.clone(),
+        ) {
+            Ok(timer) => Some(timer),
+            Err(e) => {
+                (self.log)(&format!(
+                    "no timer that counts sleep ({e}): a wake due while the Mac sleeps comes late"
+                ));
+                None
+            }
+        };
+        // The deadline the timer holds; None: disarmed.
+        let mut armed: Option<Instant> = None;
+        self.observe_sleep(now_ms());
         loop {
             if let Some(fatal) = &self.fatal {
                 return fatal.clone();
@@ -1747,7 +1924,7 @@ impl Brain {
             // out of `next_timer`, which waits only for the outbox and resume.
             // So does the watch on permission requests nobody answers
             // (approvals.rs).
-            let timer = [
+            let deadline = [
                 self.next_timer(),
                 self.next_wake(),
                 self.next_automation_due(),
@@ -1760,34 +1937,83 @@ impl Brain {
             .into_iter()
             .flatten()
             .min();
-            let input = match timer {
-                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                    Ok(input) => input,
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.on_timer();
-                        self.fire_wakes_at(now_ms());
-                        self.fire_automations_at(now_ms());
-                        self.fire_reply_checks_at(now_ms());
-                        self.fire_outcome_checks_at(now_ms());
-                        self.fire_check_in();
-                        self.fire_cloud_checks_if_due();
-                        let now = (self.clock)();
-                        self.deny_overdue_permissions_at(now);
-                        continue;
+            // Arm the timer for a new deadline. The wall-clock deadlines are
+            // made again on each pass, a few microseconds apart: only a move
+            // past TIMER_SLACK re-arms it.
+            if let Some(t) = &timer {
+                let moved = match (deadline, armed) {
+                    (Some(a), Some(b)) => a.max(b) - a.min(b) > TIMER_SLACK,
+                    (a, b) => a.is_some() != b.is_some(),
+                };
+                if moved {
+                    let set = match deadline {
+                        Some(at) => t.arm(at.saturating_duration_since(Instant::now())),
+                        None => t.disarm(),
+                    };
+                    match set {
+                        Ok(()) => armed = deadline,
+                        Err(e) => {
+                            (self.log)(&format!(
+                                "arming the timer that counts sleep failed ({e}): waiting on the awake clock from now on"
+                            ));
+                            timer = None;
+                            armed = None;
+                        }
                     }
-                    Err(RecvTimeoutError::Disconnected) => return "input channel closed".into(),
-                },
+                }
+            }
+            // The timer's tick wakes this wait, at the deadline or as the Mac
+            // wakes past it. The awake-clock timeout stays as a backstop, a
+            // little after the deadline, so a lost tick never stalls the
+            // timers; without the timer it is the only wait.
+            let backstop = if timer.is_some() {
+                TIMER_SLACK
+            } else {
+                Duration::ZERO
+            };
+            let input = match deadline {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(Instant::now()) + backstop;
+                    match rx.recv_timeout(wait) {
+                        Ok(input) => input,
+                        Err(RecvTimeoutError::Timeout) => Input::Tick,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return "input channel closed".into();
+                        }
+                    }
+                }
                 None => match rx.recv() {
                     Ok(input) => input,
                     Err(_) => return "input channel closed".into(),
                 },
             };
+            if matches!(input, Input::Tick) {
+                // A one-shot timer that fired holds no deadline.
+                armed = None;
+            }
+            self.observe_sleep(now_ms());
             self.step(input);
         }
     }
 
+    /// A timer is due (`Input::Tick`): fires everything due now. Each part
+    /// checks its own deadline, so an early tick (the Mac woke before an
+    /// awake-time deadline) fires only what is due.
+    fn on_tick(&mut self) {
+        self.on_timer();
+        self.fire_wakes_at(now_ms());
+        self.fire_automations_at(now_ms());
+        self.fire_reply_checks_at(now_ms());
+        self.fire_outcome_checks_at(now_ms());
+        self.fire_check_in();
+        self.fire_cloud_checks_if_due();
+        let now = (self.clock)();
+        self.deny_overdue_permissions_at(now);
+    }
+
     pub fn step(&mut self, input: Input) {
         match input {
+            Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),
             Input::Settled { reply, deferred } => {
@@ -1812,12 +2038,44 @@ impl Brain {
             }
             Input::Draft(draft) => self.turn_draft(&draft),
             Input::Run(update) => self.turn_run(*update),
-            Input::Steered { id, result } => self.steered(id, result),
+            Input::Steered { id, result } => {
+                self.steered(id, result);
+                self.release_turn_end();
+            }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
-            Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
+            Input::TurnEnded { key, outcome } => {
+                if self.steering.iter().any(|s| s.key == key) {
+                    // The normal answer and the receipt use separate waiters on
+                    // every adapter. Bound this final wait even if a child dies.
+                    self.steer_due = Some((Instant::now() + steer::STEER_DEADLINE, key.clone()));
+                    self.deferred_turn_end = Some((key, outcome));
+                } else {
+                    self.turn_ended(&key, *outcome);
+                }
+            }
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
+            Input::StartupProbe(status) => {
+                if self.chat.needs_compactor_probe() {
+                    self.compactor_status(status);
+                }
+            }
+            Input::SummaryProgress => {
+                let snapshot = self.chat.status();
+                let notice = turns::stuck_notice_for(
+                    &snapshot,
+                    self.turn_harness(),
+                    self.compactor_harness().as_deref(),
+                );
+                if notice.is_some() {
+                    self.compactor_stuck(notice);
+                } else if self.chat.summaries_verified() {
+                    self.compactor_status(Ok(()));
+                } else if !snapshot.stuck.is_empty() || snapshot.recovered {
+                    self.compactor_stuck(None);
+                }
+            }
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
             Input::SpawnRegister {
                 tasks,
@@ -1837,12 +2095,14 @@ impl Brain {
                     .spawn_peer(peer.as_deref(), place.as_deref())
                     .and_then(|peers| {
                         let engine = self.spawn_engine();
-                        let family = self.family_of(
-                            harness
-                                .as_deref()
-                                .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
-                                .unwrap_or(&self.settings.harness),
-                        );
+                        // The harness the subagents start on: a peer that
+                        // cannot start it is no auto-placement candidate.
+                        let spawn_harness = harness
+                            .as_deref()
+                            .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
+                            .unwrap_or(&self.settings.harness)
+                            .to_owned();
+                        let family = self.family_of(&spawn_harness);
                         self.register_spawn_sized(
                             &tasks,
                             &peers,
@@ -1850,6 +2110,7 @@ impl Brain {
                             size.as_deref(),
                             &machines,
                             family,
+                            Some(&spawn_harness),
                             &taken,
                         )
                     })
@@ -1872,7 +2133,9 @@ impl Brain {
                 harness,
                 made,
                 goal,
-            } => self.sub_started(&id, session_id, policy, harness, made, goal),
+                brief,
+            } => self.sub_started(&id, session_id, policy, harness, made, goal, brief),
+            Input::SubagentPromptLost { id, prompt_id } => self.brief_lost(&id, &prompt_id),
             Input::SubagentPrompted { id } => {
                 self.sub_prompted(&id);
                 self.stop_if_cancelled(&id);
@@ -1923,7 +2186,10 @@ impl Brain {
                 let _ = reply.send(self.turn_view.clone());
             }
             Input::SubSession { id, reply } => {
-                let session = self.state.sub(&id).and_then(|(_, s)| s.session_id.clone());
+                let session = self
+                    .state
+                    .sub(&id)
+                    .and_then(|(_, s)| Some((s.session_id.clone()?, s.daemon.clone())));
                 let _ = reply.send(session);
             }
             Input::Tell {
@@ -2137,13 +2403,19 @@ impl Brain {
             }
             Input::Previews { key, parts } => self.previews_fetched(&key, parts),
         }
+        self.finish_unclaimed_relays();
     }
 
     /// Whether a turn can start now: the memory writes, and the engine's
     /// owner is connected (the native engine needs no acpmux).
     fn ready(&self) -> bool {
+        // A completed subagent may wake us during Up before the old
+        // sessions have been adopted. Check the durable list both before
+        // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && (self.agents_up || matches!(self.settings.engine, Engine::Native(_)))
+            && self.state.inbox_owner_check.is_empty()
+            && self.state.orphans.is_empty()
+            && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
     /// Posts a notice once, now or as soon as the conversation is known.
@@ -2172,7 +2444,7 @@ impl Brain {
                     || crate::harness_gate::turn_agent_signed_out(
                         &text,
                         self.turn_harness(),
-                        self.compactor_harness(),
+                        self.compactor_harness().as_deref(),
                     ) =>
             {
                 (self.log)(&text);
@@ -2199,8 +2471,8 @@ impl Brain {
     }
 
     /// The harness the compactor runs on (`None` for the direct API route).
-    pub(super) fn compactor_harness(&self) -> Option<&str> {
-        self.compactor_harness.as_deref()
+    pub(super) fn compactor_harness(&self) -> Option<String> {
+        self.compactor_harness.as_ref().map(|h| h())
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the
@@ -2316,6 +2588,12 @@ impl Brain {
             (self.log)("an adopted turn session ran past its wait; folding and ending it");
             self.adopt_orphans(true);
             self.maybe_start_turn();
+        } else if self.orphan_retry.is_some_and(|at| at <= now) {
+            self.orphan_retry = None;
+            if self.agents_up {
+                self.adopt_orphans(false);
+                self.maybe_start_turn();
+            }
         }
     }
 
@@ -2328,7 +2606,11 @@ impl Brain {
     /// A handoff was asked and no turn runs (none in flight, no adopted turn
     /// session it waits for): the brain stops. True when it stopped.
     pub(super) fn handoff_if_idle(&mut self) -> bool {
-        if self.handoff_at.is_none() || self.phase != Phase::Idle || self.orphan_wait.is_some() {
+        if self.handoff_at.is_none()
+            || self.phase != Phase::Idle
+            || self.orphan_wait.is_some()
+            || !self.steering.is_empty()
+        {
             return false;
         }
         if self.fatal.is_none() {
@@ -2542,7 +2824,9 @@ impl Brain {
         // the next turn and never stops it (decision 2026-10-09).
         let human = matches!(source, Source::Message { .. } | Source::Spawn(_));
         let same = self.phase == Phase::Running && self.turn_side() == conversation;
+        self.last_arrival += 1;
         let item = Queued {
+            arrival: self.last_arrival,
             logged: false,
             text,
             source,
@@ -2551,9 +2835,9 @@ impl Brain {
         };
         let wakes = item.wakes();
         let owner = item.is_owner_message();
-        // A person's message for the running wake run lifts its cost limit
-        // (memory.rs): the person is answered whatever the run cost.
-        if owner && same {
+        // A native wake that a person joins lifts its cost limit. On acpmux
+        // the person starts a fresh turn with their own budget instead.
+        if owner && same && !self.uses_acpmux_turn() {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
@@ -2579,6 +2863,7 @@ impl Brain {
     /// behind other reports).
     fn queue_urgent(&mut self, text: String) {
         let item = Queued {
+            arrival: 0,
             logged: false,
             text,
             source: Source::Note,
@@ -2605,9 +2890,23 @@ impl Brain {
         self.side_of(turn.conversation.as_deref())
     }
 
+    /// The active turn can be a direct fallback while the configured engine
+    /// is still acpmux. Direct turns take input at a tool boundary.
+    fn uses_acpmux_turn(&self) -> bool {
+        !self.turn_gateway_fallback && matches!(self.settings.engine, Engine::Acpmux)
+    }
+
+    /// Moving an item from the queue into an unacknowledged request must
+    /// not advance a read cursor or discharge a reply obligation.
+    fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
+        self.queue
+            .iter()
+            .chain(self.steering.iter().flat_map(|s| &s.items))
+    }
+
     /// Whether a human message of `conversation` (None: main) is queued.
     fn queued_messages_of(&self, conversation: Option<&str>) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.as_deref() == conversation && matches!(q.source, Source::Message { .. })
         })
     }

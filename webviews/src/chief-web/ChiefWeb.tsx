@@ -122,14 +122,26 @@ export function ChiefWeb({
   // this page to the visual viewport; no scrolling, focus stealing, or animation loop.
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
+    let lastHeight = "";
+    let lastTop = "";
     const resize = () => {
-      frame.current?.style.setProperty("--chief-height", `${viewport?.height ?? window.innerHeight}px`);
-      frame.current?.style.setProperty("--chief-top", `${viewport?.offsetTop ?? 0}px`);
+      const node = frame.current;
+      if (!node) return;
+      const height = `${viewport?.height ?? window.innerHeight}px`;
+      const top = `${viewport?.offsetTop ?? 0}px`;
+      if (height !== lastHeight) {
+        lastHeight = height;
+        node.style.setProperty("--chief-height", height);
+      }
+      if (top !== lastTop) {
+        lastTop = top;
+        node.style.setProperty("--chief-top", top);
+      }
     };
     resize();
-    viewport?.addEventListener("resize", resize);
-    viewport?.addEventListener("scroll", resize);
-    window.addEventListener("resize", resize);
+    viewport?.addEventListener("resize", resize, { passive: true });
+    viewport?.addEventListener("scroll", resize, { passive: true });
+    window.addEventListener("resize", resize, { passive: true });
     return () => {
       viewport?.removeEventListener("resize", resize);
       viewport?.removeEventListener("scroll", resize);
@@ -407,10 +419,12 @@ function ChiefChat({
         <GuestComposer
           className="ui-glass"
           onSend={(text) => {
+            prompts.keepDraft("");
             prompts.add(text);
             queue.current?.queued();
           }}
-          onDraft={() => undefined}
+          initialText={prompts.draft()}
+          onDraft={(draft) => prompts.keepDraft(draft)}
           placeholder={t("chiefWeb.placeholder")}
           sendIcon={<ArrowUpIcon />}
           disabled={connection === "expired" || connection === "inaccessible"}

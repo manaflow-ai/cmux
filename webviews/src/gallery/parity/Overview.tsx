@@ -1,4 +1,5 @@
 // l10n-allow-file: development workbench labels, not shipped UI.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { SCENARIOS, scenarioFrame, type Scenario } from "./scenarios";
 import "./overview.css";
@@ -23,11 +24,9 @@ function Preview({ scenario }: { scenario: Scenario }) {
   useEffect(() => {
     const node = host.current;
     if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
+    return observeElementResize(node, (entry) => {
       if (entry) setScale(Math.min(1, entry.contentRect.width / WIDTH));
     });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
   return (
     <div className="parity-overview__scaled" ref={host}>

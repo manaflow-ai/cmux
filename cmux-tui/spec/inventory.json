@@ -66,6 +66,7 @@
     "client.sizing.set",
     "closed.delete",
     "closed.list",
+    "closed.lookup",
     "closed.reopen",
     "cloud.artifacts.read",
     "cloud.machine.chat_access",
@@ -76,8 +77,10 @@
     "cloud.machine.io",
     "cloud.machine.setup_desktop",
     "cloud.machine.share_chat",
+    "cloud.owner.account",
     "cloud.owner.acpmux_keyed_start",
     "cloud.owner.acpmux_person_holds",
+    "cloud.owner.flags",
     "cloud.owner.fork_run",
     "cloud.owner.github_app",
     "cloud.owner.github_clone_token",
@@ -415,6 +418,9 @@
       "ack-tab-notifications",
       "add-screens-to-screen-group",
       "add-tabs-to-tab-group",
+      "api-describe",
+      "api-list",
+      "api-llms",
       "apply-layout",
       "bind-conversation-tab-session",
       "cancel-creating-input",
@@ -447,6 +453,7 @@
       "delete-saved-screen-group",
       "delete-saved-tab-group",
       "delete-workspace-group",
+      "describe-api",
       "detach-client",
       "export-layout",
       "feed-local-list",
@@ -518,6 +525,7 @@
       "pin-workspace",
       "ping",
       "process-info",
+      "program-resume-records",
       "put-blob",
       "put-frontend-projection",
       "put-session",
@@ -576,6 +584,7 @@
       "set-terminal-tail-pin",
       "set-viewport-pane-width",
       "set-window-title",
+      "set-workspace-label",
       "set-workspace-metadata",
       "shell-read",
       "shell-run",
@@ -1031,6 +1040,12 @@
     },
     {
       "name": "personal-changed",
+      "streams": [
+        "subscribe"
+      ]
+    },
+    {
+      "name": "sidebar-doc-changed",
       "streams": [
         "subscribe"
       ]

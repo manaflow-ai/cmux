@@ -7,7 +7,7 @@ invocation against the grammar of the Rust cmux CLI (cmux-tui):
 
 * `cmux browser <tab_…|page> VERB …` drives a browser tab of the app
   (cli/app/page.rs parse_page); VERB must be one of PAGE_VERBS.
-* `cmux browser right VERB …` drives the browser right of the Home chat
+* `cmux browser right VERB …` drives the browser right of the caller's own chat
   (cli/app/right.rs parse); VERB must be one of RIGHT_VERBS (PAGE_VERBS plus
   `release`).
 * `cmux browser <browser_…> VERB …` drives a daemon browser (cli/command.rs
@@ -22,6 +22,7 @@ grammar. A shell variable in the target position is accepted as a target.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 import sys
@@ -73,7 +74,7 @@ UI_ACTIONS = frozenset(
         "delete-site-data", "import-cookies", "new-profile", "screenshot-page",
         "screenshot-section", "show-javascript-console", "split-down", "split-right",
         "toggle-design-mode", "toggle-developer-tools", "toggle-focus-mode",
-        "toggle-react-grab", "zoom-in", "zoom-out",
+        "zoom-in", "zoom-out",
     }
 )
 
@@ -471,8 +472,30 @@ def _skill_files(root: Path) -> list[Path]:
     for base in (root / "skills" / "cmux-browser",):
         if not base.is_dir():
             continue
-        paths.extend(sorted(path for path in base.rglob("*.md") if path.is_file()))
-        paths.extend(sorted(path for path in base.rglob("*.sh") if path.is_file()))
+        mds: list[Path] = []
+        shs: list[Path] = []
+        stack = [os.fspath(base)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif name.endswith(".md") and entry.is_file(follow_symlinks=True):
+                                mds.append(Path(entry.path))
+                            elif name.endswith(".sh") and entry.is_file(follow_symlinks=True):
+                                shs.append(Path(entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        mds.sort()
+        shs.sort()
+        paths.extend(mds)
+        paths.extend(shs)
     return paths
 
 
@@ -543,6 +566,23 @@ def _metadata_errors(root: Path) -> list[str]:
     return errors
 
 
+def _skill_reference_errors(root: Path) -> list[str]:
+    """Check explicit named skill dependencies in the browser's active guidance."""
+    skill = root / "skills" / "cmux-browser"
+    pattern = re.compile(r"`(cmux-[a-z0-9]+(?:-[a-z0-9]+)*)`\s+skill\b")
+    errors: list[str] = []
+    for path in (skill / "SKILL.md", skill / "AGENTS.md", skill / "agents" / "openai.yaml"):
+        if not path.is_file():
+            continue  # _metadata_errors reports required files that are missing.
+        text = path.read_text(encoding="utf-8")
+        for match in pattern.finditer(text):
+            name = match.group(1)
+            if not (root / "skills" / name / "SKILL.md").is_file():
+                line = text.count("\n", 0, match.start()) + 1
+                errors.append(f"{path}:{line}: referenced skill {name!r} has no canonical SKILL.md")
+    return errors
+
+
 def _template_errors(root: Path) -> list[str]:
     template_root = root / "skills" / "cmux-browser" / "templates"
     errors: list[str] = []
@@ -560,6 +600,7 @@ def _template_errors(root: Path) -> list[str]:
 
 def validate_repository(root: Path) -> list[str]:
     errors = _metadata_errors(root) + _mirror_errors(root) + _template_errors(root)
+    errors.extend(_skill_reference_errors(root))
     files = _skill_files(root)
     commands, parse_errors = browser_commands(shell_examples(files))
     errors.extend(parse_errors)

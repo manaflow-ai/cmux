@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A Rust-authorized Open on iPhone request. Rust owns site and peer policy.
 public struct MobileHostSiteDataRequest: Sendable, Equatable {
@@ -83,6 +84,8 @@ public struct MobileHostSiteData: Encodable, Sendable, CustomStringConvertible {
 }
 
 extension MobileHostLaunch {
+    /// The person's `mobile.siteDataHandoff` switch. Only an app that can export site data sends it:
+    /// hostd lists `site-data-switch-v1` once it hears this line, on or off.
     public static func siteDataHandoffLine(enabled: Bool) -> Data {
         anyLine(["type": "site_data_handoff", "enabled": enabled])
     }
@@ -98,7 +101,7 @@ extension MobileHostLaunch {
             let request: UInt64
             let data: MobileHostSiteData
         }
-        guard var line = try? JSONEncoder().encode(Reply(request: request, data: data)),
+        guard var line = try? JSONCoders.encode(Reply(request: request, data: data)),
               line.count <= 2 * 1024 * 1024 else { return nil }
         line.append(0x0a)
         return line

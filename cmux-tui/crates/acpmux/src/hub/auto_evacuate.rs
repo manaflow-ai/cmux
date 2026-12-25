@@ -93,6 +93,11 @@ pub(crate) struct Evacuator {
 }
 
 impl Evacuator {
+    fn reset_pressure(&mut self) {
+        self.tracker = Tracker::default();
+        self.state = Hysteresis::default();
+    }
+
     /// One tick: read the level, plan, and carry out the plan's moves.
     pub(crate) async fn tick(
         &mut self,
@@ -132,6 +137,7 @@ impl Hub {
     /// Starts the timer when `autoEvacuate.enabled` is on and none runs (module docs).
     pub(crate) async fn start_auto_evacuate(self: &Arc<Self>) {
         if !self.config.read().await.auto_evacuate.enabled {
+            self.live_session_wake.notify_waiters();
             return;
         }
         if RUNNING.swap(true, Ordering::SeqCst) {
@@ -151,11 +157,7 @@ impl Hub {
     fn evacuate_candidates(&self, keep: &[String], moved: &HashMap<String, u64>) -> Vec<Candidate> {
         self.live_session_handles()
             .iter()
-            .filter(|s| s.moving().is_none() && !self.store_moving(s))
-            // An Auto chat another holder runs for the Cloud store is not here to move.
-            .filter(|s| {
-                self.move_authority(s) != super::move_authority::Authority::Store { here: false }
-            })
+            .filter(|s| s.moving().is_none())
             .filter_map(|s| {
                 let (name, gone) = s.read_meta(|m| (m.name.clone(), m.moved_to.is_some()));
                 if gone {
@@ -187,15 +189,7 @@ impl Hub {
         let session = self.session_get(&m.id);
         let Some(session) = session else { return };
         let idle_min = m.idle_ms / 60_000;
-        // An Auto chat goes to the Cloud through the store and comes back the same way
-        // (`move_authority.rs`); any other chat by `cmux move`.
-        let by_store =
-            matches!(self.move_authority(&session), super::move_authority::Authority::Store { .. });
-        let back = if by_store {
-            crate::chat_place::person_command(&m.name, crate::chat_place::Place::Auto)
-        } else {
-            format!("cmux move {} --from MACHINE --to here", m.name)
-        };
+        let back = format!("cmux move {} --from MACHINE --to here", m.name);
         let text = format!(
             "Moved off this machine automatically: {} and this chat was idle for {idle_min} min. \
              To bring it back, run `{back}` with the machine it runs on now; to keep a chat here, \
@@ -213,7 +207,7 @@ impl Hub {
         // (RFD 0072 clause 1: "no move time has been measured"). It goes into the log line (and
         // a failed move's note), so every real move is a measurement.
         let started = std::time::Instant::now();
-        let moved = self.move_off_by_authority(&m.id, mover).await;
+        let moved = mover.move_off(&m.id).await;
         let move_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match moved {
             // No note here: the chat has left, and its history travels in the move's copy.
@@ -241,7 +235,8 @@ impl Hub {
     }
 }
 
-/// The timer: a tick every [`TICK`] until the setting is off or the daemon stops.
+/// The timer: a tick every [`TICK`] while live sessions exist, parked with zero wakeups and
+/// zero pressure reads while none exist, until the setting is off or the daemon stops.
 pub(crate) async fn auto_evacuate_loop(
     weak: std::sync::Weak<Hub>,
     source: &dyn BudgetSource,
@@ -251,13 +246,46 @@ pub(crate) async fn auto_evacuate_loop(
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut evacuator = Evacuator::default();
     loop {
+        let parked_wake = {
+            let Some(hub) = weak.upgrade() else { return };
+            if hub.stopping.load(Ordering::SeqCst) || !hub.config.read().await.auto_evacuate.enabled
+            {
+                tracing::info!("autoEvacuate is off: its timer ends");
+                return;
+            }
+            (!hub.has_live_sessions()).then(|| hub.live_session_wake.clone())
+        };
+        if let Some(wake) = parked_wake {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let still_idle = {
+                let Some(hub) = weak.upgrade() else { return };
+                if hub.stopping.load(Ordering::SeqCst)
+                    || !hub.config.read().await.auto_evacuate.enabled
+                {
+                    tracing::info!("autoEvacuate is off: its timer ends");
+                    return;
+                }
+                !hub.has_live_sessions()
+            };
+            if still_idle {
+                evacuator.reset_pressure();
+                notified.await;
+                every.reset_immediately();
+                continue;
+            }
+        }
         every.tick().await;
-        let reading = source.read().await;
         let Some(hub) = weak.upgrade() else { return };
         if hub.stopping.load(Ordering::SeqCst) || !hub.config.read().await.auto_evacuate.enabled {
             tracing::info!("autoEvacuate is off: its timer ends");
             return;
         }
+        if !hub.has_live_sessions() {
+            continue;
+        }
+        let reading = source.read().await;
         evacuator.tick(&hub, reading, mover).await;
     }
 }
@@ -270,20 +298,20 @@ pub(crate) fn reading_at(level: crate::host_pressure::Level) -> Reading {
         Level::Normal => Reading {
             pressure: "normal".into(),
             over: Vec::new(),
-            load1: Some(0.5),
-            load_limit: 8.0,
+            cpu_busy_pct: Some(10.0),
+            cpu_limit_pct: 90.0,
         },
         Level::Warning => Reading {
             pressure: "normal".into(),
-            over: vec!["load1 9.0 >= 8 (8 cores)".into()],
-            load1: Some(9.0),
-            load_limit: 8.0,
+            over: vec!["CPU 95% busy >= 90%".into()],
+            cpu_busy_pct: Some(95.0),
+            cpu_limit_pct: 90.0,
         },
         Level::Critical => Reading {
             pressure: "critical".into(),
-            over: vec!["load1 20.0 >= 8 (8 cores)".into(), "memory pressure critical".into()],
-            load1: Some(20.0),
-            load_limit: 8.0,
+            over: vec!["CPU 100% busy >= 90%".into(), "memory pressure critical".into()],
+            cpu_busy_pct: Some(100.0),
+            cpu_limit_pct: 90.0,
         },
     }
 }

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+import CmuxNextSettings
 import Foundation
 
 /// `browser.page.tabs|new_tab|select_tab|close`: the old `cmux browser tab
@@ -42,7 +42,7 @@ extension BrowserPageService {
                     params["target"] = .string("tab:" + anchor.id)
                     tab = anchor
                 }
-                let args = arguments(call)
+                let args = try BrowserAgentSignedOut.tabArguments(arguments(call), method: name, call: call)
                 if !args.isEmpty { params["args"] = .object(args) }
                 let request = ControlRequest(id: call.request.id, method: call.method, params: params, callerApp: call.request.callerApp)
                 let derived = ControlCall(request: request, snapshot: call.snapshot, connection: call.connection,
@@ -81,13 +81,13 @@ extension BrowserPageService {
         if !all, let requested = params["tab"]?.stringValue, !requested.isEmpty {
             // An explicit tab wins over caller context, including one that has since closed.
             let anchor = try tab(call).id
-            workspaceID = topology.workspaces.first { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == anchor } } } }?.id
+            workspaceID = topology.workspace(holdingTabID: anchor)?.id
         } else if !all, let location = try BrowserCallerTarget.callerLocation(params: params, in: topology) {
             // A stale caller cannot make a tab list jump to the person's current workspace.
             workspaceID = (BrowserCallerTarget.resolve(near: location, in: topology)?.workspace ?? location.workspace).id
         }
         var tabs: [JSONValue] = []
-        for workspace in topology.workspaces where all || workspace.id == workspaceID {
+        for workspace in all ? topology.workspaces : (workspaceID.map(topology.workspaces(exactID:)) ?? []) {
             for screen in workspace.screens {
                 for pane in screen.panes {
                     for tab in pane.tabs where tab.kind == "browser" {

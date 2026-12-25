@@ -95,9 +95,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-/// How often a line goes in any case. The agent keeps a count for 90 s
-/// (cmux-host `cloud/wire.rs` `ACP_ACTIVITY_TTL_MS`), so two lines can be lost before it forgets.
+/// How often a line goes while work is running or startup is unsettled. The agent keeps a count
+/// for 90 s (cmux-host `cloud/wire.rs` `ACP_ACTIVITY_TTL_MS`), so two lines can be lost before it
+/// forgets.
 pub(super) const RENEW: Duration = Duration::from_secs(20);
+/// Keepalive cadence once settled and idle (`turns == 0`): strictly below the 90 s
+/// `ACP_ACTIVITY_TTL_MS` so `cmux-host` keeps `activity-turns` live, while skipping the
+/// `spawn_blocking` session scan on each idle renewal.
+pub(super) const IDLE_RENEW: Duration = Duration::from_secs(45);
 /// The `turn_end` field's version: 1 promises that a count of 0 means nothing pending (module doc).
 pub(super) const TURN_END_VERSION: u64 = 1;
 /// A line must not hold this loop on a dead socket.
@@ -136,6 +141,9 @@ pub(super) struct Tracker {
     parked: crate::parked_wait::ParkedMap,
     /// The phases the agent last got, by session: (phase, since).
     sent_phases: Option<Vec<PhaseKey>>,
+    /// Cached `turns: 0` line last delivered while settled and idle, re-sent directly on
+    /// [`IDLE_RENEW`] keepalives without running `spawn_blocking(|| hub.sessions_at_work_detail())`.
+    cached_idle_line: Option<Value>,
 }
 
 /// A session's phase as the agent got it: by session id, phase, since, a `parked` session's
@@ -225,6 +233,7 @@ impl Tracker {
     /// turn ends.
     pub(super) fn lagged(&mut self) {
         self.lagged = true;
+        self.cached_idle_line = None;
     }
 
     /// Before each look ([`Self::observe`]): whether this daemon's startup has settled
@@ -373,7 +382,9 @@ impl Tracker {
                 .collect();
             activity.set("phases", json!({"relayed": false, "turns": turns}));
         }
-        Some(json!({"acp_activity": activity}))
+        let line = json!({"acp_activity": activity});
+        self.cached_idle_line = (turns == 0).then(|| line.clone());
+        Some(line)
     }
 
     /// The agent did not take the last line: send the count again with the next chance.
@@ -381,7 +392,21 @@ impl Tracker {
         self.sent = None;
         self.sent_phases = None;
         self.sent_person_prompt = None;
+        self.cached_idle_line = None;
     }
+
+    /// Cached idle (`turns: 0`) line ready for direct keepalive re-send when no activity events
+    /// occurred since it was delivered.
+    pub(super) fn cached_idle_line(&self) -> Option<&Value> {
+        matches!(self.sent, Some((0, _))).then_some(self.cached_idle_line.as_ref()).flatten()
+    }
+}
+
+/// Renewal cadence after an activity check: [`IDLE_RENEW`] (45 s, < 90 s `ACP_ACTIVITY_TTL_MS`)
+/// when startup has settled, `at_work == 0`, and the idle report was delivered; [`RENEW`] (20 s)
+/// otherwise.
+pub(super) fn renew_cadence(settled: bool, at_work: usize, idle_cached: bool) -> Duration {
+    if settled && at_work == 0 && idle_cached { IDLE_RENEW } else { RENEW }
 }
 
 /// Adds call `id` to session `sid`'s set.
@@ -442,16 +467,6 @@ async fn agent_socket_appears(path: &Path) {
     }
 }
 
-/// Auto mode's machine side (`auto_session/machine.rs`), once the agent's Auto mode socket is
-/// there (an agent older than Auto mode has none). It waits for the store to assign this
-/// machine a chat; until then it changes nothing.
-async fn auto_mode(hub: Arc<Hub>) {
-    use crate::auto_session::machine;
-    let cloud = machine::MachineCloud::here();
-    agent_socket_appears(cloud.socket()).await;
-    machine::serve(hub, Arc::new(cloud), machine::chats_root()).await
-}
-
 /// Follows this daemon's own sessions and reports how many are at work while the Cloud agent's
 /// socket is there.
 pub(super) async fn activity_loop(hub: Arc<Hub>) {
@@ -459,9 +474,7 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
     // Off a Cloud machine nothing reads the report: no renew tick and no resume subscription (it
     // keeps the hub's resume tick running) until the agent's socket appears (cmux-ad m9).
     agent_socket_appears(&path).await;
-    // The agent is here. On a Cloud machine, Auto mode's side starts with it.
     if crate::cloud_host::is_cloud_vm() {
-        hub.scope.spawn_until_cancelled("auto-mode-machine", auto_mode(hub.clone()));
         // ~/README.md: what this machine is and how to get more capacity (`cloud_readme.rs`).
         if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
             let home = std::path::PathBuf::from(home);
@@ -477,16 +490,15 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
     let mut person_prompts = hub.subscribe_person_prompts();
     let mut parked = hub.parked.subscribe();
     let mut tracker = Tracker::new(crate::config::socket_path().to_string_lossy().into_owned());
-    let mut tick = tokio::time::interval(RENEW);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut next_renew = tokio::time::Instant::now();
     loop {
-        let renew = tokio::select! {
+        let (renew, timer_only) = tokio::select! {
             ev = events.recv() => match ev {
                 // Missed events: the count is read again now, and what each session at work
                 // waits on is unknown until its turn ends.
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                     tracker.lagged();
-                    true
+                    (true, false)
                 }
                 Err(_) => break,
                 Ok(ev) => {
@@ -507,22 +519,45 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
                     if dir != "mux" && !phase {
                         continue;
                     }
-                    false
+                    (false, false)
                 }
             },
-            _ = tick.tick() => true,
+            _ = tokio::time::sleep_until(next_renew) => (true, true),
             // After a pause the agent's count may have run out: a line goes at once.
-            Ok(()) = resumes.changed() => true,
+            Ok(()) = resumes.changed() => (true, false),
             // A person's prompt: its time goes at once (the line sees it changed).
-            Ok(()) = person_prompts.changed() => false,
+            Ok(()) = person_prompts.changed() => (false, false),
             // A call parked or unparked: its phase goes at once.
-            Ok(()) = parked.changed() => false,
+            Ok(()) = parked.changed() => (false, false),
         };
         if !path.exists() {
+            // Agent restarted or socket disappeared: wait event-driven for it to return, then
+            // re-send immediately; if the watch failed and the socket is still absent, pace at
+            // RENEW instead of spinning.
+            tracker.unsent();
+            agent_socket_appears(&path).await;
+            let now = tokio::time::Instant::now();
+            next_renew = if path.exists() { now } else { now + RENEW };
             continue;
         }
         // Read before the sessions: once settled, this look already sees adoption's sessions.
         let settled = hub.startup_settled();
+        // Fast idle keepalive: when a pure timer tick fires while settled and `turns: 0` was
+        // already delivered with no intervening events/resumes/prompts/parked/lag, re-send the
+        // cached idle line directly to refresh cmux-host's 90 s TTL without spawning a blocking
+        // session scan.
+        if timer_only
+            && settled
+            && let Some(cached) = tracker.cached_idle_line().cloned()
+        {
+            if send(&path, &cached).await {
+                next_renew = tokio::time::Instant::now() + IDLE_RENEW;
+            } else {
+                tracker.unsent();
+                next_renew = tokio::time::Instant::now() + RENEW;
+            }
+            continue;
+        }
         let detail = {
             let hub = hub.clone();
             tokio::task::spawn_blocking(move || hub.sessions_at_work_detail()).await.ok()
@@ -544,22 +579,32 @@ pub(super) async fn activity_loop(hub: Arc<Hub>) {
         if let Some(at) = hub.last_person_prompt_at() {
             tracker.person_prompted(at);
         }
-        let Some(line) = tracker.line(at_work as u64, renew, now) else { continue };
-        if flushes_before(&line) {
-            flush_to_disk().await;
-            // A turn that started during the flush: the idle line is stale, so it waits and the
-            // next tick sends the count anew.
-            let hub = hub.clone();
-            let busy =
-                tokio::task::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
-            if busy.await.unwrap_or(true) {
-                tracker.unsent();
-                continue;
+        let mut sent_line = false;
+        if let Some(line) = tracker.line(at_work as u64, renew, now) {
+            let mut stale = false;
+            if flushes_before(&line) {
+                flush_to_disk().await;
+                // A turn that started during the flush: the idle line is stale, so it waits and
+                // the next tick sends the count anew.
+                let hub = hub.clone();
+                let busy =
+                    tokio::task::spawn_blocking(move || !hub.sessions_at_work_detail().is_empty());
+                if busy.await.unwrap_or(true) {
+                    tracker.unsent();
+                    stale = true;
+                }
+            }
+            if !stale {
+                if send(&path, &line).await {
+                    sent_line = true;
+                } else {
+                    tracker.unsent();
+                }
             }
         }
-        if !send(&path, &line).await {
-            tracker.unsent();
-        }
+        let cadence = renew_cadence(settled, at_work, tracker.cached_idle_line().is_some());
+        let target = tokio::time::Instant::now() + cadence;
+        next_renew = if renew || sent_line { target } else { next_renew.min(target) };
     }
 }
 
@@ -620,6 +665,29 @@ async fn send(path: &Path, line: &Value) -> bool {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "cloud_activity_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod renew_idle_tests {
+    use super::*;
+
+    #[test]
+    fn idle_keepalive_stays_within_ttl_and_caches_idle_line() {
+        assert!(IDLE_RENEW < Duration::from_secs(90), "must stay strictly within 90 s TTL");
+        assert_eq!(renew_cadence(false, 0, true), RENEW);
+        assert_eq!(renew_cadence(true, 1, false), RENEW);
+        assert_eq!(renew_cadence(true, 0, false), RENEW);
+        assert_eq!(renew_cadence(true, 0, true), IDLE_RENEW);
+
+        let mut tracker = Tracker::new("/tmp/a.sock".to_owned());
+        assert!(tracker.cached_idle_line().is_none());
+        assert!(tracker.line(1, false, 1_000).is_some());
+        assert!(tracker.cached_idle_line().is_none());
+        let idle = tracker.line(0, false, 2_000).unwrap();
+        assert_eq!(tracker.cached_idle_line(), Some(&idle));
+        tracker.unsent();
+        assert!(tracker.cached_idle_line().is_none());
+    }
+}
 
 /// The report a fresh daemon sends for `at_work` at `now_ms`, for scenarios outside this module
 /// (`hub/agent_timer_tests.rs`).

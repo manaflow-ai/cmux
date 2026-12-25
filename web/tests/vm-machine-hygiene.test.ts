@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import {
   chmodSync,
   existsSync,
@@ -43,7 +44,7 @@ const QUIET_GIT = {
 setDefaultTimeout(30_000);
 
 const fixtures: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -78,8 +79,11 @@ function age(target: string, days: number) {
   visit(target);
 }
 
+/** cmux-machine-hygiene requires CMUX_HYGIENE_SANDBOX directly inside a real temp dir, not a nested per-job TMPDIR. */
+const SANDBOX_TMP = process.platform !== "win32" && existsSync("/tmp") ? "/tmp" : tmpdir();
+
 function machine(): Machine {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-"));
+  const root = mkdtempSync(path.join(SANDBOX_TMP, "cmux-hygiene-"));
   fixtures.push(root);
   const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");
@@ -264,7 +268,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...QUIET_GIT, HOME: m.home },
       });
     mkdirSync(repo, { recursive: true });
     await git(["init", "-q", "-b", "main"]);
@@ -326,7 +330,7 @@ describe("cmux-machine-hygiene", () => {
     const git = (args: string[]) =>
       runChild("git", args, {
         cwd: repo,
-        env: { ...process.env, ...QUIET_GIT, HOME: m.home },
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...QUIET_GIT, HOME: m.home },
       });
     await git(["init", "-q", "-b", "main"]);
     await git(["add", "-f", "package.json", "node_modules/patched/index.js"]);

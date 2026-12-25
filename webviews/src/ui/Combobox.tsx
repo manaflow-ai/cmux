@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -19,13 +20,7 @@ import {
   memo,
 } from "react";
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import {
-  measureElement,
-  useVirtualizer,
-  type Virtualizer,
-  defaultRangeExtractor,
-  type Range,
-} from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer, defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
 import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";
@@ -36,6 +31,7 @@ import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction, popupActionByValue, popupSearchId } from "./popupDescriptors";
 import { watchPress } from "./pressRelease";
+import "./popupSurface.css";
 
 type BaseUIKeyEvent = KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler?: () => void };
 
@@ -103,7 +99,7 @@ export interface ComboboxProps {
    * or the pointer moved it, so callers can treat a passing pointer as less deliberate. */
   onHighlight?(value: string | undefined, by: "keyboard" | "pointer" | "none"): void;
   /** Only scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's scroller),
-   * so thousands of rows (Projects picker, Leo 2026-11-04: "opening the project picker lags like shit
+   * so thousands of rows (Projects picker, Leo 2026-11-04: "opening the project picker lags like stuff
    * since we have so many") open in a frame. With `pinnedSuggestions` it windows at any length;
    * without, past COMBOBOX_VIRTUAL_AFTER rows. `estimate` is a row's pre-measure height in px
    * (default 28). `sizeKey` differs whenever a row's outer size can change without its border box (a
@@ -325,22 +321,40 @@ export function Combobox({
     setKeyboardIndex(-1);
     update(next);
   };
-  const availableSuggestions = suggestions.filter((item) => !isItemDisabled?.(item));
   // Base UI highlights item zero even for an empty query. Put destinations first in its collection;
-  // pinned actions stay visually fixed above the scrolling results.
-  const pinnedSet = new Set(pinnedSuggestions);
-  const enabledSuggestions = hasPinned
-    ? [
-        ...availableSuggestions.filter((item) => !pinnedSet.has(item)),
-        ...availableSuggestions.filter((item) => pinnedSet.has(item)),
-      ]
-    : availableSuggestions;
-  // Scrolling rows (enabled suggestions minus pinned actions); collection index is the position here,
-  // as destinations come first in Base UI's collection.
-  const scrollingCount = hasPinned
-    ? enabledSuggestions.length - availableSuggestions.filter((item) => pinnedSet.has(item)).length
-    : enabledSuggestions.length;
-  const disabledSuggestions = suggestions.filter((item) => isItemDisabled?.(item) && !pinnedSet.has(item));
+  // pinned actions stay visually fixed above the scrolling results. Partition suggestions in one
+  // memoized pass instead of five linear filters on every render.
+  const { enabledSuggestions, scrollingCount, disabledSuggestions, pinnedSet, pinnedIndices } = useMemo(() => {
+    const nextPinnedSet = new Set(pinnedSuggestions);
+    const scrolling: string[] = [];
+    const pinnedEnabled: string[] = [];
+    const disabled: string[] = [];
+    for (let i = 0; i < suggestions.length; i += 1) {
+      const item = suggestions[i]!;
+      const isPinned = hasPinned && nextPinnedSet.has(item);
+      if (isItemDisabled?.(item)) {
+        if (!isPinned) disabled.push(item);
+      } else if (isPinned) {
+        pinnedEnabled.push(item);
+      } else {
+        scrolling.push(item);
+      }
+    }
+    const enabled = hasPinned ? scrolling.concat(pinnedEnabled) : scrolling;
+    const nextPinnedIndices = new Map<string, number>();
+    if (hasPinned) {
+      for (let i = 0; i < pinnedEnabled.length; i += 1) {
+        nextPinnedIndices.set(pinnedEnabled[i]!, scrolling.length + i);
+      }
+    }
+    return {
+      enabledSuggestions: enabled,
+      scrollingCount: scrolling.length,
+      disabledSuggestions: disabled,
+      pinnedSet: nextPinnedSet,
+      pinnedIndices: nextPinnedIndices,
+    };
+  }, [suggestions, pinnedSuggestions, hasPinned, isItemDisabled]);
   const scrollingRows = hasPinned ? scrollingCount : enabledSuggestions.length;
   // Once windowed, a list stays windowed while mounted: narrowing and re-widening must not rebuild
   // the window and re-measure per key. A list opening long windows at first render; one growing past
@@ -375,7 +389,7 @@ export function Combobox({
     if (!list || !row) return;
     revealedCurrent.current = true;
     revealRow(row, list);
-  });
+  }, [enabledSuggestions, isItemCurrent, autoHighlight, virtualized, scrollingRows]);
   const update = (next: string) => {
     setValue(next);
     onQuery(next);
@@ -511,9 +525,7 @@ export function Combobox({
   const pinnedRows = (
     <div ref={pinnedEdges} className="ui-combobox-pinned ui-scroll-edge-fade" data-placement={pinnedPlacement}>
       {pinnedSuggestions?.map((item) =>
-        isItemDisabled?.(item)
-          ? renderDisabledOption(item, "div")
-          : renderOption(item, enabledSuggestions.indexOf(item)),
+        isItemDisabled?.(item) ? renderDisabledOption(item, "div") : renderOption(item, pinnedIndices.get(item) ?? -1),
       )}
     </div>
   );
@@ -613,8 +625,16 @@ export function Combobox({
       virtualized={virtualized}
       onItemHighlighted={(item, details) => {
         // An arrow-reached virtualized row may be unmounted: scroll it into view (pinned actions are never
-        // in the scroller).
-        if (virtualized && details.reason !== "pointer" && details.index >= 0 && details.index < scrollingRows) {
+        // in the scroller). Auto-highlight on typing (`details.reason === "none"`, index 0) is already at
+        // the top of the reset scroller, so skipping setKeyboardIndex avoids a redundant full-list commit
+        // on every keystroke.
+        if (
+          virtualized &&
+          details.reason !== "pointer" &&
+          details.index >= 0 &&
+          details.index < scrollingRows &&
+          (details.reason === "keyboard" || details.index > 0)
+        ) {
           const index = details.index;
           setKeyboardIndex(index);
           queueMicrotask(() => virtualizer.current?.scrollToIndex(index, { align: "auto" }));
@@ -674,7 +694,12 @@ export function revealRow(row: HTMLElement, list: HTMLElement, framesLeft = 3): 
   }
   if (!scroller) return;
   if (scroller.clientHeight === 0) {
-    if (framesLeft > 0) requestAnimationFrame(() => revealRow(row, list, framesLeft - 1));
+    if (framesLeft > 0) {
+      const raf =
+        row.ownerDocument?.defaultView?.requestAnimationFrame ??
+        (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
+      raf?.(() => revealRow(row, list, framesLeft - 1));
+    }
     return;
   }
   const view = scroller.getBoundingClientRect();
@@ -770,12 +795,12 @@ function VirtualRows({
         const height = node.getBoundingClientRect().height;
         if (height > 0) {
           measured.current = true;
-          setRowHeight(height);
+          if (Math.abs(height - estimate) > 0.01) setRowHeight(height);
         }
       }
       virtualizer.measureElement(node);
     },
-    [virtualizer],
+    [virtualizer, estimate],
   );
   // A DOM with no layout (jsdom) has no viewport or resize to wait for: list every row, as an
   // unvirtualized list would; nothing paints there.

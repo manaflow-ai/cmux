@@ -137,22 +137,19 @@ pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
 
 /// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
 /// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
-/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
-/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
-pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+/// "ls"); `agents ls|list …` is `agent ls …`, the engine's session list (`acpmux ls`).
+/// `session ls` stays the mux daemon's, and `sessions …` is the agent session ledger
+/// (sessions_cli.rs, docs/program-resume.md).
+pub(crate) fn list_spellings(raw_args: &mut [String]) -> bool {
     let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
     let word = |i: usize| raw_args.get(i).map(String::as_str);
     let (head, next) = (word(at), word(at + 1));
     let listed = matches!(next, Some("ls" | "list"));
     match head {
         Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
-        Some("agents" | "sessions") if listed => {
+        Some("agents") if listed => {
             put(raw_args, at, "agent");
             put(raw_args, at + 1, "ls");
-        }
-        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
-            put(raw_args, at, "agent");
-            raw_args.insert(at + 1, "ls".to_owned());
         }
         _ => return false,
     }
@@ -199,9 +196,9 @@ const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 /// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
 const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and --team pick, size and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
-
 /// `cmux chat --help` (chat_start/usage.txt).
-pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
+pub(super) static USAGE: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("chat_start/usage.txt"));
 
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,8 +330,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let start = match parsed {
         Ok(Parsed::Help) => {
             // The cmux app's `chat …` verbs too (cli/app_action_help.rs).
-            let usage = super::app_action_help::append("chat", USAGE);
-            print!("{}", usage.as_deref().unwrap_or(USAGE));
+            let usage = super::app_action_help::append("chat", USAGE.get());
+            print!("{}", usage.as_deref().unwrap_or(USAGE.get()));
             return Some(0);
         }
         Ok(Parsed::Run(start)) => start,
@@ -712,7 +709,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {
@@ -1123,7 +1122,7 @@ fn cloud_start(global: &GlobalArgs, start: &Start, machine: &Machine) -> i32 {
         Ok(words) => match cloud_start_chat::parse(&words, read_stdin) {
             Ok(cloud_start_chat::Parsed::Run(request)) => cloud_start_chat::start(global, &request),
             Ok(cloud_start_chat::Parsed::Help) => {
-                print!("{USAGE}");
+                print!("{}", USAGE.get());
                 0
             }
             Err(error) => usage_failure(&error, global.output),
@@ -1492,7 +1491,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     if let Some(code) = cloud_start_chat::folder_refused(error, output) {
         return code;
     }
-    super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
+    super::app::failure("usage.invalid", &format!("cmux: {}\n{}", error.0, USAGE.get()), output, 2)
 }
 
 mod auto_place;

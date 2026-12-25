@@ -3,7 +3,7 @@
 
 pub(super) const WORKSPACE_HELP: &str = "\
 USAGE
-  cmux workspace list [--order session|personal] [--name <name>] [--cwd <path>] [--id <id,...>] [--tree]
+  cmux workspace list [--order session|personal] [--name <name>] [--cwd <path>] [--id <id,...>] [--pinned true|false] [--tree]
   cmux --machine <cloud machine> workspace list
   cmux workspace create [--name <value>] [--empty] [--ephemeral] [--focus] [--top] [--correlation-key <value>]
     [--expected-revision <revision>] [--cwd <path>] [--shell <script> | -- <argv...>]
@@ -16,6 +16,7 @@ USAGE
   cmux workspace <selector> rename <name>|--name <name>
   cmux workspace <selector> rename --release-to-auto
   cmux workspace <selector> move --index <n>
+  cmux workspace <selector> pin|unpin
   cmux workspace <selector> update [--title <value>|--clear-title] [--color <value>|--clear-color]
     [--icon <value>|--clear-icon] [--description <text>|--clear-description]
     [--task-status todo|working|needs-attention|review|done|--clear-task-status]
@@ -50,6 +51,11 @@ USAGE
   cmux workspace group <group> move --index <n>
   cmux workspace group <group> add --workspace <selector> [--index <n>]
   cmux workspace group remove --workspace <selector>
+
+create with --shell or -- <argv...> keeps the terminal open after the
+command exits. Use terminal <selector> show to see the exit status.
+--shell runs a non-interactive login shell. If a command is missing,
+check the command search path in that shell's startup files.
 
 create --worktree <name> makes a git worktree of the repository --repo is in
 (default: the current folder) on a new branch cmux/<name>, in
@@ -87,7 +93,8 @@ id prefix matches too). list --tree gives each workspace its panes, each
 pane its tabs (name, kind, terminal folder), and created_by: the person,
 agent session or script that made it; `list --id ws_a,ws_b --tree --json`
 reads two workspaces whole in one call. list --order session gives the session's workspace
-order: creation order unless a workspace was moved. list --order personal
+order: creation order unless a workspace was moved. list --pinned true|false
+keeps only workspaces with that sidebar pin state. list --order personal
 gives the cmux app's sidebar order: loose workspaces, and each group's
 workspaces where the group shows. Without --order, list gives the sidebar
 order to every caller when the session has the sidebar document; without
@@ -259,7 +266,7 @@ USAGE
   cmux terminal <selector> screen wait --pattern <regex> [--new] [--timeout-ms <n>]
   cmux terminal <selector> state read
   cmux terminal <selector> history read|clear
-  cmux terminal <selector> output read [--after <offset>] [--max-bytes <n>]
+  cmux terminal <selector> output read [--after <offset>|end] [--max-bytes <n>]
   cmux terminal <selector> copy [--mode screen|selection|scrollback] [--unwrap] [--details]
   cmux terminal <selector> process show
   cmux terminal <selector> process wait [--timeout-ms <n>]

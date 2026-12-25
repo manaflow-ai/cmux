@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_codex_app_server.py")
+}
 
 fn home(name: &str) -> PathBuf {
     let dir =
@@ -108,7 +110,7 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
         ("FAKE_CODEX_ARGS".to_owned(), args.display().to_string()),
         ("FAKE_CODEX_HOME_SEEN".to_owned(), seen.display().to_string()),
     ]);
-    let limits = read_with(vec!["python3".into(), FAKE.into()], &dir, env).await.unwrap();
+    let limits = read_with(vec!["python3".into(), fake().into()], &dir, env).await.unwrap();
     assert_eq!(
         limits,
         json!({
@@ -126,4 +128,88 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
     let home_seen = std::fs::read_to_string(&seen).unwrap();
     assert_eq!(home_seen.trim(), dir.display().to_string());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An added Antigravity account's usage is read in its own folder, never refused as "not an
+/// account" (it was before) and never the default login's: `agy usage` then answers for the
+/// account the person picked. The built-in login still reads the CLI's own store.
+#[test]
+fn an_added_antigravity_account_reads_usage_in_its_own_home() {
+    let dir = home("agy-target");
+    let account = dir.join("accounts/antigravity-2");
+    let file = routes::file_from_json(&json!({
+        "name": "Antigravity 2",
+        "kind": "direct-subscription",
+        "families": ["antigravity"],
+        "accountHome": account.display().to_string(),
+    }))
+    .unwrap();
+    routes::add(Some(&dir.join("routes")), "antigravity-2", &file, false).unwrap();
+    assert_eq!(
+        target(Some(&dir.join("routes")), "antigravity-2").unwrap(),
+        Target::Antigravity(Some(account))
+    );
+    assert_eq!(
+        target(Some(&dir.join("routes")), antigravity_usage::LOGIN_ID).unwrap(),
+        Target::Antigravity(None)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn last_and_kept_usage_caches_prune_stale_and_evict_oldest_at_cap() {
+    let now = Instant::now();
+    let stale_at = now.checked_sub(FRESH.saturating_add(Duration::from_secs(1))).unwrap_or(now);
+    let mut last_map = HashMap::new();
+    for i in 0..MAX_CACHED_ACCOUNTS {
+        let at = if i < 16 { stale_at } else { now };
+        record_last(
+            &mut last_map,
+            PathBuf::from(format!("/accounts/a-{i}")),
+            Read { at, at_ms: i as i64, limits: json!({}) },
+            now,
+        );
+    }
+    assert_eq!(last_map.len(), MAX_CACHED_ACCOUNTS);
+    // Inserting past the cap first drops stale entries rather than evicting fresh ones.
+    record_last(
+        &mut last_map,
+        PathBuf::from("/accounts/new-fresh"),
+        Read { at: now, at_ms: 999, limits: json!({}) },
+        now,
+    );
+    assert!(last_map.contains_key(Path::new("/accounts/new-fresh")));
+    assert!(last_map.contains_key(Path::new("/accounts/a-20")));
+    assert!(last_map.len() <= MAX_CACHED_ACCOUNTS);
+
+    // Filling strictly with fresh entries evicts the oldest entry and stays capped.
+    let mut fresh_map = HashMap::new();
+    for i in 0..(MAX_CACHED_ACCOUNTS.saturating_add(10)) {
+        let at = now.checked_add(Duration::from_millis(i as u64)).unwrap_or(now);
+        record_last(
+            &mut fresh_map,
+            PathBuf::from(format!("/accounts/f-{i}")),
+            Read { at, at_ms: i as i64, limits: json!({}) },
+            at,
+        );
+        assert!(fresh_map.len() <= MAX_CACHED_ACCOUNTS);
+    }
+    assert!(!fresh_map.contains_key(Path::new("/accounts/f-0")));
+    assert!(fresh_map.contains_key(&PathBuf::from(format!(
+        "/accounts/f-{}",
+        MAX_CACHED_ACCOUNTS.saturating_add(9)
+    ))));
+
+    // `KEPT` persisted map evicts oldest `updatedAt` past the cap.
+    let mut kept_map = serde_json::Map::new();
+    for i in 0..(MAX_CACHED_ACCOUNTS.saturating_add(5)) {
+        record_kept(
+            &mut kept_map,
+            format!("acct-{i}"),
+            json!({"usageLimits": {}, "updatedAt": i as i64}),
+        );
+        assert!(kept_map.len() <= MAX_CACHED_ACCOUNTS);
+    }
+    assert!(!kept_map.contains_key("acct-0"));
+    assert!(kept_map.contains_key(&format!("acct-{}", MAX_CACHED_ACCOUNTS.saturating_add(4))));
 }

@@ -116,7 +116,7 @@ not rewritten, so an incremental build does not recompile it. Without --check it
 key check below (a build step generates; the lints run --check). It never writes into the Schema
 directory: the plugin's copies would compile twice.
 """
-import json, os, re, sys
+import hashlib, json, os, re, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 RETIRED_SOURCE = "schemas/settings/retired-keys.json"
@@ -698,15 +698,33 @@ def owner_is_public(owner):
     if not _TYPE_ACCESS:
         decl = re.compile(r"^\s*((?:public|package|internal|fileprivate|private|open)\s+)?"
                           r"(?:(?:nonisolated|final|indirect)\s+)*(?:enum|struct|class|actor)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
-        for base, _, files in os.walk(os.path.join(ROOT, SETTINGS_SWIFT_DIR)):
-            for name in sorted(files):
-                if not name.endswith(".swift") or name.endswith(".generated.swift"):
-                    continue
-                with open(os.path.join(base, name)) as handle:
+        stack = [os.path.join(ROOT, SETTINGS_SWIFT_DIR)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                continue
+            subdirs, files = [], []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry)
+                    elif entry.name.endswith(".swift") and not entry.name.endswith(".generated.swift"):
+                        files.append(entry)
+                except OSError:
+                    pass
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                with open(entry.path) as handle:
                     for line in handle:
                         match = decl.match(line)
                         if match:
                             _TYPE_ACCESS.setdefault(match.group(2), (match.group(1) or "").strip() in ("public", "open"))
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append(entry.path)
         _TYPE_ACCESS.setdefault("", True)
     return _TYPE_ACCESS.get(owner.split(".")[-1], True)
 
@@ -1592,8 +1610,8 @@ def export_key_drift(loaded):
 
 
 def parse_args(argv):
-    """(check, swift_out): --check, and --swift-out DIR (an absolute or working-directory path)."""
-    check, swift_out, rest = False, None, list(argv)
+    """(check, swift_out, stamp): --check, --swift-out DIR, and optional --stamp FILE."""
+    check, swift_out, stamp, rest = False, None, None, list(argv)
     while rest:
         arg = rest.pop(0)
         if arg == "--check":
@@ -1602,18 +1620,197 @@ def parse_args(argv):
             swift_out = os.path.abspath(rest.pop(0))
         elif arg.startswith("--swift-out="):
             swift_out = os.path.abspath(arg.split("=", 1)[1])
+        elif arg == "--stamp" and rest:
+            stamp = os.path.abspath(rest.pop(0))
+        elif arg.startswith("--stamp="):
+            stamp = os.path.abspath(arg.split("=", 1)[1])
         else:
-            print("usage: gen-settings-sources.py [--check] [--swift-out DIR]", file=sys.stderr)
+            print("usage: gen-settings-sources.py [--check] [--swift-out DIR] [--stamp FILE]", file=sys.stderr)
             sys.exit(2)
-    return check, swift_out
+    return check, swift_out, stamp
+
+
+def _stat_entry(label, path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return "%s|%d|%d|%d|%d" % (label, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns), max(st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _settings_input_fingerprint(swift_out):
+    lines = [
+        "v2",
+        "root:" + os.path.realpath(ROOT),
+        "out:" + os.path.realpath(swift_out),
+    ]
+    max_input_ns = [0]
+
+    def track(label, path):
+        res = _stat_entry(label, path)
+        if res is None:
+            return False
+        line, ts = res
+        if ts > max_input_ns[0]:
+            max_input_ns[0] = ts
+        lines.append(line)
+        return True
+
+    if not track("script", os.path.abspath(__file__)):
+        return None
+    if not track(RETIRED_SOURCE, os.path.join(ROOT, RETIRED_SOURCE)):
+        return None
+    def track_entry(label, entry):
+        try:
+            st = entry.stat(follow_symlinks=True)
+        except OSError:
+            return False
+        ts = max(st.st_mtime_ns, st.st_ctime_ns)
+        if ts > max_input_ns[0]:
+            max_input_ns[0] = ts
+        lines.append("%s|%d|%d|%d|%d" % (label, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return True
+
+    for rel_dir in (GENERATOR_DIR, "schemas/settings/source"):
+        root_dir = os.path.join(ROOT, rel_dir)
+        if not os.path.isdir(root_dir):
+            return None
+        stack = [(root_dir, rel_dir.replace("/", os.sep) + os.sep)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                return None
+            subdirs, files = [], []
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        subdirs.append(entry)
+                    else:
+                        files.append(entry)
+                except OSError:
+                    return None
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                if not track_entry(f"{rel_prefix}{entry.name}", entry):
+                    return None
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append((entry.path, f"{rel_prefix}{entry.name}{os.sep}"))
+    swift_root = os.path.join(ROOT, SETTINGS_SWIFT_DIR)
+    if os.path.isdir(swift_root):
+        stack = [(swift_root, SETTINGS_SWIFT_DIR.replace("/", os.sep) + os.sep)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    entries = list(it)
+            except OSError:
+                return None
+            subdirs, files = [], []
+            for entry in entries:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if not name.endswith(".xcstrings.d"):
+                            subdirs.append(entry)
+                    elif name.endswith(".swift") and not name.endswith(".generated.swift"):
+                        files.append(entry)
+                except OSError:
+                    return None
+            files.sort(key=lambda e: e.name)
+            for entry in files:
+                if not track_entry(f"{rel_prefix}{entry.name}", entry):
+                    return None
+            subdirs.sort(key=lambda e: e.name, reverse=True)
+            for entry in subdirs:
+                stack.append((entry.path, f"{rel_prefix}{entry.name}{os.sep}"))
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest(), max_input_ns[0]
+
+
+def _settings_output_fingerprint(out_dir):
+    if not os.path.isdir(out_dir):
+        return None
+    entries = []
+    try:
+        with os.scandir(out_dir) as it:
+            for entry in sorted(it, key=lambda e: e.name):
+                st = entry.stat(follow_symlinks=True)
+                entries.append("out:%s|%d|%d|%d|%d" % (entry.name, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    except OSError:
+        return None
+    if not entries:
+        return None
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def _write_stamp_atomic(stamp, value):
+    parent = os.path.dirname(stamp)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent or ".", prefix="." + os.path.basename(stamp), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value + "\n")
+        os.replace(tmp, stamp)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def check_former_defaults(facts, loaded):
+    """A former default that is the row's current default (a default flipped back) is no former
+    default: SettingsSchema.formerDefaults would say a stored copy of today's default is an old one
+    (StoredDefaultsTests.formerDefaultsNameSchemaKeys)."""
+    defaults = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("key"), str) and "default" in node:
+                defaults[node["key"]] = node["default"]
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for _, data in loaded:
+        walk(data)
+    for key, values in facts["former_defaults"].items():
+        if key in defaults and any(json.dumps(v) == json.dumps(defaults[key]) for v in values):
+            fail(FACTS_SOURCE, "former_defaults.%s lists %s, the row's current default; drop it"
+                 % (key, json.dumps(defaults[key])))
 
 
 def main(argv=None):
-    check, swift_out = parse_args(sys.argv[1:] if argv is None else argv)
+    check, swift_out, stamp = parse_args(sys.argv[1:] if argv is None else argv)
     if swift_out is None and not check:
         print("gen-settings-sources.py: the build generates the Swift (SettingsSchemaPlugin); "
               "run --check, or --swift-out DIR to see it", file=sys.stderr)
         return 2
+    pre_input = None
+    if swift_out is not None and not check and stamp is not None:
+        pre_input = _settings_input_fingerprint(swift_out)
+        if pre_input is not None:
+            in_digest, max_input_ns = pre_input
+            out_digest = _settings_output_fingerprint(swift_out)
+            if out_digest is not None:
+                combined = in_digest + ":" + out_digest
+                try:
+                    stamp_st = os.stat(stamp)
+                    if max_input_ns < stamp_st.st_mtime_ns:
+                        with open(stamp, encoding="utf-8") as handle:
+                            if handle.read().strip() == combined:
+                                return 0
+                except OSError:
+                    pass
+        try:
+            os.unlink(stamp)
+        except FileNotFoundError:
+            pass
     if swift_out is not None and not check:
         os.makedirs(swift_out, exist_ok=True)
     out_dir = swift_out if swift_out is not None else os.path.join(ROOT, SCHEMA_DIR)
@@ -1640,6 +1837,7 @@ def main(argv=None):
     outputs[PAGE_SWIFT] = page_layout_swift(page, sections)
     outputs[PAGE_CATEGORIES_SWIFT] = page_categories_swift(page)
     outputs.update(row_fact_outputs())
+    check_former_defaults(load_row_facts(), loaded)
     drifted = []
     for path, text in outputs.items() if swift_out is not None else ():
         full = target(path)
@@ -1681,6 +1879,11 @@ def main(argv=None):
         print("generated settings Swift in %s differs from schemas/settings:\n  %s\nrun: python3 scripts/cmux-next/gen-settings-sources.py --swift-out %s"
               % (out_dir, "\n  ".join(drifted), out_dir), file=sys.stderr)
         return 1
+    if swift_out is not None and not check and stamp is not None:
+        fp = pre_input if pre_input is not None else _settings_input_fingerprint(swift_out)
+        out_digest = _settings_output_fingerprint(swift_out)
+        if fp is not None and out_digest is not None:
+            _write_stamp_atomic(stamp, fp[0] + ":" + out_digest)
     return 0
 
 

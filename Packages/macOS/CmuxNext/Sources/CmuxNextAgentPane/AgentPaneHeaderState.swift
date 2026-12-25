@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// What the chat header shows from the chat's tab, read with `pane.tabState` and pushed as the
@@ -78,9 +78,7 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
          "topRightLayout": .string(topRightLayout.rawValue),
          "version": CmuxNextSettings.JSONValue(version),
          "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
-         // main-actor-ok: one chat's place, a fixed-shape object (`{mode, at, cloudName?, move?}`) of a few hundred bytes.
          "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-         // main-actor-ok: one fixed-shape object (`{direction, chats, startedMs, elapsedMs, canBringBack}`).
          "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
     }
 }

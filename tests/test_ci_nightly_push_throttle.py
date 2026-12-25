@@ -457,7 +457,9 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     assert len(checkouts) == 2
     sparse = next(step for step in checkouts if "sparse-checkout" in step["with"])
     full = next(step for step in checkouts if "sparse-checkout" not in step["with"])
-    assert sparse["if"] == "github.ref == 'refs/heads/nightly-next'"
+    assert sparse["if"] == (
+        "github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'"
+    )
     assert full["if"] == "github.ref != 'refs/heads/nightly-next'"
     assert sparse["with"]["sparse-checkout-cone-mode"] is False
     for checkout in checkouts:
@@ -471,23 +473,73 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     # /.gitmodules: actions/checkout's submodule foreach reads it (test_sparse_checkout_keeps_gitmodules.py).
     # The shadow app-input digest step runs decide-shadow-app-input-digest.sh, which bounds
     # scripts/ci/app_input_digest.py (stdlib only) through scripts/ci/timeout.sh.
+    # decide's github-script runs scripts/ci/nightly-steps/decide.cjs (moved out to keep nightly.yml under its size limit).
+    # The saved-data step runs scripts/cmux-next/safe_storage_keys.py nightly: it reads the live feed with
+    # nightly_version.py, fetches through net-retry.sh (git_fetch_retry.py), then checks; all stdlib only.
     # The "Read the Node pins" step reads the Node pins (.node-version*) the build jobs install.
     assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
-                     "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "/scripts/ci/timeout.sh",
-                     "/.node-version", "/.node-version-22", "/.gitmodules"]
+                     "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
+                     "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
+                     "/scripts/ci/nightly-steps/net-retry.sh",
+                     "/scripts/ci/nightly-steps/decide.cjs",
+                     "/scripts/ci/git_fetch_retry.py",
+                     "/scripts/ci/nightly_version.py", "/scripts/cmux-next/safe_storage_keys.py",
+                     "/scripts/ci/timeout.sh",
+                     "/.node-version", "/.node-version-22", "/.gitmodules", "/scripts/ci/",
+                     # nightly_state_machine.py validates the RC inputs and resolves the ci-infra commit.
+                     "/.github/scripts/nightly/"]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for path in paths:
             relative = path.lstrip("/")
+            source = ROOT / relative
             target = root / relative
+            if source.is_dir():
+                # The checkout's pattern takes the whole directory (scripts/ci/), so the copy does too:
+                # the ci-infra lay's helpers import their scripts/ci siblings (ci_process_tree).
+                shutil.copytree(source, target, dirs_exist_ok=True)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, target)
+            shutil.copyfile(source, target)
         marker = subprocess.run(
             [sys.executable, "scripts/ci/nightly-publication-marker.py"],
             cwd=root, input=f"<!-- cmux-published-sha: {HEAD_SHA} -->", text=True,
             capture_output=True, check=True,
         )
         assert marker.stdout.strip() == HEAD_SHA
+        # The saved-data step's helpers start from the sparse copy alone (no import from the rest of the tree).
+        for helper in ("scripts/cmux-next/safe_storage_keys.py", "scripts/ci/nightly_version.py",
+                       "scripts/ci/git_fetch_retry.py"):
+            ran = subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, text=True)
+            assert ran.returncode == 0, f"{helper} --help exited {ran.returncode}: {ran.stderr[-2000:]}"
+        subprocess.run(["bash", "-n", "scripts/ci/nightly-steps/net-retry.sh"], cwd=root, check=True)
+
+
+def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
+    """A nightly-next build that could make Chromium delete saved cookies or passwords never builds.
+
+    The step (scripts/cmux-next/safe_storage_keys.py nightly; tests/test_cmux_next_safe_storage_keys.py) fails the job, and
+    decide's should_build turns false, so the jobs gated on always() (the push retry) skip it too (#77869).
+    """
+    import yaml
+
+    job = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
+    steps = job["steps"]
+    guard = next(step for step in steps if step.get("id") == "saved-data")
+    cleanup = next(step for step in steps if step.get("name") == "Drop the mirror-borrowing git store")
+    assert steps.index(guard) < steps.index(cleanup), "the mirror git store stays through the saved-data check"
+    assert steps.index(guard) > next(i for i, step in enumerate(steps) if step.get("id") == "decide")
+    assert guard["run"] == "python3 scripts/cmux-next/safe_storage_keys.py nightly"
+    assert "|| true" not in guard["run"], "the check fails closed"
+    assert "github.ref == 'refs/heads/nightly-next'" in guard["if"]
+    assert "steps.decide.outputs.should_build == 'true'" in guard["if"]
+    assert "continue-on-error" not in guard, "a refusal must fail the nightly"
+    assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
+    assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
+    # #75579 added the unchanged-app-input skip; #80723 dropped the RC duplicate-run term.
+    assert job["outputs"]["should_build"] == (
+        "${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' "
+        "&& steps.decide.outputs.should_build || 'false' }}")
 
 
 def test_a_failing_classifier_builds() -> None:

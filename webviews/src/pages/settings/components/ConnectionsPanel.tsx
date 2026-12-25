@@ -12,12 +12,13 @@
 // pasted key, sent once to the host and cleared here. With a team, Connect asks whose it is.
 //
 // Leo, 2026-11-24: "i think we might as well just go ahead and add a bunch of integrations into our
-// app that people would want... we can just set up allllll the backend shit and whatever may be
+// app that people would want... we can just set up allllll the backend stuff and whatever may be
 // useful.... just code up and merge the ones we care about if they dont already exist"
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useSettingsState, useStore, useRowState } from "../context";
+import { useCardMemory, useRowState, useSettingsSelector, useStore } from "../context";
 import type { ConnectionEntry, ConnectionsRun, ConnectionsState } from "../ops";
 import { t } from "../strings";
 import { ConnectCard } from "../../../agent-session/acpmux/ConnectCard";
@@ -255,9 +256,9 @@ function Tile({
 export function ConnectionsPanel({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const store = useStore();
   const ownerId = useId();
-  const teams = useSettingsState().accounts?.teams ?? null;
+  const teams = useSettingsSelector((state) => state.accounts?.teams ?? null);
   const team = teams?.options.find((option) => option.active) ?? null;
-  const [state, setState] = useState<ConnectionsState | null>(null);
+  const [state, setState] = useCardMemory<ConnectionsState>("connections");
   const [busy, setBusy] = useState(false);
   const [owner, setOwner] = useState<"me" | "team">("me");
   const pollUntil = useRef(0);
@@ -292,14 +293,10 @@ export function ConnectionsPanel({ refreshSignal = 0 }: { refreshSignal?: number
   const pending = state?.pending ?? null;
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setInterval(() => {
-      if (Date.now() > pollUntil.current) {
-        window.clearInterval(timer);
-        return;
-      }
+    return startVisibleInterval(() => {
+      if (Date.now() > pollUntil.current) return false;
       void refresh();
     }, CONNECT_POLL_MS);
-    return () => window.clearInterval(timer);
   }, [pending, refresh]);
 
   const run = useCallback<Run>(

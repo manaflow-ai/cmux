@@ -1,0 +1,48 @@
+# cmux-doctor baseline: one line per finding (rule, file, code). Only shrinks.
+# Rewrite with: python3 scripts/cmux-doctor/cmux-doctor.py --write-baseline
+per-item-resize-observer	webviews/src/agent-session/acpmux/cloudOptions/EnvQuickSection.tsx	const observer = new ResizeObserver(measure);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent/command.rs	let codex = words.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/agent_host/scope.rs	let first = argv.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/cli/ssh_join.rs	ran.stderr.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/hub/pull_requests.rs	m.closed_pull_requests.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/store/session_meta.rs	self.retired_agent_session_ids.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/acpmux/src/stress/god_chat.rs	let (stalled_tx, mut stalled_rx) = watchers.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-agent-customize/src/hooks_cli.rs	Ok(self.positionals.remove(0))
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	lca.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	parent.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-api-compat/src/change.rs	path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-braid-path/src/standby.rs	held.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-chat-index/src/adapters/amp.rs	path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-codecs/src/bench/scene.rs	self.grid.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-codecs/src/bench/scene.rs	self.grid.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-config/src/app_ops/effective.rs	let part = parts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-config/src/app_ops/effective.rs	let part = parts.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let host = pieces.remove(0).to_ascii_lowercase();
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let owner = pieces.remove(0).to_owned();
+rust-vec-remove-zero	cmux-tui/crates/cmux-customize/src/setup/reference.rs	let repo = pieces.remove(0).trim_end_matches(".git").to_owned();
+rust-vec-remove-zero	cmux-tui/crates/cmux-focus-core/src/omnibar_memory.rs	self.tabs.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-focus-core/src/ui/no_activate.rs	self.give_backs.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-holder-v3/src/holder.rs	self.pending.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-home-rules/src/cloud/link.rs	list.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-home-rules/src/cloud/subscriptions.rs	let oldest = state.recent.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-host/src/linux/mod.rs	let program = argv.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-layout-reducer/src/sidebar_doc/doc.rs	out.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-message-preview/src/parse.rs	cells.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-palette-ranker/src/rank.rs	self.0.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-phone-core/src/log_tail.rs	kept.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-rd-host/src/inject.rs	None => bound.remove(0).0,
+rust-vec-remove-zero	cmux-tui/crates/cmux-session-pack/src/pack.rs	kept.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tasks/src/cli/mod.rs	words.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tasks/src/engine.rs	Ok(outcomes.remove(0))
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-util/src/debug_spans.rs	owed.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/app/window_docks.rs	self.recent_stage.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/bin/cmux-tui-host.rs	args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/link/sync_cli/history.rs	let old = all.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra.rs	self.trusted.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra_auto.rs	self.off_path.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/coord-sim/src/surfaces/records.rs	self.open_calls.remove(0);
+scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	flushSync(() => {
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/LayoutRootView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self, userInf...
+swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Vertical/VerticalTabListView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRec...

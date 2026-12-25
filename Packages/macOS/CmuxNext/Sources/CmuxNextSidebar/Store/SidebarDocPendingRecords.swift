@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// What pending sidebar-document changes write on item records (#26382): a group's name, color or
 /// icon (`group.update`), a new group (`group.create`, with its space) and an item's own fields (`item.update`: its
@@ -62,6 +63,18 @@ nonisolated struct SidebarDocPendingRecords {
     /// The keys the daemon has answered: a load asked for from here on holds their changes (or never will).
     var replied: Set<String> { Set(entries.filter(\.replied).map(\.key)) }
 
+    /// The resolved `(name, color, icon)` of every group item touched by `key`'s writes in `shown`.
+    func groupUpdates(for key: String, in shown: SidebarDocRecords) -> [String: (name: String, color: String?, icon: String?)] {
+        guard let entry = entries.last(where: { $0.key == key }) else { return [:] }
+        var updates: [String: (name: String, color: String?, icon: String?)] = [:]
+        for id in entry.ids {
+            if case let .group(name, color, icon, _) = shown.items[id]?.body {
+                updates[id] = (name, color, icon)
+            }
+        }
+        return updates
+    }
+
     /// `records` with every pending write applied, in order (`sidebar_pending_records` `apply`, over only the records
     /// the writes touch). The confirmed records when the rules refuse.
     func applied(to records: SidebarDocRecords) -> SidebarDocRecords {
@@ -69,7 +82,7 @@ nonisolated struct SidebarDocPendingRecords {
         let ids = entries.reduce(into: Set<String>()) { $0.formUnion($1.ids) }
         let writes = Data("[".utf8) + Data(entries.flatMap(\.writes).joined(separator: Data(",".utf8))) + Data("]".utf8)
         guard let reply = Self.call(op: "apply", field: "writes", json: writes, items: ids, records: records),
-              let items = try? JSONDecoder().decode(Applied.self, from: reply).items else { return records }
+              let items = try? JSONCoders.decode(Applied.self, from: reply).items else { return records }
         var records = records
         for (id, wire) in items {
             if var item = records.items[id] {
@@ -141,7 +154,7 @@ nonisolated struct SidebarDocPendingRecords {
     /// One `sidebar_pending_records` call: `{"op": op, field: json, "items": the records named by ids}`.
     private static func call(op: String, field: String, json: Data, items ids: Set<String>, records: SidebarDocRecords) -> Data? {
         let items = Dictionary(uniqueKeysWithValues: ids.compactMap { id in records.items[id].map { (id, Item($0)) } })
-        guard let itemsJSON = try? JSONEncoder().encode(items) else { return nil }
+        guard let itemsJSON = try? JSONCoders.encode(items) else { return nil }
         let request = Data("{\"op\":\"\(op)\",\"\(field)\":".utf8) + json + Data(",\"items\":".utf8) + itemsJSON + Data("}".utf8)
         return RustSidebarClient.reply("sidebar_pending_records", json: request)
     }

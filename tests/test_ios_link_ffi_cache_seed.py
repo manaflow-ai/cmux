@@ -12,6 +12,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 SEED = WORKFLOWS / "ios-link-ffi-cache-seed.yml"
@@ -23,7 +29,7 @@ NEEDS_REF = re.compile(r"^\$\{\{\s*needs\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}$")
 
 def load(path: Path) -> dict:
     with path.open() as f:
-        return yaml.safe_load(f)
+        return _safe_load_yaml(f)
 
 
 def template(jobs: dict, job: str, expr: str) -> str:
@@ -108,6 +114,11 @@ class CacheSeedMatchesRestores(unittest.TestCase):
             self.assertIn("${{ needs.key.outputs.key }}", group["group"], job)
             self.assertIn(f"-{job}-", group["group"], job)
             self.assertFalse(group["cancel-in-progress"], job)
+        # The seed-due check coalesces per ref on a push (a superseded push's check is pending, then replaced).
+        due = jobs["seed-due"]["concurrency"]
+        self.assertIn("github.ref", due["group"])
+        self.assertIn("github.run_id", due["group"])
+        self.assertFalse(due["cancel-in-progress"])
         recheck = jobs["fleet"]["steps"][0]
         self.assertEqual(recheck.get("id"), "recheck")
         self.assertTrue(recheck["with"]["lookup-only"])
@@ -116,6 +127,23 @@ class CacheSeedMatchesRestores(unittest.TestCase):
         self.assertTrue(lookup["with"]["lookup-only"])
         for job in ("fleet", "mac"):
             self.assertIn("needs.key.outputs.hit != 'true'", jobs[job]["if"], job)
+
+    def test_mac_rechecks_the_fleet_key_before_doing_any_build_work(self):
+        jobs = self.seed["jobs"]
+        first, *rest = jobs["mac"]["steps"]
+        fleet_recheck = jobs["fleet"]["steps"][0]
+        self.assertEqual(first["id"], "recheck")
+        self.assertEqual(first["uses"], fleet_recheck["uses"])
+        self.assertEqual(first["with"], fleet_recheck["with"])
+        self.assertTrue(first["with"]["lookup-only"])
+        self.assertTrue(first["continue-on-error"])
+        self.assertEqual(first["with"]["key"], "${{ needs.key.outputs.key }}")
+        # A hit skips the build, checkout, cache writes and warm marker. A
+        # miss (or a failed lookup) keeps the original build path.
+        self.assertGreaterEqual(len(rest), 10)
+        for step in rest:
+            with self.subTest(step=step.get("name", step.get("uses"))):
+                self.assertIn("steps.recheck.outputs.cache-hit != 'true'", step.get("if", ""))
 
     def test_the_mac_saves_only_a_build_without_drift(self):
         steps = [s.get("name") for s in self.seed["jobs"]["mac"]["steps"]]
@@ -132,7 +160,7 @@ FLEET = "cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
 def r2_restores():
     """(workflow, job, key template, namespace, public URL) for every R2 restore of the xcframework."""
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        if wf == SEED or XCF not in wf.read_text():
+        if XCF not in wf.read_text():
             continue
         jobs = load(wf).get("jobs") or {}
         for job, body in jobs.items():
@@ -163,7 +191,8 @@ class R2CopyMatchesRestores(unittest.TestCase):
         self.assertIn("next-cache-writer", r2["environment"])
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_NAMESPACE"], "any")
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_PUBLIC_URL"], R2_URL)
-        restore, save = r2["steps"][1], r2["steps"][2]
+        own = [s for s in r2["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        restore, save = own[1], own[2]
         self.assertEqual(template(jobs, "r2", restore["with"]["key"]), FLEET)
         self.assertTrue(restore["with"]["enableCrossOsArchive"])
         self.assertIn("r2-cache.sh save", save["run"])
@@ -176,7 +205,7 @@ class R2CopyMatchesRestores(unittest.TestCase):
     def test_every_hosted_reader_restores_the_r2_copy(self):
         found = {(wf, job) for wf, job, *_ in self.restores}
         self.assertEqual(found, {("pr-pipeline.yml", "ios-fast"), ("cmux-next-ios-kit.yml", "kit-tests"),
-                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-fast-verdict-seed.yml", "seed")},
+                                 ("swift-linux-packages.yml", "mac-fallback"), ("ios-link-ffi-cache-seed.yml", "seed")},
                          found)
         for wf, job, step, key, ns, url, backend in self.restores:
             with self.subTest(workflow=wf, job=job):

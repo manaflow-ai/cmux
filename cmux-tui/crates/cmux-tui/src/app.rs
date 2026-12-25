@@ -488,6 +488,9 @@ pub struct App {
     pub(crate) tabs_footer_scroll: usize,
     projection_rails: HashMap<String, ProjectionRailState>,
     projection_order_cache: AgentOrderCache,
+    /// The rails' row models between frames (projection rows, the roster
+    /// of the last layout frame); see `SidebarFrameCache`.
+    pub(crate) sidebar_frame_cache: crate::sidebar_projection::SidebarFrameCache,
     /// Agent status for the default sidebar and tab chips, rebuilt with
     /// the tree on each layout frame (`sync_layout`), read on every frame.
     pub(crate) sidebar_status: crate::sidebar_status::SidebarStatus,
@@ -611,7 +614,7 @@ pub struct App {
     status_command_workers: Vec<JoinHandle<()>>,
     /// Stopped worker generations that have not finished yet; bounded, so
     /// reload storms cannot stack live workers.
-    retiring_status_workers: Vec<JoinHandle<()>>,
+    retiring_status_workers: VecDeque<JoinHandle<()>>,
     /// Bumped by segment workers when any command output changes; part of
     /// the resolved-segment cache fingerprint.
     status_outputs_generation: Arc<AtomicU64>,

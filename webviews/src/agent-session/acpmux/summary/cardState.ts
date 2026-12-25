@@ -82,24 +82,42 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       setRoom(false);
       return;
     }
-    const measure = () => {
+    let observedRail: HTMLElement | null = null;
+    let frame = 0;
+    const floor = inlineChatFloor(chatColumnOf(display, scale), scale) + SUMMARY_COLUMN_WIDTH;
+    const syncRail = (observer: ResizeObserver): HTMLElement | null => {
       const rail = shell.querySelector<HTMLElement>(":scope>.acpmux-session-info");
+      if (rail !== observedRail) {
+        if (observedRail) observer.unobserve(observedRail);
+        observedRail = rail;
+        if (observedRail) observer.observe(observedRail);
+      }
+      return rail;
+    };
+    const observer = new ResizeObserver(() => schedule());
+    const measure = () => {
+      frame = 0;
+      const rail = syncRail(observer);
       const reserved = rail?.offsetWidth ?? 0;
       const available = shell.clientWidth - reserved;
       // The summary takes 300px from the same flex row as the transcript. Where that would narrow
       // the chat's column below its Chat Text Width, keep it as a popover.
-      setRoom(available >= inlineChatFloor(chatColumnOf(display, scale), scale) + SUMMARY_COLUMN_WIDTH);
+      setRoom(available >= floor);
     };
-    measure();
-    const frame = requestAnimationFrame(measure);
-    const observer = new ResizeObserver(measure);
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        measure();
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
     observer.observe(shell);
-    const rail = shell.querySelector<HTMLElement>(":scope>.acpmux-session-info");
-    if (rail) observer.observe(rail);
-    const children = new MutationObserver(measure);
+    measure();
+    schedule();
+    const children = new MutationObserver(schedule);
     children.observe(shell, { childList: true });
     return () => {
-      cancelAnimationFrame(frame);
+      if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
       children.disconnect();
     };

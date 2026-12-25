@@ -1,6 +1,7 @@
 // Pure presentation model of the Keyboard Shortcuts page: sort, search, key filters, conflict
 // filter, selection and the Reset rule. The provider owns the table and the conflict facts.
 import type { Binding, BindingSource } from "./types";
+import { sameJson } from "../../sameJson";
 
 /** A filter on the keys: rows whose strokes start with (or equal) these strokes. */
 export interface KeyFilter {
@@ -8,11 +9,365 @@ export interface KeyFilter {
   exact: boolean;
 }
 
+export type BindingFilter = "all" | "modified" | "conflicts";
+
 export interface BindingQuery {
   text: string;
   /** Set by recording or by a conflict marker; it replaces the text match. */
   keyFilter?: KeyFilter;
   conflictsOnly: boolean;
+  filter?: BindingFilter;
+}
+
+export const SHORTCUT_CATEGORIES = [
+  "General & Palette",
+  "Tabs & Panes",
+  "Agent Chat & Chief",
+  "Browser & Terminal",
+  "System-Wide",
+] as const;
+
+export const OTHER_CATEGORY = "Other";
+
+const RAW_CATEGORY_MAP: Record<string, string> = {
+  window: "General & Palette",
+  settings: "General & Palette",
+  sidebar: "General & Palette",
+  remote: "General & Palette",
+  tab: "Tabs & Panes",
+  pane: "Tabs & Panes",
+  workspace: "Tabs & Panes",
+  screen: "Tabs & Panes",
+  agents: "Agent Chat & Chief",
+  notifications: "Agent Chat & Chief",
+  cloud: "Agent Chat & Chief",
+  browser: "Browser & Terminal",
+  terminal: "Browser & Terminal",
+  other: OTHER_CATEGORY,
+};
+
+const SYSTEM_WIDE_COMMANDS = new Set([
+  "showHideAllWindows",
+  "palette.startAgentFromAnyApp",
+  "palette.captureScreenshotToChat",
+  "home.showHideChiefFromAnyApp",
+  "macScreen.stopSharing",
+]);
+
+const AGENT_CHIEF_COMMANDS = new Set([
+  "newCloudWorkspace",
+  "newCloudMachine",
+  "openTeamPicker",
+  "showNotifications",
+  "jumpToUnread",
+  "jumpToLastPrompt",
+  "toggleUnread",
+  "markOldestUnreadAndJumpNext",
+]);
+
+const BROWSER_TERMINAL_COMMANDS = new Set([
+  "openBrowser",
+  "toggleTerminalCopyMode",
+  "focusTextBoxInput",
+  "cycleTextBoxSubmitAction",
+  "attachTextBoxFile",
+  "insertPath",
+  "clearScreenKeepScrollback",
+  "hideFind",
+  "useSelectionForFind",
+  "saveFilePreview",
+  "toggleFileEditorWordWrap",
+  "openDiffViewer",
+  "toggleBrowserDeveloperTools",
+  "showBrowserJavaScriptConsole",
+  "inspectBrowserElement",
+  "toggleBrowserFocusMode",
+  "toggleBrowserDesignMode",
+  "splitBrowserRight",
+  "splitBrowserDown",
+  "sendCtrlFToTerminal",
+  "pasteLastScreenshot",
+]);
+
+const AGENT_CHIEF_PREFIXES = [
+  "agentpane",
+  "agentchat.",
+  "agent.",
+  "home.",
+  "cloud",
+  "palette.newagent",
+  "palette.quickagent",
+  "palette.forkagent",
+  "palette.toggledictation",
+  "palette.cloud.",
+  "toasts.",
+  "feed.",
+  "attention.",
+];
+
+const BROWSER_TERMINAL_PREFIXES = [
+  "browser",
+  "terminal",
+  "markdown",
+  "diffviewer",
+  "fileeditor",
+  "omnibar.",
+  "bookmark.",
+  "find",
+  "ghostty.",
+];
+
+const TABS_PANES_PREFIXES = [
+  "tab.",
+  "newtab",
+  "closetab",
+  "closeothertabs",
+  "renametab",
+  "pane.",
+  "split",
+  "workspace",
+  "space.",
+  "surface",
+  "newsurface",
+  "nextsurface",
+  "prevsurface",
+  "movesurface",
+  "selectsurface",
+  "resizepane",
+  "focuspane",
+  "focusleft",
+  "focusright",
+  "focusup",
+  "focusdown",
+  "focuslocation",
+  "canvas",
+  "togglecanvas",
+  "simulator",
+  "column.",
+  "newcolumn",
+  "newrow",
+  "newpane",
+  "newfloating",
+  "togglefloating",
+  "togglesplit",
+  "equalizesplits",
+  "togglequickterminal",
+  "triggerflash",
+  "reopenclosed",
+  "newbrowserworkspace",
+  "openfolder",
+  "reopenprevioussession",
+  "nextsidebartab",
+  "prevsidebartab",
+  "moveworkspace",
+  "selectworkspace",
+  "renameworkspace",
+  "editworkspace",
+  "markworkspace",
+  "cycleworkspace",
+  "togglechecklist",
+  "closeworkspace",
+  "savelayouttemplate",
+  "newworkspace",
+  "groupselectedworkspaces",
+  "togglefocusedworkspace",
+  "increaseworkspaceterminal",
+  "decreaseworkspaceterminal",
+  "resetworkspaceterminal",
+  "palette.toggletabpin",
+  "macscreen.open",
+];
+
+const GENERAL_PALETTE_PREFIXES = [
+  "palette.",
+  "commandpalette",
+  "gotoworkspace",
+  "settings.",
+  "opensettings",
+  "keybindings.",
+  "customize.",
+  "appearance.",
+  "sidebar.",
+  "togglesidebar",
+  "focussidebar",
+  "fileexplorer",
+  "window.",
+  "newwindow",
+  "newincognitowindow",
+  "closewindow",
+  "closeallwindows",
+  "zoomwindow",
+  "selectnextwindow",
+  "selectpreviouswindow",
+  "togglefullscreen",
+  "quit",
+  "app.",
+  "globalsearch",
+  "search.",
+  "hints.",
+  "focushistory",
+  "reloadconfiguration",
+  "history.",
+  "presence.",
+  "remote.",
+];
+
+function indexPrefixes(prefixes: readonly string[]): ReadonlyMap<number, readonly string[]> {
+  const byFirst = new Map<number, string[]>();
+  for (let i = 0; i < prefixes.length; i += 1) {
+    const prefix = prefixes[i]!;
+    const code = prefix.charCodeAt(0);
+    let bucket = byFirst.get(code);
+    if (!bucket) {
+      bucket = [];
+      byFirst.set(code, bucket);
+    }
+    bucket.push(prefix);
+  }
+  return byFirst;
+}
+
+const AGENT_CHIEF_PREFIX_INDEX = indexPrefixes(AGENT_CHIEF_PREFIXES);
+const BROWSER_TERMINAL_PREFIX_INDEX = indexPrefixes(BROWSER_TERMINAL_PREFIXES);
+const TABS_PANES_PREFIX_INDEX = indexPrefixes(TABS_PANES_PREFIXES);
+const GENERAL_PALETTE_PREFIX_INDEX = indexPrefixes(GENERAL_PALETTE_PREFIXES);
+
+function startsWithAny(value: string, byFirst: ReadonlyMap<number, readonly string[]>): boolean {
+  if (!value) return false;
+  const bucket = byFirst.get(value.charCodeAt(0));
+  if (!bucket) return false;
+  for (let i = 0; i < bucket.length; i += 1) {
+    if (value.startsWith(bucket[i]!)) return true;
+  }
+  return false;
+}
+
+/** Strips trailing menu ellipsis (`…` or `...`) while keeping internal ranges like `Select Tab 1…9`. */
+export function formatCommandTitle(title: string): string {
+  return title.replace(/(?:\u2026|\.{3})\s*$/, "").trimEnd();
+}
+
+/** Maps a binding to its Settings group title for V2 categorized cards. */
+export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "heldElsewhere" | "category">): string {
+  if (binding.category) {
+    return RAW_CATEGORY_MAP[binding.category.toLowerCase()] ?? binding.category;
+  }
+  const command = binding.command;
+  const lower = command.toLowerCase();
+  if (binding.heldElsewhere || SYSTEM_WIDE_COMMANDS.has(command) || lower.includes("fromanyapp")) {
+    return "System-Wide";
+  }
+  if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAny(lower, AGENT_CHIEF_PREFIX_INDEX)) {
+    return "Agent Chat & Chief";
+  }
+  if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAny(lower, BROWSER_TERMINAL_PREFIX_INDEX)) {
+    return "Browser & Terminal";
+  }
+  if (startsWithAny(lower, TABS_PANES_PREFIX_INDEX)) {
+    return "Tabs & Panes";
+  }
+  if (startsWithAny(lower, GENERAL_PALETTE_PREFIX_INDEX)) {
+    return "General & Palette";
+  }
+  if (binding.source === "ghostty" || binding.source === "ghostty-fallback") {
+    return "Browser & Terminal";
+  }
+  return OTHER_CATEGORY;
+}
+
+export interface RowGroupMeta {
+  isFirstInGroup: boolean;
+  isLastInGroup: boolean;
+  groupTitle?: string;
+  groupCount?: number;
+  isFirstGroup?: boolean;
+}
+
+/** Orders bindings into Settings category groups while preserving sort order within each group. */
+export function buildGroupedRows(rows: readonly Binding[]): {
+  rows: Binding[];
+  meta: RowGroupMeta[];
+} {
+  const buckets = new Map<string, Binding[]>();
+  for (const category of SHORTCUT_CATEGORIES) buckets.set(category, []);
+  const extraCategories: string[] = [];
+
+  for (const binding of rows) {
+    const category = shortcutCategory(binding);
+    let bucket = buckets.get(category);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(category, bucket);
+      if (category !== OTHER_CATEGORY) extraCategories.push(category);
+    }
+    bucket.push(binding);
+  }
+
+  const orderedCategories = [...SHORTCUT_CATEGORIES, ...extraCategories, OTHER_CATEGORY];
+  const orderedRows: Binding[] = [];
+  const meta: RowGroupMeta[] = [];
+  let seenGroup = false;
+
+  for (const category of orderedCategories) {
+    const items = buckets.get(category);
+    if (!items || items.length === 0) continue;
+    const isFirstGroup = !seenGroup;
+    seenGroup = true;
+    items.forEach((binding, index) => {
+      orderedRows.push(binding);
+      const isFirstInGroup = index === 0;
+      const isLastInGroup = index === items.length - 1;
+      meta.push(
+        isFirstInGroup
+          ? {
+              isFirstInGroup: true,
+              isLastInGroup,
+              groupTitle: category,
+              groupCount: items.length,
+              isFirstGroup,
+            }
+          : { isFirstInGroup: false, isLastInGroup },
+      );
+    });
+  }
+
+  return { rows: orderedRows, meta };
+}
+
+export function isModifiedBinding(binding: Pick<Binding, "source" | "removed">): boolean {
+  return binding.source === "user" || binding.removed === true;
+}
+
+/** The rows shown when no filter is active: hides replaced defaults whose action already has a row. */
+export function visibleBindings(bindings: readonly Binding[]): Binding[] {
+  const keyed = new Set<string>();
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!binding.removed) keyed.add(binding.command);
+  }
+  const out: Binding[] = [];
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!(binding.removed && keyed.has(binding.command))) out.push(binding);
+  }
+  return out;
+}
+
+export interface BindingCounts {
+  all: number;
+  modified: number;
+  conflicts: number;
+}
+
+export function bindingCounts(bindings: readonly Binding[]): BindingCounts {
+  const visible = visibleBindings(bindings);
+  let modified = 0;
+  let conflicts = 0;
+  for (const binding of visible) {
+    if (isModifiedBinding(binding)) modified++;
+    if (!binding.removed && binding.conflicts.length > 0) conflicts++;
+  }
+  return { all: visible.length, modified, conflicts };
 }
 
 export const SourceLabel: Record<BindingSource | "removed" | "removedByGhostty", string> = {
@@ -69,30 +424,37 @@ export function keyMatches(key: string, filter: KeyFilter): boolean {
   return want.every((stroke, index) => have[index] === stroke);
 }
 
-/** Case-insensitive match on title, command id, key text or display. */
+/** Case-insensitive match on title, command id, key text, display, when clause, source or category. */
 export function textMatches(binding: Binding, text: string): boolean {
   const needle = text.trim().toLowerCase();
   if (!needle) return true;
-  return [binding.title, binding.command, binding.key, binding.display].some((field) =>
-    field.toLowerCase().includes(needle),
-  );
+  return [
+    binding.title,
+    formatCommandTitle(binding.title),
+    binding.command,
+    binding.key,
+    binding.display,
+    binding.when ?? "",
+    binding.source,
+    shortcutCategory(binding),
+  ].some((field) => field.toLowerCase().includes(needle));
 }
 
 /** By title, then key; the id breaks ties so the order is stable. */
 export function sortBindings(bindings: readonly Binding[]): Binding[] {
   return [...bindings].sort(
     (a, b) =>
-      a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) || a.key.localeCompare(b.key) || a.id - b.id,
+      formatCommandTitle(a.title).localeCompare(formatCommandTitle(b.title), undefined, { sensitivity: "base" }) ||
+      a.key.localeCompare(b.key) ||
+      a.id - b.id,
   );
 }
 
 export function filterBindings(bindings: readonly Binding[], query: BindingQuery): Binding[] {
-  // A default the user replaced is not shown while its action has keys (or is unset): the new
-  // keys' row carries Reset, which brings the default back.
-  const keyed = new Set(bindings.filter((binding) => !binding.removed).map((binding) => binding.command));
-  return bindings.filter((binding) => {
-    if (binding.removed && keyed.has(binding.command)) return false;
-    if (query.conflictsOnly && (binding.removed || binding.conflicts.length === 0)) return false;
+  const filter: BindingFilter = query.filter ?? (query.conflictsOnly ? "conflicts" : "all");
+  return visibleBindings(bindings).filter((binding) => {
+    if (filter === "conflicts" && (binding.removed || binding.conflicts.length === 0)) return false;
+    if (filter === "modified" && !isModifiedBinding(binding)) return false;
     if (query.keyFilter) return keyMatches(binding.key, query.keyFilter);
     return textMatches(binding, query.text);
   });
@@ -124,8 +486,14 @@ export interface RowList {
 }
 
 export function rowList(rows: readonly Binding[]): RowList {
-  const ids = rows.map(identity);
-  return { rows, ids, index: new Map(ids.map((id, at) => [id, at])) };
+  const ids: string[] = [];
+  const index = new Map<string, number>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const id = identity(rows[i]!);
+    ids.push(id);
+    index.set(id, i);
+  }
+  return { rows, ids, index };
 }
 
 /** The index of `id`'s row, or -1 when it is not shown. */
@@ -161,34 +529,67 @@ export function keepUnchanged(previous: readonly Binding[], next: readonly Bindi
     names.set(id, nth + 1);
     return `${id}\u0000${nth}`;
   };
-  const held = new Map(previous.map((binding) => [name(binding), binding]));
+  const held = new Map<string, Binding>();
+  let most = -1;
+  for (let i = 0; i < previous.length; i += 1) {
+    const binding = previous[i]!;
+    held.set(name(binding), binding);
+    if (binding.id > most) most = binding.id;
+  }
   names.clear();
-  const olds = next.map((binding) => held.get(name(binding)));
+  const olds: (Binding | undefined)[] = [];
   // Wire id to page id.
-  let fresh = previous.reduce((most, binding) => Math.max(most, binding.id), -1) + 1;
-  const ids = new Map(next.map((binding, at) => [binding.id, olds[at]?.id ?? fresh++]));
-  return next.map((binding, at) => {
+  let fresh = most + 1;
+  const ids = new Map<number, number>();
+  for (let i = 0; i < next.length; i += 1) {
+    const binding = next[i]!;
+    const old = held.get(name(binding));
+    olds.push(old);
+    ids.set(binding.id, old ? old.id : fresh++);
+  }
+  const out: Binding[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const binding = next[i]!;
+    const rawConflicts = binding.conflicts;
+    const conflicts: number[] = [];
+    for (let j = 0; j < rawConflicts.length; j += 1) {
+      const mapped = ids.get(rawConflicts[j]!);
+      if (mapped !== undefined) conflicts.push(mapped);
+    }
     const paged: Binding = {
       ...binding,
       id: ids.get(binding.id)!,
-      conflicts: binding.conflicts.flatMap((id) => (ids.has(id) ? [ids.get(id)!] : [])),
+      conflicts,
     };
-    const old = olds[at];
-    return old && sameBinding(old, paged) ? old : paged;
-  });
+    const old = olds[i];
+    out.push(old && sameBinding(old, paged) ? old : paged);
+  }
+  return out;
 }
 
 function sameBinding(a: Binding, b: Binding): boolean {
-  const keys = Object.keys(a) as (keyof Binding)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => {
-    const x = a[key];
-    const y = b[key];
-    if (x === y) return true;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, at) => item === y[at]);
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  let count = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    count += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const x = left[key];
+    const y = right[key];
+    if (x === y) continue;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return false;
+      continue;
+    }
     // `args` (a plain JSON object from the wire).
-    return typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y);
-  });
+    if (typeof x !== "object" || typeof y !== "object" || !sameJson(x, y)) return false;
+  }
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) count -= 1;
+  }
+  return count === 0;
 }
 
 /** Keeps a selection whose row is still shown; else nothing is selected. */

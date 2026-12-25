@@ -12,8 +12,7 @@
 //! cut or a fork's history bumps it) it was read under, and answers the same ask while both are
 //! the same: no record was appended and no line read differently. An append makes the next ask
 //! read the log as before. Kept only:
-//! - for an ask with no caller (the app, a peer): a lane's own read also marks its reports read
-//!   (`Hub::lane_report_events_read`);
+//! - for a caller-independent ask: a `sinceSeen` page follows its reader's own cursor;
 //! - for a page of at most [`MAX_PAGE_BYTES`];
 //! - for a page with no ask in it: an ask reads as acpmux shows it now (`Hub::display_logged`),
 //!   which a decision on another chat's policy can change with no record in this log.
@@ -22,30 +21,56 @@
 //! [`MAX_PAGE_BYTES`] bounds the memory, whatever the number of chats.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 use crate::store::EventRecord;
 
-/// How many replies are kept: the chats an app keeps asking for at once.
-pub(crate) const ENTRIES: usize = 16;
+/// How many replies are kept: recent open/older/prompt-index pages across active chats.
+pub(crate) const ENTRIES: usize = 32;
 
-/// The largest page kept (the app's pages are 128 KiB).
-pub(crate) const MAX_PAGE_BYTES: usize = 256 << 10;
+/// The largest single page kept (covers 1–2 MiB older scroll pages and full prompt skeletons).
+pub(crate) const MAX_PAGE_BYTES: usize = 2 << 20;
+
+/// Total serialized-byte budget across all kept replies so raising `MAX_PAGE_BYTES` keeps memory bounded.
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
+
+/// The most event RPC reads that may enter blocking work at once. The same ask waits
+/// in the same slot and can use the first read's reply while the log is still unchanged.
+const READ_SLOTS: usize = 8;
 
 struct Entry {
     session: String,
     key: String,
     last_seq: u64,
     stamp: u64,
-    reply: Value,
+    /// True when the cached reply was read strictly before a sealed seq bound (`beforeSeq <= last_seq`
+    /// or `cursor <= last_seq`), so new appends at the tail cannot alter its records as long as
+    /// `stamp` is unchanged.
+    sealed: bool,
+    bytes: usize,
+    reply: Arc<Value>,
+}
+
+fn value_approx_bytes(v: &Value) -> usize {
+    match v {
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) => 16,
+        Value::String(s) => s.len() + 24,
+        Value::Array(items) => 24 + items.iter().map(value_approx_bytes).sum::<usize>(),
+        Value::Object(map) => {
+            24 + map.iter().map(|(k, v)| k.len() + 24 + value_approx_bytes(v)).sum::<usize>()
+        }
+    }
 }
 
 /// The kept replies, newest asked first.
 #[derive(Default)]
 pub(crate) struct PageReplies {
     entries: Mutex<VecDeque<Entry>>,
+    reads: [tokio::sync::Mutex<()>; READ_SLOTS],
     /// Where each subagent's records start in its chat's log, once a read proved it
     /// (`subagent_starts.rs`): its later pages read from there.
     pub(crate) starts: super::paging::subagent_starts::SubagentStarts,
@@ -73,28 +98,91 @@ pub(crate) fn keepable(records: &[EventRecord]) -> bool {
 }
 
 impl PageReplies {
-    /// The reply kept for this ask of chat `session`, when its log is still at `last_seq` and
-    /// `stamp`.
-    pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let at = entries.iter().position(|e| e.session == session && e.key == key)?;
-        if entries.get(at).is_some_and(|e| e.last_seq == last_seq && e.stamp == stamp) {
-            let entry = entries.remove(at)?;
-            let reply = entry.reply.clone();
-            entries.push_front(entry);
-            return Some(reply);
-        }
-        // Read under an older log: it never answers again.
-        entries.remove(at);
-        None
+    pub(crate) async fn read_slot(&self, key: &str) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        let slot = (hash.finish() % READ_SLOTS as u64) as usize;
+        Some(self.reads.get(slot)?.lock().await)
     }
 
-    /// Keeps `reply` for this ask, read under `last_seq` and `stamp`.
+    /// The reply kept for this ask of chat `session`, when its log is still at `stamp` and either
+    /// at the same `last_seq` or (for sealed historical pages) at any newer `last_seq >= entry.last_seq`.
+    pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
+        let (reply, refresh_last) = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let at = entries.iter().position(|e| e.session == session && e.key == key)?;
+            let entry = entries.remove(at)?;
+            let valid = entry.stamp == stamp
+                && (entry.last_seq == last_seq || (entry.sealed && last_seq >= entry.last_seq));
+            if !valid {
+                return None;
+            }
+            let refresh_last = entry.last_seq != last_seq;
+            let reply = Arc::clone(&entry.reply);
+            entries.push_front(entry);
+            (reply, refresh_last)
+        };
+        let mut reply = (*reply).clone();
+        if refresh_last
+            && let Some(obj) = reply.as_object_mut()
+            && obj.contains_key("lastSeq")
+        {
+            obj.insert("lastSeq".into(), Value::from(last_seq));
+        }
+        Some(reply)
+    }
+
+    /// Keeps `reply` for this ask, read under `last_seq` and `stamp` (invalidates on any tail growth).
     pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
+        self.put_with_sealed(session, key, last_seq, stamp, false, reply);
+    }
+
+    /// Keeps `reply` for a sealed historical page whose exclusive seq bound was `<= last_seq`
+    /// when read: tail appends do not invalidate it while `stamp` stays unchanged.
+    pub(crate) fn put_sealed(
+        &self,
+        session: &str,
+        key: String,
+        last_seq: u64,
+        stamp: u64,
+        reply: Value,
+    ) {
+        self.put_with_sealed(session, key, last_seq, stamp, true, reply);
+    }
+
+    fn put_with_sealed(
+        &self,
+        session: &str,
+        key: String,
+        last_seq: u64,
+        stamp: u64,
+        sealed: bool,
+        reply: Value,
+    ) {
+        let bytes = value_approx_bytes(&reply).saturating_add(key.len());
+        if bytes > MAX_TOTAL_BYTES / 2 {
+            return;
+        }
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|e| !(e.session == session && e.key == key));
-        entries.push_front(Entry { session: session.to_owned(), key, last_seq, stamp, reply });
+        entries.push_front(Entry {
+            session: session.to_owned(),
+            key,
+            last_seq,
+            stamp,
+            sealed,
+            bytes,
+            reply: Arc::new(reply),
+        });
         entries.truncate(ENTRIES);
+        let mut total: usize = entries.iter().map(|e| e.bytes).sum();
+        while entries.len() > 1 && total > MAX_TOTAL_BYTES {
+            if let Some(dropped) = entries.pop_back() {
+                total = total.saturating_sub(dropped.bytes);
+            } else {
+                break;
+            }
+        }
     }
 
     #[cfg(test)]

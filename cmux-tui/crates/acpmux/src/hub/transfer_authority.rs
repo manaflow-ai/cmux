@@ -53,7 +53,8 @@ impl Hub {
     /// [`Self::restore_transfer_authority`] of the records past a restore point, from its value
     /// (`restore_point.rs`); none: the whole log. Returns the value read, or none when the log
     /// did not read.
-    pub(super) fn restore_transfer_authority_after(
+    /// Pure scan of transfer authority past `from` without mutating `session`.
+    pub(super) fn scan_transfer_authority_after(
         &self,
         session: &Session,
         from: Option<&super::restore_point::RestorePoint>,
@@ -62,8 +63,6 @@ impl Hub {
         let start = from.and_then(|p| p.transfer_authority);
         let mut latest = start.unwrap_or((0, false));
         let mut found = start.is_some();
-        // Fail closed on an unreadable log. This runs only in load_session_log, never in
-        // info, and does not hold the cache lock while reading disk.
         match self.store.scan_kinds_after_strict(
             &session.id,
             after,
@@ -78,15 +77,25 @@ impl Hub {
                 true
             },
         ) {
-            Ok(()) => {
-                session.note_transfer_authority(latest.0, latest.1);
-                Some(found.then_some(latest))
-            }
+            Ok(()) => Some(found.then_some(latest)),
             Err(error) => {
                 tracing::warn!(session = %session.id, "transfer authority unreadable: {error}");
                 None
             }
         }
+    }
+
+    pub(super) fn restore_transfer_authority_after(
+        &self,
+        session: &Session,
+        from: Option<&super::restore_point::RestorePoint>,
+    ) -> Option<Option<(u64, bool)>> {
+        // Fail closed on an unreadable log. This runs only in load_session_log, never in
+        // info, and does not hold the cache lock while reading disk.
+        let found = self.scan_transfer_authority_after(session, from)?;
+        let (seq, blocked) = found.unwrap_or((0, false));
+        session.note_transfer_authority(seq, blocked);
+        Some(found)
     }
 
     /// Restore the highest transfer fencing epoch before a session can accept a resumed move.
@@ -123,6 +132,11 @@ impl Hub {
             after,
             &["transfer_out", "transferred", "transferred_in", "transfer_aborted"],
             &mut |record| {
+                // Only daemon records carry fencing epochs; an agent update (`dir: "in"`)
+                // may carry any kind.
+                if record.dir != "mux" {
+                    return true;
+                }
                 if let Some(value) = record.msg.get("epoch") {
                     if let Some(value) = value.as_u64() {
                         epoch = epoch.max(value);

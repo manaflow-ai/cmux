@@ -347,19 +347,15 @@ public nonisolated struct LaunchTimesFile: Sendable {
         return support.appending(path: bundleID, directoryHint: .isDirectory)
     }
 
-    /// The app's file; nil in a test process (`swift test`, XCTest hosts), so no test writes the person's file.
+    /// The app's file; nil in a test process (``TestProcess``), so no test writes the person's file.
     public static func app(bundleID: String, process: ProcessInfo = .processInfo) -> LaunchTimesFile? {
-        let environment = process.environment
-        if ["swiftpm-testing-helper", "xctest"].contains(process.processName)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: environment.keys.contains) {
-            return nil
-        }
+        if TestProcess(process).matches { return nil }
         return LaunchTimesFile(url: supportDirectory(bundleID: bundleID).appending(path: fileName))
     }
 
     /// The records in the file, oldest first; lines that do not parse are skipped.
     public func records() -> [LaunchTimesRecord] {
-        lines().compactMap { try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }
+        lines().compactMap { try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }
     }
 
     /// Appends `record`, keeping the last ``capacity`` lines. Sets its ``LaunchTimesRecord/firstLaunchOfBuild``
@@ -369,20 +365,18 @@ public nonisolated struct LaunchTimesFile: Sendable {
     public func append(_ record: LaunchTimesRecord, rewritingLast: Bool = false) throws -> String {
         var record = record
         var earlier = lines()
-        if rewritingLast, let last = earlier.last.flatMap({ try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }),
+        if rewritingLast, let last = earlier.last.flatMap({ try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }),
            last.startedAt == record.startedAt, last.build == record.build, last.commit == record.commit {
             earlier.removeLast()
             record.priorChatPaintedMs = record.priorChatPaintedMs ?? last.priorChatPaintedMs
             record.priorChatLiveMs = record.priorChatLiveMs ?? last.priorChatLiveMs
             record.workspaces = record.workspaces ?? last.workspaces
         }
-        if let last = earlier.last.flatMap({ try? JSONDecoder().decode(LaunchTimesRecord.self, from: Data($0.utf8)) }) {
+        if let last = earlier.last.flatMap({ try? JSONCoders.decode(LaunchTimesRecord.self, from: Data($0.utf8)) }) {
             record.firstLaunchOfBuild = last.version != record.version || last.build != record.build || last.commit != record.commit
         }
         record.launchKind = record.firstLaunchOfBuild && !record.prewarmed ? "cold" : "warm"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let line = String(decoding: try encoder.encode(record), as: UTF8.self)
+        let line = String(decoding: try JSONCoders.encodeSortedWithoutEscapingSlashes(record), as: UTF8.self)
         let kept = earlier.suffix(capacity - 1) + [line]
         try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data((kept.joined(separator: "\n") + "\n").utf8).blockingWrite(to: url, options: .atomic)

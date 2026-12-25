@@ -29,6 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+mod engine;
+pub(crate) use engine::turn_harness_changed;
+
 /// The registry's file inside the session state directory.
 pub(crate) const CHIEFS_FILE: &str = "chiefs.sqlite3";
 /// The default Chief's id: the participant `agent_mux` of every install.
@@ -255,10 +258,7 @@ pub(crate) fn fields_to_restore(current: &ChiefRecord, target: &ChiefRecord) -> 
     text("role", &current.role, &target.role);
     text("personality", &current.personality, &target.personality);
     text("instructions", &current.instructions, &target.instructions);
-    let engine = |v: &Option<String>| v.clone().unwrap_or_default();
-    text("harness", &engine(&current.engine.harness), &engine(&target.engine.harness));
-    text("model", &engine(&current.engine.model), &engine(&target.engine.model));
-    text("effort", &engine(&current.engine.effort), &engine(&target.engine.effort));
+    current.engine.restore_fields(&target.engine, &mut fields);
     for (name, now, then) in [
         ("tools", &current.tools, &target.tools),
         ("harnesses", &current.harnesses, &target.harnesses),
@@ -971,16 +971,7 @@ fn apply(record: &mut ChiefRecord, fields: &Map<String, Value>) {
     if let Some(v) = fields.get("locked").and_then(Value::as_bool) {
         record.locked = v;
     }
-    let engine = |v: Option<String>| v.filter(|v| !v.is_empty() && v != "default");
-    if fields.contains_key("harness") {
-        record.engine.harness = engine(text("harness"));
-    }
-    if fields.contains_key("model") {
-        record.engine.model = engine(text("model"));
-    }
-    if fields.contains_key("effort") {
-        record.engine.effort = engine(text("effort"));
-    }
+    record.engine.apply(fields);
 }
 
 /// A new Chief's tools before `chiefs` was on by default.

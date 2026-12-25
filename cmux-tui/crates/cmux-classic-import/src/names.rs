@@ -91,6 +91,13 @@ pub fn clues(value: &Map<String, Value>, home: &str) -> Clues {
     }
 }
 
+/// Whether the person gave `value` its title. Classic marks a title it chose
+/// itself `auto`; a save from before that mark holds only typed ones.
+pub fn named_by_person(value: &Map<String, Value>) -> bool {
+    non_empty(value, &["customTitle"]).is_some()
+        && value.get("customTitleSource").and_then(Value::as_str) != Some("auto")
+}
+
 /// The person's own title; else a running command or tab title, the agent
 /// it ran, or the folder's name. Names several workspaces share take each
 /// one's branch, and a number only as the last resort.
@@ -178,6 +185,25 @@ pub fn key(value: &Map<String, Value>, name: &str, home: &str) -> String {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     }
     format!("derived:{hash:x}")
+}
+
+/// Stable ledger key for a classic window's Dock (`window.dock`, cmux#74660): `dock:<windowId>`
+/// when the window has an id that fits, else an FNV-1a digest of the window index and dock panel ids.
+pub fn dock_key(window_id: Option<&str>, window_index: usize, dock: &Map<String, Value>) -> String {
+    if let Some(id) = window_id.filter(|id| !id.is_empty()) {
+        let candidate = format!("dock:{id}");
+        if candidate.len() <= MAX_KEY_BYTES {
+            return candidate;
+        }
+    }
+    let panels = objects(dock.get("panels")).unwrap_or_default();
+    let mut parts = vec![format!("dock-window-{window_index}")];
+    parts.extend(panels.iter().filter_map(|panel| panel.get("id")?.as_str().map(str::to_string)));
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in parts.join("\u{1f}").bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("dock:derived:{hash:x}")
 }
 
 #[cfg(test)]

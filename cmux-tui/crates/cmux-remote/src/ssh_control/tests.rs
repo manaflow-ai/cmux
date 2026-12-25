@@ -11,12 +11,15 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+#[cfg(feature = "ssh-artifacts")]
 use cmux_remote_protocol::{Lane, LanePolicy, SessionId};
 
 use super::*;
+#[cfg(feature = "ssh-artifacts")]
 use crate::provider::{
     ConnectRequest, LinkRequest, SshProvider, SshProviderConfig, TransportProvider,
 };
+#[cfg(feature = "ssh-artifacts")]
 use crate::ssh_bootstrap::{BootstrapOutcome, SshBootstrapConfig, SshBootstrapper};
 
 #[derive(Clone, Copy)]
@@ -31,6 +34,7 @@ enum Mode {
     AwaitRelease,
     NoSocketOnce,
     /// Fails authentication after `delay_ms` (wrong password three times).
+    #[cfg(feature = "ssh-artifacts")]
     Fail {
         delay_ms: u64,
     },
@@ -50,6 +54,7 @@ impl FakeSsh {
         let (fail, delay_ms, keep_stdout) = match mode {
             Mode::Serve { delay_ms } => (false, delay_ms, false),
             Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => (false, 0, true),
+            #[cfg(feature = "ssh-artifacts")]
             Mode::Fail { delay_ms } => (true, delay_ms, false),
         };
         let probe = serde_json::json!({
@@ -183,6 +188,7 @@ fn control_path(arguments: &[String]) -> PathBuf {
     PathBuf::from(value)
 }
 
+#[cfg(feature = "ssh-artifacts")]
 fn bootstrap(fake: &FakeSsh, share: &SshConnectionShare) -> SshBootstrapper {
     let mut config =
         SshBootstrapConfig::defaults("person@password-host", "test-build", "0.0.0", None);
@@ -193,6 +199,7 @@ fn bootstrap(fake: &FakeSsh, share: &SshConnectionShare) -> SshBootstrapper {
     SshBootstrapper::new(config).unwrap()
 }
 
+#[cfg(feature = "ssh-artifacts")]
 async fn open_and_close_link(fake: &FakeSsh, share: &SshConnectionShare) {
     let provider = SshProvider::new(SshProviderConfig {
         ssh_binary: fake.binary.to_string_lossy().into_owned(),
@@ -215,6 +222,7 @@ async fn open_and_close_link(fake: &FakeSsh, share: &SshConnectionShare) {
 
 /// Issue 38157: a connect probes, may install, then opens the carrier. With
 /// a share, only the master authenticates; every step reuses it.
+#[cfg(feature = "ssh-artifacts")]
 #[tokio::test]
 async fn probe_install_and_carrier_authenticate_once() {
     let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
@@ -233,6 +241,7 @@ async fn probe_install_and_carrier_authenticate_once() {
 
 /// Without a share (the old behavior and every other caller), each run
 /// authenticates: a password host would prompt three times.
+#[cfg(feature = "ssh-artifacts")]
 #[tokio::test]
 async fn without_a_share_each_run_authenticates() {
     let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
@@ -272,6 +281,38 @@ async fn auth_clock_records_master_authentication_time() {
     assert_eq!(clock.excluded(Instant::now() + Duration::from_secs(5)), spent);
 }
 
+#[test]
+fn auth_clock_counts_overlapping_targets_once() {
+    let clock = SshAuthClock::default();
+    let target_a = SshTarget {
+        ssh_binary: "ssh".into(),
+        destination: "a".into(),
+        port: None,
+        extra_args: Vec::new(),
+    };
+    let target_b = SshTarget { destination: "b".into(), ..target_a.clone() };
+    let start = Instant::now();
+    let end = start + Duration::from_secs(10);
+    let mut states = clock.state.lock().unwrap();
+    states.insert(
+        target_a.clone(),
+        AuthClockState {
+            intervals: vec![(start, start + Duration::from_secs(7))],
+            ..AuthClockState::default()
+        },
+    );
+    states.insert(
+        target_b.clone(),
+        AuthClockState {
+            intervals: vec![(start + Duration::from_secs(3), end)],
+            ..AuthClockState::default()
+        },
+    );
+    drop(states);
+    assert_eq!(clock.excluded_for_targets(&[target_a, target_b], end), Duration::from_secs(10));
+}
+
+#[cfg(feature = "ssh-artifacts")]
 #[tokio::test]
 async fn failed_authentication_reports_ssh_exit_and_is_not_retried() {
     let fake = FakeSsh::new(Mode::Fail { delay_ms: 0 });
@@ -451,7 +492,7 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
     assert!(share.client_arguments(&target).await.unwrap().is_empty());
     assert!(share.client_arguments(&target).await.unwrap().is_empty());
     assert_eq!(fake.authentications(), 1, "no repeated prompts within one connect");
-    share.retry_unavailable();
+    share.retry_unavailable(std::slice::from_ref(&target)).await;
     let (first, second) =
         tokio::join!(share.client_arguments(&target), share.client_arguments(&target));
     let first = first.unwrap();

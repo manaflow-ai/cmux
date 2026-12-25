@@ -13,12 +13,17 @@ newer commit wrote itself, and its own cases are in scripts/cmux-next/tests/base
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import multiprocessing
 import os
 import re
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 import sys
@@ -27,6 +32,12 @@ import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -37,7 +48,7 @@ import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
+DOC = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
 PUSH_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-push.sh"
 SETTINGS = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift"
 EXPORT = "schemas/settings/settings-schema.json"
@@ -460,7 +471,17 @@ class BaseAutofixFinishes(unittest.TestCase):
         # window (one Linux read, cmux#49308), never the Mac exports.
         job = DOC["jobs"]["target-graph"]
         # The push preflight is one API read on a JIT Linux runner (2026-11-27), never the Mac job.
-        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"]))
+        # The Swift package dump (cmux#77922) is a Docker job on Linux that holds no secret, never the Mac job.
+        self.assertIn(job.get("needs", "window"), ("window", ["window"], ["window", "push-preflight"],
+                                                   ["window", "push-preflight", "package-dump"]))
+        if "package-dump" in (job.get("needs") or []):
+            dump = DOC["jobs"]["package-dump"]
+            self.assertEqual(dump.get("needs"), ["window"])
+            dump_cells = workflow_jobs.runs_on_cells(dump)
+            self.assertTrue(dump_cells)
+            for runner in dump_cells:
+                self.assertNotIn("macos", runner)
+                self.assertNotIn("mac-", runner)
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "target-graph runs-on reads a matrix value nothing resolves")
         self.assertTrue(cells)
@@ -738,9 +759,41 @@ BRANCH = "feat-cmux-next"
 SELF_COMMIT_PREFIXES =("chore(next): base autofix at ", "chore(next): pin GhosttyKit for ghostty ")
 
 
+class ObjcProbeFlag(unittest.TestCase):
+    """action-areas' "Super calls the ObjC selector table lacks" sets probe=true when the check needs a probe.
+
+    2026-12-05: #74188, #74610 and #74825 merged super calls with no objc-selector-table.json row. The check exits 1
+    then, and the step's `out="$(...)"` under Actions' `bash -e` ended the step before it wrote probe=true; with
+    continue-on-error the job stayed green, the Mac probe job was skipped, and the base stayed red. The step runs
+    here under `bash -e` against a check that prints the given output and exits with the given code."""
+
+    def flag(self, output: str, code: int) -> str:
+        step = next(s for s in DOC["jobs"]["action-areas"]["steps"] if s.get("id") == "objc")
+        work = Path(tempfile.mkdtemp())
+        check = work / "scripts/cmux-next/check-objc-selectors.py"
+        check.parent.mkdir(parents=True)
+        check.write_text(f"import sys\nprint({output!r})\nsys.exit({code})\n")
+        out = work / "github-output"
+        out.touch()
+        subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env={**os.environ, "GITHUB_OUTPUT": str(out)},
+                       capture_output=True, text=True, timeout=60)
+        return out.read_text()
+
+    def test_a_probe_needed_red_sets_the_flag(self):
+        line = "objc-selectors: A.swift:3: super.draw (NSTextView call:draw/1): probe needed; run x on a Mac"
+        self.assertEqual(self.flag(line, 1), "probe=true\n")
+
+    def test_a_green_check_leaves_it_off(self):
+        self.assertEqual(self.flag("check-objc-selectors: 9 super calls, 0 failure(s)", 0), "probe=false\n")
+
+    def test_another_red_leaves_it_off(self):
+        self.assertEqual(self.flag("objc-selectors: A.swift:3: super.x (NSView call:x/0): missing", 1),
+                         "probe=false\n")
+
+
 def workflow_docs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        yield path.name, yaml.safe_load(path.read_text())
+        yield path.name, _safe_load_yaml(path.read_text())
 
 
 def pushes_the_branch(step: dict) -> bool:
@@ -805,7 +858,142 @@ class BotPushesStartWorkflows(unittest.TestCase):
                 self.assertTrue(message.startswith(SELF_COMMIT_PREFIXES), message)
 
 
-DOC_NEXT = yaml.safe_load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
+DOC_NEXT = _safe_load_yaml(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
+
+
+def _available_cpus_base_autofix():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_base_autofix(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_base_autofix_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_base_autofix():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+
+    workers = min(len(work), min(_available_cpus_base_autofix(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_base_autofix(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_base_autofix_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
 
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CMUX_NEXT_BASE_AUTOFIX_FINISHES_SERIAL") != "1"
+        and _available_cpus_base_autofix() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_base_autofix())
     unittest.main()

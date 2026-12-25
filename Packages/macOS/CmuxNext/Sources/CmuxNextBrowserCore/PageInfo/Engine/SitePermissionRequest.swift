@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// A site's request for a permission the prompt bar asks about (camera and
 /// microphone, location, clipboard, notifications), in either engine: answered from the
@@ -61,6 +61,8 @@ extension BrowserPermissionKind {
         case .clipboard: [.clipboard]
         case .location: [.location]
         case .notifications: [.notifications]
+        case .localNetwork: [.localNetwork]
+        case .loopbackNetwork: [.loopbackNetwork]
         case .automaticDownloads, .screenShare: []
         }
     }

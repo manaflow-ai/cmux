@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// `TerminalSizeState`, `TerminalSizePolicy` and `TerminalSizeParticipant` are generated from the schema's
 /// `SizeState`, `SizePolicy` and `SizeParticipant` (swift_app/bindings.json, Terminals family).
@@ -7,15 +7,31 @@ extension TerminalSizeState {
     public typealias Policy = TerminalSizePolicy
     public typealias Participant = TerminalSizeParticipant
 
-    /// What view `me` shows about the grid: nil while it sets the grid itself, when nobody does
-    /// (outside `fixed`), or when the grid already fits it (nothing is padded or cropped, so
-    /// nothing needs saying).
+    /// What view `me` shows about the grid: who sizes it, while another view's claim resizes this
+    /// one. Nil when the grid fits this view (nothing is padded or cropped, so nothing needs
+    /// saying), when this view sets every dimension that differs from its own, or when nobody sets
+    /// it (outside `fixed`). Under `smallest` a view can set the rows while a phone sets the
+    /// columns (both are owners): the phone still narrows this pane, so the chip names it.
+    ///
+    /// Nil too while this view has no size yet (`viewport` nil: attached, its first grid report not
+    /// sent). Nothing is padded or cropped in a view whose size nobody knows, and the claim it sends
+    /// next decides who sizes the grid. Counting it as differing hatched a re-attached terminal
+    /// with "Sized for" after every app restart until its first report (Leo, 2026-12-14: "often on
+    /// restart to update, there's thsi diagonal black and white thing").
     public func notice(for me: String?) -> TerminalSizeNotice? {
-        guard let me, let mine = participants.first(where: { $0.id == me }), !owners.contains(me) else { return nil }
-        if let viewport = mine.viewport, viewport.cols == cols, viewport.rows == rows { return nil }
-        guard let ownerID = owners.first, let owner = participants.first(where: { $0.id == ownerID }) else {
+        guard let me, let mine = participants.first(where: { $0.id == me }), let viewport = mine.viewport else { return nil }
+        let colsDiffer = viewport.cols != cols
+        let rowsDiffer = viewport.rows != rows
+        if !colsDiffer, !rowsDiffer { return nil }
+        let others = owners.filter { $0 != me }.compactMap { id in participants.first { $0.id == id } }
+        // The owner of a dimension this view does not get: its viewport has the grid's value there.
+        let resizing = others.first { other in
+            guard let viewport = other.viewport else { return false }
+            return (colsDiffer && viewport.cols == cols) || (rowsDiffer && viewport.rows == rows)
+        }
+        guard let owner = resizing ?? (owners.contains(me) ? nil : others.first) else {
             // A fixed grid has no owner; the view still says why it is padded or cropped.
-            guard policy?.mode == "fixed" else { return nil }
+            guard owners.isEmpty, policy?.mode == "fixed" else { return nil }
             return TerminalSizeNotice(ownerName: nil, ownerKind: nil, sameDevice: false, cols: cols, rows: rows,
                                       mode: policy?.mode, reason: reason, fixedSize: true)
         }

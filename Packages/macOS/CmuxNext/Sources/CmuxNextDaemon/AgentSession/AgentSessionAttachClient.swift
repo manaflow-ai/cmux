@@ -382,8 +382,8 @@ public actor AgentSessionAttachClient {
             if claudeAuth == .own { params["claude_machine_login"] = true }
             if claudeAuth == .team { params["claude_team_route"] = true }
         }
-        // The person's start mode, which the daemon reads only on their own Cloud VM (`agent-session-start-permission-mode-v1`).
-        if callerOwnsVM, servesPermissionMode, let mode = startPermissionMode(permissionMode) { params["permission_mode"] = mode }
+        // The person's start mode, which the daemon reads on their own Cloud VM and on a keyed SSH start (`agent-session-start-permission-mode-v1`).
+        if callerOwnsVM || params["require_person_key"] != nil, servesPermissionMode, let mode = startPermissionMode(permissionMode) { params["permission_mode"] = mode }
         // The mode pick goes only with the owner word: the daemon applies it on the caller's own
         // Cloud VM and nowhere else.
         if callerOwnsVM, servesVMKind, servesStartMode, let startMode, !startMode.isEmpty { params["mode"] = startMode }
@@ -487,15 +487,6 @@ public actor AgentSessionAttachClient {
         public let model: String?
         public let harness: String
         public let claudeTokenRecovery: String?
-    }
-
-    public func credentialStatus(sessionID: String, ownerLink: OwnerLink?) async throws -> CredentialStatus? {
-        guard mode == .attach, ownerLink != nil else { throw Self.notOwner }
-        let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { _ in }
-        guard callerOwnsVM else { throw Self.notOwner }
-        guard served.boundCredentials else { return nil }
-        let data = try await call("agent-session-credentials", ["vm_kind": "owner", "session": sessionID], on: transport)
-        return try JSONDecoder().decode(CredentialStatus.self, from: data)
     }
 
     /// How many times ``ownedConnection(_:check:)`` reads the owner answer around a connection.
@@ -756,16 +747,18 @@ public actor AgentSessionAttachClient {
     /// `agent-session-view` (`agent-session-presence-v1`): whether the person's window shows the
     /// attached chat now. A daemon without the verb keeps counting the attach as shown. Newer
     /// daemons also accept `attending` and `seenSeq` (`agent-session-attention-v1`) so a shown chat
-    /// left while the person is away keeps the person's read cutover.
-    public func view(_ visible: Bool, attending: Bool? = nil, seenSeq: UInt64? = nil) async throws {
+    /// left while the person is away keeps the person's read cutover. Answers acpmux's answer to
+    /// `_acpmux/view` (`{lastReturn?, readThrough?}`), `{}` from a daemon without the verb.
+    @discardableResult
+    public func view(_ visible: Bool, attending: Bool? = nil, seenSeq: UInt64? = nil) async throws -> Data {
         _ = try await liveTransport()
-        guard served.presence else { return }
+        guard served.presence else { return Data("{}".utf8) }
         var params: [String: any Sendable] = ["visible": visible]
         if served.attention {
             if let attending { params["attending"] = attending }
             if let seenSeq { params["seen_seq"] = seenSeq }
         }
-        _ = try await call("agent-session-view", params)
+        return try await call("agent-session-view", params)
     }
 
     /// The code the setting verbs throw for a daemon without `agent-session-settings-v1`.
@@ -887,7 +880,7 @@ public actor AgentSessionAttachClient {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
         let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
         await client.close()
-        guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
+        guard let data, let reply = try? JSONCoders.decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true
     }
 

@@ -29,14 +29,20 @@ public final class DeferredBrowserTab: BrowserTab {
     /// The engine's zoom per site, so the chrome's `SiteZoomFollower` gives this stand-in its page's level at once:
     /// the toolbar's zoom button is in the relaunch's first frame instead of appearing when the page takes over.
     @ObservationIgnored public let siteZoomLevels: SiteZoomLevels?
+    /// Persisted site chrome colors so a restored or deferred tab renders its website's omnibar color on frame 0.
+    @ObservationIgnored public let siteChromeColors: SiteChromeColors?
+    public private(set) var pageChromeARGB: UInt32?
     /// The address the user asked for before the page took over (`.some(nil)`: a reload); nil when none.
     @ObservationIgnored public private(set) var startRequest: URL??
     @ObservationIgnored private var started = false
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID = .default, url: URL?, title: String?,
-                restoresPage: Bool = false, siteZoom: SiteZoomLevels? = nil) {
+                restoresPage: Bool = false, siteZoom: SiteZoomLevels? = nil,
+                siteChrome: SiteChromeColors? = nil, pageChromeARGB: UInt32? = nil) {
         self.restoresPage = restoresPage
         self.siteZoomLevels = siteZoom
+        self.siteChromeColors = siteChrome
+        self.pageChromeARGB = pageChromeARGB
         self.id = id
         self.engineKind = engine
         self.profileID = profile
@@ -78,7 +84,14 @@ public final class DeferredBrowserTab: BrowserTab {
         let level = BrowserZoom.clamp(zoom)
         if state.zoom != level { state.zoom = level }
     }
+    public func seedPageChromeARGB(_ argb: UInt32) {
+        if pageChromeARGB != argb { pageChromeARGB = argb }
+    }
     public func exitContentFullscreen() {}
     public func showDevTools() {}
     public func close() { started = true }
+}
+
+extension DeferredBrowserTab {
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID) }
 }

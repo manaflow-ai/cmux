@@ -12,8 +12,8 @@ public import Foundation
 /// Chief's spawn tool opens their workspaces with no host, so the tab records this Mac's. A tag
 /// check sent each of those to this Mac's acpmux, which lacks the chat ("Can't find this chat").
 public nonisolated struct AcpmuxChiefSessionRouter: AgentPaneHostProviding {
-    private let local: any AgentPaneHostProviding
-    private let chief: any AgentPaneHostProviding
+    let local: any AgentPaneHostProviding
+    let chief: any AgentPaneHostProviding
     private let chiefOwns: @Sendable (String) async -> Bool
 
     public init(local: any AgentPaneHostProviding, chief: any AgentPaneHostProviding,
@@ -46,7 +46,7 @@ public nonisolated struct AcpmuxChiefSessionRouter: AgentPaneHostProviding {
     /// Whether the daemon on `socketPath` runs `session` itself: its exact resolve names it, and not
     /// as a peer's row (resolve also reads the rows it mirrors from its peers). False when it has no
     /// such session or does not answer.
-    static func runs(_ session: String, socketPath: String) async -> Bool {
+    @concurrent static func runs(_ session: String, socketPath: String) async -> Bool {
         guard !session.isEmpty,
               let found = try? await AcpmuxStatusClient.sessionSummary(socketPath: socketPath, sessionId: session, deadline: AcpmuxEnvironment.answerDeadline)
         else { return false }

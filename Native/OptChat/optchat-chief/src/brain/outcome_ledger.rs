@@ -96,12 +96,13 @@ impl Brain {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let host_outcome = self
+        let host_outcomes: Vec<String> = self
             .state
             .untold
             .iter()
-            .find(|u| u.posted_key.as_deref() == Some(client_key(op)))
-            .map(|u| u.id.clone());
+            .filter(|u| u.posted_key.as_deref() == Some(client_key(op)))
+            .map(|u| u.id.clone())
+            .collect();
         let host_spawn = client_key(op).starts_with(HOST_SPAWN_KEY);
         // Every open subagent it names was told now (`<open-items>`).
         let now = self.now();
@@ -136,9 +137,9 @@ impl Brain {
         let before = self.state.untold.len();
         self.state
             .untold
-            .retain(|u| host_outcome.as_deref() != Some(u.id.as_str()) && !names(&text, &u.id));
+            .retain(|u| !host_outcomes.contains(&u.id) && !names(&text, &u.id));
         if self.state.untold.len() != before {
-            if let Some(id) = host_outcome {
+            for id in host_outcomes {
                 let note = format!("host posted subagent {id}'s result; it is in the Chief log");
                 if let Err(e) = self.chat.append(Kind::Note, &note) {
                     (self.log)(&format!("logging host outcome {id} failed: {e}"));
@@ -164,10 +165,12 @@ impl Brain {
     /// and every pending check moves to the same batching window.
     pub(super) fn schedule_outcome_checks(&mut self) {
         // Under the loop guard no check is due: the person's next turn
-        // carries the outcomes (budget_hold.rs).
+        // carries the outcomes (budget_hold.rs). Under a usage-limit pause,
+        // only zero-LLM host-posted outcomes (`!requires_chief`) schedule.
         if self.state.untold.is_empty() || self.budget_held() {
             return;
         }
+        let paused = self.usage_limit_held();
         let now = now_ms();
         let seen: Vec<bool> = self
             .state
@@ -176,6 +179,10 @@ impl Brain {
             .map(|u| !self.report_queued(&u.id))
             .collect();
         for (u, seen) in self.state.untold.iter_mut().zip(seen) {
+            if paused && u.requires_chief {
+                u.due_ms = None;
+                continue;
+            }
             if seen || u.due_ms.is_some() {
                 u.due_ms = Some(batched_due(u.since_ms, now));
             }
@@ -185,7 +192,14 @@ impl Brain {
 
     /// When the next outcome check is due, on the brain's clock.
     pub(super) fn next_outcome_due(&self) -> Option<Instant> {
-        let at = self.state.untold.iter().filter_map(|u| u.due_ms).min()?;
+        let paused = self.usage_limit_held();
+        let at = self
+            .state
+            .untold
+            .iter()
+            .filter(|u| !(paused && u.requires_chief))
+            .filter_map(|u| u.due_ms)
+            .min()?;
         Some(Instant::now() + Duration::from_millis(at.saturating_sub(now_ms())))
     }
 
@@ -224,6 +238,7 @@ impl Brain {
             self.save();
             return;
         }
+        let paused = self.usage_limit_held();
         let mut retry: Vec<String> = Vec::new();
         let mut post: Vec<String> = Vec::new();
         let mut dropped: Vec<String> = Vec::new();
@@ -237,6 +252,11 @@ impl Brain {
             if !u.requires_chief {
                 u.due_ms = None;
                 post.push(u.id.clone());
+                continue;
+            }
+            if paused {
+                // Model-turn retries stay disarmed while paused on a usage limit.
+                u.due_ms = None;
                 continue;
             }
             if u.tries >= MAX_UNTOLD_TRIES {
@@ -255,8 +275,8 @@ impl Brain {
                 dropped.join(", ")
             ));
         }
-        for id in post {
-            self.post_due_outcome(&id);
+        if !post.is_empty() {
+            self.post_due_outcomes(&post);
         }
         if !retry.is_empty() {
             (self.log)(&format!(
@@ -276,35 +296,38 @@ impl Brain {
     /// is durable, and the key is saved on the matching outcome before the
     /// daemon is flushed, so a restart cannot lose or duplicate the post.
     /// False when it was not posted, or the owner already refused it.
-    pub(super) fn host_post(
-        &mut self,
-        key: String,
-        text: String,
-        outcome_id: Option<&str>,
-    ) -> bool {
+    /// `outcomes` are the subagents whose results the post tells (none for
+    /// a spawn post).
+    pub(super) fn host_post(&mut self, key: String, text: String, outcomes: &[String]) -> bool {
         let Some(conversation) = self.state.conversation.clone() else {
-            if let Some(id) = outcome_id
-                && let Some(u) = self.state.untold.iter_mut().find(|u| u.id == id)
-            {
-                u.requires_chief = true;
-                u.due_ms = Some(now_ms());
+            let mut changed = false;
+            for u in self.state.untold.iter_mut() {
+                if outcomes.contains(&u.id) {
+                    u.requires_chief = true;
+                    u.due_ms = Some(now_ms());
+                    changed = true;
+                }
+            }
+            if changed {
                 self.save();
             }
             return false;
         };
-        if let Some(id) = outcome_id {
+        if !outcomes.is_empty() {
             // The loop guard refuses the Chief's posts: a held outcome stays
             // untold for the person's next message (budget_hold.rs).
             if self.budget_held() {
                 return false;
             }
-            let Some(u) = self.state.untold.iter_mut().find(|u| u.id == id) else {
-                return false;
-            };
-            if u.posted_key.is_some() {
+            let open = |u: &Untold| outcomes.contains(&u.id) && u.posted_key.is_none();
+            if self.state.untold.iter().filter(|u| open(u)).count() != outcomes.len() {
                 return false;
             }
-            u.posted_key = Some(key.clone());
+            for u in self.state.untold.iter_mut() {
+                if outcomes.contains(&u.id) {
+                    u.posted_key = Some(key.clone());
+                }
+            }
         }
         self.state.outbox.push(super::answer_entry(
             conversation,
@@ -317,36 +340,41 @@ impl Brain {
         self.flush_outbox();
         // A refusal the flush already met (host_post_refused) cleared the
         // key: the outcome is the Chief's again, so the caller keeps its turn.
-        outcome_id.is_none_or(|id| {
-            self.state
-                .untold
-                .iter()
-                .find(|u| u.id == id)
-                .is_none_or(|u| u.posted_key.is_some())
-        })
+        self.state
+            .untold
+            .iter()
+            .filter(|u| outcomes.contains(&u.id))
+            .all(|u| u.posted_key.is_some())
     }
 
     /// A host-authored post was refused. Keep the report and wake the Chief
     /// so it can decide how to recover, rather than silently dropping it.
     pub(super) fn host_post_refused(&mut self, key: &str) -> bool {
-        let Some(id) = key.strip_prefix(HOST_OUTCOME_KEY) else {
+        // One report, or several a digest post told (`post_due_outcomes`).
+        let Some(named) = key.strip_prefix(HOST_OUTCOME_KEY) else {
             return false;
         };
-        let Some(u) = self.state.untold.iter_mut().find(|u| u.id == id) else {
-            return false;
-        };
-        u.posted_key = None;
-        u.requires_chief = true;
-        // Under the loop guard a retry turn could post nothing: the outcome
-        // waits for the person's next message (budget_hold.rs).
-        if self.state.budget_hold {
-            u.due_ms = None;
-            self.save();
-            return true;
+        let named: Vec<&str> = named.split(',').map(report_id).collect();
+        // Under the loop guard or a usage-limit pause a retry turn could post
+        // nothing or hit the limit again: the outcome waits until Chief resumes.
+        let held = self.state.budget_hold || self.usage_limit_held();
+        let mut ids = Vec::new();
+        for u in self.state.untold.iter_mut() {
+            if !named.contains(&u.id.as_str()) {
+                continue;
+            }
+            u.posted_key = None;
+            u.requires_chief = true;
+            u.due_ms = (!held).then(now_ms);
+            ids.push(u.id.clone());
         }
-        u.due_ms = Some(now_ms());
+        if ids.is_empty() {
+            return false;
+        }
         self.save();
-        self.queue(untold_note(&[id.to_owned()]), Source::Note);
+        if !held {
+            self.queue(untold_note(&ids), Source::Note);
+        }
         true
     }
 
@@ -368,34 +396,125 @@ impl Brain {
         true
     }
 
-    /// Host-post an ordinary finished result once its batching window is due.
-    pub(super) fn post_due_outcome(&mut self, id: &str) -> bool {
-        let Some((report, ws_id)) = self
-            .state
-            .sub(id)
-            .map(|(_, s)| (s.report.clone().unwrap_or_default(), s.ws_id.clone()))
-        else {
-            return false;
-        };
-        if self
-            .state
-            .untold
-            .iter()
-            .find(|u| u.id == id)
-            .and_then(|u| u.posted_key.as_ref())
-            .is_some()
-        {
+    /// Host-posts the finished results due together as one message, one
+    /// line each, in the words a person reads (Lawrence, 2026-12-01: seven
+    /// `[aN]` bubbles with no text, each ending in a `zoom(...)` call).
+    ///
+    /// The turn that saw a report logged it and cleared `report`
+    /// (`HostState::spawn_logged`), so a line falls back to `last_report`,
+    /// kept for `<open-items>`, then to the plain state: never an empty one.
+    /// A subagent a Chief post already told, or one at work again, is
+    /// dropped without a post.
+    pub(super) fn post_due_outcomes(&mut self, ids: &[String]) -> bool {
+        let mut lines = Vec::new();
+        let mut blocks = Vec::new();
+        let mut posted = Vec::new();
+        let mut reports = Vec::new();
+        let mut settled = Vec::new();
+        for id in ids {
+            if self
+                .state
+                .untold
+                .iter()
+                .find(|u| &u.id == id)
+                .is_none_or(|u| u.posted_key.is_some())
+            {
+                continue;
+            }
+            let Some((_, sub)) = self.state.sub(id) else {
+                settled.push(id.clone());
+                continue;
+            };
+            if sub.at_work() || (sub.told_ms > 0 && sub.told_ms >= sub.reported_ms) {
+                settled.push(id.clone());
+                continue;
+            }
+            let report = sub.report.clone().unwrap_or_default();
+            lines.push(outcome_line(id, &sub.title, &report, &sub.last_report));
+            if self.chief.show_after_report
+                && let Some(block) = crate::show::block_in(&report, sub.ws_id.as_deref())
+            {
+                blocks.push(block);
+            }
+            posted.push(id.clone());
+            reports.push(report_key(id, sub.reported_ms));
+        }
+        if !settled.is_empty() {
+            self.state.untold.retain(|u| !settled.contains(&u.id));
+            (self.log)(&format!(
+                "outcome already told or at work again, not host-posted: {}",
+                settled.join(", ")
+            ));
+            self.save();
+        }
+        if posted.is_empty() {
             return false;
         }
-        let key = format!("{HOST_OUTCOME_KEY}{id}");
-        let mut text = format!("[{id}] {report}\n{}", crate::agent_chat::footer(id));
-        if self.chief.show_after_report
-            && let Some(block) = crate::show::block_in(&report, ws_id.as_deref())
-        {
+        let key = format!("{HOST_OUTCOME_KEY}{}", reports.join(","));
+        let mut text = lines.join("\n");
+        for block in blocks {
             text.push('\n');
             text.push_str(&block);
         }
-        self.host_post(key, text, Some(id))
+        // Every mention of a subagent is its link (Lawrence 2026-10-10).
+        let text = self.link_subagents(&text);
+        self.host_post(key, text, &posted)
+    }
+}
+
+/// One report's part of a host outcome key: the subagent and when that
+/// report came. The owner refuses a key reused with other text
+/// (`idempotency_conflict`), so a key named by the subagent alone
+/// (`host-outcome:a1379`, e770043b4ced) dropped every later report of the
+/// same subagent; the report time keeps each report's key its own, and the
+/// same report's key the same, so a restart never posts it twice.
+fn report_key(id: &str, reported_ms: u64) -> String {
+    format!("{id}@{reported_ms}")
+}
+
+/// The subagent of a report key part (`a12@1796…`, or a bare `a12` of an
+/// older host).
+fn report_id(part: &str) -> &str {
+    part.split_once('@').map_or(part, |(id, _)| id)
+}
+
+/// The most a host-posted outcome line says of the report.
+const OUTCOME_LINE_CHARS: usize = 280;
+
+/// One line a person reads for subagent `id`'s outcome: `aN (title): what
+/// happened`. What happened is its report, else its last report's first
+/// words, else its plain state; never empty, and never the Chief log's
+/// `Full chat: zoom(...)` footer.
+pub fn outcome_line(id: &str, title: &str, report: &str, last_report: &str) -> String {
+    let words = |text: &str| -> String {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("Full chat: zoom("))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut said = words(report);
+    if said.is_empty() {
+        said = words(last_report);
+    }
+    if said.is_empty() {
+        said = "finished; its last turn left no text.".to_owned();
+    }
+    if said.chars().count() > OUTCOME_LINE_CHARS {
+        said = said
+            .chars()
+            .take(OUTCOME_LINE_CHARS - 1)
+            .collect::<String>();
+        said = format!("{}…", said.trim_end());
+    }
+    let title = title.trim();
+    if title.is_empty() {
+        format!("{id}: {said}")
+    } else {
+        format!("{id} ({title}): {said}")
     }
 }
 
@@ -462,6 +581,36 @@ mod tests {
         assert_eq!(batched_due(1_000, 1_000 + hold - 10), 1_000 + hold);
         // Past the hold already: due now.
         assert_eq!(batched_due(1_000, 1_000 + hold + 5), 1_000 + hold + 5);
+    }
+
+    #[test]
+    fn an_outcome_line_is_never_empty_and_never_names_zoom() {
+        assert_eq!(
+            outcome_line("a1379", "Pin animation polish", "", ""),
+            "a1379 (Pin animation polish): finished; its last turn left no text."
+        );
+        assert_eq!(
+            outcome_line(
+                "a1379",
+                "Pin animation polish",
+                "",
+                "stopped after a retryable error (429); automatic retries are exhausted."
+            ),
+            "a1379 (Pin animation polish): stopped after a retryable error (429); automatic retries are exhausted."
+        );
+        let line = outcome_line("a1", "", "Landed it.\n\nFull chat: zoom(\"a1\")", "");
+        assert_eq!(line, "a1: Landed it.");
+        let long = outcome_line("a1", "t", &"word ".repeat(200), "");
+        assert!(long.chars().count() < 300 && long.ends_with('…'), "{long}");
+        assert_eq!(long.lines().count(), 1);
+    }
+
+    #[test]
+    fn each_report_has_its_own_key_part() {
+        assert_ne!(report_key("a1379", 1), report_key("a1379", 2));
+        assert_eq!(report_key("a1379", 7), report_key("a1379", 7));
+        assert_eq!(report_id(&report_key("a1379", 7)), "a1379");
+        assert_eq!(report_id("a1379"), "a1379", "an older host's key");
     }
 
     #[test]

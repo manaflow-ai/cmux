@@ -1,9 +1,10 @@
-public import Darwin
+import Darwin
 import CmuxNextWakeups
 import Foundation
 
 nonisolated extension ChromiumHelperProcess {
-    /// The renderer hosting client `clientID`: its pid and resident size (`ri_resident_size`), read off the main
+    /// The renderer hosting client `clientID`: its pid and memory size (max of `ri_phys_footprint` and
+    /// `ri_resident_size` so compressed hidden renderers are still measured accurately), read off the main
     /// actor (it lists the app's helpers). Nil when no live renderer has that client id.
     @concurrent
     public static func renderer(client clientID: Int32) async -> (pid: Int32, resident: Int)? {
@@ -12,7 +13,13 @@ nonisolated extension ChromiumHelperProcess {
         return (helper.pid, resident)
     }
 
-    /// Resident bytes of `pid`; nil when it is gone.
+    /// Combines resident and physical footprint bytes: macOS compresses hidden renderers' dirty pages so
+    /// `ri_resident_size` can drop below 100 MB while `ri_phys_footprint` holds >1.5 GiB.
+    public static func memoryBytes(resident: UInt64, footprint: UInt64) -> Int {
+        Int(min(max(resident, footprint), UInt64(Int.max)))
+    }
+
+    /// Memory bytes of `pid` (`max(ri_resident_size, ri_phys_footprint)`); nil when it is gone.
     public static func residentBytes(pid: Int32) -> Int? {
         var info = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -20,7 +27,7 @@ nonisolated extension ChromiumHelperProcess {
                 proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
             }
         }
-        return status == 0 ? Int(info.ri_resident_size) : nil
+        return status == 0 ? memoryBytes(resident: info.ri_resident_size, footprint: info.ri_phys_footprint) : nil
     }
 
     /// Waits until process `pid` exits, at most `limit`: whether it did (true at once for a pid already gone).

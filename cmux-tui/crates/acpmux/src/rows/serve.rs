@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::fold::{Patch, RowTable};
+use super::fold::{Patch, PatchSink, RowTable};
 use super::page::{DEFAULT_ROW_PAGE_BYTES, RowsCursor};
 use crate::no_panic::LockExt;
 use crate::rpc::RpcError;
@@ -19,44 +19,63 @@ const TABLES_KEPT: usize = 16;
 /// further behind is told it lagged and reads a page again.
 const PATCH_BYTES_KEPT: usize = 2 << 20;
 
+/// Bounded byte-budgeted ring of recent patches for following connections.
+#[derive(Default)]
+struct RecentPatches {
+    ring: VecDeque<(Patch, usize)>,
+    bytes: usize,
+}
+
+impl RecentPatches {
+    /// Streams one patch into the ring, evicting oldest entries before pushing so transient
+    /// heap and backing `VecDeque` capacity stay bounded by [`PATCH_BYTES_KEPT`] even during
+    /// full-log catch-up.
+    fn push_patch(&mut self, p: Patch) {
+        let bytes = patch_bytes(&p);
+        while self.bytes.saturating_add(bytes) > PATCH_BYTES_KEPT
+            && let Some((_, old_bytes)) = self.ring.pop_front()
+        {
+            self.bytes = self.bytes.saturating_sub(old_bytes);
+        }
+        if bytes <= PATCH_BYTES_KEPT {
+            self.bytes = self.bytes.saturating_add(bytes);
+            self.ring.push_back((p, bytes));
+        }
+        if self.ring.capacity() > 64 && self.ring.capacity() > self.ring.len().saturating_mul(4) {
+            self.ring.shrink_to(self.ring.len().saturating_mul(2).max(32));
+        }
+    }
+}
+
+impl PatchSink for RecentPatches {
+    fn push(&mut self, patch: Patch) {
+        self.push_patch(patch);
+    }
+}
+
 /// One chat's table and its recent patches.
 #[derive(Default)]
 pub struct Folded {
     table: RowTable,
-    recent: VecDeque<(Patch, usize)>,
-    recent_bytes: usize,
+    recent: RecentPatches,
 }
 
 impl Folded {
-    fn keep(&mut self, patches: Vec<Patch>) {
-        for p in patches {
-            let bytes = patch_bytes(&p);
-            self.recent_bytes = self.recent_bytes.saturating_add(bytes);
-            self.recent.push_back((p, bytes));
-        }
-        while self.recent_bytes > PATCH_BYTES_KEPT
-            && let Some((_, bytes)) = self.recent.pop_front()
-        {
-            self.recent_bytes = self.recent_bytes.saturating_sub(bytes);
-        }
-    }
-
     /// The patches after version `from`, or None when the oldest kept is past it.
     fn since(&self, from: u64) -> Option<Vec<Patch>> {
         if from >= self.table.version() {
             return Some(Vec::new());
         }
-        let oldest = self.recent.front()?.0.version();
+        let oldest = self.recent.ring.front()?.0.version();
         if oldest > from.saturating_add(1) {
             return None;
         }
-        Some(
-            self.recent
-                .iter()
-                .filter(|(p, _)| p.version() > from)
-                .map(|(p, _)| p.clone())
-                .collect(),
-        )
+        let start = self.recent.ring.partition_point(|(p, _)| p.version() <= from);
+        let mut out = Vec::with_capacity(self.recent.ring.len().saturating_sub(start));
+        for (p, _) in self.recent.ring.range(start..) {
+            out.push(p.clone());
+        }
+        Some(out)
     }
 }
 
@@ -71,7 +90,7 @@ fn patch_bytes(p: &Patch) -> usize {
 /// The hub's row tables, by chat id.
 #[derive(Default)]
 pub struct RowsCache {
-    tables: Mutex<Vec<(String, Arc<Mutex<Folded>>)>>,
+    tables: Mutex<VecDeque<(String, Arc<Mutex<Folded>>)>>,
 }
 
 impl RowsCache {
@@ -79,14 +98,13 @@ impl RowsCache {
     fn table(&self, id: &str) -> Arc<Mutex<Folded>> {
         let mut tables = self.tables.lock_or_recover();
         let found = tables.iter().position(|(chat, _)| chat == id);
-        let entry = match found {
-            Some(at) => tables.remove(at),
-            None => (id.to_owned(), Arc::default()),
-        };
+        let entry = found
+            .and_then(|at| tables.remove(at))
+            .unwrap_or_else(|| (id.to_owned(), Arc::default()));
         let table = entry.1.clone();
-        tables.push(entry);
+        tables.push_back(entry);
         if tables.len() > TABLES_KEPT {
-            tables.remove(0);
+            tables.pop_front();
         }
         table
     }
@@ -113,17 +131,16 @@ pub trait RowsSource {
     ) -> anyhow::Result<()>;
 }
 
-/// Folds chat `id`'s records past the table's newest into it, from the log.
+/// Folds chat `id`'s records past the table's newest into it, streaming patches directly into
+/// the bounded ring without buffering the full history in memory.
 fn catch_up(hub: &impl RowsSource, id: &str, folded: &mut Folded) -> Result<(), RpcError> {
-    let mut patches = Vec::new();
     let after = folded.table.last_seq();
-    let table = &mut folded.table;
+    let Folded { table, recent } = folded;
     hub.scan_log(id, after, &mut |rec| {
-        table.apply(&rec, &mut patches);
+        table.apply_into(&rec, recent);
         true
     })
     .map_err(|e| RpcError::internal(format!("rows: read the log: {e}")))?;
-    folded.keep(patches);
     Ok(())
 }
 
@@ -187,9 +204,8 @@ pub fn live(
     let table = hub.rows_cache().held(id)?;
     let mut folded = table.lock_or_recover();
     if folded.table.last_seq().saturating_add(1) == rec.seq {
-        let mut patches = Vec::new();
-        folded.table.apply(rec, &mut patches);
-        folded.keep(patches);
+        let Folded { table, recent } = &mut *folded;
+        table.apply_into(rec, recent);
     } else if folded.table.last_seq() < rec.seq && catch_up(hub, id, &mut folded).is_err() {
         return None;
     }
@@ -224,17 +240,21 @@ pub fn held_rows(hub: &impl RowsSource, id: &str) -> Option<Vec<super::Row>> {
 
 #[cfg(test)]
 pub(super) fn kept_patches(folded: &Folded) -> usize {
-    folded.recent.len()
+    folded.recent.ring.len()
+}
+
+#[cfg(test)]
+pub(super) fn recent_capacity(folded: &Folded) -> usize {
+    folded.recent.ring.capacity()
 }
 
 #[cfg(test)]
 pub(super) fn folded_with(records: &[EventRecord]) -> Folded {
     let mut folded = Folded::default();
-    let mut patches = Vec::new();
+    let Folded { table, recent } = &mut folded;
     for rec in records {
-        folded.table.apply(rec, &mut patches);
+        table.apply_into(rec, recent);
     }
-    folded.keep(patches);
     folded
 }
 

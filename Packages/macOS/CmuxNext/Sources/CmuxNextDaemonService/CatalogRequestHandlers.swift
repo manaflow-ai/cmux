@@ -1,4 +1,5 @@
 public import CmuxNextActions
+import CmuxNextCompat
 public import CmuxNextAgentPane
 public import CmuxNextControl
 import CmuxNextDaemon
@@ -32,7 +33,8 @@ public protocol CatalogRequestHost: AnyObject {
 /// visible change), and the request runs as the registry's result work; a failure comes back as
 /// the action's failure. It never awaits on the turn. The operation names come only from the
 /// compiled catalog, never from user config, and there is no CLI lane: nothing here starts a
-/// process. A relayed run (another device, `ActionOrigin.remote`) is refused: default deny.
+/// process. A run from another device (`ActionOrigin.remote`) runs as one from this Mac (T45, Aziz
+/// 2026-12-06: "everything should be allowed by default").
 @MainActor
 public struct CatalogRequestHandlers {
     let host: any CatalogRequestHost
@@ -64,14 +66,8 @@ public struct CatalogRequestHandlers {
         return (descriptor.title, CatalogRequestStrings.destructiveBody, button)
     }
 
-    /// Why `invocation` may not send a catalog request, nil when it may.
-    static func refusal(_ invocation: ActionInvocation) -> String? {
-        invocation.origin == .remote ? CatalogRequestStrings.remote : nil
-    }
-
     static func effect(_ request: ActionCatalogRequest, descriptor: ActionDescriptor, invocation: ActionInvocation,
                        host: any CatalogRequestHost) -> ActionEffect {
-        if let reason = refusal(invocation) { return .refused(reason) }
         let resolved = request.values(arguments: descriptor.arguments, invocation: invocation) { kind in
             switch kind {
             case .workspace: host.catalogWorkspace(invocation)
@@ -103,7 +99,7 @@ public struct CatalogRequestHandlers {
                     _ = try await daemon.perform(operation) { try await $0.catalogOperation(operation, params: params, mutation: true) }
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         case .app:
@@ -123,7 +119,7 @@ public struct CatalogRequestHandlers {
                     _ = try await acpmux.catalogCall(operation, params: params)
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         }
@@ -171,13 +167,13 @@ public struct CatalogRequestHandlers {
             rows = {
                 guard let value = try? await daemon.perform(operation, { try await $0.catalogOperation(operation, params: [:], mutation: false) })
                 else { return nil }
-                return try? JSONEncoder().encode(value)
+                return try? JSONCoders.encode(value)
             }
         case .app:
             guard let router = host.catalogControlRouter else { return nil }
             rows = {
                 guard case .success(let value) = await router.handle(ControlRequest(method: operation)) else { return nil }
-                return try? JSONEncoder().encode(value)
+                return try? JSONCoders.encode(value)
             }
         case .acpmux:
             rows = {
@@ -224,8 +220,8 @@ public struct CatalogRequestHandlers {
     /// this service layer does not depend on.
     nonisolated static func controlRequest(_ operation: String, _ values: [String: ActionCatalogRequest.Value]) -> ControlRequest? {
         var request = ControlRequest(method: operation)
-        guard let data = try? JSONEncoder().encode(values.mapValues(daemonJSON)),
-              let params = try? JSONDecoder().decode(type(of: request.params), from: data) else { return nil }
+        guard let data = try? JSONCoders.encode(values.mapValues(daemonJSON)),
+              let params = try? JSONCoders.decode(type(of: request.params), from: data) else { return nil }
         request.params = params
         return request
     }
@@ -242,11 +238,6 @@ public struct CatalogRequestHandlers {
 
 /// Refusals of a catalog request row (Resources/CatalogRequests.xcstrings).
 struct CatalogRequestStrings {
-    static var remote: String {
-        String(localized: "catalogRequest.remote", defaultValue: "this action does not run from another device",
-               table: "CatalogRequests", bundle: .localizedModule)
-    }
-
     static var notConnected: String {
         String(localized: "catalogRequest.notConnected", defaultValue: "the service this action needs is not connected",
                table: "CatalogRequests", bundle: .localizedModule)

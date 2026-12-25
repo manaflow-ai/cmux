@@ -1,40 +1,49 @@
 // A pull request's body and its comments. When the host sent GitHub's own rendering (`bodyHTML`),
 // githubHTML.tsx draws that from its allowlist. Otherwise, or where it cannot parse, this renders
 // the Markdown (GitHub flavored: tables, task lists, strikethrough). Like the diff viewer's Rich
-// preview (MarkdownPreview.tsx), it draws marked's tokens as React elements and never sets HTML, so
+// preview (MarkdownPreview.tsx), it draws Markdown as React elements and never sets HTML, so
 // nothing in a body can run or restyle the page: raw HTML shows as its text (an HTML comment, a
 // pull request template's hint, shows nothing), an image shows its alt text as a link to it, and
 // a link opens through the host only when it is https, on the person's click.
 import type { Token, Tokens } from "marked";
-import { Fragment, useMemo, type ReactNode } from "react";
-import { bodyTokens, cachedDrawing } from "./bodyCache";
+import { createElement, Fragment, type ReactElement, type ReactNode } from "react";
+import { bodyTokens, cachedDrawing, cachedMarkdownDrawing } from "./bodyCache";
+import { ALIGN_STYLE, TASK_CHECK_DONE, TASK_CHECK_OPEN, tryFastMarkdown } from "./fastMarkdown";
 import { githubHTML } from "./githubHTML";
 import { Link, type Open } from "./githubLink";
 
 export { openableLink } from "./githubLink";
 
 const HTML_COMMENT = /^\s*<!--[\s\S]*?-->\s*$/;
+const WRAP_PROPS = { className: "gh-md" } as const;
 
 function inline(tokens: readonly Token[] | undefined, open: Open): ReactNode {
-  return (tokens ?? []).map((token, index) => <Fragment key={index}>{inlineToken(token, open)}</Fragment>);
+  if (!tokens || tokens.length === 0) return null;
+  if (tokens.length === 1) return inlineToken(tokens[0]!, open, undefined);
+  const out: ReactNode[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const node = inlineToken(tokens[index]!, open, index);
+    if (node !== null) out.push(node);
+  }
+  return out.length === 1 ? out[0] : out;
 }
 
-function inlineToken(token: Token, open: Open): ReactNode {
+function inlineToken(token: Token, open: Open, key: number | undefined): ReactNode {
   switch (token.type) {
     case "strong":
-      return <strong>{inline((token as Tokens.Strong).tokens, open)}</strong>;
+      return <strong key={key}>{inline((token as Tokens.Strong).tokens, open)}</strong>;
     case "em":
-      return <em>{inline((token as Tokens.Em).tokens, open)}</em>;
+      return <em key={key}>{inline((token as Tokens.Em).tokens, open)}</em>;
     case "del":
-      return <del>{inline((token as Tokens.Del).tokens, open)}</del>;
+      return <del key={key}>{inline((token as Tokens.Del).tokens, open)}</del>;
     case "codespan":
-      return <code>{(token as Tokens.Codespan).text}</code>;
+      return <code key={key}>{(token as Tokens.Codespan).text}</code>;
     case "br":
-      return <br />;
+      return <br key={key} />;
     case "link": {
       const link = token as Tokens.Link;
       return (
-        <Link href={link.href} open={open}>
+        <Link key={key} href={link.href} open={open}>
           {inline(link.tokens, open)}
         </Link>
       );
@@ -42,14 +51,16 @@ function inlineToken(token: Token, open: Open): ReactNode {
     case "image": {
       const image = token as Tokens.Image;
       return (
-        <Link href={image.href} open={open}>
+        <Link key={key} href={image.href} open={open}>
           {image.text || image.href}
         </Link>
       );
     }
     case "text": {
       const text = token as Tokens.Text;
-      return text.tokens ? inline(text.tokens, open) : text.text;
+      if (!text.tokens) return text.text;
+      const children = inline(text.tokens, open);
+      return key === undefined ? children : <Fragment key={key}>{children}</Fragment>;
     }
     case "escape":
       return (token as Tokens.Escape).text;
@@ -90,15 +101,21 @@ function block(token: Token, index: number, open: Open): ReactNode {
       return <hr key={index} />;
     case "list": {
       const list = token as Tokens.List;
-      const items = list.items.map((item, at) => (
-        <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task ? <span className="gh-md-task" aria-hidden="true" /> : null}
-          {blocks(
-            item.tokens.filter((child) => child.type !== "checkbox"),
-            open,
-          )}
-        </li>
-      ));
+      const items = list.items.map((item, at) => {
+        const children: ReactNode[] = [];
+        let childIndex = 0;
+        for (let i = 0; i < item.tokens.length; i += 1) {
+          const child = item.tokens[i]!;
+          if (child.type === "checkbox") continue;
+          children.push(block(child, childIndex++, open));
+        }
+        return (
+          <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
+            {item.task ? (item.checked ? TASK_CHECK_DONE : TASK_CHECK_OPEN) : null}
+            {children}
+          </li>
+        );
+      });
       return list.ordered ? (
         <ol key={index} start={typeof list.start === "number" ? list.start : undefined}>
           {items}
@@ -109,27 +126,32 @@ function block(token: Token, index: number, open: Open): ReactNode {
     }
     case "table": {
       const table = token as Tokens.Table;
-      const align = (at: number) => table.align[at] ?? undefined;
       return (
         <div key={index} className="gh-md-table">
           <table>
             <thead>
               <tr>
-                {table.header.map((cell, at) => (
-                  <th key={at} style={{ textAlign: align(at) }}>
-                    {inline(cell.tokens, open)}
-                  </th>
-                ))}
+                {table.header.map((cell, at) => {
+                  const align = table.align[at];
+                  return (
+                    <th key={at} style={align ? ALIGN_STYLE[align] : undefined}>
+                      {inline(cell.tokens, open)}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
               {table.rows.map((row, rowAt) => (
                 <tr key={rowAt}>
-                  {row.map((cell, at) => (
-                    <td key={at} style={{ textAlign: align(at) }}>
-                      {inline(cell.tokens, open)}
-                    </td>
-                  ))}
+                  {row.map((cell, at) => {
+                    const align = table.align[at];
+                    return (
+                      <td key={at} style={align ? ALIGN_STYLE[align] : undefined}>
+                        {inline(cell.tokens, open)}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -151,13 +173,24 @@ function block(token: Token, index: number, open: Open): ReactNode {
 }
 
 function blocks(tokens: readonly Token[], open: Open): ReactNode {
-  return tokens.map((token, index) => block(token, index, open));
+  const out: ReactNode[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    out.push(block(tokens[index]!, index, open));
+  }
+  return out;
+}
+
+function drawMarkdown(source: string, open: Open): ReactElement {
+  const content = tryFastMarkdown(source, open) ?? blocks(bodyTokens(source), open);
+  return createElement("div", WRAP_PROPS, content);
 }
 
 /** GitHub's own rendering of the body when the host sent it (githubHTML.tsx), else `source`
  * rendered here; links open through `open`. */
 export function GitHubMarkdown({ source, html, open }: { source: string; html?: string; open: Open }) {
-  const drawn = useMemo(() => (html ? cachedDrawing(html, open, githubHTML) : null), [html, open]);
-  const tokens = useMemo(() => (drawn ? [] : bodyTokens(source)), [drawn, source]);
-  return <div className="gh-md">{drawn ?? blocks(tokens, open)}</div>;
+  if (html) {
+    const drawn = cachedDrawing(html, open, githubHTML);
+    if (drawn) return createElement("div", WRAP_PROPS, drawn);
+  }
+  return cachedMarkdownDrawing(source, open, drawMarkdown);
 }

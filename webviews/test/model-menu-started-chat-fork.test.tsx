@@ -1,12 +1,12 @@
-// Leo 2026-10-22: "why did you guys even remove the fucking harness model picker in the first place
-// down here?", "the harnes picker exists but it's ass and it's not per-account available...?" and
+// Leo 2026-10-22: "why did you guys even remove the harness model picker in the first place
+// down here?", "the harnes picker exists but it's bad and it's not per-account available...?" and
 // "need to be able to switch to different harnesses, can expose as fork". A started chat's model
 // menu keeps the New Tab's harness rail, and each launch configuration is a distinct, readable
 // harness entry rather than a Profile submenu. Leo 2026-11-06: "Everybody wants to see the models"
 // ... "it should only need to necessarily fork when you enter a message on that new model": every
 // harness the chat can fork to lists its models; a pick of one is held (forkHold.ts) and the next
 // message forks. Leo 2026-11-11: "if i switch to a different model in a chat, it should just be able
-// to seamlesly within the same pane do stuff and stop asking so much bullshit ... across any and all
+// to seamlesly within the same pane do stuff and stop asking so much nonsense ... across any and all
 // conditions of workspaces/folders/models/provides/harnesses": that fork happens in the same pane,
 // with no review or question (App.tsx `chat.switchModel`). The real composer, catalog and menu, in JSDOM.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
@@ -102,7 +102,7 @@ type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
 /// This Mac's acpmux: the bundled catalog's harnesses, and a second account of Claude Code and of
 /// Codex (their own profiles, as claude-sr2 is, drawing their brand's mark).
 async function acpmuxCatalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const models = (id: string) =>
     BUNDLED_MODEL_CATALOG.harnesses
       .find((harness) => harness.id === id)!
@@ -156,6 +156,7 @@ async function mount(
   fork?: boolean,
   activeHarness = "claude",
   suppliedCatalog?: Snapshot["catalog"],
+  live?: { model: string; listed: string[] },
 ) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
@@ -170,6 +171,16 @@ async function mount(
     const snapshot = chat(catalog, turnCount);
     snapshot.summary!.harness = activeHarness;
     if (activeHarness === "unii") snapshot.summary!.model = "unii/default";
+    if (live) {
+      snapshot.summary!.model = live.model;
+      snapshot.summary!.configOptions!.push({
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: live.model,
+        options: live.listed.map((value) => ({ value, name: value })),
+      });
+    }
     const picker = usePickerCatalog(snapshot.catalog, { harness: activeHarness }, snapshot.sessions);
     return (
       <ComposerPickers
@@ -254,8 +265,8 @@ async function search(text: string) {
   await settle();
 }
 
-// One tab per model family (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL
-// SHOW THESE AS SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR"): a launch
+// One tab per model family (Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll
+// show these as separate harnesses" / "The app server the sr"): a launch
 // configuration or transport of a family is a route on the account card, never a tab.
 const tabNames = () => railTabs().map((tab) => tab.getAttribute("aria-label") ?? "");
 
@@ -393,6 +404,38 @@ test("picking the chat's own model again drops the held pick", async () => {
   expect(forkMark()).toBeNull();
   expect(picked).toEqual([]);
 });
+
+// Austin 2026-12-21: after a look at another model, Opus 5.6 could not be picked back. Claude Code's
+// session listed only the releases its build knew, so the pick was held as a fork of the chat and the
+// chat stayed on Fable 5.2.
+for (const running of ["claude-opus-5-6", "claude-fable-5-2"])
+  test(`a Claude chat on ${running} goes back to a release its session does not list, with no fork`, async () => {
+    const catalog = (await acpmuxCatalog()).map((entry) =>
+      entry.id === "claude"
+        ? {
+            ...entry,
+            kind: "claude-stdio",
+            models: [
+              { id: "claude-opus-5-6", name: "Opus 5.6" },
+              { id: "claude-fable-5-2", name: "Fable 5.2" },
+            ],
+          }
+        : entry,
+    );
+    const { picked } = await mount(1, true, "claude", catalog, {
+      model: running,
+      listed: ["default", "opus", "claude-fable-5-2"],
+    });
+    await open();
+    await showTab("Codex");
+    await click(models()[0]!);
+    expect(await heldHarness()).toBe("codex");
+    await showTab("Claude Code");
+    await click(models().find((row) => nameOf(row) === "Opus 5.6")!);
+    expect(await heldPick()).toBeUndefined();
+    expect(forkMark()).toBeNull();
+    expect(picked).toEqual(running === "claude-opus-5-6" ? [] : ["claude-opus-5-6"]);
+  });
 
 test("a held pick goes with the composer: none comes back when the chat shows again", async () => {
   await mount(1, true);

@@ -156,11 +156,16 @@ export function mergeToolItem(
   const locations = readLocations(update.locations) ?? before?.locations;
   // ACP sends an empty object when an update changes status or output without changing the
   // call's input. Keep the input from the initial call so a draft command never regresses to
-  // the blank/Thinking state after that update.
-  const hasRawInput =
-    update.rawInput !== undefined &&
-    update.rawInput !== null &&
-    !(objectValue(update.rawInput) && Object.keys(update.rawInput).length === 0);
+  // the blank/Thinking state after that update. Antigravity may carry arguments on `args` as well
+  // as (or instead of) `rawInput`.
+  const nonEmptyInput = (value: unknown) =>
+    value !== undefined && value !== null && !(objectValue(value) && Object.keys(value).length === 0);
+  const rawInput = nonEmptyInput(update.rawInput)
+    ? update.rawInput
+    : nonEmptyInput(update.args)
+      ? update.args
+      : undefined;
+  const hasRawInput = rawInput !== undefined;
   // The input's file, from the update that carries the input.
   const input = hasRawInput ? inputPath(update) : before?.inputPath;
   const placed =
@@ -174,7 +179,7 @@ export function mergeToolItem(
     diffs =
       status === "failed"
         ? undefined
-        : (inputDiffs(update.rawInput ?? storedInput(before?.inputSummary), result, input?.canonical) ?? placed);
+        : (inputDiffs(rawInput ?? storedInput(before?.inputSummary), result, input?.canonical) ?? placed);
   }
   return {
     kind: "tool",
@@ -184,14 +189,14 @@ export function mergeToolItem(
       title: String(update.title ?? update.name ?? before?.title ?? callId),
       kind,
       status,
-      inputSummary: hasRawInput ? JSON.stringify(update.rawInput) : before?.inputSummary,
+      inputSummary: hasRawInput ? JSON.stringify(rawInput) : before?.inputSummary,
       output:
         output ||
         formattedOutput(update.rawOutput) ||
         terminalOutput(update, before?.output) ||
         (update.content === undefined ? before?.output : undefined),
-      command: shellCommand(update.rawInput) ?? before?.command,
-      description: callDescription(update.rawInput) ?? before?.description,
+      command: shellCommand(rawInput) ?? before?.command,
+      description: callDescription(rawInput) ?? before?.description,
       exitCode: exitCode(update) ?? before?.exitCode,
       startedAt: before?.startedAt ?? at,
       endedAt: before?.endedAt ?? (ended ? at : undefined),

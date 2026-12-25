@@ -84,31 +84,39 @@ export function useBesideStack(
     // Read once per stack: an arm changes with a reload (the gallery's arm, the debug key).
     const arm = experimentArm(dockBand);
     const surfaces = () => dock.querySelectorAll<HTMLElement>(`:scope > .acpmux-running-tray, .acpmux-composer-box`);
+    let lastSeeThrough: boolean | undefined;
+    const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
     const paint = () => {
       const box = view.getBoundingClientRect();
       const stack = dock.getBoundingClientRect();
       // A stack in the flow under the view (or with no box) reaches over no row.
       const over = stack.height > 0 && stack.top < box.bottom;
-      const placed = over
-        ? [...surfaces()]
-            .filter((surface) => !surface.classList.contains(ghostClass))
-            .map((surface) => {
-              const rect = surface.getBoundingClientRect();
-              const style = getComputedStyle(surface);
-              return {
-                left: rect.left - box.left,
-                top: rect.top - box.top,
-                right: rect.right - box.left,
-                bottom: Math.min(rect.bottom, box.bottom) - box.top,
-                radiusLeft: Number.parseFloat(style.borderTopLeftRadius) || 0,
-                radiusRight: Number.parseFloat(style.borderTopRightRadius) || 0,
-                card: surface.classList.contains("acpmux-composer-box"),
-              };
-            })
-        : [];
+      let cardStyle: CSSStyleDeclaration | undefined;
+      const placed: Parameters<typeof besideMask>[0][number][] = [];
+      if (over) {
+        for (const surface of surfaces()) {
+          if (surface.classList.contains(ghostClass)) continue;
+          const rect = surface.getBoundingClientRect();
+          const style = getComputedStyle(surface);
+          const isCard = surface.classList.contains("acpmux-composer-box");
+          if (isCard && !cardStyle) cardStyle = style;
+          placed.push({
+            left: rect.left - box.left,
+            top: rect.top - box.top,
+            right: rect.right - box.left,
+            bottom: Math.min(rect.bottom, box.bottom) - box.top,
+            radiusLeft: Number.parseFloat(style.borderTopLeftRadius) || 0,
+            radiusRight: Number.parseFloat(style.borderTopRightRadius) || 0,
+            card: isCard,
+          });
+        }
+      }
       const seeThrough = experimentSwitchOn(SEE_THROUGH_DOCK);
       // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
-      dock.toggleAttribute("data-see-through", seeThrough);
+      if (seeThrough !== lastSeeThrough) {
+        lastSeeThrough = seeThrough;
+        dock.toggleAttribute("data-see-through", seeThrough);
+      }
       const asks = over && seeThrough ? dock.querySelector<HTMLElement>(ASKS) : null;
       let band: ReturnType<typeof bandMask>;
       if (asks) {
@@ -155,10 +163,15 @@ export function useBesideStack(
       // Spectrum). An opaque window's card blurs nothing (composerStates.css `--glass-backdrop: none`)
       // and Reduce Transparency draws it solid: under them the rows read sharp through the prompt, so
       // the band stays as it ships (test/agent-pane-dock-band.test.ts).
-      const card = dock.querySelector<HTMLElement>(".acpmux-composer-box");
       const frosts = (() => {
-        if (arm === "shipped" || !card) return false;
-        const style = getComputedStyle(card);
+        if (arm === "shipped" || placed.length === 0) return false;
+        const style =
+          cardStyle ??
+          (() => {
+            const card = dock.querySelector<HTMLElement>(".acpmux-composer-box");
+            return card ? getComputedStyle(card) : undefined;
+          })();
+        if (!style) return false;
         const blur = style.backdropFilter || style.getPropertyValue("-webkit-backdrop-filter");
         return !!blur && blur !== "none";
       })();
@@ -167,12 +180,14 @@ export function useBesideStack(
         noticeMask,
       );
       const values = [mask?.images, mask?.sizes, mask?.positions];
-      VARIABLES.forEach((name, at) => {
+      for (let at = 0; at < VARIABLES.length; at += 1) {
         const value = values[at];
-        if (value === (view.style.getPropertyValue(name) || undefined)) return;
+        if (value === writtenVars[at]) continue;
+        writtenVars[at] = value;
+        const name = VARIABLES[at]!;
         if (value) view.style.setProperty(name, value);
         else view.style.removeProperty(name);
-      });
+      }
     };
     let frame = 0;
     const nextFrame = () => {
@@ -213,7 +228,12 @@ export function useBesideStack(
     dock.addEventListener("animationend", settled);
     dock.addEventListener("transitionend", settled);
     // The asks stack scrolls inside its own height in a short pane: its parts move with no size changing.
-    dock.addEventListener("scroll", nextFrame, true);
+    // Ignore composer textarea and popup scrolls inside the dock.
+    const onDockScroll = (event: Event) => {
+      const asks = dock.querySelector<HTMLElement>(ASKS);
+      if (asks && event.target instanceof Node && asks.contains(event.target)) nextFrame();
+    };
+    dock.addEventListener("scroll", onDockScroll, { capture: true, passive: true });
     // The person flips See-Through Dock in Settings: the mask follows at once.
     const unsubscribeSwitches = subscribeExperimentSwitches(nextFrame);
     // The stack's ancestors (the scroller writes its own mask variables, so it is never one here).
@@ -234,7 +254,7 @@ export function useBesideStack(
       if (frame) cancelAnimationFrame(frame);
       dock.removeEventListener("animationend", settled);
       dock.removeEventListener("transitionend", settled);
-      dock.removeEventListener("scroll", nextFrame, true);
+      dock.removeEventListener("scroll", onDockScroll, true);
       unsubscribeSwitches();
       dock.removeAttribute("data-see-through");
       document.removeEventListener("animationend", ancestorSettled);

@@ -229,9 +229,9 @@ import Testing
         // guard refuses local and plain-http URLs outright, cached or not (70976f18493).
         let art = try #require(URL(string: "https://cover-\(UUID().uuidString).invalid/cover.png"))
         let media = BrowserMediaState(title: "Weightless", artworkURL: art, isPlaying: true, position: 60, duration: 480)
-        let source = BrowserTabsNowPlaying()
+        let source = BrowserTabsNowPlaying(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause, previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next, pictureInPicture: BrowserMediaStrings.pictureInPicture, exitPictureInPicture: BrowserMediaStrings.exitPictureInPicture, reveal: BrowserMediaStrings.goToTab))
         source.artworkRetry = .milliseconds(200)
-        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tab: { _ in tab })
+        source.follow(sessions: { [NowPlayingSession(tab: tab.id, media: media)] }, tabURL: { _ in .some(tab.state.url) }, sendMedia: { _, cmd in await tab.media(cmd) }, fetchArtwork: { _, url in await tab.fetchFavicon(url) })
         // Read the way the card is fed: the model reads the source again only when it changes.
         let model = SidebarModel()
         let following = model.followNowPlaying(source, enabled: { true })
@@ -259,7 +259,12 @@ import Testing
         }
         #expect(same(h.card.titleLabel.textColor, primary), "the title is \(String(describing: h.card.titleLabel.textColor)), not the theme's text \(primary)")
         #expect(same(h.card.artistLabel.textColor, secondary), "the artist is not the theme's secondary text \(secondary)")
-        #expect(h.card.subviews.first is CardSurfaceView, "the card is not on the sidebar cards' surface")
+        let surface = try #require(h.card.subviews.first as? CardSurfaceView, "the card is not on the sidebar cards' surface")
+        #expect(surface.takesThemeTint, "the Now Playing card surface is unthemed gray instead of taking the theme tint")
+        surface.updateLayer()
+        let tint = scope.perform { Palette.glassTint.withAlphaComponent(CardSurfaceView.style.look(isDark: surface.themeTokens.isDark).veil.alpha) }
+        let fill = surface.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))
+        #expect(same(fill, tint), "the Now Playing card surface fill \(String(describing: fill)) is not the theme's glass tint \(tint)")
     }
 
     @Test func nothingOnTheCardMovesUnderReduceMotion() throws {

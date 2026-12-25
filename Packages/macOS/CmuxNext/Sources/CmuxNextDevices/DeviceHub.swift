@@ -101,6 +101,11 @@ public final class DeviceHub {
     @ObservationIgnored public var listDeadline: Duration = .seconds(20)
     /// The pause before a failed device-list read is tried again.
     @ObservationIgnored public var listRetryDelay: Duration = .seconds(10)
+    /// Least time between device-list reads started by `devices.changed` pushes: bursts share one trailing read.
+    @ObservationIgnored public var devicesPushInterval: Duration = .seconds(15)
+    @ObservationIgnored let devicesPushWindow: DemandTimer
+    @ObservationIgnored var devicesChangedInWindow = false
+    @ObservationIgnored var devicesPushTask: Task<Void, Never>?
     /// Relays this device saved that no listing has shown yet (kept from pruning).
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
@@ -116,7 +121,8 @@ public final class DeviceHub {
     public init(client: DeviceHubClient, socket: DeviceHubSocket? = nil, secrets: any RelaySecretStore, deviceName: String,
                 platform: DevicePlatform = .macos, machineKey: String? = nil, appId: String? = nil,
                 renewIdentity: (@Sendable () throws -> DeviceIdentity)? = nil,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() },
+                devicesPushClock: any Clock<Duration> = ContinuousClock()) {
         self.client = client
         self.socket = socket ?? DeviceHubSocket(connector: URLSessionDeviceHubConnector(client: client))
         vault = RelaySecretVault(store: secrets)
@@ -126,6 +132,7 @@ public final class DeviceHub {
         self.appId = appId
         self.renewIdentity = renewIdentity
         self.now = now
+        devicesPushWindow = DemandTimer(owner: "device-hub.devices-push", clock: devicesPushClock)
         // An assignment in `init` runs no `didSet`: the derived state starts from the list as it is.
         updateDerived()
     }
@@ -154,9 +161,16 @@ public final class DeviceHub {
 
     /// The user's other devices, one per physical device (``DeviceList``): this Mac's other builds and
     /// a Mac's stale records are not listed again (Leo, 2026-11-16: the same Mac listed two and three times).
-    public var otherDevices: [HubDevice] {
+    public var otherDevices: [HubDevice] { otherDevices(excludingCloud: nil) }
+
+    /// Omit an entire machine when one of its screen registrations belongs to Cloud.
+    /// Keep the hub records intact for connections made through the Cloud picker.
+    public func otherDevices(excludingCloud ids: Set<String>?) -> [HubDevice] {
         let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return deviceList.others.compactMap { byID[$0.id] }
+        return deviceList.others.compactMap { machine in
+            if let ids, machine.ids.contains(where: { ids.contains($0) || byID[$0]?.kind == "cloud" }) { return nil }
+            return byID[machine.id]
+        }
     }
 
     /// Every hub record of the device `id` lists as (``otherDevices``), `id` first; just `id` when unknown.
@@ -276,7 +290,7 @@ public final class DeviceHub {
             return
         }
         listTask?.cancel()
-        listTask = Task { [weak self] in await self?.readListUntilListed(run: run) } // task-owner: stopSocket cancels it
+        listTask = nil
         let socket = self.socket, hub = WeakHub(hub: self)
         socketTask = Task {
             await socket.run { event in
@@ -286,6 +300,9 @@ public final class DeviceHub {
         // The list over HTTP now, not only once the socket connects: a socket that never connects
         // left This Mac undrawn and the page at "Loading your devices…" (CMUX-13, as the shared hub does).
         await refreshDevices()
+        if run == generation, !devicesListed {
+            listTask = Task { [weak self] in await self?.readListUntilListed(run: run) } // task-owner: stopSocket cancels it
+        }
     }
 
     /// Signed out: closes the socket and forgets the account and every record.
@@ -344,6 +361,7 @@ public final class DeviceHub {
     private func stopSocket() -> Task<Void, Never>? {
         listTask?.cancel()
         listTask = nil
+        cancelDevicesPushWindow()
         let task = socketTask
         task?.cancel()
         socketTask = nil
@@ -372,7 +390,7 @@ public final class DeviceHub {
         if push != .pong { pushCount += 1 }
         switch push {
         case .devicesChanged:
-            await refreshDevices()
+            await handleDevicesChangedPush()
         case let .permissionsChanged(host):
             await refreshPermissions(host: host ?? identity.id)
         case .relaysChanged:
@@ -388,7 +406,7 @@ public final class DeviceHub {
             onSessionPush?(push)
         case let .sessionDenied(id), let .sessionRevoked(id, _), let .sessionEnded(id, _, _):
             pendingRequests.removeAll { $0.id == id }
-            tickets[id] = nil
+            if tickets[id] != nil { tickets[id] = nil }
             onSessionPush?(push)
         case .pong, .unknown:
             break
@@ -402,6 +420,7 @@ public final class DeviceHub {
     /// to every other device, read from each host's permission list.
     public func refreshAll() async {
         await refreshMe()
+        armDevicesPushWindow()
         await refreshDevices()
         for host in permissionHosts { await refreshPermissions(host: host) }
         await refreshRelays()
@@ -426,19 +445,6 @@ public final class DeviceHub {
 
     public func refreshMe() async {
         await load { try await $0.me() } into: { hub, value in hub.me = value }
-    }
-
-    /// Reads the list now, and again after each failure, until one read succeeds: the socket's connect is
-    /// not the only way to a list (a socket that never connects left Your Devices on "Loading" for good).
-    private func readListUntilListed(run: Int) async {
-        var backoff = Backoff(initial: listRetryDelay, maximum: max(listRetryDelay, .seconds(60)))
-        // wakeup-allow: each failed read awaits Backoff.wait; ends on a listed read, cancel or a new run.
-        while !Task.isCancelled, run == generation, !devicesListed {
-            await refreshDevices()
-            guard !devicesListed, !Task.isCancelled else { return }
-            // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
-            do { try await backoff.wait(owner: "device-hub.list-retry") } catch { return }
-        }
     }
 
     /// `body`, or `DeviceHubError.transport` when it has not answered by `deadline`.
@@ -600,7 +606,7 @@ public final class DeviceHub {
 
     public func endSession(_ id: String, reason: String) async throws {
         try await perform { try await $0.endSession(id, reason: reason) }
-        tickets[id] = nil
+        if tickets[id] != nil { tickets[id] = nil }
     }
 
     /// Fresh cmux relay credentials for a session (paid plan; else empty).
@@ -652,7 +658,7 @@ public final class DeviceHub {
         try await perform { try await $0.deleteRelay(id) }
         guard run == generation else { throw DeviceHubError.transport("device hub stopped") }
         savedNotListed.remove(id)
-        openedSecrets[id] = nil
+        if openedSecrets[id] != nil { openedSecrets[id] = nil }
         relays.removeAll { $0.id == id }
         await vault.remove(relayID: id)
         guard run == generation else { throw DeviceHubError.transport("device hub stopped") }

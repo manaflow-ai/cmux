@@ -5,6 +5,7 @@
 #   Contents/Library/LaunchDaemons/com.cmux.server.helper.plist
 #   Contents/Library/LaunchAgents/com.cmux.server.plist     the server (`cmux host run`)
 #   Contents/Library/LaunchAgents/com.cmux.launch-preread.plist  the login-time pre-read (stamp_preread)
+#   Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist  starting cmux from a phone (stamp_standby)
 #
 # Two modes:
 #   bundle-server-helper.sh                 Xcode phase "Bundle server helper": compiles the
@@ -56,133 +57,169 @@ export LC_ALL=C
 # $2 = "build" (the Xcode phase): a Release build is built as com.cmuxterm.app and
 # may still become NIGHTLY or RC, so it keeps the jobs; only the signing stamp
 # (no $2) drops them from a stable bundle.
+# Writes or removes all four launchd plists in a single python3 -I call using
+# stdlib plistlib (byte-for-byte identical to Apple XML1 plutil output and
+# cmux-server-core's golden app-service-agent.plist), replacing ~41 sequential
+# plutil forks and ~41 disk read-parse-write round-trips per build/signing pass.
+# Unchanged plists are left untouched to preserve mtimes on warm rebuilds.
 stamp() {
-  local app="$1" phase="${2:-sign}" contents bundle_id drop=0
-  contents="$app/Contents"
-  # The Xcode phase uses the build's own bundle id: Xcode may write the
-  # processed Info.plist after the script phases (a rebuild of an existing
-  # tag found none). Signing reads the final id from the finished bundle.
-  if [[ "$phase" == "build" && -n "${PRODUCT_BUNDLE_IDENTIFIER:-}" ]]; then
-    bundle_id="$PRODUCT_BUNDLE_IDENTIFIER"
-  else
-    bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$contents/Info.plist")"
-  fi
-  [[ "$bundle_id" == "com.cmuxterm.app" && "$phase" != "build" ]] && drop=1
-  if [[ "$drop" == 0 && ! "$bundle_id" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$ ]]; then
-    echo "error: bundle-server-helper: bundle id '$bundle_id' is not a plain reverse-DNS name" >&2
-    return 1
-  fi
-  stamp_helper "$contents" "$bundle_id" "$drop"
-  stamp_agent "$contents" "$bundle_id" "$drop"
-  stamp_preread "$contents" "$bundle_id"
-}
+  local app="$1" phase="${2:-sign}"
+  python3 -I - "$app" "$phase" "${PRODUCT_BUNDLE_IDENTIFIER:-}" <<'PY'
+import os
+import plistlib
+import re
+import sys
 
-# Starts a plist at $1.tmp with Label $2, BundleProgram $3 (relative to the app
-# bundle, as SMAppService requires) and AssociatedBundleIdentifiers [$4].
-plist_begin() {
-  plutil -create xml1 "$1.tmp"
-  plutil -insert Label -string "$2" "$1.tmp"
-  plutil -insert BundleProgram -string "$3" "$1.tmp"
-  plutil -insert AssociatedBundleIdentifiers -array "$1.tmp"
-  plutil -insert AssociatedBundleIdentifiers -string "$4" -append "$1.tmp"
-  plutil -insert ProgramArguments -array "$1.tmp"
-}
+app, phase, env_bundle_id = sys.argv[1], sys.argv[2], sys.argv[3]
+contents = os.path.join(app, "Contents")
 
-plist_commit() {
-  plutil -lint "$1.tmp" >/dev/null
-  mv -f "$1.tmp" "$1"
-}
+if phase == "build" and env_bundle_id:
+    bundle_id = env_bundle_id
+else:
+    info_path = os.path.join(contents, "Info.plist")
+    with open(info_path, "rb") as f:
+        info = plistlib.load(f)
+    bundle_id = info.get("CFBundleIdentifier")
+    if not isinstance(bundle_id, str) or not bundle_id:
+        sys.stderr.write(f"error: bundle-server-helper: CFBundleIdentifier missing in {info_path}\n")
+        raise SystemExit(1)
 
-stamp_helper() {
-  local contents="$1" bundle_id="$2" drop="$3" helper plist label
-  helper="$contents/Resources/libexec/cmux-server-helper"
-  plist="$contents/Library/LaunchDaemons/com.cmux.server.helper.plist"
-  if [[ "$drop" == 1 || ! -e "$helper" ]]; then
-    rm -f "$helper" "$plist"
-    rmdir "$contents/Library/LaunchDaemons" 2>/dev/null || true
-    echo "bundle-server-helper: no server helper in $bundle_id"
-    return 0
-  fi
-  label="$bundle_id.server-helper"
-  mkdir -p "$(dirname "$plist")"
-  plist_begin "$plist" "$label" "Contents/Resources/libexec/cmux-server-helper" "$bundle_id"
-  plutil -insert ProgramArguments -string "cmux-server-helper" -append "$plist.tmp"
-  plutil -insert ProgramArguments -string "--app" -append "$plist.tmp"
-  plutil -insert ProgramArguments -string "$bundle_id" -append "$plist.tmp"
-  plutil -insert MachServices -dictionary "$plist.tmp"
-  plutil -insert "MachServices.${label//./\\.}" -bool YES "$plist.tmp"
-  plist_commit "$plist"
-  echo "bundle-server-helper: $label"
-}
+drop = (bundle_id == "com.cmuxterm.app" and phase != "build")
+if not drop and not re.match(r"^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$", bundle_id):
+    sys.stderr.write(
+        f"error: bundle-server-helper: bundle id '{bundle_id}' is not a plain reverse-DNS name\n"
+    )
+    raise SystemExit(1)
 
-stamp_agent() {
-  local contents="$1" bundle_id="$2" drop="$3" program="Contents/Resources/bin/cmux" plist label
-  plist="$contents/Library/LaunchAgents/com.cmux.server.plist"
-  if [[ "$drop" == 1 || ! -f "${contents%/Contents}/$program" ]]; then
-    rm -f "$plist"
-    rmdir "$contents/Library/LaunchAgents" 2>/dev/null || true
-    echo "bundle-server-helper: no server agent in $bundle_id"
-    return 0
-  fi
-  label="$bundle_id.server"
-  mkdir -p "$(dirname "$plist")"
-  plist_begin "$plist" "$label" "$program" "$bundle_id"
-  plutil -insert ProgramArguments -string "$program" -append "$plist.tmp"
-  plutil -insert ProgramArguments -string host -append "$plist.tmp"
-  plutil -insert ProgramArguments -string run -append "$plist.tmp"
-  # The mode is an argument: launchd passes a plist environment to every child
-  # of the job, including the user's shells.
-  plutil -insert ProgramArguments -string --mode -append "$plist.tmp"
-  plutil -insert ProgramArguments -string user -append "$plist.tmp"
-  plutil -insert RunAtLoad -bool YES "$plist.tmp"
-  # Restart only after a failure: a clean exit (the host was disabled) stays
-  # down. ThrottleInterval spaces restarts of a failing binary.
-  plutil -insert KeepAlive -dictionary "$plist.tmp"
-  plutil -insert KeepAlive.SuccessfulExit -bool NO "$plist.tmp"
-  plutil -insert ThrottleInterval -integer 10 "$plist.tmp"
-  # Standard, not Background: the job hosts the user's terminals and app
-  # servers, which must not run under background CPU and I/O limits. Same as
-  # cmux-server-core's app_service_agent_plist, which writes this plist byte for
-  # byte (golden: cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist).
-  plutil -insert ProcessType -string Standard "$plist.tmp"
-  plist_commit "$plist"
-  echo "bundle-server-helper: $label"
-}
 
-# The login-time pre-read (app.backgroundReady = warmAtLogin, off by default):
-# Contents/Library/LaunchAgents/com.cmux.launch-preread.plist runs the bundled
-# Contents/Resources/bin/cmux-launch-preread (placed by "Bundle cmux-tui")
-# once at load, which is login once the app registered it
-# (BackgroundReadyPrereadAgent, only while the setting says so). It reads the
-# app's code into the page cache, bounded by bytes and time, and exits, so
-# no KeepAlive: nothing stays running. Background CPU and low-priority I/O,
-# and Nice, so it never competes with the person's own login. Label
-# `<bundle id>.launch-preread` (cmux-background-ready's preread_agent_label):
-# each build has its own. Every channel carries it when the reader is
-# bundled (it is opt-in, so stable too); a bundle without the reader gets no
-# plist and the app reports the pre-read is not in this build. No
-# StandardOutPath: the reader writes its one line to the system log too.
-stamp_preread() {
-  local contents="$1" bundle_id="$2" program="Contents/Resources/bin/cmux-launch-preread" plist label
-  plist="$contents/Library/LaunchAgents/com.cmux.launch-preread.plist"
-  if [[ ! -f "${contents%/Contents}/$program" ]]; then
-    rm -f "$plist"
-    rmdir "$contents/Library/LaunchAgents" 2>/dev/null || true
-    echo "bundle-server-helper: no launch pre-read in $bundle_id"
-    return 0
-  fi
-  label="$bundle_id.launch-preread"
-  mkdir -p "$(dirname "$plist")"
-  plist_begin "$plist" "$label" "$program" "$bundle_id"
-  plutil -insert ProgramArguments -string "$program" -append "$plist.tmp"
-  plutil -insert RunAtLoad -bool YES "$plist.tmp"
-  plutil -insert ProcessType -string Background "$plist.tmp"
-  plutil -insert LowPriorityIO -bool YES "$plist.tmp"
-  plutil -insert Nice -integer 10 "$plist.tmp"
-  plist_commit "$plist"
-  echo "bundle-server-helper: $label"
-}
+def remove_if_exists(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
+
+def rmdir_if_empty(path: str) -> None:
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+def write_plist_if_changed(path: str, payload: dict) -> None:
+    data = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=True)
+    try:
+        if not os.path.islink(path):
+            with open(path, "rb") as f:
+                if f.read() == data:
+                    return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+daemons_dir = os.path.join(contents, "Library", "LaunchDaemons")
+agents_dir = os.path.join(contents, "Library", "LaunchAgents")
+
+# 1. Server helper LaunchDaemon (DEV and NIGHTLY only; stable drops it at sign).
+helper_bin = os.path.join(contents, "Resources", "libexec", "cmux-server-helper")
+helper_plist = os.path.join(daemons_dir, "com.cmux.server.helper.plist")
+if drop or not os.path.exists(helper_bin):
+    remove_if_exists(helper_bin)
+    remove_if_exists(helper_plist)
+    rmdir_if_empty(daemons_dir)
+    print(f"bundle-server-helper: no server helper in {bundle_id}")
+else:
+    label = f"{bundle_id}.server-helper"
+    write_plist_if_changed(
+        helper_plist,
+        {
+            "Label": label,
+            "BundleProgram": "Contents/Resources/libexec/cmux-server-helper",
+            "AssociatedBundleIdentifiers": [bundle_id],
+            "ProgramArguments": ["cmux-server-helper", "--app", bundle_id],
+            "MachServices": {label: True},
+        },
+    )
+    print(f"bundle-server-helper: {label}")
+
+# 2. Server LaunchAgent (DEV and NIGHTLY only; requires bundled bin/cmux).
+server_program = "Contents/Resources/bin/cmux"
+server_plist = os.path.join(agents_dir, "com.cmux.server.plist")
+if drop or not os.path.isfile(os.path.join(app, server_program)):
+    remove_if_exists(server_plist)
+    rmdir_if_empty(agents_dir)
+    print(f"bundle-server-helper: no server agent in {bundle_id}")
+else:
+    label = f"{bundle_id}.server"
+    write_plist_if_changed(
+        server_plist,
+        {
+            "Label": label,
+            "BundleProgram": server_program,
+            "AssociatedBundleIdentifiers": [bundle_id],
+            "ProgramArguments": [server_program, "host", "run", "--mode", "user"],
+            "RunAtLoad": True,
+            "KeepAlive": {"SuccessfulExit": False},
+            "ThrottleInterval": 10,
+            "ProcessType": "Standard",
+        },
+    )
+    print(f"bundle-server-helper: {label}")
+
+# 3. Login-time pre-read LaunchAgent (every channel when reader is bundled).
+preread_program = "Contents/Resources/bin/cmux-launch-preread"
+preread_plist = os.path.join(agents_dir, "com.cmux.launch-preread.plist")
+if not os.path.isfile(os.path.join(app, preread_program)):
+    remove_if_exists(preread_plist)
+    rmdir_if_empty(agents_dir)
+    print(f"bundle-server-helper: no launch pre-read in {bundle_id}")
+else:
+    label = f"{bundle_id}.launch-preread"
+    write_plist_if_changed(
+        preread_plist,
+        {
+            "Label": label,
+            "BundleProgram": preread_program,
+            "AssociatedBundleIdentifiers": [bundle_id],
+            "ProgramArguments": [preread_program],
+            "RunAtLoad": True,
+            "ProcessType": "Background",
+            "LowPriorityIO": True,
+            "Nice": 10,
+        },
+    )
+    print(f"bundle-server-helper: {label}")
+
+# 4. Mobile standby LaunchAgent (every channel when cmux-mobile-host is bundled).
+standby_program = "Contents/Resources/bin/cmux-mobile-host"
+standby_plist = os.path.join(agents_dir, "com.cmux.mobile-standby.plist")
+if not os.path.isfile(os.path.join(app, standby_program)):
+    remove_if_exists(standby_plist)
+    rmdir_if_empty(agents_dir)
+    print(f"bundle-server-helper: no mobile standby helper in {bundle_id}")
+else:
+    label = f"{bundle_id}.mobile-standby"
+    write_plist_if_changed(
+        standby_plist,
+        {
+            "Label": label,
+            "BundleProgram": standby_program,
+            "AssociatedBundleIdentifiers": [bundle_id],
+            "ProgramArguments": [standby_program, "standby", "--bundle-id", bundle_id],
+            "RunAtLoad": True,
+            "KeepAlive": {"SuccessfulExit": False},
+            "ThrottleInterval": 10,
+            "ProcessType": "Background",
+        },
+    )
+    print(f"bundle-server-helper: {label}")
+PY
+}
 if [[ "${1:-}" == "--stamp" ]]; then
   stamp "${2:?usage: bundle-server-helper.sh --stamp <app>}"
   exit 0
@@ -193,7 +230,16 @@ helper="$app/Contents/Resources/libexec/cmux-server-helper"
 
 root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 sources="$root/Packages/macOS/CmuxNext/Sources"
-work="${TARGET_TEMP_DIR:-$(mktemp -d)}/server-helper"
+
+
+if [[ -n "${TARGET_TEMP_DIR:-}" ]]; then
+  work="$TARGET_TEMP_DIR/server-helper"
+else
+  tmp_work_root="$(mktemp -d)"
+  trap 'rm -rf "$tmp_work_root"' EXIT
+  work="$tmp_work_root/server-helper"
+fi
+mkdir -p "$work"
 min_macos="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 optimize="-O"
 [[ "${CONFIGURATION:-Debug}" == "Debug" ]] && optimize="-Onone"
@@ -207,37 +253,85 @@ swift_flags=(
 )
 
 archs="${ARCHS:-$(uname -m)}"
-slices=()
-for arch in $archs; do
-  out="$work/$arch"
-  rm -rf "$out"
-  mkdir -p "$out"
-  target="$arch-apple-macos$min_macos"
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
-    -module-name CmuxNextCompat -emit-module -emit-module-path "$out/CmuxNextCompat.swiftmodule" \
-    -emit-library -static -o "$out/libCmuxNextCompat.a" \
-    "$sources"/CmuxNextCompat/Mutex.swift
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
-    -I "$out" \
-    -module-name CmuxNextServerHelper -emit-module -emit-module-path "$out/CmuxNextServerHelper.swiftmodule" \
-    -emit-library -static -o "$out/libCmuxNextServerHelper.a" \
-    "$sources"/CmuxNextServerHelper/*.swift
-  xcrun swiftc "${swift_flags[@]}" -target "$target" -module-name cmux_server_helper \
-    -I "$out" -L "$out" -lCmuxNextServerHelper -lCmuxNextCompat \
-    -o "$out/cmux-server-helper" "$sources/CmuxNextServerHelperDaemon/main.swift"
-  slices+=("$out/cmux-server-helper")
-done
+swiftc_ver="$(xcrun swiftc --version 2>&1 || true)"
+sdk_ver="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || true)"
+build_key="$(
+  python3 -I - "$archs" "$min_macos" "$optimize" "${BASH_SOURCE[0]}" "$swiftc_ver" "$sdk_ver" "$sources" <<'PY'
+import glob
+import hashlib
+import os
+import sys
 
-mkdir -p "$(dirname "$helper")"
-rm -f "$helper"
-if [[ "${#slices[@]}" -eq 1 ]]; then
-  cp "${slices[0]}" "$helper"
-else
-  lipo -create -output "$helper" "${slices[@]}"
+archs, min_macos, optimize, script_path, swiftc_ver, sdk_ver, sources = sys.argv[1:8]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+h = hashlib.sha256()
+h.update(
+    f"v1\narchs={archs}\nmin={min_macos}\nopt={optimize}\nscript={sha_file(script_path)}\n".encode()
+)
+if swiftc_ver:
+    h.update((swiftc_ver + "\n").encode())
+if sdk_ver:
+    h.update((sdk_ver + "\n").encode())
+h.update(f"compat={sha_file(os.path.join(sources, 'CmuxNextCompat', 'Mutex.swift'))}\n".encode())
+for path in sorted(glob.glob(os.path.join(sources, "CmuxNextServerHelper", "*.swift"))):
+    h.update(f"helper={os.path.basename(path)}:{sha_file(path)}\n".encode())
+h.update(f"daemon={sha_file(os.path.join(sources, 'CmuxNextServerHelperDaemon', 'main.swift'))}\n".encode())
+print(h.hexdigest())
+PY
+)"
+cached_bin="$work/cmux-server-helper-$build_key"
+if [[ ! -f "$cached_bin" ]]; then
+  rm -f "$work"/cmux-server-helper-*
+  slices=()
+  for arch in $archs; do
+    out="$work/$arch"
+    rm -rf "$out"
+    mkdir -p "$out"
+    target="$arch-apple-macos$min_macos"
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
+      -module-name CmuxNextCompat -emit-module -emit-module-path "$out/CmuxNextCompat.swiftmodule" \
+      -emit-library -static -o "$out/libCmuxNextCompat.a" \
+      "$sources"/CmuxNextCompat/Mutex.swift
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
+      -I "$out" \
+      -module-name CmuxNextServerHelper -emit-module -emit-module-path "$out/CmuxNextServerHelper.swiftmodule" \
+      -emit-library -static -o "$out/libCmuxNextServerHelper.a" \
+      "$sources"/CmuxNextServerHelper/*.swift
+    xcrun swiftc "${swift_flags[@]}" -target "$target" -module-name cmux_server_helper \
+      -I "$out" -L "$out" -lCmuxNextServerHelper -lCmuxNextCompat \
+      -o "$out/cmux-server-helper" "$sources/CmuxNextServerHelperDaemon/main.swift"
+    slices+=("$out/cmux-server-helper")
+  done
+  staged_bin="$cached_bin.tmp.$$"
+  if [[ "${#slices[@]}" -eq 1 ]]; then
+    cp "${slices[0]}" "$staged_bin"
+  else
+    lipo -create -output "$staged_bin" "${slices[@]}"
+  fi
+  chmod 0755 "$staged_bin"
+  mv -f "$staged_bin" "$cached_bin"
 fi
-chmod 0755 "$helper"
 
-if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
-  codesign --force --options runtime --identifier cmux-server-helper --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper" >/dev/null
+bundle_key="v2|${build_key}|${helper}|${CODE_SIGNING_ALLOWED:-YES}|${EXPANDED_CODE_SIGN_IDENTITY:-}"
+bundle_stamp="$work/bundle-helper.stamp"
+if [[ ! -x "$helper" || ! -f "$bundle_stamp" || "$(cat "$bundle_stamp" 2>/dev/null || true)" != "$bundle_key" ]]; then
+  rm -f "$bundle_stamp"
+  mkdir -p "$(dirname "$helper")"
+  rm -f "$helper"
+  cp -c "$cached_bin" "$helper" 2>/dev/null || cp "$cached_bin" "$helper"
+  chmod 0755 "$helper"
+  if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --identifier cmux-server-helper --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$helper" >/dev/null
+  fi
+  printf '%s\n' "$bundle_key" > "$bundle_stamp.tmp.$$" && mv -f "$bundle_stamp.tmp.$$" "$bundle_stamp"
 fi
 stamp "$app" build

@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
 import os
@@ -102,6 +101,8 @@ extension CEFRuntime {
             // AFTER_CREATED of the popup's tab carries its URL, disposition
             // and gesture (the shim's pending popups).
             break
+        case .linkTabCreatedBy(let browser, let created):
+            orphans.linkOpened(browser: browser, created: created)
         case .chromeCommand(let browser, let command):
             chromeWindowCommandBlocked(command, browser: browser)
         case .beforeClose(let browser):
@@ -120,9 +121,16 @@ extension CEFRuntime {
             evaluationAnswered(token: token, CEFEvaluationResult(status: status, text: value))
         case .pageDragEnter(let browser, let pathsJSON):
             if let tab = tabsByBrowser[browser], let entered = tab.pageFilesDragged { entered(CEFTab.dragPaths(pathsJSON)) }
-        case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
-            // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
-            answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])
+        case .jsDialog(let browser, let token, let type, let origin, let textJSON):
+            // A page with no tab to ask in never keeps its script waiting: Cancel.
+            if let tab = tabsByBrowser[browser], let question = CEFJSDialogQuestion(type: type, textJSON: textJSON) {
+                tab.jsDialogAsked(question, token: token, origin: origin)
+            } else {
+                _ = shim?.jsDialogReply(token, 0, nil)
+            }
+        case .fileDialog(let browser, let dialogID, let mode, let acceptTypes, let defaultPath):
+            // Only while an agent's file offer stands or in-tree pages are on (`CEFRuntime+FileDialogs`).
+            answerFileDialog(dialogID, mode: mode, acceptTypes: acceptTypes, defaultPath: defaultPath, tab: tabsByBrowser[browser])
         case .devToolsResult(let browser, let messageID, let success, let json):
             let key = CEFDevToolsKey(browser: browser, message: messageID)
             let result: Result<String, any Error> = success ? .success(json) : .failure(BrowserTabError.javaScript(json))
@@ -221,21 +229,22 @@ extension CEFRuntime {
     }
 
     func register(_ tab: CEFTab, browser: Int32) {
-        windowRequests.linkClicks.onGesture = { [weak self] browser, press in
-            guard let tab = self?.tabsByBrowser[browser] else { return }
-            tab.automaticDownloads.userGesture()
-            tab.refusesDownloadsUntilGesture = false
-            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+        if !linkClicksWired {
+            linkClicksWired = true
+            windowRequests.linkClicks.onGesture = { [weak self] browser, press in
+                guard let tab = self?.tabsByBrowser[browser] else { return }
+                tab.automaticDownloads.userGesture(); tab.refusesDownloadsUntilGesture = false; tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            }
+            windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
+            windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         }
-        windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
-        windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
-        tabsByBrowser[browser] = tab
-        drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
+        tabsByBrowser[browser] = tab; if isLiveWebPage(tab) { liveWebPageBrowsers.insert(browser) }
+        let initialURL = tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url; drawOnInput.addressChanged(browser: browser, url: initialURL); if CEFPageRendererGC.isCmuxPage(initialURL), shutdownSequence == nil { pageRendererGC.pageOpened() }
         tab.attach(browser: browser)
         accessibility.attached(browser)
         signInCallbacks.attached(tab)
         // A web page live again keeps (or asks back) the web spare window and page.
-        spareWindow.webPagesChanged(runtime: self)
+        spareWindow.webPageRegistered(runtime: self)
         // An import's unpacked extensions, once the profile has a browser to load them through (after this callback).
         if extensionStores.hasPendingUnpacked(tab.profileID) {
             let profile = tab.profileID
@@ -244,9 +253,9 @@ extension CEFRuntime {
     }
 
     private func browserClosed(_ browser: Int32) {
-        windowRequests.linkClicks.forget(opener: browser)
-        drawOnInput.closed(browser: browser)
+        windowRequests.linkClicks.forget(opener: browser); drawOnInput.closed(browser: browser); liveWebPageBrowsers.remove(browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
+            tab.host.lifecycleTrace.record(tab.id, "chromium-before-close")
             // Read before the close: a closed tab's state is not this page's any more.
             let cmuxPage = CEFPageRendererGC.isCmuxPage(tab.state.url)
             tab.browserDidClose(closesTab: shutdownSequence == nil)
@@ -260,6 +269,7 @@ extension CEFRuntime {
         if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)
         unawaitedDevTools = unawaitedDevTools.filter { $0.key.browser != browser }
+        devToolsFreezes[browser] = nil
         siteReplies.failAll(where: { siteReplyBrowsers[$0] == browser }, with: BrowserTabError.closed)
         failEvaluations(of: browser)
         // The fork counts a browser's window until its destructor, after this close.
@@ -270,6 +280,8 @@ extension CEFRuntime {
     }
 
     private func forkTabEvent(_ kind: CEFForkTabEvent, browser: Int32, window: Int32, value: Int) {
+        // The journal's order of a close: Chromium's tab strip (removed, activated) against BEFORE_CLOSE.
+        if kind == .removed || kind == .activated, let tab = tabsByBrowser[browser] { tab.host.lifecycleTrace.record(tab.id, "chromium-tab-\(kind)") }
         switch kind {
         case .extensionActionsChanged, .inserted, .removed:
             if kind == .inserted { orphans.placeUnplaced(browser: browser, window: window) }
@@ -377,7 +389,7 @@ extension CEFRuntime {
         shim.closeAll()
         pump?.pumpNow()
         shutdownProgressed()
-        if shutdownSequence?.phase != .readyToShutdown {
+        if shutdownSequence?.phase != .readyToShutdown, timeout > .zero {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 shutdownWaiter = continuation
                 shutdownTimeout = Task { @MainActor [weak self] in
@@ -447,7 +459,7 @@ extension CEFShimEvent {
         switch self {
         case .address(let b, _), .title(let b, _), .favicon(let b, _), .loadingState(let b, _, _, _, _),
              .loadStart(let b, _, _), .loadEnd(let b, _), .loadError(let b, _, _, _, _), .progress(let b, _),
-             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _),
+             .fullscreen(let b, _), .findResult(let b, _, _, _), .closeRequested(let b), .popup(let b, _, _, _), .linkTabCreatedBy(let b, _),
              .afterCreated(let b, _, _, _), .beforeClose(let b), .chromeCommand(let b, _), .devToolsResult(let b, _, _, _), .tab(_, let b, _, _),
              .reply(let b, _, _, _), .contextMenu(let b, _, _, _, _, _),
              .devToolsWillOpen(let b), .devToolsOpened(let b, _, _), .devToolsClosed(let b, _),
@@ -455,7 +467,7 @@ extension CEFShimEvent {
              .navigationReroute(let b, _, _), .localFileHandoff(let b, _), .externalURL(let b, _, _), .keyUnhandled(let b, _, _), .installPrompt(let b, _, _), .takeFocus(let b, _),
              .devToolsMessage(let b, _), .authCallback(let b, _), .permissionPrompt(let b, _, _, _), .permissionDismissed(let b, _), .passwordPrompt(let b, _, _), .authPrompt(let b, _, _, _, _),
              .beforeUnloadDialog(let b, _, _), .beforeUnloadDismissed(let b), .pageResource(let b, _, _, _), .pageDragEnter(let b, _),
-             .fileDialog(let b, _, _, _, _),
+             .fileDialog(let b, _, _, _, _), .jsDialog(let b, _, _, _, _), .jsDialogDismissed(let b),
              .pageMessage(let b, _, _, _), .statusMessage(let b, _):
             b
         case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:

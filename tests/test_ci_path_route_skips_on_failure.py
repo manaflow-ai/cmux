@@ -19,12 +19,20 @@ test_ci_self_edit_sweep.py checks the sweep's intended failure behavior.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
 import unittest
 
 import yaml
+
+_YAML_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+def _base_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_BASE_LOADER)
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -39,14 +47,24 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
 from pr_test_lanes import Expression, UNKNOWN, truthy  # noqa: E402
 
 
-# These crate-graph WASM checks (remote-web-wasm and its interop sibling, #66901) deliberately run when routing
-# fails. Pin each site and complete condition so another job or a widened condition is still checked.
+# These sites deliberately run when their router fails: the crate-graph WASM checks (remote-web-wasm and its
+# interop sibling, #66901) and the merge's post-merge jobs below. Pin each site and complete condition so another
+# job or a widened condition is still checked.
 INTENTIONAL_FAIL_OPEN = {
     # The tier rule as cmux-tui-spec.yml spells it, full-ci one-shot clause included (CI_FULL_CI_ONE_SHOT).
     ("cmux-tui-spec.yml", "remote-web-wasm", "changes"):
         "${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-wasm') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_wasm != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}",
     ("cmux-tui-spec.yml", "remote-web-interop", "changes"):
         "${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-interop') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_interop != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}",
+    # The merge's own post-merge work (#71757): each runs once, on the `closed` event of a merged pull request, so no
+    # re-run follows a failed gate and skipping it would drop the work for good (an issue the merge fixes stays open; a
+    # compile that was late at the merge pages no lane and gets no revert). Every gate step is continue-on-error, so
+    # the gate fails only when its job dies, and then the job runs as it did before the gate
+    # (tests/test_next_closes_issues.py, tests/test_merged_before_compile.py pin that read).
+    ("cmux-next-closes-issues.yml", "close", "gate"):
+        "${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}",
+    ("cmux-next-merged-before-compile.yml", "check", "gate"):
+        "${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}",
 }
 
 
@@ -54,10 +72,20 @@ def intentional_fail_open(workflow, job, router, condition):
     return INTENTIONAL_FAIL_OPEN.get((workflow, job, router)) == condition
 
 
-def non_routers(text: str) -> set[str]:
-    doc = yaml.load(text, Loader=yaml.BaseLoader)
-    return NOT_ROUTERS | {name for name, job in doc.get("jobs", {}).items()
+@functools.lru_cache(maxsize=None)
+def _load_repo_workflow(path: str) -> tuple[str, dict]:
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    return text, _base_load_yaml(text) or {}
+
+
+def _non_routers_from_doc(doc: dict) -> set[str]:
+    return NOT_ROUTERS | {name for name, job in (doc.get("jobs") or {}).items()
                           if job.get("uses") == ADVISORY_GATE}
+
+
+def non_routers(text: str) -> set[str]:
+    return _non_routers_from_doc(_base_load_yaml(text) or {})
 
 
 class FailedRouterExpression(Expression):
@@ -84,7 +112,6 @@ def blocked_without_router_outputs(cond: str, router: str) -> bool:
         return False
 
 
-
 def jobs(text: str) -> dict[str, str]:
     """{job id: its block} of the workflow's top-level jobs."""
     body = text.split("\njobs:\n", 1)[1]
@@ -102,12 +129,20 @@ def jobs(text: str) -> dict[str, str]:
     return found
 
 
-def runs_for_pull_requests(path: str) -> bool:
-    """A workflow a pull request can start: its own trigger, or a caller's (workflow_call keeps the event name)."""
-    with open(path, encoding="utf-8") as fh:
-        on = yaml.load(fh, Loader=yaml.BaseLoader).get("on") or {}
+def _triggers_for_pull_requests(doc: dict) -> bool:
+    on = doc.get("on") or {}
     names = on if isinstance(on, (list, dict)) else [on]
     return any(name in names for name in ("pull_request", "pull_request_target", "workflow_call"))
+
+
+def runs_for_pull_requests(path: str) -> bool:
+    """A workflow a pull request can start: its own trigger, or a caller's (workflow_call keeps the event name)."""
+    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(WORKFLOWS):
+        doc = _load_repo_workflow(path)[1]
+    else:
+        with open(path, encoding="utf-8") as fh:
+            doc = _base_load_yaml(fh) or {}
+    return _triggers_for_pull_requests(doc)
 
 
 def guarded(cond: str, router: str) -> bool:
@@ -127,13 +162,12 @@ def fail_open_readers() -> list[tuple[str, str, str, str]]:
     found = []
     for name in sorted(os.listdir(WORKFLOWS)):
         path = os.path.join(WORKFLOWS, name)
-        if not name.endswith((".yml", ".yaml")) or not runs_for_pull_requests(path):
+        if not name.endswith((".yml", ".yaml")):
             continue
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        if "\njobs:\n" not in text:
+        text, doc = _load_repo_workflow(path)
+        if not _triggers_for_pull_requests(doc) or "\njobs:\n" not in text:
             continue
-        excluded = non_routers(text)
+        excluded = _non_routers_from_doc(doc)
         for job, block in jobs(text).items():
             cond = re.search(r"^    if: (.*)$", block, re.M)
             if not cond:

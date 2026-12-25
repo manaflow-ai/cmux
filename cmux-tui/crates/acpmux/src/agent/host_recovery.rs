@@ -191,10 +191,7 @@ impl ChildAgent {
                         if let Some(tx) = p.map.remove(&key(&id)) {
                             let _ = tx.send(answer);
                         } else if !p.cancelled.take_late(&key(&id), "agent host") {
-                            if p.orphans.len() >= ORPHAN_ANSWERS {
-                                p.orphans.pop_front();
-                            }
-                            p.orphans.push_back((key(&id), answer));
+                            p.orphans.push(&id, answer);
                         }
                     }
                     Message::Request { id, method, params } => {
@@ -259,8 +256,14 @@ impl ChildAgent {
                 // `exited` and the exit notify follow the Exit entry's ack
                 // (`start_reader`), so a terminate that waits on them never
                 // returns before the host knows its Exit is logged.
-                let _ =
-                    inbound.send(Inbound::Exited { pid: self.pid, code, host_seq: Some(h) }).await;
+                let _ = inbound
+                    .send(Inbound::Exited {
+                        agent: self.generation,
+                        pid: self.pid,
+                        code,
+                        host_seq: Some(h),
+                    })
+                    .await;
                 true
             }
         }

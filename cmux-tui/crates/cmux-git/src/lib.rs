@@ -17,10 +17,18 @@ pub mod diff;
 pub mod harness_head;
 pub mod head;
 pub mod home;
+pub mod index;
 #[cfg(unix)]
 pub mod native_hook;
 mod own_work_tree;
 pub mod parse;
+#[cfg(test)]
+#[path = "parse_differential_tests.rs"]
+mod parse_differential_tests;
+/// The parsers `parse` replaced, kept as its differential oracle (tests and the fuzz crate).
+#[cfg(any(test, feature = "reference"))]
+#[doc(hidden)]
+pub mod parse_reference;
 pub mod refs;
 mod repository;
 pub mod run;
@@ -28,6 +36,7 @@ pub mod run;
 pub mod secrets;
 #[cfg(unix)]
 pub mod sync_barrier;
+pub mod worktree_made;
 pub mod worktree_root;
 pub mod write_run;
 

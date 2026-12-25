@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice26_step_migration.py"
+lane = "manual"
+reason = "YAML-Exodus Slice 26 step-table structural guard for cmux-next-kill-switches-unit, nightly-timing-unit, cmux-next-update-dev-daily-unit, cmux-next-classic-to-next-unit, verify-final-dmg-staple-modes-unit, and cmux-tui-headless-debug-workflow-unit."

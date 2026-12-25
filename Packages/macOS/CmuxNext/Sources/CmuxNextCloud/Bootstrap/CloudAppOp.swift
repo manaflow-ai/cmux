@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// Cloud ops through the Cloud app server (`cmux/cloud`, contract 2.1):
 /// `apps-run` on the local daemon; the server checks the args and origin,
@@ -45,9 +46,7 @@ public nonisolated struct CloudAppOpFailure: LocalizedError, Equatable, Sendable
     /// `apps.unknown` names itself and what the daemon's catalog held (``description`` is the person's text).
     public var logDescription: String {
         var text = code.isEmpty ? message : "\(code): \(message)"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        if let details, let data = try? encoder.encode(details), let json = String(data: data, encoding: .utf8) {
+        if let details, let data = try? JSONCoders.encodeSortedWithoutEscapingSlashes(details), let json = String(data: data, encoding: .utf8) {
             text += " details=\(json)"
         }
         return text
@@ -74,25 +73,3 @@ public extension JSONValue {
 /// One Cloud app op: `op`, JSON `args`, an idempotency key for a mutation
 /// (nil for a read), and the wire origin.
 public typealias CloudAppOp = @Sendable (_ op: String, _ args: JSONValue, _ key: String?, _ origin: AppsRunRequest.Origin) async throws -> JSONValue
-
-/// A machine's pause or start on the app-server link (`cloud.machine.pause`, `cloud.machine.start`; cmux#32708), never
-/// the classic `/api/vm`, which cannot reach a CloudDO machine. CloudDO answers once the provider call landed, so a
-/// pause's answer means its active slot is free; a call longer than CloudDO's wait answers `mutation.indeterminate`,
-/// asked again with the same key (it joins the call in flight) while Rust says so
-/// (`cloud_power_retries`, cmux-cloud-start-core `machine_create`), at most `attempts` times in all.
-public nonisolated struct CloudMachinePower {
-    public nonisolated init() {}
-    public static let indeterminate = "cmux.cloud.indeterminate"
-
-    public static func run(_ op: String, machine: String, attempts: Int = 3,
-                           origin: AppsRunRequest.Origin = .user, ops: CloudAppOp) async throws {
-        let key = UUID().uuidString
-        let tries = max(attempts, 1)
-        for attempt in 1...tries {
-            do {
-                _ = try await ops(op, .object(["machine": .string(machine)]), key, origin)
-                return
-            } catch let failure as CloudAppOpFailure where CloudStartCore().powerRetries(code: failure.code, attempt: attempt, attempts: tries) {}
-        }
-    }
-}

@@ -25,14 +25,29 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+import copy
+import functools
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/pr-router.yml"
+
+
+@functools.lru_cache(maxsize=1)
+def _workflow_doc() -> dict:
+    return _safe_load_yaml(WORKFLOW.read_text())
+
 
 FAKE_GH = """#!/bin/sh
 echo "$GH_TOKEN $*" >> "$CALLS"
@@ -43,6 +58,9 @@ if [ "$2" = rate_limit ]; then
   esac
   exit 0
 fi
+case "$*" in *"/commits/"*"/statuses"*)
+  echo "${CURRENT_STATE:-}"; exit 0;;
+esac
 case " $DEAD_TOKENS " in *" $GH_TOKEN "*)
   echo "gh: Bad credentials (HTTP 401)" >&2; exit 1;;
 esac
@@ -58,7 +76,7 @@ exit 0
 
 
 def route_steps() -> list[dict]:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]["steps"]
+    return copy.deepcopy(_workflow_doc()["jobs"]["route"]["steps"])
 
 
 def step(name: str) -> dict:
@@ -71,7 +89,8 @@ class LandTierStatusPost(unittest.TestCase):
     def run_post(self, app_token: str, fail: str, state: str = "success", rounds: str = "",
                  script: str = "", pools: str = "", failure: str = "gh: API rate limit exceeded for installation.",
                  max_wait: str = "0", reset: str = "4600", app_reset: str = "", recover: bool = False,
-                 deny: str = "", dead: str = "", limit_green: bool = False) -> tuple[int, list[str], str]:
+                 deny: str = "", dead: str = "", limit_green: bool = False, desc: str = "",
+                 current: str = "") -> tuple[int, list[str], str]:
         script = script or step("Post the land tier status")["run"]
         with tempfile.TemporaryDirectory() as tmp:
             for name, body in {
@@ -89,11 +108,15 @@ class LandTierStatusPost(unittest.TestCase):
                    "APP_TOKEN": app_token, "JOB_TOKEN": "job", "REPO": "manaflow-ai/cmux", "SHA": "a" * 40,
                    "STATE": state, "RUN_URL": "https://example.invalid/run", "LAND_STATUS_RETRY_S": "0",
                    "GITHUB_RUN_ID": "123", "GITHUB_OUTPUT": str(Path(tmp, "output")), "POOL_TOKENS": pools,
-                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,
+                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,  # short knob: 0 or a case's value: the wait for a fake quota reset; the fake gh answers at once
                    "APP_RESET_AT": app_reset or reset, "RECOVER_AFTER_SLEEP": "1" if recover else "0",
                    "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny, "DEAD_TOKENS": dead}
             if limit_green:
                 env["LAND_STATUS_LIMIT_GREEN"] = "1"
+            if desc:
+                env["DESC"] = desc
+            if current:
+                env["CURRENT_STATE"] = current
             if rounds:
                 env["LAND_STATUS_ROUNDS"] = rounds
             done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30)
@@ -115,6 +138,33 @@ class LandTierStatusPost(unittest.TestCase):
             desc = calls[0].split("description=", 1)[1].rsplit(" -f target_url=", 1)[0]
             self.assertLessEqual(len(desc), 140, (state, desc))
             self.assertTrue(desc, state)
+
+    def test_the_routers_reason_is_the_description(self) -> None:
+        # pr_router.land_status_compile_free: a head with nothing to compile carries success and says why.
+        reason = "Nothing here compiles (docs, plans, prose, measure or test scripts): no land tier"
+        code, calls, out = self.run_post("app", fail="", state="success", desc=reason)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"description={reason}", calls[0])
+
+    def test_a_pending_names_what_starts_the_land_tier(self) -> None:
+        # cmux#77413 waited on a pending that named no next step.
+        code, calls, out = self.run_post("app", fail="", state="pending")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ready-to-land", calls[0])
+        self.assertIn("cmux-ci merge", calls[0])
+        # land-judge's land_tier.GATE_SAID reads this description to pulse ready-to-land on a labelled cheap head.
+        self.assertRegex(calls[0], r"runs when\b.{0,120}?ready-to-land.{0,120}?\bis added\b")
+
+    def test_a_pending_never_replaces_a_success_at_the_head(self) -> None:
+        # cmux#75287: a slow earlier run's pending landed over the ready-to-land run's success (cmux#75247).
+        code, calls, out = self.run_post("app", fail="", state="pending", current="success")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, [])
+        self.assertIn("already success", out)
+        code, calls, out = self.run_post("app", fail="", state="pending", current="pending")
+        self.assertEqual(len(calls), 1, out)
+        code, calls, out = self.run_post("app", fail="", state="success", current="success")
+        self.assertEqual(len(calls), 1, out)
 
     def test_the_app_token_posts_first(self) -> None:
         code, calls, _ = self.run_post("app", fail="")
@@ -158,13 +208,13 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(self.output, "")
 
     def test_the_route_job_exports_the_unposted_flag(self) -> None:
-        route = yaml.safe_load(WORKFLOW.read_text())["jobs"]["route"]
+        route = _workflow_doc()["jobs"]["route"]
         self.assertEqual(step("Post the land tier status").get("id"), "land-status-post")
         self.assertIn("steps.land-status-post.outputs.unposted", route["outputs"]["land_status_unposted"])
         self.assertIn("steps.route.outputs.land_status", route["outputs"]["land_status"])
 
     def test_an_unposted_status_gets_a_job_that_retries_and_goes_red(self) -> None:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
         self.assertEqual(job["needs"], ["route"])
         self.assertIn("needs.route.outputs.land_status_unposted == 'true'", job["if"])
         post = [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
@@ -172,6 +222,7 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertFalse(job.get("continue-on-error"))
         self.assertEqual(post["run"], step("Post the land tier status")["run"], "one script for both posts")
         self.assertIn("needs.route.outputs.land_status", post["env"]["STATE"])
+        self.assertIn("needs.route.outputs.land_status_description", post["env"]["DESC"])
         rounds, wait = int(post["env"]["LAND_STATUS_ROUNDS"]), int(post["env"]["LAND_STATUS_RETRY_S"])
         max_wait = int(post["env"]["LAND_STATUS_MAX_WAIT_S"])
         self.assertGreaterEqual(rounds, 2, "transient failures get another attempt")
@@ -236,8 +287,8 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertNotIn("rerun after", said)
 
     def job_post(self) -> dict:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
-        return [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
+        job = _workflow_doc()["jobs"]["land-tier-status"]
+        return copy.deepcopy([s for s in job["steps"] if s.get("name") == "Post the land tier status"][0])
 
     def test_a_rate_limit_past_the_bound_ends_the_job_green_with_a_warning(self) -> None:
         # the false red: job 141205394949 (2026-11-29 02:51Z), every token rate limited, red; a rerun passed
@@ -292,21 +343,111 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([c.split()[0] for c in calls], ["app", "pool1", "pool2"])
 
+    def test_an_empty_pool_says_so(self) -> None:
+        # 2026-11-25 to 11-27 secrets.CI_POOL_TOKEN_1/2 were never set and POOL_TOKENS ran empty, unseen
+        _, _, out = self.run_post("app", fail="")
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", out)
+        _, _, out = self.run_post("app", fail="", pools="pool1 pool2")
+        self.assertNotIn("CI pool tokens", out)
+
     def test_the_post_reads_the_pool_tokens(self) -> None:
         env = step("Post the land tier status")["env"]
         self.assertIn("secrets.CI_POOL_TOKEN_1", env["POOL_TOKENS"])
         self.assertIn("secrets.CI_POOL_TOKEN_2", env["POOL_TOKENS"])
 
-    def test_the_token_is_minted_with_statuses_write_for_same_repo_heads_only(self) -> None:
-        mint = step("Mint the land tier status token")
+    def test_the_router_shares_one_status_token_for_same_repo_heads_only(self) -> None:
+        mints = [s for s in route_steps() if s.get("with", {}).get("permission-statuses") == "write"]
+        self.assertEqual(len(mints), 1)
+        mint, = mints
         self.assertTrue(str(mint["uses"]).startswith("actions/create-github-app-token@"))
-        self.assertEqual(mint["with"]["permission-statuses"], "write")
         self.assertTrue(mint.get("continue-on-error"))
         self.assertIn("head.repo.full_name == github.repository", mint["if"])
+        self.assertIn("vars.CMUX_BOT_APP_ID != ''", mint["if"])
+        self.assertIn("(steps.route.outputs.land_status != '' || steps.route.outputs.ios_status != '' || "
+                      "steps.route.outputs.ui_status != '')", mint["if"])
+        token = "${{ steps." + mint["id"] + ".outputs.token }}"
         names = [s.get("name") for s in route_steps()]
-        self.assertLess(names.index("Mint the land tier status token"), names.index("Post the land tier status"))
-        post = step("Post the land tier status")
-        self.assertIn("steps.land-status-token.outputs.token", post["env"]["APP_TOKEN"])
+        for name, env in (("Post the land tier status", "APP_TOKEN"),
+                          ("Post the iOS fast verdict status", "TOKENS"),
+                          ("Post the UI proof status", "TOKENS")):
+            self.assertLess(names.index(mint["name"]), names.index(name))
+            self.assertIn(token, step(name)["env"][env])
+
+
+class LintRefusedHeadPostsRed(unittest.TestCase):
+    """cmux#79035 (2026-12-11): the workflow start lint failed every router run at 4a1fee466346, the route never ran,
+    and cmux/land-tier stayed the cheap tier's pending while land-judge waited. Before: no step posted on that path."""
+
+    run_post = LandTierStatusPost.run_post
+    STEP = "Post the land tier red when the workflow start lint refuses the head"
+
+    def test_a_lint_refused_head_gets_a_red_land_tier(self) -> None:
+        red = step(self.STEP)
+        self.assertIn("failure()", red["if"])
+        self.assertIn("steps.workflow-start-lint.outcome == 'failure'", red["if"])
+        self.assertEqual(step("A change to a workflow adds no actionlint syntax finding")["id"], "workflow-start-lint")
+        self.assertEqual(red["env"]["STATE"], "failure")
+        self.assertLessEqual(len(red["env"]["DESC"]), 140)
+        self.assertEqual(red["run"], step("Post the land tier status")["run"])
+
+    def test_it_posts_failure_with_the_reason(self) -> None:
+        red = step(self.STEP)
+        code, calls, out = self.run_post("", fail="", state="failure", script=red["run"], desc=red["env"]["DESC"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("state=failure", calls[0])
+        self.assertIn("workflow start lint", calls[0])
+
+
+class CompileFreeLandTier(unittest.TestCase):
+    """Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed when it won't need a compile".
+    cmux#77413 (two scripts/measure files) waited on the cheap tier's pending with no job left to run."""
+
+    @staticmethod
+    def router():
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import pr_router
+        return pr_router
+
+    @staticmethod
+    def event() -> dict:
+        return {"action": "synchronize", "pull_request": {"draft": False, "labels": [],
+                "base": {"ref": "feat-cmux-next", "repo": {"full_name": "manaflow-ai/cmux"}},
+                "head": {"repo": {"full_name": "manaflow-ai/cmux"}}}}
+
+    def setUp(self) -> None:
+        self.old = os.environ.pop("CI_LAND_COMPILE_FREE", None)
+
+    def tearDown(self) -> None:
+        os.environ.pop("CI_LAND_COMPILE_FREE", None)
+        if self.old is not None:
+            os.environ["CI_LAND_COMPILE_FREE"] = self.old
+
+    def test_a_head_with_nothing_to_compile_carries_the_land_tier_at_once(self) -> None:
+        free = self.router().land_status_compile_free
+        for files in (["scripts/measure/ui-edit-rebuild.py", "scripts/measure/ui-edit-rebuild.sh"],
+                      ["docs/ci/land-tier.md"], ["plans/x.md", "tests/test_x.py"]):
+            with self.subTest(files=files):
+                status, desc = free(self.event(), files, "pending")
+                self.assertEqual(status, "success")
+                self.assertIn("Nothing here compiles", desc)
+                self.assertLessEqual(len(desc), 140)  # GitHub's status description cap
+
+    def test_anything_a_build_reads_keeps_the_land_tier(self) -> None:
+        free = self.router().land_status_compile_free
+        for files in (["Sources/App.swift"], ["docs/a.md", "Sources/b.swift"], [".github/workflows/x.yml"],
+                      ["scripts/ci/pr_router.py"], ["Packages/Foo/Tests/FooTests/a.swift"], ["web/app/page.tsx"],
+                      [], None):
+            with self.subTest(files=files):
+                self.assertEqual(free(self.event(), files, "pending"), ("pending", ""))
+
+    def test_it_never_changes_a_success_or_no_status_and_has_a_switch(self) -> None:
+        free = self.router().land_status_compile_free
+        self.assertEqual(free(self.event(), ["docs/a.md"], "success"), ("success", ""))
+        self.assertEqual(free(self.event(), ["docs/a.md"], ""), ("", ""))
+        os.environ["CI_LAND_COMPILE_FREE"] = "0"
+        self.assertEqual(free(self.event(), ["docs/a.md"], "pending"), ("pending", ""))
 
 
 if __name__ == "__main__":

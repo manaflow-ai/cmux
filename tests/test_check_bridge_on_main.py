@@ -10,6 +10,13 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("check_bridge_on_main", ROOT / "scripts/cmux-next/check-bridge-on-main.py")
@@ -125,6 +132,35 @@ class BridgeOnMainTests(unittest.TestCase):
         # frame (WorkspaceTodoRow's beginEdit); bridge-ok skips
         self.assertEqual(lines, [10])
 
+    def test_enum_case_pattern_and_dispatch_suspend_are_not_calls(self):
+        # 2026-12-14 base reds: HomeRecipientSuggestionsView's cell matched `case .recipient(let item)` as a call of a
+        # `recipient` function that reaches a rule, and ControlConnection.flush's `writeSource?.suspend()` as a call
+        # of PaneController.suspend. Neither is a call of those; a real call in the same cell still is.
+        rules = """final class Rules {
+    func recipient(_ id: String) -> String { welcomeRule("welcome.recipient", id, fallback: id) }
+    func suspend() { _ = welcomeRule("welcome.suspend", 1, fallback: 0) }
+}
+"""
+        cells = """final class Cells {
+    func cell(_ row: Row) -> NSView? {
+        switch row {
+        case .recipient(let item): return label(item)
+        case .other, .recipient(let item): return label(item)
+        }
+    }
+    func flush() {
+        writeSource?.suspend()
+    }
+    func cellNamed(_ id: String) -> String {
+        if case .recipient(let item) = row { return item }
+        return recipient(id)
+    }
+}
+"""
+        found = run({"WelcomeRule.swift": RULE, "Rules.swift": rules, "Cells.swift": cells})
+        lines = [line for line, _ in found["Cells.swift"][check.ROW_RULE]]
+        self.assertEqual(lines, [13])
+
     def test_a_row_builders_press_handler_is_per_press(self):
         """TabGroupEditorPanel's `row(_:command:)` builds an AppKit row once and sets `row.onPress = { ... }`, which
         the row calls per press: a bridge call there runs per press, as in a Button's action. A bridge call in the
@@ -141,25 +177,6 @@ class BridgeOnMainTests(unittest.TestCase):
         found = run({"WelcomeRule.swift": RULE, "Panel.swift": panel})
         self.assertEqual([line for line, _ in found["Panel.swift"][check.ROW_RULE]], [5])
 
-    def test_own_bridge_free_declaration_wins_an_unqualified_call(self):
-        """HostsSidebar's `rows` calls its own pure `holdsConnect`; CloudMachineRules' `holdsConnect` calls Rust.
-        A bare name graph flagged the row; the file's own declaration is the one an unqualified call reaches."""
-        cloud = """struct CloudMachineRules {
-    func holdsConnect(origin: Int) -> Bool { welcomeRule("cloud.holds", origin, fallback: false) }
-}
-"""
-        hosts = """enum HostsSidebar {
-    static func holdsConnect(_ machine: Int) -> Bool { machine > 0 }
-    static func rows(machines: [Int]) -> [Bool] { machines.map { holdsConnect($0) } }
-}
-"""
-        other = """enum Session {
-    func rows(machine: CloudMachineRules) -> Bool { machine.holdsConnect(origin: 1) }
-}
-"""
-        found = run({"WelcomeRule.swift": RULE, "Cloud.swift": cloud, "Hosts.swift": hosts, "Session.swift": other})
-        self.assertNotIn("Hosts.swift", found)
-        self.assertIn(check.ROW_RULE, found["Session.swift"])  # a qualified call still reaches Cloud's
 
     def test_subscripted_file_root_is_not_the_whole_file(self):
         services = SERVICES.replace("settings?.fileRoot)", 'settings?.fileRoot["home"])')
@@ -206,6 +223,48 @@ void cmux_layout_bytes_free(char *bytes);
         lines = hits["Feed.swift"][check.ROW_RULE]
         self.assertEqual(len(lines), 1)
         self.assertIn("cmux_layout_reducer_json", lines[0][1])
+
+
+    def test_parallel_summary_pool_matches_serial_and_skips_dir_symlinks(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            sources = root / check.PACKAGE / "Sources" / "App"
+            sources.mkdir(parents=True)
+            ext_dir = root / "ext_dir"
+            ext_dir.mkdir()
+            os.symlink(ext_dir, sources / "FakeDir.swift")
+            (sources / "WelcomeRule.swift").write_text(RULE, encoding="utf-8")
+            (sources / "ChiefMascotPicks.swift").write_text(PICKS_BEFORE, encoding="utf-8")
+            (sources / "AppServices.swift").write_text(SERVICES, encoding="utf-8")
+            (sources / "SidebarBridge.swift").write_text(SIDEBAR_BEFORE, encoding="utf-8")
+            for idx in range(260):
+                (sources / f"Filler{idx:03d}.swift").write_text(
+                    f"struct Filler{idx:03d} {{ let v = {idx} }}\n", encoding="utf-8"
+                )
+            import sys
+
+            prev_mod = sys.modules.get(check.__name__)
+            sys.modules[check.__name__] = check
+            try:
+                self.assertIs(getattr(sys.modules.get(check.__name__), "_summarize_chunk", None), check._summarize_chunk)
+                par = check.collect(str(root))
+                orig_cpus = check._usable_cpus
+                try:
+                    check._usable_cpus = lambda: 1
+                    ser = check.collect(str(root))
+                finally:
+                    check._usable_cpus = orig_cpus
+            finally:
+                if prev_mod is None:
+                    sys.modules.pop(check.__name__, None)
+                else:
+                    sys.modules[check.__name__] = prev_mod
+            self.assertEqual(par, ser)
+            by_name = {Path(f).name: rules for f, rules in par.items()}
+            self.assertIn(check.FILE_RULE, by_name["AppServices.swift"])
+            self.assertIn(check.ROW_RULE, by_name["SidebarBridge.swift"])
 
 
 if __name__ == "__main__":

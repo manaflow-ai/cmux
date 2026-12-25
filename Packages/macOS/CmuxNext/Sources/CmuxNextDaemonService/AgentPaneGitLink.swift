@@ -1,4 +1,5 @@
 public import CmuxNextAgentPane
+import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 
@@ -37,6 +38,8 @@ public final class AgentPaneGitLink {
 
     /// This Mac's link: the Changes view's git writes run here only for a chat it reads.
     public var isLocal: Bool { daemon.isLocal }
+    /// The id of the machine whose session host answers (a diff tab's route names it, #76283).
+    public var machineID: String { daemon.machineID }
 
     /// What a session host with `git.fingerprint` advertises; a read that names it is sent only
     /// to such a host (``read(_:params:requiring:)``).
@@ -93,12 +96,12 @@ public final class AgentPaneGitLink {
 
     /// A whole diff, status or search result can be megabytes of JSON: encoded off the main actor.
     @concurrent private nonisolated static func encode(_ result: JSONValue) async throws -> Data {
-        try JSONEncoder().encode(result)
+        try JSONCoders.encode(result)
     }
 
     /// A mutation's params as the page sent them (a comment or review body of any length): decoded off the main actor.
     @concurrent private nonisolated static func object(_ params: Data) async -> [String: JSONValue]? {
-        try? JSONDecoder().decode([String: JSONValue].self, from: params)
+        try? JSONCoders.decode([String: JSONValue].self, from: params)
     }
 
     /// The mutation's `MutationResult` as JSON for the page, run under the
@@ -311,7 +314,7 @@ extension AgentPaneGitFailure {
         case let failure as AgentPaneGitFailure:
             self = failure
         case DaemonError.command(_, _, let code?, let details, let retryable):
-            let json = details.flatMap { try? JSONEncoder().encode($0) }
+            let json = details.flatMap { try? JSONCoders.encode($0) }
             self.init(code: code, details: json, retryable: retryable, origin: .sessionHost)
         case DaemonError.notConnected:
             self = .notConnected

@@ -4,20 +4,19 @@ import Foundation
 
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
-    public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard) -> AppStore {
-        let persona = MockPersona.current
+    public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .inMemory()) -> AppStore {
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
-            Team(id: "team-manaflow", name: persona.teamName, macs: [
-                MacDevice(id: "mac-studio", name: persona.mac("Mac Studio"), isOnline: true),
+            Team(id: "team-manaflow", name: "Manaflow", macs: [
+                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
                 MacDevice(id: "mbp-home", name: "Home MacBook", isOnline: false),
                 // Two Macs that share a name (a reinstall, or two laptops):
                 // the lists tag each with its id ending.
-                MacDevice(id: "8c41e0d2-3f2a", name: persona.mac("MacBook Pro"), isOnline: true),
-                MacDevice(id: "5b97a6f1-91c7", name: persona.mac("MacBook Pro"), isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
+                MacDevice(id: "8c41e0d2-3f2a", name: "Aziz's MacBook Pro", isOnline: true),
+                MacDevice(id: "5b97a6f1-91c7", name: "Aziz's MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-3 * 86400)),
             ]),
             Team(id: "team-fleet", name: "Build Fleet", macs: (1...8).map {
                 MacDevice(id: "mini-\($0)", name: "mini \($0)", isOnline: $0 % 3 != 0)
@@ -66,10 +65,9 @@ extension AppStore {
             ),
             // The waiting agent is the second tab: a tap still lands on it.
             Workspace(
-                id: "ws-ghostty", macID: "mac-studio", title: persona.sideProject, directory: "~/Development/\(persona.sideProject)",
-                branch: "sync-upstream",
+                id: "ws-ghostty", macID: "mac-studio", title: "ghostty", directory: "~/Development/ghostty", branch: "sync-upstream",
                 tabs: [
-                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/\(persona.sideProject)"),
+                    WorkspaceTab(id: "t-gh-zsh", kind: .terminal, title: "zsh", subtitle: "~/Development/ghostty"),
                     WorkspaceTab(id: "t-gh-codex", kind: .agent, title: "Codex", subtitle: "Resolve merge conflicts", harness: "codex",
                                  agentStatus: .waiting),
                 ],
@@ -169,29 +167,273 @@ extension AppStore {
             Workspace(id: "ws-bare-2", macID: "mac-studio", title: "notes to self", directory: "",
                       tabs: [WorkspaceTab(id: "t-bare-2", kind: .terminal, title: "zsh")], lastActivityAt: ago(20)),
         ] : []
-        // CMUX_MOBILE_MOCK_PANES=1: first, a workspace of five terminals in two panes side by
-        // side (build, server, logs | tests, git), for the Panes page's drag (PaneDragMoveUITests).
-        let panes = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PANES"] == "1" ? [Self.mockPanesWorkspace(now: now)] : []
-        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: (panes + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }, feed: feed,
-                        tabMemory: tabMemory)
+        // CMUX_MOBILE_MOCK_STRIP=1: first, `ws-strip`, three panes of tabs of every kind and title
+        // length for the paged strip's captures (PagedTabStripUITests).
+        let strip = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" ? [Self.mockStripWorkspace(now: now)] : []
+        // CMUX_MOBILE_MOCK_COLD=K (with CMUX_MOBILE_MOCK_COLD_TABS=M, default 24): after the strip, K
+        // workspaces `ws-cold-0` ... of M mixed tabs each, none opened yet this launch (the tab
+        // grid's stress bench opens each once: a grid whose cards have no pictures yet).
+        let environment = ProcessInfo.processInfo.environment
+        let cold = (0..<min(environment["CMUX_MOBILE_MOCK_COLD"].flatMap(Int.init) ?? 0, 40)).map { k in
+            Self.mockColdWorkspace(k, tabs: environment["CMUX_MOBILE_MOCK_COLD_TABS"].flatMap(Int.init) ?? 24, now: now)
+        }
+        var all = (strip + cold + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }
+        // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
+        // workspace groups (GroupCollapseUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        // CMUX_MOBILE_MOCK_ARCHIVE_PIN=1 (with the groups): the Mac's archive and pin-in-group marks
+        // (ArchivePinInGroupUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_ARCHIVE_PIN"] == "1" { all = Self.mockArchivePin(all) }
+        // CMUX_MOBILE_MOCK_PINNED_PARITY=1 | reordered | unpinned: the Mac Studio's rows arranged from a
+        // sidebar document through the phone's own parser (PinnedParityUITests).
+        if let variant = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PINNED_PARITY"], !variant.isEmpty {
+            all = Self.mockPinnedParity(all, variant: variant)
+        }
+        return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
-    /// `ws-panes`: build, server and logs in the left pane, tests and git in the right one.
-    static func mockPanesWorkspace(now: Date) -> Workspace {
-        let folder = "~/Development/panes"
-        func terminal(_ id: String, _ title: String) -> WorkspaceTab {
-            WorkspaceTab(id: id, kind: .terminal, title: title, subtitle: folder)
-        }
+    /// `ws-strip`: a pane of six tabs (agents, terminals, a page; one-word to truncated titles), a
+    /// pane of one terminal, and a pane of two.
+    public static func mockStripWorkspace(now: Date) -> Workspace {
+        let folder = "~/Development/cmux"
         var workspace = Workspace(
-            id: "ws-panes", macID: "mac-studio", title: "panes", directory: folder, branch: "main",
-            tabs: [terminal("t-pane-build", "build"), terminal("t-pane-server", "server"), terminal("t-pane-logs", "logs"),
-                   terminal("t-pane-tests", "tests"), terminal("t-pane-git", "git")],
-            lastActivityAt: now.addingTimeInterval(-30), activeTabID: "t-pane-build"
+            id: "ws-strip", macID: "mac-studio", title: "strip", directory: folder, branch: "feat-paged-tabs",
+            tabs: [
+                WorkspaceTab(id: "t-strip-wellbeing", kind: .agent, title: "Well-being check", subtitle: "Say hi", harness: "claude",
+                             agentStatus: .waiting),
+                WorkspaceTab(id: "t-strip-ho", kind: .agent, title: "Ho", subtitle: "Short title", harness: "codex"),
+                WorkspaceTab(id: "t-strip-greeting", kind: .agent, title: "Greeting Message", subtitle: "Say hey", harness: "claude",
+                             agentStatus: .working),
+                WorkspaceTab(id: "t-strip-zsh", kind: .terminal, title: "zsh", subtitle: folder),
+                WorkspaceTab(id: "t-strip-docs", kind: .browser, title: "Swift docs", subtitle: "developer.apple.com",
+                             url: URL(string: "https://developer.apple.com/documentation/swiftui")),
+                WorkspaceTab(id: "t-strip-long", kind: .terminal,
+                             title: "A very long tab title that never fits in one chip", subtitle: folder),
+                WorkspaceTab(id: "t-strip-solo", kind: .terminal, title: "server", subtitle: "localhost:3000"),
+                WorkspaceTab(id: "t-strip-tests", kind: .terminal, title: "tests", subtitle: folder),
+                WorkspaceTab(id: "t-strip-git", kind: .terminal, title: "git", subtitle: folder),
+            ],
+            lastActivityAt: now.addingTimeInterval(-20), activeTabID: "t-strip-wellbeing"
         )
         workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
-            WorkspaceLayout.Pane(id: 1, tabIDs: ["t-pane-build", "t-pane-server", "t-pane-logs"], activeTabID: "t-pane-build", isFocused: true),
-            WorkspaceLayout.Pane(id: 2, tabIDs: ["t-pane-tests", "t-pane-git"], activeTabID: "t-pane-tests"),
-        ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
+            WorkspaceLayout.Pane(id: 1, tabIDs: ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs",
+                                                 "t-strip-long"], activeTabID: "t-strip-wellbeing", isFocused: true),
+            WorkspaceLayout.Pane(id: 2, tabIDs: ["t-strip-solo"], activeTabID: "t-strip-solo"),
+            WorkspaceLayout.Pane(id: 3, tabIDs: ["t-strip-tests", "t-strip-git"], activeTabID: "t-strip-tests"),
+        ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1),
+                        second: .split(id: 10, axis: .vertical, ratio: 0.5, first: .pane(2), second: .pane(3))))])
+        // CMUX_MOBILE_MOCK_STRIP_PANES=1 or 2: the same nine tabs in one pane, or in two (the first
+        // pane's six, then server, tests and git), for the strip's 1, 2 and 3 pane captures.
+        let ids = workspace.tabs.map(\.id)
+        switch ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_PANES"] {
+        case "1":
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: ids, activeTabID: ids[0], isFocused: true),
+            ], root: .pane(1))])
+        case "2":
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: Array(ids[..<6]), activeTabID: ids[0], isFocused: true),
+                WorkspaceLayout.Pane(id: 2, tabIDs: Array(ids[6...]), activeTabID: ids[6]),
+            ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
+        default:
+            break
+        }
+        // CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID=<tab id>: the workspace opens on that tab instead of the
+        // first (PageMenuVariantsUITests opens each kind's page with no paging on the way).
+        if let id = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID"], ids.contains(id),
+           var layout = workspace.layout, !layout.screens.isEmpty,
+           let pane = layout.screens[0].panes.firstIndex(where: { $0.tabIDs.contains(id) }) {
+            for index in layout.screens[0].panes.indices { layout.screens[0].panes[index].isFocused = index == pane }
+            layout.screens[0].panes[pane].activeTabID = id
+            workspace.layout = layout
+            workspace.activeTabID = id
+        }
+        // CMUX_MOBILE_MOCK_STRIP_TABS=N: one pane of N generated tabs instead (the quick slide's
+        // captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab". One
+        // pane: the strip lists every pane's tabs, and its last tab is the pane's.
+        if let n = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_TABS"].flatMap(Int.init), n > 0 {
+            let generated = Self.mockStripTabs(count: min(n, 200), folder: folder)
+            workspace.tabs = generated
+            workspace.activeTabID = generated[0].id
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true),
+            ], root: .pane(1))])
+        }
+        // CMUX_MOBILE_MOCK_STRIP_TITLES=KIND:TITLE|KIND:TITLE...: one pane of exactly those tabs instead
+        // (KIND terminal, agent or browser; "_" stands for a space), the titles agents set themselves
+        // ("bakery-site", "Claude Code"), for the top bar's captures (NewTabTitleFitUITests). The current
+        // tab is the last unless CMUX_MOBILE_MOCK_STRIP_ACTIVE=N (from 0) names another.
+        let environment = ProcessInfo.processInfo.environment
+        if let spec = environment["CMUX_MOBILE_MOCK_STRIP_TITLES"], !spec.isEmpty {
+            let tabs = spec.split(separator: "|").enumerated().map { i, entry in
+                let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
+                let kind = WorkspaceTab.Kind(rawValue: parts.first ?? "") ?? .terminal
+                let title = (parts.count > 1 ? parts[1] : parts[0]).replacingOccurrences(of: "_", with: " ")
+                return WorkspaceTab(id: "t-strip-n\(i)", kind: kind, title: title, subtitle: folder,
+                                    harness: kind == .agent ? "codex" : nil,
+                                    url: kind == .browser ? URL(string: "http://localhost:5173") : nil)
+            }
+            let active = environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE"].flatMap(Int.init).map { min(max(0, $0), tabs.count - 1) }
+                ?? tabs.count - 1
+            workspace.tabs = tabs
+            workspace.activeTabID = tabs[active].id
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
+            ], root: .pane(1))])
+        }
+        // CMUX_MOBILE_MOCK_STRIP_TITLE=TITLE: the workspace's name ("_" stands for a space), for the
+        // grid's top bar with a three-letter name and a sixty-character one (TabSelectBarUITests).
+        if let title = environment["CMUX_MOBILE_MOCK_STRIP_TITLE"], !title.isEmpty {
+            workspace.title = title.replacingOccurrences(of: "_", with: " ")
+        }
+        return workspace
+    }
+
+    /// The Mac's two workspace groups in mock mode: "Ship" (open) holds cmux.com, cmux-next-ios and
+    /// fleet; "Docs" (folded) holds design system and blog. The Mac Studio's rows take its sidebar
+    /// order (their list order), so the Workspaces list shows them in runs under the headers.
+    public static let mockShipGroup = MacWorkspaceGroup(id: "grp_mock_ship", name: "Ship", color: "green", index: 0)
+    public static let mockDocsGroup = MacWorkspaceGroup(id: "grp_mock_docs", name: "Docs", color: "purple", isCollapsed: true, index: 1)
+    /// Two groups no workspace is in (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`, EmptyGroupFoldUITests), drawn
+    /// after Docs and before "release 0.64" (the Mac Studio's eighth row): "Later" open, "Archive" folded.
+    public static let mockLaterGroup = MacWorkspaceGroup(id: "grp_mock_later", name: "Later", color: "orange", index: 2, topIndex: 7)
+    public static let mockArchiveGroup = MacWorkspaceGroup(id: "grp_mock_archive", name: "Archive", color: "cyan", isCollapsed: true,
+                                                           index: 3, topIndex: 7)
+
+    /// The groups the mock Mac Studio lists with `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (and
+    /// `CMUX_MOBILE_MOCK_GROUPS=1`): Ship and Docs, which hold rows, then the two empty groups.
+    public static var mockListedGroups: [String: [MacWorkspaceGroup]] {
+        ["mac-studio": [mockShipGroup, mockDocsGroup, mockLaterGroup, mockArchiveGroup]]
+    }
+
+    /// The Mac's marks on the grouped mock rows, in the order its document keeps them: in Ship,
+    /// cmux-next-ios pinned inside the group (first), then cmux.com, then fleet archived (last);
+    /// Docs archived as a group, so both its rows draw dimmed.
+    public static func mockArchivePin(_ rows: [Workspace]) -> [Workspace] {
+        let web = rows.first { $0.id == "ws-web" }?.sidebarIndex
+        let ios = rows.first { $0.id == "ws-ios" }?.sidebarIndex
+        return rows.map { row in
+            var row = row
+            switch row.id {
+            case "ws-ios":
+                row.isPinnedInGroup = true
+                row.sidebarIndex = web ?? row.sidebarIndex
+            case "ws-web": row.sidebarIndex = ios ?? row.sidebarIndex
+            case "ws-infra": row.isArchived = true
+            case "ws-design", "ws-blog":
+                row.isArchived = true
+                row.group?.isArchived = true
+            default: break
+            }
+            return row
+        }
+    }
+
+    /// The Mac Studio's sidebar document for the Pinned parity captures, read by the phone's own parser
+    /// (`SidebarArrangement.document`, then `apply`), over rows no agent waits on (a waiting row lists
+    /// in Needs You): release 0.64 and design system at the top of the Pinned band, a pinned group
+    /// "Launch" holding fleet (its member's order key sorts before the band's), and in the machine
+    /// section Ship (cmux.com, cmux-next-ios pinned in the group) and Docs (blog pinned in the group).
+    /// The Mac's Pinned section: release 0.64, design system (cmux-next-ios and blog stay in their
+    /// groups with a pin). `reordered`: design system moved above release 0.64 on the Mac; `unpinned`:
+    /// cmux-next-ios unpinned inside Ship on the Mac.
+    public static func mockPinnedParityDocument(variant: String) -> [String: Any] {
+        func ws(_ id: String, _ section: String, _ order: String, parent: String? = nil, pinned: Bool = false) -> [String: Any] {
+            var item: [String: Any] = ["id": "itm_w_\(id)", "section": section, "order": order,
+                                       "body": ["type": "workspace", "ref": ["session_id": "studio", "workspace_id": id]]]
+            if let parent { item["parent"] = parent }
+            if pinned { item["extra"] = ["pinned": true] }
+            return item
+        }
+        func group(_ id: String, _ name: String, _ section: String, _ order: String) -> [String: Any] {
+            ["id": "itm_g_\(id)", "section": section, "order": order, "body": ["type": "group", "name": name, "collapsed": false]]
+        }
+        let machine = "sec_m_studio"
+        let items: [[String: Any]] = [
+            ws("ws-release", "sec_pinned", "WW"),
+            ws("ws-design", "sec_pinned", variant == "reordered" ? "V" : "X"),
+            group("grp_mock_launch", "Launch", "sec_pinned", "e"),
+            ws("ws-infra", "sec_pinned", "G", parent: "itm_g_grp_mock_launch"),
+            group("grp_mock_ship", "Ship", machine, "M"),
+            ws("ws-web", machine, "V", parent: "itm_g_grp_mock_ship"),
+            ws("ws-ios", machine, "W", parent: "itm_g_grp_mock_ship", pinned: variant != "unpinned"),
+            group("grp_mock_docs", "Docs", machine, "N"),
+            ws("ws-blog", machine, "W", parent: "itm_g_grp_mock_docs", pinned: true),
+        ]
+        return ["revision": "1", "sections": [["id": "sec_pinned"], ["id": machine]], "items": items]
+    }
+
+    /// The Mac Studio's rows arranged by ``mockPinnedParityDocument(variant:)``; other Macs' rows as they are.
+    public static func mockPinnedParity(_ rows: [Workspace], variant: String) -> [Workspace] {
+        guard let doc = SidebarArrangement.document(mockPinnedParityDocument(variant: variant)) else { return rows }
+        var studio = rows.filter { $0.macID == "mac-studio" }.map { row in
+            var row = row
+            row.resourceID = row.id
+            return row
+        }
+        let arrangement = SidebarArrangement(rows: [], pins: doc.pins, groups: [mockShipGroup, mockDocsGroup],
+                                             documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
+        arrangement.apply(to: &studio, registryID: "studio", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: studio.map { ($0.id, $0) })
+        return rows.map { byID[$0.id] ?? $0 }
+    }
+
+    public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
+        let groups = ["ws-web": mockShipGroup, "ws-ios": mockShipGroup, "ws-infra": mockShipGroup,
+                      "ws-design": mockDocsGroup, "ws-blog": mockDocsGroup]
+        var place = 0
+        return rows.map { row in
+            guard row.macID == "mac-studio" else { return row }
+            var row = row
+            row.sidebarIndex = place
+            place += 1
+            row.group = groups[row.id]
+            return row
+        }
+    }
+
+    /// N tabs for one pane: terminals and agents by turns, short and long titles.
+    static func mockStripTabs(count: Int, folder: String) -> [WorkspaceTab] {
+        // CMUX_MOBILE_MOCK_STRIP_MIX=1: terminals, agent chats and web pages in turn, each titled
+        // by its kind ("Terminal 1", "Chat 2", "Web 3"), the first a terminal (the tab grid's
+        // stress bench picks a card of each kind by its title).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_MIX"] == "1" {
+            return mockMixedTabs(count: count, prefix: "t-strip-g", folder: folder)
+        }
+        let names = ["build", "server", "logs", "tests", "git", "Refactor auth", "Fix flaky CI", "docs", "deploy", "Review PR",
+                     "zsh", "Benchmarks", "release notes", "db shell", "Triage issues", "lint"]
+        return (0..<count).map { i in
+            let title = i == count - 1 ? "Last tab" : "\(names[i % names.count]) \(i + 1)"
+            if i % 3 == 1 {
+                return WorkspaceTab(id: "t-strip-g\(i)", kind: .agent, title: title, subtitle: "Agent \(i + 1)", harness: i % 2 == 0 ? "codex" : "claude")
+            }
+            return WorkspaceTab(id: "t-strip-g\(i)", kind: .terminal, title: title, subtitle: folder)
+        }
+    }
+
+    /// `count` tabs of every kind in turn: a terminal, an agent chat, a web page.
+    static func mockMixedTabs(count: Int, prefix: String, folder: String) -> [WorkspaceTab] {
+        (0..<max(count, 1)).map { i in
+            let id = "\(prefix)\(i)"
+            switch i % 3 {
+            case 0: return WorkspaceTab(id: id, kind: .terminal, title: "Terminal \(i + 1)", subtitle: folder)
+            case 1: return WorkspaceTab(id: id, kind: .agent, title: "Chat \(i + 1)", subtitle: "Fix the flaky test \(i + 1)",
+                                        harness: i % 2 == 0 ? "codex" : "claude")
+            default: return WorkspaceTab(id: id, kind: .browser, title: "Web \(i + 1)", subtitle: "example.com",
+                                         url: URL(string: "https://example.com/?tab=\(i + 1)"))
+            }
+        }
+    }
+
+    /// `ws-cold-<k>`: one pane of `tabs` mixed tabs (`CMUX_MOBILE_MOCK_COLD`).
+    static func mockColdWorkspace(_ k: Int, tabs count: Int, now: Date) -> Workspace {
+        let folder = "~/Development/cold-\(k)"
+        let tabs = mockMixedTabs(count: min(max(count, 1), 200), prefix: "t-cold\(k)-", folder: folder)
+        var workspace = Workspace(id: "ws-cold-\(k)", macID: "mac-studio", title: "cold \(k)", directory: folder, branch: "main",
+                                  tabs: tabs, lastActivityAt: now.addingTimeInterval(-Double(30 + k)), activeTabID: tabs[0].id)
+        workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+            WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[0].id, isFocused: true),
+        ], root: .pane(1))])
         return workspace
     }
 

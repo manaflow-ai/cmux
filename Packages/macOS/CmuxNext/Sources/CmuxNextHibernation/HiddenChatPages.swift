@@ -1,5 +1,4 @@
 package import CmuxNextCompat
-package import CmuxNextBridge
 package import CmuxNextSettings
 import os
 
@@ -58,8 +57,8 @@ package protocol HiddenChatPagesHost: AnyObject {
 /// then you can try to optimize but thats it"; "archived chats (ok well THOSE should defo release ram)").
 /// Always on, with no setting (Lawrence, #38022: a perf change lands on, the switch deleted):
 /// - an archived chat's hidden page, or one whose workspace hibernates, goes at once;
-/// - the warm set, the ``warmHidden`` most recently hidden idle chats, keeps its pages ``idleRelease`` seconds
-///   (``idleReleaseUnderWarning`` under warning pressure, less when `browser.hibernation` says so), so a look at
+/// - the warm set, the ``warmHidden(_:)`` most recently hidden idle chats, keeps its pages ``idleRelease`` seconds
+///   (fewer chats and ``idleReleaseUnderWarning`` under warning pressure, less when `browser.hibernation` says so), so a look at
 ///   another tab and back stays warm; every other hidden idle chat's page goes after ``minimumHidden``, so open
 ///   chats cost the drawn pages plus that set (Leo, 2026-11-16: "the dream is infinite chats of infinite length
 ///   with flat or no growth in cpu/memory/even disk"). The least recently seen goes first.
@@ -85,11 +84,11 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var keptRecheck: Double { 15 }
     /// How long a hidden, idle chat keeps its page at normal memory pressure: a look at another tab and
     /// back keeps it (a rebuilt page costs ~100 ms to its first content), anything longer gives it back.
-    package static var idleRelease: Double { 60 }
+    package static var idleRelease: Double { 300 }
     /// The same under warning memory pressure.
     package static var idleReleaseUnderWarning: Double { 30 }
-    /// How many hidden idle chats, the most recently hidden, wait ``idleRelease`` (the class doc's warm set).
-    package static var warmHidden: Int { 2 }
+    /// How many hidden idle chats, the most recently hidden, wait (the class doc's warm set): 2 under warning pressure.
+    package static func warmHidden(_ pressure: MemoryPressureLevel) -> Int { pressure == .normal ? 6 : 2 }
     /// This planner's idle wait at normal pressure, ``idleRelease`` (tests of the freeze alone set it past their clock).
     package var idleWait: Double = HiddenChatPages<Host>.idleRelease
     /// Tab `key` is the chat face of a session whose terminal face its pane draws now (Toggle Terminal and Chat): its
@@ -103,7 +102,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     private weak var host: Host?
     private var turnObservation: Task<Void, Never>?
     /// The turn store `followTurns` follows, and the pages whose turns it observes now.
-    private var turns: AgentTurnStateStore?
+    private var turns: (any AgentTurnWatchSource)?
     private var turnKeys: Set<String> = []
     /// Replans run (tests: a turn of a chat that is not hidden replans nothing).
     package private(set) var replans = 0
@@ -161,7 +160,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
 
     /// Re-plan only when the watch or the turn of a hidden or frozen page changes, never for another chat's turn:
     /// one agent's step in a shown chat replanned every hidden page (O(hidden) filters and a sort per event).
-    package func followTurns(_ turns: AgentTurnStateStore) {
+    package func followTurns(_ turns: any AgentTurnWatchSource) {
         self.turns = turns
         observeTurns(of: [], replanFirst: true)
     }
@@ -308,9 +307,9 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         // The least recently seen first: under pressure the oldest hidden chat goes before the others.
         let due = hiddenAt.sorted(by: { $0.value < $1.value })
             .filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }
-        // The warm set (``warmHidden``): a chat its release kept, one due at once and an excess New Tab take no place.
+        // The warm set (``warmHidden(_:)``): a chat its release kept, one due at once and an excess New Tab take no place.
         let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
-            && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden))
+            && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden(pressure)))
         for (key, at) in due {
             // Its release kept it a moment ago: it is asked again once its recheck comes.
             if let retry = retryAt[key] {

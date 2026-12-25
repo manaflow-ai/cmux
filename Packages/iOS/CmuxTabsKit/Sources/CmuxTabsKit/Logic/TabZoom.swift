@@ -1,8 +1,4 @@
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 import Foundation
 
 /// A damped spring in SwiftUI's `spring(response:dampingFraction:)` terms.
@@ -260,6 +256,28 @@ struct TabZoomState: Equatable, Sendable {
         offset = .zero
         offsetVelocity = .zero
         phase = target == 1 ? .overview : .page
+    }
+
+    /// The page counts as on its card within this much of the way: 2 pt of an iPhone page's
+    /// width. Safari's zoom out is there 0.27 s after it starts moving and spends 0.35 s more
+    /// on a settling tail the eye does not follow (`SafariCurve.zoomOut`).
+    static let arrivedDistance = 0.01
+
+    /// Heading to the grid and as good as there.
+    var arrivedAtOverview: Bool {
+        phase == .animating && target == 1 && abs(1 - progress) <= Self.arrivedDistance
+            && abs(offset.dx) < 2 && abs(offset.dy) < 2
+    }
+
+    /// Ends a zoom that has arrived on the grid where it is, leaving out the settling tail: a
+    /// card tapped while the grid arrives opens from here (Safari opens it at once) instead of
+    /// waiting out the tail, up to 0.35 s. True when it settled.
+    @discardableResult
+    mutating func settleIfArrivedAtOverview() -> Bool {
+        guard arrivedAtOverview else { return false }
+        curve = nil
+        settle()
+        return true
     }
 
     /// Advances the spring by `dt` seconds. Returns true when it settled in this step.

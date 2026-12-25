@@ -33,10 +33,6 @@ use zeroize::Zeroizing;
 /// The tool's name in the `acpmux` server (folded behind `cmux`: `acpmux_github_status`).
 pub const TOOL: &str = "github_status";
 
-/// What a chat with the tool is told, in the server's instructions and `cmux_exec`'s description.
-pub const STEER: &str = "For the person's GitHub, call github_status instead of running gh or \
-reading git config (it covers Cloud machines too); an org login is their cmux team's, not theirs.";
-
 /// The Cloud agent's socket (`cmux_host::cloud::wire::AGENT_SOCKET`).
 pub const CLOUD_AGENT_SOCKET: &str = "/run/cmux-vm-agent/agent.sock";
 /// The cmux-platform route.
@@ -104,7 +100,7 @@ impl Sources {
 /// The daemon's cmux sign-in, as the artifact tools find it, without their on/off setting.
 fn platform_from_config() -> Option<Platform> {
     let text = std::fs::read_to_string(crate::config::Config::path()).ok()?;
-    let (config, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);
+    let (config, relay) = crate::config::artifacts_settings_from(&text);
     let relay = relay?;
     let signed_in = relay.credential.as_deref() != Some("join")
         && relay.token_command.first().is_some_and(|p| !p.trim().is_empty())

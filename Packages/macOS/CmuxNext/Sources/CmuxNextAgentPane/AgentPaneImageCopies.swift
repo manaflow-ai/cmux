@@ -45,13 +45,17 @@ nonisolated enum AgentPaneImageCopies {
 
     /// `name` as one plain file name without its extension (no folders, no leading dot, no control
     /// or format characters, at most ``maximumNameBytes``); `fallback` when nothing readable is left.
+    static let extensionRegex = try? NSRegularExpression(pattern: "\\.[A-Za-z0-9]{1,5}$")
+
+    private nonisolated static let nameTrimSet = CharacterSet(charactersIn: ".- ").union(.whitespacesAndNewlines)
+
     static func baseName(_ name: String, fallback: String = "Image") -> String {
-        var base = name.replacingOccurrences(of: "\\.[A-Za-z0-9]{1,5}$", with: "", options: .regularExpression)
+        var base = extensionRegex?.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "") ?? name
         var scalars = String.UnicodeScalarView()
         for scalar in base.unicodeScalars where scalar.properties.generalCategory != .format {
             scalars.append(CharacterSet.controlCharacters.contains(scalar) || "/:\\".unicodeScalars.contains(scalar) ? "-" : scalar)
         }
-        base = String(scalars).trimmingCharacters(in: CharacterSet(charactersIn: ".- ").union(.whitespacesAndNewlines))
+        base = String(scalars).trimmingCharacters(in: Self.nameTrimSet)
         if !base.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) { base = fallback }
         while base.utf8.count > maximumNameBytes { base.removeLast() }
         return base
@@ -185,7 +189,7 @@ extension AgentPaneImageCopies {
     @MainActor static func shownFile(_ path: String, in model: AgentPaneModel) -> URL? {
         guard !model.chatIsElsewhere else { return nil }
         let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+        let resolved = paths.resolveShown(path)
         guard let resolved, resolved.place == .root,
               !resolved.isFolder, let canonical = AcpmuxPathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }
@@ -197,7 +201,7 @@ extension AgentPaneImageCopies {
     @MainActor static func draggedFile(_ path: String, in model: AgentPaneModel) -> URL? {
         guard !model.chatIsElsewhere else { return nil }
         let paths = model.replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(path) ? paths.resolveImage(path) : paths.resolve(path)
+        let resolved = paths.resolveShown(path)
         guard let resolved, resolved.place == .root,
               let canonical = AcpmuxPathPolicy.canonical(resolved.path),
               !paths.isDenied(canonical) else { return nil }

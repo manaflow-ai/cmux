@@ -22,9 +22,6 @@ const POPUP_PAGES: Record<string, string[]> = {
     "pages/site-data/styles.css",
     "pages/certificate/styles.css",
     "browser-chrome/page-info/pageInfoWindows.css",
-    // The Import Cookies card (pages/cookie-import) in its native glass card.
-    "pages/cookie-import/styles.css",
-    "browser-chrome/cookie-import/cookieImport.css",
   ],
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/IconPicker/IconPickerService.swift": ["pages/icon-picker/styles.css"],
   // Home's Set Up cmux card (SetupCardHost): the card floats on the chat's backdrop.
@@ -111,7 +108,10 @@ function swiftCode(text: string): string {
 
 function transparentOverlayHosts(): string[] {
   return swiftFiles(SWIFT_SOURCES)
-    .filter((path) => /requiresWebKit:\s*\.transparentOverlay\b/.test(swiftCode(readFileSync(path, "utf8"))))
+    .filter((path) => {
+      const text = readFileSync(path, "utf8");
+      return text.includes("transparentOverlay") && /requiresWebKit:\s*\.transparentOverlay\b/.test(swiftCode(text));
+    })
     .map((path) => relative(REPO, path))
     .sort();
 }
@@ -139,8 +139,9 @@ test("a pending popup document is a listed page that still fails the scan", () =
   for (const file of Object.keys(PENDING)) {
     expect(listed).toContain(file);
     // Once its fix lands the document passes: drop it from PENDING so the scan covers it.
-    expect(findOpaquePopupPageRoots([file]).length).toBeGreaterThan(0);
-    expect(findOpaquePopupPageRoots([file])).not.toContain(`${file}: no such stylesheet under src/`);
+    const findings = findOpaquePopupPageRoots([file]);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings).not.toContain(`${file}: no such stylesheet under src/`);
   }
 });
 

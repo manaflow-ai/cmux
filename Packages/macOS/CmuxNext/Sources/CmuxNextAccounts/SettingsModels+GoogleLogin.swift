@@ -1,9 +1,9 @@
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
-public import Foundation
+import Foundation
 
 extension SettingsModels {
     func googleLoginState(_ agent: String) -> ClaudeLoginState {
@@ -66,7 +66,7 @@ extension SettingsModels {
                     guard let machine else { return setGoogleLogin(agent, nil, "idle") }
                     setGoogleLogin(agent, machine, "approving")
                 }
-                guard let machine else { throw SettingsCloudClaudeLogin.startFailure }
+                guard let machine else { throw PageError.unavailable("Google sign-in could not start") }
                 let data = try await machine.request("start", ["agent": agent])
                 guard cloudClaudeAccount?() == account else { throw CancellationError() }
                 let started = try JSONValue.parse(data)

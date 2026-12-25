@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # Build, sign, notarize, create DMG, generate appcast, and upload to GitHub release.
 # Usage: ./scripts/build-sign-upload.sh <tag> [--allow-overwrite]
@@ -80,8 +81,8 @@ rm -rf build/
 # (cx-urd.9.1): resolve-exact waits for the tree's publication and prints the
 # publishing commit whose attested manifest carries it. Never another commit's daemon.
 CMUX_TUI_RESOLVED="$(./scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"
-CMUX_TUI_COMMIT="$(sed -n 's/^commit=//p' <<<"$CMUX_TUI_RESOLVED")"
-CMUX_TUI_KEY="$(sed -n 's/^key=//p' <<<"$CMUX_TUI_RESOLVED")"
+CMUX_TUI_COMMIT="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$CMUX_TUI_RESOLVED"))"
+CMUX_TUI_KEY="$(sed -n 's/^key=//p' < <(printf '%s\n' "$CMUX_TUI_RESOLVED"))"
 [[ "$CMUX_TUI_COMMIT" =~ ^[0-9a-f]{40}$ && "$CMUX_TUI_KEY" =~ ^[0-9a-f]{40}$ ]] || {
   echo "error: pin-cmux-tui.sh resolve-exact printed no commit/key" >&2; exit 1; }
 # THIRD_PARTY_LICENSES.md for this commit's cmux-tui (tree mode, lock closures:
@@ -131,10 +132,21 @@ SPARKLE_PUBLIC_KEY_DERIVED=$(
     env -u SPARKLE_PRIVATE_KEY swift scripts/derive_sparkle_public_key.swift --stdin
 )
 APP_PLIST="$APP_PATH/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_PUBLIC_KEY_DERIVED" "$APP_PLIST"
-/usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml" "$APP_PLIST"
+python3 -I - "$APP_PLIST" "$SPARKLE_PUBLIC_KEY_DERIVED" "https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml" <<'PY'
+import os, plistlib, sys
+
+plist_path, pub_key, feed_url = sys.argv[1:4]
+with open(plist_path, "rb") as f:
+    raw = f.read()
+fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+data = plistlib.loads(raw)
+data["SUPublicEDKey"] = pub_key
+data["SUFeedURL"] = feed_url
+tmp = f"{plist_path}.tmp.{os.getpid()}"
+with open(tmp, "wb") as f:
+    plistlib.dump(data, f, fmt=fmt)
+os.replace(tmp, plist_path)
+PY
 echo "Sparkle keys injected"
 
 # cmux is a non-sandboxed app. Sparkle's sandbox-only XPC services make the

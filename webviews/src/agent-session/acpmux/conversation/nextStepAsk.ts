@@ -31,11 +31,8 @@ export type NextStepAsk = {
   /// which the card draws as a quiet chip before the question instead of as raw text (wrapUp.ts).
   /// A tagged ask's tag is `tag` itself.
   label?: string;
-  /// What changed and where things stand, two or three sentences, muted above the question: only a
-  /// wrap-up call carries one.
-  recap?: string;
   /// The question, through its last question mark, without the tag or a "For Leo:" lead. Empty
-  /// for a wrap-up with nothing to decide, which draws the recap alone.
+  /// for a wrap-up with nothing to decide, which draws nothing (NextStepCard.tsx).
   question: string;
   /// What the line said after the question ("My pick: yes."), muted under it; absent when nothing.
   detail?: string;
@@ -49,6 +46,7 @@ export type NextStepAsk = {
 
 const TAGS = ["taste", "outward", "irreversible", "physical", "check-in", "for you"];
 // A line that starts with the tag, after an optional list marker or bold: `- **[outward]** ...`.
+const HAS_TAG = new RegExp(String.raw`\[(?:${TAGS.join("|")})\]`, "i");
 const TAGGED = new RegExp(
   String.raw`^\s{0,3}(?:[-*+]\s+|\d{1,2}[.)]\s+)?(?:\*\*|__)?\[(${TAGS.join("|")})\](?:\*\*|__)?:?\s+(.+?)\s*$`,
   "i",
@@ -77,22 +75,24 @@ const plainLabel = (text: string) =>
 /// is a yes-or-no question (then Yes and Not now). Several tagged questions in one answer draw none: the
 /// buttons could not say which one they answer.
 export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
-  if (!text || !text.includes("[")) return undefined;
+  if (!text || !text.includes("[") || !text.includes("?") || !HAS_TAG.test(text)) return undefined;
   const lines = text.split("\n");
+  const hasFences = text.includes("```") || text.includes("~~~");
   let fenced = false;
   const found: { at: number; tag: string; body: string }[] = [];
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at]!;
-    if (FENCE.test(line)) {
+    if (hasFences && (line.includes("```") || line.includes("~~~")) && FENCE.test(line)) {
       fenced = !fenced;
       continue;
     }
-    if (fenced || /^\s{0,3}>/.test(line)) continue;
+    if (fenced || !line.includes("?") || !line.includes("[") || /^\s{0,3}>/.test(line)) continue;
     const match = TAGGED.exec(line);
     if (!match) continue;
-    const body = match[2]!.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000"));
+    const rawBody = match[2]!;
+    const body = rawBody.includes("`") ? rawBody.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000")) : rawBody;
     if (!body.includes("?")) continue;
-    found.push({ at, tag: match[1]!.toLowerCase(), body: match[2]! });
+    found.push({ at, tag: match[1]!.toLowerCase(), body: rawBody });
   }
   if (found.length !== 1) return undefined;
   const { at, tag, body } = found[0]!;
@@ -158,7 +158,14 @@ export function decisionOf(ask: NextStepAsk): string | undefined {
 }
 
 /// The decision ids `text` names, lowercased.
-export const decisionIds = (text: string): string[] => [...text.matchAll(DECISION_IDS)].map((m) => m[0].toLowerCase());
+export function decisionIds(text: string): string[] {
+  if (!text.includes("d-") && !text.includes("D-")) return [];
+  const out: string[] = [];
+  DECISION_IDS.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = DECISION_IDS.exec(text)) !== null) out.push(match[0].toLowerCase());
+  return out;
+}
 
 /// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
 /// quotes another asking of the same question (the agent reworded it, or asked it again in a later
@@ -258,18 +265,4 @@ export function answerPreview(text: string): { answer: string; question: string 
 /// else the prompt itself.
 export function promptPreview(text: string): string {
   return answerPreview(text)?.answer ?? text;
-}
-
-/// The pinned copy's ask: the question without its recap (the recap stays with the turn it sums up).
-/// One object per ask, so NextStepCard's memo holds while the stack re-renders; a new spread each
-/// render drew every pinned card again on any change to the stack.
-const pinned = new WeakMap<NextStepAsk, NextStepAsk>();
-export function pinnedAsk(ask: NextStepAsk): NextStepAsk {
-  let shown = pinned.get(ask);
-  if (!shown) {
-    const { recap: _recap, ...rest } = ask;
-    shown = rest;
-    pinned.set(ask, shown);
-  }
-  return shown;
 }

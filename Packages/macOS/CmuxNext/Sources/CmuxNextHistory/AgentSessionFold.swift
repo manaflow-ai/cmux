@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Folds one machine's session journal agent records into agent sessions
 /// (plans/cmux-next/history.md 2, `agent`). Constant work per record;

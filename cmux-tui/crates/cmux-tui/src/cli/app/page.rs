@@ -36,6 +36,7 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     }
     let words: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
     let mut timeout = READ_TIMEOUT;
+    let mut passkey_wait = None;
     let method = match (verb.as_str(), words.as_slice()) {
         ("navigate" | "goto" | "open", [url]) => {
             params.insert("url".into(), json!(url));
@@ -143,12 +144,32 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
             if verb == "fill" { "browser.page.fill" } else { "browser.page.type" }
         }
         // An agent at a passkey step asks the person: the app brings the tab forward on
-        // their click, then clicks SELECTOR (plans/cmux-next/agent-browser-passkey-DESIGN.md).
-        ("passkey", [] | [_]) => {
-            if let [selector] = words.as_slice() {
-                params.insert("selector".into(), json!(selector));
+        // their click, then clicks SELECTOR, or with none the page's own passkey control
+        // (plans/cmux-next/agent-browser-passkey-DESIGN.md).
+        // `--reason TEXT` names why; `--wait` waits for their click (app/passkey.rs).
+        ("passkey", _) => {
+            let (words, options) = words_and_options(rest, &["reason", "timeout-ms"], &["wait"])?;
+            match words.as_slice() {
+                [] => {}
+                [selector] => {
+                    params.insert("selector".into(), json!(selector));
+                }
+                _ => return Err(usage()),
             }
+            if let Some(reason) = options.value("reason") {
+                params.insert("reason".into(), json!(reason));
+            }
+            let limit = match options.value("timeout-ms") {
+                Some(ms) => Duration::from_millis(ms.parse().map_err(|_| usage())?),
+                None => super::passkey::DEFAULT_WAIT,
+            };
+            passkey_wait = options.flag("wait").then_some(limit);
             "browser.page.passkey"
+        }
+        // `passkey-status REQUEST`: pending, triggered (the person clicked), failed, expired or unknown.
+        ("passkey-status", [request]) => {
+            params.insert("request".into(), json!(request));
+            "browser.page.passkey_status"
         }
         ("tabs", []) => {
             if Options::parse(rest, &[], &["all"])?.flag("all") {
@@ -235,6 +256,7 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     };
     let flagged = [
         "snapshot",
+        "passkey",
         "wait",
         "tabs",
         "new-tab",
@@ -264,6 +286,9 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
         && AGENT_METHODS.contains(&method)
     {
         params.insert("agent".into(), json!(agent));
+    }
+    if let Some(limit) = passkey_wait {
+        return Ok(AppCommand::PasskeyWait { params: Value::Object(params), limit });
     }
     Ok(AppCommand::Call {
         method,
@@ -327,23 +352,21 @@ pub(super) fn take_agent(args: &[String]) -> Option<(Vec<String>, Option<String>
     Some((kept, agent))
 }
 
-/// The agent's name when the caller gave none: `CMUX_AGENT_NAME`, else
-/// Claude (`CLAUDECODE`) or Codex (`CODEX_SANDBOX`, `CODEX_THREAD_ID`).
+/// The agent's name when the caller gave none: `CMUX_AGENT_NAME`, else the
+/// agent `agent_claim` recognizes from its environment (`Claude`, `Codex`, …).
 pub(super) fn agent_from_env(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     if let Some(name) = get("CMUX_AGENT_NAME") {
         let name = name.trim();
         return (!name.is_empty()).then(|| name.to_owned());
     }
-    if get("CLAUDECODE").is_some_and(|value| !value.is_empty()) {
-        return Some("Claude".into());
+    match super::agent_claim::agent_claim(get)?.as_str() {
+        "claude" => Some("Claude".into()),
+        "codex" => Some("Codex".into()),
+        "opencode" => Some("OpenCode".into()),
+        "gemini" => Some("Gemini".into()),
+        "agent" => None,
+        other => Some(other.to_owned()),
     }
-    if get("CODEX_SANDBOX")
-        .or_else(|| get("CODEX_THREAD_ID"))
-        .is_some_and(|value| !value.is_empty())
-    {
-        return Some("Codex".into());
-    }
-    None
 }
 
 /// Positional words and `--flags` in any order; a valued flag takes the next word.

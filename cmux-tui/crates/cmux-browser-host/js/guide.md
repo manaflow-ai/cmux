@@ -38,6 +38,10 @@ binds to your cmux workspace, or to the focused workspace outside cmux.
   for every tab in the workspace without attaching or waking it; `list({ all: true })` adds the
   user's tabs in other workspaces and windows (with `workspace`), and
   `use(id)` takes any of them; `use(id)` and `get(id)` return a `Page`.
+  A tab the person links (`cmux-nightly://tab/tab_…`) is `use(link)` or `use("tab_…")`:
+  the app's tabs list in a session on the app's engine (`cef` or `webkit`), never in a
+  headless one. A named session opened with no engine (`auto`) is on the app's tabs
+  whenever the cmux app is connected; `engine: "headless"` asks for a separate browser.
   `content({ urls, format })` loads URLs in background tabs and returns
   `[{ url, title, status, content }]` (`format`: `text`, `markdown`,
   `html`, `snapshot`) without changing the current tab.
@@ -245,8 +249,11 @@ crashed tab fails every call but navigation with `crashed`; call
 ## Tips
 
 - Read with `snapshot({ interactive: true })` first, then `snapshot()`.
-- Act with refs or Playwright locators; after an action, print `snapshot()`
-  again to see what changed.
+- Act with refs or Playwright locators. Confirm the expected effect with the
+  action's result or a semantic wait or read on the same tab. Print a fresh
+  `snapshot()` when the next decision needs page state, or after navigation
+  or a stale ref. If the effect is uncertain, inspect before repeating the
+  action.
 - Actions wait for the element as Playwright does. A stale ref fails fast.
 - Downloads: `const d = page.waitForEvent("download"); await page.click(...);
   (await d).path()` gives a readable file.

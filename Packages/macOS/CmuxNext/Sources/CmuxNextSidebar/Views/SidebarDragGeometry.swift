@@ -1,4 +1,5 @@
 public import CoreGraphics
+import CmuxNextCompat
 import Foundation
 
 /// The drag engine's per-mouse-move geometry (sidebar-v2 S5) over the slots the sidebar drew and the acceptance table
@@ -31,7 +32,7 @@ public nonisolated struct SidebarDragGeometry: Sendable {
         public var parent: String?
         public var frame: CGRect
         public var kind: Kind
-        /// A group header's slot whose group is collapsed (it may still show a kept member row under it).
+        /// A group header's slot whose group is collapsed (it draws no member row under it).
         public var collapsed: Bool
 
         public init(key: String, item: String?, section: String, parent: String? = nil, frame: CGRect, kind: Kind,
@@ -90,13 +91,16 @@ public nonisolated struct SidebarDragGeometry: Sendable {
     /// The outliner rule's indent (nested-groups prototype): at the bottom edge of a nested block the
     /// pointer's x picks the level the drop goes to. Nil keeps the y-only rule.
     var outline: (indent: SidebarIndent, leading: CGFloat, width: CGFloat)?
+    /// The drop that leaves the dragged rows where they are, when the drag found one (`SidebarListView.holdOrigin`):
+    /// at a group's end a card back over the place it was lifted from reads that place (`Geometry::home` in Rust).
+    /// Nil reads every card as one that came from elsewhere.
+    var home: SidebarDocTarget?
 
     /// `slots` in any order; `acceptance` from the drag's begin (empty:
     /// every place is accepted, as for a mirror without the table).
     public init(slots: [Slot], acceptance: [String: SidebarDocAcceptance]) {
-        let encoder = JSONEncoder()
-        slotsJSON = (try? encoder.encode(slots)) ?? Data("[]".utf8)
-        acceptanceJSON = (try? encoder.encode(acceptance.mapValues(Wire.Acceptance.init))) ?? Data("{}".utf8)
+        slotsJSON = (try? JSONCoders.encode(slots)) ?? Data("[]".utf8)
+        acceptanceJSON = (try? JSONCoders.encode(acceptance.mapValues(Wire.Acceptance.init))) ?? Data("{}".utf8)
     }
 
     /// The slot under `point` (or the nearest one above or below the slots), its zone and the move a drop there makes.
@@ -141,15 +145,18 @@ public nonisolated struct SidebarDragGeometry: Sendable {
 
     /// One question's answer from the `sidebar_drag_geometry` op; nil when the reducer refuses the request.
     private func answer(_ query: Wire.Query) -> Wire.Answer? {
-        let encoder = JSONEncoder()
-        guard let queryJSON = try? encoder.encode(query) else { return nil }
-        let outlineJSON = outline.flatMap { try? encoder.encode(Wire.Outline($0)) } ?? Data("null".utf8)
+        guard let queryJSON = try? JSONCoders.encode(query) else { return nil }
+        let outlineJSON = outline.flatMap { try? JSONCoders.encode(Wire.Outline($0)) } ?? Data("null".utf8)
         var request = Data(#"{"slots":"#.utf8)
         request.append(slotsJSON)
         request.append(contentsOf: Data(#","acceptance":"#.utf8))
         request.append(acceptanceJSON)
         request.append(contentsOf: Data(#","outline":"#.utf8))
         request.append(outlineJSON)
+        if let home, let homeJSON = try? JSONCoders.encode(Wire.Target(home)) {
+            request.append(contentsOf: Data(#","home":"#.utf8))
+            request.append(homeJSON)
+        }
         request.append(contentsOf: Data(#","queries":["#.utf8))
         request.append(queryJSON)
         request.append(contentsOf: Data("]}".utf8))

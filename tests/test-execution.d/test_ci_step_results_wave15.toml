@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_step_results_wave15.py"
+lane = "manual"
+reason = "Guards Step-Results Wave 15 warm Cargo caching, input closures, and sound ignores in ci/steps.toml; run via cmux-ci test and local validation."

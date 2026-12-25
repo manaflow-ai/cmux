@@ -302,27 +302,7 @@ fn auto_why(
     }
 }
 
-/// The nearest of `ancestry` that `live` lists, with `socket` its inbox when one is given.
-pub(crate) fn nearest_claude(
-    ancestry: &[u32],
-    live: &[crate::claude_peers::Peer],
-    socket: Option<&std::path::Path>,
-) -> Option<crate::claude_peers::Peer> {
-    ancestry.iter().find_map(|pid| {
-        live.iter()
-            .find(|p| p.pid == *pid && socket.is_none_or(|s| p.socket.as_deref() == Some(s)))
-            .cloned()
-    })
-}
-
-/// `ancestry` (the caller first) up to, not including, this daemon's own pid.
-pub(crate) fn below_daemon(mut ancestry: Vec<u32>) -> Vec<u32> {
-    let me = std::process::id();
-    if let Some(at) = ancestry.iter().position(|p| *p == me) {
-        ancestry.truncate(at);
-    }
-    ancestry
-}
+pub(crate) use crate::hub_parts::{below_daemon, nearest_claude};
 
 impl Hub {
     /// Registers the conversation the process `peer_pid` runs in under `req.name`. An automatic
@@ -587,7 +567,11 @@ impl Hub {
             })?;
             // A stale or contested registration this one replaces no longer holds
             // (`bridge.rs` `note_unreached`).
-            let unreachable = [super::bridge::UNREACHABLE_TAG.to_owned()];
+            // Nor is it view only any more (`desktop_bridge.rs`): its own token reaches it.
+            let unreachable = [
+                super::bridge::UNREACHABLE_TAG.to_owned(),
+                crate::claude_peers::SEND_TAG.to_owned(),
+            ];
             self.set_tags(&session, tags.as_object(), &unreachable, None);
             // Its row reads disconnected once this process exits (`app_exit.rs`).
             self.follow_app(&session, pid);

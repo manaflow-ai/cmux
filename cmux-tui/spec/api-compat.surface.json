@@ -1431,6 +1431,9 @@
           "\"stack\""
         ]
       },
+      "/layout_revision": {
+        "ty": "uint64"
+      },
       "/screen": {
         "ty": "uint64",
         "required": true
@@ -2471,6 +2474,15 @@
       "/personal_revision": {
         "ty": "uint64",
         "required": true
+      },
+      "/pins": {
+        "ty": "json"
+      },
+      "/previous_revision": {
+        "ty": "uint64"
+      },
+      "/workspaces": {
+        "ty": "json"
       }
     },
     "event:phone-open-link": {
@@ -3487,6 +3499,9 @@
           "\"stack\""
         ]
       },
+      "/entity/layout_revision": {
+        "ty": "uint64"
+      },
       "/entity/name": {
         "ty": "string",
         "required": true,
@@ -4210,6 +4225,9 @@
           "\"stack\""
         ]
       },
+      "/entity/layout_revision": {
+        "ty": "uint64"
+      },
       "/entity/name": {
         "ty": "string",
         "required": true,
@@ -4629,6 +4647,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/transaction": {
+        "ty": "string",
+        "nullable": true
+      },
       "/workspace": {
         "ty": "uint64",
         "required": true
@@ -4932,6 +4954,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/name": {
         "ty": "string",
@@ -5670,6 +5695,9 @@
           "\"stack\""
         ]
       },
+      "/entity/layout_revision": {
+        "ty": "uint64"
+      },
       "/entity/name": {
         "ty": "string",
         "required": true,
@@ -6201,6 +6229,30 @@
       },
       "/revision": {
         "ty": "uint64",
+        "required": true
+      }
+    },
+    "event:sidebar-doc-changed": {
+      "/changes": {
+        "ty": "array",
+        "required": true
+      },
+      "/changes/*": {
+        "ty": "json"
+      },
+      "/event": {
+        "ty": "literal",
+        "required": true,
+        "values": [
+          "\"sidebar-doc-changed\""
+        ]
+      },
+      "/previous_revision": {
+        "ty": "string",
+        "required": true
+      },
+      "/revision": {
+        "ty": "string",
         "required": true
       }
     },
@@ -8058,6 +8110,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -8079,6 +8134,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -8453,6 +8512,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -8923,6 +8985,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -8944,6 +9009,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -9318,6 +9387,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -9788,6 +9860,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -9809,6 +9884,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -10183,6 +10262,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -10653,6 +10735,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -10674,6 +10759,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -11048,6 +11137,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -11518,6 +11610,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -11539,6 +11634,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -11913,6 +12012,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -12361,6 +12463,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/entity/h": {
+        "ty": "string"
+      },
       "/entity/icon": {
         "ty": "string",
         "nullable": true
@@ -12382,6 +12487,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -12756,6 +12865,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -13241,6 +13353,14 @@
         "nullable": true
       }
     },
+    "request:api-describe": {
+      "/method": {
+        "ty": "string",
+        "required": true
+      }
+    },
+    "request:api-list": {},
+    "request:api-llms": {},
     "request:apply-layout": {
       "/cols": {
         "ty": "uint16",
@@ -13895,6 +14015,16 @@
       }
     },
     "request:close-pane": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -13936,12 +14066,32 @@
       }
     },
     "request:close-surface": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/surface": {
         "ty": "uint64",
         "required": true
       }
     },
     "request:close-tab-group": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -13951,6 +14101,16 @@
       }
     },
     "request:close-tabs": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -14006,9 +14166,13 @@
         "ty": "string",
         "nullable": true
       },
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       },
       "/terminal_incarnation": {
         "ty": "string",
@@ -15555,6 +15719,7 @@
         "required": true
       }
     },
+    "request:describe-api": {},
     "request:detach-attached-view": {
       "/lease": {
         "ty": "string",
@@ -16027,7 +16192,20 @@
         "ty": "boolean"
       }
     },
-    "request:list-personal": {},
+    "request:list-personal": {
+      "/known": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/known/personal_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/known/registry_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:list-saved-screen-groups": {},
     "request:list-saved-tab-groups": {},
     "request:list-tab-groups": {},
@@ -16047,6 +16225,21 @@
       "/after": {
         "ty": "uint64",
         "nullable": true
+      },
+      "/have": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/have/digests": {
+        "ty": "string",
+        "required": true
+      },
+      "/have/ids": {
+        "ty": "array",
+        "required": true
+      },
+      "/have/ids/*": {
+        "ty": "uint64"
       },
       "/known": {
         "ty": "object",
@@ -16091,6 +16284,10 @@
       "/since/seq": {
         "ty": "uint64",
         "required": true
+      },
+      "/snapshot": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:live-auto": {
@@ -16326,6 +16523,14 @@
         "ty": "float32",
         "nullable": true
       },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
       "/transaction": {
         "ty": "string",
         "nullable": true
@@ -16456,6 +16661,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/pane_id": {
+        "ty": "string",
+        "nullable": true
+      },
       "/ratio": {
         "ty": "float32",
         "nullable": true
@@ -16501,6 +16710,14 @@
       "/respawn/url": {
         "ty": "string",
         "nullable": true
+      },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/surface": {
         "ty": "uint64",
@@ -16744,6 +16961,14 @@
         "ty": "string",
         "nullable": true
       },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
       "/split/split_id": {
         "ty": "string",
         "nullable": true
@@ -16836,6 +17061,14 @@
       "/split/pane_id": {
         "ty": "string",
         "nullable": true
+      },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/split/split_id": {
         "ty": "string",
@@ -17360,6 +17593,12 @@
         "required": true
       }
     },
+    "request:program-resume-records": {
+      "/terminal_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:put-blob": {
       "/data": {
         "ty": "string",
@@ -17864,9 +18103,13 @@
       }
     },
     "request:resolve-terminal": {
+      "/tab": {
+        "ty": "string",
+        "nullable": true
+      },
       "/terminal_id": {
         "ty": "string",
-        "required": true
+        "nullable": true
       }
     },
     "request:restart-tab": {
@@ -17992,7 +18235,7 @@
         "ty": "uint64",
         "nullable": true
       },
-      "/key": {
+      "/input_id": {
         "ty": "string",
         "nullable": true
       },
@@ -18262,6 +18505,10 @@
       }
     },
     "request:set-layout-sizes": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/transaction": {
         "ty": "uint64",
         "required": true
@@ -18369,6 +18616,10 @@
       "/column": {
         "ty": "uint64",
         "required": true
+      },
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
       },
       "/fit": {
         "ty": "boolean"
@@ -18497,6 +18748,10 @@
       }
     },
     "request:set-split-ratio": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/ratio": {
         "ty": "float32",
         "required": true
@@ -18573,6 +18828,10 @@
       }
     },
     "request:set-viewport-pane-width": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/pane": {
         "ty": "uint64",
         "required": true
@@ -18590,6 +18849,20 @@
       "/title": {
         "ty": "string",
         "required": true
+      }
+    },
+    "request:set-workspace-label": {
+      "/key": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/label": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/workspace": {
+        "ty": "uint64",
+        "nullable": true
       }
     },
     "request:set-workspace-metadata": {
@@ -18689,6 +18962,10 @@
       "/generation": {
         "ty": "string",
         "required": true
+      },
+      "/hand_listener_to": {
+        "ty": "string",
+        "nullable": true
       },
       "/if_idle": {
         "ty": "boolean"
@@ -18808,6 +19085,14 @@
       },
       "/shell_args/*": {
         "ty": "string"
+      },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/split_id": {
         "ty": "string",
@@ -19137,6 +19422,10 @@
       }
     },
     "request:update-frontend-browser-tab": {
+      "/engine": {
+        "ty": "string",
+        "nullable": true
+      },
       "/favicon_url": {
         "ty": "string",
         "nullable": true
@@ -19455,6 +19744,24 @@
         "ty": "uint64",
         "required": true,
         "nullable": true
+      }
+    },
+    "response:api-describe": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
+    "response:api-list": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
+    "response:api-llms": {
+      "/data": {
+        "ty": "json",
+        "required": true
       }
     },
     "response:apply-layout": {
@@ -23345,6 +23652,12 @@
         "required": true
       }
     },
+    "response:describe-api": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:detach-attached-view": {
       "/data/outcome": {
         "ty": "enum",
@@ -24703,6 +25016,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/changed/*/h": {
+        "ty": "string"
+      },
       "/data/changed/*/icon": {
         "ty": "string",
         "nullable": true
@@ -24724,6 +25040,10 @@
           "home",
           "normal"
         ]
+      },
+      "/data/changed/*/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/changed/*/marked_unread": {
         "ty": "boolean"
@@ -25098,6 +25418,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/data/changed/*/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/data/changed/*/screens/*/name": {
         "ty": "string",
@@ -25549,6 +25872,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/held": {
+        "ty": "boolean"
+      },
       "/data/lines_written_before_read": {
         "ty": "uint64"
       },
@@ -25560,6 +25886,9 @@
       },
       "/data/order/*": {
         "ty": "uint64"
+      },
+      "/data/page_tree_revision": {
+        "ty": "string"
       },
       "/data/pane_revision": {
         "ty": "uint64"
@@ -25573,11 +25902,35 @@
       "/data/removed/*": {
         "ty": "uint64"
       },
+      "/data/renumbered": {
+        "ty": "array"
+      },
+      "/data/renumbered/*": {
+        "ty": "array"
+      },
+      "/data/renumbered/*/*": {
+        "ty": "uint64"
+      },
+      "/data/renumbered_h": {
+        "ty": "string"
+      },
       "/data/seq": {
         "ty": "uint64"
       },
+      "/data/since_stale": {
+        "ty": "boolean"
+      },
+      "/data/snapshot": {
+        "ty": "string"
+      },
+      "/data/snapshot_expired": {
+        "ty": "boolean"
+      },
       "/data/terminal_revision": {
         "ty": "uint64"
+      },
+      "/data/too_large": {
+        "ty": "boolean"
       },
       "/data/total": {
         "ty": "uint64"
@@ -25614,6 +25967,9 @@
         "ty": "string",
         "nullable": true
       },
+      "/data/workspaces/*/h": {
+        "ty": "string"
+      },
       "/data/workspaces/*/icon": {
         "ty": "string",
         "nullable": true
@@ -25635,6 +25991,10 @@
           "home",
           "normal"
         ]
+      },
+      "/data/workspaces/*/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/workspaces/*/marked_unread": {
         "ty": "boolean"
@@ -26009,6 +26369,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/data/workspaces/*/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/data/workspaces/*/screens/*/name": {
         "ty": "string",
@@ -27382,6 +27745,52 @@
         "nullable": true
       }
     },
+    "response:program-resume-records": {
+      "/data/records": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*": {
+        "ty": "object"
+      },
+      "/data/records/*/accepted_at_ms": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/records/*/argv": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*/argv/*": {
+        "ty": "string"
+      },
+      "/data/records/*/cwd": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/cwd_from_key": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/records/*/exited_at_ms": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/owner_pid": {
+        "ty": "uint32",
+        "required": true
+      },
+      "/data/records/*/state": {
+        "ty": "string",
+        "required": true
+      },
+      "/data/records/*/terminal_id": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "response:put-blob": {
       "/data": {
         "ty": "json",
@@ -28054,6 +28463,12 @@
       "/data/tab_id": {
         "ty": "string"
       },
+      "/data/tabs": {
+        "ty": "array"
+      },
+      "/data/tabs/*": {
+        "ty": "string"
+      },
       "/data/terminal_id": {
         "ty": "string",
         "required": true
@@ -28212,6 +28627,9 @@
     "response:select-tab": {},
     "response:select-workspace": {},
     "response:send": {
+      "/data/duplicate": {
+        "ty": "boolean"
+      },
       "/data/queued": {
         "ty": "boolean"
       }
@@ -29971,6 +30389,12 @@
       }
     },
     "response:set-window-title": {},
+    "response:set-workspace-label": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:set-workspace-metadata": {
       "/data": {
         "ty": "json",

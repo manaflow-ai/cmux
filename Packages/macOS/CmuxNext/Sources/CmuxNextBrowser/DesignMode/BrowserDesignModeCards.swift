@@ -13,6 +13,8 @@ public import Foundation
 /// for card in cards.receive(message, pageURL: tab.state.url) { send(card) }
 /// ```
 public nonisolated struct BrowserDesignModeCards: Sendable {
+    private static let leadingNumberRegex = try? NSRegularExpression(pattern: "^\\d+\\.\\s*")
+    private static let variationSelectorRegex = try? NSRegularExpression(pattern: #"data-testid="cmux-variation-(\d+)(-title)?""#)
     /// Per pick key the latest snapshot holds: its card id and what its card says that can change
     /// (the edits, the comment and the pin's number), so a change of any of them replaces the card.
     private var sent: [String: Sent] = [:]
@@ -112,6 +114,23 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
             + values.map { "\($0)" }.joined(separator: ", ") + "); true"
     }
 
+    /// Every card the latest snapshot holds, in pin order: what Send delivers.
+    public var all: [BrowserDesignModeCard] {
+        sent.values.map(\.card).sorted { ($0.number, $0.id) < ($1.number, $1.id) }
+    }
+
+    /// What the dock's Send asks of the app: `{type: "send_all", target}` sends every pick to target
+    /// `target` (nil: the default), `{type: "send_targets_requested"}` asks for the target list. Nil for
+    /// any other message.
+    public static func sendRequest(_ message: Data) -> BrowserDesignModeSendRequest? {
+        guard let body = object(message) else { return nil }
+        switch body["type"] as? String {
+        case "send_all": return .send(target: (body["target"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        case "send_targets_requested": return .targets
+        default: return nil
+        }
+    }
+
     /// Forgets what was sent (a new document) without taking cards out.
     public mutating func reset() { sent = [:] }
 
@@ -152,7 +171,7 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
         if !edits.isEmpty { text += "\nEdits made in design mode:\n" + edits }
         if let picked {
             let title = ((selection["text_content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let stripped = title.replacingOccurrences(of: "^\\d+\\.\\s*", with: "", options: .regularExpression)
+            let stripped = Self.leadingNumberRegex?.stringByReplacingMatches(in: title, range: NSRange(title.startIndex..., in: title), withTemplate: "") ?? title
             text = "Picked design variation \(picked)" + (stripped.isEmpty ? "" : ": \(stripped)") + "\n\n" + text
         }
         return BrowserDesignModeCard(
@@ -175,8 +194,9 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
     private static func pickedVariation(_ selection: [String: Any], key: String) -> Int? {
         let selectors = [key] + ((selection["selectors"] as? [String]) ?? [])
         for selector in selectors {
-            guard let match = selector.firstMatch(of: /data-testid="cmux-variation-(\d+)(-title)?"/) else { continue }
-            return Int(match.1)
+            guard let match = Self.variationSelectorRegex?.firstMatch(in: selector, range: NSRange(selector.startIndex..., in: selector)),
+                  let numberRange = Range(match.range(at: 1), in: selector) else { continue }
+            return Int(selector[numberRange])
         }
         return nil
     }
@@ -227,4 +247,12 @@ public nonisolated enum BrowserDesignModeThreadRequest: Sendable, Equatable {
     case send(selector: String)
     /// The thread card's Resolve: the thread is done.
     case resolve(selector: String)
+}
+
+/// The dock's Send request from the page (``BrowserDesignModeCards/sendRequest(_:)``).
+public nonisolated enum BrowserDesignModeSendRequest: Sendable, Equatable {
+    /// Send (or Command-Return): every pick to `target`, an id from the list the app gave; nil for the default.
+    case send(target: String?)
+    /// The caret's menu opened: the app gives the targets again (panes come and go).
+    case targets
 }

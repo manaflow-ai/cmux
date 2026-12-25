@@ -31,6 +31,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -91,7 +98,7 @@ def gated_by_opt_in(name: str, jobs: dict, seen: set[str] | None = None) -> bool
 def violations(paths: list[Path]) -> list[str]:
     failures: list[str] = []
     for path in paths:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict) or not (triggers(document) & PR_EVENTS):
             continue
         jobs = document.get("jobs") or {}
@@ -197,8 +204,9 @@ class TailnetPullRequestGateTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    import unittest
+
     if len(sys.argv) == 1:
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(TailnetPullRequestGateTests)
-        if not unittest.TextTestRunner().run(suite).wasSuccessful():
+        if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
             sys.exit(1)
     sys.exit(main(sys.argv[1:]))

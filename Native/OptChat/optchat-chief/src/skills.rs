@@ -22,39 +22,9 @@ pub struct Skill {
     pub path: PathBuf,
 }
 
-/// The skills cmux ships, as `(name, SKILL.md text)`.
-pub const BUILTIN: [(&str, &str); 12] = [
-    (
-        "agent-session-teleport",
-        include_str!("../skills/agent-session-teleport/SKILL.md"),
-    ),
-    (
-        "chief-auth-escalation",
-        include_str!("../skills/chief-auth-escalation/SKILL.md"),
-    ),
-    (
-        "chief-cloud-machines",
-        include_str!("../skills/chief-cloud-machines/SKILL.md"),
-    ),
-    (
-        "chief-teleport",
-        include_str!("../skills/chief-teleport/SKILL.md"),
-    ),
-    ("ci-wait", include_str!("../skills/ci-wait/SKILL.md")),
-    (
-        "cmux-adoption",
-        include_str!("../skills/cmux-adoption/SKILL.md"),
-    ),
-    ("cmux-setup", include_str!("../skills/cmux-setup/SKILL.md")),
-    ("cmux-views", include_str!("../skills/cmux-views/SKILL.md")),
-    ("landing", include_str!("../skills/landing/SKILL.md")),
-    ("paid-plans", include_str!("../skills/paid-plans/SKILL.md")),
-    (
-        "send-agents",
-        include_str!("../skills/send-agents/SKILL.md"),
-    ),
-    ("whats-new", include_str!("../skills/whats-new/SKILL.md")),
-];
+/// The skills cmux ships, as `(name, SKILL.md text)`, inflated lazily from the build.rs pool.
+pub static BUILTIN: std::sync::LazyLock<[(&'static str, &'static str); 16]> =
+    std::sync::LazyLock::new(crate::packed_assets::skills);
 
 /// Shipped skills that moved into tool packs (toolpacks.rs): a managed
 /// shared copy is removed, so a Chief whose pack is off does not see it.
@@ -103,7 +73,7 @@ pub fn install_builtin(dir: &Path) -> std::io::Result<Vec<String>> {
             std::fs::remove_dir_all(dir.join(name))?;
         }
     }
-    for (name, text) in BUILTIN {
+    for &(name, text) in BUILTIN.iter() {
         let path = dir.join(name).join("SKILL.md");
         match std::fs::read_to_string(&path) {
             Ok(old) if old == text => continue,

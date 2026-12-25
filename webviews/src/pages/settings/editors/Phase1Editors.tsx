@@ -5,7 +5,15 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Select as UiSelect, type SelectOption } from "../../../ui/Select";
 import { useStore } from "../context";
+import { menuChoices, pickMenuChoice } from "./menuChoices";
 import type { EditorProps } from "./types";
+import iconClear from "../assets/app-icon-clear.png";
+import iconClearDark from "../assets/app-icon-clear-dark.png";
+import iconDark from "../assets/app-icon-dark.png";
+import iconLight from "../assets/app-icon-light.png";
+import iconMono from "../assets/app-icon-mono.png";
+import iconTinted from "../assets/app-icon-tinted.png";
+import iconTintedDark from "../assets/app-icon-tinted-dark.png";
 
 /** Visual Solid vs Liquid Glass thumbnail picker for `appearance.liquidGlass` (Lab parity). */
 export function TransparencyThumbsEditor({ row, value, disabled, labelId }: EditorProps) {
@@ -47,18 +55,14 @@ export function TransparencyThumbsEditor({ row, value, disabled, labelId }: Edit
   );
 }
 
-/** Action button for `appearance.themeFile`: opens the active theme file via host op. */
+/** Action button for `appearance.themeFile`: opens the Ghostty config file in cmux's editor. */
 export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
 
-  const openFile = async () => {
+  const openFile = () => {
     setBusy(true);
-    try {
-      await store.openThemeFile();
-    } finally {
-      setBusy(false);
-    }
+    return store.runAction("palette.openGhosttySettings").finally(() => setBusy(false));
   };
 
   return (
@@ -71,7 +75,7 @@ export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
       disabled={disabled || busy}
       onClick={() => void openFile()}
     >
-      Open theme file
+      Open Ghostty config
     </Button>
   );
 }
@@ -140,5 +144,45 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
         buttonClassName="field"
       />
     </span>
+  );
+}
+
+const iconArtwork: Record<string, string> = {
+  automatic: iconLight,
+  light: iconLight,
+  dark: iconDark,
+  mono: iconMono,
+  tinted: iconTinted,
+  tintedDark: iconTintedDark,
+  clear: iconClear,
+  clearDark: iconClearDark,
+};
+
+/** Like the iPhone picker, show every icon and split Automatic diagonally between its two looks. */
+export function AppIconEditor({ row, value, disabled, labelId }: EditorProps) {
+  const store = useStore();
+  const { selected, options } = menuChoices(row, value ?? row.default);
+  return (
+    <div role="radiogroup" aria-labelledby={labelId} data-app-icon-picker="">
+      {options.map((option) => (
+        <label key={option.value} className="thumb-opt" data-on={selected === option.value ? "" : undefined}>
+          <input
+            className="crafted-sr-radio"
+            type="radio"
+            name={labelId}
+            aria-label={option.label}
+            value={option.value}
+            checked={selected === option.value}
+            disabled={disabled}
+            onChange={() => pickMenuChoice(store, row, option.value)}
+          />
+          <span className="app-icon-preview" aria-hidden="true">
+            <img src={iconArtwork[option.value]} alt="" draggable={false} />
+            {option.value === "automatic" && <img src={iconDark} alt="" draggable={false} />}
+          </span>
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </div>
   );
 }

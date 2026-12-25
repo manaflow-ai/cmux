@@ -15,14 +15,14 @@ test("machine load warnings are on by default and accept an explicit off value",
   expect(readComposerSettings({ showMachineLoadWarnings: "false" }).showMachineLoadWarnings).toBe(true);
 });
 
-test("attachments show in the tray by default; inline is chosen, both reads as the tray", () => {
-  expect(DEFAULT_COMPOSER.attachmentView).toBe("strip");
-  expect(readComposerSettings({}).attachmentView).toBe("strip");
+test("attachments show inline by default; strip is chosen, both reads as inline", () => {
+  expect(DEFAULT_COMPOSER.attachmentView).toBe("inline");
+  expect(readComposerSettings({}).attachmentView).toBe("inline");
   expect(readComposerSettings({ attachmentView: "strip" }).attachmentView).toBe("strip");
   expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
-  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("strip");
+  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("inline");
   for (const bad of ["Strip", "Both", "row", 1, true, null]) {
-    expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("strip");
+    expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("inline");
   }
 });
 
@@ -43,9 +43,9 @@ test("the page's attachment view choice applies at once and asks the host to kee
   const writes: string[] = [];
   settings.registerAttachmentViewHost((view) => writes.push(view));
   try {
-    settings.setAttachmentView("inline");
     settings.setAttachmentView("strip");
-    expect(writes).toEqual(["inline", "strip"]);
+    settings.setAttachmentView("inline");
+    expect(writes).toEqual(["strip", "inline"]);
   } finally {
     settings.registerAttachmentViewHost(undefined);
     settings.setComposerSettings(DEFAULT_COMPOSER);
@@ -140,4 +140,59 @@ test("composer vim keys are opt-in and off by default", () => {
   expect(readComposerSettings({}).composerVimKeys).toBe(false);
   expect(readComposerSettings({ composerVimKeys: true }).composerVimKeys).toBe(true);
   expect(readComposerSettings({ composerVimKeys: "true" }).composerVimKeys).toBe(false);
+});
+
+test("followUpMode defaults to steer and setFollowUpMode applies at once and calls the host", async () => {
+  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const writes: string[] = [];
+  expect(DEFAULT_COMPOSER.followUpMode).toBe("steer");
+  expect(readComposerSettings({}).followUpMode).toBe("steer");
+  expect(readComposerSettings({ followUpMode: "queue" }).followUpMode).toBe("queue");
+  expect(readComposerSettings({ followUpMode: "other" }).followUpMode).toBe("steer");
+  settings.registerFollowUpModeHost((mode) => writes.push(mode));
+  try {
+    settings.setFollowUpMode("queue");
+    expect(settings.composerSettingsSnapshot().followUpMode).toBe("queue");
+    settings.setFollowUpMode("steer");
+    expect(settings.composerSettingsSnapshot().followUpMode).toBe("steer");
+    expect(writes).toEqual(["queue", "steer"]);
+  } finally {
+    settings.registerFollowUpModeHost(undefined);
+    settings.setComposerSettings(DEFAULT_COMPOSER);
+  }
+});
+
+test("rejected follow-up changes restore the confirmed mode and respect newer snapshots", async () => {
+  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const mode = () => settings.composerSettingsSnapshot().followUpMode;
+  const writes: { accept(): void; refuse(): void }[] = [];
+  settings.registerFollowUpModeHost(
+    () => new Promise<void>((accept, refuse) => writes.push({ accept, refuse: () => refuse(new Error("managed")) })),
+  );
+  try {
+    settings.setComposerSettings({ followUpMode: "steer" });
+    settings.setFollowUpMode("queue");
+    settings.setFollowUpMode("steer");
+    writes[0]!.accept();
+    await Promise.resolve();
+    expect(mode()).toBe("steer");
+    writes[1]!.refuse();
+    await Promise.resolve();
+    expect(mode()).toBe("queue");
+
+    settings.setFollowUpMode("steer");
+    settings.setComposerSettings({ followUpMode: "steer" });
+    writes[2]!.refuse();
+    await Promise.resolve();
+    expect(mode()).toBe("steer");
+
+    settings.registerFollowUpModeHost(() => {
+      throw new Error("bridge disconnected");
+    });
+    settings.setFollowUpMode("queue");
+    expect(mode()).toBe("steer");
+  } finally {
+    settings.registerFollowUpModeHost(undefined);
+    settings.setComposerSettings(DEFAULT_COMPOSER);
+  }
 });
