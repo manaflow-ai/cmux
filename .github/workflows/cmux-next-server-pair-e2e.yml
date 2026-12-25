@@ -13,6 +13,8 @@ on:
     paths:
       - .github/workflows/cmux-next-server-pair-e2e.yml
       - scripts/cmux-next/server-pair-e2e.py
+      - scripts/cmux-next/who.py
+      - scripts/cmux-next/guest_*.py
       - Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatform.swift
       - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MachineInvite.swift
       - web/public/tui/install-static.sh
