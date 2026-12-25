@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The cmux-tui macOS CI build (clippy, then the whole workspace's test binaries) in three debug-info shapes, each once
+# cold in a target directory of its own, one after the other on one Mac: seconds, the directory's size, the lowest free
+# disk seen, and whether a failing test still names its file and line and its backtrace the frames.
+#   cmux-ci run --class exclusive --os macos --measurement --script scripts/measure/cmux-tui-test-build-size.sh --ref SHA
+# Arguments: arms=full,lines,deps-none (that order by default). Rows start with TUI-BUILD-SIZE.
+set -uo pipefail
+export LC_ALL=C
+arms="full,lines,deps-none"
+for arg in "$@"; do case "${arg#--arg=}" in arms=*) arms="${arg#*arms=}" ;; *) echo "bad argument $arg" >&2; exit 2 ;; esac; done
+root="$(git rev-parse --show-toplevel)"; cd "$root" || exit 2
+git submodule update --init --depth 1 ghostty-next >/dev/null || { echo "no ghostty-next" >&2; exit 3; }
+out="$root/.build/tui-build-size"; rm -rf "$out"; mkdir -p "$out"
+probe="$root/cmux-tui/crates/cmux-theme-tokens/tests/zz_size_probe.rs"
+trap 'rm -rf "$out" "$probe"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+printf '#[test]\nfn zz_size_probe_fails() {\n    let left = 1;\n    assert_eq!(left, 2, "probe");\n}\n' > "$probe"
+export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=
+unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG
+cd cmux-tui || exit 2
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+free_gib() { df -Pk "$out" | awk 'NR==2{printf "%.1f", $4/1048576}'; }
+echo "TUI-BUILD-SIZE tree $(git rev-parse HEAD) $(uname -sm) $(sysctl -n machdep.cpu.brand_string 2>/dev/null) $(getconf _NPROCESSORS_ONLN) cores free $(free_gib) GiB load $(sysctl -n vm.loadavg 2>/dev/null)"
+rustc -V; cargo fetch --locked -q || exit 3
+for arm in ${arms//,/ }; do
+  cfg=()
+  case "$arm" in
+    full) ;;
+    lines) cfg=(--config 'profile.dev.debug="line-tables-only"') ;;
+    deps-none) cfg=(--config 'profile.dev.debug="line-tables-only"' --config 'profile.dev.package."*".debug=false') ;;
+    *) echo "bad arm $arm" >&2; exit 2 ;;
+  esac
+  export CARGO_TARGET_DIR="$out/$arm"
+  start_free=$(free_gib); echo "$start_free" > "$out/low"
+  awk -v a="$start_free" 'BEGIN{exit !(a<48)}' && { echo "TUI-BUILD-SIZE $arm skipped: $start_free GiB free, this arm wants 48"; continue; }
+  ( n=0; while sleep 5; do n=$((n+1)); f=$(free_gib); (( n % 12 )) || echo "  $arm: ${SECONDS}s, free $f GiB"; awk -v a="$f" -v b="$(cat "$out/low")" 'BEGIN{exit !(a<b)}' && echo "$f" > "$out/low"; done ) & watch=$!
+  # the probe is a package of its own to clippy too: allowed there, its failure is the point
+  t0=$SECONDS; cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going ${cfg[@]+"${cfg[@]}"} -- -D warnings 2>&1 | grep -E "^(error|warning: unused)|Finished" | tail -5; rc1=${PIPESTATUS[0]}; t1=$SECONDS
+  clippy_kib=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
+  t2=$SECONDS; cargo test --workspace --locked --no-run ${cfg[@]+"${cfg[@]}"} zz_size_probe 2>&1 | grep -E "^error|Finished" | tail -5; rc2=${PIPESTATUS[0]}; t3=$SECONDS
+  kib=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
+  kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+  echo "TUI-BUILD-SIZE $arm clippy_s=$((t1-t0)) rc=$rc1 clippy_gib=$(awk -v k="$clippy_kib" 'BEGIN{printf "%.1f",k/1048576}') tests_s=$((t3-t2)) rc=$rc2 total_gib=$(awk -v k="$kib" 'BEGIN{printf "%.1f",k/1048576}') free_start=$start_free free_low=$(cat "$out/low") load=$(sysctl -n vm.loadavg 2>/dev/null)"
+  du -sk "$CARGO_TARGET_DIR"/debug/* 2>/dev/null | sort -rn | head -4 | awk -v a="$arm" '{printf "TUI-BUILD-SIZE %s part %.1f GiB %s\n",a,$1/1048576,$2}' | sed "s#$out/##"
+  echo "--- $arm: the failing test's own words"
+  RUST_BACKTRACE=1 cargo test --locked ${cfg[@]+"${cfg[@]}"} -p cmux-theme-tokens --test zz_size_probe 2>&1 | grep -E "panicked at|probe|left:|right:|zz_size_probe.rs|test result" | head -14 | sed "s/^/TUI-BUILD-SIZE $arm says: /"
+  rm -rf "$CARGO_TARGET_DIR"
+done
+echo "TUI-BUILD-SIZE done"
