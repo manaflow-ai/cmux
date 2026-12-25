@@ -300,9 +300,10 @@ fn a_build_taken_back_is_left_once_and_never_taken_again() {
     file["held"] = json!(true);
     let back = channel::verify(&envelope(&file, "test"), &keys(), 5_000).unwrap();
     let mut bad_file = payload_json(&bad_tui, OLD_HOOK);
-    bad_file["commit"] = json!(bad_commit);
     bad_file["committed_at"] = json!(2_000);
-    let bad: Payload = serde_json::from_value(bad_file).unwrap();
+    // Its commit is in its URLs too.
+    let bad: Payload =
+        serde_json::from_str(&bad_file.to_string().replace(COMMIT, &bad_commit)).unwrap();
 
     // A machine that took the bad build goes back to the build before it, which it still holds, at once.
     let dir = tempfile::tempdir().unwrap();
