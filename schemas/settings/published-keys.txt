@@ -1082,4 +1082,5 @@ workspaces.newPlacement
 worktrees.autoCleanup
 worktrees.branchPrefix
 worktrees.cleanBuildCaches
+worktrees.cleanOldTranscripts
 worktrees.location

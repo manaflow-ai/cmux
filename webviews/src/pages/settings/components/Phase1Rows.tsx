@@ -18,6 +18,7 @@ import { SettingRow } from "./SettingRow";
 const WORKTREE_STORAGE_KEYS = [
   "worktrees.autoCleanup",
   "worktrees.cleanBuildCaches",
+  "worktrees.cleanOldTranscripts",
   "worktrees.location",
   "worktrees.branchPrefix",
 ] as const;

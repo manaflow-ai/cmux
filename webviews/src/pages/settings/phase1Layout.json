@@ -418,7 +418,8 @@
         "worktrees.location",
         "worktrees.branchPrefix",
         "worktrees.autoCleanup",
-        "worktrees.cleanBuildCaches"
+        "worktrees.cleanBuildCaches",
+        "worktrees.cleanOldTranscripts"
       ]
     },
     "updates": {

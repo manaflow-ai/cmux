@@ -306,6 +306,7 @@ export const ROW_LEVELS: {
     "worktrees.autoCleanup": "hidden",
     "worktrees.branchPrefix": "hidden",
     "worktrees.cleanBuildCaches": "hidden",
+    "worktrees.cleanOldTranscripts": "hidden",
     "worktrees.location": "hidden",
   },
   merges: {
