@@ -640,7 +640,7 @@ fn a_vm_target_signed_out_says_to_sign_in() {
 /// `cmux login`.
 #[test]
 fn a_list_the_app_could_not_give_is_its_own_reason_never_signed_out() {
-    let why = json!({"code": "action.unavailable", "message": "no handler", "details": {}});
+    let why = json!({"code": "socket.unreachable", "message": "the app is closed", "details": {}});
     let reads = || Reads {
         catalog: || Ok(catalog()),
         signed_in: || Err(why.clone()),
@@ -658,6 +658,39 @@ fn a_list_the_app_could_not_give_is_its_own_reason_never_signed_out() {
         json!({"signed_in": false})
     )));
     assert!(super::super::cloud_start_chat::lists_signed_in(&account(json!({"signed_in": true}))));
+}
+
+/// An app with no handler for the Cloud list says what works instead; every other error, another
+/// `unavailable` included, keeps its own words.
+#[test]
+fn only_the_missing_handler_becomes_start_here_then_move() {
+    use super::super::cloud_start_chat::no_cloud_start_here;
+    // The answer of a running app, as `cmux cloud list-machines --json` prints it.
+    let reason = "This build has no handler for the Cloud action `cloudListMachines`, so it can't \
+                  run. Report that action name.";
+    let missing = json!({
+        "code": "unavailable", "details": {}, "retryable": false,
+        "message": format!("cloudListMachines unavailable: {reason}"),
+        "data": {"action": "cloudListMachines", "not_run": true, "reason": reason, "state": "rejected"},
+    });
+    let said = no_cloud_start_here(missing.clone());
+    assert_eq!(
+        said["message"],
+        "This version of cmux can't start a chat in Cloud from the command line yet. Start it \
+         here, then run `cmux chat move SESSION_ID --on cloud`."
+    );
+    assert_eq!((&said["code"], &said["data"]), (&missing["code"], &missing["data"]));
+    for other in [
+        json!({"code": "unavailable", "message": "the app is not connected"}),
+        json!({"code": "unavailable", "message": "not in this context",
+               "data": {"action": "cloudListMachines", "requires": ["account"]}}),
+        json!({"code": "unavailable", "message": "offline",
+               "data": {"action": "cloudListMachines", "reason": "You are offline."}}),
+        json!({"code": "timeout", "message": "late", "data": {"action": "cloudListMachines"}}),
+        json!({"code": "step.failed", "message": reason}),
+    ] {
+        assert_eq!(no_cloud_start_here(other.clone()), other);
+    }
 }
 
 /// `cmux config set on …` sets the key `cmux chat` reads: the `on` alias (cli/command/settings.rs,
