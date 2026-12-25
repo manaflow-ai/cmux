@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts."
+            "value" : "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. cmux never empties that folder; you can delete it yourself."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "يزيل نصوص محادثات Claude وCodex الأقدم من 90 يومًا. تبقى نسخة مضغوطة في ~/.cmux/worktree-archive/transcripts."
+            "value" : "يزيل نصوص محادثات Claude وCodex الأقدم من 90 يومًا. تبقى نسخة مضغوطة في ~/.cmux/worktree-archive/transcripts. لا يفرغ cmux هذا المجلد أبدًا، ويمكنك حذفه بنفسك."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Uklanja transkripte Claudea i Codexa starije od 90 dana. Komprimirana kopija ostaje u ~/.cmux/worktree-archive/transcripts."
+            "value" : "Uklanja transkripte Claudea i Codexa starije od 90 dana. Komprimirana kopija ostaje u ~/.cmux/worktree-archive/transcripts. cmux nikad ne prazni tu mapu; možete je sami izbrisati."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Fjerner Claude- og Codex-transskriptioner, der er ældre end 90 dage. En komprimeret kopi bliver i ~/.cmux/worktree-archive/transcripts."
+            "value" : "Fjerner Claude- og Codex-transskriptioner, der er ældre end 90 dage. En komprimeret kopi bliver i ~/.cmux/worktree-archive/transcripts. cmux tømmer aldrig den mappe; du kan selv slette den."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Entfernt Transkripte von Claude und Codex, die älter als 90 Tage sind. Eine komprimierte Kopie bleibt in ~/.cmux/worktree-archive/transcripts."
+            "value" : "Entfernt Transkripte von Claude und Codex, die älter als 90 Tage sind. Eine komprimierte Kopie bleibt in ~/.cmux/worktree-archive/transcripts. cmux leert diesen Ordner nie; du kannst ihn selbst löschen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Elimina las transcripciones de Claude y Codex de más de 90 días. Queda una copia comprimida en ~/.cmux/worktree-archive/transcripts."
+            "value" : "Elimina las transcripciones de Claude y Codex de más de 90 días. Queda una copia comprimida en ~/.cmux/worktree-archive/transcripts. cmux nunca vacía esa carpeta; puedes eliminarla tú."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Supprime les transcriptions Claude et Codex de plus de 90 jours. Une copie compressée reste dans ~/.cmux/worktree-archive/transcripts."
+            "value" : "Supprime les transcriptions Claude et Codex de plus de 90 jours. Une copie compressée reste dans ~/.cmux/worktree-archive/transcripts. cmux ne vide jamais ce dossier ; vous pouvez le supprimer vous-même."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Rimuove le trascrizioni di Claude e Codex più vecchie di 90 giorni. Una copia compressa resta in ~/.cmux/worktree-archive/transcripts."
+            "value" : "Rimuove le trascrizioni di Claude e Codex più vecchie di 90 giorni. Una copia compressa resta in ~/.cmux/worktree-archive/transcripts. cmux non svuota mai quella cartella; puoi eliminarla tu."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "90 日より古い Claude と Codex のトランスクリプトを削除します。圧縮したコピーは ~/.cmux/worktree-archive/transcripts に残ります。"
+            "value" : "90 日より古い Claude と Codex のトランスクリプトを削除します。圧縮したコピーは ~/.cmux/worktree-archive/transcripts に残ります。cmux がこのフォルダを空にすることはありません。自分で削除できます。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "លុបប្រតិចារិក Claude និង Codex ដែលចាស់ជាង 90 ថ្ងៃ។ ច្បាប់ចម្លងដែលបានបង្ហាប់នៅរក្សាទុកក្នុង ~/.cmux/worktree-archive/transcripts។"
+            "value" : "លុបប្រតិចារិក Claude និង Codex ដែលចាស់ជាង 90 ថ្ងៃ។ ច្បាប់ចម្លងដែលបានបង្ហាប់នៅរក្សាទុកក្នុង ~/.cmux/worktree-archive/transcripts។ cmux មិនដែលសម្អាតថតនោះទេ អ្នកអាចលុបវាដោយខ្លួនឯង។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "90일이 지난 Claude 및 Codex 대화 기록을 제거합니다. 압축된 사본은 ~/.cmux/worktree-archive/transcripts에 남습니다."
+            "value" : "90일이 지난 Claude 및 Codex 대화 기록을 제거합니다. 압축된 사본은 ~/.cmux/worktree-archive/transcripts에 남습니다. cmux는 이 폴더를 비우지 않으며, 직접 삭제할 수 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Fjerner Claude- og Codex-transkripsjoner som er eldre enn 90 dager. En komprimert kopi blir liggende i ~/.cmux/worktree-archive/transcripts."
+            "value" : "Fjerner Claude- og Codex-transkripsjoner som er eldre enn 90 dager. En komprimert kopi blir liggende i ~/.cmux/worktree-archive/transcripts. cmux tømmer aldri den mappen; du kan slette den selv."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Usuwa transkrypcje Claude i Codex starsze niż 90 dni. Skompresowana kopia zostaje w ~/.cmux/worktree-archive/transcripts."
+            "value" : "Usuwa transkrypcje Claude i Codex starsze niż 90 dni. Skompresowana kopia zostaje w ~/.cmux/worktree-archive/transcripts. cmux nigdy nie opróżnia tego folderu; możesz go usunąć samodzielnie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Remove transcrições do Claude e do Codex com mais de 90 dias. Uma cópia compactada fica em ~/.cmux/worktree-archive/transcripts."
+            "value" : "Remove transcrições do Claude e do Codex com mais de 90 dias. Uma cópia compactada fica em ~/.cmux/worktree-archive/transcripts. O cmux nunca esvazia essa pasta; você mesmo pode apagá-la."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Удаляет расшифровки чатов Claude и Codex старше 90 дней. Сжатая копия остаётся в ~/.cmux/worktree-archive/transcripts."
+            "value" : "Удаляет расшифровки чатов Claude и Codex старше 90 дней. Сжатая копия остаётся в ~/.cmux/worktree-archive/transcripts. cmux никогда не очищает эту папку; её можно удалить вручную."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ลบบันทึกแชทของ Claude และ Codex ที่เก่ากว่า 90 วัน สำเนาที่บีบอัดจะยังอยู่ใน ~/.cmux/worktree-archive/transcripts"
+            "value" : "ลบบันทึกแชทของ Claude และ Codex ที่เก่ากว่า 90 วัน สำเนาที่บีบอัดจะยังอยู่ใน ~/.cmux/worktree-archive/transcripts cmux จะไม่ล้างโฟลเดอร์นั้น คุณลบเองได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "90 günden eski Claude ve Codex dökümlerini kaldırır. Sıkıştırılmış bir kopya ~/.cmux/worktree-archive/transcripts içinde kalır."
+            "value" : "90 günden eski Claude ve Codex dökümlerini kaldırır. Sıkıştırılmış bir kopya ~/.cmux/worktree-archive/transcripts içinde kalır. cmux bu klasörü hiç boşaltmaz; kendiniz silebilirsiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Видаляє стенограми чатів Claude і Codex, старші за 90 днів. Стиснена копія залишається в ~/.cmux/worktree-archive/transcripts."
+            "value" : "Видаляє стенограми чатів Claude і Codex, старші за 90 днів. Стиснена копія залишається в ~/.cmux/worktree-archive/transcripts. cmux ніколи не очищує цю папку; її можна видалити вручну."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Xóa bản ghi trò chuyện của Claude và Codex cũ hơn 90 ngày. Một bản sao nén vẫn nằm trong ~/.cmux/worktree-archive/transcripts."
+            "value" : "Xóa bản ghi trò chuyện của Claude và Codex cũ hơn 90 ngày. Một bản sao nén vẫn nằm trong ~/.cmux/worktree-archive/transcripts. cmux không bao giờ dọn thư mục đó; bạn có thể tự xóa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "移除超过 90 天的 Claude 和 Codex 对话记录。压缩副本保留在 ~/.cmux/worktree-archive/transcripts。"
+            "value" : "移除超过 90 天的 Claude 和 Codex 对话记录。压缩副本保留在 ~/.cmux/worktree-archive/transcripts。cmux 不会清空该文件夹，你可以自行删除。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "移除超過 90 天的 Claude 和 Codex 對話記錄。壓縮副本保留在 ~/.cmux/worktree-archive/transcripts。"
+            "value" : "移除超過 90 天的 Claude 和 Codex 對話記錄。壓縮副本保留在 ~/.cmux/worktree-archive/transcripts。cmux 不會清空該資料夾，你可以自行刪除。"
           }
         }
       }

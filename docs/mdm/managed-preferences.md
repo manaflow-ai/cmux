@@ -211,8 +211,8 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `worktrees.branchPrefix` | string | `"cmux/"` |  | Worktree Branch Prefix. The start of each new worktree's branch name, such as cmux/. |
 | `worktrees.autoCleanup` | boolean | `true` |  | Clean Up Agent Worktrees. Archive and remove worktrees agents finished with, and trim the build output of idle ones. Unpushed work is kept in git and comes back when the chat reopens. |
 | `worktrees.cleanBuildCaches` | boolean | `true` |  | Clean Up Build Caches. Also remove this Mac's build caches nobody used lately, such as Xcode DerivedData. Package caches go only when the disk is nearly full. |
-| `worktrees.cleanOldTranscripts` | boolean | `false` |  | Clean Up Old Transcripts. Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. |
-| `worktrees.cleanUnusedVMs` | boolean | `false` |  | Clean Up Unused Virtual Machines. Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms. |
+| `worktrees.cleanOldTranscripts` | boolean | `false` |  | Clean Up Old Transcripts. Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. cmux never empties that folder; you can delete it yourself. |
+| `worktrees.cleanUnusedVMs` | boolean | `false` |  | Clean Up Unused Virtual Machines. Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms. cmux never empties that folder; you can delete it yourself. |
 | `workspaces.hibernation.enabled` | boolean | `true` |  | Hibernate Idle Workspaces. Frees the memory of unused workspaces. Terminals and agents keep running. |
 | `workspaces.hibernation.idleMinutes` | real | `60` | 5 to 10080 | Hibernate After. Minutes a workspace goes unopened and unchanged before it hibernates. |
 | `workspaces.hibernation.hiddenSpaceMinutes` | real | `15` | 5 to 1440 | Hibernate Hidden Spaces After. Idle minutes before the workspaces of a space no window shows hibernate. |

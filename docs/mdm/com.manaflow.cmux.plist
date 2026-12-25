@@ -3025,7 +3025,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts.</string>
+			<string>Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. cmux never empties that folder; you can delete it yourself.</string>
 			<key>pfm_name</key>
 			<string>worktrees.cleanOldTranscripts</string>
 			<key>pfm_title</key>
@@ -3037,7 +3037,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms.</string>
+			<string>Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms. cmux never empties that folder; you can delete it yourself.</string>
 			<key>pfm_name</key>
 			<string>worktrees.cleanUnusedVMs</string>
 			<key>pfm_title</key>

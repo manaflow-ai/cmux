@@ -865,7 +865,7 @@
           },
           "help": {
             "key": "settings.worktrees.cleanOldTranscripts.help",
-            "text": "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts."
+            "text": "Remove Claude and Codex transcripts older than 90 days. A compressed copy stays in ~/.cmux/worktree-archive/transcripts. cmux never empties that folder; you can delete it yourself."
           },
           "summary": {
             "key": "settings.worktrees.cleanOldTranscripts.summary",
@@ -894,7 +894,7 @@
           },
           "help": {
             "key": "settings.worktrees.cleanUnusedVMs.help",
-            "text": "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms."
+            "text": "Remove stopped Tart and Lume virtual machines unused for 30 days. A compressed copy stays in ~/.cmux/worktree-archive/vms. cmux never empties that folder; you can delete it yourself."
           },
           "summary": {
             "key": "settings.worktrees.cleanUnusedVMs.summary",
