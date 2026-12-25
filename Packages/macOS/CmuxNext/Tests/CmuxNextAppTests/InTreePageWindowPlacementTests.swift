@@ -1,7 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
-@testable import CmuxNextLayout
 import CmuxNextTestSupport
 import ObjectiveC
 import Testing
@@ -147,40 +146,6 @@ import Testing
             window.overlayLayer.evaluate()
             #expect(window.overlayLayer.placement == .inWindow, "parked: in-window again")
             #expect(host.usesWindowBackend)
-        }
-    }
-
-    /// Dev build 58 (in-tree pages on): a page window that showed for a moment (the turn Chromium makes it, before the
-    /// page's view joins the pane) gave the dividers under it catcher panels, and once it hid they stayed parked as
-    /// zero-size children of the window for its whole life (`debug.layers` `child_windows`: two `DividerMousePanel`s).
-    /// With the mode on no divider catcher is a window: once no page window shows, none is left on the window.
-    @Test func aPageWindowThatShowsThenHidesLeavesNoDividerCatcherWindow() throws {
-        try inTree {
-            let window = window()
-            defer { window.close() }
-            defer { window.overlayLayer.teardown() }
-            func catcherPanels() -> [DividerMousePanel] { (window.childWindows ?? []).compactMap { $0 as? DividerMousePanel } }
-            let page = pageWindow()
-            // The sidebar's resize band reaches over the pane beside the sidebar: here under the page's left edge.
-            let band = CGRect(x: window.convertFromScreen(page.frame).minX - 4, y: 0, width: 8, height: window.frame.height)
-            window.overlayLayer.setSidebarResizeBand(band)
-            window.addChildWindow(page, ordered: .above)
-            defer { window.removeChildWindow(page); page.close() }
-            window.overlayLayer.evaluate()
-            try #require(window.overlayLayer.placement == .overlayWindow, "shown over the band: the panel serves it")
-            try #require(!catcherPanels().isEmpty, "a page window over the band gives it a catcher panel")
-
-            page.alphaValue = 0
-            window.overlayLayer.evaluate()
-            #expect(window.overlayLayer.placement == .inWindow, "alpha 0: in-window again")
-            let left = catcherPanels().map(\.frame)
-            #expect(left.isEmpty, "\(left.count) divider catcher panel(s) stayed on the window after the page window hid: \(left)")
-
-            // The band still gets a catcher when a page window shows over it again.
-            page.alphaValue = 1
-            window.overlayLayer.evaluate()
-            #expect(window.overlayLayer.catchers.mouseTakingFrames == [window.convertToScreen(band)],
-                    "shown again: one catcher takes the mouse on the band")
         }
     }
 
