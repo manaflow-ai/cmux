@@ -466,7 +466,7 @@ function freshDelay(step: Reveal, now: number): { animationDelay: string } {
 /// with none (Leo, 2026-11-03: "hey even u have that text fading in! i want that...").
 function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactNode[] {
   let fresh = tail.text.trimEnd();
-  if (!fresh || !text.endsWith(fresh)) return renderInline(text, opts);
+  if (!fresh || !text.endsWith(fresh) || text.includes("\uE200")) return renderInline(text, opts);
   if (FRESH_SYNTAX.test(fresh)) {
     let last = fresh.length - 1;
     while (last >= 0 && !FRESH_SYNTAX.test(fresh[last]!)) last -= 1;
@@ -639,6 +639,7 @@ export function Markdown({
       ...(commits ? { commits } : {}),
       ...(thumbnails === false ? { thumbnails } : {}),
       ...(skills?.size ? { skills } : {}),
+      ...(streaming ? { streaming } : {}),
       ...(tools ? { tools } : {}),
       ...(commonmark ? { commonmark } : {}),
       ...(claims?.length ? { claims } : {}),
@@ -655,6 +656,7 @@ export function Markdown({
     started,
     thumbnails,
     skills,
+    streaming,
     tools,
     commonmark,
     claims,

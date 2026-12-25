@@ -40,6 +40,7 @@ const linkIcon = (href: string) => {
 /* ---------------- Inline ---------------- */
 
 export type InlineOptions = {
+  streaming?: boolean;
   /** A finished reply's checked claims: each phrase draws inside its mark (ClaimMark.tsx). */
   claims?: readonly ClaimCheck[];
   /** Icon drawn before a link's text; default `linkIcon` below. */
