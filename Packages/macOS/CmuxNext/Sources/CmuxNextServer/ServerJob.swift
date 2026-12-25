@@ -90,6 +90,9 @@ public nonisolated struct ServerJob: Sendable {
     }
 
     private func ask<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws(Failure) -> T {
-        do { return try body() } catch { throw .failed(String(describing: error)) }
+        let answer: T?
+        do { answer = try await call.ask(body) } catch { throw .failed(String(describing: error)) }
+        guard let answer else { throw .noAnswer }
+        return answer
     }
 }
