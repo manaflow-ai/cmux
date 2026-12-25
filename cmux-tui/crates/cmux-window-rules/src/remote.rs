@@ -34,11 +34,18 @@ pub fn machine(
         if let Some(index) = machines.iter().position(|machine| machine.id == target) {
             return Ok(index);
         }
-        let wanted = target.to_lowercase();
-        let mut matches = machines
-            .iter()
-            .enumerate()
-            .filter(|(_, machine)| machine.names.iter().any(|name| name.to_lowercase() == wanted));
+        let wanted_unicode = (!target.is_ascii()).then(|| target.to_lowercase());
+        let mut matches = machines.iter().enumerate().filter(|(_, machine)| {
+            machine.names.iter().any(|name| {
+                if let Some(wanted) = wanted_unicode.as_deref() {
+                    name.to_lowercase() == wanted
+                } else if name.is_ascii() {
+                    name.eq_ignore_ascii_case(target)
+                } else {
+                    name.to_lowercase() == target.to_ascii_lowercase()
+                }
+            })
+        });
         return match (matches.next(), matches.next()) {
             (Some((index, _)), None) => Ok(index),
             _ => Err(MachineRefusal::UnknownMachine { target: target.to_owned() }),
