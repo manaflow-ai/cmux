@@ -95,7 +95,7 @@ export function watchBootFile(file: string, onFile: (id: Identity, raw: string) 
 /**
  * Calls `onGap` when this process did not run for a while: the machine was paused and resumed,
  * or it is a clone waking from a memory snapshot. One timer; it compares both clocks, since a
- * resume may move either. `limitMs()` is how long a gap must be to count (shorter while parked,
+ * resume may move either (`monoGapMs`: how far the clock moved that nobody can set). `limitMs()` is how long a gap must be to count (shorter while parked,
  * when a resume is expected and nothing else is running).
  *
  * A gap this process spent working is not one: a long stretch of its own work (a huge listing
@@ -104,7 +104,7 @@ export function watchBootFile(file: string, onFile: (id: Identity, raw: string) 
  */
 export function watchResume(
   limitMs: () => number,
-  onGap: (gapMs: number) => void,
+  onGap: (gapMs: number, monoGapMs: number) => void,
   tickMs: number | (() => number) = 250,
   cpuMs = () => {
     const c = process.cpuUsage();
@@ -124,12 +124,13 @@ export function watchResume(
       const w = Date.now();
       const m = performance.now();
       const c = cpuMs();
-      const gap = Math.max(w - wall, m - mono) - tick;
+      const monoGap = m - mono - tick;
+      const gap = Math.max(w - wall - tick, monoGap);
       const worked = c - cpu;
       wall = w;
       mono = m;
       cpu = c;
-      if (gap > limitMs() && worked < gap / 2) onGap(gap);
+      if (gap > limitMs() && worked < gap / 2) onGap(gap, monoGap);
       if (!stopped) arm(tickOf());
     }, tick);
   };

@@ -282,7 +282,12 @@ const linkTouched = () => {
 // A boot-file rewrite of the same identity comes only after a resume (the host's bind). A link or dial newer than
 // this is the resume's own (the clock check dialed already) and is kept; an older one is from before the pause.
 const REWRITE_FRESH_MS = Number(process.env.CLOUD_TS_REWRITE_FRESH_MS ?? 5_000);
-const linkFresh = () => Date.now() - linkWall < REWRITE_FRESH_MS && performance.now() - linkMono < REWRITE_FRESH_MS;
+// When the link closed for a pause (`park`) was last dialed again. A machine woken from disk has its clock set forward
+// by the host a moment after it runs again, often after this dial. That step looks like a second pause, and the link
+// was dropped for another within 50 ms: what the control plane had just sent on it reached nobody.
+let wokeMono = -Infinity;
+const justWoke = () => performance.now() - wokeMono < REWRITE_FRESH_MS;
+const linkFresh = () => (justWoke() || Date.now() - linkWall < REWRITE_FRESH_MS) && performance.now() - linkMono < REWRITE_FRESH_MS;
 /** The current link takes messages from here on: it answered, or HELLO_TRIES links did not. */
 const answered = () => {
   helloAt = null;
@@ -309,6 +314,7 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   backoff = 50;
   const wasParked = parked;
   parked = false;
+  if (wasParked) wokeMono = performance.now();
   if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
   linkTouched();
@@ -770,7 +776,9 @@ if (bootFile) {
   // does. The identity is checked against the host while the socket connects.
   watchResume(
     () => (parked ? 400 : 5000),
-    (gap) => {
+    (gap, monoGap) => {
+      // Only the clock that can be set moved, and this wake's link is there or on its way: the clock was set.
+      if (!parked && monoGap <= 5000 && justWoke() && (ws || connecting)) return dbg(`clock set ${Math.round(gap)} ms ahead`);
       dbg(`resume gap ${Math.round(gap)} ms`);
       modelProxy?.woke();
       if (id) dial(soon(id));
