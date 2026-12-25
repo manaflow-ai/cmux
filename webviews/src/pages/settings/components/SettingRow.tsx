@@ -15,7 +15,7 @@ import { rowsByKey, type SchemaRow } from "../schema";
 import { managedText, type SettingsStore } from "../store";
 import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
-import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { PHASE1_CONDITIONAL, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
 import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, useLocalGitHubAccountName } from "./cloudGitHubSync";
@@ -23,6 +23,7 @@ import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { RowNotes } from "./RowNotes";
+import { rowSummary } from "../rowSummary";
 import { RowNotice } from "./RowNotice";
 
 /**
@@ -91,8 +92,7 @@ const SettingRowBody = memo(function SettingRowBody({
   const isEnglish = locale() === "en";
   const localGitHubAccount = useLocalGitHubAccountName();
   const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
-  const baseSummaryText =
-    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const baseSummaryText = rowSummary(row, state.value, isEnglish);
   const summaryText =
     row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && isEnglish && localGitHubAccount
       ? `Use @${localGitHubAccount} via this Mac while cmux is open.`

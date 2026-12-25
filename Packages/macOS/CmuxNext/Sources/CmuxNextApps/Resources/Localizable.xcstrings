@@ -28965,127 +28965,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قيد التشغيل"
+            "value" : "مشغّل الوسائط"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sada svira"
+            "value" : "Medijski plejer"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspilles nu"
+            "value" : "Medieafspiller"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aktuelle Wiedergabe"
+            "value" : "Mediaplayer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Now Playing"
+            "value" : "Media Player"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reproduciendo"
+            "value" : "Reproductor multimedia"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "À l’écoute"
+            "value" : "Lecteur multimédia"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In riproduzione"
+            "value" : "Lettore multimediale"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再生中"
+            "value" : "メディアプレーヤー"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កំពុងចាក់"
+            "value" : "កម្មវិធីចាក់មេឌៀ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "지금 재생 중"
+            "value" : "미디어 플레이어"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spilles nå"
+            "value" : "Mediespiller"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Teraz odtwarzane"
+            "value" : "Odtwarzacz multimediów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocando agora"
+            "value" : "Player de mídia"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сейчас играет"
+            "value" : "Медиаплеер"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "กำลังเล่น"
+            "value" : "เครื่องเล่นสื่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Şimdi Çalıyor"
+            "value" : "Medya Oynatıcı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Зараз грає"
+            "value" : "Медіаплеєр"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang phát"
+            "value" : "Trình phát đa phương tiện"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在播放"
+            "value" : "媒体播放器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在播放"
+            "value" : "媒體播放器"
           }
         }
       }

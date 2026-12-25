@@ -122,7 +122,12 @@ public struct SettingsSchemaExport {
             "surfaces": descriptor.surfacePlan.exportObject,
         ]
         func choices(_ choices: [SettingChoice]) -> [[String: Any]] {
-            choices.map { ["value": $0.value, "title": text($0.title, $0.titleKey)] }
+            // `summary` only on a choice that has one: every other row's export stays as it was.
+            choices.map { choice in
+                var exported: [String: Any] = ["value": choice.value, "title": text(choice.title, choice.titleKey)]
+                if let summary = choice.summary { exported["summary"] = text(summary, choice.summaryKey) }
+                return exported
+            }
         }
         switch descriptor.kind {
         case .toggle: row["kind"] = "toggle"

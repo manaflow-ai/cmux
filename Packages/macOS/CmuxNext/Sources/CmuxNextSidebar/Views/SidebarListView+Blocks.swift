@@ -54,6 +54,10 @@ struct SidebarListBlocks: Equatable {
     var appHeights: [LayoutSectionID: CGFloat]
     var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
 
+    /// Block `id` is a section pinned above the workspaces (Home, the App Store, pinned workspaces), not an app
+    /// section that draws after the list.
+    func isAbove(_ id: String) -> Bool { sections[id]?.region == .top }
+
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {
         var same = other
@@ -343,6 +347,21 @@ extension SidebarListViewComponents {
     /// Each block's height at the list's width.
     func blockHeights(includeGap: Bool) -> [String: CGFloat] {
         blockLayouts(includeGap: includeGap).mapValues(\.layout.height)
+    }
+
+    /// The opacity block `id` draws at: ``aboveBlocksAlpha`` for a section pinned above the workspaces, else 1.
+    func blockAlpha(_ id: String) -> CGFloat {
+        blocks?.isAbove(id) == true ? aboveBlocksAlpha : 1
+    }
+
+    /// The regions of the blocks pinned above the workspaces now in the list: the hover fade
+    /// (`SidebarView.setChromeRevealed`) animates them with the band, inside its Motion gate. A block
+    /// configured later takes ``aboveBlocksAlpha`` in `configure`.
+    var aboveBlockRegions: [SidebarRegionView] {
+        rowViews.values.compactMap { view in
+            guard let view = view as? SidebarBlockRowView, case let .block(id) = view.key, blocks?.isAbove(id) == true else { return nil }
+            return view.region
+        }
     }
 
     /// The blocks' regions now in the list (debug frames, the hover walk).

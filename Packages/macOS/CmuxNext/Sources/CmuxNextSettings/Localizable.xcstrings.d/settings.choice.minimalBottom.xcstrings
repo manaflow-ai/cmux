@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Settings and Account Row"
+            "value" : "Bottom Bar (Account, Search)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定とアカウントの行"
+            "value" : "下部のバー（アカウント、検索）"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "الشريط السفلي (الحساب، البحث)"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Donja traka (račun, pretraga)"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Nederste bjælke (konto, søg)"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Untere Leiste (Konto, Suche)"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Barra inferior (cuenta, búsqueda)"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Barre du bas (compte, recherche)"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Barra in basso (account, ricerca)"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "របារខាងក្រោម (គណនី ការស្វែងរក)"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "하단 막대(계정, 검색)"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Nederste linje (konto, søk)"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Pasek u dołu (konto, wyszukiwanie)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Barra inferior (conta, busca)"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Нижняя панель (аккаунт, поиск)"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "แถบด้านล่าง (บัญชี, ค้นหา)"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Alt Çubuk (Hesap, Arama)"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Нижня панель (обліковий запис, пошук)"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "Thanh phía dưới (tài khoản, tìm kiếm)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "底部栏（账户、搜索）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Settings and Account Row"
+            "state" : "translated",
+            "value" : "底部列（帳號、搜尋）"
           }
         }
       }

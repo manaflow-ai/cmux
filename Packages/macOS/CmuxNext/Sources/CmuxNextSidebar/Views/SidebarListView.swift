@@ -65,6 +65,10 @@ final class SidebarListView: NSView {
     /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
     /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
     var drawnBlockHeights: [String: CGFloat]?
+    /// The opacity of the blocks of sections pinned above the workspaces (`SidebarListBlocks.isAbove`): Hide Until
+    /// Hover's Pinned Apps choice (`sidebar.minimalMode` top) fades them with the pointer away, as it fades the band
+    /// above the list. On the sidebar document those sections draw here, as list blocks, not in that band.
+    var aboveBlocksAlpha: CGFloat = 1
     /// The selected top item, drawn active in its block (`SidebarRegionView.activeItem`): a selection
     /// change repaints the old and new item only, with no list reload (perf-speed-of-light I6).
     var activeTopItem: LayoutItemID? {
