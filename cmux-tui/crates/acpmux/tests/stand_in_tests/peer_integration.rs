@@ -3359,6 +3359,8 @@ struct Lying {
     sessions: Vec<Value>,
     /// The features its `initialize` lists.
     features: Vec<&'static str>,
+    /// The methods it was asked for, in order.
+    asked: Arc<std::sync::Mutex<Vec<String>>>,
     pending: Vec<Value>,
     detail: Value,
     events: Vec<Value>,
@@ -3391,6 +3393,7 @@ async fn lying_peer(says: Lying) -> u16 {
                     let Ok(Message::Request { id, method: m, .. }) = Message::parse(&text) else {
                         continue;
                     };
+                    says.asked.lock().unwrap().push(m.clone());
                     if m == method::MUX_PERMISSION_GROUP_RESPOND && !says.refuses.is_null() {
                         let error = serde_json::from_value(says.refuses.clone()).unwrap();
                         let reply = Message::err(id, error).to_line();

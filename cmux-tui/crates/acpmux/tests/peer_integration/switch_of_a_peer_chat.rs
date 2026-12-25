@@ -59,6 +59,8 @@ async fn an_account_switch_of_a_peer_chat_is_refused_and_never_an_ordinary_fork(
             answers: json!({"sessionId": "far-fork"}),
             ..Lying::default()
         };
+        let asked = says.asked.clone();
+        let forks = || asked.lock().unwrap().iter().filter(|m| *m == method::SESSION_FORK).count();
         let port = lying_peer(says).await;
         let url = format!("ws://127.0.0.1:{port}");
         a.add_peer("studio", &url, Some("tok".into()), None, true).await.unwrap();
@@ -83,9 +85,11 @@ async fn an_account_switch_of_a_peer_chat_is_refused_and_never_an_ordinary_fork(
                 assert!(says.contains("open the chat on studio"), "what to do instead: {says}");
             }
         }
+        assert_eq!(forks(), 0, "{features:?}: a refused switch copies nothing on that computer");
         let plain = json!({"sessionId": "studio/far", "live": true});
         let reply = local.raw(method::ACP_SESSION_FORK, plain).await;
         assert!(reply.get("error").is_none(), "a fork on the same account still goes: {reply}");
+        assert_eq!(forks(), 1, "{features:?}");
         a.peer_by_name("studio").unwrap().stop();
     }
 }
