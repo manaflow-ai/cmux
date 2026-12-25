@@ -57,7 +57,7 @@ public struct HTTPServerProbe: LocalServerProbing {
         self.timeout = timeout
     }
 
-    public func isReachable(_ url: URL) async -> Bool {
+    @concurrent public func isReachable(_ url: URL) async -> Bool {
         var request = URLRequest(url: url, timeoutInterval: TimeInterval(timeout.components.seconds) + 1)
         request.httpMethod = "GET"
         let session = session, prepared = request

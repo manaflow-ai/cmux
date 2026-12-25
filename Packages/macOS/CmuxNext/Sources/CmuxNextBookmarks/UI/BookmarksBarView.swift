@@ -26,6 +26,10 @@ public final class BookmarksBarView: NSView {
     /// The current drag: whether it carries a bar item (read once per drag) and the slot its
     /// indicator shows, so a pointer move inside one slot reads no pasteboard and moves no layer.
     var barDrag: BarDrag?
+    /// Shows a folder's menu at a point of a view. Tests replace it: a real menu tracks until someone dismisses it.
+    var popUpMenu: @MainActor (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -191,7 +195,7 @@ public final class BookmarksBarView: NSView {
         // A menu is placed on its view's screen: for a view whose window is on none (not shown yet, or
         // ordered out) AppKit throws NSInternalInconsistencyException from the placement, which ends the app.
         guard view.window?.screen != nil else { return }
-        folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), in: view)
+        popUpMenu(folderMenu.menu, CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), view)
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }

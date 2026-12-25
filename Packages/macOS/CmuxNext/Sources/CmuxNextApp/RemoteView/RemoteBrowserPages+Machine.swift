@@ -27,7 +27,7 @@ extension RemoteBrowserPages {
         let carrier = services.remoteLocalhost.browserCarrier(machine: machine, port: runtime.port)
         guard let tab = RemoteBrowserSession.makeTab(record: record, id: BrowserTabID(rawValue: key), profile: profile,
                                                      viewer: "cmux-next", token: runtime.secret, carrier: carrier,
-                                                     machineName: services.machines.machineName(machine) ?? machine),
+                                                     machineName: services.machines.machineName(machine) ?? machine, fetchFavicon: { await BrowserFaviconLoader.shared.favicon(at: $0, profile: $1) }),
               let session = RemoteBrowserSession.session(of: tab) else { return nil }
         let hosts = services.machineBrowserHosts
         session.onClose = {
