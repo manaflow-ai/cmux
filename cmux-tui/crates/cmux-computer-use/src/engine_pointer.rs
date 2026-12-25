@@ -97,7 +97,7 @@ impl Engine {
             self.glide(ctx, *point);
         }
         let out =
-            self.desktop.move_pointer(&target, delivery).map_err(|e| ToolOutput::desktop(&e))?;
+            self.hands()?.move_pointer(&target, delivery).map_err(|e| ToolOutput::desktop(&e))?;
         Ok((self.outcome(ctx, out), Some(app)))
     }
 }

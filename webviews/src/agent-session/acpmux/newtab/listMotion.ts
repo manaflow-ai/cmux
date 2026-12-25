@@ -7,6 +7,7 @@
 // Rows are told apart by their keys, never by position. Only transform animates (Web Animations),
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
+import { hasDeliveredInitialResize, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { isAgentMotionOff } from "../../shared/motion";
 import { entranceAllowed } from "../../shared/pageReveal";
@@ -98,7 +99,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const signature = JSON.stringify(keys);
-  const observed = useRef<{ root: HTMLElement; observer: ResizeObserver; settle: () => void } | null>(null);
+  const observed = useRef<{ root: HTMLElement; stop: () => void; settle: () => void } | null>(null);
   // The list resized since its places were read: they are read again when the size settles.
   const stale = useRef(false);
   // The list's size when its places were last read. A row arriving or leaving resizes the list
@@ -114,7 +115,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     doc?.addEventListener("visibilitychange", hid);
     return () => {
       doc?.removeEventListener("visibilitychange", hid);
-      observed.current?.observer.disconnect();
+      observed.current?.stop();
       observed.current?.settle();
       observed.current = null;
       cancelRunning(running);
@@ -130,7 +131,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     const root = list.current;
     if (observed.current?.root !== root) {
       if (observed.current?.root) cancelRunning(running);
-      observed.current?.observer.disconnect();
+      observed.current?.stop();
       observed.current?.settle();
       observed.current = null;
       stale.current = false;
@@ -143,14 +144,14 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
           if (shown.current !== "" && elements.length === shownKeys.current.length)
             places.current = measure(root, elements, shownKeys.current, measuredSize);
         };
-        let first = true;
-        const observer = new ResizeObserver((entries) => {
+        let first = !hasDeliveredInitialResize(root);
+        const stop = observeElementResizeBatch(root, (entries) => {
           // The observer's first call is the size the list mounted at, which the effect just read.
           if (first) {
             first = false;
             return;
           }
-          const box = entries?.at(-1)?.borderBoxSize?.[0];
+          const box = entries.at(-1)?.borderBoxSize?.[0];
           const read = measuredSize.current;
           if (box && read && Math.abs(box.inlineSize - read.width) < 0.5 && Math.abs(box.blockSize - read.height) < 0.5)
             return;
@@ -158,10 +159,9 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
           if (timer !== undefined) clearTimeout(timer);
           timer = setTimeout(remeasure, RESIZE_SETTLE_MS);
         });
-        observer.observe(root);
         observed.current = {
           root,
-          observer,
+          stop,
           settle: () => {
             if (timer !== undefined) clearTimeout(timer);
             timer = undefined;
