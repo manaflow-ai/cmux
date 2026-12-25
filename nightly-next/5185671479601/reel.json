@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "build": "5185671479601",
+  "notes": "notes/5185671479601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89227,
+      "title": "fix(cmux-tui-core): a phone keeps getting the sidebar's changed rows",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89274,
+      "title": "acpmux: count the starts a Cloud machine refuses to another device",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89231,
+      "title": "ci: a change to the wire regenerates its files before it lands",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89277,
+      "title": "cloud-ts: a machine that woke keeps its link when only its model key is new",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89120,
+      "title": "tests: two suites close the windows they open",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89211,
+      "title": "cloud-ts: a wake survives a restart of the control plane",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88825,
+      "title": "agent pane: a fresh DEV build can start its first chat",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88825/hv-0a5b1bcf43c3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89206,
+      "title": "test(fork): the submenu offers the four split directions and only they",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89205,
+      "title": "test(tabs): the occlusion test's right tab passes under the selected one",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89232,
+      "title": "acpmux: daemon status, start, config and restart --json no longer print bearer tokens",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89187,
+      "title": "fix(webviews): preserve diff comment drafts, prune hidden bookmark selection, and fix Files save/overlay races",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89187/hv-e311ff4f17ea-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89179,
+      "title": "cloud-ts: a host of the edge can count what was sent again",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89223,
+      "title": "cloud-ts: the machine types numbered input exactly once",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
