@@ -356,6 +356,7 @@ struct SurfaceResumeBindingSnapshot: Codable, Equatable, Sendable {
         case environment, autoResume, approvalPolicy, approvalRecordId
         case launchCommand, permissionMode, launchFlavor, updatedAt
         case resumeEvidenceProvenance
+        case modelName
     }
 
     var name: String?
@@ -367,6 +368,9 @@ struct SurfaceResumeBindingSnapshot: Codable, Equatable, Sendable {
     var environment: [String: String]?
     var launchCommand: AgentLaunchCommandSnapshot?
     var permissionMode: String?
+    /// Last hook-observed Antigravity model, re-applied as `--model` on
+    /// user-owned antigravity resume (#69923).
+    var modelName: String?
     var autoResume: Bool?
     /// Verified Codex hook provenance carried into the app-owned atomic gate.
     /// Non-Codex and legacy bindings leave this unset.
@@ -386,6 +390,7 @@ struct SurfaceResumeBindingSnapshot: Codable, Equatable, Sendable {
         environment: [String: String]? = nil,
         launchCommand: AgentLaunchCommandSnapshot? = nil,
         permissionMode: String? = nil,
+        modelName: String? = nil,
         autoResume: Bool? = nil,
         resumeEvidenceProvenance: String? = nil,
         approvalPolicy: SurfaceResumeApprovalPolicy? = nil,
@@ -409,6 +414,7 @@ struct SurfaceResumeBindingSnapshot: Codable, Equatable, Sendable {
         self.environment = Self.normalizedEnvironment(environment)
         self.launchCommand = Self.normalizedLaunchCommand(launchCommand)
         self.permissionMode = Self.normalized(permissionMode)
+        self.modelName = Self.normalized(modelName)
         self.autoResume = autoResume
         let retainsCodexEvidence = normalizedSource?.lowercased() == "agent-hook"
             && normalizedKind?.lowercased() == "codex"
@@ -437,6 +443,7 @@ struct SurfaceResumeBindingSnapshot: Codable, Equatable, Sendable {
                 forKey: .launchCommand
             ),
             permissionMode: try container.decodeIfPresent(String.self, forKey: .permissionMode),
+            modelName: try container.decodeIfPresent(String.self, forKey: .modelName),
             autoResume: try container.decodeIfPresent(Bool.self, forKey: .autoResume),
             resumeEvidenceProvenance: try container.decodeIfPresent(String.self, forKey: .resumeEvidenceProvenance),
             approvalPolicy: try container.decodeIfPresent(SurfaceResumeApprovalPolicy.self, forKey: .approvalPolicy),
