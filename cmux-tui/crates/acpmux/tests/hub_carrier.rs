@@ -811,7 +811,7 @@ async fn hub_carrier_a_rotated_node_key_keeps_the_slot_under_the_new_key() {
 }
 
 /// What the tampering relay does to the next record A sends once armed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Tamper {
     /// Sends the record twice.
     Duplicate,
@@ -825,6 +825,16 @@ enum Tamper {
 struct TamperProxy {
     port: u16,
     armed: Arc<std::sync::Mutex<Option<Tamper>>>,
+    met: Arc<std::sync::Mutex<Vec<(Tamper, Path)>>>,
+}
+
+/// Which of A's connections carried the stream.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Path {
+    /// The one that joined the circuit the relay allocated.
+    Joined,
+    /// The one that asked for it (`connect`): B had a parked socket, so it is the circuit itself.
+    Direct,
 }
 
 impl TamperProxy {
@@ -832,16 +842,17 @@ impl TamperProxy {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let armed = Arc::new(std::sync::Mutex::new(None));
-        let shared = armed.clone();
+        let met = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (shared, seen) = (armed.clone(), met.clone());
         tokio::spawn(async move {
             while let Ok((inbound, _)) = listener.accept().await {
                 let Ok(outbound) = tokio::net::TcpStream::connect(target).await else { continue };
-                let armed = shared.clone();
+                let (armed, met) = (shared.clone(), seen.clone());
                 tokio::spawn(async move {
                     let (mut ir, mut iw) = inbound.into_split();
                     let (or, mut ow) = outbound.into_split();
                     let mut or = or;
-                    let up = tamper_upstream(&mut ir, &mut ow, &armed);
+                    let up = tamper_upstream(&mut ir, &mut ow, &armed, &met);
                     let down = tokio::io::copy(&mut or, &mut iw);
                     tokio::select! {
                         _ = up => {}
@@ -850,16 +861,16 @@ impl TamperProxy {
                 });
             }
         });
-        Self { port, armed }
+        Self { port, armed, met }
     }
 
     fn arm(&self, tamper: Tamper) {
         *self.armed.lock().unwrap() = Some(tamper);
     }
 
-    /// Whether the armed tampering met a record.
-    fn tampered(&self) -> bool {
-        self.armed.lock().unwrap().is_none()
+    /// The tamperings that met a record, and on which path.
+    fn met(&self) -> Vec<(Tamper, Path)> {
+        self.met.lock().unwrap().clone()
     }
 }
 
@@ -895,6 +906,7 @@ async fn tamper_upstream(
     from: &mut tokio::net::tcp::OwnedReadHalf,
     to: &mut tokio::net::tcp::OwnedWriteHalf,
     armed: &std::sync::Mutex<Option<Tamper>>,
+    met: &std::sync::Mutex<Vec<(Tamper, Path)>>,
 ) {
     let mut buf = Vec::new();
     let mut chunk = vec![0u8; 16 * 1024];
@@ -902,7 +914,7 @@ async fn tamper_upstream(
     let mut upgraded = false;
     // Only A's circuit is tampered: the connection that joins a circuit as its client, or the one
     // that asks for it (`connect`), which carries the stream itself when B has a parked join.
-    let mut dialer = None;
+    let mut dialer: Option<Option<Path>> = None;
     let mut held: Option<Vec<u8>> = None;
     loop {
         let n = match from.read(&mut chunk).await {
@@ -922,17 +934,27 @@ async fn tamper_upstream(
             let frame: Vec<u8> = buf.drain(..size).collect();
             if opcode == 1 && dialer.is_none() {
                 let control = String::from_utf8_lossy(&payload);
-                dialer = Some(
-                    control.contains("\"connect\"")
-                        || control.contains("\"join\"") && control.contains("\"client\""),
-                );
+                dialer = Some(if control.contains("\"connect\"") {
+                    Some(Path::Direct)
+                } else if control.contains("\"join\"") && control.contains("\"client\"") {
+                    Some(Path::Joined)
+                } else {
+                    None
+                });
             }
             let mut out = vec![frame.clone()];
-            if opcode == 2 && dialer == Some(true) {
+            if opcode == 2
+                && let Some(Some(path)) = dialer
+            {
                 if let Some(first) = held.take() {
                     out = vec![frame.clone(), first];
+                    met.lock().unwrap().push((Tamper::Reorder, path));
                 } else {
-                    match armed.lock().unwrap().take() {
+                    let tamper = armed.lock().unwrap().take();
+                    if tamper == Some(Tamper::Duplicate) {
+                        met.lock().unwrap().push((Tamper::Duplicate, path));
+                    }
+                    match tamper {
                         Some(Tamper::Duplicate) => out = vec![frame.clone(), frame.clone()],
                         Some(Tamper::Reorder) => {
                             held = Some(frame.clone());
@@ -954,9 +976,24 @@ async fn tamper_upstream(
 /// A relay replaying or reordering A's records ends the stream at B's first check, and what A
 /// sent reaches B's service at most once (the stateless Noise transport's receive nonce must
 /// be the next one, `SecureLink::receive`).
+///
+/// A's first stream joins a circuit, its later ones run on their own `connect`: each tampering
+/// meets both.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hub_carrier_a_replayed_or_reordered_record_closes_the_stream() {
     let _ = HERMETIC;
+    let (duplicate, reorder) = ((Tamper::Duplicate, 1), (Tamper::Reorder, 2));
+    let mut met = tampered_streams([duplicate, reorder, duplicate]).await;
+    met.extend(tampered_streams([reorder, duplicate, reorder]).await);
+    println!("tampered: {met:?}");
+    for tamper in [Tamper::Duplicate, Tamper::Reorder] {
+        for path in [Path::Joined, Path::Direct] {
+            assert!(met.contains(&(tamper, path)), "no {tamper:?} on {path:?}: {met:?}");
+        }
+    }
+}
+
+async fn tampered_streams(rounds: [(Tamper, usize); 3]) -> Vec<(Tamper, Path)> {
     let relay_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let relay_address = relay_listener.local_addr().unwrap();
     let relay = cmux_relay::Relay::new(cmux_relay::RelayConfig {
@@ -1022,7 +1059,7 @@ async fn hub_carrier_a_replayed_or_reordered_record_closes_the_stream() {
     // #52580) the next record A sends may be a PING or WINDOW record, not the request.
     carrier_a.acpmux_streams(false);
 
-    for (tamper, sent) in [(Tamper::Duplicate, 1), (Tamper::Reorder, 2)] {
+    for (round, (tamper, sent)) in rounds.into_iter().enumerate() {
         ran.lock().unwrap().clear();
         // B registers in the background: dial until it answers.
         let mut stream = None;
@@ -1047,7 +1084,8 @@ async fn hub_carrier_a_replayed_or_reordered_record_closes_the_stream() {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         // Else nothing was replayed or reordered, and the rest proves nothing.
-        assert!(proxy.tampered(), "{tamper:?}: the relay never met one of A's records");
+        let met = proxy.met();
+        assert_eq!(met.len(), round + 1, "{tamper:?}: the relay never met A's records: {met:?}");
         // The stream ends: B closed the link at the bad record.
         let end = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
             .await
@@ -1061,6 +1099,7 @@ async fn hub_carrier_a_replayed_or_reordered_record_closes_the_stream() {
             Tamper::Reorder => assert!(ran.is_empty(), "a reordered request ran: {ran:?}"),
         }
     }
+    proxy.met()
 }
 
 /// What machine B lets a circuit reach of its cmux-tui remote daemon, as its owner's
