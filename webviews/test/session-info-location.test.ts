@@ -70,9 +70,11 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
       expect(await add.count()).toBe(0);
       await search.waitFor({ state: "hidden", timeout: 5000 });
       const editor = page.locator(COMPOSER_EDITOR);
+      const settleEditor = () =>
+        page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await editor.click();
+      await settleEditor();
       await page.keyboard.type("unsent draft");
-      await page.keyboard.press("Shift+ArrowLeft");
       const field = await editor.elementHandle();
       const reply = await page.locator(TRANSCRIPT_ROW).filter({ hasText: "Answer 1:" }).elementHandle();
       const checkDraft = async (draft: string) => {
@@ -81,12 +83,18 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(draft.at(-1));
         expect(await reply.evaluate((node) => node.isConnected)).toBe(true);
       };
+      const selectLast = async (draft: string) => {
+        await page.keyboard.press("Shift+ArrowLeft");
+        await settleEditor();
+        await checkDraft(draft);
+      };
+      await selectLast("unsent draft");
       await observe("cloud");
       await checkDraft("unsent draft");
       expect(await add.getAttribute("aria-expanded")).toBe("false");
       await page.keyboard.type("!");
       expect(await field.evaluate((node) => node.textContent)).toBe("unsent draf!");
-      await page.keyboard.press("Shift+ArrowLeft");
+      await selectLast("unsent draf!");
       for (const place of ["local", "cloud"] as const) {
         await observe(place);
         await checkDraft("unsent draf!");
@@ -132,9 +140,10 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
       const wake = card.getByRole("button", { name: "Wake machine" });
       const startWake = async () => {
         await wake.click();
-        await editor.focus();
+        await editor.click();
+        await settleEditor();
         await page.keyboard.press("End");
-        await page.keyboard.press("Shift+ArrowLeft");
+        await selectLast("unsent draf!");
       };
       await startWake();
       await listed("paused", "Waking");

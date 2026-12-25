@@ -139,6 +139,36 @@ test("a slow list cannot put a machine back to sleep after a successful wake", a
   expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
 });
 
+for (const listed of ["requesting", "ready"]) {
+  test(`an ordinary refresh after a refused wake with a cached ${listed} machine`, async () => {
+    const wake = Promise.withResolvers<unknown>();
+    let stage = "paused";
+    let reads = 0;
+    const p = page(undefined, {
+      told: async (heard) => {
+        reads++;
+        heard(meta([{ ...sleeper, stage }]));
+      },
+      ask: () => wake.promise,
+    });
+    await p.call("cloudMachine.list");
+    const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+    stage = listed;
+    p.tick(20_000);
+    await p.call("cloudMachine.list");
+    expect(reads).toBe(2);
+    wake.reject(new Error("wake refused"));
+    await expect(resume).rejects.toThrow("wake refused");
+    // The next ordinary refresh is within the cache lifetime. Only a still-pending
+    // machine needs a new read. A later ready row already superseded the refused wake.
+    stage = "failed";
+    p.tick(5_000);
+    const rows = cloudMachinesFromReply(await p.call("cloudMachine.list"));
+    expect(rows[0]?.stage).toBe(listed === "ready" ? "ready" : "failed");
+    expect(reads).toBe(listed === "ready" ? 2 : 3);
+  });
+}
+
 for (const [stages, reply, expected] of [
   [["requesting", "resuming"], "ready", "ready"],
   [["ready"], "booting", "ready"],
