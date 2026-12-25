@@ -22,6 +22,10 @@ then runs this script. tests/test_cloud_ops_served_by_platform.py tests the read
 An op the client sends ahead of the server is allowed only in AHEAD_WITH_FALLBACK, with what the
 client does when the server says "unknown op". Removing a line once the platform ships the op is
 the fix.
+
+It also says when the client's copy of the platform's spec (cmux-tui/crates/cmux-cloud-client/openapi.json) is
+behind the platform's own: a notice, never a red, since nothing breaks until a caller needs what is missing. On
+2026-12-25 the copy was four weeks old and two routes it lacked were called by hand.
 """
 
 from __future__ import annotations
@@ -105,6 +109,65 @@ def problems(client: dict[str, str], served: set[str]) -> list[str]:
     return out
 
 
+CLIENT_SPEC = "cmux-tui/crates/cmux-cloud-client"
+
+
+def operations(spec: dict, tags: set[str]) -> dict[str, str]:
+    """"METHOD /path" -> what a caller sends and gets back: parameters, body and 2xx answers, each schema they reach
+    written out. Refusals stay out: the client reads them all the same way, whatever their schema."""
+    schemas = spec.get("components", {}).get("schemas", {})
+
+    def reached(node, seen: set[str]) -> set[str]:
+        for value in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
+            reached(value, seen)
+        ref = node.get("$ref") if isinstance(node, dict) else None
+        name = ref.rsplit("/", 1)[-1] if isinstance(ref, str) else None
+        if name and name not in seen:
+            seen.add(name)
+            reached(schemas.get(name), seen)
+        return seen
+
+    out = {}
+    for path, methods in spec["paths"].items():
+        for method, op in methods.items():
+            if not isinstance(op, dict) or not set(op.get("tags", [])[:1]) & tags:
+                continue
+            shape = {"parameters": op.get("parameters"), "body": op.get("requestBody"),
+                     "answers": {c: r for c, r in op.get("responses", {}).items() if c.startswith("2")}}
+            shape["schemas"] = {n: schemas.get(n) for n in reached(shape, set())}
+            out[f"{method.upper()} {path}"] = json.dumps(shape, sort_keys=True)
+    return out
+
+
+def without_words(spec):
+    """The spec without its descriptions: rewording one changes no call."""
+    if isinstance(spec, dict):
+        return {k: without_words(v) for k, v in spec.items() if not (k == "description" and isinstance(v, str))}
+    return [without_words(v) for v in spec] if isinstance(spec, list) else spec
+
+
+def spec_behind(root: Path, platform: Path) -> str | None:
+    """How the client's copy differs from the platform's spec, or None when it does not or cannot be compared. The
+    names of routes this repo does not have yet stay out: its logs are public and cmux-platform is not."""
+    crate = root / CLIENT_SPEC
+    try:
+        tags = {t for line in (crate / "tags.txt").read_text(encoding="utf-8").splitlines()
+                if (t := line.split("#")[0].strip())}
+        ours, theirs = (operations(without_words(json.loads(p.read_text(encoding="utf-8"))), tags)
+                        for p in (crate / "openapi.json", platform / "openapi.json"))
+    except (OSError, ValueError, KeyError, AttributeError) as error:
+        return f"the client's spec was not compared: {type(error).__name__}"
+    parts = [(f"{len(theirs.keys() - ours.keys())} routes missing here", theirs.keys() - ours.keys(), False),
+             ("changed", {r for r in ours.keys() & theirs.keys() if ours[r] != theirs[r]}, True),
+             ("gone from the platform", ours.keys() - theirs.keys(), True)]
+    said = [what + (f" ({len(routes)}): {', '.join(sorted(routes)[:5])}{', ...' if len(routes) > 5 else ''}"
+                    if named else "") for what, routes, named in parts if routes]
+    if not said:
+        return None
+    return (f"{CLIENT_SPEC}/openapi.json is behind cmux-platform's: {'; '.join(said)}. To catch up: "
+            f"{CLIENT_SPEC}/scripts/update-spec.sh")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--platform", type=Path, required=True, help="a cmux-platform checkout")
@@ -114,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     if len(served) < 20:
         print(f"read only {len(served)} ops from {args.platform}: the reader no longer matches its op definitions")
         return 1
+    behind = spec_behind(args.root, args.platform)
+    print(f"::notice title=Cloud client spec::{behind}" if behind else "the client's spec is the platform's")
     client = client_ops(args.root)
     found = problems(client, served)
     print(f"{len(client)} client Cloud ops, {len(served)} cmux-platform ops, {len(found)} problems")

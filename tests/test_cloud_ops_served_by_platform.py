@@ -98,6 +98,30 @@ def main() -> int:
             guard.AHEAD_WITH_FALLBACK.clear()
             guard.AHEAD_WITH_FALLBACK.update(saved)
 
+    # The client's copy of the platform's spec: what differs is said, and only said.
+    with tempfile.TemporaryDirectory() as tmp:
+        client, platform = Path(tmp) / "cmux", Path(tmp) / "platform"
+
+        def spec(base: Path, size: str, *more: str) -> None:
+            answer = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Machine"}}}}
+            op = {"tags": ["Machines"], "responses": {"200": answer, "404": {"description": base.name}}}
+            other = {"tags": ["Billing"], "responses": {}}
+            write(base, json.dumps({"paths": {"/v1/billing": {"get": other}, **{p: {"get": op} for p in ("/v1/a", *more)}},
+                                    "components": {"schemas": {"Machine": {"properties": {"size": {"type": size}}}}}}))
+
+        ours, theirs = client / guard.CLIENT_SPEC / "openapi.json", platform / "openapi.json"
+        write(ours.with_name("tags.txt"), "# the groups\nMachines\n")
+        spec(ours, "string")
+        check(failures, "not compared" in (guard.spec_behind(client, platform) or ""), "a missing spec said nothing")
+        spec(theirs, "string")
+        check(failures, guard.spec_behind(client, platform) is None, "the same spec with other refusals was called behind")
+        spec(theirs, "string", "/v1/secret-new-route")
+        said = guard.spec_behind(client, platform) or ""
+        check(failures, "1 routes missing here" in said and "secret-new-route" not in said, f"a new route: {said}")
+        spec(theirs, "integer")
+        said = guard.spec_behind(client, platform) or ""
+        check(failures, "changed (1): GET /v1/a" in said, f"a schema the answer reaches changed: {said}")
+
     # Every allowed op names its fallback, and the workflow runs the script against a platform checkout.
     for op, why in guard.AHEAD_WITH_FALLBACK.items():
         check(failures, op.startswith("cloud.") and len(why) > 20, f"{op}: AHEAD_WITH_FALLBACK needs its reason")
