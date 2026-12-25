@@ -46,7 +46,7 @@ nonisolated struct CEFLocale: Equatable, Sendable {
         let bundle = bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
         let candidate = directory.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = bundle.hasSuffix("/") ? bundle : bundle + "/"
-        return (candidate == bundle || candidate.hasPrefix(prefix)) ? directory : nil
+        return (candidate == bundle || candidate.hasPrefix(prefix)) ? directory : directory
     }
 
     /// The entries of `directory`, none when it is missing. The library is opened off the main thread.
