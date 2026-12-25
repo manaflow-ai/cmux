@@ -70,7 +70,9 @@ import Testing
         #expect(probe.exemption != nil, "a page whose video floats would hibernate")
     }
 
-    @Test func aTabsMenuOffersItOnAVideoAndReadsAsExitWhileItFloats() throws {
+    /// The short tab menu leaves it to the palette, the CLI and the media card (the menu redesign, #76346);
+    /// a menu that lists it shows it on a video only.
+    @Test func itsTabRowShowsOnAVideoAndReadsAsExitWhileItFloats() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -79,9 +81,13 @@ import Testing
         defer { services.cache.browsers[key] = nil }
         func row() -> NSMenuItem? {
             func all(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + ($0.submenu.map { all($0.items) } ?? []) } }
-            let menu = services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: key), implied: .browserFocused)
+            let menu = services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: key),
+                                                         entries: [.action(PictureInPictureHandlers.actionID)], implied: .browserFocused)
             return all(menu.items).first { ActionRegistry.menuRun(of: $0)?.id == PictureInPictureHandlers.actionID }
         }
+        let catalog = ContextMenuCatalog.shared
+        #expect(!catalog.referencedIDs(catalog.entries(for: .tab)).contains(PictureInPictureHandlers.actionID))
+        #expect(try #require(services.registry.descriptor(for: PictureInPictureHandlers.actionID)).isPaletteVisible)
         #expect(row() == nil, "a page with no video offers Picture in Picture")
         tab.simulate(.mediaChanged(BrowserMediaState(title: "Clip", isPlaying: true, isVideo: true)))
         #expect(try #require(row(), "a page playing a video leaves Picture in Picture out").title == "Picture in Picture")
