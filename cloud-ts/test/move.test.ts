@@ -8,7 +8,7 @@ import { newId } from "@cloud-ts/protocol";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import type { MoveAction, MoveStep } from "../packages/client/src/move.ts";
-import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
+import { MoveError, bringBack, checkpoint, getChat, handoff, moveToCloud, onMoveMessage, presence, readyForMove, registerChat, setPolicy, watchMoves } from "../packages/client/src/move.ts";
 import { claudeProjectDir, looksSecret } from "../packages/client/src/move-git.ts";
 import { moveFeature } from "../server/control/src/features/move.ts";
 import { start } from "../server/control/src/main.ts";
@@ -361,4 +361,23 @@ test("a chat is its owner's, and chunks are checked", async () => {
   expect(looksSecret("config/id_ed25519")).toBe(true);
   expect(looksSecret(".env.example")).toBe(false);
   expect(looksSecret("src/tokenizer.ts")).toBe(false);
+});
+
+test("a machine that cannot say whether it is ready is refused in words for the person", async () => {
+  const chat = { cwd: repo, agent: "claude" as const, agentSessionId: newId("s"), title: "ready words" };
+  const machineId = app.control.getThread(threadId)!.machineId!;
+  const control = app.control as unknown as { requestMachine: unknown };
+  const asked = control.requestMachine;
+  const said = async (cause: string) => {
+    control.requestMachine = () => Promise.reject(new Error(cause));
+    return readyForMove(client, chat, { machineId }).then(() => null, (e) => e); // prettier-ignore
+  };
+  try {
+    const older = await said("unknown move request ready");
+    expect(older.message).toContain("needs an update");
+    expect(older.refusal).toMatchObject({ code: "ready_failed", details: { cause: "unknown move request ready" } });
+    expect((await said("move/ready timed out")).message).toContain("did not answer");
+  } finally {
+    control.requestMachine = asked;
+  }
 });
