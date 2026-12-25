@@ -507,6 +507,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         layout.rowSpacing = m.rowSpacing
         (layout.pinnedChatsY, layout.earlierChatsY) = (chats.pinnedY, chats.earlierY)
         SidebarPerfCounters.add(.layoutRows, rows.count)
+        // PROBE: who lays the rows out.
+        print("LAYOUT-PROBE rows=\(rows.count) " + Thread.callStackSymbols.dropFirst().prefix(9).map { $0.split(separator: " ").dropFirst(3).first.map(String.init) ?? "" }.joined(separator: " < "))
         return layout
     }
 }
