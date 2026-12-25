@@ -30,6 +30,6 @@ cmux-server/src/pairing/unpair.rs /v1/auth/challenge
 cmux-tui/src/cli/automation_webhook.rs /v1/machines/{}/fork
 cmux-tui/src/cli/automation_webhook.rs /v1/workspaces/{}/machine/import
 cmux-tui/src/cli/runnable_link.rs /v1/machines/{machine}
-# Not in openapi.json yet; they match another route only by placeholders, and move once the spec has them.
-cmux-cloud-api/src/chat_secrets.rs /v1/machines/{machine}/chat-secrets
 cmux-tui-cloud-conversations/src/environments.rs /v1/cloud-environments/project-defaults
+# Stays: the body holds secret values and is wiped from memory after the send, which a generated request's is not.
+cmux-cloud-api/src/chat_secrets.rs /v1/machines/{machine}/chat-secrets
