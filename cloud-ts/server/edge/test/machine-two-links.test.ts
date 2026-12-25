@@ -15,6 +15,8 @@ let modes: Mode[] = [];
 let always: Mode = "pass";
 /** The machine connections since the last reset, and whether the control plane still keeps each. */
 let links: { socket: Socket; open: boolean; lost?: "toAgent" | "toPlane" }[] = [];
+/** The newest of them, past a reset. */
+let lastLink: (typeof links)[number];
 const reset = (next: Mode[], rest: Mode = "pass") => {
   modes = next;
   always = rest;
@@ -29,7 +31,7 @@ const proxyTo = (port: number): Server =>
     c.once("data", (head: Buffer) => {
       up.write(head);
       const link: (typeof links)[number] = { socket: c, open: true };
-      const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), modes.shift() ?? always) : "pass";
+      const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), (lastLink = link), modes.shift() ?? always) : "pass";
       c.on("close", () => (link.open = false));
       if (mode === "dead") {
         // The upgrade's answer comes through, and then nothing goes either way and nothing closes.
@@ -102,6 +104,38 @@ test("a message on a link lost after the control plane's memory was dropped is a
   await until(async () => (await count(t.id, "turn_end")) === 2, 15_000);
   await settled(t.id, 2, "onetwo");
 }, 60_000);
+
+// The cmux app's terminals: what a shell printed on a link that died is sent again on the next one, also when the control
+// plane's memory was dropped before (a machine that slept).
+for (const dropped of [true, false])
+  test(`what a terminal printed on a lost link arrives, once${dropped ? ", after the control plane's memory was dropped" : ""}`, async () => {
+    reset([]);
+    const instance = async () => (await api.call<{ instance: string }>("GET", "/v1/edge/status")).instance;
+    const usable = async () => (await api.machines()).find((x) => x.state === "ready" || x.state === "busy");
+    if (!(await usable())) await api.startThread({ prompt: "Reply with exactly: one" });
+    const m = (await usable())!;
+    const live = await api.live();
+    const termId = `lost-${dropped}`;
+    const out = () => live.got.flatMap((x) => (x.op === "term.data" && x.termId === termId ? [Buffer.from(x.data, "base64").toString()] : [])).join("");
+    const type = (s: string) => live.send({ op: "term.input", termId, data: Buffer.from(s).toString("base64") });
+    live.send({ op: "term.open", machineId: m.id, termId, cols: 80, rows: 24 });
+    type("echo one-$((1+1))\n");
+    await until(() => out().includes("one-2"), 15_000);
+    const before = await instance();
+    if (dropped) await Bun.sleep(13_000);
+    const link = lastLink;
+    link.lost = "toPlane";
+    type("echo two-$((2+2))\n");
+    await Bun.sleep(500); // printed, and on the link
+    link.socket.destroy();
+    // Without a word more from either side: what is typed on a link that has not answered yet is another matter.
+    await until(() => out().includes("two-4"), 15_000);
+    type("echo three-$((3+3))\n");
+    await until(() => out().includes("three-6"), 15_000);
+    if (dropped) expect(await instance()).not.toBe(before);
+    for (const said of ["one-2", "two-4", "three-6"]) expect([said, out().split(said).length - 1]).toEqual([said, 1]);
+    live.close();
+  }, 60_000);
 
 test("a slow first connection that opens after the second: one link stays, and each message arrives once", async () => {
   reset([{ slowMs: 900 }]);

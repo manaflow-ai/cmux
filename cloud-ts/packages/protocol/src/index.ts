@@ -179,8 +179,11 @@ export type ToMachine =
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
   | { op: "ping"; at: number }
-  /** After a hello: the last numbered session message the control plane has from this machine. */
-  | { op: "link.seq"; seq: LinkSeq | null }
+  /**
+   * After a hello: the last numbered session message the control plane has from this machine. `terms`: how far it has the
+   * output of each terminal somebody holds here (`TermSeq`); the agent sends what comes after that again.
+   */
+  | { op: "link.seq"; seq: LinkSeq | null; terms?: Record<string, TermSeq> }
   | Ext;
 
 /**
@@ -191,6 +194,9 @@ export type ToMachine =
  */
 export type LinkSeq = [epoch: string, n: number];
 
+/** A place in what one shell has printed: [the shell, bytes]. For the same reason as `LinkSeq`. No shell: none was heard. */
+export type TermSeq = [shell: string, at: number];
+
 // ---- machine agent -> control plane ----
 export type FromMachine =
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`).
@@ -200,7 +206,8 @@ export type FromMachine =
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
-  | { op: "term.data"; termId: string; data: string }
+  // `seq`: where `data` begins in what its shell printed.
+  | { op: "term.data"; termId: string; data: string; seq?: TermSeq }
   | { op: "term.exit"; termId: string; code: number | null }
   // The terminals still running a while after a link came up: the control plane closes those nobody holds.
   | { op: "term.have"; termIds: string[] }

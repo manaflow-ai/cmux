@@ -1,4 +1,4 @@
-import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine } from "@cloud-ts/protocol";
+import type { AgentKind, FromControl, FromMachine, Principal, TermSeq, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { newId, parse } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
@@ -39,7 +39,7 @@ type LiveAtt = {
   p: Principal | null;
   all?: boolean;
   subs?: string[];
-  terms?: { termId: string; machineId: string }[];
+  terms?: { termId: string; machineId: string; out?: TermSeq }[];
   over?: boolean; // too much to remember: on a wake-up the socket is closed and the client re-subscribes by seq
 };
 type Att = MachineAtt | LiveAtt;
@@ -349,6 +349,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         if (msg.op === "hello" || msg.op === "warm")
           ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
+        if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {
         const sub = this.subOf(ws, att);
         const msg = parse<ToControl>(raw);
@@ -356,6 +357,20 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         handleLive(this.control, sub, msg);
       }
       this.settle();
+    }
+
+    /** How far a terminal's output came goes with its client's socket: a pause outlasts this object's memory. */
+    rememberOut(termId: string) {
+      const sub = this.control.termOwner(termId);
+      for (const [ws, s] of this.subs) {
+        if (s !== sub) continue;
+        const att = ws.deserializeAttachment() as LiveAtt | null;
+        if (!att?.terms) return;
+        const out = this.control.termOut(termId);
+        const next = { ...att, terms: att.terms.map((t) => (t.termId === termId ? { ...t, out } : t)) };
+        if (JSON.stringify(next).length <= ATTACHMENT_LIMIT) ws.serializeAttachment(next);
+        return;
+      }
     }
 
     /** Keep a live socket's re-attach state current with what it asked for. */
