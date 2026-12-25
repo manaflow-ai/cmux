@@ -45,12 +45,33 @@ pub fn machine_label(flattens: bool, kind: Option<MachineKind>, has_status: bool
 /// The items whose look `new` adds, changes or drops from `old` (`changedItemInfo`); a look is the app's value,
 /// compared as given. Added and changed first, by id, then dropped, by id.
 pub fn changed(old: &BTreeMap<String, Value>, new: &BTreeMap<String, Value>) -> Vec<String> {
-    let mut ids: Vec<String> = new
-        .iter()
-        .filter(|(id, look)| old.get(*id) != Some(*look))
-        .map(|(id, _)| id.clone())
-        .collect();
-    ids.extend(old.keys().filter(|id| !new.contains_key(*id)).cloned());
+    use std::cmp::Ordering;
+    let mut ids = Vec::new();
+    let mut dropped = Vec::new();
+    let mut old_it = old.iter().peekable();
+    let mut new_it = new.iter().peekable();
+    while let (Some(&(ok, ov)), Some(&(nk, nv))) = (old_it.peek(), new_it.peek()) {
+        match nk.cmp(ok) {
+            Ordering::Less => {
+                ids.push(nk.clone());
+                new_it.next();
+            }
+            Ordering::Equal => {
+                if ov != nv {
+                    ids.push(nk.clone());
+                }
+                old_it.next();
+                new_it.next();
+            }
+            Ordering::Greater => {
+                dropped.push(ok.clone());
+                old_it.next();
+            }
+        }
+    }
+    ids.extend(new_it.map(|(nk, _)| nk.clone()));
+    ids.extend(dropped);
+    ids.extend(old_it.map(|(ok, _)| ok.clone()));
     ids
 }
 
@@ -111,13 +132,29 @@ pub fn lists(id: &str, node: usize, member: Option<usize>, nodes: &[Node]) -> bo
 
 /// The workspaces a patch with `rows` rewrites in `sections` (`patching`): each listed row whose id it carries.
 pub fn patched(rows: &BTreeSet<String>, sections: &[Vec<Node>]) -> Vec<Path> {
-    let mut out = Vec::new();
-    for (id, places) in paths(sections) {
-        if rows.contains(&id) {
-            out.extend(places);
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    for (section, nodes) in sections.iter().enumerate() {
+        for (node, row) in nodes.iter().enumerate() {
+            match row {
+                Node::Workspace(id) => {
+                    if rows.contains(id) {
+                        out.push(Path { section, node, member: None });
+                    }
+                }
+                Node::Group(members) => {
+                    for (member, id) in members.iter().enumerate() {
+                        if rows.contains(id) {
+                            out.push(Path { section, node, member: Some(member) });
+                        }
+                    }
+                }
+                Node::Item => {}
+            }
         }
     }
-    out.sort_by_key(|path| (path.section, path.node, path.member));
     out
 }
 

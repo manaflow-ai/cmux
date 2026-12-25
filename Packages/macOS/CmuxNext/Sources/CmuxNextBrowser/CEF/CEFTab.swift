@@ -3,7 +3,7 @@ public import CmuxNextDesign
 public import Foundation
 public import Observation
 import CmuxNextCompat
-import CmuxNextWakeups
+public import CmuxNextWakeups
 
 /// A Chromium tab (CEF fork, Chrome style). Its page is a child window that
 /// tracks `contentView` (`.childWindow` presentation). The Chromium browser
