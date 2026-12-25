@@ -266,6 +266,46 @@ impl Message {
     /// [`Self::to_line`] when the line is at most `cap` bytes; else None, having written no more
     /// than `cap` bytes of it: a message too large to send is never serialized whole (a 34 MB
     /// `_acpmux/process/list` reply was, only to be refused, 2026-11-11).
+    /// Serializes `value` as a single newline-terminated JSON line when it fits within `cap`
+    /// bytes, refusing as soon as a write would pass `cap`.
+    pub fn line_within_serializable<T: Serialize>(value: &T, cap: usize) -> Option<String> {
+        struct Capped {
+            buf: Vec<u8>,
+            cap: usize,
+        }
+        impl std::io::Write for Capped {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if self.buf.len().saturating_add(data.len()) > self.cap {
+                    return Err(std::io::Error::other("past the cap"));
+                }
+                self.buf.extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // One byte of the cap is the newline.
+        let mut out = Capped { buf: Vec::with_capacity(256.min(cap)), cap: cap.saturating_sub(1) };
+        match serde_json::to_writer(&mut out, value) {
+            Ok(()) => {
+                out.buf.push(b'\n');
+                // The buffer grew by doubling, so a big line holds up to twice its length, and the
+                // outbound queue counts its length while it waits for a slow reader: 100 stalled
+                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
+                // leg's heap profile). Give slack back on multi-KB lines without double-allocating
+                // small notifications.
+                let slack = out.buf.capacity() - out.buf.len();
+                if slack > 4096 && slack > out.buf.len() / 8 {
+                    out.buf.shrink_to_fit();
+                }
+                // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
+                String::from_utf8(out.buf).ok()
+            }
+            Err(_) => None,
+        }
+    }
+
     pub fn line_within(&self, cap: usize) -> Option<String> {
         /// A writer that refuses the write that would take it past `cap`.
         struct Capped {
@@ -285,15 +325,12 @@ impl Message {
             }
         }
         // One byte of the cap is the newline.
-        let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
+        let mut out = Capped { buf: Vec::with_capacity(256.min(cap)), cap: cap.saturating_sub(1) };
         match serde_json::to_writer(&mut out, &self.line()) {
             Ok(()) => {
                 out.buf.push(b'\n');
-                // The buffer grew by doubling, so a big line holds up to twice its length, and the
-                // outbound queue counts its length while it waits for a slow reader: 100 stalled
-                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
-                // leg's heap profile). Give the slack back before it is queued.
-                if out.buf.capacity() - out.buf.len() > out.buf.len() / 8 {
+                let slack = out.buf.capacity() - out.buf.len();
+                if slack > 4096 && slack > out.buf.len() / 8 {
                     out.buf.shrink_to_fit();
                 }
                 // serde_json writes UTF-8 only; a failure here would be a serde_json bug.

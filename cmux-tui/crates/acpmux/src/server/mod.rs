@@ -1076,15 +1076,48 @@ impl Conn {
     /// `HubEvent::update_line`), as `send` would enqueue it for a local connection.
     // perf-hot: 1us acpmux-token-fanout (every streamed token, per attached connection)
     fn send_line(&self, line: &str) {
+        self.send_notification_line(crate::rpc::method::SESSION_UPDATE, line);
+    }
+
+    /// Enqueues a pre-serialized notification line for a local raw-text connection, preserving
+    /// durable gating, wire-size accounting, perf-watch accounting, and ABI write-down.
+    // perf-hot: 1us acpmux-token-fanout (every streamed token, per attached connection)
+    fn send_notification_line(&self, method: &str, line: &str) {
         self.raise_gate();
-        if crate::perf_watch::on() {
-            self.perf_bytes(|| crate::rpc::method::SESSION_UPDATE.to_owned(), line.len());
+        if line.len() > crate::rpc::MAX_MESSAGE_BYTES {
+            crate::wire_size::observe(crate::wire_size::What::Method(method), crate::rpc::OVER_CAP);
+            self.left_out_too_large(Some(method), crate::rpc::OVER_CAP);
+            return;
         }
-        if let Some(line) = self.written_down_line(line) {
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        if let Some(line) = self.written_down_line_for(method, line) {
             self.out.push(line);
             return;
         }
         self.out.push(line.to_owned());
+    }
+
+    /// [`Self::send_notification_line`] taking ownership of `line` to avoid an extra copy.
+    // perf-hot: 1us acpmux-token-fanout (every streamed token, per attached connection)
+    fn send_owned_notification_line(&self, method: &str, line: String) {
+        self.raise_gate();
+        if line.len() > crate::rpc::MAX_MESSAGE_BYTES {
+            crate::wire_size::observe(crate::wire_size::What::Method(method), crate::rpc::OVER_CAP);
+            self.left_out_too_large(Some(method), crate::rpc::OVER_CAP);
+            return;
+        }
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        if let Some(rewritten) = self.written_down_line_for(method, &line) {
+            self.out.push(rewritten);
+            return;
+        }
+        self.out.push(line);
     }
 
     /// The perf watch's meter (`perf_watch.rs`, on only): `what` went to this client.

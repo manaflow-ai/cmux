@@ -186,3 +186,23 @@ fn a_value_weight_stops_counting_past_its_cap() {
     assert!(weight > 1024 && weight < 1024 + 64, "{weight}");
     assert_eq!(serde_json::json!("abcd").weight(usize::MAX), 6);
 }
+
+
+#[test]
+fn shared_row_shape_and_event_line_release_with_event_row() {
+    let event_row = EventRow::default();
+    let row = event_row.cells[1]
+        .get_or_build_for(2, || Some(serde_json::json!({"a": 1, "b": [1, 2, 3]})))
+        .unwrap();
+    let s1 = event_row.cells[1].shape_for(&row);
+    let s2 = event_row.cells[1].shape_for(&row);
+    assert!(Arc::ptr_eq(&s1, &s2));
+    let line = event_row.event_line.get_or_build_for(2, || Some("{\"ok\":true}\n".into())).unwrap();
+    drop(row);
+    drop(s1);
+    drop(s2);
+    drop(line);
+    assert!(event_row.event_line.held(), "event_line held for remaining receiver");
+    event_row.release();
+    assert!(!event_row.event_line.held(), "event_line released on EventRow::release");
+}

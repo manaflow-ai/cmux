@@ -39,22 +39,28 @@ impl Conn {
         changed.then_some(copy)
     }
 
-    /// [`Self::written_down`] of a shared `session/update` line, parsed only when a rule
-    /// changes that event for this connection's revision.
-    pub(super) fn written_down_line(&self, line: &str) -> Option<String> {
+    /// [`Self::written_down`] of a pre-serialized notification line for `method`, parsed only
+    /// when a rule changes that event for this connection's revision.
+    pub(super) fn written_down_line_for(&self, method: &str, line: &str) -> Option<String> {
         // perf-hot: one atomic load for a connection at this build's revision (every one today).
         let to = self.abi_down.load(Ordering::Relaxed);
         if to == 0 {
             return None;
         }
-        let kind = format!("event:{}", crate::rpc::method::SESSION_UPDATE);
+        let kind = format!("event:{method}");
         if !crate::abi_compat::changes(&kind, to) {
             return None;
         }
         let mut value: Value = serde_json::from_str(line).ok()?;
         let params = value.get_mut("params")?;
-        crate::abi_compat::down_event(crate::rpc::method::SESSION_UPDATE, to, params)
-            .then(|| value.to_string())
+        if !crate::abi_compat::down_event(method, to, params) {
+            return None;
+        }
+        let mut out = value.to_string();
+        if line.ends_with('\n') {
+            out.push('\n');
+        }
+        Some(out)
     }
 
     /// An already serialized `result` of a `method` request, written down like

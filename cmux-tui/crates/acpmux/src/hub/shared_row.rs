@@ -13,6 +13,10 @@ pub struct EventRow {
     /// A peer's row as `session_changed` carries it, parsed once per record: without and with
     /// tools, each with and without its time breakdown.
     pub peers: [SharedRow; 4],
+    /// The record's `_acpmux/event` JSON-RPC notification line (without per-connection `prev` or
+    /// `chunkRef`), serialized once directly from `EventRecord` and shared across every local
+    /// raw-text event-stream connection.
+    pub event_line: Shared<String>,
     pub fanout: crate::gauges::FanoutClock,
 }
 
@@ -29,11 +33,12 @@ impl EventRow {
         }
     }
 
-    /// The last receiver took the event: every row held for the others goes now.
+    /// The last receiver took the event: every row and line held for the others goes now.
     pub fn release(&self) {
         for cell in self.cells.iter().chain(&self.peers) {
             cell.release();
         }
+        self.event_line.release();
     }
 }
 
@@ -61,7 +66,7 @@ pub(crate) fn held_rows() -> usize {
 /// and dropped when the last receiver takes it or the event itself is dropped. A receiver that
 /// never takes it (a lag, a closed connection) keeps a slot only until the ring lets the event go.
 #[derive(Debug, Default)]
-pub struct SharedRow(std::sync::Mutex<Slot>);
+pub struct SharedRow(parking_lot::Mutex<Slot>);
 
 #[derive(Debug, Default)]
 struct Slot {
@@ -69,10 +74,16 @@ struct Slot {
     seen: std::sync::Weak<Value>,
     /// The row kept for the receivers to come (counted in [`HELD_ROWS`]).
     held: Option<Arc<Value>>,
+    /// The `session_patch::Shape` of the current `seen` row, built once on demand by the first
+    /// `sessionChangedDelta` watcher and shared across every remaining watcher.
+    seen_shape: std::sync::Weak<crate::server::session_patch::Shape>,
+    /// Held alongside `held` so later watchers skip re-hashing even after the first finishes.
+    held_shape: Option<Arc<crate::server::session_patch::Shape>>,
 }
 
 impl Slot {
     fn release(&mut self) {
+        self.held_shape = None;
         if self.held.take().is_some() {
             HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
         }
@@ -81,7 +92,7 @@ impl Slot {
 
 impl Drop for SharedRow {
     fn drop(&mut self) {
-        self.0.get_mut().unwrap_or_else(|e| e.into_inner()).release();
+        self.0.get_mut().release();
     }
 }
 
@@ -99,12 +110,14 @@ impl SharedRow {
         owed: usize,
         build: impl FnOnce() -> Option<Value>,
     ) -> Option<Arc<Value>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.0.lock();
         if let Some(row) = slot.seen.upgrade() {
             return Some(row);
         }
         let row = Arc::new(build()?);
         slot.seen = Arc::downgrade(&row);
+        slot.seen_shape = std::sync::Weak::new();
+        slot.held_shape = None;
         // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
         if owed > 1 {
             if HELD_ROWS.fetch_add(1, Ordering::AcqRel) < MAX_HELD_ROWS {
@@ -116,8 +129,33 @@ impl SharedRow {
         Some(row)
     }
 
+    /// Returns the shared `session_patch::Shape` for `row` (which must be the row returned by
+    /// `get_or_build*` on this cell), building it at most once across all watching connections.
+    pub(crate) fn shape_for(&self, row: &Arc<Value>) -> Arc<crate::server::session_patch::Shape> {
+        {
+            let slot = self.0.lock();
+            if slot.seen.upgrade().is_some_and(|cur| Arc::ptr_eq(&cur, row))
+                && let Some(shape) = slot.seen_shape.upgrade()
+            {
+                return shape;
+            }
+        }
+        let built = Arc::new(crate::server::session_patch::shape_of(row));
+        let mut slot = self.0.lock();
+        if slot.seen.upgrade().is_some_and(|cur| Arc::ptr_eq(&cur, row)) {
+            if let Some(existing) = slot.seen_shape.upgrade() {
+                return existing;
+            }
+            slot.seen_shape = Arc::downgrade(&built);
+            if slot.held.is_some() {
+                slot.held_shape = Some(built.clone());
+            }
+        }
+        built
+    }
+
     /// Lets go of the row kept for later receivers.
     pub(crate) fn release(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
+        self.0.lock().release();
     }
 }

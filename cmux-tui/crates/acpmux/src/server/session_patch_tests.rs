@@ -225,3 +225,65 @@ fn numbers_hash_by_their_value() {
     assert_eq!(roundtrip(json!({"a": 1}), json!({"a": 1.0})), json!({"a": 1.0}));
     assert_eq!(roundtrip(json!({"a": u64::MAX}), json!({"a": -1})), json!({"a": -1}));
 }
+
+
+/// Multiple watching connections sharing a `SharedRow` hash each row once total (not once per
+/// watcher), while still producing identical patches and preserving omitted `timeBreakdown`
+/// across multiple intermediate updates before splicing on reappearance.
+#[test]
+fn shared_row_shape_hashes_once_across_many_watchers() {
+    let watchers_n = 8;
+    let mut watchers: Vec<SentRows> = (0..watchers_n).map(|_| SentRows::default()).collect();
+    let r1 = json!({
+        "status": "running",
+        "seq": 1,
+        "title": "t",
+        "timeBreakdown": {"totalMs": 1, "spans": spans(0..64, 63)},
+        "tools": [{"name": "a"}, {"name": "b"}]
+    });
+    let r2 = json!({"status": "running", "seq": 2, "title": "t", "tools": [{"name": "a"}, {"name": "b"}]});
+    let r3 = json!({"status": "running", "seq": 3, "title": "t2", "tools": [{"name": "a"}, {"name": "b"}]});
+    let r4 = json!({
+        "status": "idle",
+        "seq": 4,
+        "title": "t2",
+        "timeBreakdown": {"totalMs": 4, "spans": spans(1..65, 64)},
+        "tools": [{"name": "a"}, {"name": "b"}]
+    });
+
+    let mut held: Vec<Value> = vec![r1.clone(); watchers_n];
+    for (step, row_val) in [r1, r2, r3, r4].into_iter().enumerate() {
+        let cell = crate::hub::SharedRow::default();
+        let shared_row = cell.get_or_build_for(watchers_n, || Some(row_val.clone())).unwrap();
+        let before = hashed();
+        let first_shape = cell.shape_for(&shared_row);
+        let first_hashes = hashed() - before;
+        assert!(first_hashes > 0, "first watcher hashes the row once");
+        for (idx, w) in watchers.iter_mut().enumerate() {
+            let before_w = hashed();
+            let shape = cell.shape_for(&shared_row);
+            assert!(Arc::ptr_eq(&first_shape, &shape), "watcher {idx} must reuse shared Arc<Shape>");
+            assert_eq!(hashed() - before_w, 0, "watcher {idx} must not re-hash shared row");
+            match w.change_with_shape("s", true, &shared_row, shape) {
+                Change::Whole { row_seq } => {
+                    assert_eq!(step, 0);
+                    assert_eq!(row_seq, 1);
+                }
+                Change::Patch { patch, row_seq } => {
+                    assert_eq!(row_seq as usize, step + 1);
+                    if step == 1 || step == 2 {
+                        assert!(patch.get("timeBreakdown").is_none(), "omitted chart stays held: {patch}");
+                    }
+                    if step == 3 {
+                        assert_eq!(patch["timeBreakdown"]["spans"]["$splice"][0], 1, "{patch}");
+                    }
+                    apply(&mut held[idx], &patch);
+                    if step == 3 {
+                        assert_eq!(held[idx], row_val);
+                    }
+                }
+            }
+        }
+        cell.release();
+    }
+}
