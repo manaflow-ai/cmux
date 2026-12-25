@@ -13,6 +13,7 @@
 //! taller than the screen shows its bottom rows, as Ink's main-screen output scrolls.
 
 use serde_json::Value;
+use std::collections::HashMap;
 
 use crate::{BOLD, Cell, FAINT, Grid, INVERSE, Line, Style, wrap};
 
@@ -94,12 +95,12 @@ fn text_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
 /// The transcript the records describe, and whether a turn is still running.
 fn items(records: &[Value]) -> (Vec<Item>, bool) {
     let mut items: Vec<Item> = Vec::new();
+    let mut tool_index: HashMap<&str, usize> = HashMap::new();
     let mut started: Option<u64> = None;
     let mut running = false;
     for record in records {
-        let kind = text_at(record, "/kind").unwrap_or_default();
+        let kind = record.get("kind").and_then(Value::as_str).unwrap_or_default();
         let at = record.get("at").and_then(Value::as_u64);
-        let update = record.pointer("/msg/params/update").unwrap_or(&Value::Null);
         match kind {
             "turn_started" => {
                 started = at;
@@ -110,12 +111,21 @@ fn items(records: &[Value]) -> (Vec<Item>, bool) {
                 running = false;
             }
             "user_message" => {
-                if let Some(text) = text_at(record, "/msg/text") {
+                if let Some(text) =
+                    record.get("msg").and_then(|m| m.get("text")).and_then(Value::as_str)
+                {
                     items.push(Item::Prompt(text.to_owned()));
                 }
             }
             "agent_message_chunk" => {
-                let text = text_at(update, "/content/text").unwrap_or_default();
+                let text = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .and_then(|u| u.get("content"))
+                    .and_then(|c| c.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 // A watched chat joins the pieces of one answer with a blank line; Claude Code
                 // draws each piece as its own message.
                 let (fresh, text) = match text.strip_prefix("\n\n") {
@@ -128,35 +138,55 @@ fn items(records: &[Value]) -> (Vec<Item>, bool) {
                 }
             }
             "tool_call" => {
-                let id = text_at(update, "/toolCallId").unwrap_or_default().to_owned();
-                let name = text_at(update, "/_meta/claude/tool")
-                    .or_else(|| text_at(update, "/title"))
+                let update = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .unwrap_or(&Value::Null);
+                let id_str = update.get("toolCallId").and_then(Value::as_str).unwrap_or_default();
+                let name = update
+                    .get("_meta")
+                    .and_then(|m| m.get("claude"))
+                    .and_then(|c| c.get("tool"))
+                    .and_then(Value::as_str)
+                    .or_else(|| update.get("title").and_then(Value::as_str))
                     .unwrap_or_default()
                     .to_owned();
                 let input = update.get("rawInput").cloned().unwrap_or(Value::Null);
-                items.push(Item::Tool(Tool { id, name, input, settled: None }));
+                let idx = items.len();
+                tool_index.insert(id_str, idx);
+                items.push(Item::Tool(Tool { id: id_str.to_owned(), name, input, settled: None }));
             }
             "tool_call_update" => {
-                let id = text_at(update, "/toolCallId").unwrap_or_default();
-                let status = text_at(update, "/status").unwrap_or_default();
+                let update = record
+                    .get("msg")
+                    .and_then(|m| m.get("params"))
+                    .and_then(|p| p.get("update"))
+                    .unwrap_or(&Value::Null);
+                let id = update.get("toolCallId").and_then(Value::as_str).unwrap_or_default();
+                let status = update.get("status").and_then(Value::as_str).unwrap_or_default();
                 if !matches!(status, "completed" | "failed") {
                     continue;
                 }
-                let text = update
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|c| text_at(c, "/content/text"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                for item in items.iter_mut().rev() {
-                    if let Item::Tool(tool) = item
-                        && tool.id == id
-                    {
-                        tool.settled = Some(Settled { failed: status == "failed", text });
-                        break;
+                let mut text = String::new();
+                if let Some(arr) = update.get("content").and_then(Value::as_array) {
+                    let mut first = true;
+                    for c in arr {
+                        if let Some(t) =
+                            c.get("content").and_then(|v| v.get("text")).and_then(Value::as_str)
+                        {
+                            if !first {
+                                text.push('\n');
+                            }
+                            text.push_str(t);
+                            first = false;
+                        }
                     }
+                }
+                if let Some(&idx) = tool_index.get(id)
+                    && let Some(Item::Tool(tool)) = items.get_mut(idx)
+                {
+                    tool.settled = Some(Settled { failed: status == "failed", text });
                 }
             }
             _ => {}
@@ -208,8 +238,16 @@ pub fn render(records: &[Value], chrome: &Chrome, cols: u16, rows: u16) -> Grid 
 /// `tests/fixtures/phone`).
 fn fullscreen(chrome: &Chrome) -> bool {
     let Some(version) = chrome.version.as_deref() else { return false };
-    let parts: Vec<u32> = version.split('.').filter_map(|p| p.parse().ok()).collect();
-    parts.as_slice() >= [2, 1, 320].as_slice()
+    let mut parts = version.split('.').filter_map(|p| p.parse::<u32>().ok());
+    for target in [2u32, 1, 320] {
+        match parts.next() {
+            Some(v) if v > target => return true,
+            Some(v) if v < target => return false,
+            Some(_) => {}
+            None => return false,
+        }
+    }
+    true
 }
 
 fn fullscreen_grid(
@@ -405,9 +443,11 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
     let mut first = true;
     for para in text.trim_end().split('\n') {
         let (plain, styles) = markdown_inline(para);
+        let mut plain_chars = plain.chars().peekable();
         let mut offset = 0;
         for row in wrap(&plain, width.saturating_sub(2)) {
             let mut l = Line::new();
+            l.cells.reserve(row.len() + 2);
             if first {
                 l.push("●", Style::fg(TEXT)).push(" ", Style::PLAIN);
                 first = false;
@@ -416,13 +456,17 @@ fn answer(lines: &mut Vec<Line>, text: &str, width: usize) {
             }
             for c in row.chars() {
                 let style = styles.get(offset).copied().unwrap_or(Style::PLAIN);
-                l.push(&c.to_string(), style);
+                l.push_char(c, style);
+                plain_chars.next();
                 offset += 1;
             }
             lines.push(l);
             // The space the wrap dropped at the break.
-            while plain.chars().nth(offset) == Some(' ') && !row.ends_with(' ') {
-                offset += 1;
+            if !row.ends_with(' ') {
+                while plain_chars.peek() == Some(&' ') {
+                    plain_chars.next();
+                    offset += 1;
+                }
             }
         }
     }
@@ -595,28 +639,23 @@ fn highlight(l: &mut Line, code: &str, bg: Color8) {
         Color8::None => s,
         Color8::On(b) => s.on(b),
     };
-    let chars: Vec<char> = code.chars().collect();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
+    let mut rest = code;
+    while let Some(c) = rest.chars().next() {
         if c == '"' || c == '\'' {
-            let end =
-                chars.iter().skip(i + 1).position(|&d| d == c).map_or(chars.len(), |p| i + 2 + p);
-            let s: String = chars.get(i..end).unwrap_or_default().iter().collect();
-            l.push(&s, on(Style::fg(SYN_STRING)));
-            i = end;
+            let after_open = rest.get(c.len_utf8()..).unwrap_or_default();
+            let end = after_open.find(c).map_or(rest.len(), |p| c.len_utf8() + p + c.len_utf8());
+            l.push(rest.get(..end).unwrap_or_default(), on(Style::fg(SYN_STRING)));
+            rest = rest.get(end..).unwrap_or_default();
         } else if c.is_alphanumeric() || c == '_' {
-            let end = chars
-                .iter()
-                .skip(i)
-                .position(|d| !(d.is_alphanumeric() || *d == '_'))
-                .map_or(chars.len(), |p| i + p);
-            let s: String = chars.get(i..end).unwrap_or_default().iter().collect();
-            let called = chars.get(end) == Some(&'(');
-            l.push(&s, on(Style::fg(if called { SYN_CALL } else { TEXT })));
-            i = end;
+            let end = rest.find(|d: char| !(d.is_alphanumeric() || d == '_')).unwrap_or(rest.len());
+            let token = rest.get(..end).unwrap_or_default();
+            let tail = rest.get(end..).unwrap_or_default();
+            let called = tail.starts_with('(');
+            l.push(token, on(Style::fg(if called { SYN_CALL } else { TEXT })));
+            rest = tail;
         } else {
-            l.push(&c.to_string(), on(Style::fg(TEXT)));
-            i += 1;
+            l.push_char(c, on(Style::fg(TEXT)));
+            rest = rest.get(c.len_utf8()..).unwrap_or_default();
         }
     }
 }
@@ -676,16 +715,17 @@ fn edit_lines(lines: &mut Vec<Line>, input: &Value, width: usize) {
 /// Word by word, as Claude Code marks changed words: a word is a run of letters, digits and
 /// underscores, any other character a word of its own.
 fn common_ends(a: &str, b: &str) -> (usize, usize) {
-    fn words(s: &str) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut in_word = false;
-        for c in s.chars() {
-            let wordy = c.is_alphanumeric() || c == '_';
-            match out.last_mut() {
-                Some(last) if wordy && in_word => last.push(c),
-                _ => out.push(c.to_string()),
-            }
-            in_word = wordy;
+    fn words(s: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        let mut rest = s;
+        while let Some(c) = rest.chars().next() {
+            let end = if c.is_alphanumeric() || c == '_' {
+                rest.find(|d: char| !(d.is_alphanumeric() || d == '_')).unwrap_or(rest.len())
+            } else {
+                c.len_utf8()
+            };
+            out.push(rest.get(..end).unwrap_or_default());
+            rest = rest.get(end..).unwrap_or_default();
         }
         out
     }
@@ -694,7 +734,7 @@ fn common_ends(a: &str, b: &str) -> (usize, usize) {
     let max_post = a.len().min(b.len()) - pre;
     let post =
         a.iter().rev().zip(b.iter().rev()).take(max_post).take_while(|(x, y)| x == y).count();
-    let chars = |w: &[String]| w.iter().map(|w| w.chars().count()).sum::<usize>();
+    let chars = |w: &[&str]| w.iter().map(|w| w.chars().count()).sum::<usize>();
     (chars(b.get(..pre).unwrap_or_default()), chars(b.get(b.len() - post..).unwrap_or_default()))
 }
 

@@ -7,6 +7,7 @@
 // a scroller of the same size. So an attribute change on any of the stack's ancestors, and the end of
 // an ancestor's own motion, read it again on the next frame (one read per frame at most).
 import { useLayoutEffect, type RefObject } from "react";
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { experimentArm } from "../../../experiments/experiment";
 import { experimentSwitchOn, subscribeExperimentSwitches } from "../../../experiments/switches";
 import { dockBand } from "../dockBand.experiment";
@@ -197,7 +198,8 @@ export function useBesideStack(
         paint();
       });
     };
-    const sizes = new ResizeObserver(paint);
+    const sizes = createSharedResizeObserver(paint);
+    const observedParts = new Set<Element>();
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
     // the room it held.
     const children = new MutationObserver(() => {
@@ -207,12 +209,25 @@ export function useBesideStack(
     // The asks stack's parts come and go inside it (an ask answered or dismissed), so its subtree's
     // children are watched as well, and each of its parts is sized.
     const observeParts = () => {
-      for (const surface of surfaces()) sizes.observe(surface);
+      const next = new Set<Element>(surfaces());
       const asks = dock.querySelector<HTMLElement>(ASKS);
-      if (!asks) return;
-      sizes.observe(asks);
-      for (const part of asks.children) sizes.observe(part);
-      children.observe(asks, { childList: true });
+      if (asks) {
+        next.add(asks);
+        for (const part of asks.children) next.add(part);
+        children.observe(asks, { childList: true });
+      }
+      for (const prev of observedParts) {
+        if (!next.has(prev)) {
+          sizes.unobserve(prev);
+          observedParts.delete(prev);
+        }
+      }
+      for (const part of next) {
+        if (!observedParts.has(part)) {
+          sizes.observe(part);
+          observedParts.add(part);
+        }
+      }
     };
     // The tray's corners round as it turns into a card (`data-card`): rare, so the whole dock's.
     const cards = new MutationObserver(paint);
@@ -248,6 +263,7 @@ export function useBesideStack(
     paint();
     return () => {
       sizes.disconnect();
+      observedParts.clear();
       children.disconnect();
       cards.disconnect();
       moved.disconnect();
