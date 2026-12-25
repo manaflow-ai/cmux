@@ -133,7 +133,7 @@ pub struct State {
     #[serde(default)]
     pub leased_expiry: Option<u64>,
     #[serde(default)]
-    pub replaced_expiries: Vec<u64>,
+    pub replaced_expiries: std::collections::VecDeque<u64>,
     #[serde(default)]
     pub forced_wait_ms: u64,
     #[serde(default)]
@@ -154,7 +154,7 @@ impl Default for State {
             retry_delay_ms: FIRST_RETRY_MS,
             retry_reason: None,
             leased_expiry: None,
-            replaced_expiries: Vec::new(),
+            replaced_expiries: std::collections::VecDeque::new(),
             forced_wait_ms: 0,
             cooldown: Cooldown::Idle,
             pending_forced: None,
@@ -265,9 +265,9 @@ impl Machine {
     fn answered(&mut self, expiry: u64) {
         let list = &mut self.s.replaced_expiries;
         list.retain(|e| *e != expiry);
-        list.push(expiry);
+        list.push_back(expiry);
         if list.len() > REPLACED_EXPIRY_LIMIT {
-            list.remove(0);
+            list.pop_front();
         }
     }
 

@@ -3,6 +3,7 @@
 // by side. The page URL's hash says which: `#/conversation/<id>[/...]` is the conversation (and
 // what is open in it), anything else (`#/`, no hash) the list. A row opens its conversation by
 // setting the hash; Back, Escape and Cmd-[ return to `#/` (backToList). Above the width both panes show as before.
+import { observeElementResizeBatch } from "../../ui/sharedResizeObserver";
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
 /** Below this page width (px, the page's own box, not the window) one pane shows at a time. */
@@ -77,12 +78,10 @@ export function useNarrow(element: RefObject<HTMLElement | null>): boolean | und
   const [narrow, setNarrow] = useState<boolean | undefined>(undefined);
   useEffect(() => {
     const node = element.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
+    if (!node) return;
+    return observeElementResizeBatch(node, ([entry]) => {
       if (entry) setNarrow(entry.contentRect.width < NARROW_PAGE);
     });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [element]);
   return narrow;
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextBrowserCore
 import CmuxNextDesign
 import WebKit
 
@@ -7,12 +8,12 @@ import WebKit
 /// neighbors) go to the page first, and the host runs its action when WebKit
 /// sends the key back unhandled (`KeyRouter+PageFirstKeys`).
 // webview-allow: the WebKit browser engine; BrowserEngineResolver picks it
-final class WebKitWebView: WKWebView {
+final class WebKitWebView: WKWebView, CmuxSuspendableWebView, CmuxAgentMenuWebView {
     weak var owner: WebKitTab?
     /// WebKit's `WebPageProxy::m_isSuspended`, kept where cmux sends `_suspendPage:` and `_resumePage:` the
     /// way WebKit keeps it (`WebKitTab+Freeze`): set on a suspend, cleared on a resume, each only while the
     /// page's process runs. True after that process ended: WebKit then never resumes the page.
-    var pageSuspended = false
+    package var pageSuspended = false
     /// The last mouse-down or key-down the user gave this view: a page may
     /// enter pane fullscreen only shortly after one (transient activation).
     private(set) var lastUserInput: ContinuousClock.Instant?
@@ -47,7 +48,7 @@ final class WebKitWebView: WKWebView {
     /// (`willOpenMenu` empties it, so AppKit shows nothing).
     private var suppressesNextMenu = false
     /// The right-button press automation is delivering now.
-    var agentMenuEvent: NSEvent?
+    package var agentMenuEvent: NSEvent?
 
     override func otherMouseDown(with event: NSEvent) {
         lastUserInput = .now

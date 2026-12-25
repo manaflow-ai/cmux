@@ -455,3 +455,31 @@ async fn a_care_pass_that_panics_starts_the_worker_again() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A chat a paired device started with no folder: its folder went with the temp dir at a reboot
+/// and every later turn was refused `session.folder_missing`. It is made again, empty; a folder
+/// of any other name is not.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_device_chats_gone_scratch_folder_is_made_again_before_its_turn() {
+    // SAFETY: geteuid takes no arguments and has no caller preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let root = std::env::temp_dir()
+        .join(format!("acpmux-peer-scratch-{uid}-{}", uuid::Uuid::now_v7().simple()));
+    let other = std::env::temp_dir().join(format!("acpmux-gone-{}", uuid::Uuid::now_v7()));
+    for (cwd, comes_back) in [(root.join("chat"), true), (other.clone(), false)] {
+        let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "gone", "name": "gone", "harness": "fake",
+            "cwd": cwd, "status": "idle", "createdAt": 1, "updatedAt": 1, "remoteOrigin": true,
+        }))
+        .unwrap();
+        assert!(meta.remote_origin);
+        let store = crate::store::MemoryStore::default();
+        crate::store::Store::save(&store, &meta).unwrap();
+        let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+        let session = hub.make_session(meta);
+        assert_eq!(hub.folder_ready(&session).await.is_ok(), comes_back, "{}", cwd.display());
+        assert_eq!(cwd.is_dir(), comes_back, "{}", cwd.display());
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
