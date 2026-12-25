@@ -7,6 +7,30 @@ import {
 export const CONNECTIVITY_PROTOCOL_VERSION = 2;
 export const SCOPED_CONNECTIVITY_PROTOCOL_VERSION = 3;
 
+/** The request versions each sync endpoint reads (RFD 0246 rule 2: a window, not an
+ *  equality). Raising a `min` is its own PR, quoting the inventory. */
+export const CONNECTIVITY_PROTOCOL_WINDOW = { min: 2, max: CONNECTIVITY_PROTOCOL_VERSION } as const;
+export const SCOPED_CONNECTIVITY_PROTOCOL_WINDOW = {
+  min: 3,
+  max: SCOPED_CONNECTIVITY_PROTOCOL_VERSION,
+} as const;
+
+/** A request version outside the endpoint's window: a typed code naming who updates
+ *  (RFD 0246 rule 7), not the shape error. */
+export const CONNECTIVITY_VERSION_INCOMPATIBLE = "version.incompatible";
+
+function requireProtocolInWindow(
+  version: unknown,
+  window: { readonly min: number; readonly max: number },
+): void {
+  if (!Number.isSafeInteger(version)) {
+    throw new IrohInvalidInputError({ code: "invalid_connectivity_sync" });
+  }
+  if ((version as number) < window.min || (version as number) > window.max) {
+    throw new IrohInvalidInputError({ code: CONNECTIVITY_VERSION_INCOMPATIBLE });
+  }
+}
+
 export type ConnectivitySyncRequest = {
   readonly protocol_version: typeof CONNECTIVITY_PROTOCOL_VERSION;
   readonly known_revision: number | null;
@@ -26,10 +50,10 @@ export function parseConnectivitySyncRequest(value: unknown): ConnectivitySyncRe
   const keys = Object.keys(record);
   if (
     keys.some((key) => key !== "protocol_version" && key !== "known_revision")
-    || record.protocol_version !== CONNECTIVITY_PROTOCOL_VERSION
   ) {
     throw new IrohInvalidInputError({ code: "invalid_connectivity_sync" });
   }
+  requireProtocolInWindow(record.protocol_version, CONNECTIVITY_PROTOCOL_WINDOW);
   const knownRevision = record.known_revision;
   if (
     knownRevision !== null
@@ -60,10 +84,10 @@ export function parseScopedConnectivitySyncRequest(
       key !== "protocol_version"
       && key !== "known_revision"
       && key !== "discovery_scope")
-    || record.protocol_version !== SCOPED_CONNECTIVITY_PROTOCOL_VERSION
   ) {
     throw new IrohInvalidInputError({ code: "invalid_connectivity_sync" });
   }
+  requireProtocolInWindow(record.protocol_version, SCOPED_CONNECTIVITY_PROTOCOL_WINDOW);
   const knownRevision = record.known_revision;
   if (
     knownRevision !== null
