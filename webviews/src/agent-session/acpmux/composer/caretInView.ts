@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { growthHoldsText } from "./fieldGrowth";
@@ -57,7 +58,7 @@ export function caretInView(margin: number): Plugin {
         scroller.addEventListener("pointerdown", scrollbarPress);
         let width = -1;
         let height = -1;
-        const observer = new ResizeObserver(() => {
+        const stopResize = observeElementsResize([view.dom, scroller], () => {
           const nextWidth = view.dom.clientWidth;
           const nextHeight = scroller.clientHeight;
           if (nextWidth === width && nextHeight === height) return;
@@ -70,10 +71,8 @@ export function caretInView(margin: number): Plugin {
           if (growthHoldsText(scroller)) return;
           revealCaret(view, scroller, margin);
         });
-        observer.observe(view.dom);
-        observer.observe(scroller);
         stop = () => {
-          observer.disconnect();
+          stopResize();
           scroller.removeEventListener("wheel", leave);
           scroller.removeEventListener("touchmove", leave);
           scroller.removeEventListener("pointerdown", scrollbarPress);

@@ -29,6 +29,7 @@
 //! No loops and no conditions beyond the guards: a batch is a fixed list.
 
 use super::observe_glue::Pixels;
+use super::stop_glue::stop_entry;
 use super::*;
 use crate::observe::{Look, diff, ids, outline};
 
@@ -1305,16 +1306,6 @@ fn failed_entry(index: usize, name: &Value, failure: &ToolOutput) -> Value {
         // Errors carry their text as `error` (ToolOutput::error); without it
         // an agent sees only a code and gives up.
         "message": failure.body.get("error").or_else(|| failure.body.get("message")).cloned(),
-    })
-}
-
-/// Which step stopped the batch, and why.
-fn stop_entry(index: usize, name: &Value, out: &ToolOutput) -> Value {
-    json!({
-        "step": index,
-        "action": name,
-        "code": out.code,
-        "reason": out.body.get("error").or_else(|| out.body.get("message")).cloned(),
     })
 }
 

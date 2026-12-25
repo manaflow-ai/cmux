@@ -17,7 +17,8 @@ public nonisolated enum RemoteFailureCause: Equatable, Sendable {
             return
         }
         let head = raw.components(separatedBy: " (")[0].components(separatedBy: "; ")[0]
-        let cause = (head.components(separatedBy: ": ").last ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " .;:\n"))
+        let cause = (head.components(separatedBy: ": ").last ?? "").trimmingCharacters(in: Self.trimSet)
         self = cause.isEmpty || cause.allSatisfy(\.isNumber) || cause.contains("/") || cause.count > 120 ? .unknown : .cause(cause)
     }
+    private static let trimSet = CharacterSet(charactersIn: " .;:\n")
 }

@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 import Foundation
+import CmuxNextCompat
 
 /// One immutable view of the registry's admitted routes and its captured local publisher.
 public nonisolated struct MachineCatalogSource: Sendable, Equatable {
@@ -26,14 +27,13 @@ public nonisolated struct MachineCatalogSource: Sendable, Equatable {
         self.writer = writer
         self.epoch = epoch
         let counts = Dictionary(grouping: machines, by: \.id).mapValues(\.count)
-        let encoder = JSONEncoder()
         var admitted: [MachineCatalogRecord] = []
         // Reserve more than the maximum owner/sequence/request envelope overhead.
         // This bounds the final frame as well as the individual metadata records.
         var remaining = 128 * 1024 - 512
         for machine in machines where machine.id != owner && counts[machine.id] == 1 {
             guard admitted.count < 256 else { break }
-            guard let bytes = try? encoder.encode(machine).count, bytes + 1 <= remaining else { break }
+            guard let bytes = try? JSONCoders.encode(machine).count, bytes + 1 <= remaining else { break }
             admitted.append(machine)
             remaining -= bytes + 1
         }

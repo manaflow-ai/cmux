@@ -35,13 +35,16 @@ import type { EditorView, ViewMutationRecord } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import {
   followShownScrollerFade,
-  markSidewaysEdges,
+  MORE_LEFT_ATTRIBUTE,
+  MORE_RIGHT_ATTRIBUTE,
+  RESIZE_HANDLE_ATTRIBUTE,
   SIDEWAYS_ATTRIBUTE,
   SIDEWAYS_INK,
   SIDEWAYS_SCROLLER_ATTRIBUTE,
-  RESIZE_HANDLE_ATTRIBUTE,
+  sidewaysEdges,
 } from "../../scrollers";
 import { watchPress } from "../../ui/pressRelease";
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 
 /**
  * Column widths, in CSS pixels, for each table of the open file. A table is known by its index in
@@ -342,16 +345,14 @@ export class ResizableTableView extends TableView {
     this.handle.hidden = true;
     this.handle.setAttribute("aria-hidden", "true");
     this.dom.append(this.handle);
-    this.dom.addEventListener("mousemove", this.hover);
+    this.dom.addEventListener("mousemove", this.hover, { passive: true });
     this.dom.addEventListener("mouseleave", this.leave);
     this.handle.addEventListener("mousedown", this.startDrag);
     this.handle.addEventListener("dblclick", this.fit);
     this.dom.addEventListener("scroll", this.layoutChanged, { passive: true });
     this.dom.addEventListener("wheel", this.shiftWheel, { passive: false });
     // The box and the table change size with the pane, the text width, an edit and a column drag.
-    this.resize = new ResizeObserver(this.layoutChanged);
-    this.resize.observe(this.dom);
-    this.resize.observe(this.table);
+    this.stopResize = observeElementsResize([this.dom, this.table], this.layoutChanged);
     this.unsubscribe = widths?.subscribe(() => this.applySaved()) ?? (() => {});
     // Its thin thumb fades in and out under the scrollbar fade (scrollers.ts SIDEWAYS_INK).
     this.unfade = followShownScrollerFade(this.dom, SIDEWAYS_INK);
@@ -362,18 +363,25 @@ export class ResizableTableView extends TableView {
   private readonly unsubscribe: () => void;
   private readonly unfade: () => void;
 
-  private readonly resize: ResizeObserver;
+  private readonly stopResize: () => void;
   /** Where the pointer last was over the table's box (client coordinates); null once it left. */
   private pointer: { x: number; y: number } | null = null;
+  /** Last applied handle styles so 120Hz hover over the same boundary skips redundant style writes. */
+  private lastHandle: { left: number; width: number; line: number; top: number; height: number } | null = null;
 
   /**
    * A scroll or a size change moved the boundaries under a still pointer: the line follows the
    * pointer (shown only if it is on a boundary now), never stays where the pointer no longer is.
    */
   private readonly layoutChanged = (): void => {
-    markSidewaysEdges(this.dom);
     const box = this.dom;
-    const sideways = box.clientWidth < box.scrollWidth - 0.5;
+    const scrollLeft = box.scrollLeft;
+    const clientWidth = box.clientWidth;
+    const scrollWidth = box.scrollWidth;
+    const edges = sidewaysEdges({ scrollLeft, clientWidth, scrollWidth });
+    if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
+    if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right) box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
+    const sideways = clientWidth < scrollWidth - 0.5;
     if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
     if (!this.dragging) this.refresh();
   };
@@ -485,8 +493,18 @@ export class ResizableTableView extends TableView {
 
   /** Shows the line of the boundary under the pointer, or hides it. */
   private refresh(): void {
-    const hit = this.pointer && this.hit(this.pointer.x, this.pointer.y);
-    if (hit) this.place(hit);
+    if (!this.pointer) {
+      this.hide();
+      return;
+    }
+    const table = this.table.getBoundingClientRect();
+    if (this.pointer.y < table.top || this.pointer.y >= table.bottom) {
+      this.hide();
+      return;
+    }
+    const box = this.dom.getBoundingClientRect();
+    const hit = this.hit(this.pointer.x, box, table);
+    if (hit) this.place(hit, box, table);
     else this.hide();
   }
 
@@ -495,27 +513,31 @@ export class ResizableTableView extends TableView {
    * inside the box's visible width and the table's right edge (the last column's handle never
    * sticks out of the scroll box). The one hit test and the one handle geometry use it.
    */
-  private zones(): Array<{ column: number; line: number; start: number; end: number }> {
+  private zones(box: DOMRect, table: DOMRect): Array<{ column: number; line: number; start: number; end: number }> {
     const row = this.table.querySelector("tr");
     if (!row) return [];
-    const box = this.dom.getBoundingClientRect();
     const visibleStart = box.left + this.dom.clientLeft;
     const visibleEnd = visibleStart + (this.dom.clientWidth || box.width);
-    const tableEnd = this.table.getBoundingClientRect().right;
-    return [...row.children].map((cell, column) => {
-      const line = cell.getBoundingClientRect().right;
+    const tableEnd = table.right;
+    const cells = row.children;
+    const result: Array<{ column: number; line: number; start: number; end: number }> = [];
+    for (let column = 0; column < cells.length; column++) {
+      const line = cells[column]!.getBoundingClientRect().right;
       const start = Math.max(line - EDGE, visibleStart);
       const end = Math.min(line + EDGE, visibleEnd, tableEnd);
-      return { column, line, start, end };
-    });
+      result.push({ column, line, start, end });
+    }
+    return result;
   }
 
   /** The zone the point is in (the nearest boundary when two overlap), within the table's height. */
-  private hit(x: number, y: number): { column: number; line: number; start: number; end: number } | null {
-    const table = this.table.getBoundingClientRect();
-    if (y < table.top || y >= table.bottom) return null;
-    let best: ReturnType<ResizableTableView["zones"]>[number] | null = null;
-    for (const zone of this.zones()) {
+  private hit(
+    x: number,
+    box: DOMRect,
+    table: DOMRect,
+  ): { column: number; line: number; start: number; end: number } | null {
+    let best: { column: number; line: number; start: number; end: number } | null = null;
+    for (const zone of this.zones(box, table)) {
       if (x < zone.start || x >= zone.end || zone.end <= zone.start) continue;
       if (!best || Math.abs(x - zone.line) < Math.abs(x - best.line)) best = zone;
     }
@@ -523,30 +545,53 @@ export class ResizableTableView extends TableView {
   }
 
   /** Shows the handle over exactly `zone`, its line on the boundary. */
-  private place(zone: { column: number; line: number; start: number; end: number }): void {
+  private place(
+    zone: { column: number; line: number; start: number; end: number },
+    box: DOMRect,
+    table: DOMRect,
+  ): void {
     this.column = zone.column;
-    const box = this.dom.getBoundingClientRect();
-    const table = this.table.getBoundingClientRect();
     const origin = box.left + this.dom.clientLeft - this.dom.scrollLeft;
-    this.handle.style.left = `${zone.start - origin}px`;
-    this.handle.style.width = `${zone.end - zone.start}px`;
+    const left = zone.start - origin;
+    const width = zone.end - zone.start;
+    const line = zone.line - zone.start;
+    const top = table.top - box.top - this.dom.clientTop;
+    const height = table.height;
+    const prev = this.lastHandle;
+    if (
+      prev &&
+      !this.handle.hidden &&
+      prev.left === left &&
+      prev.width === width &&
+      prev.line === line &&
+      prev.top === top &&
+      prev.height === height
+    ) {
+      return;
+    }
+    this.lastHandle = { left, width, line, top, height };
+    this.handle.style.left = `${left}px`;
+    this.handle.style.width = `${width}px`;
     this.handle.style.marginLeft = "0px";
-    this.handle.style.setProperty("--md-col-line", `${zone.line - zone.start}px`);
-    this.handle.style.top = `${table.top - box.top - this.dom.clientTop}px`;
-    this.handle.style.height = `${table.height}px`;
-    this.handle.hidden = false;
+    this.handle.style.setProperty("--md-col-line", `${line}px`);
+    this.handle.style.top = `${top}px`;
+    this.handle.style.height = `${height}px`;
+    if (this.handle.hidden) this.handle.hidden = false;
   }
 
   /** Shows the handle on the right boundary of `column` (during a drag and after a fit). */
   private show(column: number): void {
-    const zone = this.zones()[column];
-    if (zone && zone.end > zone.start) this.place(zone);
+    const box = this.dom.getBoundingClientRect();
+    const table = this.table.getBoundingClientRect();
+    const zone = this.zones(box, table)[column];
+    if (zone && zone.end > zone.start) this.place(zone, box, table);
     else this.hide();
   }
 
   private hide(): void {
-    this.handle.hidden = true;
+    if (!this.handle.hidden) this.handle.hidden = true;
     this.column = -1;
+    this.lastHandle = null;
   }
 
   private readonly startDrag = (event: MouseEvent): void => {
@@ -558,27 +603,58 @@ export class ResizableTableView extends TableView {
     const widths = this.measured();
     const initial = widths[column];
     if (initial === undefined) return;
+    const view = this.dom.ownerDocument.defaultView;
     this.dragging = true;
     this.dom.classList.add("md-col-resizing");
-    const move = (next: MouseEvent) => {
-      widths[column] = Math.max(MIN_COLUMN_WIDTH, initial + next.clientX - start);
+    let dragFrame = 0;
+    let pendingClientX: number | undefined;
+    const applyDrag = (clientX: number) => {
+      const nextWidth = Math.max(MIN_COLUMN_WIDTH, initial + clientX - start);
+      if (nextWidth === widths[column]) return;
+      widths[column] = nextWidth;
       this.layout(widths);
       this.show(column);
+    };
+    const cancelDragFrame = () => {
+      if (dragFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+    };
+    const move = (next: MouseEvent) => {
+      pendingClientX = next.clientX;
+      if (dragFrame) return;
+      if (view?.requestAnimationFrame) {
+        dragFrame = view.requestAnimationFrame(() => {
+          dragFrame = 0;
+          if (!this.dragging || pendingClientX === undefined) return;
+          const x = pendingClientX;
+          pendingClientX = undefined;
+          applyDrag(x);
+        });
+      } else {
+        const x = pendingClientX;
+        pendingClientX = undefined;
+        applyDrag(x);
+      }
     };
     // The mouseup, or a move with the button up or the window's blur when the release happened
     // where the page never heard it (watchPress): the column keeps the width it was dragged to.
     const up = (next: MouseEvent | undefined) => {
-      if (next) {
-        move(next);
-        this.pointer = { x: next.clientX, y: next.clientY };
-      }
+      cancelDragFrame();
+      const finalX = next ? next.clientX : pendingClientX;
+      pendingClientX = undefined;
+      if (finalX !== undefined) applyDrag(finalX);
+      if (next) this.pointer = { x: next.clientX, y: next.clientY };
       this.stopDrag = undefined;
       this.dragging = false;
       this.dom.classList.remove("md-col-resizing");
       this.save(widths);
     };
     this.stopDrag?.();
-    this.stopDrag = watchPress(this.dom.ownerDocument, { events: "mouse", move, end: (_how, next) => up(next) });
+    const stopWatch = watchPress(this.dom.ownerDocument, { events: "mouse", move, end: (_how, next) => up(next) });
+    this.stopDrag = () => {
+      cancelDragFrame();
+      stopWatch();
+    };
   };
 
   /** Double-click: the column fits its content (the other columns keep their widths). */
@@ -619,7 +695,7 @@ export class ResizableTableView extends TableView {
     this.dom.removeEventListener("mouseleave", this.leave);
     this.dom.removeEventListener("scroll", this.layoutChanged);
     this.dom.removeEventListener("wheel", this.shiftWheel);
-    this.resize.disconnect();
+    this.stopResize();
     this.unsubscribe();
   }
 }
@@ -1070,7 +1146,7 @@ export const tableTextSelectPlugin = $prose(() => {
               window.removeEventListener("blur", stop);
             };
             for (const type of ends) window.addEventListener(type, stop, true);
-            window.addEventListener("mousemove", moved, true);
+            window.addEventListener("mousemove", moved, { capture: true, passive: true });
             // Not capturing: the press itself moves focus into the editor, and that element's blur
             // reaches a capturing window listener. Only the window's own blur ends the press.
             window.addEventListener("blur", stop);

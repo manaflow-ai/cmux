@@ -146,6 +146,18 @@ pub fn trim_json(root: &mut Value, budget: &mut Budget) -> Result<(), Error> {
     Ok(())
 }
 
+#[inline]
+fn swar_has_zero(word: u64) -> bool {
+    word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0
+}
+
+#[inline]
+fn swar_string_special(word: u64) -> bool {
+    swar_has_zero(word)
+        | swar_has_zero(word ^ 0x2222_2222_2222_2222)
+        | swar_has_zero(word ^ 0x5c5c_5c5c_5c5c_5c5c)
+}
+
 /// Rejects large token graphs before the parser builds anything. Classic
 /// writes UTF-8 JSON; NUL-bearing input (UTF-16) is not taken here.
 pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
@@ -165,6 +177,15 @@ pub fn validate_encoded(bytes: &[u8], maximum: usize) -> Result<(), Error> {
                 index += 1;
                 let mut closed = false;
                 while let Some(&byte) = bytes.get(index) {
+                    if let Some(chunk) = bytes.get(index..index + 8)
+                        && let Ok(arr) = <[u8; 8]>::try_from(chunk)
+                    {
+                        let word = u64::from_ne_bytes(arr);
+                        if !swar_string_special(word) {
+                            index += 8;
+                            continue;
+                        }
+                    }
                     match byte {
                         b'"' => {
                             index += 1;
@@ -232,7 +253,12 @@ pub fn read_capped(path: &Path, maximum: usize) -> Result<Option<Vec<u8>>, Error
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Error::Io(error.to_string())),
     };
-    let mut data = Vec::new();
+    let hint = file
+        .metadata()
+        .ok()
+        .and_then(|meta| usize::try_from(meta.len()).ok())
+        .map_or(0, |len| len.min(maximum).min(64 * 1024 * 1024));
+    let mut data = Vec::with_capacity(hint.saturating_add(1));
     file.take(maximum as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|error| Error::Io(error.to_string()))?;

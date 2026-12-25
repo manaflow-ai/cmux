@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import Observation
 
 /// Where a `BrowserExtensionStore` reads and changes extension state: a

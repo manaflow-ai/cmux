@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// Hands native pasteboard data and the existing authenticated endpoint to
 /// the Rust transfer client. Rust owns file IO, the upload and PTY commit.
@@ -45,7 +46,7 @@ public struct TerminalFileTransfer: Sendable {
                               terminalID: terminalID, files: files, image: image)
         let binary = try DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)
         let outcome = try await AsyncProcess().run(ProcessRequest(
-            binary, ["__terminal-paste"], input: try JSONEncoder().encode(request), errorOutput: .separate,
+            binary, ["__terminal-paste"], input: try JSONCoders.encode(request), errorOutput: .separate,
             terminationScope: .processGroup))
         guard outcome.succeeded else { throw DaemonError.endpointBlocked("file paste could not be confirmed") }
     }

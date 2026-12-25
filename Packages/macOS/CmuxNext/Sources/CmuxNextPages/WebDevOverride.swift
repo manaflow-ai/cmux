@@ -325,7 +325,7 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
         guard let pages = WebBundleOverlay.bundledPages,
               let data = try? Data(blockingContentsOf: pages.appending(path: "web-abi.json"))
         else { return nil }
-        return (try? JSONDecoder().decode(File.self, from: data))?.abi
+        return (try? JSONCoders.decode(File.self, from: data))?.abi
     }
 
     /// Why an overlay with `manifest` is refused by an app whose pages need `appABI`: a manifest that
@@ -333,7 +333,7 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// nothing, so both are served as before.
     static func abiRefusal(manifest: Data, appABI: Int?) -> String? {
         nonisolated struct Manifest: Decodable { var abi: Int?; var commit: String? }
-        guard let appABI, let read = try? JSONDecoder().decode(Manifest.self, from: manifest),
+        guard let appABI, let read = try? JSONCoders.decode(Manifest.self, from: manifest),
               let abi = read.abi, abi != appABI
         else { return nil }
         return "the overlay (\(read.commit ?? "unknown commit")) needs web ABI \(abi); this app has \(appABI)"

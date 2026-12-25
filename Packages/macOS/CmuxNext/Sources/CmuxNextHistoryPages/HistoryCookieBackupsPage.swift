@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
 public import CmuxNextHistory
-public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 import os

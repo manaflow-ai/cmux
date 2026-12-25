@@ -103,7 +103,8 @@ extension Bundle {
             // The pages' and the agent pane's per-language string tables (one folder walk per bundle).
             let walk = FileManager.checked.enumerator(at: url, includingPropertiesForKeys: nil)
             while let file = walk?.nextObject() as? URL {
-                guard file.pathExtension == "js", file.deletingLastPathComponent().lastPathComponent == "locales",
+                guard file.pathExtension == "js",
+                      Self.webLocaleDirectories.contains(file.deletingLastPathComponent().lastPathComponent),
                       let path = webLocalePath(file) else { continue }
                 webFiles[path] = file
             }
@@ -133,8 +134,11 @@ extension Bundle {
     /// (`CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/settings/locales/de.js`), else nil.
     /// A page's loader asks for its language's file; the scheme handlers serve this one in its place.
     /// No disk access: the pack's files are listed once, when it is made active.
+    private nonisolated static let webLocaleDirectories: Set<String> = ["locales", "pane-locales"]
+
     public nonisolated static func languagePackFile(for file: URL) -> URL? {
-        guard file.deletingLastPathComponent().lastPathComponent == "locales", let path = webLocalePath(file) else { return nil }
+        guard Self.webLocaleDirectories.contains(file.deletingLastPathComponent().lastPathComponent),
+              let path = webLocalePath(file) else { return nil }
         return openedResourceBundles.withLock { $0.languagePackWebFiles[path] }
     }
 

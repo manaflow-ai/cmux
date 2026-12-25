@@ -154,18 +154,21 @@ pub extern "C" fn gr_forget(chat: u32) {
 pub unsafe extern "C" fn gr_scan(ptr: *const u16, len: usize) -> usize {
     // SAFETY: the page wrote it.
     let text = unsafe { utf16(ptr, len) };
-    let links = with(|store| store.scan_text(text));
-    let mut out = OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    out.clear();
-    for link in &links {
-        let start = u32::try_from(link.start).unwrap_or(u32::MAX);
-        let end = u32::try_from(link.end).unwrap_or(u32::MAX);
-        // GitHub's numbers are under ten digits, so the high half is small.
-        let (low, high) = (link.number as u32, (link.number >> 32) as u32);
-        let repo = link.repo.map_or(0, |repo| repo + 1);
-        out.extend_from_slice(&[start, end, low, high, u32::from(link.bare), repo]);
-    }
-    links.len()
+    let mut count = 0usize;
+    with(|store| {
+        let mut out = OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        out.clear();
+        store.scan_text_with(text, |link| {
+            let start = u32::try_from(link.start).unwrap_or(u32::MAX);
+            let end = u32::try_from(link.end).unwrap_or(u32::MAX);
+            // GitHub's numbers are under ten digits, so the high half is small.
+            let (low, high) = (link.number as u32, (link.number >> 32) as u32);
+            let repo = link.repo.map_or(0, |repo| repo + 1);
+            out.extend_from_slice(&[start, end, low, high, u32::from(link.bare), repo]);
+            count += 1;
+        });
+    });
+    count
 }
 
 #[unsafe(no_mangle)]

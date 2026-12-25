@@ -72,8 +72,8 @@ export function watchRangePress(input: HTMLInputElement): () => void {
     view?.removeEventListener("blur", lose);
   }
   for (const type of RELEASES) doc.addEventListener(type, released, true);
-  doc.addEventListener("pointermove", moved, true);
-  doc.addEventListener("mousemove", moved, true);
+  doc.addEventListener("pointermove", moved, { capture: true, passive: true });
+  doc.addEventListener("mousemove", moved, { capture: true, passive: true });
   view?.addEventListener("blur", lose);
   return stop;
 }

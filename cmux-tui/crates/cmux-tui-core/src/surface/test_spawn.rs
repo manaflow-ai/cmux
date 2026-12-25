@@ -346,6 +346,32 @@ impl Surface {
         )
     }
 
+    /// [`Self::spawn_hosted_adopted_for_test`] for a terminal with no tab
+    /// (`adopt_hosted_with_terminal_public_id`).
+    #[cfg(all(test, unix))]
+    pub(crate) fn spawn_hosted_adopted_without_tab_for_test(
+        id: SurfaceId,
+        mux: Weak<Mux>,
+        attachment: crate::terminal_host_runtime::HostAttachment,
+        terminal_public_id: TerminalPublicId,
+    ) -> anyhow::Result<Arc<Surface>> {
+        Self::spawn_hosted(
+            id,
+            SurfaceOptions::default(),
+            mux,
+            HostedSurfaceLaunch {
+                adopted: true,
+                attachment,
+                kitty_reservation: None,
+                terminate_on_error: false,
+                defer_launch_activation: false,
+                lifetime: PtyLifetime::SessionOwned,
+                terminal_public_id: Some(terminal_public_id),
+                resource_identity: None,
+            },
+        )
+    }
+
     /// Finish `command` with `exit_code` on this terminal's tracker, as the
     /// shell's OSC 133 marks do.
     #[cfg(test)]

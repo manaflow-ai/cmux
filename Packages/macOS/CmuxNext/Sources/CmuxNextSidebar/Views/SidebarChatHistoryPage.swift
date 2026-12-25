@@ -2,7 +2,7 @@ import AppKit
 import CmuxAgentBrands
 import CmuxNextDesign
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 public extension PageDescriptor {
