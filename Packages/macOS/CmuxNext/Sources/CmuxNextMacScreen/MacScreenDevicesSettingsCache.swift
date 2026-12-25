@@ -27,6 +27,7 @@ struct MacScreenDevicesSettingsCache {
 
     private var cachedDeviceRows: DevicePass = [:]
     private var cachedModeTexts: (bundlePath: String, values: [String: String])?
+    private var cachedSharesText: (bundlePath: String, value: String)?
     private var cachedHistory: (
         bundlePath: String,
         localeId: String,
@@ -40,6 +41,7 @@ struct MacScreenDevicesSettingsCache {
     private(set) var deviceRowFFIDecodes = 0
     private(set) var historyFFIDecodes = 0
     private(set) var modeTextFFIDecodes = 0
+    private(set) var sharesTextLocalizations = 0
     var cachedDeviceRowCount: Int { cachedDeviceRows.count }
 
     func beginDevicePass(capacity: Int) -> DevicePass {
@@ -110,6 +112,16 @@ struct MacScreenDevicesSettingsCache {
         let text = MacScreenDevicesSettings.modeText(mode)
         values[mode.rawValue] = text
         cachedModeTexts = (bundlePath, values)
+        return text
+    }
+
+    mutating func sharesText(bundlePath: String) -> String {
+        if let cachedSharesText, cachedSharesText.bundlePath == bundlePath {
+            return cachedSharesText.value
+        }
+        sharesTextLocalizations += 1
+        let text = L.t("devices.shares", "Shares Mac Screen")
+        cachedSharesText = (bundlePath, text)
         return text
     }
 
