@@ -1,6 +1,7 @@
 // The gallery's stage and controls: a stage is an iframe of frame.html under the controls (in
 // window mode the real-size window, scaled down by one transform); the controls edit the URL
 // contract (env.ts). A developer tool: its own labels are English, like the native gallery's.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BACKGROUNDS,
@@ -116,11 +117,10 @@ export function useRoom(): [(node: HTMLElement | null) => void, { width: number;
       setRoom({ width: Math.floor(rect.width), height: Math.floor(innerHeight - Math.max(0, rect.top) - 44) });
     };
     measure();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    observer?.observe(node);
+    const stopResize = observeElementResize(node, measure);
     addEventListener("resize", measure);
     return () => {
-      observer?.disconnect();
+      stopResize();
       removeEventListener("resize", measure);
     };
   }, [node]);

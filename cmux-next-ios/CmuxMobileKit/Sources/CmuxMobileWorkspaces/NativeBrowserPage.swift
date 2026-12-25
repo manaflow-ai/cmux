@@ -26,6 +26,7 @@ struct NativeBrowserPage: View {
             BrowserPage(model: model, insets: insets, isZoomGestureActive: isZoomGestureActive, reportScroll: reportScroll)
                 .browserPageSideInsets(insets)
                 .accessibilityIdentifier("browser.native")
+            HeldBrowserFrame(model: model, insets: insets)
             if let problem = model.problem {
                 NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
                                      retry: { model.reloadOrStop() }, mirror: mirror)
@@ -42,7 +43,7 @@ struct NativeBrowserPage: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .padding(.bottom, insets.bottom)
                 .padding(.trailing, insets.trailing)

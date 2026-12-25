@@ -5,7 +5,7 @@
 // which components read via useSettingsState (context.ts).
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { PROJECT_GLYPHS, type ProjectGlyphName, type ProjectIcon } from "../../agent-session/acpmux/projectIcon";
-import { MutationObserver, type QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
 import { ACCOUNT_ACTIONS } from "../shared/signIn/accountSignIn";
@@ -38,6 +38,7 @@ import type { PageCommand } from "./keyboard";
 import {
   createSettingsQueryClient,
   optimistic,
+  optimisticAll,
   scopeData,
   shareScope,
   settingsKeys,
@@ -127,6 +128,8 @@ import {
   type Standup,
   type ArchivedRun,
   type ArchivedState,
+  type HelperAppsRun,
+  type HelperAppsState,
   type ConnectionsRun,
   type ConnectionsState,
   type TailnetVMReply,
@@ -136,6 +139,7 @@ import {
   type Checklist,
   type ChecklistFact,
   type PreviousBuild,
+  type ClassicSwitch,
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -146,6 +150,7 @@ import {
   type VaultState,
   type CloudEnvironmentMethod,
 } from "./ops";
+import { sameJson } from "../../sameJson";
 
 /** Git repository metadata for a local project folder (matching the composer folder picker's `repos`). */
 export type WorktreeProjectRepo = { root: string; top?: string; name: string; branch?: string; github?: string };
@@ -278,11 +283,16 @@ export type NativeTarget = "cmuxJSON";
 const BACKGROUND = "appearance.background";
 
 const emptyDomains: Domains = { themes: [], font_families: [], ui_font_families: [], sounds: [], recent_fonts: [] };
+const emptyRows: ReadonlyMap<string, ListRow> = new Map();
+const emptyDiagnostics: ReadonlyMap<string, string[]> = new Map();
+const emptyNotes: ReadonlyMap<string, RowNoteData[]> = new Map();
+const emptyProblems: ReadonlyArray<{ path: string; message: string }> = [];
+const emptyManaged: ReadonlyMap<string, ManagedInfo> = new Map();
 
 /** The page state from cache and UI state (shared by hooks and getSnapshot). */
 export function composeState(ui: UiState, cache: CacheView): SettingsState {
   const scope = cache.scope;
-  let rows = scope?.rows ?? new Map<string, ListRow>();
+  let rows = scope?.rows ?? emptyRows;
   const placement = rows.get(HARNESS_PLACEMENT_KEY);
   if (placement) {
     const legacy = cache.host?.harness_placement;
@@ -300,10 +310,10 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
     connected: ui.connected || ui.settling === true,
     revision: scope?.revision ?? 0,
     rows,
-    diagnostics: scope?.diagnostics ?? new Map(),
-    notes: scope?.notes ?? new Map(),
-    problems: scope?.problems ?? [],
-    managed: scope?.managed ?? new Map(),
+    diagnostics: scope?.diagnostics ?? emptyDiagnostics,
+    notes: scope?.notes ?? emptyNotes,
+    problems: scope?.problems ?? emptyProblems,
+    managed: scope?.managed ?? emptyManaged,
     errors: ui.errors,
     domains: scope?.domains ?? emptyDomains,
     host: cache.host ?? null,
@@ -447,6 +457,10 @@ export class SettingsStore {
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses);
         void this.queryClient.invalidateQueries({ queryKey: settingsKeys.modelHarnesses });
       }),
+      // A helper's badge changed: Helper Apps reads its rows again (the event has the counts by path).
+      this.listen("cmux.settings.helpers.changed", () =>
+        this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "helperApps"] }),
+      ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
@@ -535,9 +549,9 @@ export class SettingsStore {
   /** Re-reads the scope; the newest read wins (an in-flight one is cancelled first). With
    * `revision`, nothing is read if a finished or running read already shows it: each read builds
    * every row on the owner. */
-  async refresh(revision?: number): Promise<void> {
-    if (this.disposed) return;
-    if (revision !== undefined && revision <= this.covered) return;
+  async refresh(revision?: number): Promise<boolean> {
+    if (this.disposed) return false;
+    if (revision !== undefined && revision <= this.covered) return true;
     // Any read starting now shows at least `revision`: the owner applied it before announcing.
     if (revision !== undefined) this.covered = revision;
     const { queryKey } = this.scopeQuery();
@@ -558,6 +572,8 @@ export class SettingsStore {
       if (newest === this.reading) break;
     }
     if (this.reading === mine) this.reading = null;
+    // Cancelled by a newer read: that read's outcome is this one's.
+    return read !== undefined || this.queryClient.getQueryState(queryKey)?.status === "success";
   }
 
   /** Re-reads the host lists (after an action, or when the host has no change stream). */
@@ -899,6 +915,12 @@ export class SettingsStore {
     await this.request("cmux.settings.server.pair", {});
   }
 
+  /** Settings > Mobile: Allow (macOS's prompt) or Open System Settings for one grant the iPhone needs, then re-reads the lists. */
+  async grantPhoneAccess(kind: string): Promise<void> {
+    await this.request("cmux.settings.phone_access.grant", { kind });
+    await this.refreshHost();
+  }
+
   /** Settings > Mobile: this Mac was removed; allows iPhone connections again, then re-reads the lists. */
   async allowPhonesAgain(): Promise<void> {
     await this.request("cmux.settings.mobile.allow_again", {});
@@ -921,6 +943,18 @@ export class SettingsStore {
   /** That row's Go Back: the app restarts into the kept build; else the host's reason. */
   async goBackToPreviousBuild(build: string): Promise<string | null> {
     const reply = await this.request("cmux.settings.app_update.rollback", { build });
+    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+  }
+
+  /** Updates > App Update's Switch to cmux Classic row; null if this app did not replace Classic. */
+  async classicSwitch(): Promise<ClassicSwitch | null> {
+    const reply = await this.request("cmux.settings.app_update.classic", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** That row's Switch to Classic: the host asks, then the app quits into Classic; else the host's reason (null: it ran or was cancelled). */
+  async switchToClassic(): Promise<string | null> {
+    const reply = await this.request("cmux.settings.app_update.switch_classic", {});
     return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
   }
 
@@ -1460,6 +1494,20 @@ export class SettingsStore {
     return reply.value?.error ?? null;
   }
 
+  /** Settings > Extensions > Helper Apps: the helpers a person can open; null when the host has no list or
+   * the read failed. */
+  async helperApps(): Promise<HelperAppsState | null> {
+    const reply = await this.request("cmux.settings.helpers.list", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** Opens a helper in a pane, or removes an added one; the refusal's text, else null. */
+  async runHelperApp(run: HelperAppsRun): Promise<string | null> {
+    const reply = await this.request("cmux.settings.helpers.run", run);
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return reply.value?.error ?? null;
+  }
+
   /** Appearance > Customization Library: one `cmux customize library` verb. Answers the
    * library after it (null when the host has no CLI or did not answer) and the CLI's refusal in its
    * own words (a toggle while a preview is open), else null. */
@@ -1681,7 +1729,7 @@ export class SettingsStore {
     const hostState = this.queryClient.getQueryState(settingsKeys.host);
     const modelsState = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
     return {
-      scope: this.queryClient.getQueryData<ScopeData>(settingsKeys.scope("user")),
+      scope: this.overlaid(this.queryClient.getQueryData<ScopeData>(settingsKeys.scope("user"))),
       scopeSettled: scopeState !== undefined && scopeState.status !== "pending",
       host: this.queryClient.getQueryData<HostData>(settingsKeys.host),
       hostSettled: hostState !== undefined && hostState.status !== "pending",
@@ -1737,13 +1785,27 @@ export class SettingsStore {
   }
 
   set(key: string, value: unknown): Promise<WriteResult> {
-    const write = () => this.write({ kind: "set", key, value });
-    return tracksAppearance(key) ? this.trackAppearance([key], write) : write();
+    return this.commit({ kind: "set", key, value });
   }
 
   reset(key: string): Promise<WriteResult> {
-    const write = () => this.write({ kind: "reset", key });
-    return tracksAppearance(key) ? this.trackAppearance([key], write) : write();
+    return this.commit({ kind: "reset", key });
+  }
+
+  /** One row's write. The new value shows before this returns (synchronously): an Appearance step
+   * stages it right after reading its "before" state, ahead of the history read the step waits for,
+   * so no control waits on a round trip to move (the Text size rail did, 2026-12-15). */
+  private commit(write: Exclude<Write, { kind: "resetAll" }>): Promise<WriteResult> {
+    if (!tracksAppearance(write.key)) return this.write(write);
+    let staged: Staged | null | undefined;
+    return this.trackAppearance(
+      [write.key],
+      () => this.write(write, staged),
+      {},
+      () => {
+        staged = this.stage(write);
+      },
+    );
   }
 
   /**
@@ -1757,6 +1819,9 @@ export class SettingsStore {
     keys: readonly string[],
     work: () => Promise<T>,
     options: { label?: string; themes?: boolean } = {},
+    /** Runs right after the "before" read, before anything is awaited: a write stages its value
+     * here, so the page shows it while the step reads the durable history. */
+    afterBefore?: () => void,
   ): Promise<T> {
     // A nested step (preset writes, Theme pane rotation) joins the outer one.
     if (this.tracking > 0) return work();
@@ -1765,16 +1830,38 @@ export class SettingsStore {
       ...captureKeys(this.getSnapshot(), linked),
       ...(options.themes ? captureThemes(this.getSnapshot()) : []),
     ];
-    const before = read();
-    const head = await this.durableHead();
-    this.tracking += 1;
+    // A second fast change of the same row while this row's step is still open takes that step
+    // over: it starts from the older step's "before", and the older step records nothing, so
+    // one gesture's quick changes are one undo step.
+    const id = linked.join("\n");
+    const older = this.openSteps.get(id);
+    if (older) older.absorbed = true;
+    // It also keeps the older step's history head, so the older write's own entry (when it went
+    // out before this one overtook it) is part of the step.
+    const headRead = older?.head ?? this.durableHead();
+    const step: OpenStep = { before: older?.before ?? read(), head: headRead, absorbed: false };
+    this.openSteps.set(id, step);
+    afterBefore?.();
     let result: T;
+    let head: number | null;
     try {
-      result = await work();
+      // Writes made while the head is read (a card's write the shown value set off) are sent
+      // after it, so the step's own history entries all come after its head, as when nothing
+      // showed early.
+      this.headRead = headRead;
+      head = await headRead;
+      if (this.headRead === headRead) this.headRead = null;
+      this.tracking += 1;
+      try {
+        result = await work();
+      } finally {
+        this.tracking -= 1;
+      }
     } finally {
-      this.tracking -= 1;
+      if (this.openSteps.get(id) === step) this.openSteps.delete(id);
     }
-    const changes = diff(before, read());
+    if (step.absorbed) return result;
+    const changes = diff(step.before, read());
     if (changes.length > 0)
       this.appearance.record({
         label: options.label ?? changeLabel(this.getSnapshot(), changes[0]!.after),
@@ -1926,8 +2013,7 @@ export class SettingsStore {
     if (first !== null) {
       for (const was of kept) {
         const row = this.getSnapshot().rows.get(was.key);
-        if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
-          continue;
+        if ((row?.customized ?? false) === was.customized && sameJson(row?.value, was.value)) continue;
         await (was.customized ? this.set(was.key, was.value) : this.reset(was.key));
       }
       current = await this.refreshDurableHistory();
@@ -2117,9 +2203,26 @@ export class SettingsStore {
   preview(key: string, value: unknown, owner?: object, also?: readonly { key: string; value: unknown }[]): void {
     this.previewOwner = owner ?? {};
     this.setLive({ key, value });
-    if (this.ui.connected) {
-      void this.request("cmux.settings.preview", also?.length ? { key, value, also } : { key, value });
-    }
+    if (!this.ui.connected) return;
+    const params = also?.length ? { key, value, also } : { key, value };
+    // One preview at a time on the host: a drag's steps come faster than the host applies a whole
+    // look, and a queue of them made the window trail the thumb. The newest step waits; any older
+    // waiting one is dropped.
+    if (this.previewSending) this.previewWaiting = params;
+    else this.sendPreview(params);
+  }
+
+  private previewSending = false;
+  private previewWaiting: SettingsOps["cmux.settings.preview"][0] | null = null;
+
+  private sendPreview(params: SettingsOps["cmux.settings.preview"][0]): void {
+    this.previewSending = true;
+    void this.request("cmux.settings.preview", params).then(() => {
+      this.previewSending = false;
+      const next = this.previewWaiting;
+      this.previewWaiting = null;
+      if (next && !this.disposed) this.sendPreview(next);
+    });
   }
 
   /** With an `owner`, ends the preview only while that owner's is still the one showing. */
@@ -2127,6 +2230,8 @@ export class SettingsStore {
     if (owner && this.previewOwner !== owner) return;
     this.previewOwner = null;
     if (this.live?.key === key) this.setLive(null);
+    // A step still waiting would show again after the end.
+    this.previewWaiting = null;
     void this.request("cmux.settings.preview.end", { key });
   }
 
@@ -2166,53 +2271,170 @@ export class SettingsStore {
   }
 
   /**
-   * One write as a mutation: the scope shows the new value at once (optimistic), goes back to
-   * the previous read when the owner refuses, and is read again once the write settles.
+   * Writes the page shows before the owner has them, oldest first (`stage`). They lie over every
+   * read of the scope (`cacheView`) until a read that has them lands, so a read that left before a
+   * write, or a write's answer that comes back before a newer write's, never draws an older value
+   * over the newer one. A refusal takes only its own write off: the rows show the owner's value
+   * under any newer write, never a snapshot from before the refused one.
+   */
+  private staged: Staged[] = [];
+  private stagedSeq = 0;
+  /** An Appearance step's read of the durable history's head, while it runs (`trackAppearance`). */
+  private headRead: Promise<number | null> | null = null;
+  /** The staged list as of `stagedVersion`, laid over which read (`overlaid`). */
+  private stagedVersion = 0;
+  private overlay: {
+    base: ScopeData | undefined;
+    version: number;
+    count: number;
+    lastSeq: number;
+    scope: ScopeData | undefined;
+  } | null = null;
+  /** Per key ("*" for Reset All): the tail of its writes to the owner, which go one at a time in
+   * the order they were made, so the owner never applies an older value last. */
+  private readonly lanes = new Map<string, Promise<void>>();
+  /** Per lane: the newest staged write. One that waited behind its lane and is no longer the newest
+   * is never sent: the newer one says the same row's last word. */
+  private readonly newestInLane = new Map<string, number>();
+  /** Appearance steps not recorded yet, by the keys they track (trackAppearance). */
+  private readonly openSteps = new Map<string, OpenStep>();
+
+  /** Shows `write` now (synchronously) and returns its handle; null when cmux is not connected. */
+  private stage(write: Write): Staged | null {
+    if (!this.ui.connected) return null;
+    const staged = { seq: ++this.stagedSeq, write };
+    this.staged.push(staged);
+    this.newestInLane.set(laneOf(write), staged.seq);
+    this.stagedChanged();
+    return staged;
+  }
+
+  private unstage(staged: Staged): void {
+    const index = this.staged.indexOf(staged);
+    if (index < 0) return;
+    this.staged.splice(index, 1);
+    this.stagedChanged();
+  }
+
+  private stagedChanged(): void {
+    this.stagedVersion += 1;
+    this.cacheChanged = true;
+    this.emit();
+  }
+
+  /** The read with every staged write laid over it, the same object while neither changes. */
+  private overlaid(base: ScopeData | undefined): ScopeData | undefined {
+    const last = this.overlay;
+    if (last && last.base === base && last.version === this.stagedVersion) return last.scope;
+    const count = this.staged.length;
+    const lastSeq = count > 0 ? this.staged[count - 1]!.seq : 0;
+    let scope: ScopeData | undefined;
+    if (!base || count === 0) {
+      scope = base;
+    } else if (
+      last &&
+      last.base === base &&
+      last.scope &&
+      this.stagedVersion === last.version + 1 &&
+      count === last.count + 1 &&
+      (last.count === 0 || this.staged[last.count - 1]!.seq === last.lastSeq)
+    ) {
+      scope = optimistic(last.scope, this.staged[count - 1]!.write);
+    } else {
+      scope = optimisticAll(
+        base,
+        this.staged.map((staged) => staged.write),
+      );
+    }
+    this.overlay = { base, version: this.stagedVersion, count, lastSeq, scope };
+    return scope;
+  }
+
+  /**
+   * One write: the scope shows the new value at once (`stage`), the owner gets it in order with
+   * the row's other writes, and the staged value stays until a read that has it lands. A refusal
+   * takes the staged value off (the row shows the owner's again) and marks the row.
    * Writes are refused here while the owner is unreachable; nothing queues.
    */
-  private async write(write: Write): Promise<WriteResult> {
-    if (!this.ui.connected) {
+  private async write(write: Write, given?: Staged | null): Promise<WriteResult> {
+    const staged = given === undefined ? this.stage(write) : given;
+    if (!staged) {
       return {
         ok: false,
         error: { code: "cmux.page.unavailable", message: "cmux is not connected" },
       };
     }
-    const key = settingsKeys.scope("user");
-    const queryClient = this.queryClient;
-    const observer = new MutationObserver<number | void, TransportError, Write, { previous: ScopeData | undefined }>(
-      queryClient,
-      {
-        mutationKey: settingsKeys.write,
-        mutationFn: (next) =>
-          next.kind === "set"
-            ? this.transport.set(next.key, next.value)
-            : this.transport.reset(next.kind === "reset" ? next.key : "all"),
-        onMutate: async (next) => {
-          await queryClient.cancelQueries({ queryKey: key });
-          const previous = queryClient.getQueryData<ScopeData>(key);
-          if (previous) queryClient.setQueryData(key, optimistic(previous, next));
-          return { previous };
-        },
-        onError: (_error, _next, context) => {
-          if (context?.previous) queryClient.setQueryData(key, context.previous);
-        },
-        // The owner's revision after the write: its own change event then reads nothing more.
-        onSettled: (revision) => this.refresh(revision ?? undefined),
-      },
-    );
+    const lane = laneOf(write);
+    // A row's write goes after the row's earlier writes and after a Reset All made before it;
+    // Reset All goes after every write made before it.
+    const turns = lane === "*" ? [...this.lanes.values()] : [this.lanes.get(lane), this.lanes.get("*")];
+    let done!: () => void;
+    const mine = new Promise<void>((resolve) => (done = resolve));
+    this.lanes.set(lane, mine);
+    const leave = () => {
+      done();
+      if (this.lanes.get(lane) === mine) this.lanes.delete(lane);
+    };
+    // Awaited only when there is something to wait for: the first write goes in this tick.
+    const waits = turns.filter((turn): turn is Promise<void> => turn !== undefined);
+    if (waits.length > 0) await Promise.all(waits);
+    while (this.headRead) await this.headRead;
+    if (this.overtaken(staged)) {
+      // A newer write of this row (or a Reset All) was made while this one waited: it is the one
+      // that goes, and this value would only show again under it.
+      leave();
+      this.unstage(staged);
+      return { ok: true };
+    }
+    let revision: number | void;
     try {
-      await observer.mutate(write);
+      revision =
+        write.kind === "set"
+          ? await this.transport.set(write.key, write.value)
+          : await this.transport.reset(write.kind === "reset" ? write.key : "all");
     } catch (error) {
+      leave();
+      this.unstage(staged);
       const wire = error instanceof TransportError ? error.wire : wireError(error);
       const code = errorCode(wire);
       if (code === "unavailable") this.linkDown();
       else if (code !== "revision_conflict" && write.kind !== "resetAll") this.setError(write.key, rowError(wire));
       return { ok: false, error: wire };
-    } finally {
-      observer.reset();
     }
+    // The owner has it: the row's next write may go now, while this one's read runs.
+    leave();
+    // A page closed meanwhile still sent the write (the person made it); nothing is left to show.
+    if (this.disposed) return { ok: true };
+    await this.readShowing(revision ?? undefined, staged);
+    this.unstage(staged);
     if (write.kind !== "resetAll") this.setError(write.key, null);
     return { ok: true };
+  }
+
+  /** Waits for a read that shows `revision` (the owner's own change event may have started it).
+   * When no read could (the link dropped), the cache keeps the written value as the owner took it. */
+  private async readShowing(revision: number | undefined, staged: Staged): Promise<void> {
+    const key = settingsKeys.scope("user");
+    if (revision === undefined) {
+      // No revision to wait for: a read that starts now has the write.
+      if (await this.refresh()) return;
+    } else {
+      const shows = () => (this.queryClient.getQueryData<ScopeData>(key)?.revision ?? 0) >= revision;
+      await this.refresh(revision);
+      for (let running = this.reading; running && !shows(); running = this.reading) await running;
+      if (shows()) return;
+    }
+    // A newer write of the row bakes in its own value; this older one must not land over it.
+    if (this.overtaken(staged)) return;
+    const data = this.queryClient.getQueryData<ScopeData>(key);
+    if (data) this.queryClient.setQueryData(key, optimistic(data, staged.write));
+  }
+
+  /** Whether a newer write of `staged`'s row, or a newer Reset All, was made after it. */
+  private overtaken(staged: Staged): boolean {
+    const lane = laneOf(staged.write);
+    if (this.newestInLane.get(lane) !== staged.seq) return true;
+    return lane !== "*" && (this.newestInLane.get("*") ?? 0) > staged.seq;
   }
 
   private async fetchNative(queryKey: readonly string[]): Promise<boolean> {
@@ -2334,6 +2556,18 @@ export class SettingsStore {
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+/** An Appearance step not recorded yet (SettingsStore.trackAppearance): what its keys showed
+ * before it, the durable history's head then, and whether a newer change of its row took it over. */
+type OpenStep = { before: Parameters<typeof diff>[0]; head: Promise<number | null>; absorbed: boolean };
+
+/** A write the page shows before the owner has it (SettingsStore.stage). */
+type Staged = { seq: number; write: Write };
+
+/** The order a write keeps with others: a row's writes go one at a time; Reset All goes alone. */
+function laneOf(write: Write): string {
+  return write.kind === "resetAll" ? "*" : write.key;
 }
 
 function rowError(error: WireError): RowError {

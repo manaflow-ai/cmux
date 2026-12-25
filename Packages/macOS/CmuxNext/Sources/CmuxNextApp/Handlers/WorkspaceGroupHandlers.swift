@@ -34,7 +34,8 @@ enum WorkspaceGroupHandlers {
     private static func bindMembers(_ registry: ActionRegistry, _ context: AppActionContext) {
         let home = context.services.machines.local
         registry.bind("newWorkspaceGroup", requires: DaemonCapability.profiles.rawValue, daemon: home, run: { invocation in
-            let members = (try? context.workspace(invocation).model).map { [SidebarWorkspaceID($0.id)] } ?? []
+            let named = invocation.target?.kind == .workspace || invocation["workspace"]?.targetValue != nil // a person's unnamed run: empty (catalog row)
+            let members = invocation.origin == .user && !named ? [] : (try? context.workspace(invocation).model).map { [SidebarWorkspaceID($0.id)] } ?? []
             let name = invocation["name"]?.stringValue ?? ""
             if members.isEmpty, invocation.origin == .user, name.isEmpty { return try context.sidebar().groupFlow.newEmptyGroup(name: name) }
             try createGroup(named: name, members: members, byUser: invocation.origin == .user, context)
@@ -188,9 +189,7 @@ enum WorkspaceGroupHandlers {
         let windows = context.services.windows
         let target = windows.targetWindow(preferring: windows.active?.state.id)
         let machines = context.services.machines, local = machines.local
-        let homes = context.workspaces(inPersonalGroup: id).compactMap { member in
-            machines.daemons.first { daemon in daemon.store.workspaces.contains { $0.id == member.id } }
-        }
+        let homes = context.workspaces(inPersonalGroup: id).compactMap { machines.daemon(forWorkspace: $0.id) }
         let daemon = GroupSpawnHost(memberHomes: homes, local: local).host
         guard daemon === local || daemon.connection != nil else {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// What a cloud group link (`cmux://group/grp_…[/workspace/ws_…]`, plans/cmux-next/cloud-groups-DESIGN.md
 /// slice 1) opens on this Mac, decided from the group's record and the workspaces open here

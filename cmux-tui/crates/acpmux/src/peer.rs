@@ -30,6 +30,8 @@ mod dual;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_dual_tests.rs"]
 mod dual_tests;
+#[path = "peer_probe_wake.rs"]
+mod probe_wake;
 pub(crate) use carriers::paired_install;
 #[path = "peer_carrier.rs"]
 mod carrier;
@@ -607,14 +609,12 @@ pub struct Peer {
     stop_signal: Notify,
     /// Broadcasts explicit stop/replacement to callers waiting for a reconnect.
     stop_changed: tokio::sync::watch::Sender<bool>,
-    /// This computer's network changes (`peer_network.rs`), read only by `run`'s task: a live link
-    /// is probed at once, a backoff wait ends at once. One receiver for the peer's life, so a change
-    /// made while a link was being dialed still reaches it.
+    paths_changed: tokio::sync::watch::Sender<u64>,
+    /// Host network changes (`peer_network.rs`), read only by `run`'s task.
     network: StdMutex<tokio::sync::watch::Receiver<u64>>,
     /// A client waits on the peer: reconnects come within seconds (`peer_wanted.rs`).
     wanted: wanted::Wanted,
-    /// Counts connect attempts that settled (ready or failed), bumped by the
-    /// hub once it applied the outcome, so a caller can await the next one.
+    /// Counts connect attempts that settled (ready or failed), bumped by the hub.
     settled: tokio::sync::watch::Sender<u64>,
     /// Connected, degraded or reconnecting, and since when (`peer_link.rs`).
     link: StdMutex<Link>,
@@ -736,7 +736,7 @@ impl ReceivedBytes {
             let serde_json::Value::Object(o) = v else { return };
             for (k, child) in o {
                 let at = if path.is_empty() { format!("patch:{k}") } else { format!("{path}.{k}") };
-                r.add_kind(&at, serde_json::to_string(child).map_or(0, |s| s.len()));
+                r.add_kind(&at, crate::hub::page_bytes::json_bytes(child));
                 if depth < 3 {
                     walk(r, child, &at, depth + 1);
                 }
@@ -938,7 +938,7 @@ fn timed_out(started: tokio::time::Instant) -> String {
 /// mean row size. None for a page with no rows.
 fn next_page_rows(page: &Value) -> Option<u64> {
     let rows = u64::try_from(page.get("sessions")?.as_array()?.len()).ok().filter(|n| *n > 0)?;
-    let bytes = u64::try_from(serde_json::to_vec(page).ok()?.len()).ok()?;
+    let bytes = u64::try_from(crate::hub::page_bytes::json_bytes(page)).ok()?;
     let fit = rows.saturating_mul(WATCH_PAGE_BYTES).checked_div(bytes)?;
     Some(fit.clamp(1, WATCH_MAX_ROWS))
 }

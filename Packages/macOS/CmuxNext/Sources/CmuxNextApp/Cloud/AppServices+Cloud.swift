@@ -6,7 +6,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCloud
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextDesign
 public import CmuxNextHomeEngine
 import CmuxNextHostedChief
@@ -15,7 +15,7 @@ import CmuxNextMobile
 import CmuxNextMobileHost
 import CmuxNextPhone
 import CmuxNextRemoteView
-import CmuxNextRemoteViewSessions
+import CmuxNextRemoteBrowser
 import CmuxNextSettings
 import Foundation
 import QuartzCore
@@ -44,11 +44,11 @@ extension AppServices {
         cloud.planObserved = { [weak self] in self?.paidPlanObserved($0) }
         cloud.start()
         iphone.pairedQuitRecord = agentPaneStateLoss
-        iphone.wire(auth: cloud.auth, daemon: daemon, acpmuxHost: { [weak self] in self?.agentTabs.host }, acpmuxEnvironment: QuitAgents.environment(self),
+        iphone.wire(auth: cloud.auth, daemon: IPhoneHostDaemonBridge(applicationSupport: DaemonLauncher.applicationSupportDirectory(), socketPath: { [weak self] in guard let daemon = self?.daemon else { throw DaemonError.notConnected }; return try await daemon.endpoint().socketPath }, coldStart: { [weak self] in guard let daemon = self?.daemon else { return IPhoneHostDaemonColdStart() }; return IPhoneHostDaemonColdStart(firstConnectionPending: daemon.connection == nil && daemon.startup == .connecting && !daemon.policyBlock.isBlocked, expectedSocket: daemon.expectedSocket, restoringMs: daemon.recovery.restoring?.waitedMs, connected: daemon.connection != nil) }, workspaces: { [weak self] in self?.daemon.store.workspaces ?? [] }), acpmuxHost: { [weak self] in self?.agentTabs.host }, acpmuxEnvironment: QuitAgents.environment(self),
                     agentTabHost: { [weak self] in self?.agentTabs.localHost },
-                    newChatPicks: { [weak self] in NewChatPicks(lastAgent: self?.newTabChoices.agent, picks: self?.newTabChoices.picks) },
+                    newChatPicks: { [weak self] in NewChatPicks(memory: self?.newTabChoices) },
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } }, chiefConnection: { [weak self] in self?.home.chief.connection.map(ObjectIdentifier.init) },
-                    surfaceHosts: phoneSurfaceHosts(),
+                    browserHosts: IPhoneBrowserHosts.make, surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
                     siteData: { @MainActor [weak self] in try await MobileSiteDataExporter.read($0, in: self) },
                     settings: { [weak self] in self?.settings },
@@ -115,7 +115,7 @@ extension AppServices {
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
-            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }),
+            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }, motion: AgentCursorWiring.motionPolicy),
                                                 session: "chief-computer")
             return { track.show($0, in: layer.bounds) }
         }

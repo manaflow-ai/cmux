@@ -3,6 +3,7 @@ import CmuxHomeCore
 import CmuxNextDaemon
 import CmuxNextHomeModel
 import Foundation
+import CmuxNextCompat
 
 /// The `mapping.*` ops of the shared Home rules (cmux-home-rules `mapping`): the owners' wire rows as
 /// Home rows. Requests go as JSON with dates as seconds since 1970, the shape the Rust side reads
@@ -12,13 +13,9 @@ nonisolated extension HomeCoreMapping {
     /// in debug and answers `fallback`, the most conservative row.
     static func mappingRule<In: Encodable, Out: Decodable>(_ op: String, _ input: In, fallback: @autoclosure () -> Out) -> Out {
         do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .secondsSince1970
-            let request = String(decoding: try encoder.encode(input), as: UTF8.self)
+            let request = String(decoding: try JSONCoders.encodeSecondsSince1970(input), as: UTF8.self)
             let reply = try HomeRules.callJSON("mapping." + op, request)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .secondsSince1970
-            return try decoder.decode(Out.self, from: Data(reply.utf8))
+            return try JSONCoders.decodeSecondsSince1970(Out.self, from: Data(reply.utf8))
         } catch {
             assertionFailure("mapping.\(op): \(error)")
             return fallback()
@@ -106,6 +103,22 @@ nonisolated extension HomeCoreMapping {
     struct MessageRow: Decodable {
         var message: Message
 
+        // The shared mapper fills in threadRoot on old, reply-only rows.
+        // Retain whether the sender actually selected a thread.
+        func mapped(from wire: ConversationMessage) -> Message {
+            var result = message
+            if wire.id == result.id.rawValue, result.threadRoot != nil {
+                result.hasExplicitThreadRoot = wire.threadRoot != nil
+            }
+            return result
+        }
+
+        static func mapped(_ rows: [MessageRow], from messages: [ConversationMessage]) -> [Message] {
+            rows.enumerated().map { index, row in
+                messages.indices.contains(index) ? row.mapped(from: messages[index]) : row.message
+            }
+        }
+
         private struct WireQuestion: Decodable {
             let partIndex: Int
             let payload: JSONValue
@@ -118,7 +131,7 @@ nonisolated extension HomeCoreMapping {
             let container = try decoder.container(keyedBy: Keys.self)
             for wire in try container.decodeIfPresent([WireQuestion].self, forKey: .wireQuestions) ?? [] {
                 guard message.parts.indices.contains(wire.partIndex),
-                      let data = try? JSONEncoder().encode(wire.payload), let json = try? AgentQuestionJSON(data: data),
+                      let data = try? JSONCoders.encode(wire.payload), let json = try? AgentQuestionJSON(data: data),
                       let question = AgentQuestion(conversationPart: json, messageID: message.id.rawValue, partIndex: wire.partIndex)
                 else { continue }
                 message.parts[wire.partIndex] = .question(question)
@@ -129,6 +142,15 @@ nonisolated extension HomeCoreMapping {
     /// A mapped head (its last message as `MessageRow` reads it).
     struct SummaryRow: Decodable {
         var summary: CmuxHomeCore.ConversationSummary
+
+        func mapped(from wire: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
+            var result = summary
+            if let last = wire.lastMessage, result.lastMessage?.id.rawValue == last.id,
+               result.lastMessage?.threadRoot != nil {
+                result.lastMessage?.hasExplicitThreadRoot = last.threadRoot != nil
+            }
+            return result
+        }
 
         private enum Keys: String, CodingKey { case lastMessage }
 
@@ -160,8 +182,9 @@ nonisolated extension HomeCoreMapping {
         let hasMore: Bool
         let summary: ThreadRow
 
-        var page: ThreadPage {
-            ThreadPage(root: root.message, replies: replies.map(\.message), hasMore: hasMore, summary: summary.thread)
+        func page(from wire: ConversationThread) -> ThreadPage {
+            ThreadPage(root: root.mapped(from: wire.root), replies: MessageRow.mapped(replies, from: wire.replies),
+                       hasMore: hasMore, summary: summary.thread)
         }
     }
 
@@ -169,7 +192,9 @@ nonisolated extension HomeCoreMapping {
         let messages: [MessageRow]
         let threads: [ThreadRow]
 
-        var page: HistoryPage { HistoryPage(messages: messages.map(\.message), threads: threads.map(\.thread)) }
+        func page(from wire: [ConversationMessage]) -> HistoryPage {
+            HistoryPage(messages: MessageRow.mapped(messages, from: wire), threads: threads.map(\.thread))
+        }
     }
 
     struct ConversationPageRow: Decodable {
@@ -177,8 +202,10 @@ nonisolated extension HomeCoreMapping {
         let messages: [MessageRow]
         let threads: [ThreadRow]
 
-        var page: ConversationPage {
-            ConversationPage(conversation: conversation.summary, messages: messages.map(\.message), threads: threads.map(\.thread))
+        func page(from wire: ConversationSnapshot) -> ConversationPage {
+            ConversationPage(conversation: conversation.mapped(from: wire.conversation),
+                             messages: MessageRow.mapped(messages, from: wire.messages),
+                             threads: threads.map(\.thread))
         }
     }
 

@@ -14,6 +14,7 @@ no profile names is reported, never added to the team.
 
 Each bundle's entitlements are its target's own file from the checkout (the exact commit the app
 was built from: project.yml's device choice, no App Group), with Xcode's build variables put in,
+plus `group.<app bundle id>` for the app and its Share extension when their profiles grant it,
 plus the development keys Xcode adds (application-identifier, team-identifier, get-task-allow).
 Every keychain group must be one the profile allows. Frameworks are signed first, then the
 extensions, then the app; `codesign --verify --deep --strict` must pass.
@@ -40,7 +41,12 @@ ENTITLEMENTS = {
     "CmuxMobileApp.app": "cmux-next-ios/App/CmuxMobileApp-Keychain.entitlements",
     "CmuxMobileNotificationContent.appex": "cmux-next-ios/NotificationContent/NotificationContent.entitlements",
     "CmuxMobileNotificationService.appex": "cmux-next-ios/NotificationService/NotificationService.entitlements",
+    "CmuxMobileShareExtension.appex": "cmux-next-ios/ShareExtension/ShareExtension.entitlements",
 }
+# The bundles that share `group.<app bundle id>` when their profile grants it (the Share extension's
+# handoff, verify/share-extension.md): an exact-id development profile made with the App Group. The
+# team wildcard profile grants none, and then neither bundle carries the group.
+SHARE_GROUP_BUNDLES = ("CmuxMobileApp.app", "CmuxMobileShareExtension.appex")
 PROFILE_DIRS = ("~/Library/Developer/Xcode/UserData/Provisioning Profiles", "~/Library/MobileDevice/Provisioning Profiles")
 
 
@@ -134,15 +140,29 @@ def entitlements(source_text, team, bundle_id, app_bundle_id):
     return ents
 
 
+def with_share_group(ents, name, profile, app_bundle_id):
+    """ENTS plus `group.<app bundle id>` for a bundle of SHARE_GROUP_BUNDLES whose PROFILE grants it."""
+    group = f"group.{app_bundle_id}"
+    granted = (profile.get("Entitlements") or {}).get("com.apple.security.application-groups") or []
+    if name in SHARE_GROUP_BUNDLES and group in granted:
+        ents = dict(ents)
+        ents["com.apple.security.application-groups"] = [group]
+    return ents
+
+
 def allowed(ents, profile):
     """Why the profile does not allow ENTS, or None."""
     granted = (profile.get("Entitlements") or {}).get("keychain-access-groups") or []
     for group in ents.get("keychain-access-groups") or []:
         if not any(group == g or (g.endswith(".*") and group.startswith(g[:-1])) for g in granted):
             return f"keychain group {group} is not in the profile"
+    granted_groups = (profile.get("Entitlements") or {}).get("com.apple.security.application-groups") or []
+    for group in ents.get("com.apple.security.application-groups") or []:
+        if group not in granted_groups:
+            return f"app group {group} is not in the profile"
     for key in ents:
         if key not in ("application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
-                       "keychain-access-groups"):
+                       "keychain-access-groups", "com.apple.security.application-groups"):
             if key not in (profile.get("Entitlements") or {}):
                 return f"entitlement {key} is not in the profile"
     return None
@@ -243,7 +263,7 @@ def plan_bundles(app, app_bundle_id, checkout, team, devices, profiles, identiti
         except SignError as error:
             raise SignError(f"{name}: {error}") from None
         source = read_text(os.path.join(checkout, ENTITLEMENTS[name]))
-        ents = entitlements(source, team, bundle_id, app_bundle_id)
+        ents = with_share_group(entitlements(source, team, bundle_id, app_bundle_id), name, profile, app_bundle_id)
         reason = allowed(ents, profile)
         if reason:
             raise SignError(f"{name}: {reason} ({profile.get('Name')})")

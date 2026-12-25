@@ -323,21 +323,60 @@ export function useUiAnchor(
         });
         if (!asIs && overlayNode.scrollTop !== scrolled) overlayNode.scrollTop = scrolled;
       }
-      setStyle(nextStyle);
+      setStyle((prev) =>
+        prev.position === nextStyle.position &&
+        prev.left === nextStyle.left &&
+        prev.top === nextStyle.top &&
+        prev.right === nextStyle.right &&
+        prev.bottom === nextStyle.bottom &&
+        prev.maxHeight === nextStyle.maxHeight &&
+        prev.visibility === nextStyle.visibility &&
+        (prev as Record<string, unknown>)["--available-width"] ===
+          (nextStyle as Record<string, unknown>)["--available-width"]
+          ? prev
+          : nextStyle,
+      );
     };
-    const relayout = () => update();
-    relayout();
-    // A scroller around the anchor moves it; the overlay's own rows scrolling moves nothing.
+    let raf = 0;
+    let pendingScroll = false;
+    let pendingLayout = false;
+    const schedule = (fromScroll: boolean) => {
+      if (fromScroll) pendingScroll = true;
+      else pendingLayout = true;
+      if (raf) return;
+      const flush = () => {
+        raf = 0;
+        const scrollOnly = pendingScroll && !pendingLayout;
+        pendingScroll = false;
+        pendingLayout = false;
+        update(scrollOnly);
+      };
+      if (typeof requestAnimationFrame !== "function") {
+        flush();
+        return;
+      }
+      raf = requestAnimationFrame(flush);
+    };
+    const relayout = () => schedule(false);
+    update();
+    // Only a scroller that contains the anchor (or the document/window) moves it; unrelated
+    // sibling scrollers and the overlay's own rows move nothing.
     const onScroll = (event: Event) => {
-      if (event.target instanceof Node && overlay.current?.contains(event.target)) return;
-      update(true);
+      const target = event.target;
+      if (target instanceof Node) {
+        if (overlay.current?.contains(target)) return;
+        const anchorNode = anchor.current;
+        if (anchorNode && !target.contains(anchorNode)) return;
+      }
+      schedule(true);
     };
     window.addEventListener("resize", relayout);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(relayout);
     observer?.observe(anchor.current!);
     observer?.observe(overlay.current!);
     return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();

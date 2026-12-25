@@ -70,7 +70,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     assert_eq!(skills.len(), compiled - 1);
     assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-sudo")), "{skills:?}");
     assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-computer-use")), "{skills:?}");
-    assert!(skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
+    assert!(!skills.iter().any(|p| p.id.ends_with("skill-cmux-cmux-chat")), "{skills:?}");
     for skill in &skills {
         let text = skill.text.as_deref().unwrap();
         assert!(text.starts_with("name:"));
@@ -88,6 +88,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
     let mut no_plugin = tools();
     no_plugin.plugin_dir = None;
     assert!(!no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-skill-listing"));
+    assert!(no_plugin.context_parts(true).iter().any(|p| p.source == "cmux-hook"));
     assert!(AgentTools::default().context_parts(true).is_empty());
     let mut meta: crate::store::SessionMeta = serde_json::from_value(serde_json::json!({
         "schema":"acpmux.session.v1", "id":"s", "name":"s", "harness":"claude",
@@ -116,7 +117,7 @@ fn context_sources_keep_compiled_skill_descriptions_without_bodies_or_credential
         SKILL_FILES
             .iter()
             .filter(|(path, _)| path.ends_with("/SKILL.md"))
-            .map(|(_, text)| estimated_tokens(text))
+            .map(|(_, text)| estimated_tokens(&text.inflate()))
             .sum::<u64>()
     );
 }

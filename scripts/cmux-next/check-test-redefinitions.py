@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import multiprocessing
+import os
 import sys
 from pathlib import Path
 
@@ -97,8 +99,45 @@ def scan_source(source: str, path: str) -> list[str]:
     return [hit for _, hit in sorted(hits)]
 
 
+_SKIP_DIRS = frozenset(("__pycache__", ".git", "node_modules"))
+
+
 def test_files(root: Path) -> list[Path]:
-    return sorted(path for path in (root / "tests").rglob("*.py") if path.is_file())
+    tests_dir = root / "tests"
+    if not tests_dir.is_dir():
+        return []
+    found: list[Path] = []
+    stack = [os.fspath(tests_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif name.endswith(".py") and entry.is_file(follow_symlinks=True):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
+
+
+def _scan_file_item(item: tuple[Path, str]) -> list[str]:
+    path, shown = item
+    return scan_source(path.read_text(encoding="utf-8"), shown)
+
+
+def _worker_count(n_items: int) -> int:
+    if n_items < 64:
+        return 1
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    return max(1, min(cores, 8, n_items // 32))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,10 +146,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    hits = []
-    for path in args.files or test_files(root):
-        shown = path.resolve().relative_to(root) if path.resolve().is_relative_to(root) else path
-        hits += scan_source(path.read_text(encoding="utf-8"), str(shown))
+    from_args = bool(args.files)
+    raw_paths = args.files if from_args else test_files(root)
+    items: list[tuple[Path, str]] = []
+    for path in raw_paths:
+        if from_args:
+            resolved = path.resolve()
+            shown = str(resolved.relative_to(root) if resolved.is_relative_to(root) else path)
+        else:
+            shown = str(path.relative_to(root))
+        items.append((path, shown))
+    hits: list[str] = []
+    workers = _worker_count(len(items))
+    if workers > 1:
+        try:
+            with multiprocessing.get_context("fork").Pool(workers) as pool:
+                for file_hits in pool.map(_scan_file_item, items, chunksize=max(1, len(items) // (workers * 4))):
+                    hits.extend(file_hits)
+        except Exception:
+            for item in items:
+                hits.extend(_scan_file_item(item))
+    else:
+        for item in items:
+            hits.extend(_scan_file_item(item))
     for hit in hits:
         print(hit)
     if any(UNPARSED in hit for hit in hits):

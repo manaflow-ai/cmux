@@ -123,6 +123,9 @@ pub struct Session {
     viewport: Option<Viewport>,
     push: bool,
     filter: Option<RowFilter>,
+    /// Cached visible blob hashes for `(epoch, rev)` when `filter` is active,
+    /// turning per-blob `visible_hash` checks from O(N) to O(1).
+    visible_cache: Option<(String, u64, HashSet<BlobHash>)>,
     stats: SessionStats,
 }
 
@@ -139,6 +142,7 @@ impl Default for Session {
             viewport: None,
             push: true,
             filter: None,
+            visible_cache: None,
             stats: SessionStats::default(),
         }
     }
@@ -165,6 +169,7 @@ impl Session {
     /// passed row names are dropped when pulled.
     pub fn set_row_filter(&mut self, filter: Option<RowFilter>) {
         self.filter = filter;
+        self.visible_cache = None;
         self.phone_rev = None;
         self.answer_resume = false;
     }
@@ -178,11 +183,26 @@ impl Session {
     }
 
     /// True when a row this phone may see names `hash`.
-    fn visible_hash(&self, producer: &Producer, hash: &BlobHash) -> bool {
-        if self.filter.is_none() {
+    fn visible_hash(&mut self, producer: &Producer, hash: &BlobHash) -> bool {
+        let Some(filter) = &self.filter else {
             return true;
+        };
+        let rev = producer.rev();
+        let epoch = producer.epoch();
+        let stale = !matches!(
+            &self.visible_cache,
+            Some((cached_epoch, cached_rev, _)) if *cached_rev == rev && cached_epoch == epoch
+        );
+        if stale {
+            let mut set = HashSet::new();
+            for row in producer.rows() {
+                if filter.passes(&row.tab_id) {
+                    set.extend(row.hashes());
+                }
+            }
+            self.visible_cache = Some((epoch.to_owned(), rev, set));
         }
-        producer.rows().iter().any(|r| self.visible(&r.tab_id) && r.hashes().any(|h| h == *hash))
+        self.visible_cache.as_ref().is_some_and(|(_, _, set)| set.contains(hash))
     }
 
     /// Opens the session without waiting for the phone's first frame.
@@ -285,16 +305,17 @@ impl Session {
         let mut seen: HashSet<BlobHash> =
             self.queue.iter().filter(|q| q.wanted).map(|q| q.hash).collect();
         self.queue.retain(|q| q.wanted);
-        let card = producer
-            .rows()
-            .iter()
-            .filter(|r| self.visible(&r.tab_id))
-            .flat_map(|r| [r.favicon_hash, r.thumb_hash, r.screen_hash])
-            .flatten()
-            .collect::<Vec<_>>();
-        for hash in card {
-            if !self.held(&hash) && seen.insert(hash) {
-                self.queue.push_back(Queued { hash, wanted: false });
+        let filter = &self.filter;
+        let phone_has = &self.phone_has;
+        let sent = &self.sent;
+        for row in producer.rows() {
+            if filter.as_ref().is_some_and(|f| !f.passes(&row.tab_id)) {
+                continue;
+            }
+            for hash in [row.favicon_hash, row.thumb_hash, row.screen_hash].into_iter().flatten() {
+                if !phone_has.contains(&hash) && !sent.contains(&hash) && seen.insert(hash) {
+                    self.queue.push_back(Queued { hash, wanted: false });
+                }
             }
         }
     }

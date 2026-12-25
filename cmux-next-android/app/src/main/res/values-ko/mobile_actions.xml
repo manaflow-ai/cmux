@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">라이트</string>
+    <string name="icon_dark">다크</string>
+    <string name="icon_mono">모노</string>
+    <string name="icon_tinted">색조</string>
+    <string name="icon_tinted_dark">어두운 색조</string>
+    <string name="icon_clear">투명</string>
+    <string name="icon_clear_dark">어두운 투명</string>
+    <string name="icon_note">자동은 시스템 아이콘을 사용합니다. 런처에 따라 모양과 색상이 달라질 수 있습니다. 변경 사항이 적용되는 데 잠시 걸릴 수 있습니다.</string>
+    <string name="icon_failed">앱 아이콘을 변경할 수 없습니다. 다시 시도하세요.</string>
+    <string name="workspace_create_failure_title">작업 공간을 만들 수 없습니다.</string>
+    <string name="action_dismiss">닫기</string>
+</resources>

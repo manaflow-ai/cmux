@@ -40,9 +40,11 @@ Usage: scripts/cmux-next/check-keychain-no-prompt.py [repo-root] [--list]
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SCOPES = ("Packages/macOS", "Packages/Shared")
 SKIP_DIRS = {".build", "Tests", "tests", "vendor", "node_modules", "fixtures"}
@@ -99,7 +101,13 @@ def _guarded(lines: list[str], index: int) -> bool:
     return False
 
 
+_CALL_NEEDLES = ("SecItem", "SecKeychain", "evaluatePolicy", "evaluateAccessControl")
+_CALL_NEEDLES_B = tuple(tok.encode("ascii") for tok in _CALL_NEEDLES)
+
+
 def unguarded_calls(text: str) -> list[tuple[int, str]]:
+    if not any(tok in text for tok in _CALL_NEEDLES):
+        return []
     lines = text.splitlines()
     found = []
     for index, line in enumerate(lines):
@@ -110,29 +118,90 @@ def unguarded_calls(text: str) -> list[tuple[int, str]]:
     return found
 
 
+def _scan_keychain_chunk(chunk: list[tuple[str, str]]) -> list[tuple[str, list[tuple[int, str]]]]:
+    out: list[tuple[str, list[tuple[int, str]]]] = []
+    for path, rel in chunk:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if not any(tok in raw for tok in _CALL_NEEDLES_B):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = unguarded_calls(text)
+        if found:
+            out.append((rel, found))
+    return out
+
+
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
-    hits: dict[str, list[tuple[int, str]]] = {}
+    work: list[tuple[str, str]] = []
+    root_norm = os.path.normpath(root)
+    root_prefix = root_norm.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
     for scope in SCOPES:
-        base = os.path.join(root, scope)
+        base = os.path.join(root_norm, scope)
         if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".swift") or name.endswith("Tests.swift"):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
-                if "/Tests/" in rel or "/vendor/" in rel:
-                    continue
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                except OSError:
-                    continue
-                found = unguarded_calls(text)
-                if found:
-                    hits[rel] = found
+        scope_clean = scope.strip("/")
+        init_prefix = "" if not scope_clean or scope_clean == "." else f"{scope_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            swifts = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    subdirs.append((name, entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".swift") or name.endswith("Tests.swift"):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if "/Tests/" in rel or "/vendor/" in rel:
+                            continue
+                        swifts.append((name, entry.path, rel))
+            except OSError:
+                continue
+            if swifts:
+                swifts.sort(key=lambda item: item[0])
+                for _, path, rel in swifts:
+                    work.append((path, rel))
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath, dprefix in subdirs:
+                    stack.append((dpath, dprefix))
+
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_keychain_chunk", None) is _scan_keychain_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_keychain_chunk, chunks)
+        except (OSError, ValueError):
+            parts = [_scan_keychain_chunk(work)]
+    else:
+        parts = [_scan_keychain_chunk(work)]
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for part in parts:
+        for rel, found in part:
+            hits[rel] = found
     return hits
 
 

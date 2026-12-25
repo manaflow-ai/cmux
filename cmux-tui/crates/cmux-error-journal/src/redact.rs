@@ -6,6 +6,7 @@
 use crate::fingerprint::fingerprint;
 use crate::text::is_swift_alphanumeric;
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// The replacement rules, in order: pattern (as the digest names it) and template.
@@ -145,12 +146,67 @@ impl Redactor {
         let Some(anchors) = self.anchors.as_ref().filter(|_| self.complete) else {
             return "<redacted>".to_owned();
         };
-        let mut text = text.to_owned();
-        for (rule, replacement) in &self.rules {
-            text = rule.replace_all(&text, replacement.as_str()).into_owned();
+        let mut current = Cow::Borrowed(text);
+        for (index, (rule, replacement)) in self.rules.iter().enumerate() {
+            let next = match index {
+                0 => {
+                    // URL credentials: scheme://user:password@host
+                    let s = current.as_ref();
+                    if s.as_bytes().contains(&b'@') && s.contains("://") {
+                        apply_regex(current, rule, replacement)
+                    } else {
+                        current
+                    }
+                }
+                1 => {
+                    // Cookie and authorization headers: must contain ':' or '=' plus auth/cookie.
+                    let b = current.as_bytes();
+                    if has_colon_or_eq(b) && has_auth_or_cookie_hint(b) {
+                        apply_regex(current, rule, replacement)
+                    } else {
+                        current
+                    }
+                }
+                2 => {
+                    // Bearer token
+                    if contains_ascii_ci(current.as_bytes(), b"bearer") {
+                        apply_regex(current, rule, replacement)
+                    } else {
+                        current
+                    }
+                }
+                3 => {
+                    // JWT eyJ...
+                    if current.contains("eyJ") {
+                        apply_regex(current, rule, replacement)
+                    } else {
+                        current
+                    }
+                }
+                4 => {
+                    // API tokens (sk/pk/rk/gh*/github_pat/xox*/AKIA/ASIA)
+                    let b = current.as_bytes();
+                    if b.len() >= 14 && has_api_token_hint(b) {
+                        apply_regex(current, rule, replacement)
+                    } else {
+                        current
+                    }
+                }
+                5 => {
+                    // Long opaque runs: [A-Za-z0-9+/_=-]{48,} -> "<blob>"
+                    replace_opaque_blobs(current)
+                }
+                _ => apply_regex(current, rule, replacement),
+            };
+            current = next;
         }
-        let text = redact_assignments(&text, anchors);
-        redact_query_assignments(&text)
+        if has_colon_or_eq(current.as_bytes()) {
+            current = redact_assignments(current, anchors);
+        }
+        if current.as_bytes().contains(&b'=') {
+            current = redact_query_assignments(current);
+        }
+        current.into_owned()
     }
 }
 
@@ -177,30 +233,114 @@ pub fn rules_digest() -> String {
     fingerprint("redaction", &parts.join("\u{1e}"), None)
 }
 
-fn replace_ranges(text: &str, ranges: &[(usize, usize)]) -> String {
-    let mut result = text.to_owned();
-    for &(start, end) in ranges.iter().rev() {
-        result.replace_range(start..end, "<redacted>");
+#[inline]
+fn apply_regex<'a>(current: Cow<'a, str>, rule: &Regex, replacement: &str) -> Cow<'a, str> {
+    match current {
+        Cow::Borrowed(s) => rule.replace_all(s, replacement),
+        Cow::Owned(s) => match rule.replace_all(&s, replacement) {
+            Cow::Borrowed(_) => Cow::Owned(s),
+            Cow::Owned(replaced) => Cow::Owned(replaced),
+        },
     }
-    result
 }
 
-fn redact_assignments(text: &str, anchors: &Regex) -> String {
+#[inline]
+fn has_colon_or_eq(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| b == b':' || b == b'=')
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], lower_needle: &[u8]) -> bool {
+    haystack
+        .windows(lower_needle.len())
+        .any(|w| w.iter().zip(lower_needle).all(|(&h, &n)| h.to_ascii_lowercase() == n))
+}
+
+#[inline]
+fn has_auth_or_cookie_hint(bytes: &[u8]) -> bool {
+    bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"cookie") || w.eq_ignore_ascii_case(b"author"))
+}
+
+#[inline]
+fn has_api_token_hint(bytes: &[u8]) -> bool {
+    bytes
+        .windows(2)
+        .any(|w| matches!(w, b"sk" | b"pk" | b"rk" | b"gh" | b"gi" | b"xo" | b"AK" | b"AS"))
+}
+
+#[inline]
+fn is_opaque_blob_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'_' | b'=' | b'-')
+}
+
+fn replace_opaque_blobs<'a>(current: Cow<'a, str>) -> Cow<'a, str> {
+    let bytes = current.as_bytes();
+    if bytes.len() < 48 {
+        return current;
+    }
+    let mut i = 0;
+    let mut out: Option<String> = None;
+    let mut copied = 0;
+    while let Some(&b) = bytes.get(i) {
+        if !is_opaque_blob_byte(b) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while bytes.get(i).copied().is_some_and(is_opaque_blob_byte) {
+            i += 1;
+        }
+        if i - start >= 48 {
+            let buf = out.get_or_insert_with(|| String::with_capacity(bytes.len()));
+            buf.push_str(current.get(copied..start).unwrap_or_default());
+            buf.push_str("<blob>");
+            copied = i;
+        }
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(current.get(copied..).unwrap_or_default());
+            Cow::Owned(buf)
+        }
+        None => current,
+    }
+}
+
+fn replace_ranges<'a>(text: Cow<'a, str>, ranges: &[(usize, usize)]) -> Cow<'a, str> {
+    if ranges.is_empty() {
+        return text;
+    }
+    let s = text.as_ref();
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for &(start, end) in ranges {
+        out.push_str(s.get(last..start).unwrap_or_default());
+        out.push_str("<redacted>");
+        last = end;
+    }
+    out.push_str(s.get(last..).unwrap_or_default());
+    Cow::Owned(out)
+}
+
+fn redact_assignments<'a>(text: Cow<'a, str>, anchors: &Regex) -> Cow<'a, str> {
     let mut ranges = Vec::new();
     let mut covered_until = 0;
-    for captures in anchors.captures_iter(text) {
-        let Some(whole) = captures.get(0) else { continue };
-        if whole.start() < covered_until {
-            continue;
+    {
+        let s = text.as_ref();
+        for captures in anchors.captures_iter(s) {
+            let Some(whole) = captures.get(0) else { continue };
+            if whole.start() < covered_until {
+                continue;
+            }
+            let Some(key) = captures.get(1) else { continue };
+            if !is_sensitive_assignment_key(key.as_str()) {
+                continue;
+            }
+            let value_start = whole.end();
+            let value_end = assignment_value_end(s.as_bytes(), value_start);
+            ranges.push((value_start, value_end));
+            covered_until = value_end;
         }
-        let Some(key) = captures.get(1) else { continue };
-        if !is_sensitive_assignment_key(key.as_str()) {
-            continue;
-        }
-        let value_start = whole.end();
-        let value_end = assignment_value_end(text.as_bytes(), value_start);
-        ranges.push((value_start, value_end));
-        covered_until = value_end;
     }
     replace_ranges(text, &ranges)
 }
@@ -242,20 +382,23 @@ pub fn query_assignments(text: &str) -> Vec<(usize, usize)> {
     keys
 }
 
-fn redact_query_assignments(text: &str) -> String {
+fn redact_query_assignments<'a>(text: Cow<'a, str>) -> Cow<'a, str> {
     let mut ranges = Vec::new();
     let mut covered_until = 0;
-    for (start, end) in query_assignments(text) {
-        if !is_sensitive_query_key(text.get(start..end).unwrap_or_default()) {
-            continue;
+    {
+        let s = text.as_ref();
+        for (start, end) in query_assignments(s) {
+            if !is_sensitive_query_key(s.get(start..end).unwrap_or_default()) {
+                continue;
+            }
+            let value_start = end + 1;
+            if value_start < covered_until {
+                continue;
+            }
+            let value_end = query_value_end(s.as_bytes(), value_start);
+            ranges.push((value_start, value_end));
+            covered_until = value_end;
         }
-        let value_start = end + 1;
-        if value_start < covered_until {
-            continue;
-        }
-        let value_end = query_value_end(text.as_bytes(), value_start);
-        ranges.push((value_start, value_end));
-        covered_until = value_end;
     }
     replace_ranges(text, &ranges)
 }

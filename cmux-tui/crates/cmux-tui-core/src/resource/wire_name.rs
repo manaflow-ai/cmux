@@ -215,6 +215,7 @@ impl ResourceOperation {
             Self::StreamCancel => "stream.cancel",
             Self::OriginConfirmationIssue => "origin.confirmation.issue",
             Self::ClosedList => "closed.list",
+            Self::ClosedLookup => "closed.lookup",
             Self::ClosedReopen => "closed.reopen",
             Self::ClosedDelete => "closed.delete",
             Self::SettingsSchema => "settings.schema",

@@ -148,6 +148,8 @@ public nonisolated struct DocumentTitleRule {
     /// A Markdown document's own title: a front-matter `title:`, else its first heading when that is
     /// an H1 (ATX `# T` or setext `T` over `===`). Nil when the first heading is a lower level or
     /// there is none. Fenced code and HTML comments are skipped.
+    private nonisolated static let frontMatterTitleTrimSet = CharacterSet(charactersIn: " \t\"'")
+
     public static func heading(in text: String) -> String? {
         var lines = text.prefix(headLimit).split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.hasSuffix("\r") ? $0.dropLast() : $0 }
@@ -158,7 +160,7 @@ public nonisolated struct DocumentTitleRule {
            let close = lines.prefix(41).dropFirst().firstIndex(where: { ["---", "..."].contains($0.trimmingCharacters(in: .whitespaces)) }) {
             index = close + 1
             if let line = lines[1..<close].first(where: { $0.hasPrefix("title:") }) {
-                let value = clean(String(line.dropFirst(6)).trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'")))
+                let value = clean(String(line.dropFirst(6)).trimmingCharacters(in: Self.frontMatterTitleTrimSet))
                 if !value.isEmpty { return value }
             }
         }
@@ -201,7 +203,8 @@ public nonisolated struct DocumentTitleRule {
                     guard level == 1 else { return nil }
                     var title = rest.trimmingCharacters(in: .whitespaces)
                     // A closing run of #s is not part of the title.
-                    if let closing = title.range(of: #"(^|\s)#+\s*$"#, options: .regularExpression) { title.removeSubrange(closing) }
+                    if let match = Self.closingHashesRegex?.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+                       let closing = Range(match.range, in: title) { title.removeSubrange(closing) }
                     let cleaned = clean(title)
                     return cleaned.isEmpty ? nil : cleaned
                 }
@@ -216,13 +219,18 @@ public nonisolated struct DocumentTitleRule {
         return nil
     }
 
+    private static let closingHashesRegex = try? NSRegularExpression(pattern: #"(^|\s)#+\s*$"#)
+    private static let cleanReplacements: [(NSRegularExpression, String)] = [
+        (#"!?\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"</?[A-Za-z][^>]*>"#, ""), (#"(\*\*|__)(\S(?:.*?\S)?)\1"#, "$2"),
+        (#"(?<![\w*])\*(\S(?:.*?\S)?)\*(?![\w*])"#, "$1"), (#"`([^`]*)`"#, "$1"), (#"\\([!-/:-@\[-`{-~])"#, "$1"),
+    ].compactMap { pattern, template in (try? NSRegularExpression(pattern: pattern)).map { ($0, template) } }
+
     /// A heading's text as a tab shows it: link and image text without their targets, no HTML tags,
     /// paired emphasis or code marks or escapes, one space between words.
     public static func clean(_ text: String) -> String {
         var text = text
-        for (pattern, template) in [(#"!?\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"</?[A-Za-z][^>]*>"#, ""), (#"(\*\*|__)(\S(?:.*?\S)?)\1"#, "$2"),
-                                    (#"(?<![\w*])\*(\S(?:.*?\S)?)\*(?![\w*])"#, "$1"), (#"`([^`]*)`"#, "$1"), (#"\\([!-/:-@\[-`{-~])"#, "$1")] {
-            text = text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+        for (regex, template) in Self.cleanReplacements {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
         }
         text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return text.count > titleLimit ? String(text.prefix(titleLimit)) + "…" : text

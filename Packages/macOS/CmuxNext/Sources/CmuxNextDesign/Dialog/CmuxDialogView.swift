@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesignTokens
+import CmuxNextDesignTokens
 
 /// The one cmux dialog card, drawn by AppKit (dialogs are native chrome: plans/cmux-next/language-layers.md).
 /// The icon leads at the left (the spec's, else the app's for a cmux dialog; a web page's dialog, which names
@@ -294,43 +294,43 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         } else {
             body.setCustomSpacing(CmuxDialogMetrics.buttonsGap, after: body.arrangedSubviews.last ?? title)
         }
+        let main = buttonViews.filter { !$0.isQuiet }
+        let spans = icon != nil && !neutralSheet && (stacked || Self.lineWidth(main) > contentWidth)
+        let foot = spans ? Self.footer() : body, footWidth = spans ? cardWidth - padding * 2 : contentWidth
+        let card = spans ? Self.card(outer, over: foot, padding: padding) : outer
         if stacked {
-            // The default first, the other answers in the spec's order, the cancel answer last (``CmuxDialogSpec/Layout/stacked``).
-            let order: (CmuxDialogButtonView) -> Int = { $0.button.role == .default ? 0 : $0.button.role == .cancel ? 2 : 1 }
-            let stack = buttonViews.enumerated().sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }.map(\.element)
-            Self.fillStack(row, stack, width: contentWidth)
-            body.addArrangedSubview(row)
+            let stack = Self.fillStack(row, buttonViews, width: footWidth)
+            foot.addArrangedSubview(row)
             focusables += stack
             chainKeyViews()
-            finish(outer: outer, padding: padding, cardWidth: cardWidth, trailing: [])
+            finish(outer: card, foot: foot, padding: padding, cardWidth: cardWidth, trailing: [])
             return
         }
-        let main = buttonViews.filter { !$0.isQuiet }
         if neutralSheet {
             Self.fillNeutralButtonRow(row, main, width: contentWidth)
         } else {
-            Self.fillButtonRow(row, main, width: contentWidth)
+            Self.fillButtonRow(row, main, width: footWidth)
         }
-        body.addArrangedSubview(row)
-        row.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+        foot.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalToConstant: footWidth).isActive = true
         // Tab follows what the person sees: left to right on one line, top to bottom when stacked.
         focusables += row.orientation == .vertical ? main.reversed() : main
         let quiet = buttonViews.filter(\.isQuiet)
         if !quiet.isEmpty {
-            let quietRow = Self.quietRow(quiet, width: contentWidth)
-            body.setCustomSpacing(Metrics.space2, after: row)
-            body.addArrangedSubview(quietRow)
+            let quietRow = Self.quietRow(quiet, width: footWidth)
+            foot.setCustomSpacing(Metrics.space2, after: row)
+            foot.addArrangedSubview(quietRow)
             focusables += quiet
         }
         // The check boxes join the focus order after the buttons, as they show.
-        let trailingViews = trailing.flatMap { fieldViews($0, width: contentWidth) }
+        let trailingViews = trailing.flatMap { fieldViews($0, width: footWidth) }
         chainKeyViews()
-        finish(outer: outer, padding: padding, cardWidth: cardWidth, trailing: trailingViews)
+        finish(outer: card, foot: foot, padding: padding, cardWidth: cardWidth, trailing: trailingViews)
     }
 
     /// Adds `trailing` (a safe-default dialog's check boxes) under the buttons and puts the card on its glass.
-    private func finish(outer: NSStackView, padding: CGFloat, cardWidth: CGFloat, trailing: [NSView]) {
-        for view in trailing { body.addArrangedSubview(view) }
+    private func finish(outer: NSStackView, foot: NSStackView, padding: CGFloat, cardWidth: CGFloat, trailing: [NSView]) {
+        for view in trailing { foot.addArrangedSubview(view) }
         // A horizontal stack aligned to the top keeps its top inset but not its bottom one: hold each arranged
         // view above it, or the buttons sit on the card's bottom edge.
         for view in outer.arrangedSubviews {

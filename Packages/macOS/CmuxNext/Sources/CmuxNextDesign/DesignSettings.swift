@@ -138,6 +138,8 @@ public final class DesignSettings {
     private static func cssNumber(_ value: Double) -> String { String(format: "%g", value) }
     /// `agentPane.zoom`, the focused agent chat's own display scale.
     public var agentPaneZoom: CGFloat = 1
+    /// `home.chiefZoom`, the Chief transcript's own display scale.
+    public var chiefZoom: CGFloat = 1
     /// `ui.animationSpeed`: how fast chrome animates (see `Motion`). A change posts
     /// `Motion.speedDidChange` and tells `motionChanges`, for hosts outside Observation (a video
     /// wallpaper's player).
@@ -171,13 +173,12 @@ public final class DesignSettings {
     /// read it resolved through `ColorTransition.current`). Web pages take a new value with their
     /// next theme payload.
     public var colorTransition = ColorTransition()
-    /// `appearance.inactiveWindowDim`: how much more of the theme color covers a window that is
-    /// not key (``WindowMaterialView``); 0, the default, keeps its look. Posts
-    /// `WindowMaterialView.inactiveDimDidChange`.
+    /// Only windows displaying material need updates to `appearance.inactiveWindowDim`.
+    let dimFollowers = NSHashTable<WindowKeyFamily>.weakObjects()
     public var inactiveWindowDim = 0.0 {
         didSet {
             guard inactiveWindowDim != oldValue else { return }
-            NotificationCenter.default.post(name: WindowMaterialView.inactiveDimDidChange, object: nil)
+            for family in dimFollowers.allObjects { family.inactiveDimChanged() }
         }
     }
     /// `appearance.agentGlow`: the backdrop answers the agents (``BackdropAgentGlow``). Off by
@@ -537,7 +538,7 @@ public final class DesignSettings {
 
     public func setOverride(_ key: MetricKey, _ value: CGFloat?) {
         guard let value else {
-            overrides[key] = nil
+            if overrides[key] != nil { overrides[key] = nil }
             return
         }
         let range = Self.allowedRange(key)

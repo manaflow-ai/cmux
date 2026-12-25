@@ -1,0 +1,197 @@
+import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
+// Clips Monaco's scrolling code (`.lines-content`) and gutter (`.margin`) directly below the
+// active `.sticky-widget` header instead of painting an opaque slab behind `.sticky-widget`.
+// That keeps the editor's glass/wallpaper backdrop seamless through the sticky header while
+// guaranteeing scrolling lines underneath never bleed through and double-print on pinned scopes.
+//
+// Pass `editor.getContainerDomNode()` (or a `.monaco-editor` node): Monaco does not create its
+// `.monaco-editor` / `.overflow-guard` View DOM until `setModel(...)` runs (and recreates it on
+// model switches), and scrolls `.margin` and `.lines-content` by writing inline
+// `style.top = "-<adjustedScrollTop>px"` inside `View._renderNow()` (on rAF). Watching `style`
+// mutations fires as a microtask in the same frame before paint, reads only inline `style.top`
+// (zero layout reflow), and disconnects the scroll observer whenever `stickyHeight === 0`.
+
+function parsePx(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Computes the `clip-path` top inset in an element's own coordinate box so viewport pixels
+ * `[0, stickyHeightPx)` are hidden while `[stickyHeightPx, ∞)` remain visible.
+ */
+export function stickyClipInsetTop(elementTopPx: number, stickyHeightPx: number): number {
+  if (!(stickyHeightPx > 0)) return 0;
+  return Math.max(0, -elementTopPx + stickyHeightPx);
+}
+
+/**
+ * Installs seamless sticky-scroll backing clipping on a Monaco container (`editor.getContainerDomNode()`)
+ * or `.monaco-editor` root element. Handles lazy view creation (`model: null` -> `setModel`) and
+ * model swaps cleanly. Returns a cleanup function that disconnects all observers and clears inline
+ * clip styles.
+ */
+export function installStickyScrollClip(hostDom: HTMLElement | null): () => void {
+  if (!hostDom) return () => {};
+
+  let editorEl: HTMLElement | null = null;
+  let margin: HTMLElement | null = null;
+  let linesContent: HTMLElement | null = null;
+  let overlayWidgets: HTMLElement | null = null;
+  let stickyWidget: HTMLElement | null = null;
+  let stickyHeight = 0;
+  let scrollObserved = false;
+  let lastMarginClip = "";
+  let lastLinesClip = "";
+
+  const applyClipTo = (el: HTMLElement | null, last: string): string => {
+    if (!el) return "";
+    if (stickyHeight <= 0) {
+      if (last !== "") el.style.clipPath = "";
+      return "";
+    }
+    const insetTop = stickyClipInsetTop(parsePx(el.style.top), stickyHeight);
+    const next = `inset(${insetTop}px 0 0 0)`;
+    if (next !== last) el.style.clipPath = next;
+    return next;
+  };
+
+  const applyClips = () => {
+    lastMarginClip = applyClipTo(margin, lastMarginClip);
+    lastLinesClip = applyClipTo(linesContent, lastLinesClip);
+  };
+
+  const scrollObserver =
+    typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          if (stickyHeight <= 0) return;
+          applyClips();
+        })
+      : null;
+
+  const setScrollObserved = (active: boolean) => {
+    if (!scrollObserver) return;
+    if (!active) {
+      if (scrollObserved) {
+        scrollObserver.disconnect();
+        scrollObserved = false;
+      }
+      return;
+    }
+    if (scrollObserved) return;
+    scrollObserved = true;
+    if (margin) scrollObserver.observe(margin, { attributes: true, attributeFilter: ["style"] });
+    if (linesContent) scrollObserver.observe(linesContent, { attributes: true, attributeFilter: ["style"] });
+  };
+
+  const measureStickyHeight = (): number => {
+    if (!stickyWidget || !stickyWidget.isConnected || stickyWidget.style.display === "none") return 0;
+    const styleHeight = parsePx(stickyWidget.style.height);
+    if (styleHeight <= 0) return 0;
+    const rectHeight = stickyWidget.getBoundingClientRect().height;
+    return rectHeight > 0 ? Math.ceil(rectHeight) : styleHeight;
+  };
+
+  const syncStickyHeight = () => {
+    const nextHeight = measureStickyHeight();
+    if (nextHeight !== stickyHeight) {
+      stickyHeight = nextHeight;
+      editorEl?.style.setProperty("--cmux-sticky-height", `${stickyHeight}px`);
+      setScrollObserved(stickyHeight > 0);
+    }
+    applyClips();
+  };
+
+  const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(syncStickyHeight) : null;
+  const stickyResizeObserver = createSharedResizeObserver(syncStickyHeight);
+
+  const bindStickyWidget = () => {
+    const found =
+      overlayWidgets?.querySelector<HTMLElement>(":scope > .sticky-widget") ??
+      editorEl?.querySelector<HTMLElement>(".sticky-widget") ??
+      null;
+    if (found === stickyWidget) {
+      syncStickyHeight();
+      return;
+    }
+    stickyStyleObserver?.disconnect();
+    stickyResizeObserver?.disconnect();
+    stickyWidget = found;
+    if (stickyWidget) {
+      stickyStyleObserver?.observe(stickyWidget, { attributes: true, attributeFilter: ["style", "class"] });
+      stickyResizeObserver?.observe(stickyWidget);
+    }
+    syncStickyHeight();
+  };
+
+  const overlayObserver = typeof MutationObserver === "function" ? new MutationObserver(bindStickyWidget) : null;
+  const editorObserver = typeof MutationObserver === "function" ? new MutationObserver(() => bindView()) : null;
+
+  const resolveEditorEl = (): HTMLElement | null =>
+    hostDom.classList.contains("monaco-editor")
+      ? hostDom
+      : hostDom.querySelector<HTMLElement>(":scope > .monaco-editor");
+
+  const bindView = () => {
+    const nextEditor = resolveEditorEl();
+    const nextMargin = nextEditor?.querySelector<HTMLElement>(":scope > .overflow-guard > .margin") ?? null;
+    const nextLines =
+      nextEditor?.querySelector<HTMLElement>(
+        ":scope > .overflow-guard > .monaco-scrollable-element > .lines-content",
+      ) ?? null;
+    const nextOverlay = nextEditor?.querySelector<HTMLElement>(":scope > .overflow-guard > .overlayWidgets") ?? null;
+    if (
+      nextEditor === editorEl &&
+      nextMargin === margin &&
+      nextLines === linesContent &&
+      nextOverlay === overlayWidgets
+    ) {
+      bindStickyWidget();
+      return;
+    }
+    setScrollObserved(false);
+    overlayObserver?.disconnect();
+    stickyStyleObserver?.disconnect();
+    stickyResizeObserver?.disconnect();
+    if (nextEditor !== editorEl) {
+      editorObserver?.disconnect();
+      editorEl?.style.removeProperty("--cmux-sticky-height");
+    }
+    if (margin && lastMarginClip !== "") margin.style.clipPath = "";
+    if (linesContent && lastLinesClip !== "") linesContent.style.clipPath = "";
+    lastMarginClip = "";
+    lastLinesClip = "";
+    stickyWidget = null;
+    stickyHeight = 0;
+    editorEl = nextEditor;
+    margin = nextMargin;
+    linesContent = nextLines;
+    overlayWidgets = nextOverlay;
+    if (editorEl) {
+      editorEl.style.setProperty("--cmux-sticky-height", "0px");
+      if (editorEl !== hostDom) editorObserver?.observe(editorEl, { childList: true });
+    }
+    if (overlayObserver && overlayWidgets) {
+      overlayObserver.observe(overlayWidgets, { childList: true });
+    }
+    bindStickyWidget();
+    if (stickyHeight > 0) setScrollObserved(true);
+  };
+
+  const hostObserver = typeof MutationObserver === "function" ? new MutationObserver(bindView) : null;
+  hostObserver?.observe(hostDom, { childList: true });
+
+  bindView();
+
+  return () => {
+    hostObserver?.disconnect();
+    editorObserver?.disconnect();
+    overlayObserver?.disconnect();
+    stickyStyleObserver?.disconnect();
+    stickyResizeObserver?.disconnect();
+    scrollObserver?.disconnect();
+    if (margin) margin.style.clipPath = "";
+    if (linesContent) linesContent.style.clipPath = "";
+    editorEl?.style.removeProperty("--cmux-sticky-height");
+  };
+}

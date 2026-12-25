@@ -55,9 +55,16 @@ import Testing
 
         let album = MockBrowserEngine(kind: .cef).makeMockTab(
             BrowserTabConfiguration(initialURL: URL(string: "https://open.example/album/1")))
+        let liveTab = TabFaviconLiveTab(
+            readFavicon: { [weak album] in album?.favicon },
+            keepsOrigin: { true },
+            fetch: { [weak album] url -> NSImage?? in
+                guard let album else { return nil }
+                return .some(await album.fetchFavicon(url))
+            })
         let mapsAgain = MapsAgain()
         withObservationTracking {
-            #expect(store.image(for: Self.address, profile: .default, tab: album) == nil, "the album's icon is not loaded yet")
+            #expect(store.image(for: Self.address, profile: .default, tab: liveTab) == nil, "the album's icon is not loaded yet")
         } onChange: {
             mapsAgain.fire()
         }
@@ -67,7 +74,7 @@ import Testing
         album.favicon = loader.cached
         await loader.until { mapsAgain.fired }
         #expect(mapsAgain.fired, "the album's row maps again when its page loads the icon")
-        #expect(store.image(for: Self.address, profile: .default, tab: album) != nil, "the icon shows instead of the globe")
+        #expect(store.image(for: Self.address, profile: .default, tab: liveTab) != nil, "the icon shows instead of the globe")
         #expect(loader.calls == 1, "no second fetch: the page's own icon is used")
     }
 
@@ -127,7 +134,7 @@ private nonisolated final class MapsAgain: Sendable {
 }
 
 /// Fails until `succeeds`, then answers a 1x1 icon.
-@MainActor private final class FlakyLoader: BrowserFaviconLoading {
+@MainActor private final class FlakyLoader: TabFaviconLoading {
     var calls = 0
     var succeeds = false
     /// What the shared cache holds (an icon a tab fetched itself).

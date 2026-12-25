@@ -8,6 +8,9 @@ job = "linux"
 tier = "push"
 # Its cargo build takes every core; 40 minutes is a cold debug build of both binaries and the two pairs.
 alone = true
+# reuse = false: --old shipped downloads the live shipped NEXT nightly from files.cmux.com,
+# so the verdict changes when a new nightly ships even on an identical repo tree.
+reuse = false
 timeout = 2400
 title = "acpmux and cmux n/n-1"
 about = "the shipped NEXT nightly's acpmux answers this tree's cmux, and this tree's acpmux answers the nightly's cmux, one prompt each"

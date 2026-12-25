@@ -55,3 +55,9 @@ public final class BrowserEntry {
         BrowserTabRetirement(tab: tab, state: state).retire()
     }
 }
+
+extension BrowserEntry: BrowserLiveTabEntry {
+    public var egressChromeState: any BrowserEgressChromeState { state }
+}
+
+extension BrowserChromeTabState: BrowserEgressChromeState {}

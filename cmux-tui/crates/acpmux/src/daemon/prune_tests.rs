@@ -194,3 +194,72 @@ fn clear_removes_only_the_socket_and_pid_file_under_the_lock() {
     assert!(!home.join("acpmux.sock").exists() && !home.join("daemon.pid").exists());
     assert!(home.join("daemon.lock").exists() && home.join("keep.json").exists());
 }
+
+#[test]
+fn prune_home_artifacts_removes_stale_unlocked_bg_locks_dead_socks_and_ssh_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+
+    // 1. Stale unlocked bg lock + dead sibling socket.
+    let stale_lock = home.join("acpmux.bg-aaaaaaaaaaaa.lock");
+    let stale_sock = home.join("acpmux.bg-aaaaaaaaaaaa.sock");
+    std::fs::write(&stale_lock, b"").unwrap();
+    let stale_listener = std::os::unix::net::UnixListener::bind(&stale_sock).unwrap();
+    drop(stale_listener);
+
+    // 2. Live locked bg lock + live sibling socket: must never be pruned.
+    let live_lock = home.join("acpmux.bg-bbbbbbbbbbbb.lock");
+    let live_sock = home.join("acpmux.bg-bbbbbbbbbbbb.sock");
+    std::fs::write(&live_lock, b"").unwrap();
+    let _live_listener = std::os::unix::net::UnixListener::bind(&live_sock).unwrap();
+    let live_file = std::fs::File::open(&live_lock).unwrap();
+    let _held =
+        cmux_file_lock::FileLock::try_take(live_file, cmux_file_lock::Kind::Exclusive).unwrap();
+
+    // 3. Orphaned dead bg socket with no lock file.
+    let orphan_sock = home.join("acpmux.bg-cccccccccccc.sock");
+    let orphan_listener = std::os::unix::net::UnixListener::bind(&orphan_sock).unwrap();
+    drop(orphan_listener);
+
+    // 4. Expired ssh-ls-cache entry under this home.
+    let cache_dir = home.join(crate::ls_ssh::CACHE_DIR);
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache_file = cache_dir.join(format!("{:064x}", 1usize));
+    std::fs::write(&cache_file, b"stale").unwrap();
+
+    // 5. Unrelated file: never touched.
+    let keep = home.join("config.json");
+    std::fs::write(&keep, b"{}").unwrap();
+
+    // Young pass (`now` right after creation): nothing is old enough to prune.
+    let young = artifacts::prune_home(home, SystemTime::now(), artifacts::BG_STALE_AFTER, true);
+    assert!(!young.any_stale() && !young.any_removed(), "{young:?}");
+    assert!(
+        stale_lock.exists() && stale_sock.exists() && orphan_sock.exists() && cache_file.exists()
+    );
+
+    // Advance synthetic `now` past both `BG_STALE_AFTER` and `CACHE_PRUNE_AFTER`.
+    let future = SystemTime::now()
+        + artifacts::BG_STALE_AFTER.max(crate::ls_ssh::CACHE_PRUNE_AFTER)
+        + Duration::from_secs(60);
+
+    // Dry run reports counts without deleting.
+    let dry = artifacts::prune_home(home, future, artifacts::BG_STALE_AFTER, false);
+    assert_eq!(dry.bg_locks_stale, 1);
+    assert_eq!(dry.bg_socks_stale, 2);
+    assert_eq!(dry.ssh_cache_stale, 1);
+    assert!(!dry.any_removed());
+    assert!(
+        stale_lock.exists() && stale_sock.exists() && orphan_sock.exists() && cache_file.exists()
+    );
+
+    // Apply removes stale unlocked lock, both dead sockets, and the expired ssh-ls-cache entry.
+    let applied = artifacts::prune_home(home, future, artifacts::BG_STALE_AFTER, true);
+    assert_eq!(applied.bg_locks_removed, 1);
+    assert_eq!(applied.bg_socks_removed, 2);
+    assert_eq!(applied.ssh_cache_removed, 1);
+    assert!(!stale_lock.exists() && !stale_sock.exists() && !orphan_sock.exists());
+    assert!(!cache_file.exists());
+    assert!(live_lock.exists() && live_sock.exists(), "live supervisor files stay");
+    assert!(keep.exists(), "unrelated files stay");
+}

@@ -6,11 +6,16 @@ guard_step_inputs.py or run_ci_guards.py --affected: python3 tests/test_guard_st
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import multiprocessing
+import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
@@ -362,15 +367,75 @@ class GuardStepInputs(unittest.TestCase):
         self.assertEqual(files, ["tests/test_a.py"])
 
     def test_every_real_guard_step_gets_a_verdict(self):
+        global _GUARD_STEP_TREE
         tree = g.Tree()
         steps = g.guard_steps()
         self.assertGreater(len(steps), 100)
-        selectable = [s for s in steps if not g.inputs_of(tree, s).whole]
+        if (
+            os.environ.get("TEST_GUARD_STEP_INPUTS_SERIAL") != "1"
+            and _available_cpus() > 1
+            and threading.active_count() == 1
+            and not multiprocessing.current_process().daemon
+            and hasattr(os, "fork")
+        ):
+            workers = min(len(steps), min(_available_cpus(), 8))
+            _GUARD_STEP_TREE = tree
+            try:
+                with _managed_fork_pool(workers) as pool:
+                    wholes = pool.map(_guard_step_is_whole, steps, chunksize=4)
+            finally:
+                _GUARD_STEP_TREE = None
+            selectable = [s for s, is_whole in zip(steps, wholes) if not is_whole]
+        else:
+            selectable = [s for s in steps if not g.inputs_of(tree, s).whole]
         self.assertGreater(len(selectable), 50)
         # A change to a test file runs that test's step.
         name, run, working_directory, *_ = selectable[0]
         files, _ = g.command_files(run, working_directory)
         self.assertIn(name, g.select(tree, [selectable[0]], [files[0]]))
+
+
+_GUARD_STEP_TREE = None
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = pathlib.Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, quota // period))
+    except (OSError, ValueError):
+        try:
+            q = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            p = int(pathlib.Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if q > 0 and p > 0:
+                cpus = min(cpus, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: reaps terminated fork workers
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: reaps finished fork workers
+
+
+def _guard_step_is_whole(step) -> bool:
+    return bool(g.inputs_of(_GUARD_STEP_TREE, step).whole)
 
 
 if __name__ == "__main__":

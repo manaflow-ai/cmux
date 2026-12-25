@@ -44,8 +44,13 @@ SINGLE_ITEM_GUARD_RE = re.compile(
 )
 
 
+_NON_NL_RE = re.compile(r"[^\n]")
+
+
 def _strip_cfg_test_blocks(masked: str) -> str:
-    chars = list(masked)
+    if "cfg" not in masked or "test" not in masked:
+        return masked
+    spans: list[tuple[int, int]] = []
     for m in CFG_TEST_RE.finditer(masked):
         ob = masked.find("{", m.end())
         semi = masked.find(";", m.end())
@@ -56,14 +61,27 @@ def _strip_cfg_test_blocks(masked: str) -> str:
         cb = find_matching_delimiter(masked, ob, "{", "}")
         if cb == -1:
             continue
-        for i in range(m.start(), cb + 1):
-            if chars[i] != "\n":
-                chars[i] = " "
-    return "".join(chars)
+        spans.append((m.start(), cb + 1))
+    if not spans:
+        return masked
+    spans.sort()
+    out: list[str] = []
+    pos = 0
+    for s, e in spans:
+        if s > pos:
+            out.append(masked[pos:s])
+        if e > pos:
+            start = max(pos, s)
+            seg = masked[start:e]
+            out.append(" " * len(seg) if "\n" not in seg else _NON_NL_RE.sub(" ", seg))
+            pos = e
+    if pos < len(masked):
+        out.append(masked[pos:])
+    return "".join(out)
 
 
 def _scan_build_rs(rel: str, masked: str) -> list[Finding]:
-    if not rel.endswith("/build.rs") and rel != "build.rs":
+    if (not rel.endswith("/build.rs") and rel != "build.rs") or "fs::write" not in masked:
         return []
     helper_spans: list[tuple[int, int]] = []
     for hm in WRITE_HELPER_FN_RE.finditer(masked):
@@ -95,6 +113,8 @@ def _scan_build_rs(rel: str, masked: str) -> list[Finding]:
 
 
 def _scan_vec_remove_zero(rel: str, masked: str) -> list[Finding]:
+    if ".remove" not in masked:
+        return []
     prod = _strip_cfg_test_blocks(masked)
     spec = RULE_BY_ID["rust-vec-remove-zero"]
     findings: list[Finding] = []
@@ -131,5 +151,5 @@ PACK = DoctorPack(
     rules=RULES,
     scan_file=scan_file,
     prefilter_pattern=r"fs::write|\.remove\([ \t]*0",
-    should_scan_raw=lambda rel, raw: rel.endswith("/build.rs") or rel == "build.rs" or ".remove(" in raw,
+    should_scan_raw=lambda rel, raw: ((rel.endswith("/build.rs") or rel == "build.rs") and "fs::write" in raw) or ".remove" in raw,
 )

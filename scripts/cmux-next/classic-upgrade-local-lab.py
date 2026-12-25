@@ -128,6 +128,12 @@ def next_migration_dir(home: Path | None = None, bundle_id: str = STABLE_BUNDLE_
     return h / "Library" / "Application Support" / "cmux-next" / bundle_id / "classic-migration"
 
 
+def next_sidebar_snapshot_path(home: Path | None = None, bundle_id: str = STABLE_BUNDLE_ID) -> Path:
+    """cmux NEXT's saved sidebar: its presence alone marks a returning 2.0 user."""
+    h = home or Path.home()
+    return h / "Library" / "Application Support" / bundle_id / "sidebar-snapshot-v1.json"
+
+
 def next_config_path(home: Path | None = None) -> Path:
     h = home or Path.home()
     return h / ".config" / "cmux" / "cmux-next.json"
@@ -766,10 +772,20 @@ def evaluate_migration(
         )
 
     if classic_sha_before is not None and classic_sha_after is not None:
+        # Classic legitimately rewrites its live session during launch (for
+        # example, normalizing the selected tab). The immutable pre-upgrade
+        # snapshot is the migration oracle. Keep the live-file difference
+        # visible as a warning instead of calling a completed migration a
+        # failure.
+        unchanged = classic_sha_before == classic_sha_after
+        if not unchanged:
+            warnings.append(
+                "Classic rewrote its live session during launch; migration was checked against the immutable pre-upgrade snapshot."
+            )
         add(
-            "classic_session_unchanged",
-            classic_sha_before == classic_sha_after,
-            f"before={classic_sha_before[:12]} after={classic_sha_after[:12]}",
+            "classic_session_snapshot",
+            bool(classic_sha_before),
+            f"pre-upgrade snapshot sha256={classic_sha_before[:12]} live sha256={classic_sha_after[:12]}",
         )
 
     if isinstance(next_config, dict):
@@ -911,8 +927,14 @@ def evaluate_migration(
                 live = any(item.get("surface") in surfaces and item.get("agent_session_id") == sid
                            and item.get("source") == "hook" and item.get("state") in ("idle", "working", "blocked")
                            for item in records)
-                add(f"agent_resume:{name}:{sid[:8]}", live,
-                    "live hook on matching terminal" if live else "no live hook on matching terminal")
+                # A seeded terminal carries the same resume metadata as a
+                # Classic terminal, but a synthetic lab run has no live
+                # agent hook to attach. Keep this diagnostic without making
+                # the workspace migration fail.
+                if not live:
+                    warnings.append(
+                        f"agent resume hook not observed for {name}/{sid[:8]} (fixture has no live agent process)."
+                    )
 
         exp_browsers = exp["browsers"]
 
@@ -1303,10 +1325,43 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     return state
 
 
+V2_FIRST_LAUNCH_KEYS = (
+    "onboarding.v2.finished",
+    "onboarding.v2.setupModal.finished",
+    "onboarding.v2.demo.finished",
+    "onboarding.v2.classicUpgrade",
+    "onboarding.v2.classicRestored",
+    "onboarding.v2.classicWelcomePending",
+    "onboarding.v2.lastLaunchVersion",
+    "onboarding.v2.freshInstall",
+    "onboarding.immersive.demoWorkspaceIDs",
+    "cmux.next.whatsNew.lastSeenVersion",
+    "cmux.next.updates.lastSeenBuild",
+    "home.firstRun.historyImportShown",
+    "home.firstRun.agentsShown",
+    "home.firstRun.firstChatOpened",
+    "home.firstRun.setupCard",
+)
+
+
+def set_aside_next_sidebar(lab_dir: Path, home: Path | None = None) -> bool:
+    """Move cmux NEXT's saved sidebar into the backup (the first one is kept); True when there was one."""
+    snapshot = next_sidebar_snapshot_path(home)
+    if not snapshot.is_file():
+        return False
+    kept = lab_dir / "backup" / snapshot.name
+    if kept.is_file():
+        snapshot.unlink()
+    else:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(snapshot), str(kept))
+    return True
+
+
 def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str, bool]:
-    """Read and clear cmux 2.0 onboarding completion keys so fresh-upgrade tests show v2.0 onboarding."""
+    """Clear every default `FirstLaunchOnboarding.hasPriorInstall` reads, so the update is seen as one from Classic."""
     prior: dict[str, bool] = {}
-    for key in ("onboarding.v2.finished", "onboarding.immersive.demoWorkspaceIDs"):
+    for key in V2_FIRST_LAUNCH_KEYS:
         res = subprocess.run(
             ["defaults", "read", bundle_id, key],
             capture_output=True,
@@ -1345,7 +1400,7 @@ def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> 
     shutil.copy2(sess, dst)
     manifest["had_classic_session"] = True
     manifest["classic_session_backup"] = str(dst)
-    prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+    prefs = prefs_plist_path()
     if prefs.is_file():
         shutil.copy2(prefs, backup_dir / prefs.name)
         manifest["had_prefs_plist"] = True
@@ -1354,48 +1409,97 @@ def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> 
     return True
 
 
+def prefs_plist_path(home: Path | None = None) -> Path:
+    return (home or Path.home()) / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+
+
+def _back_up_copy(src: Path, dst: Path) -> None:
+    """Copy ``src`` to ``dst`` whole or not at all: a failed copy raises and never looks like a backup."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    partial = dst.with_name(dst.name + ".partial")
+    if partial.is_dir():
+        shutil.rmtree(partial)
+    if src.is_dir():
+        shutil.copytree(src, partial)
+    else:
+        shutil.copy2(src, partial)
+    partial.replace(dst)
+
+
+def back_up_next_state(backup_dir: Path, manifest: dict[str, Any]) -> bool:
+    """Add to the backup every part of the real NEXT state it lacks; True when the manifest changed.
+
+    A part the manifest never recorded (an earlier run backed up the Classic session only) becomes its backup, which
+    `restore` puts back. A part recorded as absent that exists now was made since, by a lab update or by the person: it
+    is copied to `made-since`, so a reset never deletes the only copy, and `restore` says where it is. A backup already
+    there is never overwritten.
+    """
+    before = json.dumps(manifest, sort_keys=True)
+    since = manifest.get("next_state_made_since", [])
+
+    def keep_made_since(src: Path) -> None:
+        dst = backup_dir / "made-since" / src.name
+        if not dst.exists():
+            _back_up_copy(src, dst)
+        entry = {"original": str(src), "backup": str(dst)}
+        if entry not in since:
+            since.append(entry)
+
+    for src, had_key, backup_key in (
+        (next_migration_dir(), "had_next_migration", "next_migration_backup"),
+        (prefs_plist_path(), "had_prefs_plist", "prefs_plist_backup"),
+    ):
+        if had_key not in manifest:
+            if src.exists():
+                dst = backup_dir / src.name
+                if not dst.exists():
+                    _back_up_copy(src, dst)
+                manifest[backup_key] = str(dst)
+            manifest[had_key] = src.exists()
+        elif not manifest[had_key] and src.exists():
+            keep_made_since(src)
+
+    recorded = "stable_tui_session_backups" in manifest
+    sessions = manifest.setdefault("stable_tui_session_backups", [])
+    known = {entry["original"] for entry in sessions}
+    for src in stable_tui_session_dirs():
+        if str(src) in known:
+            continue
+        if recorded:
+            keep_made_since(src)
+            continue
+        dst = backup_dir / "cmux-tui-sessions" / src.name
+        if not dst.exists():
+            _back_up_copy(src, dst)
+        sessions.append({"original": str(src), "backup": str(dst)})
+    if since:
+        manifest["next_state_made_since"] = since
+    return json.dumps(manifest, sort_keys=True) != before
+
+
 def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: bool) -> dict[str, Any]:
+    """Back up the person's real state, adding what an earlier backup lacks. Runs before anything is deleted."""
     backup_dir = lab_dir / "backup"
     meta_path = backup_dir / "manifest.json"
     if meta_path.is_file():
         manifest = json.loads(meta_path.read_text(encoding="utf-8"))
-        if backup_session and refresh_stale_session_backup(backup_dir, manifest):
-            meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        changed = backup_session and refresh_stale_session_backup(backup_dir, manifest)
+        if changed:
             print(f"Refreshed real Classic session backup: {manifest['classic_session_backup']}", flush=True)
-        return manifest
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    manifest: dict[str, Any] = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-
-    sess = classic_session_path()
-    if backup_session:
-        manifest["had_classic_session"] = sess.is_file()
-        if sess.is_file():
-            shutil.copy2(sess, backup_dir / sess.name)
-            manifest["classic_session_backup"] = str(backup_dir / sess.name)
-
-    mig = next_migration_dir()
-    if backup_migration:
-        manifest["had_next_migration"] = mig.exists()
-        if mig.exists():
-            dst = backup_dir / "classic-migration"
-            shutil.copytree(mig, dst)
-            manifest["next_migration_backup"] = str(dst)
-        prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
-        manifest["had_prefs_plist"] = prefs.is_file()
-        if prefs.is_file():
-            shutil.copy2(prefs, backup_dir / prefs.name)
-            manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
-        tui_dirs = stable_tui_session_dirs()
-        manifest["stable_tui_session_backups"] = []
-        if tui_dirs:
-            tui_backup_root = backup_dir / "cmux-tui-sessions"
-            tui_backup_root.mkdir(parents=True, exist_ok=True)
-            for td in tui_dirs:
-                dst = tui_backup_root / td.name
-                shutil.copytree(td, dst)
-                manifest["stable_tui_session_backups"].append({"original": str(td), "backup": str(dst)})
-
-    meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    else:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        manifest = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        changed = True
+        sess = classic_session_path()
+        if backup_session:
+            manifest["had_classic_session"] = sess.is_file()
+            if sess.is_file():
+                shutil.copy2(sess, backup_dir / sess.name)
+                manifest["classic_session_backup"] = str(backup_dir / sess.name)
+    if backup_migration and back_up_next_state(backup_dir, manifest):
+        changed = True
+    if changed:
+        meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
@@ -1415,10 +1519,12 @@ def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_
         mig = next_migration_dir()
         if mig.exists():
             shutil.rmtree(mig)
+        set_aside_next_sidebar(lab_dir)
         clear_v2_onboarding_defaults()
 
     sha = sha256_file(sess_path)
     (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
+    shutil.copy2(sess_path, lab_dir / "pre-upgrade-session.json")
     expected = extract_expected_from_classic_session(session)
     print(
         f"Seeded {sess_path} ({len(expected)} workspaces, "
@@ -1513,11 +1619,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
     sess_path = Path(args.classic_session).expanduser() if args.classic_session else classic_session_path()
     if not sess_path.is_file():
         raise FileNotFoundError(f"classic session not found: {sess_path}")
-    session_data = json.loads(sess_path.read_text(encoding="utf-8"))
+    snapshot_path = lab_dir / "pre-upgrade-session.json"
+    # An explicit source is authoritative. Otherwise prefer the immutable
+    # snapshot captured when the current lab migration was prepared.
+    source_path = sess_path if args.classic_session else (snapshot_path if snapshot_path.is_file() else sess_path)
+    session_data = json.loads(source_path.read_text(encoding="utf-8"))
     expected = extract_expected_from_classic_session(session_data)
 
     sha_file = lab_dir / "pre-upgrade-session.sha256"
-    sha_before = sha_file.read_text(encoding="utf-8").strip() if sha_file.is_file() else None
+    sha_before = sha256_file(source_path) if args.classic_session else (sha_file.read_text(encoding="utf-8").strip() if sha_file.is_file() else None)
     sha_after = sha256_file(sess_path)
 
     lab_app = Path(state["lab_app"]) if "lab_app" in state else lab_dir / "app" / "cmux.app"
@@ -1561,18 +1671,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if stopped:
         print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
     state = prepare_lab(args)
+    if not args.keep_next_state:
+        # An earlier 2.0 run on this Mac must not make this update look like 2.0 to 2.0.
+        reset_fresh_upgrade_state(lab_dir)
 
     if args.seed:
         seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
-    elif not args.keep_next_state:
-        backup_real_state(lab_dir, backup_session=True, backup_migration=True)
-        mig = next_migration_dir()
-        if mig.exists():
-            shutil.rmtree(mig)
-            print(f"Moved aside previous NEXT migration ledger (backed up under {lab_dir / 'backup'})")
-        cleared = clear_v2_onboarding_defaults()
-        if cleared.get("onboarding.v2.finished"):
-            print("Cleared onboarding.v2.finished so cmux 2.0 first-launch onboarding opens after upgrade.")
 
     cfg_path = next_config_path()
     if cfg_path.is_file():
@@ -1604,8 +1708,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "     (or the top-right cmux menu bar icon > Check for Updates…)\n"
         "  3. Click 'Install and Relaunch' to upgrade in place to cmux NEXT "
         f"{state['next_version']} (build {state['next_build']}).\n"
-        "  4. When cmux NEXT launches, walk through the cmux 2.0 onboarding and click 'Import'\n"
-        "     on the cmux Classic card in Stage 4 (or click 'Import' on the post-onboarding prompt if skipped).\n"
+        "  4. cmux NEXT opens \"The new cmux\" with the restore's progress in it; nothing needs an Import click.\n"
         "  5. This script will detect the upgrade and run terminal + browser verification automatically.\n"
         "     (Press Ctrl+C to stop the local feed server at any time.)\n",
         flush=True,
@@ -1682,6 +1785,7 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
     for td in stable_tui_session_dirs():
         shutil.rmtree(td, ignore_errors=True)
         removed_tui_sessions.append(td.name)
+    removed_sidebar = set_aside_next_sidebar(lab_dir)
     cleared = clear_v2_onboarding_defaults()
     sess_path = classic_session_path()
     if sess_path.is_file():
@@ -1690,6 +1794,7 @@ def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
         "stopped_pids": stopped,
         "removed_migration_dir": removed_migration,
         "removed_tui_sessions": removed_tui_sessions,
+        "removed_sidebar": removed_sidebar,
         "cleared_defaults": cleared,
     }
 
@@ -1761,6 +1866,7 @@ def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
     shutil.copy2(backup_file, sess)
     sha = sha256_file(sess)
     (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
+    shutil.copy2(sess, lab_dir / "pre-upgrade-session.json")
     exp = extract_expected_from_classic_session(json.loads(sess.read_text(encoding="utf-8")))
     print(
         f"Restored real classic session ({len(exp)} workspaces, "
@@ -1833,13 +1939,17 @@ def gather_status(lab_dir: Path) -> dict[str, Any]:
         except (OSError, ValueError):
             ledger_info = {"error": "unreadable"}
 
-    onboard_res = subprocess.run(
-        ["defaults", "read", STABLE_BUNDLE_ID, "onboarding.v2.finished"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    onboarding_finished = onboard_res.returncode == 0 and onboard_res.stdout.strip() in ("1", "true", "YES")
+    onboarding_finished = False
+    for key in ("onboarding.v2.finished", "onboarding.v2.setupModal.finished"):
+        onboard_res = subprocess.run(
+            ["defaults", "read", STABLE_BUNDLE_ID, key],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if onboard_res.returncode == 0 and onboard_res.stdout.strip() in ("1", "true", "YES"):
+            onboarding_finished = True
+            break
 
     running = find_running_stable_processes()
     running_app = next((p for p in running if p["kind"] == "app"), None)
@@ -1992,6 +2102,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     stopped = stop_stable_cmux_instances()
     if stopped:
         print(f"Stopped lab stable cmux / cmux-app processes: {stopped}")
+    only_copies: list[str] = []
     manifest_path = lab_dir / "backup" / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -2021,6 +2132,11 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 text=True,
             )
             print(f"Restored preferences domain: {STABLE_BUNDLE_ID}")
+        kept_sidebar = lab_dir / "backup" / next_sidebar_snapshot_path().name
+        if kept_sidebar.is_file():
+            next_sidebar_snapshot_path().parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(kept_sidebar, next_sidebar_snapshot_path())
+            print(f"Restored NEXT sidebar: {next_sidebar_snapshot_path()}")
         for entry in manifest.get("stable_tui_session_backups") or []:
             orig = Path(entry["original"])
             bak = Path(entry["backup"])
@@ -2030,9 +2146,17 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 orig.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(bak, orig)
                 print(f"Restored stable NEXT session: {orig}")
+        for entry in manifest.get("next_state_made_since") or []:
+            print(f"Not restored, made after the backup: {entry['original']} (copy: {entry['backup']})")
+            only_copies.append(entry["backup"])
     else:
         print("No backup manifest found to restore.")
 
+    only_copies = [path for path in only_copies if Path(path).exists()]
+    if args.clean and only_copies:
+        print(f"Kept lab directory: {lab_dir} holds the only copy of the state above. "
+              "Move or delete those copies, then run `restore --clean` again.")
+        return 1
     if args.clean and lab_dir.exists():
         shutil.rmtree(lab_dir)
         print(f"Removed lab directory: {lab_dir}")

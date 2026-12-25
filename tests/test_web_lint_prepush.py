@@ -7,10 +7,14 @@ BAD), installs the hooks with scripts/install-git-hooks.sh, and pushes to a
 bare `origin` through the real `git push`, so the installed trusted hook copy is
 what runs.
 """
+from __future__ import annotations
+
 import ast
 import atexit
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
+import multiprocessing
 import os
 import re
 from pathlib import Path
@@ -193,56 +197,80 @@ class WebLintPrePushTests(unittest.TestCase):
     # Its root's path is in what git and the install wrote (origin's url, core.hooksPath), and every root is a
     # TemporaryDirectory with the same prefix, so the same length: the copy swaps the old root for the new one in place.
     _fixture_templates = {}
+    _shared_tools_cache = None
 
     def keep_fixture(self):
         template = Path(tempfile.mkdtemp(prefix="cmux-web-lint-template-"))
-        atexit.register(shutil.rmtree, template, True)
-        shutil.copytree(self.root, template / "root", symlinks=True)
-        WebLintPrePushTests._fixture_templates[type(self)] = (template / "root", str(self.root))
-
-    def copy_fixture(self):
-        kept = WebLintPrePushTests._fixture_templates.get(type(self))
-        if kept is None or len(kept[1]) != len(str(self.root)):
-            return False
-        template, old_root = kept
-        old, new = old_root.encode(), str(self.root).encode()
-        shutil.copytree(template, self.root, symlinks=True, dirs_exist_ok=True)
-        for folder, _, files in os.walk(self.root):
+        creator_pid = os.getpid()
+        atexit.register(lambda path=template, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+        root_copy = template / "root"
+        shutil.copytree(self.root, root_copy, symlinks=True)
+        old_root = str(self.root)
+        old = old_root.encode()
+        patch_files = []
+        patch_symlinks = []
+        for folder, _, files in os.walk(root_copy):
             if "/objects" in folder:  # zlib streams: no plain path in them, and the commits hold none
                 continue
             for name in files:
                 path = Path(folder) / name
+                rel = path.relative_to(root_copy)
                 if path.is_symlink():
-                    target = os.readlink(path)
-                    if old_root in target:
-                        path.unlink()
-                        path.symlink_to(target.replace(old_root, str(self.root)))
-                    continue
-                data = path.read_bytes()
-                if old in data:
-                    path.write_bytes(data.replace(old, new))
+                    if old_root in os.readlink(path):
+                        patch_symlinks.append(rel)
+                elif old in path.read_bytes():
+                    patch_files.append(rel)
+        WebLintPrePushTests._fixture_templates[type(self).build_fixture] = (
+            root_copy, old_root, tuple(patch_files), tuple(patch_symlinks)
+        )
+
+    def copy_fixture(self):
+        kept = WebLintPrePushTests._fixture_templates.get(type(self).build_fixture)
+        if kept is None or len(kept[1]) != len(str(self.root)):
+            return False
+        template, old_root, patch_files, patch_symlinks = kept
+        new_root = str(self.root)
+        old, new = old_root.encode(), new_root.encode()
+        shutil.copytree(template, self.root, symlinks=True, dirs_exist_ok=True)
+        for rel in patch_symlinks:
+            path = self.root / rel
+            target = os.readlink(path)
+            path.unlink()
+            path.symlink_to(target.replace(old_root, new_root))
+        for rel in patch_files:
+            path = self.root / rel
+            path.write_bytes(path.read_bytes().replace(old, new))
         # The copy has new inodes and ctimes, so every index entry reads as maybe modified until git looks again:
         # `sparse-checkout set` then left .gitignore in place ("not up to date") and the sparse test saw a full tree.
         self.git("update-index", "-q", "--refresh")
         return True
+
+    @classmethod
+    def _ensure_shared_lint_tools(cls):
+        if cls._shared_tools_cache is None:
+            tools = Path(tempfile.mkdtemp(prefix="cmux-web-lint-tools-"))
+            creator_pid = os.getpid()
+            atexit.register(lambda path=tools, pid=creator_pid: os.getpid() == pid and shutil.rmtree(path, True))
+            rows = ["# tool\tversion\tplatform\turl\tsha256\tbinary-in-zip"]
+            for platform_key in ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64"):
+                for tool in ("ast-grep", "swiftformat", "swiftlint"):
+                    rows.append(f"{tool}\tfixture\t{platform_key}\tfile:///nonexistent\t{'0' * 64}\t{tool}")
+                    binary = tools / f"{tool}-fixture-{platform_key}" / tool
+                    binary.parent.mkdir(parents=True, exist_ok=True)
+                    # A clean run of each, as the real one prints it: ast-grep's `scan --json=compact` prints `[]` when
+                    # nothing matches. An empty answer is output the gate cannot read, so no verdict (cmux#41827).
+                    binary.write_text("#!/bin/sh\necho '[]'\nexit 0\n" if tool == "ast-grep" else "#!/bin/sh\nexit 0\n")
+                    binary.chmod(0o755)
+            cls._shared_tools_cache = (tools, "\n".join(rows) + "\n")
+        return cls._shared_tools_cache
 
     def stub_lint_tools(self):
         """The cmux-next gate the hook runs after the web lint refuses an install with no lint-tools.lock (#34237),
         and with one it runs the pinned ast-grep, SwiftFormat and SwiftLint on a Swift push. These tests are about the
         web lint, so the fixture pins stand-ins that find nothing and puts them where the gate looks first
         (CMUX_LINT_TOOLS_DIR), so nothing is downloaded."""
-        tools = self.root / "lint-tools"
-        rows = ["# tool\tversion\tplatform\turl\tsha256\tbinary-in-zip"]
-        for platform_key in ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64"):
-            for tool in ("ast-grep", "swiftformat", "swiftlint"):
-                rows.append(f"{tool}\tfixture\t{platform_key}\tfile:///nonexistent\t{'0' * 64}\t{tool}")
-                binary = tools / f"{tool}-fixture-{platform_key}" / tool
-                binary.parent.mkdir(parents=True, exist_ok=True)
-                # A clean run of each, as the real one prints it: ast-grep's `scan --json=compact` prints `[]` when
-                # nothing matches. An empty answer is output the gate cannot read, so no verdict (cmux#41827).
-                binary.write_text("#!/bin/sh\necho '[]'\nexit 0\n" if tool == "ast-grep" else "#!/bin/sh\nexit 0\n")
-                binary.chmod(0o755)
-        self.lint_tools_lock = "\n".join(rows) + "\n"
+        tools, lock_text = WebLintPrePushTests._ensure_shared_lint_tools()
+        self.lint_tools_lock = lock_text
         self.env["CMUX_LINT_TOOLS_DIR"] = str(tools)
 
     def copy_sources(self):
@@ -2509,8 +2537,13 @@ class CheckPiecesTests(unittest.TestCase):
         scripts = json.loads((SOURCE / "webviews/package.json").read_text())["scripts"]
         self.assertEqual(scripts["check"], "python3 ../scripts/cmux-next/run-check-pieces.py")
         pieces = [piece.strip() for piece in scripts["check:pieces"].split("&&")]
-        for piece in ("bun run check:text-focus", "vp fmt --check", "vp lint", "vp check --no-fmt --no-lint"):
+        for piece in ("bun run check:text-focus", "vp fmt --check", "vp lint"):
             self.assertIn(piece, pieces)
+        self.assertNotIn("vp check --no-fmt --no-lint", pieces)
+        self.assertIn("vp check --no-fmt --no-lint", scripts["typecheck"])
+        shared_cfg = (SOURCE / "config/vite-plus/check.ts").read_text(encoding="utf-8")
+        self.assertRegex(shared_cfg, r"\btypeAware\s*:\s*true\b")
+        self.assertRegex(shared_cfg, r"\btypeCheck\s*:\s*true\b")
 
     def test_the_prepush_lint_reads_the_pieces_list(self):
         lint = load_lint(SOURCE)
@@ -2574,14 +2607,29 @@ class CheckPiecesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cmux-piece-tree-") as temporary:
             tree = Path(temporary) / "tree"
             lint.export_files(SOURCE, head, paths, tree, Path(temporary))
-            for piece in plan.script_pieces["webviews"]:
+            pieces = list(plan.script_pieces["webviews"])
+            run_specs = []
+            for piece in pieces:
+                argv = [sys.executable, *lint.light_argv(piece)[1:]]
+                run_specs.append((argv, tree / "webviews"))
+                if same_as_checkout:  # a dirty or sparse checkout is not HEAD: nothing to compare with
+                    run_specs.append((argv, SOURCE / "webviews"))
+            if len(run_specs) > 1 and not _IN_PARALLEL_WORKER and os.environ.get("TEST_WEB_LINT_PREPUSH_SERIAL") != "1" and _available_cpus() > 1:
+                with ThreadPoolExecutor(max_workers=min(len(run_specs), 6)) as pool:
+                    completed = list(pool.map(
+                        lambda spec: subprocess.run(spec[0], cwd=spec[1], text=True, capture_output=True),
+                        run_specs,
+                    ))
+            else:
+                completed = [subprocess.run(argv, cwd=cwd, text=True, capture_output=True) for argv, cwd in run_specs]
+            step = 2 if same_as_checkout else 1
+            for idx, piece in enumerate(pieces):
+                small = completed[idx * step]
+                full = completed[idx * step + 1] if same_as_checkout else None
                 with self.subTest(piece=piece):
-                    argv = [sys.executable, *lint.light_argv(piece)[1:]]
-                    small = subprocess.run(argv, cwd=tree / "webviews", text=True, capture_output=True)
                     self.assertNotIn("Traceback", small.stderr)
                     self.assertIn(small.returncode, (0, 1), small.stderr)
-                    if same_as_checkout:  # a dirty or sparse checkout is not HEAD: nothing to compare with
-                        full = subprocess.run(argv, cwd=SOURCE / "webviews", text=True, capture_output=True)
+                    if full is not None:
                         self.assertEqual(small.returncode, full.returncode, small.stdout + small.stderr)
                         self.assertEqual(small.stdout.replace(str(tree), ""), full.stdout.replace(str(SOURCE), ""))
 
@@ -3509,7 +3557,307 @@ class BloblessMirrorRefTests(unittest.TestCase):
         self.assert_still_missing()
 
 
+
+
+class SwiftOnlyTrustAndFastPathTests(unittest.TestCase):
+    """Swift-only lone python3 pieces skip JS/TS module-closure scanning while preserving every trust guard,
+    and the ASCII fold / _tree_index / batch snapshot paths match the slow path on edge cases."""
+
+    def test_real_repo_swift_only_guarded_plan_runs_python_pieces_without_js_closure_refusal(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        swift_file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift"
+        plan = lint.make_plan(SOURCE, [swift_file], guard_executed=True, exists=exists,
+                              trusted_files=[swift_file], sha=head, read=read)
+        self.assertEqual(plan.untrusted, [],
+                         "a Swift-only push must not be refused over dynamic JS imports in webviews")
+        self.assertEqual(list(plan.script_pieces), ["webviews"])
+        self.assertTrue(any("check-text-focus-rings.py" in p for p in plan.script_pieces["webviews"]))
+
+    def test_swift_only_guarded_plan_still_refuses_changed_package_json_or_scripts_cmux_next(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        swift_file = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift"
+        for changed_check in ("webviews/package.json", "scripts/cmux-next/check-text-focus-rings.py"):
+            with self.subTest(changed_check=changed_check):
+                plan = lint.make_plan(SOURCE, [swift_file], guard_executed=True, exists=exists,
+                                      trusted_files=[swift_file, changed_check], sha=head, read=read)
+                self.assertEqual(len(plan.untrusted), 1)
+                self.assertEqual(plan.untrusted[0][0], "webviews")
+                self.assertIn(changed_check, plan.untrusted[0][1])
+                self.assertEqual(plan.script_pieces, {})
+
+    def test_swift_plus_webviews_change_still_runs_js_executed_sources(self):
+        lint = load_lint(SOURCE)
+        head = subprocess.run(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True, capture_output=True,
+                              check=True).stdout.strip()
+        exists, read = lint.snapshot(SOURCE, head)
+        files = ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/HistoryControl.swift", "webviews/src/app.ts"]
+        with mock.patch.object(lint, "executed_sources", wraps=lint.executed_sources) as spy:
+            lint.make_plan(SOURCE, files, guard_executed=True, exists=exists,
+                           trusted_files=files, sha=head, read=read)
+            self.assertEqual(spy.call_count, 1)
+
+    def test_fold_ascii_fast_path_matches_unicode_slow_path_and_in_node_modules(self):
+        import unicodedata
+
+        lint = load_lint(SOURCE)
+        slow_fold = lambda s: "".join(c for c in unicodedata.normalize("NFC", s)
+                                      if unicodedata.category(c) != "Cf").casefold()
+        samples = [chr(cp) for cp in range(128)] + [
+            "Packages/macOS/CmuxNext/Sources/App.swift",
+            "webviews/Node_Modules/pkg/index.js",
+            "webviews/node_\u200cmodules/pkg/index.js",
+            "webviews/my_node_modules/pkg/index.js",
+            "node_modules",
+            "a/node_modules",
+            "Cafe\u0301/Stra\u00dfe/\u0130/\ufefffile.ts",
+        ]
+        for sample in samples:
+            self.assertEqual(lint.fold(sample), slow_fold(sample), repr(sample))
+        self.assertTrue(lint.in_node_modules("node_modules"))
+        self.assertTrue(lint.in_node_modules("a/node_modules"))
+        self.assertTrue(lint.in_node_modules("webviews/Node_Modules/pkg/index.js"))
+        self.assertTrue(lint.in_node_modules("webviews/node_\u200cmodules/pkg/index.js"))
+        self.assertFalse(lint.in_node_modules("webviews/my_node_modules/pkg/index.js"))
+        self.assertFalse(lint.in_node_modules("webviews/src/node_modules_helper.ts"))
+
+    def test_snapshot_batch_prefetch_handles_non_utf8_and_missing_blobs_per_file(self):
+        lint = load_lint(SOURCE)
+        holder = tempfile.mkdtemp(prefix="cmux-snapshot-batch-")
+        self.addCleanup(shutil.rmtree, holder, True)
+        repo = Path(holder)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+        run("init", "--quiet")
+        (repo / "webviews").mkdir()
+        (repo / "webviews/package.json").write_bytes(b'{"scripts":{}}\n')
+        (repo / "webviews/bad.bin").write_bytes(b"\xff\xfe\x00invalid")
+        run("add", "-A")
+        run("-c", "user.email=a@b", "-c", "user.name=n", "commit", "--quiet", "-m", "x")
+        head = run("rev-parse", "HEAD").stdout.decode().strip()
+
+        exists, read = lint.snapshot(repo, head)
+        self.assertTrue(exists("webviews/package.json"))
+        read.prefetch(["webviews/package.json", "webviews/bad.bin", "webviews/missing.txt"])
+        self.assertEqual(read("webviews/package.json"), '{"scripts":{}}\n')
+        with self.assertRaises(ValueError):
+            read("webviews/bad.bin")
+        with self.assertRaises(SystemExit):
+            read("webviews/missing.txt")
+
+
+    def _make_git_fixture(self, files: dict[str, str]) -> tuple[Path, str]:
+        holder = tempfile.mkdtemp(prefix="cmux-prepush-edge-")
+        self.addCleanup(shutil.rmtree, holder, True)
+        repo = Path(holder)
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, capture_output=True)
+        run("init", "--quiet")
+        for rel, body in files.items():
+            dst = repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(body, encoding="utf-8")
+        run("add", "-A")
+        run("-c", "user.email=a@b", "-c", "user.name=n", "commit", "--quiet", "-m", "x")
+        return repo, run("rev-parse", "HEAD").stdout.decode().strip()
+
+    def test_batch_read_blobs_and_commit_files_handle_missing_path_with_space(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({"webviews/package.json": "{}"})
+        res = lint._batch_read_blobs(repo, sha, ["webviews/missing file.py", "webviews/package.json"])
+        self.assertIsNone(res["webviews/missing file.py"])
+        self.assertEqual(res["webviews/package.json"], b"{}")
+        cf = lint.CommitFiles(repo, sha)
+        try:
+            self.assertIsNone(cf.read("webviews/missing file.py"))
+            self.assertEqual(cf.read("webviews/package.json"), b"{}")
+        finally:
+            cf.close()
+
+    def test_executed_sources_follows_depth1_parent_import_to_repo_root(self):
+        lint = load_lint(SOURCE)
+        repo, sha = self._make_git_fixture({
+            "package.json": "{\"main\": \"./root-helper.ts\"}",
+            "root-helper.ts": "export const ok = 1;\n",
+            "webviews/package.json": "{\"scripts\": {\"check\": \"bun run vite.config.ts\"}}",
+            "webviews/vite.config.ts": "import x from '../';\nexport default x;\n",
+        })
+        pkg = next(p for p in lint.SCRIPT_PACKAGES if p.directory == "webviews")
+        scripts = {"check": "bun run vite.config.ts"}
+        reached, problems = lint.executed_sources(repo, sha, pkg, scripts)
+        self.assertEqual(problems, [])
+        self.assertIn("package.json", reached)
+        self.assertIn("root-helper.ts", reached)
+
+_IN_PARALLEL_WORKER = False
+
+
+def _available_cpus() -> int:
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _prewarm_web_lint_fixture(method_name: str) -> None:
+    case = WebLintPrePushTests(method_name)
+    case.setUp()
+    case.doCleanups()
+
+
+def _run_one_web_lint_test(item: tuple[str, str]) -> tuple[int, list[tuple[str, str]], list[tuple[str, str]], int, int, int]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_web_lint(unittest_shard, shard: tuple[int, int] | None) -> int:
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    all_tests: dict[str, tuple[str, str]] = {}
+    for obj in list(globals().values()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            for method in loader.getTestCaseNames(obj):
+                tid = f"{obj.__module__}.{obj.__qualname__}.{method}"
+                all_tests[tid] = (obj.__name__, method)
+
+    relpath = unittest_shard.suite_relpath(__name__)
+    timings_ms = unittest_shard.load_suite_timings(relpath)
+    if shard is not None:
+        index, count = shard
+        buckets, loads, algo = unittest_shard.partition_test_ids(sorted(all_tests.keys()), count, timings_ms)
+        selected_ids = buckets[index - 1]
+        extra = f" ({algo}, est={loads[index - 1] / 1000.0:.2f}s)" if algo in ("kk", "lpt") else f" ({algo})"
+        print(f"shard {index}/{count}{extra}: {len(selected_ids)} of {len(all_tests)} tests", file=sys.stderr)
+        if not selected_ids:
+            return 0
+    else:
+        selected_ids = sorted(all_tests.keys())
+
+    # Longest tests first (LPT) using recorded timings so tail stragglers start immediately.
+    selected_ids.sort(
+        key=lambda tid: (-timings_ms.get(unittest_shard.normalize_test_key(tid), 1000), tid)
+    )
+    work = [all_tests[tid] for tid in selected_ids]
+
+    cpus = _available_cpus()
+    if shard is not None:
+        _, count = shard
+        workers = min(len(work), max(2, min(cpus // max(count, 1), 4)))
+    else:
+        workers = min(len(work), min(cpus, 8))
+
+    # Pre-warm the shared fixture template once before fork() so zero workers rebuild it.
+    _first_wl = next((m for c, m in work if c == "WebLintPrePushTests"), None)
+    if _first_wl is None and any(c == "TuiBindingsTests" for c, _ in work):
+        _first_wl = loader.getTestCaseNames(WebLintPrePushTests)[0]
+    if _first_wl is not None:
+        _prewarm_web_lint_fixture(_first_wl)
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    global _IN_PARALLEL_WORKER
+    _IN_PARALLEL_WORKER = True
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_web_lint_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+        _IN_PARALLEL_WORKER = False
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
     import unittest_shard
 
+    _rest_argv, _shard = unittest_shard.parse_shard(sys.argv)
+    if (
+        len(_rest_argv) == 1
+        and os.environ.get("TEST_WEB_LINT_PREPUSH_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_web_lint(unittest_shard, _shard))
     unittest_shard.main()

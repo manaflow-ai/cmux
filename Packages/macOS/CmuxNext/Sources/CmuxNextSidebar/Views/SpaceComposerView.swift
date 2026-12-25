@@ -20,6 +20,13 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     /// The Background row was pressed: the App opens the Set Space Background step (``SpaceComposerBackgroundStep``).
     public var onPickBackground: ((NSView) -> Void)?
 
+    /// Localized copy for Set Space Background (`SpaceComposerBackgroundStep`).
+    public static var backgroundTitle: String { Strings.spaceComposerBackground }
+    public static var backgroundNoneTitle: String { Strings.spaceComposerBackgroundNone }
+    public static var setBackgroundTitle: String { Strings.spaceComposerSetBackground }
+    public static var chooseBackgroundTitle: String { Strings.spaceComposerChooseBackground }
+    public static var sameAsAppTitle: String { Strings.spaceComposerSameAsApp }
+
     /// The space's icon; nil shows the dashed "+".
     public var icon: NSImage? { didSet { applyIcon() } }
     public var browserProfileTitle = "" { didSet { profileValue.stringValue = browserProfileTitle; needsLayout = true } }

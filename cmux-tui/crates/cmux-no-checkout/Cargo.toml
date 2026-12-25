@@ -13,26 +13,25 @@ workspace = true
 [features]
 # A GitHub stand-in on loopback (the contents and git data routes this crate calls), for tests and
 # the bench's write side.
-mock = ["dep:cmux-scope"]
+mock = ["dep:cmux-scope", "tokio/io-util", "tokio/macros", "tokio/net"]
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 cmux-process.workspace = true
 cmux-scope = { workspace = true, optional = true }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 zeroize.workspace = true
 
 [dev-dependencies]
 # Seeded-secret tests: the gate sends each request to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
-tokio = { workspace = true, features = ["test-util"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "test-util", "time"] }
 # The `mock` stand-in for this crate's own tests.
 cmux-no-checkout = { path = ".", features = ["mock"] }
-async-trait.workspace = true

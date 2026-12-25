@@ -1,3 +1,9 @@
+import {
+  createSharedResizeBatchObserver,
+  hasResizeObserver,
+  observeElementResize,
+  observeElementsResize,
+} from "../../ui/sharedResizeObserver";
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
@@ -71,7 +77,7 @@ import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
 import { firstChangedRow, unchangedRowSuffix } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
-import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
+import { clampAnchorTop, preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "./conversation/userScroll";
 import {
@@ -1180,7 +1186,6 @@ function TranscriptView({
         read: () => {},
         node: () => null,
         idleMs: SCROLL_GUARD_IDLE_MS,
-        observer: (callback) => (typeof ResizeObserver === "function" ? new ResizeObserver(callback) : undefined),
       }),
   );
   const [, setScroll] = useState(scrollRef.current);
@@ -1437,6 +1442,17 @@ function TranscriptView({
         top,
         delta: top - scrollRef.current.top || scrollRef.current.delta,
       };
+      // Keep the acknowledged reader offset and resting anchor in lockstep when pacedScroll adopts a
+      // diverged live scrollTop; leaving scrolledTo stale made anchorPass misread unhandledMove and
+      // snap the reader back down to the pre-fling offset.
+      scrolledTo.current = { top, atLatest };
+      const current = latestLayout.current;
+      seenAnchor.current = restingAnchor(layoutScrollTop(node), atLatest, current.layout, current.rows);
+      followTrace.update(node, current.layout.totalHeight, atLatest);
+      if (onAnchorRef.current) {
+        clearTimeout(anchorTimer.current);
+        anchorTimer.current = setTimeout(() => reportAnchorRef.current(), SCROLL_ANCHOR_SETTLE_MS);
+      }
       if (followedFrameDrawn(node, atLatest)) return;
       // The live offset draws what the last commit drew: intent goes through, no render.
       if (scrollUnchanged(atLatest)) {
@@ -2120,7 +2136,6 @@ function TranscriptView({
       stackMoves.add(move);
       move.addEventListener("finish", () => stackMoves.delete(move));
     };
-    const observer = new ResizeObserver(resized);
     /// The rise's keyframes from `start` px to `end` px on the growth's curve.
     const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
       (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
@@ -2263,7 +2278,7 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
-    observer.observe(dock);
+    const stopDockResize = observeElementResize(dock, resized);
     noteQueue();
     const space = over();
     const fullHeight = height();
@@ -2275,7 +2290,7 @@ function TranscriptView({
     dockNoticeRef.current = notice(space);
     setDockNotice(dockNoticeRef.current);
     return () => {
-      observer.disconnect();
+      stopDockResize();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       deferred = undefined;
@@ -2334,22 +2349,28 @@ function TranscriptView({
     registry,
     heights: new WeakMap(),
   });
-  const measurementSession = useRef(sessionId);
-  if (measurementSession.current !== sessionId) {
+  const measurementSession = useRef(sessionId ?? "");
+  const nextMeasurementKey = sessionId ?? "";
+  if (measurementSession.current !== nextMeasurementKey) {
+    const adoptedSession =
+      measurementSession.current === "" && nextMeasurementKey !== "" && measurementCache.current.size > 0;
     // Row ids and versions are local to an acpmux session and a new session can reuse both, so old prepared markdown and DOM heights must never place the new one.
+    // Adopting the session for an already-drawn first prompt keeps its measured cache intact.
     // A chat shown takes the layout it left in this page, if any: rows place at their drawn heights and estimates re-measure none (conversation/keptLayouts.ts).
-    measurementSession.current = sessionId;
-    measurementCache.current.clear();
-    rowHeights.current = { registry, heights: new WeakMap() };
-    pendingDrawn.current.clear();
-    const shown =
-      sessionId === undefined
-        ? undefined
-        : keptLayouts.show(sessionId, chatLook, attachmentView, registry, gridScale());
-    // Drawn heights name their session (`DrawnHeight.sessionId`), so they place only its rows. Noted as last asked (`askDrawn`): the commit's report of each row at its kept height asks nothing (`flushDrawn`).
-    if (shown && shown !== drawn) {
-      drawnAsk.current = { ran: true, result: shown };
-      setDrawn(shown);
+    measurementSession.current = nextMeasurementKey;
+    if (!adoptedSession) {
+      measurementCache.current.clear();
+      rowHeights.current = { registry, heights: new WeakMap() };
+      pendingDrawn.current.clear();
+      const shown =
+        sessionId === undefined
+          ? undefined
+          : keptLayouts.show(sessionId, chatLook, attachmentView, registry, gridScale());
+      // Drawn heights name their session (`DrawnHeight.sessionId`), so they place only its rows. Noted as last asked (`askDrawn`): the commit's report of each row at its kept height asks nothing (`flushDrawn`).
+      if (shown && shown !== drawn) {
+        drawnAsk.current = { ran: true, result: shown };
+        setDrawn(shown);
+      }
     }
   }
   const drawnRef = useRef(drawn);
@@ -2539,11 +2560,14 @@ function TranscriptView({
   /// Total the reader has scrolled up among rows while room was owed (olderReserve.ts `rose`), and
   /// the offset the last scroll event read: each rise pays some of what is owed.
   const [roomRose, setRoomRose] = useState(0);
+  /// Bumped once active reader scrolling settles while an olderReserve refinement was deferred.
+  const [reserveSettle, setReserveSettle] = useState(0);
   const roomPaidFrom = useRef<number | undefined>(undefined);
   /// What the reader rose since room last took a rise, paid once input is quiet
   /// (`payRoomWhenQuiet`): nothing changes room mid-scroll (transcript-motion-model.md step 3).
   const roomRosePending = useRef(0);
   const roomRoseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const payRoomWhenQuietRef = useRef<(node: HTMLDivElement) => void>(() => {});
   useEffect(() => () => clearTimeout(roomRoseTimer.current), []);
   useLayoutEffect(() => {
     clearTimeout(roomRoseTimer.current);
@@ -3076,16 +3100,16 @@ function TranscriptView({
   };
   const observer = useMemo(
     () =>
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+      hasResizeObserver()
+        ? createSharedResizeBatchObserver((entries) => {
+            if (guard.pending) guardRead.current();
             // A flowing drag's rows rewrap every frame at an unplaced width: read heights once, when the width
             // holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
             const targets: HTMLElement[] = [];
             const measuredTargets = new Set<HTMLElement>();
             const entryHeights = new Map<HTMLElement, number | undefined>();
-            for (const entry of entries ?? []) {
+            for (const entry of entries) {
               const target = entry.target as HTMLElement;
               targets.push(target);
               measuredTargets.add(target);
@@ -3160,8 +3184,9 @@ function TranscriptView({
             tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
             // The pinned live line owns its clearance outside the tail glide. Re-read only its active span; ordinary token commits keep cached geometry.
             refreshPinned(thread.current, true);
-          }),
-    [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
+          })
+        : undefined,
+    [guard, reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
   );
   useEffect(() => () => observer?.disconnect(), [observer]);
   // A CSS motion starting out of view draws at its end (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1): unseen overscan rows play nothing (conversation/offscreenMotion.ts).
@@ -3409,7 +3434,7 @@ function TranscriptView({
       if (node.clientWidth > 0) lastTranscriptBox.width = node.clientWidth + nextLane;
     };
     // Before paint: a resized pane (tab strip showing or hiding) otherwise drew the transcript at its old offset and caught up a frame later.
-    const observer = new ResizeObserver(() => {
+    const stopBoxResize = observeElementResize(node, () => {
       noteQueue();
       let stepped = false;
       const viewWas = box.height;
@@ -3426,7 +3451,6 @@ function TranscriptView({
       );
       if (stackOutsideRef.current && node.clientHeight !== viewWas) holdEndOnViewResize(node);
     });
-    observer.observe(node);
     measure(false);
     // Shown again (workspace switch back): the host sized the page while away, and the ResizeObserver reports that size only after the first frame's callbacks. If nothing committed at the new size, that frame drew rows at the old offset, then the observer moved them (shorter pane: 80 px up, newest lines under the composer for a frame; agent-pane-reveal-in-place.test.ts "hidden, shorter"). The box is read as the page shows, so placement runs before any frame draws (Leo, 2026-11-11: "a sliver of space at the bottom that the newest few lines started from the top").
     const doc = node.ownerDocument;
@@ -3448,7 +3472,7 @@ function TranscriptView({
     };
     doc.addEventListener("visibilitychange", shown);
     return () => {
-      observer.disconnect();
+      stopBoxResize();
       doc.removeEventListener("visibilitychange", shown);
       // The timer is this run's; a next run (new inputs in a live resize) restarts it.
       live.rearm = timer !== undefined;
@@ -3607,11 +3631,9 @@ function TranscriptView({
       const line = Math.max(scroller.offsetTop + topInset, below);
       setClearTop((now) => (now === line ? now : line));
     };
-    const observer = new ResizeObserver(() => flushSync(measure));
-    observer.observe(scroller);
-    if (header) observer.observe(header);
+    const stopResize = observeElementsResize([scroller, header], () => flushSync(measure));
     measure();
-    return () => observer.disconnect();
+    return stopResize;
   }, [overTop, topInset]);
   /// Footer of the turn the pointer is over (a turnSummary row's id).
   const pointedTurn = useRef<string | undefined>(undefined);
@@ -3719,9 +3741,10 @@ function TranscriptView({
       // Handing off to bottomStackFold (thread slide): cancel any active rowFlip so the two never fight.
       endRowFlip(rowFlip.current);
       rowFlip.current = undefined;
-      // The body supplies the height: room kept by an older collapse goes, so no second gap opens or
-      // stays after the close.
+      // The body supplies the height: room kept by an older collapse or a running turn's tail shrink goes,
+      // so no second gap opens or stays after the close.
       dropFoldRoom();
+      if (tailBase.current && tailBase.current.hold > 0) tailBase.current = { ...tailBase.current, hold: 0 };
       const drawn = new Map<Element, number>();
       for (const each of thread.current?.children ?? []) drawn.set(each, each.getBoundingClientRect().top);
       const stack: BottomStackFold = {
@@ -3903,7 +3926,7 @@ function TranscriptView({
   const estimated = useMemo(() => {
     const layoutStart = acpmuxPerf.enabled ? performance.now() : 0;
     // Session is a memo input: its cache is cleared synchronously above even when a host reuses the same rows array for a newly selected chat.
-    const sameSession = measurementSession.current === sessionId;
+    const sameSession = measurementSession.current === (sessionId ?? "");
     const cache = sameSession ? measurementCache.current : new Map();
     const lookChanged = measuredLook.current !== chatLook || measuredView.current !== attachmentView;
     measuredLook.current = chatLook;
@@ -4208,6 +4231,7 @@ function TranscriptView({
           promptCount,
           rose: roomRose,
           dragging: draggedHeight !== undefined,
+          scrolling: reserveSettle >= 0 && readerScroll.read(),
           // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
           // window holds room for its next window only, never the whole chat's.
           knownAbove:
@@ -4265,6 +4289,7 @@ function TranscriptView({
     promptCount,
     roomGone,
     roomRose,
+    reserveSettle,
     canLoadNewer,
     draggedHeight,
     turnWindowHistory,
@@ -4303,6 +4328,7 @@ function TranscriptView({
     lastPlaced.current = measured.placement;
     olderRoom.current = measured.olderRoom;
     footRoom.current = measured.footRoom;
+    if (measured.olderRoom?.deferred && ref.current && !roomRoseTimer.current) payRoomWhenQuietRef.current(ref.current);
     // Keep corrections skipped by an urgent commit: React can reuse an eagerly computed updater result later
     // without rerunning its dirty-ID write.
     if (drawnCommitted)
@@ -4602,14 +4628,27 @@ function TranscriptView({
             ? Math.max(0, layout.totalHeight - height)
             : undefined
           : placedBefore
-            ? preserveScrollAnchorTop({
-                oldLayout: placedBefore,
-                newLayout: layout,
-                oldRows: placedRows,
-                newRows: rows,
-                liveTop: unplacedScroll.top - origin,
-                anchorTop: unplacedScroll.top - origin,
-              })
+            ? (() => {
+                const kept = preserveScrollAnchorTop({
+                  oldLayout: placedBefore,
+                  newLayout: layout,
+                  oldRows: placedRows,
+                  newRows: rows,
+                  liveTop: unplacedScroll.top - origin,
+                  anchorTop: unplacedScroll.top - origin,
+                });
+                if (kept === undefined) return undefined;
+                const activeOlderRoom =
+                  roomGone !== undefined && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId
+                    ? 0
+                    : Math.max(0, (layout.origin ?? 0) - measured.footRoom);
+                return clampAnchorTop({
+                  top: kept,
+                  olderReserve: activeOlderRoom,
+                  totalHeight: layout.totalHeight,
+                  viewHeight: height,
+                });
+              })()
             : undefined;
   const renderScroll = projectedTop === undefined ? unplacedScroll : { ...unplacedScroll, top: projectedTop + origin };
   const followedEnd = projectedTop !== undefined && followingRef.current && following;
@@ -5222,6 +5261,7 @@ function TranscriptView({
       folding &&
       node &&
       foldAnchor.current &&
+      foldAnchor.current.opening === false &&
       !bottomStackFold.current &&
       foldRoomRef.current > Math.max(rowsEndRef.current, node.clientHeight) + 1 &&
       rowsEndRef.current < node.scrollTop + node.clientHeight - 1
@@ -5229,7 +5269,8 @@ function TranscriptView({
       // A close a little over the end: its line held this far, and the rows now end above the view's end, so
       // holding on would leave blank room under the last row (Leo, 2026-11-07: the closed ones "didn't have
       // the wherewithal to ... remove the space at the bottom"). From here the bottom is pinned, as for a
-      // close at the very bottom.
+      // close at the very bottom. Only an explicit close (`opening === false`) promotes: re-opening a
+      // shorter disclosure while older foldRoom remains must keep the clicked line where it was clicked.
       startBottomStack(node, foldAnchor.current.toggle);
     } else if (folding && node) {
       // What opened pushed the latest row out of view, or what closed left room under it (`foldRoom`): the
@@ -5316,11 +5357,7 @@ function TranscriptView({
         return anchored !== undefined && Math.abs(anchored - (live - previousOrigin)) <= 1;
       };
       const unhandledMove =
-        !followingRef.current &&
-        !unmeasured &&
-        Math.abs(scrolledTo.current.top - live) > 0.5 &&
-        Math.abs(scrollRef.current.top - live) > 0.5 &&
-        !browserAnchored();
+        !followingRef.current && !unmeasured && Math.abs(scrolledTo.current.top - live) > 0.5 && !browserAnchored();
       const nudgeBase = endNudge.current.base ?? scrolledTo.current.top;
       const readerLeft =
         !clamped &&
@@ -5649,7 +5686,20 @@ function TranscriptView({
         const held = heldPlace.current ? heldReaderPlace(heldPlace.current, rows, layout) : undefined;
         // Found, or no older page can bring it back (history whole): the hold goes and the view stays at the oldest row, never the end.
         if (held?.found || (held && !canLoadOlder)) heldPlace.current = undefined;
-        const nextTop = held ? held.top : kept;
+        const rawNextTop = held ? held.top : kept;
+        const activeOlderRoom =
+          !roomWent() && !userScrollIntent(node).isScrollbarDragging()
+            ? Math.max(0, (layout.origin ?? 0) - footRoom.current)
+            : 0;
+        const nextTop =
+          rawNextTop === undefined
+            ? undefined
+            : clampAnchorTop({
+                top: rawNextTop,
+                olderReserve: activeOlderRoom,
+                totalHeight: layout.totalHeight,
+                viewHeight,
+              });
         if (nextTop !== undefined && (clamped || held !== undefined || nextTop !== logicalTop)) {
           // Read the anchor's write back before its origin's style write (a scroll write alone leaves the page laid out); nothing after reads the scroller.
           writeScrollTop(node, nextTop, "anchor");
@@ -6118,7 +6168,7 @@ function TranscriptView({
   useEffect(() => () => pacing.stop(), [pacing]);
   // Find in Chat: a new current match scrolls its row in (maybe unmounted), then the match itself once
   // drawn; every commit repaints highlights over mounted rows.
-  const findQuery = find?.open ? find.query : "";
+  const findQuery = find?.open ? (find.settledQuery ?? find.query) : "";
   const findTarget = find?.matches[find.active];
   const findTargetRowId = findTarget?.rowId;
   const findTargetOccurrence = findTarget?.occurrence;
@@ -6733,15 +6783,17 @@ function TranscriptView({
     clearTimeout(roomRoseTimer.current);
     roomRoseTimer.current = setTimeout(() => {
       roomRoseTimer.current = undefined;
-      if (userScrollIntent(node).isHeld()) {
+      if (userScrollIntent(node).isHeld() || readerScroll.read()) {
         payRoomWhenQuiet(node);
         return;
       }
       const rise = roomRosePending.current;
       roomRosePending.current = 0;
       if (rise > 0) setRoomRose((total) => total + rise);
+      else if (olderRoom.current?.deferred) setReserveSettle((total) => total + 1);
     }, SCROLL_GUARD_IDLE_MS);
   };
+  payRoomWhenQuietRef.current = payRoomWhenQuiet;
   const handleScroll = (node: HTMLDivElement, immediate = false) => {
     // The offset moved: the pass's read of it is stale (a test's or reader's scroll lands between frames too).
     passView.current = undefined;
@@ -7398,9 +7450,14 @@ function TranscriptView({
     /// Whether the view was at its very end when `clicked` was clicked, before `settleFold` folded the follow motion into the offset (moving it up by what the chase still held).
     let clickedAtEnd = false;
     const atEnd = () => atFoldBottom(node.scrollTop, node.clientHeight, node.scrollHeight, FOLLOW_BOTTOM_DEADBAND_PX);
-    const beginBottomStackFold = (toggle: HTMLElement, line: HTMLElement, wasAtEnd = atEnd()): boolean => {
+    const beginBottomStackFold = (
+      toggle: HTMLElement,
+      line: HTMLElement,
+      wasAtEnd = atEnd(),
+      opening = opensBody(toggle),
+    ): boolean => {
       // At the very bottom a close pins the bottom and pulls the text above down, leaving no blank room under the rows (Leo, 2026-11-03: "it's weird to collapse and get all that empty space at the bottom"). An open never pins, as Codex opens a call at the end of a chat (Lucas, 2026-11-06: Codex parity): the line and rows above stay put, the content grows down under the composer, and following stops, so Jump to latest shows.
-      if (opensBody(toggle) || !wasAtEnd) {
+      if (opening || !wasAtEnd) {
         stopBottomStackFold();
         return false;
       }
@@ -7426,10 +7483,13 @@ function TranscriptView({
       setTimeout(() => {
         if (clicked === toggle) clicked = undefined;
       });
-      const bottom = beginBottomStackFold(toggle, line, wasAtEnd);
+      const pressedSame =
+        event.detail > 0 && pressed && (pressed.control === toggle || pressed.toggle === line) ? pressed : undefined;
+      const opening = pressedSame?.opening !== undefined ? pressedSame.opening : opensBody(toggle);
+      const bottom = beginBottomStackFold(toggle, line, wasAtEnd, opening);
       // A keyboard click (detail 0) had no press: an older, abandoned one is not its place.
       declareFold(line);
-      foldAnchor.current = clickFold(line, event.detail > 0 ? pressed : undefined, undefined, toggle);
+      foldAnchor.current = clickFold(line, event.detail > 0 ? pressed : undefined, undefined, toggle, opening);
       holdTop.current = node?.scrollTop;
       pressed = undefined;
       if (!bottom) keepFoldRoom();
@@ -7465,10 +7525,15 @@ function TranscriptView({
       const wasAtEnd = sameClick ? clickedAtEnd : atEnd();
       settleFold(header);
       const toggle = sameClick ? clicked! : header;
-      const bottom = bottomStackFold.current?.toggle === header ? true : beginBottomStackFold(toggle, header, wasAtEnd);
+      const askedOpening = typeof regroup === "boolean" ? regroup : undefined;
+      const opening =
+        askedOpening ??
+        (sameClick && foldAnchor.current?.opening !== undefined ? foldAnchor.current.opening : opensBody(toggle));
+      const bottom =
+        bottomStackFold.current?.toggle === header ? true : beginBottomStackFold(toggle, header, wasAtEnd, opening);
       // The click that asked already holds this line where it was pressed: keep that.
       if (!sameClick) declareFold(header);
-      foldAnchor.current = clickFold(header, foldAnchor.current, undefined, toggle);
+      foldAnchor.current = clickFold(header, foldAnchor.current, undefined, toggle, opening);
       holdTop.current = node.scrollTop;
       if (!bottom) keepFoldRoom();
     };

@@ -68,3 +68,11 @@ fn a_claude_subagent_is_denied_its_own_subagents_and_human_waits_anywhere() {
 fn a_codex_subagent_gets_no_claude_args() {
     assert!(preset(Family::Codex).args.is_empty());
 }
+
+#[test]
+fn only_a_codex_subagent_suppresses_codex_acp_prompt_suggestions() {
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    assert_eq!(preset(Family::Codex).env[key], "false");
+    assert!(!preset(Family::Claude).env.contains_key(key));
+    assert!(!preset(Family::Other).env.contains_key(key));
+}

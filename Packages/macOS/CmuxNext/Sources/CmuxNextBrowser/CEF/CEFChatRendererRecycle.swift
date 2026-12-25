@@ -18,10 +18,13 @@ public struct CEFChatRendererRecycle {
     /// The environment variable that turns recycling off (`0`; anything else, or unset, leaves it on).
     public static let environmentKey = "CMUX_NEXT_CHAT_RENDERER_RECYCLE"
     /// The least growth worth rebuilding the shown chats.
-    public static let growthFloorBytes = 256 << 20
+    public static let growthFloorBytes = 128 << 20
+    /// The most growth allowed above a baseline before recycling, so a high settled reading
+    /// cannot push the recycle threshold past 1 GB.
+    public static let growthCeilingBytes = 256 << 20
     /// A fresh chat renderer's resident size, the most a renderer first seen at a check is assumed to have
-    /// started at (the bench's fresh renderers: 120-190 MB).
-    public static let freshBytes = 192 << 20
+    /// started at (recycles once resident reaches 256 MB).
+    public static let freshBytes = 128 << 20
     /// The least time between two recycles.
     public static let cooldown: Duration = .seconds(600)
     /// The least time before another try once a page stopped one after its captures began (each try thaws every chat).
@@ -66,10 +69,11 @@ public struct CEFChatRendererRecycle {
     /// Whether this process's environment turns recycling on.
     public static var isEnabledHere: Bool { isEnabled(ProcessInfo.processInfo.environment) }
 
-    /// The resident size at which a renderer is recycled: twice its baseline, and at least ``growthFloorBytes`` more.
+    /// The resident size at which a renderer is recycled: twice its baseline, at least ``growthFloorBytes``
+    /// more, and at most ``growthCeilingBytes`` more.
     public static func bound(baseline: Int) -> Int {
         let baseline = max(baseline, 0)
-        return max(2 * baseline, baseline + growthFloorBytes)
+        return baseline + min(max(baseline, growthFloorBytes), growthCeilingBytes)
     }
 
     /// The person is away: no input for ``idleInput``, or the app is not active.
@@ -116,10 +120,11 @@ public struct CEFChatRendererRecycle {
     }
 
     /// Renderer `renderer` holds `resident` bytes: whether it is due (past its bound, out of the cooldown). The
-    /// first sight records its baseline; renderers not in `live` are forgotten.
+    /// first sight records its baseline (at most ``freshBytes``), later checks lower it if the renderer shrank
+    /// (for example after GC or hidden-chat release), and renderers not in `live` are forgotten.
     public mutating func isDue(renderer: Int32, resident: Int, now: ContinuousClock.Instant, live: Set<Int32>) -> Bool {
         baselines = baselines.filter { live.contains($0.key) }
-        let baseline = baselines[renderer] ?? min(resident, Self.freshBytes)
+        let baseline = min(baselines[renderer] ?? Self.freshBytes, max(resident, 0))
         baselines[renderer] = baseline
         if let lastRecycle, lastRecycle.duration(to: now) < Self.cooldown { return false }
         if let lastAbort, lastAbort.duration(to: now) < Self.retryAfterAbort { return false }
@@ -147,5 +152,5 @@ public struct CEFChatRendererRecycle {
     }
 
     /// The fresh renderer's resident size once its pages were built again: its baseline.
-    public mutating func settled(renderer: Int32, resident: Int) { baselines[renderer] = resident }
+    public mutating func settled(renderer: Int32, resident: Int) { baselines[renderer] = max(resident, 0) }
 }

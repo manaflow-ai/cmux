@@ -33,6 +33,24 @@ pub static LIST_SOURCES: &[ListSource] = &[
         value: "id",
         title: "title",
     },
+    // The helper apps added to cmux (`cmux helper list`), by name: the helper that Remove Helper
+    // App and Reload Helper App act on.
+    ListSource {
+        lane: RequestLane::App,
+        operation: "remoteLayer.helpers.list",
+        items: Some("helpers"),
+        value: "id",
+        title: "name",
+    },
+    // The helpers Open Helper… opens by name: the sample helper this build carries, then the
+    // added ones (`remoteLayer.helpers.openable`).
+    ListSource {
+        lane: RequestLane::App,
+        operation: "remoteLayer.helpers.openable",
+        items: Some("helpers"),
+        value: "id",
+        title: "name",
+    },
 ];
 
 /// The list request a suggestion `source` names (`op:closed.list`), if it is one.

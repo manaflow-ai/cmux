@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextCompat
-import CmuxNextDesign
-public import CmuxNextSidebar
+public import CmuxNextDesign
+public import CmuxNextDesignTokens
 public import CmuxNextUpdater
 import CmuxNextWakeups
 
@@ -31,7 +31,7 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
         set { card.onDrag = newValue }
     }
     private var task: Task<Void, Never>?
-    private let span = UpdateSpanNotes()
+    private let span: UpdateSpanNotes
     private var highlights: UpdateHighlights?
     /// Ends the loading line: the page's 1.5 s settle, after which it says what it has.
     private let loadingEnds = DemandTimer(owner: "sidebar.updated-card.loading")
@@ -53,15 +53,18 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     public init(updater: UpdaterService?, relaunchedBehind: @escaping @MainActor () -> Bool) {
         self.updater = updater
         self.relaunchedBehind = relaunchedBehind
+        self.span = UpdateSpanNotes(whatsNew: updater?.whatsNew)
         card.onResize = { [weak self] in self?.onHeightChange?() }
         if let initial = updater?.surfaceHighlights(updated: true) {
             highlights = initial
             load(initial)
             render()
         }
-        loadingEnds.schedule(after: .milliseconds(1500)) { @MainActor [weak self] in
-            self?.loadingOver = true
-            self?.render()
+        if !span.loaded {
+            loadingEnds.schedule(after: .milliseconds(1500)) { @MainActor [weak self] in
+                self?.loadingOver = true
+                self?.render()
+            }
         }
         // task-owner: the island's; cancelled in close().
         // main-hop-allow: the card's words follow the updater's highlights; each change sets the card's text once
@@ -78,6 +81,7 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
 
     private func load(_ highlights: UpdateHighlights) {
         span.load(highlights.changelog, from: updater?.changelogNotes) { [weak self] in self?.render() }
+        if span.loaded { loadingEnds.cancel() }
     }
 
     private func render() {

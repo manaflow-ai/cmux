@@ -301,27 +301,32 @@ export class HomeChannelsStore {
   private async begin(client: PageClient): Promise<void> {
     const life = this.life;
     const live = () => life === this.life;
-    // Teardown during a pending subscribe: stop runs now and the start goes no further.
-    const keep = (stop: () => void): boolean => {
-      if (live()) this.stops.push(stop);
-      else stop();
-      return live();
-    };
     this.running = true;
     void this.attachments?.support().then((fileSupport) => this.set({ fileSupport }));
     try {
-      const streams = await subscribePageStreams(client, {
-        onConnection: (connected) => {
-          if (!connected) {
-            // The daemon ends a lost connection's viewing; a new one says it again.
-            this.viewingSent = undefined;
-            this.set({ connection: "offline" });
-          } else if (this.snapshot.connection === "offline") void this.reloadInbox();
-        },
-      });
-      if (!keep(streams)) return;
-      const events = await client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch));
-      if (!keep(events)) return;
+      const [streamsResult, eventsResult] = await Promise.allSettled([
+        subscribePageStreams(client, {
+          onConnection: (connected) => {
+            if (!connected) {
+              // The daemon ends a lost connection's viewing; a new one says it again.
+              this.viewingSent = undefined;
+              this.set({ connection: "offline" });
+            } else if (this.snapshot.connection === "offline") void this.reloadInbox();
+          },
+        }),
+        (async () => client.subscribe<HomeEventBatch>(HomeOps.events, (batch) => this.apply(batch)))(),
+      ]);
+      const streams = streamsResult.status === "fulfilled" ? streamsResult.value : undefined;
+      const events = eventsResult.status === "fulfilled" ? eventsResult.value : undefined;
+      if (!live()) {
+        streams?.();
+        events?.();
+        return;
+      }
+      if (streams) this.stops.push(streams);
+      if (events) this.stops.push(events);
+      if (streamsResult.status === "rejected") throw streamsResult.reason;
+      if (eventsResult.status === "rejected") throw eventsResult.reason;
       // New and Edit Chief pages cover the conversation: not viewed while open.
       let covered = this.chiefPageOpen();
       const sheetChanged = () => {
@@ -814,8 +819,9 @@ export class HomeChannelsStore {
       .filter((entry) => entry.chain === chain && entry.failed)
       .map((entry) => ({ ...entry, failed: false }));
     if (sends.length === 0) return;
+    const sendsByKey = new Map(sends.map((send) => [send.key, send]));
     this.set({
-      pending: this.snapshot.pending.map((entry) => sends.find((send) => send.key === entry.key) ?? entry),
+      pending: this.snapshot.pending.map((entry) => sendsByKey.get(entry.key) ?? entry),
     });
     void this.deliverInOrder(sends);
   }
@@ -1260,9 +1266,11 @@ export class HomeChannelsStore {
       : [];
     if (view && threadIncoming.length > 0) {
       // Only what follows the loaded pages: a reply between pages comes with the next page.
-      const tail = view.hasMore
-        ? threadIncoming.filter((m) => view.messages.some((k) => k.seq === m.seq))
-        : threadIncoming;
+      let tail = threadIncoming;
+      if (view.hasMore) {
+        const loadedSeqs = new Set(view.messages.map((k) => k.seq));
+        tail = threadIncoming.filter((m) => loadedSeqs.has(m.seq));
+      }
       patch.threadView = {
         ...view,
         messages: this.withRetracting(mergeMessages(view.messages, tail, Number.MAX_SAFE_INTEGER)),

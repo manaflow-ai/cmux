@@ -223,7 +223,7 @@ nonisolated extension OmnibarStep {
                 return
             }
             let wasOpen = !state.popup.rows.isEmpty
-            state.popup.rows = rows
+            (state.popup.rows, state.popup.isZeroPrefix) = (rows, true)
             state.popup.selected = nil
             state.popup.hover = nil
             state.popup.source = .keyboard
@@ -262,7 +262,7 @@ nonisolated extension OmnibarStep {
             return
         }
         let wasOpen = !state.popup.rows.isEmpty
-        state.popup.rows = rows
+        (state.popup.rows, state.popup.isZeroPrefix) = (rows, false)
         state.popup.selected = 0
         state.popup.hover = nil
         state.popup.source = .keyboard

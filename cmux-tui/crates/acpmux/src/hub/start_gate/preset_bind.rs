@@ -135,7 +135,7 @@ impl Hub {
 /// replays none: its ACP mode and every config option that is a mode, an
 /// approval policy or a sandbox (`web_modes::MODE_FIELDS`).
 fn forget_mode(m: &mut crate::store::SessionMeta) {
-    if let Some(modes) = m.modes.as_mut().and_then(Value::as_object_mut) {
+    if let Some(modes) = m.modes.as_deref_mut().and_then(Value::as_object_mut) {
         modes.remove("currentModeId");
     }
     let mode_like = |o: &Value| {

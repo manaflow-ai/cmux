@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// A GitHub App token that lets git on this Mac clone one repository the cmux GitHub App reaches, for a
 /// chat on this Mac started in a repository picked from the folder menu (``CloudGitHubPicker/cloneToken(repo:)``).

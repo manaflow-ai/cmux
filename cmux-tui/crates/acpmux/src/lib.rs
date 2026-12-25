@@ -53,12 +53,14 @@ pub fn manifest_path(suffix: &'static str) -> &'static str {
 
 pub mod abi_compat;
 pub mod abi_hello;
+pub(crate) mod fast_mutex;
 pub use acpmux_sandbox::accept_errors;
 pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
 pub mod adopt;
+pub mod adopt_antigravity;
 pub mod adopt_live;
 pub mod adopt_replay;
 pub mod adopt_subagents;
@@ -78,6 +80,7 @@ pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
 pub mod antigravity_transcript;
+pub mod api;
 pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
@@ -274,6 +277,8 @@ pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+#[path = "daemon/vsock_listener.rs"]
+pub(crate) mod vsock_listener;
 /// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
 #[doc(hidden)]
 pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
@@ -313,6 +318,7 @@ pub mod github_session_env {
         false
     }
 }
+pub(crate) mod antigravity_memory;
 pub mod github_status;
 pub mod goal;
 pub mod hand;
@@ -327,6 +333,7 @@ pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
 pub(crate) mod harness_magic_keys;
+pub(crate) mod harness_memory;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
@@ -470,6 +477,7 @@ pub mod parent_watch;
 pub mod parse_budget;
 pub mod path_canon;
 pub mod peer;
+pub(crate) use peer::health as peer_health;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
@@ -559,7 +567,7 @@ pub mod run_elsewhere;
 pub mod sccache_env;
 pub mod schema;
 pub mod secret_mcp;
-pub mod secret_scan;
+pub use cmux_redact::secret_scan;
 pub mod self_command;
 pub mod send_fanout;
 pub(crate) mod sender_env;

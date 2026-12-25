@@ -35,6 +35,18 @@ pub const FILE: &str = "unreachable-hosts.json";
 /// The most hosts the file keeps; the oldest go first.
 pub const MAX_HOSTS: usize = 256;
 
+/// Whether `row` is a hub-listed peer whose address-book heartbeat (`lastSeen`) is fresh within
+/// [`STALE_MS`]: its pulled health cache stops refreshing after `HubHealth::INTEREST_MS`, so a
+/// stale `healthAt` with zero failed asks triggers a background refresh rather than meaning the
+/// peer is unreachable.
+fn hub_heartbeat_fresh(row: &Value, now: u64) -> bool {
+    row.get("via").and_then(Value::as_str) == Some("hub")
+        && row
+            .get("lastSeen")
+            .and_then(Value::as_u64)
+            .is_some_and(|seen| seen > 0 && now.saturating_sub(seen) <= STALE_MS)
+}
+
 /// Why a peer row's own fields say it cannot be reached at `now`, or `None`.
 pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
     let at = row.get("healthAt").and_then(Value::as_u64);
@@ -49,17 +61,23 @@ pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
     }
     let at = at?;
     let age = now.saturating_sub(at);
-    (age > STALE_MS).then(|| {
-        format!(
-            "unreachable: its last health reading is {} min old, past the {} min a live link keeps (`acpmux machine pick` refreshes hub readings as they come due)",
-            age / 60_000,
-            STALE_MS / 60_000
-        )
-    })
+    if age <= STALE_MS || hub_heartbeat_fresh(row, now) {
+        return None;
+    }
+    Some(format!(
+        "unreachable: its last health reading is {} min old, past the {} min a live link keeps (`acpmux machine pick` refreshes hub readings as they come due)",
+        age / 60_000,
+        STALE_MS / 60_000
+    ))
 }
 
 /// The `kind` of an entry a refused session start recorded ([`Failures::record_refused`]).
 const REFUSED_KIND: &str = "refused";
+
+/// The `data.reason` of a start refused because the host's chat folder cannot be used: the
+/// host's fault, not the caller's, so a placed start's machine passes the host over
+/// (`placement::reach::refused_start`).
+pub(crate) const CHAT_FOLDER_REASON: &str = "remote.chat_folder_unusable";
 
 /// `data.reason` of a `session/new` refusal of what the request asked for (a harness or preset no
 /// one by that name, a preset a start cannot use): the caller's mistake on any host, which keeps
@@ -93,7 +111,7 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
     let data_says = |field: &str| error.data.as_ref().is_some_and(|d| d.get(field).is_some());
     let callers = |r: &str| {
-        (r.starts_with("remote.") && r != crate::server::remote_guard::CHAT_FOLDER_REASON)
+        (r.starts_with("remote.") && r != CHAT_FOLDER_REASON)
             || r.starts_with("policy")
             || r.starts_with("trust")
             || (r.starts_with("peer") && r != "peer_start_timeout")

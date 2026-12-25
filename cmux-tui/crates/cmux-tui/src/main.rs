@@ -216,7 +216,7 @@ use zeroize::Zeroize;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
-static SIGNAL_WAKE_READER: AtomicI32 = AtomicI32::new(-1);
+pub(crate) static SIGNAL_WAKE_READER: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]
 static SIGNAL_WAKE_WRITER: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]
@@ -579,14 +579,14 @@ fn harden_provider_secret_process() -> io::Result<()> {
     Ok(())
 }
 
-const USAGE: &str = include_str!("usage.txt");
+static USAGE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!("usage.txt"));
 
 fn usage_for(catalog: &localization::Catalog) -> String {
     usage_for_platform(catalog, cfg!(unix))
 }
 
 fn usage_for_platform(catalog: &localization::Catalog, supports_machine_agent: bool) -> String {
-    let usage = USAGE.replace(
+    let usage = USAGE.get().replace(
         "{lifecycle_usage}\n",
         &format!("{}\n", catalog.local_server.startup_lifecycle_usage),
     );
@@ -631,7 +631,7 @@ pub(crate) const REMOTE_START_OPTIONS: &[&str] = &[
 pub(crate) fn remote_start_options_help() -> String {
     let mut out = String::new();
     let mut keep = false;
-    for line in USAGE.lines() {
+    for line in USAGE.get().lines() {
         if let Some(entry) = line.strip_prefix("  -") {
             let flag = format!("-{}", entry.split_whitespace().next().unwrap_or_default());
             keep = REMOTE_START_OPTIONS.contains(&flag.as_str());
@@ -1864,8 +1864,9 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
         if let Some(action) = raw_args.get(action_index).cloned() {
             raw_args.remove(action_index);
             if let Some(command) = cli::remote_action_command(&action) {
-                raw_args.remove(0);
-                raw_args.insert(0, command.to_string());
+                if let Some(slot) = raw_args.first_mut() {
+                    *slot = command.to_string();
+                }
                 return Ok(());
             } else {
                 raw_args.insert(1, action);
@@ -1878,7 +1879,7 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
             raw_args.insert(0, "remote-stop".to_string());
         }
         Some("connect" | "ssh" | "forward" | "dial-tcp" | "rpc" | "enroll" | "known-daemons") => {
-            raw_args.remove(0);
+            raw_args.drain(..1);
         }
         Some("-h" | "--help") | None => {}
         Some(_)

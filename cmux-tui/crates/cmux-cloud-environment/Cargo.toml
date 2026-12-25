@@ -17,15 +17,19 @@ default = ["fetch"]
 fetch = ["dep:cmux-egress", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
-cmux-egress = { workspace = true, optional = true }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 cmux-build-space.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-reqwest = { workspace = true, optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { workspace = true, optional = true }
 url.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt", "time"] }
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+
+[[test]]
+name = "seeded_secret"
+required-features = ["fetch"]

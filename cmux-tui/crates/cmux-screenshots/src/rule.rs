@@ -90,9 +90,42 @@ pub fn has_prefix(text: &str, prefix: &str) -> bool {
     if text.starts_with(prefix) {
         return true;
     }
-    let text: String = text.nfc().collect();
-    let prefix: String = prefix.nfc().collect();
-    text.starts_with(&prefix)
+    if text.is_ascii() {
+        if prefix.is_ascii() {
+            return false;
+        }
+        // ASCII is already NFC; compare directly without allocating normalized Strings.
+        let mut t = text.chars();
+        for pc in prefix.nfc() {
+            if t.next() != Some(pc) {
+                return false;
+            }
+        }
+        return true;
+    }
+    let mut t = text.nfc();
+    for pc in prefix.nfc() {
+        if t.next() != Some(pc) {
+            return false;
+        }
+    }
+    true
+}
+
+fn matches_extra_extension(name: &str, extras: &[String]) -> bool {
+    let ext = path_extension(name);
+    if ext.is_empty() {
+        return false;
+    }
+    if ext.is_ascii() {
+        extras.iter().any(|extra| {
+            extra.len() == ext.len()
+                && ext.bytes().zip(extra.bytes()).all(|(a, b)| a.to_ascii_lowercase() == b)
+        })
+    } else {
+        let lowered = ext.to_lowercase();
+        extras.iter().any(|extra| extra == &lowered)
+    }
 }
 
 impl ScanRule {
@@ -118,8 +151,9 @@ impl ScanRule {
         {
             return None;
         }
-        let ext = path_extension(name).to_lowercase();
-        let kind = if !ext.is_empty() && self.extra_image_extensions.contains(&ext) {
+        let kind = if !self.extra_image_extensions.is_empty()
+            && matches_extra_extension(name, &self.extra_image_extensions)
+        {
             MediaKind::Image
         } else {
             system_kind

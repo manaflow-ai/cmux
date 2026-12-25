@@ -22,6 +22,12 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
     /// The window the card shows over, top center (a card the person opened from it: app health); nil: the top
     /// right of the main screen (a prompt over every app).
     public var anchor: (@MainActor () -> NSWindow?)?
+    /// Whether the card sits at the top trailing corner of its ``anchor`` window, under its title bar, as a
+    /// notification comes in (an any-content pane's approval card), instead of top center.
+    public var anchorsTrailing = false
+    /// Whether the card belongs to its ``anchor`` window: a child window of it at its level, moving with it, so it
+    /// shows over that window and never over other apps.
+    public var ridesWithAnchor = false
     /// Whether showing gives the card the keyboard (a card the person opened by a click, so Escape and Return work
     /// at once); a prompt that comes on its own never takes it.
     public var takesKeyboardOnShow = false
@@ -138,6 +144,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
         }
         contentView?.layoutSubtreeIfNeeded()
         place(content.fittingSize)
+        rideWithAnchor()
         if hadKeyboard, let card = dialogView {
             FocusRoute(.system, "a floating dialog redrew its card: keep its keys").moveKeyboard(in: self, to: card)
         }
@@ -155,12 +162,23 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
     /// Takes the card away at once, with no fade: an answered prompt never lingers to take a second click.
     public func hide() {
         let wasShown = hosted != nil
+        parent?.removeChildWindow(self)
         orderOut(nil)
         placedByPerson = false
         wasKeyWhileActive = false
         hosted?.removeFromSuperview()
         hosted = nil
         if wasShown { onHide?() }
+    }
+
+    /// A card that rides with its anchor becomes the anchor window's child, at its level: AppKit moves it with the
+    /// window, and each redraw places it again.
+    private func rideWithAnchor() {
+        guard ridesWithAnchor, let window = anchor?() else { return }
+        level = window.level
+        guard parent !== window else { return }
+        parent?.removeChildWindow(self)
+        window.addChildWindow(self, ordered: .above)
     }
 
     /// The card was key while the app was active since it showed: only then does losing key mean the person worked
@@ -183,7 +201,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
     /// How far below the anchor window's top a card over it sits (under its title bar and toolbar).
     public static var anchorTopInset: CGFloat { 56 }
 
-    /// Sizes the panel to a card `size` big: top center over the ``anchor`` window, else ``screenMargin`` in from
+    /// Sizes the panel to a card `size` big: top center (or top trailing) over the ``anchor`` window, else ``screenMargin`` in from
     /// the main screen's visible top right; always inside the screen's visible area.
     private func place(_ size: NSSize) {
         let room = Self.shadowRoom
@@ -196,7 +214,8 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
             card.origin.x = min(max(card.minX, area.minX), area.maxX - size.width)
             card.origin.y = max(card.minY, area.minY)
         } else if let window {
-            card = NSRect(x: window.frame.midX - size.width / 2, y: min(window.frame.maxY, area.maxY) - Self.anchorTopInset - size.height,
+            let x = anchorsTrailing ? window.frame.maxX - Self.screenMargin - size.width : window.frame.midX - size.width / 2
+            card = NSRect(x: x, y: min(window.frame.maxY, area.maxY) - Self.anchorTopInset - size.height,
                           width: size.width, height: size.height)
             card.origin.x = min(max(card.minX, area.minX + Self.screenMargin), area.maxX - Self.screenMargin - size.width)
             card.origin.y = max(card.minY, area.minY + Self.screenMargin)

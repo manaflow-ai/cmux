@@ -481,6 +481,8 @@ export function isPlumbing(step: string, feeding = false): boolean {
 /// The step that names the command and whether steps follow it: the first that is neither setup
 /// nor plumbing, else the first that is not setup, else the first. `before` are the steps ahead of
 /// it (an assignment there can say what a later `$V` holds).
+const HEREDOC_MARKER_RE = /^<<(?!<)/;
+
 export function mainStep(command: string): {
   step: string;
   more: boolean;
@@ -488,7 +490,8 @@ export function mainStep(command: string): {
   bodies: string[];
   loops: Loop[];
 } {
-  const split = loopSteps(command.trim());
+  const trimmed = command.trim();
+  const split = loopSteps(trimmed);
   const all = split.steps;
   if (all.length === 0) return { step: "", more: false, before: [], bodies: [], loops: [] };
   let at = all.findIndex((step) => !isSetup(step) && !isPlumbing(step));
@@ -496,14 +499,22 @@ export function mainStep(command: string): {
   const more = at >= 0 && at < all.length - 1;
   if (at < 0) at = 0;
   // The heredoc bodies the step reads, in order: the ones before it belong to earlier steps.
-  const docs = heredocBodies(command.trim());
-  const skip = all.slice(0, at).reduce((n, step) => n + heredocMarkers(step), 0);
-  const bodies = docs.slice(skip, skip + heredocMarkers(all[at]!));
+  let bodies: string[] = [];
+  if (trimmed.indexOf("<<") >= 0) {
+    const docs = heredocBodies(trimmed);
+    if (docs.length > 0) {
+      let skip = 0;
+      for (let i = 0; i < at; i += 1) skip += heredocMarkers(all[i]!);
+      const count = heredocMarkers(all[at]!);
+      if (count > 0) bodies = docs.slice(skip, skip + count);
+    }
+  }
   return { step: all[at]!, more, before: all.slice(0, at), bodies, loops: split.loops[at] ?? [] };
 }
 
 /// Every heredoc's body in the command, in the order their markers open them.
 export function heredocBodies(command: string): string[] {
+  if (command.indexOf("<<") < 0) return [];
   const bodies: string[] = [];
   rawSteps(command, bodies);
   return bodies;
@@ -511,7 +522,14 @@ export function heredocBodies(command: string): string[] {
 
 /// How many heredocs a step opens (`<<EOF`, `<< 'EOF'`, never a here-string `<<<`).
 export function heredocMarkers(step: string): number {
-  return shellWords(step).filter((word) => word !== "|" && /^<<(?!<)/.test(word.raw)).length;
+  if (step.indexOf("<<") < 0) return 0;
+  const words = shellWords(step);
+  let count = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word !== "|" && HEREDOC_MARKER_RE.test(word.raw)) count += 1;
+  }
+  return count;
 }
 
 /// The step without the assignments before its program (`FOO=1 BAR='a b' bun test` is `bun

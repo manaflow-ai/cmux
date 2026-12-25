@@ -55,7 +55,6 @@ import Testing
         (["notifications", "attention", "flashOnTyping"], .bool(false)),
         (["workspaces", "newPlacement"], .string("bottom")),
         (["layout", "splitSizing"], .string("even")),
-        (["window", "titlebar"], .string("standard")),
         (["navigation", "history", "scope"], .string("everything")),
         (["notifications", "desktop"], .string("whenInactive")),
         (["diff", "layout"], .string("split")),
@@ -92,7 +91,9 @@ import Testing
         for (path, value) in Self.expected {
             #expect(try await settings.file.value(at: path) == value, "\(path.joined(separator: "."))")
         }
-        // Moved keys are gone; one next can't express (the ring on: next's default) stays.
+        // Every 2.0 window has the minimal titlebar: classic's minimal mode is not carried (#86305).
+        #expect(try await settings.file.value(at: ["window", "titlebar"]) == nil)
+        // Moved keys are gone; the unread ring is not carried, so it stays.
         #expect(try await settings.file.value(at: ["app", "newWorkspacePlacement"]) == nil)
         #expect(try await settings.file.value(at: ["app", "globalFontMagnification"]) == .number(120))
         #expect(try await settings.file.value(at: ["diffViewer", "defaultLayout"]) == nil)
@@ -130,15 +131,47 @@ import Testing
         // Classic magnified terminals too; next's UI scale is chrome only.
         #expect(try await settings.file.value(at: ["app", "uiScale"]) == nil)
         #expect(try await settings.file.value(at: ["app", "globalFontMagnification"]) == .number(200))
-        // A custom engine without its template would search with Google.
-        #expect(try await settings.file.value(at: ["browser", "searchEngine"]) == nil)
-        #expect(try await settings.file.value(at: ["browser", "defaultSearchEngine"]) == .string("custom"))
-        // Classic's ring off kept the flash.
-        #expect(try await settings.file.value(at: ["notifications", "attention", "persist"]) == .bool(false))
+        // A custom engine comes over with its template, `{query}` spelled `%s`.
+        #expect(try await settings.file.value(at: ["browser", "searchEngine"]) == .string("custom"))
+        #expect(try await settings.file.value(at: ["browser", "customSearchEngine", "search"]) == .string("https://search.example/?q=%s"))
+        #expect(try await settings.file.value(at: ["browser", "defaultSearchEngine"]) == nil)
+        // The unread ring is left to next's default.
+        #expect(try await settings.file.value(at: ["notifications", "attention", "persist"]) == nil)
+        #expect(try await settings.file.value(at: ["notifications", "unreadPaneRing"]) == .bool(false))
         #expect(try await settings.file.value(at: ["notifications", "attention", "style"]) == nil)
         // "Show Branch + Directory" is two rows in next.
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "branch"]) == .bool(true))
         #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "directory"]) == .bool(true))
+    }
+
+    /// The update keeps NEXT's minimal sidebar rows: a detail Classic had on (folder, branch, pull request, ports) is
+    /// not carried over, one it had off is, and a value already in NEXT's file stays. Everything else comes over.
+    @Test(arguments: [#"{}"#, #"{"sidebar":{"workspaceRow":{"ports":true}}}"#])
+    func theUpdateLeavesRowDetailsOffButKeepsWhatClassicTurnedOff(next: String) async throws {
+        for on in [true, false] {
+            let home = FileManager.default.temporaryDirectory.appending(path: "cn-classic-settings-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: home) }
+            let url = try CmuxConfigFile.prepareDefaultURL(home: home, environment: [:])
+            try Data(next.utf8).write(to: url)
+            let classic = home.appending(path: "classic.json")
+            try Data("""
+            {"sidebar": {"showBranchDirectory": \(on), "showPullRequests": \(on), "showPorts": \(on), "showLog": true}}
+            """.utf8).write(to: classic)
+            let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+                                              managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+            let suite = "cn-classic-config-\(UUID().uuidString)"
+            let marker = try #require(UserDefaults(testSuiteName: suite))
+            defer { marker.removePersistentDomain(forName: suite) }
+            try await settings.importClassicConfig(marker: marker, classicURL: classic, preserveNextSidebarRowDefaults: true)
+            await settings.reload()
+            try await settings.migrateClassicSettings()
+            let carried: JSONValue? = on ? nil : .bool(false)
+            for detail in ["directory", "branch", "pullRequest"] {
+                #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", detail]) == carried, "\(detail), Classic \(on)")
+            }
+            #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "ports"]) == (next == "{}" ? carried : .bool(true)))
+            #expect(try await settings.file.value(at: ["sidebar", "workspaceRow", "log"]) == .bool(true))
+        }
     }
 
     /// A dotfiles setup: classic's `cmux.json` is a symlink into a dotfiles

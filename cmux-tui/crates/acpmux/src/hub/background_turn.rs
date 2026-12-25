@@ -370,9 +370,16 @@ impl Hub {
 
     /// The tap saw one of the chat's own updates (not a subagent's).
     pub(super) fn background_turn_update(&self, session: &Session, update: &Value) {
+        let allow_autonomous = !session.read_meta(super::stream::is_antigravity_meta);
         let acpmux_turn = session.turn().is_some();
         let seq = session.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq + 1;
         let mut state = session.background_turns.lock().unwrap_or_else(|e| e.into_inner());
+        // Antigravity (`agy acp`) runs autonomous reactive wakeups after `stopReason: "end_turn"`
+        // with no `claude.result` or Codex `threadStatus: "idle"` terminator; do not open an
+        // autonomous bracket, while still tracking updates inside an explicit trigger bracket.
+        if !allow_autonomous && state.running.is_none() {
+            return;
+        }
         let acpmux_turn = acpmux_turn || state.adopted_turn;
         let record = state.on_update(update, acpmux_turn, seq);
         drop(state);
@@ -418,24 +425,55 @@ impl Hub {
     /// Whether the chat's log ends inside an acpmux turn: its last turn marker is a
     /// `turn_started`, or a `turn_result` that carried into the next turn (`carried_turn.rs`).
     /// Read from the end, as `open_work` finds the last turn.
-    pub(super) fn log_turn_open(&self, session: &Session) -> bool {
+    pub(super) fn log_turn_open(
+        &self,
+        session: &Session,
+    ) -> (bool, Option<tokio::sync::oneshot::Sender<()>>) {
         let mut open = false;
+        let mut marker = None;
+        let mut replay = None;
         let _ = self.store.scan_back(
             &session.id,
             0,
             u64::MAX,
-            &|dir, kind| dir != b"mux" || !matches!(kind, b"turn_started" | b"turn_result"),
+            &|dir, kind| {
+                dir != b"mux" || !matches!(kind, b"turn_started" | b"turn_result" | b"stopping")
+            },
             // A line whose head does not read reaches here unskipped.
             &mut |e| {
+                if e.dir == "mux"
+                    && e.kind == "stopping"
+                    && marker.is_none()
+                    && e.msg.get("promptScoped").and_then(Value::as_bool) == Some(true)
+                    && let (Some(turn), Some(prompt)) = (
+                        e.msg.get("turnId").and_then(Value::as_str),
+                        e.msg.get("promptId").and_then(Value::as_str),
+                    )
+                {
+                    let main_only = e.msg.get("mainOnly").and_then(Value::as_bool) == Some(true);
+                    marker = Some((turn.to_owned(), prompt.to_owned(), main_only));
+                }
                 if e.dir == "mux" && matches!(e.kind.as_str(), "turn_started" | "turn_result") {
                     open = e.kind == "turn_started"
                         || e.msg.get("carriedTo").is_some_and(|c| !c.is_null());
+                    let active = if e.kind == "turn_started" {
+                        &e.msg
+                    } else {
+                        e.msg.get("carriedTo").unwrap_or(&Value::Null)
+                    };
+                    if open
+                        && let Some((turn, prompt, main_only)) = marker.take()
+                        && active["turnId"] == turn
+                        && active["promptId"] == prompt
+                    {
+                        replay = Some(session.replay_stopped_turn(turn, main_only));
+                    }
                     return false;
                 }
                 true
             },
         );
-        open
+        (open, replay)
     }
 
     /// A prompt starts an acpmux turn, or the agent exited: a running background turn ends here.

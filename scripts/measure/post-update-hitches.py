@@ -51,6 +51,7 @@ import ctypes
 import json
 import os
 import plistlib
+import pwd
 import re
 import select
 import shlex
@@ -152,8 +153,71 @@ def download(url, dest: Path):
 
 # ---- processes ------------------------------------------------------------------------------------------------
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+_BUNDLE_RE = re.compile(r"(/.+?\.app)/Contents/")
+try:
+    _CLK_TCK = float(os.sysconf("SC_CLK_TCK"))
+    _PAGE_KB = max(1, os.sysconf("SC_PAGE_SIZE") // 1024)
+except (AttributeError, ValueError, OSError):
+    _CLK_TCK = 100.0
+    _PAGE_KB = 4
+
+
+def _ps_is_system() -> bool:
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_read(p: str, max_bytes: int = 16384) -> bytes | None:
+    try:
+        fd = os.open(p, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        return os.read(fd, max_bytes)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def ps_rows():
     """[(pid, ppid, uid, cpu seconds, rss KiB, command)] of every process."""
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        rows = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    raw_stat = _proc_read(f"/proc/{name}/stat", 4096)
+                    if not raw_stat:
+                        continue
+                    lp = raw_stat.find(b"(")
+                    rp = raw_stat.rfind(b") ")
+                    if lp < 0 or rp <= lp:
+                        continue
+                    rest = raw_stat[rp + 2:].split()
+                    if len(rest) < 22:
+                        continue
+                    try:
+                        pid = int(name)
+                        ppid = int(rest[1])
+                        cpu_s = (int(rest[11]) + int(rest[12])) / _CLK_TCK
+                        rss_kb = int(rest[21]) * _PAGE_KB
+                        uid = entry.stat(follow_symlinks=False).st_uid
+                    except (ValueError, OSError):
+                        continue
+                    raw_cmd = _proc_read(f"/proc/{name}/cmdline", 65536)
+                    if raw_cmd:
+                        cmd = raw_cmd.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+                    else:
+                        cmd = "[" + raw_stat[lp + 1:rp].decode("utf-8", "replace") + "]"
+                    rows.append((pid, ppid, uid, cpu_s, rss_kb, cmd))
+            return rows
+        except OSError:
+            pass
     out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,uid=,time=,rss=,command="], capture_output=True,
                          text=True, timeout=30).stdout
     rows = []
@@ -176,7 +240,7 @@ def cpu_seconds(text):
 
 def bundle_of(command):
     """The .app bundle of a command line's executable, or None."""
-    match = re.match(r"(/.+?\.app)/Contents/", command)
+    match = _BUNDLE_RE.match(command)
     return match.group(1) if match else None
 
 
@@ -783,6 +847,17 @@ def account_temp_dir():
     return out or "/tmp/"
 
 
+def account_home_dir() -> str:
+    """The step account home directory (matching passwd, independent of $HOME overrides)."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        if home:
+            return home
+    except (KeyError, OSError):
+        pass
+    return os.path.expanduser("~")
+
+
 def is_socket(path):
     """A socket file is there (never connects: a resident daemon is not touched)."""
     try:
@@ -791,29 +866,195 @@ def is_socket(path):
         return False
 
 
-def other_copies(bundle_id, root: Path):
-    """Processes of another copy of BUNDLE_ID (not under ROOT): its app, daemons and acpmux."""
+CANONICAL_NIGHTLY_APP = "/Applications/cmux NIGHTLY.app"
+NON_GUI_BUNDLED_CLI_PREFIXES = (
+    "Contents/Resources/bin/cmux host",
+    "Contents/Resources/bin/cmux inference",
+    "Contents/Resources/bin/cmux machine",
+    "Contents/Resources/bin/acpmux machine",
+)
+CANONICAL_ACPMUX_PIPE_HOST_SOCKETS = (
+    "pipe-host.sock",
+    "pipe-host-broker.sock",
+    "pipe-host-dial.sock",
+)
+
+
+def _has_cmd_prefix(rel: str, prefix: str) -> bool:
+    if not rel.startswith(prefix):
+        return False
+    return len(rel) == len(prefix) or rel[len(prefix)] in (" ", "\t")
+
+
+def _flag_value(rel: str, flag: str):
+    fields = rel.split()
+    eq = flag + "="
+    for idx, token in enumerate(fields):
+        if token.startswith(eq) and len(token) > len(eq):
+            return token[len(eq):]
+        if token == flag and idx + 1 < len(fields):
+            return fields[idx + 1]
+    return None
+
+
+def _normalize_socket_path(path: str) -> str:
+    clean = os.path.normpath(path.strip())
+    if clean.startswith(("/private/var/", "/private/tmp/")):
+        return clean[len("/private"):]
+    return clean
+
+
+def is_non_gui_bundled_cli(command: str, bundle=None) -> bool:
+    """Pure CLI/network helper subcommands bundled in Contents/Resources/bin/ (e.g. `cmux host git-cache serve`,
+    `cmux inference gateway`, `cmux/acpmux machine`). Never touch AppKit, WindowServer, defaults, or session sockets."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle:
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    return any(_has_cmd_prefix(rel, p) for p in NON_GUI_BUNDLED_CLI_PREFIXES)
+
+
+def is_fleet_nightly_cu_daemon(command: str, bundle=None) -> bool:
+    """The fleet Computer Use headless daemon (`ai.manaflow.cmux-nightly-cu-agent`) running from the canonical
+    `/Applications/cmux NIGHTLY.app` with BOTH `--headless` and `--session cmux-app-nightly`.
+    Safe to coexist with this measurement: headless Rust daemon on the account's unscoped
+    `cmux-tui-<uid>/cmux-app-nightly.sock`, whereas this script's private-HOME app gets its own
+    `CMUX_TUI_RUNTIME_SCOPE` (`cmux-tui-<uid>-<scope>/...`, cmux#49633) and runs inside `DefaultsAside`.
+    Never matches a GUI app, another session, or an ephemeral/test bundle copy."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    if not (_has_cmd_prefix(rel, "Contents/Resources/bin/cmux")
+            or _has_cmd_prefix(rel, "Contents/Resources/bin/cmux-tui")):
+        return False
+    return "--headless" in rel.split() and _flag_value(rel, "--session") == "cmux-app-nightly"
+
+
+def is_fleet_acpmux_launch_agent(command: str, bundle=None) -> bool:
+    """The launchd-managed `com.acpmux.daemon` KeepAlive Background agent (`ai.manaflow.acpmux-user-daemon-load`):
+    exact bare `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux daemon run` with no extra flags.
+    Serves the account's `~/.acpmux` (disjoint from this script's private `HOME/.acpmux`; TCP 47811 falls back
+    to a free loopback port). App-spawned (`--ready-fd`), self-swap (`--take-over`), `__agent-host`, and
+    non-canonical bundle copies are NOT excluded. (Its canonical carrier pipe-host child is matched separately
+    by `is_fleet_acpmux_pipe_host`.)"""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    return " ".join(rel.split()) == "Contents/Resources/bin/acpmux daemon run"
+
+
+def is_fleet_acpmux_pipe_host(command: str, bundle=None, home=None) -> bool:
+    """Carrier circuit pipe-host child (`hub_carrier_pipe_host.rs`) spawned on demand by the canonical
+    launchd-managed `com.acpmux.daemon`: `/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux __pipe-host
+    <home>/.acpmux/{pipe-host,pipe-host-broker,pipe-host-dial}.sock`. Runs its own single-threaded runtime serving
+    only that unix socket in the account's `~/.acpmux` (disjoint from this script's private `HOME/.acpmux`) and
+    never touches AppKit, WindowServer, defaults, or `cmux-tui` sockets. Ephemeral bundle copies, non-canonical
+    socket paths (`/tmp/...`, `/var/folders/...`, `builds/<key>`, other homes), and extra arguments are NOT
+    excluded."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    if not bundle or os.path.normpath(bundle) != CANONICAL_NIGHTLY_APP:
+        return False
+    if home is None:
+        home = account_home_dir()
+    home = home.strip() if isinstance(home, str) else ""
+    if not home or not os.path.isabs(home):
+        return False
+    prefix = bundle + "/"
+    if not command.startswith(prefix):
+        return False
+    rel = command[len(prefix):]
+    cmd_prefix = "Contents/Resources/bin/acpmux __pipe-host"
+    if not _has_cmd_prefix(rel, cmd_prefix):
+        return False
+    sock = rel[len(cmd_prefix):].strip()
+    if not sock or not os.path.isabs(sock):
+        return False
+    norm_sock = _normalize_socket_path(sock)
+    acpmux_dir = _normalize_socket_path(os.path.join(home, ".acpmux"))
+    return any(norm_sock == os.path.join(acpmux_dir, name) for name in CANONICAL_ACPMUX_PIPE_HOST_SOCKETS)
+
+
+def is_non_interfering_bundled_daemon(command: str, bundle=None, home=None) -> bool:
+    """Fleet-managed non-GUI bundled daemons that do not share WindowServer, defaults, or private-HOME sockets."""
+    bundle = bundle_of(command) if bundle is None else bundle
+    return (is_non_gui_bundled_cli(command, bundle)
+            or is_fleet_nightly_cu_daemon(command, bundle)
+            or is_fleet_acpmux_launch_agent(command, bundle)
+            or is_fleet_acpmux_pipe_host(command, bundle, home=home))
+
+
+def _fleet_cu_daemon_sockets(rows, uid: int, root: Path):
+    has_cu = False
+    sockets = set()
+    for _pid, _pp, row_uid, _cpu, _rss, command in rows:
+        if row_uid != uid or under(command, root):
+            continue
+        bundle = bundle_of(command)
+        if bundle and is_fleet_nightly_cu_daemon(command, bundle):
+            has_cu = True
+            sock = _flag_value(command[len(bundle) + 1:], "--socket")
+            if sock:
+                sockets.add(_normalize_socket_path(sock))
+    return has_cu, sockets
+
+
+def _is_fleet_cu_daemon_socket(sock: str, uid: int, cu_sockets: set, has_fleet_cu: bool) -> bool:
+    if not has_fleet_cu:
+        return False
+    norm = _normalize_socket_path(sock)
+    if (os.path.basename(norm) != "cmux-app-nightly.sock"
+            or os.path.basename(os.path.dirname(norm)) != f"cmux-tui-{uid}"):
+        return False
+    if cu_sockets:
+        return norm in cu_sockets
+    return True
+
+
+def other_copies(bundle_id, root: Path, rows=None, home=None):
+    """Interfering processes of another copy of BUNDLE_ID (not under ROOT): its GUI app, daemons and acpmux.
+    Excludes pure non-GUI bundled CLI/network helpers and canonical fleet background daemons."""
+    if home is None:
+        home = account_home_dir()
     found = []
-    for pid, _pp, uid, _cpu, _rss, command in ps_rows():
+    for pid, _pp, uid, _cpu, _rss, command in (ps_rows() if rows is None else rows):
         if uid != os.getuid() or under(command, root):
             continue
         bundle = bundle_of(command)
-        if bundle and bundle_id_of(bundle) == bundle_id:
-            found.append((pid, command[:200]))
+        if not bundle or bundle_id_of(bundle) != bundle_id:
+            continue
+        if is_non_interfering_bundled_daemon(command, bundle, home=home):
+            continue
+        found.append((pid, command[:200]))
     return found
 
 
 def preflight(bundle_id, root: Path):
     problems = []
-    copies = other_copies(bundle_id, root)
+    rows = ps_rows()
+    copies = other_copies(bundle_id, root, rows=rows)
     if copies:
         problems.append("another copy of %s runs (it shares the defaults domain, the daemon session socket in the "
                         "account temp dir and the remembered daemon socket): %s"
                         % (bundle_id, "; ".join(f"pid {p} {c}" for p, c in copies[:6])))
+    has_fleet_cu, fleet_cu_sockets = _fleet_cu_daemon_sockets(rows, os.getuid(), root)
     remembered = subprocess.run(["defaults", "read", bundle_id], capture_output=True, text=True, timeout=30).stdout
     for path in re.findall(r'"?cmuxNext\.daemonSocket\.[^"=]+"?\s*=\s*"?([^";]+)"?;', remembered):
-        if is_socket(path.strip()):
-            problems.append(f"the {bundle_id} defaults remember daemon socket {path.strip()}, which exists: the app "
+        sock = path.strip()
+        if bundle_id == NIGHTLY_BUNDLE_ID and _is_fleet_cu_daemon_socket(sock, os.getuid(), fleet_cu_sockets, has_fleet_cu):
+            continue
+        if is_socket(sock):
+            problems.append(f"the {bundle_id} defaults remember daemon socket {sock}, which exists: the app "
                             "would talk to that daemon")
     tui = os.path.join(account_temp_dir(), f"cmux-tui-{os.getuid()}")
     if os.path.isdir(tui):
@@ -849,7 +1090,7 @@ def check_isolation(app: App, resident_sockets):
 def resident_daemon_sockets(root: Path):
     sockets = set()
     for _pid, _pp, uid, _cpu, _r, command in ps_rows():
-        if uid == os.getuid() and not under(command, root) and "cmux-tui" in command:
+        if uid == os.getuid() and not under(command, root) and ("cmux-tui" in command or "--headless" in command):
             match = re.search(r"--socket (\S+)", command)
             if match:
                 sockets.add(match.group(1))
@@ -1250,13 +1491,48 @@ def interaction_summary(rounds):
 
 def hang_files(home: Path, out: Path, since: float):
     kept = []
-    for folder in (home / "Library/Logs").glob("*"):
-        for path in folder.rglob("*"):
-            if path.is_file() and ("hang" in str(path).lower()) and path.stat().st_mtime >= since - 5:
-                dest = out / "hangs" / path.name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, dest)
-                kept.append(str(path.relative_to(home)))
+    logs_root = home / "Library/Logs"
+    if not logs_root.is_dir():
+        return kept
+    cutoff = since - 5
+    home_str = str(home)
+    home_has_hang = "hang" in home_str.lower()
+    hangs_dir = out / "hangs"
+    hangs_made = False
+    stack = []
+    try:
+        with os.scandir(logs_root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        rel = f"Library/Logs/{entry.name}"
+                        stack.append((entry.path, rel, home_has_hang or ("hang" in rel.lower())))
+                except OSError:
+                    pass
+    except OSError:
+        return kept
+    while stack:
+        cur_dir, rel_dir, dir_has_hang = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    rel = f"{rel_dir}/{name}"
+                    has_hang = dir_has_hang or ("hang" in name.lower())
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, rel, has_hang))
+                        elif has_hang and entry.is_file(follow_symlinks=True):
+                            if entry.stat(follow_symlinks=True).st_mtime >= cutoff:
+                                if not hangs_made:
+                                    hangs_dir.mkdir(parents=True, exist_ok=True)
+                                    hangs_made = True
+                                shutil.copyfile(entry.path, hangs_dir / name)
+                                kept.append(rel)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return kept
 
 

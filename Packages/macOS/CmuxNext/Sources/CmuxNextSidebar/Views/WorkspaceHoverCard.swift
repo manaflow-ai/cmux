@@ -370,7 +370,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// and a list row open this card, so it follows the rows (Lawrence 2026-11-03: "make sure size of the pinned
     /// summary thing reflect size of ui compactness i chose"). Read at configure time, so a change applies live.
     static var tokens: SidebarHoverCardMetrics { SidebarRowTokens.current.hoverCard }
-    private static var padding: CGFloat { tokens.padding }
+    static var padding: CGFloat { tokens.padding }
     /// The card's corners, concentric around its tab rows' fill: a sidebar workspace row's radius (the rows' own)
     /// plus the gap from the card's edge to a row's fill (Lawrence 2026-11-09: "roundness needs to match roundness of
     /// the workspace row itself").
@@ -456,23 +456,37 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     private let summaryLabel = ChromeLabel(labelWithString: "")
     private let summaryRow = NSStackView()
     let style: WorkspaceTabHoverCardStyle
-    private var detailsExpanded = false
+    var detailsExpanded = false
     var isDetailsExpanded: Bool { detailsExpanded }
     /// Hide details was pressed: the card's next fold may keep the detail rows drawn (`HoverCardFoldingBody`).
-    private var foldPending = false
+    var foldPending = false
     /// The card folds now with the detail rows still laid out, fading out under its edge.
-    private var holdingFold = false
+    var holdingFold = false
     /// The detail rows are laid out: expanded, or folding from expanded (or the state a measure asks for).
-    private var showsDetails: Bool { measuringDetails ?? (detailsExpanded || holdingFold) }
+    var showsDetails: Bool { measuringDetails ?? (detailsExpanded || holdingFold) }
     /// The details state the card is laid out for: the one it is in, or the one a measure asks for (`measure(expanded:)`).
     private var expandedForLayout: Bool { measuringDetails ?? detailsExpanded }
     /// The details state a measure lays the card out for now (`measure(expanded:)`), else nil.
-    private var measuringDetails: Bool?
+    var measuringDetails: Bool?
+    /// Minimum vertical height reserved for details below a collapsed card before a bottom-edge card
+    /// lifts slightly so the user still gets a usable scrollable details viewport.
     /// The card's fitting size in each details state (true: expanded) for what it shows now: the panel takes it instead
     /// of measuring (`HoverCardSizeReporting`). Any change of what the card shows empties it (`contentChanged`).
-    private var sizeCache: [Bool: CGSize] = [:]
+    var sizeCache: [Bool: CGSize] = [:]
+    /// Cached height of the expanded card outside `detailsContainer`, so height capping needs zero extra measures.
+    var cachedNonDetailsExpandedHeight: CGFloat?
+    /// Whether `detailsContainer.naturalSize` has been measured for the current content.
+    var detailsMeasured = false
+    /// Vertical height cap supplied by `HoverCardPanel` (available space below a pinned top edge).
+    var maxCardHeight: CGFloat?
+    /// Overall visible vertical room height supplied by `HoverCardPanel`.
+    var maxRoomHeight: CGFloat?
+    /// Scrollable container holding the details rows below `detailsToggle` for the shipped `.afterTitle` layout.
+    let detailsContainer: WorkspaceHoverCardDetailsContainer?
+    /// The scrollable details view, when the card uses the shipped `.afterTitle` layout (tests).
+    var detailsScrollView: NSScrollView? { detailsContainer?.scrollView }
     /// Measures the card ran itself (`fittingSize`, a temporary layout engine each): tests count them.
-    private(set) var selfMeasures = 0
+    var selfMeasures = 0
     /// Times shown detail rows were hidden (not by a measure): tests count them.
     private(set) var detailRowsHidings = 0
     var onDetailsChanged: (() -> Void)?
@@ -483,7 +497,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     let timeline = WorkspaceHoverCardTimelineView()
     /// The card's widest; the full history layout widens it.
     private var widthLimit: NSLayoutConstraint?
-    private var width: CGFloat = WorkspaceHoverCardView.cardWidth
+    var width: CGFloat = WorkspaceHoverCardView.cardWidth
     /// The constraints the tokens size, and how (`applySizes`).
     private var sized: [(NSLayoutConstraint, (SidebarHoverCardMetrics) -> CGFloat)] = []
     /// The rows, and their top and bottom insets from the card's edges (`applyEdgeInsets`).
@@ -494,8 +508,8 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     /// The user's card (`cmux.hovercard/1`) once its first scene arrives; the built-in rows hide.
     private let customSlot = NSView()
     /// Why the user's card did not render: shown under the built-in card, which stays.
-    private let customError = ChromeLabel(wrappingLabelWithString: "")
-    private weak var customView: NSView?
+    let customError = ChromeLabel(wrappingLabelWithString: "")
+    weak var customView: NSView?
     private var customHeight: NSLayoutConstraint?
     /// The last resource line, shown only with the built-in card.
     private var resourceShown = false
@@ -520,6 +534,14 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         self.tabPlacement = tabPlacement
         self.style = style
         tabList = WorkspaceTabHoverCardView(style: style)
+        let detailsViews: [NSView] = [activityRow, statsRow, factsStack, timeline, resourceRow, customError]
+        if tabPlacement == .afterTitle {
+            let container = WorkspaceHoverCardDetailsContainer(views: detailsViews)
+            container.isHidden = true
+            detailsContainer = container
+        } else {
+            detailsContainer = nil
+        }
         super.init(frame: .zero)
         let content = self
         // The whole name, wrapped: the card is where a clipped row title
@@ -583,11 +605,16 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         // The shipped card is Rex-style: tabs are immediately available and a one-click
         // details disclosure keeps the existing rich content available. Gallery variants
         // retain their requested tab placement when details are expanded.
-        var rows: [NSView] = [customSlot, titleRow, paneShape, summaryRow, activityRow, statsRow, factsStack, timeline, resourceRow, customError]
-        let tabIndex = tabPlacement == .afterTitle ? 4 : (tabPlacement == .afterStatus ? 6 : 10)
-        rows.insert(tabList, at: tabIndex)
-        rows.insert(portsStack, at: tabIndex + 1)
-        rows.insert(detailsToggle, at: tabIndex + 2)
+        var rows: [NSView]
+        if let detailsContainer {
+            rows = [customSlot, titleRow, paneShape, summaryRow, tabList, portsStack, detailsToggle, detailsContainer]
+        } else {
+            rows = [customSlot, titleRow, paneShape, summaryRow, activityRow, statsRow, factsStack, timeline, resourceRow, customError]
+            let tabIndex = tabPlacement == .afterStatus ? 6 : 10
+            rows.insert(tabList, at: tabIndex)
+            rows.insert(portsStack, at: tabIndex + 1)
+            rows.insert(detailsToggle, at: tabIndex + 2)
+        }
         portsStack.orientation = .vertical
         portsStack.alignment = .leading
         portsStack.spacing = 0
@@ -613,21 +640,26 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
             (stack.trailingAnchor.constraint(equalTo: content.trailingAnchor), { -$0.padding }),
         ] + [kindIcon.widthAnchor, kindIcon.heightAnchor, activitySlot.widthAnchor, activitySlot.heightAnchor,
              activity.widthAnchor, activity.heightAnchor].map { ($0.constraint(equalToConstant: Self.iconSize), \.iconSide) }
-        NSLayoutConstraint.activate(sized.map(\.0) + [
+        let detailWidthTarget = detailsContainer?.stack ?? stack
+        var constraints: [NSLayoutConstraint] = sized.map(\.0) + [
             widthLimit,
             topInset,
             bottomInset,
-            timeline.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            timeline.widthAnchor.constraint(equalTo: detailWidthTarget.widthAnchor),
             tabList.widthAnchor.constraint(equalTo: stack.widthAnchor),
             detailsToggle.widthAnchor.constraint(equalTo: stack.widthAnchor),
             portsStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
             titleRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             paneShape.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            factsStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            resourceRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            factsStack.widthAnchor.constraint(equalTo: detailWidthTarget.widthAnchor),
+            resourceRow.widthAnchor.constraint(equalTo: detailWidthTarget.widthAnchor),
             activity.centerXAnchor.constraint(equalTo: activitySlot.centerXAnchor),
             activity.centerYAnchor.constraint(equalTo: activitySlot.centerYAnchor),
-        ])
+        ]
+        if let detailsContainer {
+            constraints.append(detailsContainer.widthAnchor.constraint(equalTo: stack.widthAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
         applySizes()
     }
 
@@ -807,32 +839,29 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         if foldPending, let window, Motion.hoverCards.animatesMovement(in: window) { holdingFold = true }
         updateDetailsVisibility()
         needsLayout = true
-        // Show details: the rows fade in as the card grows over them (the card's growth reveals them,
-        // the fade keeps their text from being cut mid-line by the moving edge at full strength).
-        if detailsExpanded { fadeDetails(in: true) }
+        // Show details: start scrolled at the top and fade the rows in as the card grows over them
+        // (the fade keeps their text from being cut mid-line by the moving edge at full strength).
+        if detailsExpanded {
+            detailsContainer?.scrollToTop()
+            fadeDetails(in: true)
+        }
         onDetailsChanged?()
         // No fold took the rows (no resize ran): they go now.
         if foldPending, holdingFold {
             holdingFold = false
+            detailsContainer?.applyMaxHeight(nil)
+            detailsContainer?.scrollToTop()
             updateDetailsVisibility()
+            restoreDetailsOpacity()
         }
         foldPending = false
     }
 
     /// What the card shows changed: its sizes are measured again.
-    private func contentChanged() { sizeCache.removeAll() }
-
-    /// The card's fitting size laid out for `expanded` (the details state), with the state it is in kept: a measure of
-    /// the other state lays the rows out for it, measures, and puts them back, with no layout pass between.
-    private func measure(expanded: Bool) -> CGSize {
-        selfMeasures += 1
-        guard expanded != showsDetails || expanded != detailsExpanded else { return fittingSize }
-        measuringDetails = expanded
-        updateDetailsVisibility()
-        let size = fittingSize
-        measuringDetails = nil
-        updateDetailsVisibility()
-        return size
+    private func contentChanged() {
+        sizeCache.removeAll()
+        cachedNonDetailsExpandedHeight = nil
+        detailsMeasured = false
     }
 
     func resetDetails() {
@@ -840,7 +869,12 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         detailsExpanded = false
         foldPending = false
         holdingFold = false
+        maxCardHeight = nil
+        maxRoomHeight = nil
+        detailsContainer?.applyMaxHeight(nil)
+        detailsContainer?.scrollToTop()
         restoreDetailsOpacity()
+        contentChanged()
         updateDetailsVisibility()
     }
 
@@ -851,7 +885,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
 
     /// The detail rows fade in (`in`: Show details) or out (a fold): the hover cards' fades, so
     /// Reduce Motion and speed off apply. Opacity only: the card's resize carries the movement.
-    private func fadeDetails(in fadesIn: Bool) {
+    func fadeDetails(in fadesIn: Bool) {
         for view in detailViews {
             view.wantsLayer = true
             guard let layer = view.layer else { continue }
@@ -861,7 +895,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     }
 
     /// Every detail row whole again (the next Show details starts from a whole row).
-    private func restoreDetailsOpacity() {
+    func restoreDetailsOpacity() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for view in builtIn + [customSlot, customError] {
@@ -928,7 +962,7 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
         return false
     }
 
-    private func updateDetailsVisibility() {
+    func updateDetailsVisibility() {
         if expandedForLayout, let now = pendingTimelineAt, let content {
             pendingTimelineAt = nil
             if !content.timeline.isEmpty {
@@ -944,10 +978,12 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
             for view in builtIn { view.isHidden = true }
             customSlot.isHidden = true
             customError.isHidden = true
+            detailsContainer?.isHidden = true
         } else if customView != nil {
             for view in builtIn { view.isHidden = true }
             customSlot.isHidden = false
             customError.isHidden = true
+            detailsContainer?.isHidden = true
         } else {
             customSlot.isHidden = true
             activityRow.isHidden = activityWord == nil
@@ -956,6 +992,16 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
             timeline.isHidden = content?.timeline.isEmpty ?? true
             resourceRow.isHidden = !resourceShown
             customError.isHidden = customError.stringValue.isEmpty
+            if let detailsContainer {
+                let showsAny = !activityRow.isHidden || !statsRow.isHidden || !factsStack.isHidden
+                    || !timeline.isHidden || !resourceRow.isHidden || !customError.isHidden
+                detailsContainer.isHidden = !showsAny
+                if showsAny, !detailsMeasured {
+                    detailsContainer.applyMaxHeight(nil)
+                    _ = detailsContainer.measureNaturalSize(maxWidth: width - 2 * Self.padding)
+                    detailsMeasured = true
+                }
+            }
         }
         ageLabel.isHidden = !showsDetails || content?.age == nil
         updateTitleVisibility()
@@ -1070,53 +1116,8 @@ final class WorkspaceHoverCardView: NSView, HoverCardInteractiveBody, HoverCardT
     }
 }
 
-/// Hide details folds the card over its detail rows: they stay laid out, fading out, while the card's edge
-/// folds up to the toggle, and go when the fold ends (msg 38370: the rows went at once and an empty card
-/// folded after them).
-extension WorkspaceHoverCardView: HoverCardFoldingBody {
-    func holdLayoutWhileFolding() -> Bool {
-        guard foldPending, !detailsExpanded else { return false }
-        foldPending = false
-        if !holdingFold {
-            holdingFold = true
-            updateDetailsVisibility()
-        }
-        fadeDetails(in: false)
-        return true
-    }
-
-    func endFoldHold() {
-        guard holdingFold else { return }
-        holdingFold = false
-        updateDetailsVisibility()
-        restoreDetailsOpacity()
-    }
-}
-
 extension WorkspaceHoverCardView {
     var reportedLines: [String] { lines }
-}
-
-/// The card's own size for the details state it is in: a Show details or Hide details press resizes the card without a
-/// measure (a temporary layout engine, most of the press's main-thread work), from sizes measured while it rested.
-/// A card that shows the user's own view measures each time (that view sizes itself).
-extension WorkspaceHoverCardView: HoverCardSizeReporting {
-    var reportedFittingSize: CGSize? {
-        guard customView == nil, customError.stringValue.isEmpty else { return nil }
-        if let size = sizeCache[detailsExpanded] { return size }
-        let size = measure(expanded: detailsExpanded)
-        sizeCache[detailsExpanded] = size
-        return size
-    }
-
-    func prepareSizes() {
-        guard customView == nil, customError.stringValue.isEmpty else { return }
-        for expanded in [detailsExpanded, !detailsExpanded] where sizeCache[expanded] == nil {
-            // The other state only when the card can change to it (it has Show details).
-            if expanded != detailsExpanded, detailsToggle.isHidden { continue }
-            sizeCache[expanded] = measure(expanded: expanded)
-        }
-    }
 }
 
 extension WorkspaceHoverCardView {
@@ -1164,16 +1165,4 @@ extension WorkspaceHoverCardView {
         super.viewDidChangeEffectiveAppearance()
         performWithTheme { hostLabel.textColor = hostColor }
     }
-}
-
-/// The start of the card window's next frame, for a press of Show details or Hide details
-/// (``WorkspaceHoverCardView/runPendingDetailsPresses()``): one step, then rest.
-private final class DetailsPressFrame: MotionAnimating {
-    weak var card: WorkspaceHoverCardView?
-    init(card: WorkspaceHoverCardView) { self.card = card }
-    func motionStep(_ dt: Double) -> Bool {
-        card?.runPendingDetailsPresses()
-        return false
-    }
-    func motionSettle() { card?.runPendingDetailsPresses() }
 }

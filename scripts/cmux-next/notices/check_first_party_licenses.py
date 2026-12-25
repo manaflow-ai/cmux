@@ -33,10 +33,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 
 GPL = "GPL-3.0-or-later"
@@ -143,7 +146,12 @@ def check_package_json(root: Path, path: str, problems: list[str]) -> None:
     _declared(problems, path, license_, '"license"')
 
 
-def _workspace_root(root: Path, path: str, tracked: set[str]) -> tuple[str, dict] | None:
+def _workspace_root(
+    root: Path,
+    path: str,
+    tracked: set[str],
+    cargo_cache: dict[str, dict] | None = None,
+) -> tuple[str, dict] | None:
     parent = PurePosixPath(path).parent
     while True:
         parent = parent.parent if parent != PurePosixPath(".") else None
@@ -151,15 +159,31 @@ def _workspace_root(root: Path, path: str, tracked: set[str]) -> tuple[str, dict
             return None
         candidate = str(parent / "Cargo.toml") if str(parent) != "." else "Cargo.toml"
         if candidate in tracked:
-            data = tomllib.loads((root / candidate).read_text())
+            if cargo_cache is not None and candidate in cargo_cache:
+                data = cargo_cache[candidate]
+            else:
+                data = tomllib.loads((root / candidate).read_text())
+                if cargo_cache is not None:
+                    cargo_cache[candidate] = data
             if "workspace" in data:
                 return candidate, data["workspace"]
         if str(parent) == ".":
             return None
 
 
-def check_cargo(root: Path, path: str, tracked: set[str], problems: list[str]) -> None:
-    data = tomllib.loads((root / path).read_text())
+def check_cargo(
+    root: Path,
+    path: str,
+    tracked: set[str],
+    problems: list[str],
+    cargo_cache: dict[str, dict] | None = None,
+) -> None:
+    if cargo_cache is not None and path in cargo_cache:
+        data = cargo_cache[path]
+    else:
+        data = tomllib.loads((root / path).read_text())
+        if cargo_cache is not None:
+            cargo_cache[path] = data
     ws_package = data.get("workspace", {}).get("package", {})
     if "license" in ws_package:
         _declared(problems, path, ws_package["license"], "[workspace.package] license")
@@ -171,7 +195,7 @@ def check_cargo(root: Path, path: str, tracked: set[str], problems: list[str]) -
     def inherited(key):
         value = package.get(key)
         if isinstance(value, dict) and value.get("workspace") is True:
-            ws = own_ws if own_ws is not None else (_workspace_root(root, path, tracked) or (None, {}))[1]
+            ws = own_ws if own_ws is not None else (_workspace_root(root, path, tracked, cargo_cache) or (None, {}))[1]
             return (ws or {}).get("package", {}).get(key)
         return value
 
@@ -235,30 +259,124 @@ def check_spdx(root: Path, path: str, problems: list[str]) -> None:
             problems.append(f"{path}: SPDX-License-Identifier {match.group(1)!r}; first-party code uses {expected_for(path)!r}")
 
 
+_SPDX_ROOT = ""
+_SPDX_NEEDLE_B = b"SPDX-License-Identifier"
+
+
+def _scan_spdx_chunk(items: list[tuple[int, str]]) -> list[tuple[int, list[str]]]:
+    root_str = _SPDX_ROOT
+    out: list[tuple[int, list[str]]] = []
+    for idx, path in items:
+        full = os.path.join(root_str, path)
+        try:
+            with open(full, "rb") as handle:
+                raw_head = b"".join(handle.readline() for _ in range(5))
+        except OSError:
+            continue
+        if _SPDX_NEEDLE_B not in raw_head:
+            continue
+        text = raw_head.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        file_problems: list[str] = []
+        exp = expected_for(path)
+        for line in text.split("\n")[:5]:
+            match = SPDX.search(line)
+            if match and match.group(1) != exp:
+                file_problems.append(f"{path}: SPDX-License-Identifier {match.group(1)!r}; first-party code uses {exp!r}")
+        if file_problems:
+            out.append((idx, file_problems))
+    return out
+
+
 def check(root: Path, files: list[str]) -> list[str]:
+    global _SPDX_ROOT
     tracked = set(files)
-    problems: list[str] = []
-    for path in sorted(files):
-        name = PurePosixPath(path).name
-        if not (root / path).is_file():
-            continue  # submodule gitlinks
+    sorted_files = sorted(files)
+    root_str = str(root)
+    cargo_cache: dict[str, dict] = {}
+    problems_by_idx: dict[int, list[str]] = {}
+    spdx_work: list[tuple[int, str]] = []
+    for idx, path in enumerate(sorted_files):
+        slash = path.rfind("/")
+        name = path[slash + 1:] if slash >= 0 else path
         if name == "package.json":
-            check_package_json(root, path, problems)
+            if not os.path.isfile(os.path.join(root_str, path)):
+                continue
+            p_list: list[str] = []
+            check_package_json(root, path, p_list)
+            if p_list:
+                problems_by_idx[idx] = p_list
         elif name == "Cargo.toml":
-            check_cargo(root, path, tracked, problems)
+            if not os.path.isfile(os.path.join(root_str, path)):
+                continue
+            p_list = []
+            check_cargo(root, path, tracked, p_list, cargo_cache=cargo_cache)
+            if p_list:
+                problems_by_idx[idx] = p_list
         elif name == "pyproject.toml":
-            check_pyproject(root, path, problems)
+            if not os.path.isfile(os.path.join(root_str, path)):
+                continue
+            p_list = []
+            check_pyproject(root, path, p_list)
+            if p_list:
+                problems_by_idx[idx] = p_list
         elif name in ("cmux-app.json", "cmux-app.v2.json"):
-            check_app_manifest(root, path, problems)
+            if not os.path.isfile(os.path.join(root_str, path)):
+                continue
+            p_list = []
+            check_app_manifest(root, path, p_list)
+            if p_list:
+                problems_by_idx[idx] = p_list
         elif LICENSE_FILE.match(name):
-            check_license_file(root, path, problems)
+            if not os.path.isfile(os.path.join(root_str, path)):
+                continue
+            p_list = []
+            check_license_file(root, path, p_list)
+            if p_list:
+                problems_by_idx[idx] = p_list
         else:
-            check_spdx(root, path, problems)
+            dot = name.rfind(".")
+            suffix = name[dot:] if dot > 0 else ""
+            if suffix in SOURCE_SUFFIXES and classify(path) == "first-party":
+                spdx_work.append((idx, path))
+
+    if spdx_work:
+        workers = min(os.cpu_count() or 1, 8)
+        _SPDX_ROOT = root_str
+        try:
+            if (
+                len(spdx_work) >= 256
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_scan_spdx_chunk", None) is _scan_spdx_chunk
+            ):
+                chunk_size = max(128, (len(spdx_work) + workers * 4 - 1) // (workers * 4))
+                chunks = [spdx_work[i:i + chunk_size] for i in range(0, len(spdx_work), chunk_size)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        parts = pool.map(_scan_spdx_chunk, chunks)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    parts = [_scan_spdx_chunk(spdx_work)]
+            else:
+                parts = [_scan_spdx_chunk(spdx_work)]
+        finally:
+            _SPDX_ROOT = ""
+        for part in parts:
+            for idx, p_list in part:
+                problems_by_idx[idx] = p_list
+
+    problems: list[str] = []
+    for idx in sorted(problems_by_idx):
+        problems.extend(problems_by_idx[idx])
     return problems
 
 
 def tracked_files(root: Path) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True, timeout=60).stdout
     return [p for p in out.decode().split("\0") if p]
 
 

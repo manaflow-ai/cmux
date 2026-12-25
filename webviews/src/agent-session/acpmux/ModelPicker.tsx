@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import {
   isAlternateLaunchTab,
@@ -652,11 +653,10 @@ function ModelRows({
         const next = measure();
         return next && previous && sameView(previous, next) ? previous : next;
       });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
-    observer?.observe(viewport);
+    const stopResize = observeElementResize(viewport, resized);
     return () => {
       viewport.removeEventListener("scroll", scrolled);
-      observer?.disconnect();
+      stopResize();
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscribes once; `scroller` and `measure` read refs.
   }, []);
@@ -2507,7 +2507,8 @@ export function ModelPicker(given: ModelPickerProps) {
               {chipFace}
               {reasoningMenu && effortFace}
               {forkGlyph}
-              <ChevronIcon />
+              {/* No chevron: the model chip is its mark and name, its press highlight the cue (Aziz, 2026-12-15:
+                  match the iPhone composer's model and effort pickers), as the compact menu's chip always was. */}
             </PickerButton>
           </>
         )}

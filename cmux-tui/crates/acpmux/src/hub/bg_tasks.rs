@@ -408,9 +408,8 @@ impl Hub {
     ) -> Result<BTreeMap<String, String>, RpcError> {
         let (profile, defaults) = {
             let cfg = self.config.read().await;
-            let profile =
-                super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                    .map_err(RpcError::invalid_params)?;
+            let profile = super::resolve::session_profile_for_meta(&cfg, meta)
+                .map_err(RpcError::invalid_params)?;
             (profile, cfg.defaults_for(&meta.harness))
         };
         let profile = self.spawn_profile_for(meta, &profile, &defaults.env).await?;
@@ -755,7 +754,7 @@ impl Hub {
     /// Task `id`'s end reached the chat's own agent in an answer ([`Self::bg_output_as`]): its
     /// notice counts as sent (`bg_notify.rs` finds the mark and sends none), and one already
     /// queued behind the agent's turn, alone or to join a digest, is taken out.
-    fn bg_end_told(&self, session: &Arc<Session>, dir: &std::path::Path, id: &str) {
+    pub(super) fn bg_end_told(&self, session: &Arc<Session>, dir: &std::path::Path, id: &str) {
         let mark = bg_run::notified_path(dir, id);
         if !mark.exists()
             && let Err(e) = crate::home_fs::write(&mark, b"")

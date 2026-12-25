@@ -102,12 +102,23 @@ export interface HeadingTarget {
  * whose slug is it with a `-1` (a repeat of "a" is "a-1", which is also the anchor of "A-1"): an
  * edit gives anchors again only to those. Every anchor link asks; a walk per edit grew with the file.
  */
+const headingTextCache = new WeakMap<ProseNode, string>();
+
+function headingText(node: ProseNode): string {
+  let text = headingTextCache.get(node);
+  if (text === undefined) {
+    text = node.textContent;
+    headingTextCache.set(node, text);
+  }
+  return text;
+}
+
 const headingSlugs = new BlockIndex<ProseNode>({
   find: (block) =>
     headingsIn(
       block,
       (node) => node.type.name === "heading",
-      (heading) => githubSlug(heading.textContent),
+      (heading) => githubSlug(headingText(heading)),
     ),
   ids: (bases) => {
     const slugger = new Slugger();
@@ -122,7 +133,7 @@ const headingSlugs = new BlockIndex<ProseNode>({
 function target(entry: Entry<ProseNode>): HeadingTarget {
   return {
     slug: entry.id,
-    text: entry.value.textContent,
+    text: headingText(entry.value),
     level: Number(entry.value.attrs.level ?? 1),
     pos: entry.pos,
   };
@@ -144,6 +155,16 @@ export function headingTargets(doc: ProseNode): readonly HeadingTarget[] {
 /** Indexes `doc`'s headings now, so the first edit after reads only its own blocks. */
 export function indexHeadings(doc: ProseNode): void {
   headingSlugs.entries(doc);
+}
+
+/** The live ProseMirror position of the `index`-th heading of `doc`, or undefined. */
+export function headingPosition(doc: ProseNode, index: number): number | undefined {
+  return headingSlugs.entries(doc)[index]?.pos;
+}
+
+/** Monotonic version incremented when headings are added, removed, or edited (not on pos-only shifts). */
+export function headingStructureVersion(doc: ProseNode): number {
+  return headingSlugs.structureVersion(doc);
 }
 
 /**

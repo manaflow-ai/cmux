@@ -30,7 +30,7 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
     }
 
     /// `profile`'s tree as a Netscape bookmark file.
-    public func exportHTML(profile: String) async throws -> String {
+    @concurrent public func exportHTML(profile: String) async throws -> String {
         let result = try await send("bookmarks.export", ["browser_profile_id": .string(profile),
                                                          "bar_title": .string(BookmarkStrings.barTitle)])
         guard let html = result["html"]?.stringValue else { throw DaemonError.connectionClosed(reason: "bookmarks.export answered without html") }
@@ -39,7 +39,7 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
 
     /// A Netscape file into one new `folderTitle` folder at the end of the bar. Throws
     /// ``FileEmpty`` when the file holds no bookmark.
-    public func importHTML(_ html: String, folderTitle: String, profile: String) async throws {
+    @concurrent public func importHTML(_ html: String, folderTitle: String, profile: String) async throws {
         do {
             _ = try await send("bookmarks.import_html", [
                 "browser_profile_id": .string(profile), "html": .string(html),
@@ -53,7 +53,7 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
     /// One browser source's bookmarks replace its folder on the bar (one folder per source,
     /// replaced in place); no items removes it.
     @discardableResult
-    public func importSource(_ items: [BookmarkImportItem], title: String, sourceKey: String, profile: String) async throws
+    @concurrent public func importSource(_ items: [BookmarkImportItem], title: String, sourceKey: String, profile: String) async throws
         -> SourceCounts {
         let rows: [JSONValue] = items.map { item in
             var row: [String: JSONValue] = ["title": .string(item.title), "url": .string(item.url.absoluteString),
@@ -69,14 +69,14 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
     }
 
     /// `profile`'s stored tree, as the daemon has it now (`bookmarks.list`).
-    public func tree(profile: String) async throws -> BookmarkTree {
+    @concurrent public func tree(profile: String) async throws -> BookmarkTree {
         let result = try await send("bookmarks.list", ["browser_profile_id": .string(profile)])
         return BookmarkTree(ordered: try Self.nodes(result["bookmarks"]))
     }
 
     /// One browser source's folder as the daemon stores it now, as a draft that puts it back;
     /// nil when it has none. Throws when the daemon cannot be read.
-    public func sourceDraft(_ sourceKey: String, profile: String) async throws -> BookmarkDraft? {
+    @concurrent public func sourceDraft(_ sourceKey: String, profile: String) async throws -> BookmarkDraft? {
         let stored = try await tree(profile: profile)
         return stored.folder(sourceKey: sourceKey).flatMap { stored.draft(of: $0.id) }
     }
@@ -95,14 +95,14 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "bookmarks")
 
     /// Nodes whose title or URL holds every term of `text`, in tree order (folders by title).
-    public func search(_ text: String, profile: String, limit: Int? = nil) async throws -> [BookmarkNode] {
+    @concurrent public func search(_ text: String, profile: String, limit: Int? = nil) async throws -> [BookmarkNode] {
         var params: [String: JSONValue] = ["browser_profile_id": .string(profile), "text": .string(text)]
         if let limit { params["limit"] = .number(Double(limit)) }
         return try Self.nodes(try await send("bookmarks.search", params)["bookmarks"])
     }
 
     /// URL bookmarks for `text` in the omnibar's order, best first, one per page.
-    public func rank(_ text: String, profile: String, limit: Int) async throws -> [BookmarkNode] {
+    @concurrent public func rank(_ text: String, profile: String, limit: Int) async throws -> [BookmarkNode] {
         let result = try await send("bookmarks.rank", ["browser_profile_id": .string(profile), "text": .string(text),
                                                        "limit": .number(Double(limit))])
         return try Self.nodes(.array(result["matches"]?.arrayValue?.compactMap { $0["bookmark"] } ?? []))

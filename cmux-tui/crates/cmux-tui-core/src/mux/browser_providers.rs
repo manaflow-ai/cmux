@@ -146,8 +146,13 @@ impl Mux {
                                     thread_surface.is_dead()
                                         || weak_mux.upgrade().is_none_or(|mux| {
                                             mux.shutting_down.load(Ordering::Acquire)
+                                                // The frontend took it (`unhosted_browsers`).
+                                                || mux.is_frontend_browser_surface(&thread_surface)
                                         })
                                 };
+                                if let Surface::Browser(browser) = thread_surface.as_ref() {
+                                    browser.set_kill_wake(Arc::downgrade(&providers));
+                                }
                                 let lease =
                                     providers.wait_for_target(&tab_id, canceled).ok_or_else(
                                         || anyhow::anyhow!("browser provider wait was canceled"),

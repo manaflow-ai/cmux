@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// An extension's omnibox keyword (`chrome.omnibox`, manifest
 /// `omnibox.keyword`). Typing the keyword and a space (or Tab after the

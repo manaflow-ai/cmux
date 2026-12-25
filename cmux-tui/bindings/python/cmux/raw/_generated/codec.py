@@ -580,6 +580,7 @@ MODEL_BY_PATH = {
     'commands/set-terminal-tail-pin/request': models.SetTerminalTailPinRequest,
     'commands/set-viewport-pane-width/request': models.SetViewportPaneWidthRequest,
     'commands/set-window-title/request': models.SetWindowTitleRequest,
+    'commands/set-workspace-label/request': models.SetWorkspaceLabelRequest,
     'commands/set-workspace-metadata/request': models.SetWorkspaceMetadataRequest,
     'commands/shell-read/request': models.ShellReadRequest,
     'commands/shell-run/request': models.ShellRunRequest,

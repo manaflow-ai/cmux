@@ -56,7 +56,7 @@ pub struct Panes {
     /// The subagent whose open runs without focus but that the person asked
     /// to see meanwhile, and when.
     pub focus_once_open: Option<Owed>,
-    pub queue: Vec<Request>,
+    pub queue: std::collections::VecDeque<Request>,
     /// Whether the app watches for the person's next action.
     pub watching: bool,
 }
@@ -116,7 +116,7 @@ impl Panes {
                 waiting.asked = true;
             }
         } else if !running {
-            self.queue.push(Request {
+            self.queue.push_back(Request {
                 agent: agent.to_owned(),
                 focus,
                 chat: chat.to_owned(),
@@ -132,11 +132,10 @@ impl Panes {
     pub fn finish(&mut self, now: i64, effects: &mut Effects) -> Option<Request> {
         self.opening = None;
         self.focus_once_open = None;
-        if self.queue.is_empty() {
+        let Some(mut next) = self.queue.pop_front() else {
             self.settle(effects);
             return None;
-        }
-        let mut next = self.queue.remove(0);
+        };
         if next.focus && now - next.at > FOCUS_BOUND_NS {
             next.focus = false;
         }

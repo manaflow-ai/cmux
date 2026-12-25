@@ -143,8 +143,8 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                 C.steps([
                     { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
                     { C.scrollDown(app, times: 2) },
-                    { C.tap(app.buttons["Group"].firstMatch, "Group folder") },
-                    { C.tap(C.label(app, contains: "Move Workspace to Group"), "Move Workspace to Group…") },
+                    // Move to Group… (VoiceOver: Move Workspace to Group), at the menu's top level.
+                    { C.tap(C.label(app, contains: "to Group"), "Move to Group…") },
                 ])
             },
             Scene(group: g, id: "appearance-submenu", args: Self.list) { app in
@@ -193,9 +193,6 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "new-tab-menu", args: Self.list) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }])
-            },
-            Scene(group: g, id: "agent-chooser-sheet", args: Self.list) { app in
-                C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(C.label(app, contains: "New Agent Chat With"), "New Agent Chat With…") }])
             },
             Scene(group: g, id: "screen-sharing-sheet", args: Self.list + ["-devswitch.features.screenSharing", "on"]) { app in
                 C.steps([{ Self.openGrid(app) }, { C.tap(app.buttons["New"].firstMatch, "New") }, { C.tap(app.buttons["Screen Sharing"].firstMatch, "Screen Sharing") }])

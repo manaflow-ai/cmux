@@ -20,7 +20,16 @@
 set -euo pipefail
 root="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 exec python3 - "$root" <<'PY'
-import os, re, sys
+from __future__ import annotations
+
+import contextlib
+import multiprocessing
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
 
 root = sys.argv[1]
 sources = os.path.join(root, "Sources")
@@ -38,52 +47,80 @@ APP_SCOPE = (
     "CmuxNextApp/Themes/",
     "CmuxNextApp/Onboarding/",
 )
+_PRUNE_TOP_DIRS = frozenset(("CmuxNextDesign", "CmuxNextOnboarding", "CmuxNextUpdater"))
+_PRUNE_APP_SUBDIRS = frozenset(("Themes", "Onboarding"))
 
 WRAPPERS = re.compile(r"(performWithTheme|\.perform)\s*(\([^)]*\))?\s*\{")
 MARKER = "theme-scoped"
 
 
+_STRIP_TOK = re.compile(r'//|/\*|"""|"')
+_NON_NL = re.compile(r"[^\n]+")
+_BRACE_TOK = re.compile(r"[{}]")
+_PALETTE_RE = re.compile(r"\bPalette\.[a-zA-Z]+")
+_APPEARANCE_RE = re.compile(r"performAsCurrentDrawingAppearance")
+_THEME_STORE_RE = re.compile(r"ThemeStore\.shared\.(tokens|input|adopt\()")
+
+
+def _blank_span(chunk):
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
+
+
 def strip(text):
     """Blanks comments and string literals, keeping offsets and newlines."""
-    out = list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    out = []
+    last = 0
     i, n = 0, len(text)
-    def blank(a, b):
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
     while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
+        m = _STRIP_TOK.search(text, i)
+        if m is None:
+            break
+        pos = m.start()
+        tok = m.group(0)
+        if pos > last:
+            out.append(text[last:pos])
+        if tok == "//":
+            j = text.find("\n", pos + 2)
             j = n if j < 0 else j
-            blank(i, j); i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
+            out.append(" " * (j - pos))
+            last = i = j
+        elif tok == "/*":
+            j = text.find("*/", pos + 2)
             j = n if j < 0 else j + 2
-            blank(i, j); i = j
-        elif text.startswith('"""', i):
-            j = text.find('"""', i + 3)
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
+        elif tok == '"""':
+            j = text.find('"""', pos + 3)
             j = n if j < 0 else j + 3
-            blank(i, j); i = j
-        elif text[i] == '"':
-            j = i + 1
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
+        else:
+            j = pos + 1
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
-            blank(i, min(j + 1, n)); i = j + 1
-        else:
-            i += 1
+            end = min(j + 1, n)
+            out.append(_blank_span(text[pos:end]))
+            last = i = end
+    if last == 0:
+        return text
+    if last < n:
+        out.append(text[last:])
     return "".join(out)
 
 
 def matching(code, open_index):
     depth = 0
-    for k in range(open_index, len(code)):
-        c = code[k]
-        if c == "{":
+    for m in _BRACE_TOK.finditer(code, open_index):
+        if m.group(0) == "{":
             depth += 1
-        elif c == "}":
+        else:
             depth -= 1
             if depth == 0:
-                return k
+                return m.start()
     return len(code)
 
 
@@ -110,27 +147,155 @@ def scoped_ranges(text, code):
     return ranges
 
 
-problems = []
-for directory, _, files in os.walk(sources):
-    for name in files:
-        if not name.endswith(".swift"):
+@contextlib.contextmanager
+def _managed_fork_pool(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+def _rg_swift_work(top):
+    if not os.path.isdir(top) or shutil.which("rg") is None:
+        return None
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
+        "-g", "*.swift",
+        "-g", "!Demo/**", "-g", "!**/Demo/**",
+        "-g", "!CmuxNextDesign/**", "-g", "!CmuxNextOnboarding/**", "-g", "!CmuxNextUpdater/**",
+        "-g", "!CmuxNextApp/Themes/**", "-g", "!CmuxNextApp/Onboarding/**",
+        "-e", "Palette.", "-e", "performAsCurrentDrawingAppearance", "-e", "ThemeStore.shared.",
+        "--", ".",
+    ]
+    try:
+        res = subprocess.run(cmd, cwd=top, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    out = []
+    for raw_rel in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_rel:
             continue
-        path = os.path.join(directory, name)
-        rel = os.path.relpath(path, sources)
+        rel = raw_rel[2:] if raw_rel.startswith("./") else raw_rel
         if any(part in "/" + rel for part in APP_SCOPE):
             continue
-        text = open(path, encoding="utf-8").read()
+        out.append((rel, os.path.join(top, rel)))
+    return out
+
+
+def _iter_swift_work(top):
+    if not os.path.isdir(top):
+        return []
+    out = []
+    stack = [(top, "")]
+    while stack:
+        cur, rel_cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    rel = f"{rel_cur}/{name}" if rel_cur else name
+                    if is_dir:
+                        if entry.is_symlink() or name == "Demo":
+                            continue
+                        if not rel_cur and name in _PRUNE_TOP_DIRS:
+                            continue
+                        if rel_cur == "CmuxNextApp" and name in _PRUNE_APP_SUBDIRS:
+                            continue
+                        stack.append((entry.path, rel))
+                    elif name.endswith(".swift"):
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        if any(part in "/" + rel for part in APP_SCOPE):
+                            continue
+                        out.append((rel, entry.path))
+        except OSError:
+            continue
+    return out
+
+
+_THEME_WORK = []
+
+
+def _scan_theme_slice(bounds):
+    start, end = bounds
+    work = _THEME_WORK
+    out = []
+    for i in range(start, end):
+        rel, path = work[i]
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if (
+            b"Palette." not in raw
+            and b"performAsCurrentDrawingAppearance" not in raw
+            and b"ThemeStore.shared." not in raw
+        ):
+            continue
+        text = raw.decode("utf-8")
         code = strip(text)
-        ranges = scoped_ranges(text, code)
+
         def line_of(offset):
             return code.count("\n", 0, offset) + 1
-        for m in re.finditer(r"\bPalette\.[a-zA-Z]+", code):
-            if not any(a < m.start() < b for a, b in ranges):
-                problems.append(f"{rel}:{line_of(m.start())}: {m.group(0)} outside performWithTheme (rule 1)")
-        for m in re.finditer(r"performAsCurrentDrawingAppearance", code):
-            problems.append(f"{rel}:{line_of(m.start())}: performAsCurrentDrawingAppearance resolves the app theme; use performWithTheme (rule 2)")
-        for m in re.finditer(r"ThemeStore\.shared\.(tokens|input|adopt\()", code):
-            problems.append(f"{rel}:{line_of(m.start())}: ThemeStore.shared.{m.group(1)} is the app theme; use the view's theme scope (rule 3)")
+
+        if "Palette." in code:
+            ranges = scoped_ranges(text, code)
+            for m in _PALETTE_RE.finditer(code):
+                if not any(a < m.start() < b for a, b in ranges):
+                    out.append(f"{rel}:{line_of(m.start())}: {m.group(0)} outside performWithTheme (rule 1)")
+        if "performAsCurrentDrawingAppearance" in code:
+            for m in _APPEARANCE_RE.finditer(code):
+                out.append(f"{rel}:{line_of(m.start())}: performAsCurrentDrawingAppearance resolves the app theme; use performWithTheme (rule 2)")
+        if "ThemeStore.shared." in code:
+            for m in _THEME_STORE_RE.finditer(code):
+                out.append(f"{rel}:{line_of(m.start())}: ThemeStore.shared.{m.group(1)} is the app theme; use the view's theme scope (rule 3)")
+    return out
+
+
+work = _rg_swift_work(sources)
+if work is None:
+    work = _iter_swift_work(sources)
+_THEME_WORK = work
+problems = []
+try:
+    n_items = len(work)
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        n_items >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and getattr(sys.modules.get(__name__), "_scan_theme_slice", None) is _scan_theme_slice
+    ):
+        chunk_size = max(128, (n_items + workers * 2 - 1) // (workers * 2))
+        slices = [(i, min(i + chunk_size, n_items)) for i in range(0, n_items, chunk_size)]
+        try:
+            with _managed_fork_pool(workers) as pool:
+                for batch in pool.map(_scan_theme_slice, slices):
+                    if batch:
+                        problems.extend(batch)
+        except (OSError, ValueError):
+            problems = _scan_theme_slice((0, n_items))
+    else:
+        problems = _scan_theme_slice((0, n_items))
+finally:
+    _THEME_WORK = []
 
 for problem in sorted(problems):
     print(problem)

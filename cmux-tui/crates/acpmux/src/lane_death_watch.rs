@@ -81,6 +81,31 @@ pub fn overloaded_why(health: &Value, health_at_ms: Option<u64>) -> Option<Strin
     Some(format!("its machine is overloaded (load {load:.0}/{cpus:.0} at {at}), not answering"))
 }
 
+/// The start of a host-wide no-progress death, when a fresh health reading proves that active
+/// turns have made no progress for at least `grace_ms`. Missing progress is unknown, never dead.
+pub fn no_progress_since(
+    health: &Value,
+    health_at_ms: u64,
+    now_ms: u64,
+    health_fresh_ms: u64,
+    grace_ms: u64,
+) -> Option<u64> {
+    if health_at_ms > now_ms
+        || now_ms - health_at_ms >= health_fresh_ms
+        || health
+            .get("progressSessions")
+            .and_then(Value::as_u64)
+            .is_none_or(|sessions| sessions == 0)
+        || health.get("progressAgeMs").and_then(Value::as_u64).is_none_or(|age| age < grace_ms)
+        || overloaded_why(health, Some(health_at_ms)).is_some()
+    {
+        return None;
+    }
+    let age = health["progressAgeMs"].as_u64()?;
+    let since = health_at_ms.saturating_sub(age);
+    (since > 0 && now_ms.saturating_sub(since) >= grace_ms).then_some(since)
+}
+
 /// The tags that name who started a session, first found wins: the coordinator's parent tag,
 /// the spawner, the lane's report target (`hub/lane_reports.rs`).
 const PARENT_TAGS: [&str; 3] = ["mux.parent", "spawnedBy", "lane.reportsTo"];
@@ -98,6 +123,24 @@ pub struct Dead {
 fn ms(v: &Value) -> Option<u64> {
     let n = v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))?;
     (n > 0).then_some(if n < 100_000_000_000 { n * 1000 } else { n })
+}
+
+pub(crate) fn stalled_turn_since(row: &Value) -> Option<u64> {
+    if row["status"] != "running"
+        || row["state"] == "stopping"
+        || !row["waitingOn"].is_null()
+        || !row["stuckSince"].is_null()
+        || !row["stuckReason"].is_null()
+        || row["pendingPermissions"].as_u64().is_some_and(|count| count > 0)
+        || row["stale"] == true
+        || !row["turn.wchan"].is_null()
+        || row.pointer("/turn/wchan").is_some_and(|wchan| !wchan.is_null())
+    {
+        return None;
+    }
+    let started = ms(row.pointer("/turn/startedAt")?)?;
+    let stalled = ms(row.pointer("/turn/stalledSince")?)?;
+    (stalled >= started).then_some(stalled)
 }
 
 /// Whether `row` (a session summary) reads dead at `now_ms`, and why.

@@ -11,6 +11,7 @@
 // each mounted row's content and attributes itself and a row compares what they draw, not the
 // callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
 // changed (data its closure reads) re-renders that row.
+import { observeElementResize } from "./sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -29,6 +30,18 @@ import { useScrollEdges } from "./scrollEdges";
 import type { ListCommand } from "./keyStyle";
 import { useListKeys } from "./useListKeys";
 import { ListboxHeightIndex, listboxSegmentsFromIndex, sameDrawn, type ListboxHeightUpdate } from "./listboxMath";
+
+type ListboxSegment = { start: number; end: number; before: number };
+
+function sameSegments(a: readonly ListboxSegment[], b: readonly ListboxSegment[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.start !== y.start || x.end !== y.end || x.before !== y.before) return false;
+  }
+  return true;
+}
 import "./popupSurface.css";
 
 export interface ListboxProps<T> {
@@ -197,34 +210,66 @@ export function Listbox<T>({
       revision: heightStore.revision + 1,
     });
   }
+  // Latest window inputs synced after commit so scroll updates skip React re-renders
+  // whenever the mounted segment range `[start, end, before]` is unchanged.
+  const latestWindow = useRef<{
+    index: ListboxHeightIndex<T>;
+    current: number;
+    segments: readonly ListboxSegment[];
+  } | null>(null);
+  const scrollFrame = useRef(0);
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
-    setView((previous) =>
-      previous.top === node.scrollTop && previous.height === node.clientHeight
-        ? previous
-        : { top: node.scrollTop, height: node.clientHeight },
-    );
+    const top = node.scrollTop;
+    const height = node.clientHeight;
+    setView((previous) => {
+      if (previous.top === top && previous.height === height) return previous;
+      const win = latestWindow.current;
+      if (win && previous.height === height && height > 0) {
+        const nextSegments = listboxSegmentsFromIndex(win.index, win.current, top, height);
+        if (sameSegments(win.segments, nextSegments)) return previous;
+      }
+      return { top, height };
+    });
   }, []);
+  const scheduleReadView = useCallback(() => {
+    if (scrollFrame.current) return;
+    const win = scroller.current?.ownerDocument.defaultView;
+    if (win?.requestAnimationFrame) {
+      scrollFrame.current = win.requestAnimationFrame(() => {
+        scrollFrame.current = 0;
+        readView();
+      });
+    } else {
+      readView();
+    }
+  }, [readView]);
   useLayoutEffect(() => {
     if (!ownWindow) return;
     readView();
     const node = scroller.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(readView);
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node) return;
+    const stopResize = observeElementResize(node, readView);
+    return () => {
+      stopResize();
+      if (scrollFrame.current) {
+        node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+        scrollFrame.current = 0;
+      }
+    };
   }, [ownWindow, readView]);
   // A mounted row that changes height on its own (an interface scale or text size change, a line
   // added to it) reads the heights again: one observer for the list, each row observed once.
   const [resized, setResized] = useState(0);
-  const rowObserver = useRef<{ observer: ResizeObserver; rows: Set<Element> } | undefined>(undefined);
+  const rowObserver = useRef<{ onRowResize: () => void; rows: Map<Element, () => void> } | undefined>(undefined);
   useLayoutEffect(() => {
     if (!ownWindow || typeof ResizeObserver === "undefined") return;
-    const watch = { observer: new ResizeObserver(() => setResized((count) => count + 1)), rows: new Set<Element>() };
+    const watch = { onRowResize: () => setResized((count) => count + 1), rows: new Map<Element, () => void>() };
     rowObserver.current = watch;
     return () => {
-      watch.observer.disconnect();
+      for (const stop of watch.rows.values()) stop();
+      watch.rows.clear();
       if (rowObserver.current === watch) rowObserver.current = undefined;
     };
   }, [ownWindow]);
@@ -238,20 +283,18 @@ export function Listbox<T>({
     const rows = scroller.current?.querySelectorAll<HTMLElement>(":scope > [role='option']") ?? [];
     const watch = rowObserver.current;
     if (watch) {
-      for (const row of watch.rows)
+      for (const [row, stop] of watch.rows)
         if (!row.isConnected) {
-          watch.observer.unobserve(row);
+          stop();
           watch.rows.delete(row);
         }
       for (const row of rows) {
         if (!watch.rows.has(row)) {
-          watch.observer.observe(row);
-          watch.rows.add(row);
+          watch.rows.set(row, observeElementResize(row, watch.onRowResize));
         }
         const prev = row.previousElementSibling;
         if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") && !watch.rows.has(prev)) {
-          watch.observer.observe(prev);
-          watch.rows.add(prev);
+          watch.rows.set(prev, observeElementResize(prev, watch.onRowResize));
         }
       }
     }
@@ -297,6 +340,7 @@ export function Listbox<T>({
   const latest = useRef({ current, items, onOpen, setCurrentHighlight });
   useLayoutEffect(() => {
     latest.current = { current, items, onOpen, setCurrentHighlight };
+    latestWindow.current = ownWindow ? { index: activeHeightIndex, current, segments } : null;
   });
   const hoverRow = useCallback((index: number) => {
     if (index !== latest.current.current) {
@@ -358,7 +402,7 @@ export function Listbox<T>({
       aria-activedescendant={activeId}
       onKeyDown={onKeyDown}
       onScroll={(event) => {
-        if (ownWindow) readView();
+        if (ownWindow) scheduleReadView();
         onScroll?.(event);
       }}
     >

@@ -107,14 +107,15 @@ struct BookmarksBarNativeTests {
         let event = try #require(NSEvent.mouseEvent(with: middle ? .otherMouseUp : .leftMouseUp, location: .zero,
                                                     modifierFlags: middle ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        // On a screen the folder's menu pops up as on base; end its tracking at once so the test goes on.
-        // This window is never shown, so it is on no screen and the bar pops nothing up (AppKit would throw).
-        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
-            (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        // The window is never shown, yet on some Macs it has a screen, and there the bar shows its menu. A real one
+        // tracks until someone dismisses it: it held this process until the stall rule ended it (2026-12-24).
+        var shown: [[String]] = []
+        bar.popUpMenu = { menu, _, _ in shown.append(menu.items.map(\.title)) }
         item.onClick?(item, event)
         #expect(host.opened.isEmpty)
+        let onScreen = window.screen != nil
+        #expect(shown == (onScreen ? [["Docs", "Board", "", BookmarkStrings.openAll(2)]] : []),
+                "the folder's own menu, when the window has a screen (\(onScreen))")
     }
 
     @Test func aMoveAndADropOnTheBarAreTheAppsWrite() throws {
@@ -152,6 +153,20 @@ struct BookmarksBarNativeTests {
         _ = source.bookmarkChildren(of: BookmarkRoot.bar.rawValue)
         _ = source.favicon(for: one)
         #expect(!source.awaitedIconsLanded)
+    }
+
+    @Test func bookmarkBarItemKeepsItsVisibleRectTrackingAreaAcrossUpdates() throws {
+        let item = BookmarkBarItemView(node: try Self.link("Docs"), image: nil)
+        item.frame = NSRect(x: 0, y: 0, width: 96, height: 22)
+        item.updateTrackingAreas()
+        let area = try #require(item.trackingAreas.first { $0.owner === item })
+        #expect(area.options == [.mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+        for step in 1...5 {
+            item.frame = NSRect(x: 0, y: 0, width: 96 + CGFloat(step * 4), height: 22)
+            item.updateTrackingAreas()
+        }
+        let after = item.trackingAreas.filter { $0.owner === item }
+        #expect(after.count == 1 && after.first === area)
     }
 }
 

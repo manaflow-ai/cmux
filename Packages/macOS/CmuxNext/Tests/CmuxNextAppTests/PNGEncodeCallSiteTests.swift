@@ -51,7 +51,7 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextAccounts/AccountAvatarImages.swift": "nonisolated webDataURL, called from Task.detached",
         "CmuxNextApp/Phone/PhoneChiefFeedback.swift": "nonisolated upload path",
         "CmuxNextApps/Operations/MediaAppOps+Card.swift": "STILL MAIN ACTOR: 176 px artwork, once per track (ArtworkURL); next to move",
-        "CmuxNextBridge/PreviewImageCache+Compression.swift": "compressed() runs in Task.detached",
+        "CmuxNextCompat/PreviewImageCache+Compression.swift": "compressed() runs in Task.detached",
         "CmuxNextBrowser/DesignMode/BrowserDesignModeCard+Crop.swift": "nonisolated crop, called from Task.detached",
         "CmuxNextBrowserImport/Import/ImportDestination.swift": "avatarPNG called from Task.detached",
         "CmuxNextDesign/BackdropImageStore.swift": "nonisolated write in the store's detached load",
@@ -73,7 +73,9 @@ struct PNGEncodeCallSiteTests {
         "CmuxNextNowPlaying/SystemNowPlaying.swift": "artwork in Task.detached",
         "CmuxNextOnboarding/Model/FirstRunChoicesSettingsSource.swift": "@concurrent previews",
         "CmuxNextPages/GlassParity/GlassParityPlayground+Measure.swift": "parity playground (debug)",
-        "CmuxNextPages/PastedImagePNG.swift": "@concurrent addPNG",
+        "CmuxNextBrowserCore/PastedImagePNG.swift": "@concurrent addPNG",
+        "CmuxNextRemoteLayerPane/RemoteLayerHelperLook.swift": "nonisolated png, reached from the @concurrent read(path:)",
+        "CmuxNextRemoteLayerPane/RemoteLayerPanes+Helpers.swift": "@concurrent encoded(_:), a helper's icon as PNG",
     ]
 
     @Test func imageIOEncodesAreAudited() throws {

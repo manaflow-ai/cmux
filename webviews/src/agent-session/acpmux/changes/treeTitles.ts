@@ -1,9 +1,11 @@
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
 // focus the name scrolls once to show its end (the tabs' and workspaces' marquee: ui/titleFade.ts).
 // Pierre renders the rows; TREE_TITLE_CSS lays its name out as one unclipped line inside the content
 // section, and this layer measures which names are clipped (one read pass, then one write pass,
 // after each change of rows) and runs the marquee on the hovered or focused one.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming, titleFade, titleFadeMask } from "../../../ui/titleFade";
 import { tunableValue } from "../../../experiments/tunable";
@@ -74,7 +76,6 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   let active: { row: HTMLElement; path: string; text: HTMLElement; animation: Animation } | null = null;
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
-  let motionObserver: MutationObserver | null = null;
 
   const measure = () => {
     frame = 0;
@@ -135,11 +136,9 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   // A host motion-policy change does not necessarily mutate the tree. Cancel the active marquee
   // directly so `ui.animationSpeed: off` cannot leave a Web Animation running until the next hover
   // or focus event. `stop(false)` also skips the spring-back animation under the off policy.
-  const motionRoot = container.ownerDocument.documentElement;
-  motionObserver = new MutationObserver(() => {
+  const stopMotion = observeRootAttributes(container.ownerDocument, ["data-agent-motion"], () => {
     if (isAgentMotionOff()) stop(false);
   });
-  motionObserver.observe(motionRoot, { attributes: true, attributeFilter: ["data-agent-motion"] });
 
   const start = (row: HTMLElement) => {
     if (isAgentMotionOff()) return;
@@ -198,8 +197,7 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const resize = new ResizeObserver(schedule);
-  resize.observe(host);
+  const stopResize = observeElementResize(host, schedule);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
@@ -207,8 +205,8 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   schedule();
   return () => {
     mutations.disconnect();
-    resize.disconnect();
-    motionObserver?.disconnect();
+    stopResize();
+    stopMotion();
     shadow.removeEventListener("pointerover", onOver);
     host.removeEventListener("pointerleave", onLeave);
     shadow.removeEventListener("focusin", onFocusIn);

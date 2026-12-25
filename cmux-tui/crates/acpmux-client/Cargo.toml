@@ -19,3 +19,12 @@ acpmux-list-types = { path = "../acpmux-list-types" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { version = "1.52", optional = true, features = ["io-util", "macros", "rt", "sync", "time"] }
+
+# The host sender token's owner check (`sender_token.rs`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+# The upgrade answer time limit runs on a paused clock.
+tokio = { version = "1.52", features = ["test-util"] }

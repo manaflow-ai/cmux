@@ -286,6 +286,7 @@ impl Hub {
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
             session.last_progress.store(seq, Ordering::SeqCst);
+            session.last_progress_at.store(record.at, Ordering::SeqCst);
         }
         if session.purged.load(Ordering::SeqCst) {
             return (record, true);
@@ -438,7 +439,7 @@ impl Hub {
         self.chat_activity_cache.note(&session.id, &record.kind, closed);
         if notify {
             let event = HubEvent {
-                session_id: session.id.clone(),
+                session_id: session.id_shared.clone(),
                 record: Arc::new(record.clone()),
                 remote: None,
                 update_line: Default::default(),

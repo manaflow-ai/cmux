@@ -73,6 +73,9 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// in every row mode): no line draws it any more (Leo 2026-10-30), so the row's accessibility label
     /// says it, whether or not the row draws a machine mark. Nil for this Mac and a grouped sidebar.
     public var machineLabel: String?
+    /// An expanded row's third line (`meta`) starts with ``machineLabel``, so the row's accessibility label, which
+    /// reads that line, does not say the computer again.
+    var metaNamesMachine = false
     /// The session tree (`sidebar.sessionTree`): 1 under the workspace whose agent started this one's.
     public var treeDepth = 0
     /// The session tree: the parent's title, when this row's own title is the same name. The row reads
@@ -193,12 +196,21 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         expanded = true
         time = ws.rowAge.map { Self.ageText($0, now: now, ages: ages, relative: relative) }
         meta = reply?.meta
+        metaNamesMachine = meta != nil && machine?.isEmpty == false
     }
 
     /// The age of a change, short: a time today, else days (`3d`), weeks
     /// (`3w`) or months (`5mo`), as T3 Code and Codex label chats.
     /// `relative` (`sidebar.relativeTimestamps`): a change under a day old reads as its age from
     /// `now` (`1m` at least, `5m`, `2h`) instead of its time.
+    private static let makeRelativeAgeFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; return f
+    }
+    private static let makeDayAgeFormatter: @Sendable () -> DateComponentsFormatter = {
+        let f = DateComponentsFormatter(); f.unitsStyle = .abbreviated; f.maximumUnitCount = 1
+        f.allowedUnits = [.day, .weekOfMonth, .month]; return f
+    }
+
     static func ageText(_ date: Date, now: Date, calendar: Calendar = .current, ages: AgeTextCache = AgeTextCache(),
                         relative: Bool = false) -> String {
         if relative, case let elapsed = now.timeIntervalSince(date), elapsed < 86_400 {
@@ -206,9 +218,10 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
             let minutes = max(1, Int(elapsed / 60))
             let shown = minutes < 60 ? minutes : minutes / 60 * 60
             return ages.label(elapsedMinutes: shown, locale: .current) {
-                let formatter = DateComponentsFormatter()
-                formatter.unitsStyle = .abbreviated
-                formatter.allowedUnits = shown < 60 ? [.minute] : [.hour]
+                let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.relativeAge"
+                let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeRelativeAgeFormatter(); dict[key] = f; return f }()
+                let units: NSCalendar.Unit = shown < 60 ? [.minute] : [.hour]
+                if formatter.allowedUnits != units { formatter.allowedUnits = units }
                 return formatter.string(from: TimeInterval(shown) * 60) ?? ""
             }
         }
@@ -217,10 +230,8 @@ public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
         return ages.label(days: days <= 0 ? nil : days, minute: minute, locale: .current, timeZone: calendar.timeZone) {
             if days <= 0 { return date.formatted(date: .omitted, time: .shortened) }
             // One unit, from whole days, like All chats' ages (`SidebarChatsDesign.age`): no timer.
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .abbreviated
-            formatter.maximumUnitCount = 1
-            formatter.allowedUnits = [.day, .weekOfMonth, .month]
+            let dict = Thread.current.threadDictionary, key = "cmux.WorkspaceRowContent.dayAge"
+            let formatter = (dict[key] as? DateComponentsFormatter) ?? { let f = makeDayAgeFormatter(); dict[key] = f; return f }()
             return formatter.string(from: TimeInterval(days) * 86_400) ?? ""
         }
     }

@@ -38,7 +38,8 @@ struct State {
 
 static STATES: LazyLock<StdMutex<HashMap<String, Arc<StdMutex<State>>>>> =
     LazyLock::new(Default::default);
-static FOLDERS: LazyLock<StdMutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+const MAX_FOLDER_LOCKS: usize = 256;
+static FOLDERS: LazyLock<StdMutex<HashMap<PathBuf, std::sync::Weak<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Default::default);
 
 fn state(id: &str) -> Arc<StdMutex<State>> {
@@ -47,6 +48,19 @@ fn state(id: &str) -> Arc<StdMutex<State>> {
         map.clear();
     }
     map.entry(id.to_owned()).or_default().clone()
+}
+
+fn folder_lock(dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    let mut map = FOLDERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(live) = map.get(dir).and_then(std::sync::Weak::upgrade) {
+        return live;
+    }
+    if map.len() >= MAX_FOLDER_LOCKS {
+        map.retain(|_, w| w.strong_count() > 0);
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    map.insert(dir.to_path_buf(), Arc::downgrade(&lock));
+    lock
 }
 
 /// The command line of a Bash tool call update, when it carries one as a string.
@@ -151,12 +165,7 @@ impl Hub {
                 return;
             };
             let cwd = session.read_meta(|m| m.cwd.clone());
-            let lock = FOLDERS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entry(cwd.clone())
-                .or_default()
-                .clone();
+            let lock = folder_lock(&cwd);
             let _folder = lock.lock_owned().await;
             if st.lock().unwrap_or_else(|e| e.into_inner()).generation != generation {
                 return;

@@ -16,6 +16,7 @@
 // in one commit, and keeps them while they hold the view; the viewports of overscan apply from its
 // first scroll. So the open's frame mounts no row only to remove it before paint, and no more rows
 // than the grow-only list it replaced.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Key, type ReactElement, type RefObject } from "react";
 import {
   FIRST_PAINT_OVERSCAN_ROWS,
@@ -66,6 +67,9 @@ function windowRows(renderAt: (index: number) => ReactNode, start: number, end: 
   return nodes;
 }
 
+const EMPTY_NODES: readonly ReactNode[] = [];
+const EMPTY_KEYS: Map<number, Key | null> = new Map();
+
 /// The keys of a window's rows by place: `nodes` from `start`, and the kept row at its own place.
 function keysByPlace(
   nodes: readonly ReactNode[],
@@ -76,6 +80,13 @@ function keysByPlace(
   nodes.forEach((node, at) => keys.set(start + at, keyOf(node)));
   if (kept) keys.set(kept.index, keyOf(kept.node));
   return keys;
+}
+
+function sameKeyMap(a: ReadonlyMap<number, Key | null>, b: ReadonlyMap<number, Key | null>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [place, key] of a) if (b.get(place) !== key) return false;
+  return true;
 }
 
 /// The box that stands in for the rows left out above or below the window; `next` names the row after it.
@@ -130,13 +141,15 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
   const settled = useRef(false);
   // The window the boxes were last sized for (its start, end, length and kept row).
   const sized = useRef("");
+  // The last committed ARIA layout so unchanged parent re-renders skip walking mounted rows.
+  const aria = useRef<{ shape: string; before: number; after: number; keys: Map<number, Key | null> } | null>(null);
   // The keys of the mounted rows by place, for the row focus comes to.
-  const keys = useRef(new Map<number, Key | null>());
+  const keys = useRef(EMPTY_KEYS);
   // What the listeners read: the window as it is in the last commit.
   const now = useRef({ start, end, total, kept: kept?.index, views });
   // The window's rows, and the keys of this render's rows by place (for `keys` once it commits).
-  const windowNodes = windowRows(renderAt, windowed ? start : end, end);
-  const rendered = keysByPlace(windowNodes, start, kept);
+  const windowNodes = windowed ? windowRows(renderAt, start, end) : EMPTY_NODES;
+  const rendered = windowed ? keysByPlace(windowNodes, start, kept) : EMPTY_KEYS;
   // First of the commit's effects, so the ones below and the listeners read this commit's window.
   const committed = { start, end, total, kept: kept?.index, views };
   useLayoutEffect(() => {
@@ -181,6 +194,7 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     if (!windowed) {
       settled.current = false;
       sized.current = "";
+      aria.current = null;
       // Folded back to fit: every row is mounted again, in its own place.
       if (list.current) {
         for (const row of list.current.children) {
@@ -206,8 +220,10 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     }
     const size = (element: HTMLLIElement | null, rows: number) => {
       if (!element) return;
-      element.style.height = `${Math.max(0, rows) * pitch.current}px`;
-      element.style.display = rows > 0 ? "" : "none";
+      const nextHeight = `${Math.max(0, rows) * pitch.current}px`;
+      const nextDisplay = rows > 0 ? "" : "none";
+      if (element.style.height !== nextHeight) element.style.height = nextHeight;
+      if (element.style.display !== nextDisplay) element.style.display = nextDisplay;
     };
     // The same window: the boxes keep their heights.
     if (moved) {
@@ -227,25 +243,45 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     // The list's whole length and each mounted row's place in it, the same list's rows drawn before
     // and after these counted in.
     if (top.current && bottom.current) {
-      const before: Element[] = [];
-      for (let at = top.current.previousElementSibling; at; at = at.previousElementSibling) before.unshift(at);
-      const after: Element[] = [];
-      for (let at = bottom.current.nextElementSibling; at; at = at.nextElementSibling) after.push(at);
-      const setSize = String(before.length + total + after.length);
-      // Written only where a row's place changed: a scroll step writes the rows it mounts.
-      const place = (row: Element | null | undefined, position: number) => {
-        if (!row) return;
-        const posinset = String(position);
-        if (row.getAttribute("aria-setsize") !== setSize) row.setAttribute("aria-setsize", setSize);
-        if (row.getAttribute("aria-posinset") !== posinset) row.setAttribute("aria-posinset", posinset);
-      };
-      before.forEach((row, index) => place(row, index + 1));
-      after.forEach((row, index) => place(row, before.length + total + index + 1));
-      if (kept) place(rowAt(kept.index), before.length + kept.index + 1);
-      let row = lead && lead !== last ? lead : null;
-      for (let index = start; row && index < end; index += 1) {
-        place(row, before.length + index + 1);
-        row = row.nextElementSibling;
+      let beforeCount = 0;
+      for (let at = top.current.previousElementSibling; at; at = at.previousElementSibling) beforeCount += 1;
+      let afterCount = 0;
+      for (let at = bottom.current.nextElementSibling; at; at = at.nextElementSibling) afterCount += 1;
+      const lastAria = aria.current;
+      const windowAriaChanged =
+        !lastAria ||
+        lastAria.shape !== shape ||
+        lastAria.before !== beforeCount ||
+        lastAria.after !== afterCount ||
+        !sameKeyMap(lastAria.keys, rendered);
+      if (windowAriaChanged || beforeCount > 0 || afterCount > 0) {
+        const setSize = String(beforeCount + total + afterCount);
+        // Written only where a row's place changed: a scroll step writes the rows it mounts.
+        const place = (row: Element | null | undefined, position: number) => {
+          if (!row) return;
+          const posinset = String(position);
+          if (row.getAttribute("aria-setsize") !== setSize) row.setAttribute("aria-setsize", setSize);
+          if (row.getAttribute("aria-posinset") !== posinset) row.setAttribute("aria-posinset", posinset);
+        };
+        let pos = beforeCount;
+        for (let at = top.current.previousElementSibling; at; at = at.previousElementSibling) {
+          place(at, pos);
+          pos -= 1;
+        }
+        pos = beforeCount + total + 1;
+        for (let at = bottom.current.nextElementSibling; at; at = at.nextElementSibling) {
+          place(at, pos);
+          pos += 1;
+        }
+        if (windowAriaChanged) {
+          aria.current = { shape, before: beforeCount, after: afterCount, keys: rendered };
+          if (kept) place(rowAt(kept.index), beforeCount + kept.index + 1);
+          let row = lead && lead !== last ? lead : null;
+          for (let index = start; row && index < end; index += 1) {
+            place(row, beforeCount + index + 1);
+            row = row.nextElementSibling;
+          }
+        }
       }
     }
     const wanted = pending.current;
@@ -372,17 +408,16 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
     };
     const scrolled: EventTarget[] = [...scrollers, window];
     for (const target of scrolled) target.addEventListener("scroll", moved, { passive: true });
-    window.addEventListener("resize", moved);
+    window.addEventListener("resize", moved, { passive: true });
     // A panel that changes height without the window: one observer, on the nearest scroller.
-    const resized = scrollers[0] && typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (scrollers[0]) resized?.observe(scrollers[0]);
+    const stopResize = scrollers[0] ? observeElementResize(scrollers[0], measure) : undefined;
     host.addEventListener("focusin", focusIn);
     host.addEventListener("focusout", focusOut);
     host.addEventListener("keydown", keyDown);
     return () => {
       for (const target of scrolled) target.removeEventListener("scroll", moved);
       window.removeEventListener("resize", moved);
-      resized?.disconnect();
+      stopResize?.();
       host.removeEventListener("focusin", focusIn);
       host.removeEventListener("focusout", focusOut);
       host.removeEventListener("keydown", keyDown);

@@ -23,7 +23,16 @@ function cached<T>(kind: string, locales: unknown, options: unknown, make: () =>
     cache = new Map();
     epoch = now;
   }
-  const key = `${kind}\u0000${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options ?? null)}`;
+  // Fast path: default and string-locale formatters without options skip both JSON.stringify calls.
+  // Disjoint prefixes (no \u0000 vs \u0000s: vs \u0000j:) guarantee zero key collisions.
+  const key =
+    options === undefined
+      ? locales === undefined
+        ? kind
+        : typeof locales === "string"
+          ? `${kind}\u0000s:${locales}`
+          : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`
+      : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
   let found = cache.get(key) as T | undefined;
   if (found === undefined) {
     found = make();
@@ -52,6 +61,15 @@ export const intl = {
   DisplayNames: (locales: Locales, options: Intl.DisplayNamesOptions): Intl.DisplayNames =>
     cached("DisplayNames", locales, options, () => new Intl.DisplayNames(locales as string[], options)),
 };
+
+const MAX_DATE_MS = 8.64e15;
+
+/** Format an epoch-ms timestamp with a cached DateTimeFormat, returning "Invalid Date" for
+ *  out-of-range or non-finite values just like `new Date(ms).toLocale*String(...)`. */
+export function formatDate(ms: number, locales?: Locales, options?: Intl.DateTimeFormatOptions): string {
+  if (!Number.isFinite(ms) || Math.abs(Math.trunc(ms)) > MAX_DATE_MS) return "Invalid Date";
+  return intl.DateTimeFormat(locales, options).format(ms);
+}
 
 /** Tests only: start from an empty cache. */
 export function resetIntlCacheForTests(): void {

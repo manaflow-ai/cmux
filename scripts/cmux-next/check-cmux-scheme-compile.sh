@@ -163,13 +163,23 @@ build() {
   # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
   [[ -n "$swift_import_flags" ]] && xcode_args+=("OTHER_SWIFT_FLAGS=\$(inherited) $swift_import_flags")
   [[ -n "$swift_compilation_mode" ]] && xcode_args+=("SWIFT_COMPILATION_MODE=$swift_compilation_mode")
+  if [[ "$configuration" == Release && -f "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh" ]]; then
+    # Match reload.sh --release, check-release-compile.sh, nightly-golden-compile.sh,
+    # app-build-release.sh, and release.yml so Release scheme compiles share Xcode CAS keys.
+    # shellcheck source=lib/swift-size-opt.sh
+    source "$repo_root/scripts/cmux-next/lib/swift-size-opt.sh"
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
+  fi
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then
-    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings "$derived_data" "$repo_root")
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
+  local env_scrub=()
+  [[ -f "$repo_root/scripts/lib/xcodebuild_env.py" ]] && env_scrub=(python3 -I "$repo_root/scripts/lib/xcodebuild_env.py" --)
   CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
+    ${env_scrub[@]+"${env_scrub[@]}"} \
     "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild "${xcode_args[@]}" \
     -showBuildTimingSummary build 2>&1 | tee "$log"
@@ -202,6 +212,16 @@ package_update_args=()
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$repo_root/scripts/ci/swiftpm-binary-module-guard.sh"
 github_git_auth_env
+# Seed this build's isolated -packageCachePath from the host's checksum-keyed
+# SwiftPM binary-artifact store (matching app-build-release.sh, nightly-golden-compile.sh,
+# and compile-app-host-test-product.sh) so PR scheme and DEV Release compiles hard-link
+# binary xcframeworks instead of re-downloading them from GitHub.
+if [[ "${CMUX_SWIFTPM_SKIP_SEED:-0}" != 1 && ( "${GITHUB_ACTIONS:-}" == "true" || "${CI:-}" == "true" || -n "${CMUX_SWIFTPM_ARTIFACT_STORE:-}" ) ]] \
+    && [[ -f "$repo_root/scripts/ci/lib/swiftpm-seed.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source "$repo_root/scripts/ci/lib/swiftpm-seed.sh"
+  swiftpm_seed_package_cache "$repo_root" "$derived_data/SourcePackages/.package-cache"
+fi
 # A cache build starts from a fresh tree: like a fresh directory it has no
 # precompiled modules to guard or clear (and the guard would remove the cache).
 if (( kept_path && ! use_cache )); then
@@ -213,6 +233,7 @@ if (( kept_path && ! use_cache )); then
   # Every pin resolved from the kept packages: the build fetches nothing either.
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" "$use_cache" || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && use_cache )) && cmux_next_cas_failed "$log"; then

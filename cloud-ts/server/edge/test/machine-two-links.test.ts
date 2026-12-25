@@ -1,0 +1,116 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import { apiOf, textOf, until } from "../../../test/control-suite.ts";
+import { removeDir, tempDir } from "../../../test/tmp.ts";
+import { type EdgeStack, startEdge } from "../scripts/stack.ts";
+
+// A machine's agent may dial a second time while its first connection is only slow, or after one that opened and then
+// carried nothing. The real agent and the real Worker, with a proxy between them that makes a connection slow or dead:
+// the control plane is left with one link, and every message of the chat arrives, once.
+
+const root = tempDir("edge-two-links");
+/** How the next machine connections behave, in order; past the list they pass. */
+type Mode = "pass" | "dead" | { slowMs: number };
+let modes: Mode[] = [];
+let always: Mode = "pass";
+/** The machine connections since the last reset, and whether the control plane still keeps each. */
+let links: { socket: Socket; open: boolean }[] = [];
+const reset = (next: Mode[], rest: Mode = "pass") => {
+  modes = next;
+  always = rest;
+  links = [];
+};
+
+const proxyTo = (port: number): Server =>
+  createServer((c) => {
+    const up = connect(port, "127.0.0.1");
+    for (const s of [c, up]) s.on("error", () => {});
+    c.on("close", () => up.destroy());
+    c.once("data", (head: Buffer) => {
+      up.write(head);
+      const link = { socket: c, open: true };
+      const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), modes.shift() ?? always) : "pass";
+      c.on("close", () => (link.open = false));
+      if (mode === "dead") {
+        // The upgrade's answer comes through, and then nothing goes either way and nothing closes.
+        up.once("data", (d: Buffer) => {
+          c.write(d.subarray(0, d.indexOf("\r\n\r\n") + 4));
+          // The control plane's close (4000 "replaced") cannot reach the agent here, so it is read on its own side.
+          up.on("data", (later: Buffer) => void (later.includes("replaced") && (link.open = false)));
+        });
+        return;
+      }
+      const back = typeof mode === "object" ? mode.slowMs : 0;
+      c.on("data", (d) => up.write(d));
+      up.on("data", (d) => void (back ? setTimeout(() => c.write(d), back) : c.write(d)));
+      up.on("close", () => void (back ? setTimeout(() => c.destroy(), back) : c.destroy()));
+    });
+  });
+
+let rt: EdgeStack;
+let proxy: Server;
+const api = apiOf(() => rt.url);
+const freePort = async () => {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const port = s.port!;
+  await s.stop(true);
+  return port;
+};
+
+beforeAll(async () => {
+  const port = await freePort();
+  proxy = proxyTo(port);
+  await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+  rt = await startEdge({
+    port,
+    dataDir: `${root}/two`,
+    quiet: true,
+    vars: { CLOUD_TS_POOL: "sm:0", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0", CLOUD_TS_PUBLIC_WS: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}/v1/machine` },
+    machineEnv: { CLOUD_TS_DIAL_LATE_MS: "400", CLOUD_TS_HELLO_WAIT_MS: "500", ECHO_TOKEN_MS: "20" },
+  });
+}, 180_000);
+afterAll(async () => {
+  await rt?.stop().catch(() => {});
+  proxy?.close();
+  removeDir(root);
+});
+
+const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+const count = async (id: string, t: string) => (await api.events(id)).filter((e) => e.ev.t === t).length;
+/** One link is left, and what the chat holds is each message once. */
+const settled = async (threadId: string, turns: number, text: string) => {
+  await until(() => links.filter((l) => l.open).length === 1, 10_000);
+  await Bun.sleep(1_500); // past every timer of the agent's dial
+  expect(links.filter((l) => l.open).length).toBe(1);
+  expect(textOf(await api.events(threadId))).toBe(text);
+  expect(await count(threadId, "turn_start")).toBe(turns);
+  expect(await count(threadId, "turn_end")).toBe(turns);
+};
+
+test("a slow first connection that opens after the second: one link stays, and each message arrives once", async () => {
+  reset([{ slowMs: 900 }]);
+  const said = words(30);
+  const t = await api.startThread({ prompt: `Reply with exactly: ${said}` });
+  expect(links.length).toBeGreaterThanOrEqual(2);
+  await settled(t.id, 1, said);
+}, 60_000);
+
+test("a path where every connection is slower than the first gap still links", async () => {
+  reset([], { slowMs: 700 });
+  const said = words(5);
+  const t = await api.startThread({ prompt: `Reply with exactly: ${said}` });
+  await settled(t.id, 1, said);
+}, 60_000);
+
+test("a link lost in the middle of a turn, then one that opens and carries nothing: no message is lost or doubled", async () => {
+  reset([]);
+  const said = words(150);
+  const t = await api.createThread({ prompt: `Reply with exactly: ${said}` });
+  await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
+  modes = ["dead"];
+  const before = links.length;
+  for (const l of links) l.socket.destroy();
+  await until(() => links.length >= before + 2, 20_000); // the dead one, and the one after it
+  await until(async () => (await api.thread(t.id)).marks.turn_end !== undefined, 30_000);
+  await settled(t.id, 1, said);
+}, 90_000);

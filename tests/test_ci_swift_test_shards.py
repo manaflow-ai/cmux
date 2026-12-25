@@ -76,7 +76,8 @@ class Plan(unittest.TestCase):
         cloud = [s for s in plan
                  if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
         self.assertEqual(len(cloud), 2)
-        self.assertEqual(sum(s["tests"] for s in cloud), 282)
+        family = shards.suite_counts(PACKAGE / "Tests" / "CmuxNextAppTests")
+        self.assertEqual(sum(s["tests"] for s in cloud), sum(n for name, n in family.items() if name.startswith("Cloud")))
         self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
         for suite in ("CloudCodexDeviceRecoveryTests", "CloudWorkerMachineFilesTests", "CloudStartSessionTests"):
             with self.subTest(suite=suite):
@@ -86,11 +87,53 @@ class Plan(unittest.TestCase):
         self.assertEqual([s["skip"] for s in cloud], [[], []])
 
     def test_shards_are_balanced_and_the_largest_runs_first(self) -> None:
+        """By seconds, not by test count: one suite can take as long as thousands of other tests."""
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
-        sizes = [s["tests"] for s in plan]
-        self.assertEqual(sizes, sorted(sizes, reverse=True))
-        packed = [s["tests"] for s in plan if s["skip"]]
+        seconds = [s["seconds"] for s in plan]
+        self.assertEqual(seconds, sorted(seconds, reverse=True))
+        packed = [s["seconds"] for s in plan if s["skip"]]
         self.assertLess(max(packed), 1.5 * sum(packed) / len(packed))
+        # Nor does a shard of quick tests hold many more than the others: a process's windows pile up over its run.
+        tests = [s["tests"] for s in plan if s["skip"]]
+        self.assertLess(max(tests), 1.5 * sum(tests) / len(tests))
+
+    def test_slow_suites_never_pile_up_in_one_shard(self) -> None:
+        # Job 5a00a5b22e93: seven suites, 40 tests, were a third of the pass's time, and by count most of them fell in
+        # two shards, which ran 27 minutes beside others of 4.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text('.testTarget(name: "ATests")')
+            (root / "Tests" / "ATests").mkdir(parents=True)
+            names = [a + b + "Tests" for a in "ABCDEFGH" for b in "abcdefgh"]
+            (root / "Tests" / "ATests" / "X.swift").write_text(
+                "".join(f"struct {n} {{\n" + "    @Test func a() {}\n" * 20 + "}\n" for n in names))
+            slow = {f"ATests.{n}": 100.0 for n in ("AaTests", "AbTests", "BaTests", "CaTests")}
+            plan = shards.plan(root / "Tests", root / "Package.swift", "all", 4, measured=slow)
+        self.assertEqual([len(matching(plan, f"{suite}/a()")) for suite in slow], [1] * 4)
+        self.assertEqual(len({matching(plan, f"{suite}/a()")[0] for suite in slow}), 4, plan)
+        self.assertEqual(sum(s["tests"] for s in plan), 20 * len(names), "every test is still counted once")
+
+    def test_every_measured_suite_exists(self) -> None:
+        # A renamed or removed suite's seconds would weigh on nothing: refresh the file with `seconds`.
+        measured = json.loads(shards.SUITE_SECONDS.read_text())
+        self.assertGreater(len(measured), 20)
+        counts = {t: shards.suite_counts(PACKAGE / "Tests" / t) for t in {k.split(".")[0] for k in measured}}
+        gone = [k for k in measured if k.split(".")[1] not in counts[k.split(".")[0]]]
+        self.assertLess(len(gone), len(measured) / 4, gone)
+
+    def test_the_seconds_come_from_a_pass_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text('.testTarget(name: "ATests")\n.testTarget(name: "BTests")')
+            for target in ("ATests", "BTests"):
+                (root / "Tests" / target).mkdir(parents=True)
+                (root / "Tests" / target / "X.swift").write_text(
+                    "struct SlowTests {\n    @Test func a() {}\n    @Test(arguments: [1]) func b(_ n: Int) {}\n}\n")
+            log = ("started shard 1 (~2 tests): ^(ATests\\.)\nstarted shard 2 (~2 tests, ~3 s): ^(BTests\\.)\n"
+                   "::group::shard 2: exit 0 after 9 s\n✔ Test a() passed after 2.000 seconds.\n"
+                   "::group::shard 1: exit 1 after 40 s\n✔ Test a() passed after 12.500 seconds.\n"
+                   "✘ Test b(_:) with 1 test case failed after 7.100 seconds with 1 issue.\n")
+            self.assertEqual(shards.seconds_from_log(root / "Tests", root / "Package.swift", log), {"ATests.SlowTests": 20})
 
     def test_every_test_of_every_target_is_counted_in_a_suite(self) -> None:
         # A `nonisolated struct` suite went uncounted: CmuxNextAgentPaneTests read as 737 tests of its 803.
@@ -125,7 +168,7 @@ class Plan(unittest.TestCase):
     def test_one_target_whose_suites_share_a_long_prefix_still_splits_evenly(self) -> None:
         # Under a 4-character prefix cap, AgentPane* (489 tests) stayed one unit: shards of 489, 152, 49 and 47.
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "CmuxNextAgentPaneTests", 4)
-        sizes = [s["tests"] for s in plan]
+        sizes = [s["seconds"] for s in plan]
         self.assertGreater(len(plan), 1)
         self.assertLess(max(sizes), 1.5 * sum(sizes) / len(sizes))
         for suite in shards.suite_counts(PACKAGE / "Tests" / "CmuxNextAgentPaneTests"):
@@ -307,6 +350,101 @@ class Overrun(unittest.TestCase):
         self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
                          ["shard 1", "shard 2"])
         self.gone()
+
+
+HANGS_SWIFT_TEST = """#!/bin/bash
+# A stand-in for one test process over suites A, B, C and D in that order, as the wrapper reports it. B hangs and C
+# crashes; --skip leaves a suite out.
+echo "$*" >> "$FAKE_DIR/args"
+echo "◇ Test run started."
+for suite in A B C D; do
+  skipped=0; previous=""
+  for arg in "$@"; do
+    [[ "$previous" == --skip ]] && printf 'T1.%s/test()' "$suite" | grep -qE "$arg" && skipped=1
+    previous="$arg"
+  done
+  [[ $skipped == 1 ]] && continue
+  echo "$suite" >> "$FAKE_DIR/ran"
+  echo "◇ Suite $suite started."
+  if [[ "${FAKE_LIMIT:-}" == "$suite" ]]; then
+    echo "::error title=cmux-next swift test cut short::cut short by the whole-run limit (60 s)"; exit 143
+  fi
+  case "$suite" in
+    B) echo "::error title=cmux-next swift test cut short::cut short by the stall rule (swift test exited 143)"; exit 143 ;;
+    C) echo "::error title=cmux-next swift test cut short::cut short by the test process ending before its summary"; exit 1 ;;
+  esac
+  echo "✔ Suite $suite passed after 0.001 seconds."
+done
+echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."
+"""
+
+
+class Hangs(unittest.TestCase):
+    """Runs 51668109373 and 51659387795: a suite that hung or crashed took every later suite of its shard with it, so
+    neither run could say how many tests were red."""
+
+    def run_hangs(self, **env: str) -> tuple[int, list[str], str]:
+        tmp = Path(tempfile.mkdtemp())
+        wrapper = tmp / "hangs.sh"
+        wrapper.write_text(HANGS_SWIFT_TEST)
+        wrapper.chmod(0o755)
+        plan = [{"name": "shard 1", "filter": "^(T1\\.)", "tests": 4, "skip": ["Heavy"]}]
+        with mock.patch.dict("os.environ", {"FAKE_DIR": str(tmp), "GITHUB_STEP_SUMMARY": "", **env}), \
+                mock.patch("builtins.print") as printed, mock.patch("sys.stdout"):
+            status = shards.run(plan, 1, str(wrapper), [], time.time() + 600)
+        self.assertTrue(all("--skip Heavy" in line for line in (tmp / "args").read_text().splitlines()))
+        return status, (tmp / "ran").read_text().split(), "\n".join(str(c.args[0]) for c in printed.call_args_list if c.args)
+
+    def test_a_hung_and_a_crashed_suite_are_named_and_the_rest_runs_once(self) -> None:
+        status, ran, printed = self.run_hangs()
+        self.assertEqual(status, 1)
+        self.assertEqual(ran, ["A", "B", "C", "D"])
+        self.assertIn("suite hung::B hung in shard 1;", printed)
+        self.assertIn("suite crashed::C crashed in shard 1 after B;", printed)
+
+    def test_a_shard_out_of_time_starts_no_second_run(self) -> None:
+        status, ran, printed = self.run_hangs(FAKE_LIMIT="B")
+        self.assertEqual((status, ran), (1, ["A", "B"]))
+        self.assertNotIn("suite hung", printed)
+
+    CUT = "cut short by the stall rule (swift test exited 143)"
+
+    def test_only_the_suite_of_the_test_that_never_ended_is_left_out(self) -> None:
+        # The suite around it is open too. Its other suites and tests run again.
+        log = "\n".join(["◇ Suite Done started.", "◇ Test a() started.", "✔ Test a() passed after 0.1 seconds.",
+                         "✔ Suite Done passed after 0.1 seconds.", "◇ Suite Outer started.", "◇ Suite Inner started.",
+                         "◇ Test b(_:) started.", "◇ Test case passing 1 argument x → 1 to b(_:) started.",
+                         "✔ Test b(_:) with 1 test case passed after 0.1 seconds.", "✔ Suite Inner passed after 0.1 seconds.",
+                         "◇ Suite Stuck started.", "◇ Test c() started.", self.CUT])
+        rest, how, lost = shards.after_cut({"name": "shard 1", "filter": "x", "tests": 9}, log)
+        self.assertEqual((how, lost), ("hung", ["Stuck"]))
+        skipped = [i for i in ("T.Done/a()", "T.Outer/Inner/b(_:)", "T.Outer/Stuck/c()", "T.Outer/d()", "T.StuckToo/e()")
+                   if re.search(rest["skip"][-1], i)]
+        self.assertEqual(skipped, ["T.Done/a()", "T.Outer/Inner/b(_:)", "T.Outer/Stuck/c()"])
+        self.assertIsNone(shards.after_cut(rest, log), "a suite left out once already is not run a third time")
+
+    def test_a_suite_name_two_targets_share_is_never_dropped_silently(self) -> None:
+        # The log names no target. A finished one runs again; a hung one is named with both targets.
+        twice = {"name": "shard 1", "filter": "x", "tests": 9, "twice": {"Same": ["T1", "T2"]}}
+        ended = f"◇ Suite Same started.\n✔ Suite Same passed after 0.1 seconds.\n◇ Suite B started.\n◇ Test b() started.\n{self.CUT}"
+        self.assertNotIn("Same", shards.after_cut(twice, ended)[0]["skip"][-1])
+        for target in ("T1", "T2"):
+            (self.sources(target)).write_text("@Suite struct Same {\n    @Test func a() {}\n}\n")
+        planned = shards.plan(self.root / "Tests", self.root / "Package.swift", "all", 1, measured={})
+        self.assertEqual(planned[0]["twice"], {"Same": ["T1", "T2"]})
+
+    def sources(self, target: str) -> Path:
+        if not hasattr(self, "root"):
+            self.root = Path(tempfile.mkdtemp())
+            (self.root / "Package.swift").write_text('.testTarget(name: "T1"), .testTarget(name: "T2")')
+        (self.root / "Tests" / target).mkdir(parents=True)
+        return self.root / "Tests" / target / "Same.swift"
+
+    def test_a_cut_run_that_names_no_open_suite_is_not_run_again(self) -> None:
+        cut = "cut short by the stall rule (swift test exited 143)"
+        shard = {"name": "shard 1", "filter": "x", "tests": 1}
+        self.assertIsNone(shards.after_cut(shard, f"◇ Suite A started.\n✘ Suite A failed after 1.0 seconds with 1 issue.\n{cut}"))
+        self.assertIsNone(shards.after_cut(shard, f'◇ Suite "a shown name" started.\n{cut}'))
 
 
 class Width(unittest.TestCase):

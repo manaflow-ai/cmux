@@ -1,5 +1,7 @@
 // l10n-allow-file: synthetic relay fixtures, not shipped UI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import type { ModelSwitch } from "../model";
@@ -361,6 +363,61 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
     expect(await here).toBeUndefined();
     const kill = sent.filter((call) => call.method === "_acpmux/kill").at(-1);
     expect(kill?.params).toEqual({ sessionId: "fork-2", purge: true, cancelFork: true });
+  } finally {
+    client.close();
+  }
+});
+
+test("forkToAccount forks live onto an isolated routeId (or null for built-in login) and opens it here", async () => {
+  const { client, shown, answers, sent } = await forkingClient();
+  const opened: string[] = [];
+  (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
+    opened.push(id);
+    (client as unknown as { selectedSessionId: string }).selectedSessionId = id;
+    return id;
+  };
+  try {
+    const toIsolated = client.forkToAccount("chat-1", "agy-b");
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    expect((shown.forkPending as { since: number; switching?: true } | undefined)?.switching).toBe(true);
+    expect(sent[0]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "chat-1", live: true, routeId: "agy-b", cancelToken: expect.any(String) },
+    });
+    answers[0]!.resolve({ sessionId: "fork-agy-b" });
+    expect(await toIsolated).toBe("fork-agy-b");
+    expect(shown.forkPending).toBeUndefined();
+    expect(opened).toEqual(["fork-agy-b"]);
+
+    // Switching back to built-in CLI login sends explicit routeId: null.
+    const toBuiltin = client.forkToAccount("fork-agy-b", null);
+    await Promise.resolve();
+    expect(sent[1]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "fork-agy-b", live: true, routeId: null, cancelToken: expect.any(String) },
+    });
+    answers[1]!.resolve({ sessionId: "fork-builtin" });
+    expect(await toBuiltin).toBe("fork-builtin");
+    expect(opened).toEqual(["fork-agy-b", "fork-builtin"]);
+
+    // Every param key emitted by forkToAccount must be allowlisted in both the Rust/Swift
+    // host relay policy and the webviews method contract so the relay never strips `routeId`.
+    const repoRoot = join(import.meta.dir, "../../../../..");
+    const policy = JSON.parse(
+      readFileSync(join(repoRoot, "cmux-tui/crates/cmux-agent-pane-policy/policy.json"), "utf8"),
+    ) as { known_params: Record<string, { params: string[] }> };
+    const contract = JSON.parse(readFileSync(join(repoRoot, "schemas/agent-pane/methods.json"), "utf8")) as {
+      methods: Record<string, { params: string[] }>;
+    };
+    const policyKeys = new Set(policy.known_params["acp.session.fork"]?.params ?? []);
+    const contractKeys = new Set(contract.methods["acp.session.fork"]?.params ?? []);
+    for (const call of sent.slice(0, 2)) {
+      for (const key of Object.keys(call.params as Record<string, unknown>)) {
+        expect(policyKeys.has(key)).toBe(true);
+        expect(contractKeys.has(key)).toBe(true);
+      }
+    }
   } finally {
     client.close();
   }

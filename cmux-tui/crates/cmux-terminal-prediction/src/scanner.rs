@@ -5,6 +5,15 @@
 //! sent: does it confirm what the user typed, leave the grid alone, or move the
 //! cursor somewhere a prediction cannot follow?
 
+#[path = "scanner_fast.rs"]
+mod fast;
+
+pub(crate) use fast::count_printable_ascii;
+use fast::{
+    ConcealStack, ModeScan, SgrScan, classify_control_sequence, eval_sgr_slice, find_osc_stop,
+    find_other_string_stop,
+};
+
 /// The classification of remote output that prediction depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputSignal {
@@ -100,7 +109,8 @@ pub struct TerminalOutputScanner {
     /// `MAXIMUM_PARAMETER_BYTES`. The remote controls how long a sequence is,
     /// and classification only compares against short mode numbers, so bytes
     /// past the cap count as overflow rather than being stored.
-    parameters: Vec<u8>,
+    parameters: [u8; MAXIMUM_PARAMETER_BYTES],
+    parameters_len: u8,
     parameters_overflowed: bool,
     /// Whether printed text is concealed (SGR 8), read from every SGR whatever
     /// its length.
@@ -113,150 +123,9 @@ pub struct TerminalOutputScanner {
     is_on_alternate_screen: bool,
     is_screen_known: bool,
     /// XTPUSHSGR's stack, as far as conceal goes (bounded like xterm's).
-    pushed_concealed: Vec<bool>,
+    pushed_concealed: ConcealStack,
     sgr: SgrScan,
     modes: ModeScan,
-}
-
-/// Reads a private mode list (`CSI ? a ; b h`) as it arrives for the modes
-/// that save, restore or switch the pen, in order and whatever its length.
-#[derive(Clone, Debug, Default)]
-struct ModeScan {
-    value: Option<u16>,
-    /// The first byte was `?`.
-    is_private: bool,
-    /// Any byte read yet.
-    started: bool,
-    /// Another marker, a colon or an intermediate: not a plain mode list.
-    is_other: bool,
-    /// 47, 1047, 1048 and 1049, in order, up to `MAXIMUM_TRACKED_MODES`.
-    modes: Vec<u16>,
-    /// More of those than fit: their order is unknown.
-    is_lost: bool,
-    /// A screen switch among those past the limit.
-    lost_switch: bool,
-}
-
-const MAXIMUM_TRACKED_MODES: usize = 16;
-
-impl ModeScan {
-    fn byte(&mut self, byte: u8) {
-        let first = !std::mem::replace(&mut self.started, true);
-        match byte {
-            b'?' if first => self.is_private = true,
-            b'0'..=b'9' => {
-                let digit = u16::from(byte - b'0');
-                self.value = Some(self.value.unwrap_or(0).saturating_mul(10).saturating_add(digit));
-            }
-            b';' => self.end_mode(),
-            _ => self.is_other = true,
-        }
-    }
-
-    fn end_mode(&mut self) {
-        if let Some(mode @ (47 | 1047 | 1048 | 1049)) = self.value.take() {
-            if self.modes.len() < MAXIMUM_TRACKED_MODES {
-                self.modes.push(mode);
-            } else {
-                self.is_lost = true;
-                self.lost_switch |= mode != 1048;
-            }
-        }
-    }
-
-    /// The modes the list named, or `None` when it is not a plain private list.
-    fn finish(mut self) -> Option<(Vec<u16>, bool, bool)> {
-        self.end_mode();
-        (self.is_private && !self.is_other).then_some((self.modes, self.is_lost, self.lost_switch))
-    }
-}
-
-const MAXIMUM_PUSHED_SGR: usize = 10;
-
-/// Reads an SGR's parameters as they arrive for what they do to concealment,
-/// so a long one (a truecolour prompt) is never cut off by the parameter cap.
-/// Colour operands (`38;5;8`, `48;2;r;g;b`) and colon subparameters are
-/// skipped, so a colour number 8 or 28 is not taken for conceal or reveal.
-#[derive(Clone, Copy, Debug, Default)]
-struct SgrScan {
-    /// The current parameter's value, if it has digits yet.
-    value: Option<u16>,
-    /// Past a colon: the rest of the parameter is subparameters.
-    in_subparameters: bool,
-    /// A private marker or an intermediate: not a plain SGR.
-    is_other: bool,
-    /// Operands still to skip after `38`, `48` or `58`.
-    colour: ColourOperands,
-    /// The last conceal (`true`) or reveal (`false`) the sequence asks for.
-    effect: Option<bool>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ColourOperands {
-    #[default]
-    None,
-    /// The next parameter says which form: 5 (one index) or 2 (three channels).
-    Selector,
-    Skip(u8),
-}
-
-impl SgrScan {
-    fn byte(&mut self, byte: u8) {
-        match byte {
-            b'0'..=b'9' if !self.in_subparameters => {
-                let digit = u16::from(byte - b'0');
-                self.value = Some(self.value.unwrap_or(0).saturating_mul(10).saturating_add(digit));
-            }
-            b'0'..=b'9' => {}
-            b':' => {
-                // `38:5:8` and `4:3` carry their operands in the one parameter.
-                if !self.in_subparameters && matches!(self.value, Some(38 | 48 | 58)) {
-                    self.value = None;
-                }
-                self.in_subparameters = true;
-            }
-            b';' => self.end_parameter(),
-            _ => self.is_other = true,
-        }
-    }
-
-    fn end_parameter(&mut self) {
-        // An empty parameter is 0, a reset.
-        let value = self.value.take().unwrap_or(0);
-        let had_subparameters = std::mem::take(&mut self.in_subparameters);
-        match self.colour {
-            ColourOperands::Selector => {
-                self.colour = match value {
-                    5 => ColourOperands::Skip(1),
-                    2 => ColourOperands::Skip(3),
-                    _ => ColourOperands::None,
-                };
-                return;
-            }
-            ColourOperands::Skip(count) => {
-                self.colour =
-                    if count > 1 { ColourOperands::Skip(count - 1) } else { ColourOperands::None };
-                return;
-            }
-            ColourOperands::None => {}
-        }
-        if had_subparameters {
-            // A colon colour carries its operands; `38:` with none read as 38.
-            return;
-        }
-        match value {
-            38 | 48 | 58 => self.colour = ColourOperands::Selector,
-            0 | 28 => self.effect = Some(false),
-            8 => self.effect = Some(true),
-            _ => {}
-        }
-    }
-
-    /// The conceal state after the SGR this scan read, given the state before.
-    fn finish(mut self, before: bool) -> bool {
-        self.end_parameter();
-        if self.is_other { before } else { self.effect.unwrap_or(before) }
-    }
 }
 
 impl Default for TerminalOutputScanner {
@@ -273,16 +142,22 @@ impl TerminalOutputScanner {
             is_reading_string_header: false,
             string_is_image: false,
             detour_bytes: None,
-            parameters: Vec::with_capacity(MAXIMUM_PARAMETER_BYTES),
+            parameters: [0; MAXIMUM_PARAMETER_BYTES],
+            parameters_len: 0,
             parameters_overflowed: false,
             is_concealed: false,
             saved_concealed: [false; 2],
             is_on_alternate_screen: false,
             is_screen_known: true,
-            pushed_concealed: Vec::new(),
+            pushed_concealed: ConcealStack::default(),
             sgr: SgrScan::default(),
             modes: ModeScan::default(),
         }
+    }
+
+    #[inline]
+    fn parameters_slice(&self) -> &[u8] {
+        self.parameters.get(..usize::from(self.parameters_len)).unwrap_or_default()
     }
 
     /// Whether text the remote prints now is concealed (SGR 8).
@@ -303,7 +178,7 @@ impl TerminalOutputScanner {
             saved_concealed: [true; 2],
             is_on_alternate_screen: self.is_on_alternate_screen,
             is_screen_known: false,
-            pushed_concealed: self.pushed_concealed.iter().map(|_| true).collect(),
+            pushed_concealed: self.pushed_concealed.restarted(),
             ..Self::new()
         }
     }
@@ -346,71 +221,58 @@ impl TerminalOutputScanner {
         self.set_concealed(saved)
     }
 
-    /// The other sequences that save, restore or switch the pen. In a private
-    /// mode list (`CSI ? a ; b h`) each mode applies in order: `1049` saves the
-    /// cursor and enters the alternate screen on `h`, and leaves it and
-    /// restores on `l`; `1048` saves or restores on the current screen; `47`
-    /// and `1047` switch screens. XTPUSHSGR / XTPOPSGR (`CSI # {` / `CSI # }`,
-    /// or `p` / `q`) keep a stack, and a pop never reveals, in case the
-    /// terminal ignored the push. Modes are read as they stream in,
-    /// past the parameter cap; past `MAXIMUM_TRACKED_MODES` of them, saves
-    /// mark every slot and restores conceal if any save might. Answers whether
-    /// the list switched screens (entered or left). The sequences stay
-    /// disruptive, which withdraws what is drawn.
-    fn track_attribute_saves(&mut self, final_byte: u8) -> Option<bool> {
-        let modes = std::mem::take(&mut self.modes).finish();
-        if let Some((modes, is_lost, lost_switch)) = modes {
-            if final_byte != b'h' && final_byte != b'l' {
-                return None;
-            }
-            let set = final_byte == b'h';
-            let mut switched = None;
-            for &mode in &modes {
-                match (mode, set) {
-                    (1049, true) => {
-                        self.save_cursor();
-                        self.switch_screen(true);
-                    }
-                    (1049, false) => {
-                        self.switch_screen(false);
-                        let _ = self.restore_cursor();
-                    }
-                    (1048, true) => self.save_cursor(),
-                    (1048, false) => {
-                        let _ = self.restore_cursor();
-                    }
-                    _ => self.switch_screen(set),
-                }
-                if mode != 1048 {
-                    switched = Some(set);
-                }
-            }
-            if is_lost {
-                // Saves and restores past the tracked ones, in an unknown order.
-                if set {
-                    for saved in &mut self.saved_concealed {
-                        *saved |= self.is_concealed;
-                    }
-                } else {
-                    self.is_concealed |= self.saved_concealed.iter().any(|&saved| saved);
-                }
-                if lost_switch {
-                    self.switch_screen(set);
-                    switched = Some(set);
-                }
-            }
-            return switched;
-        }
-        if self.parameters_overflowed || self.parameters.last() != Some(&b'#') {
+    fn apply_tracked_modes(
+        &mut self,
+        modes: &[u16],
+        is_lost: bool,
+        lost_switch: bool,
+        final_byte: u8,
+    ) -> Option<bool> {
+        if final_byte != b'h' && final_byte != b'l' {
             return None;
         }
-        match final_byte {
-            b'{' | b'p' => {
-                if self.pushed_concealed.len() == MAXIMUM_PUSHED_SGR {
-                    self.pushed_concealed.remove(0);
+        let set = final_byte == b'h';
+        let mut switched = None;
+        for &mode in modes {
+            match (mode, set) {
+                (1049, true) => {
+                    self.save_cursor();
+                    self.switch_screen(true);
                 }
-                self.pushed_concealed.push(self.is_concealed);
+                (1049, false) => {
+                    self.switch_screen(false);
+                    let _ = self.restore_cursor();
+                }
+                (1048, true) => self.save_cursor(),
+                (1048, false) => {
+                    let _ = self.restore_cursor();
+                }
+                _ => self.switch_screen(set),
             }
+            if mode != 1048 {
+                switched = Some(set);
+            }
+        }
+        if is_lost {
+            // Saves and restores past the tracked ones, in an unknown order.
+            if set {
+                for saved in &mut self.saved_concealed {
+                    *saved |= self.is_concealed;
+                }
+            } else {
+                self.is_concealed |= self.saved_concealed.iter().any(|&saved| saved);
+            }
+            if lost_switch {
+                self.switch_screen(set);
+                switched = Some(set);
+            }
+        }
+        switched
+    }
+
+    fn apply_xtpush_sgr(&mut self, final_byte: u8) {
+        match final_byte {
+            b'{' | b'p' => self.pushed_concealed.push(self.is_concealed),
             b'}' | b'q' => {
                 if let Some(pushed) = self.pushed_concealed.pop() {
                     self.is_concealed |= pushed;
@@ -418,9 +280,88 @@ impl TerminalOutputScanner {
             }
             _ => {}
         }
+    }
+
+    /// The other sequences that save, restore or switch the pen. In a private
+    /// mode list (`CSI ? a ; b h`) each mode applies in order: `1049` saves the
+    /// cursor and enters the alternate screen on `h`, and leaves it and
+    /// restores on `l`; `1048` saves or restores on the current screen; `47`
+    /// and `1047` switch screens. XTPUSHSGR / XTPOPSGR (`CSI # {` / `CSI # }`,
+    /// or `p` / `q`) keep a stack, and a pop never reveals, in case the
+    /// terminal ignored the push.
+    fn track_attribute_saves(&mut self, final_byte: u8) -> Option<bool> {
+        let modes = std::mem::take(&mut self.modes).finish();
+        if let Some((modes, modes_len, is_lost, lost_switch)) = modes {
+            let slice = modes.get(..usize::from(modes_len)).unwrap_or_default();
+            return self.apply_tracked_modes(slice, is_lost, lost_switch, final_byte);
+        }
+        if self.parameters_overflowed || self.parameters_slice().last() != Some(&b'#') {
+            return None;
+        }
+        self.apply_xtpush_sgr(final_byte);
         None
     }
 
+    /// Completes a self-contained CSI (`params` in `0x20..=0x3F`, `final_byte`
+    /// in `0x40..=0x7E`) without copying through the byte-by-byte buffers.
+    #[inline]
+    fn finish_complete_csi(&mut self, params: &[u8], final_byte: u8) -> Option<OutputSignal> {
+        if params.is_empty() && final_byte == b's' {
+            self.detour_bytes = Some(0);
+            self.save_cursor();
+            return None;
+        }
+        if params.is_empty() && final_byte == b'u' {
+            self.detour_bytes = None;
+            return Some(self.restore_cursor());
+        }
+        if final_byte == b'm' {
+            let concealed = eval_sgr_slice(params, self.is_concealed);
+            return Some(self.set_concealed(concealed));
+        }
+        let was_concealed = self.is_concealed;
+        let overflowed = params.len() > MAXIMUM_PARAMETER_BYTES;
+        let switched = if params.first() == Some(&b'?') {
+            let mut mode_scan = ModeScan::default();
+            for &byte in params {
+                mode_scan.byte(byte);
+            }
+            if let Some((modes, modes_len, is_lost, lost_switch)) = mode_scan.finish() {
+                let slice = modes.get(..usize::from(modes_len)).unwrap_or_default();
+                self.apply_tracked_modes(slice, is_lost, lost_switch, final_byte)
+            } else {
+                if !overflowed && params.last() == Some(&b'#') {
+                    self.apply_xtpush_sgr(final_byte);
+                }
+                None
+            }
+        } else {
+            if !overflowed && params.last() == Some(&b'#') {
+                self.apply_xtpush_sgr(final_byte);
+            }
+            None
+        };
+        if !overflowed && params == b"!" && final_byte == b'p' {
+            // DECSTR, a soft reset, sets the rendition back to normal.
+            self.is_concealed = false;
+        }
+        let capped = params.get(..params.len().min(MAXIMUM_PARAMETER_BYTES)).unwrap_or_default();
+        let signal = classify_control_sequence(capped, overflowed, final_byte);
+        Some(match switched {
+            Some(entered) if signal == OutputSignal::Disruptive => {
+                OutputSignal::AlternateScreen(entered)
+            }
+            _ if self.is_concealed
+                && !was_concealed
+                && !matches!(signal, OutputSignal::AlternateScreen(_)) =>
+            {
+                OutputSignal::Concealed(true)
+            }
+            _ => signal,
+        })
+    }
+
+    #[inline]
     fn set_concealed(&mut self, concealed: bool) -> OutputSignal {
         if concealed == self.is_concealed {
             return OutputSignal::Ignorable;
@@ -429,9 +370,82 @@ impl TerminalOutputScanner {
         OutputSignal::Concealed(concealed)
     }
 
+    /// Attempts to consume a complete CSI starting at `rest` (`rest[0] == 0x1B`,
+    /// `rest[1] == b'['`) when in `Ground` with no detour active. Returns the
+    /// signal (if any) and the remaining bytes after the CSI.
+    #[inline]
+    fn try_consume_ground_csi<'a>(
+        &mut self,
+        rest: &'a [u8],
+    ) -> Option<(Option<OutputSignal>, &'a [u8])> {
+        let after_csi = rest.get(2..)?;
+        let mut pos = 0usize;
+        for &byte in after_csi {
+            if !(0x20..=0x3F).contains(&byte) {
+                break;
+            }
+            pos = pos.saturating_add(1);
+        }
+        let &final_byte = after_csi.get(pos)?;
+        if !(0x40..=0x7E).contains(&final_byte) {
+            return None;
+        }
+        let params = after_csi.get(..pos).unwrap_or_default();
+        let after_seq = after_csi.get(pos.saturating_add(1)..).unwrap_or_default();
+        let signal = self.finish_complete_csi(params, final_byte);
+        Some((signal, after_seq))
+    }
+
     /// Classifies one chunk: one signal per byte-or-sequence, in order.
     pub fn scan(&mut self, bytes: &[u8]) -> Vec<OutputSignal> {
-        bytes.iter().filter_map(|&byte| self.next(byte)).collect()
+        let mut out = if self.state == State::Ground && self.detour_bytes.is_none() {
+            Vec::with_capacity(bytes.len())
+        } else {
+            Vec::new()
+        };
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if self.detour_bytes.is_none() {
+                match self.state {
+                    State::Ground => {
+                        let run = count_printable_ascii(rest);
+                        if run > 0
+                            && let Some((prefix, after)) = rest.split_at_checked(run)
+                        {
+                            out.extend(prefix.iter().map(|&byte| OutputSignal::Printable(byte)));
+                            rest = after;
+                            continue;
+                        }
+                        if rest.get(..2) == Some(&[0x1B, b'['])
+                            && let Some((signal, after)) = self.try_consume_ground_csi(rest)
+                        {
+                            if let Some(signal) = signal {
+                                out.push(signal);
+                            }
+                            rest = after;
+                            continue;
+                        }
+                    }
+                    State::ControlString(kind) if !self.is_reading_string_header => {
+                        let found = match kind {
+                            ControlString::OperatingSystemCommand => find_osc_stop(rest),
+                            ControlString::Other => find_other_string_stop(rest),
+                        };
+                        match found {
+                            Some(pos) => rest = rest.get(pos..).unwrap_or_default(),
+                            None => break,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let Some((&byte, after)) = rest.split_first() else { break };
+            rest = after;
+            if let Some(signal) = self.next(byte) {
+                out.push(signal);
+            }
+        }
+        out
     }
 
     /// Classifies one byte: the signal it completes, if any.
@@ -445,7 +459,7 @@ impl TerminalOutputScanner {
             self.detour_bytes = None;
             return Some(OutputSignal::Disruptive);
         }
-        self.detour_bytes = Some(bytes + 1);
+        self.detour_bytes = Some(bytes.saturating_add(1));
         None
     }
 
@@ -455,14 +469,118 @@ impl TerminalOutputScanner {
     pub fn skim(&mut self, bytes: &[u8]) -> OutputSkim {
         let mut skim = OutputSkim::default();
         let mut rest = bytes;
-        loop {
-            if self.state == State::Ground && self.detour_bytes.is_none() && skim.touched_the_screen
-            {
-                // Text, controls and newlines only touch the screen, which is
-                // already known; only an escape can switch screens.
-                match rest.iter().position(|&byte| byte == 0x1B) {
-                    Some(found) => rest = rest.get(found..).unwrap_or_default(),
-                    None => break,
+        while !rest.is_empty() {
+            if self.detour_bytes.is_none() {
+                match self.state {
+                    State::Ground => {
+                        if !skim.touched_the_screen
+                            && let Some((&first, after)) = rest.split_first()
+                            && first != 0x1B
+                        {
+                            // Any non-ESC byte in Ground is Printable, CursorLeft, or
+                            // Disruptive — all touch the screen and stay in Ground.
+                            skim.touched_the_screen = true;
+                            rest = after;
+                        }
+                        if skim.touched_the_screen {
+                            // Steady-state hot loop: reuse one SIMD memchr iterator over the
+                            // entire remaining slice so multiple escapes per cache line share
+                            // one vector load, and fast-match common 0/1/2-digit SGRs inline.
+                            let mut pos = 0usize;
+                            let mut broke_at: Option<&[u8]> = None;
+                            for found in memchr::memchr_iter(0x1B, rest) {
+                                if found < pos {
+                                    continue;
+                                }
+                                let from_esc = rest.get(found..).unwrap_or_default();
+                                if from_esc.get(1) == Some(&b'[') {
+                                    let after_csi = from_esc.get(2..).unwrap_or_default();
+                                    match after_csi {
+                                        [b'm', ..] => {
+                                            self.is_concealed = false;
+                                            pos = found.saturating_add(3);
+                                            continue;
+                                        }
+                                        [b'0', b'm', ..] => {
+                                            self.is_concealed = false;
+                                            pos = found.saturating_add(4);
+                                            continue;
+                                        }
+                                        [b'0', b'0', b'm', ..] | [b'2', b'8', b'm', ..] => {
+                                            self.is_concealed = false;
+                                            pos = found.saturating_add(5);
+                                            continue;
+                                        }
+                                        [b'8', b'm', ..] => {
+                                            self.is_concealed = true;
+                                            pos = found.saturating_add(4);
+                                            continue;
+                                        }
+                                        [b'0', b'8', b'm', ..] => {
+                                            self.is_concealed = true;
+                                            pos = found.saturating_add(5);
+                                            continue;
+                                        }
+                                        [b'1'..=b'7' | b'9', b'm', ..] => {
+                                            pos = found.saturating_add(4);
+                                            continue;
+                                        }
+                                        [b'0'..=b'9', b'0'..=b'9', b'm', ..] => {
+                                            pos = found.saturating_add(5);
+                                            continue;
+                                        }
+                                        _ => {}
+                                    }
+                                    if let Some((signal, after)) =
+                                        self.try_consume_ground_csi(from_esc)
+                                    {
+                                        if let Some(OutputSignal::AlternateScreen(entered)) = signal
+                                        {
+                                            skim.alternate_screen = Some(entered);
+                                        }
+                                        if self.detour_bytes.is_some() {
+                                            broke_at = Some(after);
+                                            break;
+                                        }
+                                        let consumed = from_esc.len().saturating_sub(after.len());
+                                        pos = found.saturating_add(consumed);
+                                        continue;
+                                    }
+                                }
+                                broke_at = Some(from_esc);
+                                break;
+                            }
+                            match broke_at {
+                                Some(next_rest) => rest = next_rest,
+                                None => return skim,
+                            }
+                        } else if rest.get(..2) == Some(&[0x1B, b'['])
+                            && let Some((signal, after)) = self.try_consume_ground_csi(rest)
+                        {
+                            match signal {
+                                None
+                                | Some(OutputSignal::Ignorable | OutputSignal::Concealed(_)) => {}
+                                Some(OutputSignal::AlternateScreen(entered)) => {
+                                    skim.alternate_screen = Some(entered);
+                                    skim.touched_the_screen = true;
+                                }
+                                Some(_) => skim.touched_the_screen = true,
+                            }
+                            rest = after;
+                            continue;
+                        }
+                    }
+                    State::ControlString(kind) if !self.is_reading_string_header => {
+                        let found = match kind {
+                            ControlString::OperatingSystemCommand => find_osc_stop(rest),
+                            ControlString::Other => find_other_string_stop(rest),
+                        };
+                        match found {
+                            Some(pos) => rest = rest.get(pos..).unwrap_or_default(),
+                            None => break,
+                        }
+                    }
+                    _ => {}
                 }
             }
             let Some((&byte, after)) = rest.split_first() else { break };
@@ -523,7 +641,7 @@ impl TerminalOutputScanner {
             State::Escape => match byte {
                 b'[' => {
                     self.state = State::ControlSequence;
-                    self.parameters.clear();
+                    self.parameters_len = 0;
                     self.parameters_overflowed = false;
                     self.sgr = SgrScan::default();
                     self.modes = ModeScan::default();
@@ -554,8 +672,7 @@ impl TerminalOutputScanner {
                 b'c' => {
                     // RIS, a full reset: the terminal clears both screens and
                     // shows the primary one, whatever mode it was in, with no
-                    // `?1049l`. A mirror resets this way before it replays a
-                    // snapshot, which may be of the primary screen.
+                    // `?1049l`.
                     self.state = State::Ground;
                     self.detour_bytes = None;
                     self.is_concealed = false;
@@ -594,8 +711,6 @@ impl TerminalOutputScanner {
                 if !(0x30..=0x7E).contains(&byte) {
                     return Some(OutputSignal::Disruptive);
                 }
-                // Designating ASCII into G0-G3 changes no cell. Any other set
-                // (DEC line drawing, say) changes how later printables render.
                 let designates_ascii = (0x28..=0x2B).contains(&intermediate) && byte == b'B';
                 Some(if designates_ascii {
                     OutputSignal::Ignorable
@@ -608,8 +723,9 @@ impl TerminalOutputScanner {
                 if (0x20..=0x3F).contains(&byte) {
                     self.sgr.byte(byte);
                     self.modes.byte(byte);
-                    if self.parameters.len() < MAXIMUM_PARAMETER_BYTES {
-                        self.parameters.push(byte);
+                    if let Some(slot) = self.parameters.get_mut(usize::from(self.parameters_len)) {
+                        *slot = byte;
+                        self.parameters_len = self.parameters_len.saturating_add(1);
                     } else {
                         self.parameters_overflowed = true;
                     }
@@ -636,14 +752,12 @@ impl TerminalOutputScanner {
                 if !(0x40..=0x7E).contains(&byte) {
                     return Some(OutputSignal::Disruptive);
                 }
-                // Ghostty reads a bare `CSI s` / `CSI u` as DECSC / DECRC, which
-                // save and restore the attributes too, conceal included.
-                if self.parameters.is_empty() && byte == b's' {
+                if self.parameters_len == 0 && byte == b's' {
                     self.detour_bytes = Some(0);
                     self.save_cursor();
                     return None;
                 }
-                if self.parameters.is_empty() && byte == b'u' {
+                if self.parameters_len == 0 && byte == b'u' {
                     self.detour_bytes = None;
                     return Some(self.restore_cursor());
                 }
@@ -653,19 +767,19 @@ impl TerminalOutputScanner {
                 }
                 let was_concealed = self.is_concealed;
                 let switched = self.track_attribute_saves(byte);
-                if self.parameters == b"!" && byte == b'p' && !self.parameters_overflowed {
+                if self.parameters_slice() == b"!" && byte == b'p' && !self.parameters_overflowed {
                     // DECSTR, a soft reset, sets the rendition back to normal.
                     self.is_concealed = false;
                 }
-                let signal =
-                    classify_control_sequence(&self.parameters, self.parameters_overflowed, byte);
+                let signal = classify_control_sequence(
+                    self.parameters_slice(),
+                    self.parameters_overflowed,
+                    byte,
+                );
                 Some(match switched {
-                    // A list too long for the classifier still switched screens.
                     Some(entered) if signal == OutputSignal::Disruptive => {
                         OutputSignal::AlternateScreen(entered)
                     }
-                    // A restore or pop that conceals says so, even inside a
-                    // cursor-save detour, so what is drawn goes.
                     _ if self.is_concealed
                         && !was_concealed
                         && !matches!(signal, OutputSignal::AlternateScreen(_)) =>
@@ -681,7 +795,6 @@ impl TerminalOutputScanner {
                     Some(self.end_of_string())
                 }
                 0x18 | 0x1A => {
-                    // CAN and SUB abort the sequence and are executed as controls.
                     self.state = State::Ground;
                     Some(OutputSignal::Disruptive)
                 }
@@ -690,12 +803,10 @@ impl TerminalOutputScanner {
                     None
                 }
                 0x9C if kind == ControlString::Other => {
-                    // The 8-bit string terminator.
                     self.state = State::Ground;
                     Some(self.end_of_string())
                 }
                 0x80..=0x9F if kind == ControlString::Other => {
-                    // Ghostty leaves a DCS, APC, PM or SOS at any other C1 byte.
                     self.state = State::Ground;
                     Some(OutputSignal::Disruptive)
                 }
@@ -712,72 +823,13 @@ impl TerminalOutputScanner {
                     return Some(self.end_of_string());
                 }
                 if self.string_is_image {
-                    // Left for a new sequence, the image was still placed.
                     self.state = State::Escape;
                     let _ = self.consume(byte);
                     return Some(OutputSignal::Disruptive);
                 }
-                // Ghostty leaves the string at any ESC, not only at ST, and
-                // parses the next byte as the start of a new sequence. Staying
-                // in the string here would miss everything ghostty then applies.
                 self.state = State::Escape;
                 self.consume(byte)
             }
         }
     }
-}
-
-fn classify_control_sequence(parameters: &[u8], overflowed: bool, final_byte: u8) -> OutputSignal {
-    // SGR only repaints existing cells, which is how shells colour the line
-    // they are echoing. Treating it as disruptive would withdraw a correct
-    // prediction on every syntax-highlighted keystroke.
-    if final_byte == b'm' {
-        return OutputSignal::Ignorable;
-    }
-    // The halves of a line editor erasing one character. Only the counts that
-    // mean one cell qualify; anything wider is a redraw. An overflowed list
-    // holds the capped bytes, so it never matches.
-    let default_or_one = parameters.is_empty() || parameters == b"1";
-    let default_or_zero = parameters.is_empty() || parameters == b"0";
-    match final_byte {
-        b'D' if default_or_one => return OutputSignal::CursorLeft,
-        b'D' if !overflowed
-            && parameters.len() <= 3
-            && parameters.iter().all(u8::is_ascii_digit) =>
-        {
-            let count = parameters
-                .iter()
-                .fold(0usize, |count, digit| count * 10 + usize::from(digit - b'0'));
-            return if count <= 1 {
-                OutputSignal::CursorLeft
-            } else {
-                OutputSignal::CursorLeftBy(count)
-            };
-        }
-        b'P' if default_or_one => return OutputSignal::ClearAtCursor,
-        b'K' if default_or_zero => return OutputSignal::ClearAtCursor,
-        _ => {}
-    }
-    if final_byte != b'h' && final_byte != b'l' {
-        return OutputSignal::Disruptive;
-    }
-    // A truncated parameter list could spuriously match a mode below, and no
-    // alternate-screen form is anywhere near the cap.
-    if overflowed {
-        return OutputSignal::Disruptive;
-    }
-    // 1049 is the modern alternate screen; 47 and 1047 are the older forms
-    // still emitted by some remotes.
-    if let Some(modes) = parameters.strip_prefix(b"?") {
-        let switches_screen = modes
-            .split(|&byte| byte == b';')
-            .any(|mode| [b"1049".as_slice(), b"47", b"1047"].contains(&mode));
-        if switches_screen {
-            return OutputSignal::AlternateScreen(final_byte == b'h');
-        }
-    }
-    // Any other private mode change (bracketed paste, mouse reporting,
-    // application cursor keys) means the remote is switching input
-    // conventions, so stop predicting what its echo will look like.
-    OutputSignal::Disruptive
 }

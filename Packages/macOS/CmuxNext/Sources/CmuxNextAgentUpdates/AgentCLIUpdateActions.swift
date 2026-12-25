@@ -1,8 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-import CmuxNextDaemonService
-public import CmuxNextPages
-public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
@@ -12,7 +9,7 @@ import Observation
 @MainActor
 @Observable
 public final class AgentCLIUpdateActions {
-    public typealias JSONValue = CmuxNextSettings.JSONValue
+    public typealias JSONValue = CmuxNextDaemon.JSONValue
     /// One captured machine/session owner; every call rechecks `isCurrent`.
     public struct Route {
         let machine: ResourceID
@@ -59,7 +56,7 @@ public final class AgentCLIUpdateActions {
     /// The app's refusal while an earlier update of the same CLI has not ended.
     let stillUpdating: @MainActor (String) -> String
     /// The target Settings updates name (the app's local machine id).
-    let localMachine: String
+    let localMachine: String, personOnlyMessage: @MainActor () -> String, describeError: (any Error) -> String
     var intents: [String: Intent] = [:]
     var retained: [AgentCLIStoredIntent] = []
     /// Keys with a terminal outcome. Their ledger rows are deleted, retried on the next recovery.
@@ -97,25 +94,21 @@ public final class AgentCLIUpdateActions {
 
     init(capture: @escaping @MainActor (ActionInvocation) throws -> Route, persistence: Persistence? = nil,
          captureRecovered: @escaping @MainActor (ResourceID, ResourceID) throws -> Route = { _, _ in throw DaemonError.notConnected },
-         unsupported: (@MainActor () -> String)? = nil,
-         nothingToUpdate: (@MainActor () -> String)? = nil,
+         unsupported: (@MainActor () -> String)? = nil, nothingToUpdate: (@MainActor () -> String)? = nil,
          stillUpdating: (@MainActor (String) -> String)? = nil,
-         localMachine: String = "local") {
-        self.capture = capture
-        self.persistence = persistence
-        self.captureRecovered = captureRecovered
-        let unsupported = unsupported ?? { RefusalStrings.needsAppCapability("agent-cli-update") }
-        self.unsupported = unsupported
-        self.nothingToUpdate = nothingToUpdate ?? unsupported
-        self.stillUpdating = stillUpdating ?? { "\($0): \(unsupported())" }
-        self.localMachine = localMachine
+         personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." },
+         describeError: @escaping (any Error) -> String = { AgentCLIUpdateActions.text($0) }, localMachine: String = "local") {
+        (self.capture, self.persistence, self.captureRecovered) = (capture, persistence, captureRecovered)
+        let unsupported = unsupported ?? { "Not available in this version of cmux yet." }
+        (self.unsupported, self.nothingToUpdate, self.stillUpdating) = (unsupported, nothingToUpdate ?? unsupported, stillUpdating ?? { "\($0): \(unsupported())" })
+        (self.personOnlyMessage, self.describeError, self.localMachine) = (personOnlyMessage, describeError, localMachine)
     }
 
     public func bind(into registry: ActionRegistry) {
         let run: @MainActor (ActionInvocation) throws -> Void = { [self, weak registry] invocation in
             guard invocation.origin == .user, invocation.callerApp == nil,
                   ActionRunScope.current?.origin == .user else {
-                throw ActionFailure(message: RefusalStrings.personOnlyFromPage)
+                throw ActionFailure(message: personOnlyMessage())
             }
             if let original = invocation["intent"]?.stringValue {
                 registry?.track(Task {
@@ -156,24 +149,24 @@ public final class AgentCLIUpdateActions {
                                                 terminalMayAppear: !intent.jobs.isEmpty) }
             })
         }
-        registry.bind("agent.harness.updateAll", invoke: { [weak registry] invocation in
-            do { try run(invocation) } catch { registry?.refuse(RefusalStrings.describe(error)) }
+        registry.bind("agent.harness.updateAll", invoke: { [weak registry, describeError] invocation in
+            do { try run(invocation) } catch { registry?.refuse(describeError(error)) }
         })
     }
 
     /// Settings' Update (`id`), Update All, Resume and Dismiss gestures (`cmux.settings.harnesses.run`).
     /// Resume and Dismiss name a retained intent key, never a new operation id.
-    public func runPage(_ params: JSONValue, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
+    public func runPage(_ params: JSONValue, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
         let action = params["action"]?.stringValue
         guard action == "resumeUpdate" || action == "dismissUpdate" else {
             return try await runSettings(id: action == "update" ? params["id"]?.stringValue : nil, context: context, registry: registry)
         }
         guard let key = params["intent"]?.stringValue, !key.isEmpty else {
-            throw PageError.invalidParams("\(action ?? "") needs the retained intent key")
+            throw AgentCLIUpdatePageError.invalidParams("\(action ?? "") needs the retained intent key")
         }
         if action == "resumeUpdate" { return try await resumeRetained(key: key, context: context, registry: registry) }
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         try await dismiss(key)
         return state
@@ -181,9 +174,9 @@ public final class AgentCLIUpdateActions {
 
     /// Settings uses the same registry handler, with the host's context and
     /// operation id kept outside page-controlled arguments.
-    func runSettings(id: String?, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+    func runSettings(id: String?, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         let key = context.opid ?? UUID().uuidString.lowercased()
         let scope = DaemonCommandScope(idempotencyKey: key)
@@ -193,9 +186,9 @@ public final class AgentCLIUpdateActions {
     }
 
     /// A new gesture authorizes the retained intent, never a replacement key.
-    func resumeRetained(key: String, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+    func resumeRetained(key: String, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         return try await runRegistry(ActionInvocation(arguments: ["intent": .string(key)], origin: .user),
             scope: DaemonCommandScope(idempotencyKey: key), registry: registry)
@@ -205,9 +198,9 @@ public final class AgentCLIUpdateActions {
         let work = DaemonCommandScope.$current.withValueInTask(scope) {
             registry.capturingWork { registry.perform("agent.harness.updateAll", invocation: invocation) }
         }
-        guard !work.isEmpty else { throw PageError.unavailable(unsupported()) }
+        guard !work.isEmpty else { throw AgentCLIUpdatePageError.unavailable(unsupported()) }
         for task in work {
-            if let failure = await task.value { throw PageError.unavailable(failure.message) }
+            if let failure = await task.value { throw AgentCLIUpdatePageError.unavailable(failure.message) }
         }
         return state
     }

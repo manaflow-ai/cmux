@@ -12,7 +12,9 @@ use serde_json::Value;
 
 use super::{PathRole, argv, file_stem, files_one_level_down, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::lines::{contains, fold_lines, read_first_record, read_head_tail};
+use memchr::memmem;
+
+use crate::lines::OpenedSession;
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::text::{prompt_text, title_field};
@@ -49,7 +51,9 @@ pub(super) fn read(
         entry: None,
         state: FileState { stamp, offset: stamp.size, ..FileState::default() },
     };
-    let Some(header) = read_first_record(path)?
+    let mut session = OpenedSession::open_head_tail(path)?;
+    let Some(header) = session
+        .first_record()?
         .filter(|record| record.get("type").and_then(Value::as_str) == Some("session_start"))
     else {
         return Ok(skip());
@@ -57,9 +61,10 @@ pub(super) fn read(
     if header.get("callingSessionId").and_then(Value::as_str).is_some_and(|id| !id.is_empty()) {
         return Ok(skip());
     }
-    let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
-    let offset = fold_lines(path, from, |line| {
-        if !contains(line, br#""type":"message""#) {
+    let (from, mut tally) = session.resume_point(prev, &stamp);
+    let message_finder = memmem::Finder::new(br#""type":"message""#);
+    let offset = session.fold_from(from, |line| {
+        if message_finder.find(line).is_none() {
             return;
         }
         tally.messages += 1;
@@ -70,8 +75,10 @@ pub(super) fn read(
             tally.first_prompt = record.pointer("/message/content").and_then(prompt_text);
         }
     })?;
-    let created_ms = read_head_tail(path)?.head.iter().skip(1).find_map(|record| {
-        record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms)
+    let created_ms = session.window().and_then(|window| {
+        window.head.iter().skip(1).find_map(|record| {
+            record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms)
+        })
     });
     let manual = header.get("isSessionTitleManuallySet") == Some(&Value::Bool(true));
     let (title, title_source) = match (title_field(header.get("title")), &tally.first_prompt) {
@@ -105,5 +112,6 @@ pub(super) fn read(
         resume: Resume::Argv { argv: argv(&["droid", "--resume", &session_id]), cwd_needed: true },
         session_id,
     });
-    Ok(FileRead { entry, state: FileState::folded(path, stamp, offset, tally) })
+    let state = session.folded_state(stamp, offset, tally);
+    Ok(FileRead { entry, state })
 }

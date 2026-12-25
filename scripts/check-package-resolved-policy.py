@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import NamedTuple
+from typing import NamedTuple, Sequence
 
 
 ALLOWED_IGNORED_PREFIXES = (
@@ -129,7 +129,7 @@ def tracked_package_manifests_at_ref(
 ) -> dict[str, Path]:
     manifests: dict[str, Path] = {}
     for manifest in git_stdout("ls-tree", "-r", "--name-only", ref).splitlines():
-        if Path(manifest).name != "Package.swift":
+        if manifest != "Package.swift" and not manifest.endswith("/Package.swift"):
             continue
         if has_skipped_part(manifest):
             continue
@@ -144,6 +144,7 @@ def package_graph(
     manifests: dict[str, Path],
     *,
     ref: str | None = None,
+    texts_by_path: dict[str, str] | None = None,
 ) -> dict[str, PackageNode]:
     root_by_resolved_path = {
         manifest.parent.resolve(): root for root, manifest in manifests.items()
@@ -151,11 +152,13 @@ def package_graph(
     graph: dict[str, PackageNode] = {}
 
     for root, manifest in manifests.items():
-        text = (
-            file_text_at(ref, manifest.as_posix())
-            if ref is not None
-            else manifest.read_text(encoding="utf-8")
-        )
+        manifest_posix = manifest.as_posix()
+        if texts_by_path is not None and manifest_posix in texts_by_path:
+            text = texts_by_path[manifest_posix]
+        elif ref is not None:
+            text = file_text_at(ref, manifest_posix)
+        else:
+            text = manifest.read_text(encoding="utf-8")
         if not text:
             continue
         text = without_linux_target_blocks(text)
@@ -278,12 +281,14 @@ def workspace_package_roots(
     manifests: dict[str, Path],
     *,
     ref: str | None = None,
+    texts_by_path: dict[str, str] | None = None,
 ) -> set[str]:
-    text = (
-        file_text_at(ref, workspace_file)
-        if ref is not None
-        else Path(workspace_file).read_text(encoding="utf-8")
-    )
+    if texts_by_path is not None and workspace_file in texts_by_path:
+        text = texts_by_path[workspace_file]
+    elif ref is not None:
+        text = file_text_at(ref, workspace_file)
+    else:
+        text = Path(workspace_file).read_text(encoding="utf-8")
     workspace_parent = Path(workspace_file).parent.parent.resolve()
     root_by_resolved_path = {
         Path(root).resolve(): root for root in manifests
@@ -355,6 +360,83 @@ def file_text_at(ref: str, path: str) -> str:
         return ""
 
 
+def file_texts_at(ref: str, paths: Sequence[str]) -> dict[str, str]:
+    unique_paths = list(dict.fromkeys(paths))
+    if not unique_paths:
+        return {}
+    if any("\n" in p or "\r" in p for p in unique_paths):
+        return {p: file_text_at(ref, p) for p in unique_paths}
+    batch_input = "".join(f"{ref}:{p}\n" for p in unique_paths).encode("utf-8")
+    try:
+        result = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            input=batch_input,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+            timeout=60,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return {p: file_text_at(ref, p) for p in unique_paths}
+    buf = result.stdout
+    buf_len = len(buf)
+    pos = 0
+    texts: dict[str, str] = {}
+    for path in unique_paths:
+        nl = buf.find(b"\n", pos)
+        if nl < 0:
+            return {p: file_text_at(ref, p) for p in unique_paths}
+        header = buf[pos:nl]
+        pos = nl + 1
+        spec = f"{ref}:{path}".encode("utf-8")
+        if header == spec + b" missing" or header == spec + b" ambiguous":
+            texts[path] = ""
+            continue
+        parts = header.split(b" ")
+        if len(parts) != 3 or not parts[2].isdigit():
+            return {p: file_text_at(ref, p) for p in unique_paths}
+        size = int(parts[2])
+        end = pos + size
+        if end >= buf_len or buf[end:end + 1] != b"\n":
+            return {p: file_text_at(ref, p) for p in unique_paths}
+        body = buf[pos:end]
+        pos = end + 1
+        if parts[1] == b"blob":
+            text = body.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            texts[path] = text
+        else:
+            texts[path] = ""
+    if pos != buf_len:
+        return {p: file_text_at(ref, p) for p in unique_paths}
+    return texts
+
+
+def _iter_gitignores() -> list[Path]:
+    allowed_top_dirs = {prefix.rstrip("/") for prefix in ALLOWED_IGNORED_PREFIXES}
+    found: list[Path] = []
+    stack = [(".", True)]
+    while stack:
+        cur, is_top = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIPPED_DIRS and (not is_top or name not in allowed_top_dirs):
+                                stack.append((entry.path, False))
+                        elif name == ".gitignore":
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
+
+
 def xcode_package_reference_changed(
     project_file: str,
     merge_base: str | None,
@@ -412,35 +494,57 @@ def ignores_package_resolved(gitignore: Path) -> bool:
 
 def main() -> int:
     errors: list[str] = []
-    all_manifests = tracked_package_manifests(include_allowed_vendor=True)
+    tracked_swiftpm = git_ls_files("*Package.swift", "*Package.resolved")
+    all_manifests: dict[str, Path] = {}
+    tracked_lockfiles: set[str] = set()
+    for tracked in tracked_swiftpm:
+        if tracked.endswith("Package.resolved"):
+            tracked_lockfiles.add(tracked)
+        elif not has_skipped_part(tracked):
+            manifest_path = Path(tracked)
+            all_manifests[manifest_path.parent.as_posix()] = manifest_path
     cmux_manifests = {
         root: manifest for root, manifest in all_manifests.items()
         if not is_allowed_vendor_path(manifest.as_posix())
     }
-    graph = package_graph(all_manifests)
+    current_texts = {
+        manifest.as_posix(): manifest.read_text(encoding="utf-8")
+        for manifest in all_manifests.values()
+    }
+    graph = package_graph(all_manifests, texts_by_path=current_texts)
     roots = set(cmux_manifests)
-    tracked_lockfiles = set(git_ls_files("*Package.resolved"))
     required_lockfile_roots = package_roots_requiring_lockfiles(cmux_manifests, graph)
     merge_base = merge_base_with_base_ref()
     changed_files = changed_files_since(merge_base)
     changed_dependency_roots: set[str] = set()
     previous_manifests: dict[str, Path] = {}
     previous_graph: dict[str, PackageNode] = {}
+    previous_texts: dict[str, str] = {}
 
     if merge_base is not None:
         previous_manifests = tracked_package_manifests_at_ref(
             merge_base,
             include_allowed_vendor=True,
         )
-        previous_graph = package_graph(previous_manifests, ref=merge_base)
+        prev_paths = [manifest.as_posix() for manifest in previous_manifests.values()]
+        prev_paths.append(IOS_WORKSPACE_FILE)
+        for manifest in all_manifests.values():
+            manifest_posix = manifest.as_posix()
+            if manifest_posix in changed_files:
+                prev_paths.append(manifest_posix)
+        previous_texts = file_texts_at(merge_base, prev_paths)
+        previous_graph = package_graph(
+            previous_manifests,
+            ref=merge_base,
+            texts_by_path=previous_texts,
+        )
         for root, manifest in all_manifests.items():
-            if manifest.as_posix() not in changed_files:
+            manifest_posix = manifest.as_posix()
+            if manifest_posix not in changed_files:
                 continue
-            current_calls = package_dependency_calls(
-                manifest.read_text(encoding="utf-8")
-            )
+            current_calls = package_dependency_calls(current_texts[manifest_posix])
             previous_calls = package_dependency_calls(
-                file_text_at(merge_base, manifest.as_posix())
+                previous_texts.get(manifest_posix, "")
             )
             if current_calls == previous_calls:
                 continue
@@ -478,6 +582,7 @@ def main() -> int:
             IOS_WORKSPACE_FILE,
             previous_manifests,
             ref=merge_base,
+            texts_by_path=previous_texts,
         )
         if merge_base is not None
         else set()
@@ -547,7 +652,7 @@ def main() -> int:
             f"Package.resolved diff: {IOS_WORKSPACE_PACKAGE_RESOLVED}"
         )
 
-    for gitignore in sorted(Path(".").rglob(".gitignore")):
+    for gitignore in _iter_gitignores():
         rel = gitignore.as_posix()
         if rel.startswith("./"):
             rel = rel[2:]

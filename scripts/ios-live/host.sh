@@ -318,7 +318,7 @@ submodule_at_gitlink() {
   have="$(git -C "$sub" rev-parse -q --verify HEAD 2>/dev/null)" || have=""
   [[ "$have" == "$want" ]] && return 0
   echo "ios-live: $sub is at ${have:0:12} after git submodule update, its gitlink is ${want:0:12}; fetching it by name" >&2
-  git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null \
+  commit_here "$sub" "$want" >/dev/null \
     || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch --no-recurse-submodules -q --depth 1 origin "$want" \
     || { echo "ios-live: could not fetch ${want:0:12} into $sub" >&2; return 1; }
   git -C "$sub" checkout -q --detach "$want" || { echo "ios-live: could not check out ${want:0:12} in $sub" >&2; return 1; }
@@ -751,6 +751,14 @@ print("busy " + ",".join(busy) if busy else "age %d" % max(0, time.time() - os.l
   rm -f "$lock" || die "could not remove the stale $lock"
   echo "ios-live: removed the stale $lock (${seen#age } s old, no git process in $src)" >&2
 }
+# commit_here DIR REF: REF's commit sha in DIR from the objects DIR already has; it never fetches. In a partial clone a
+# plain `rev-parse "$sha^{commit}"` (or `cat-file -e`, or `show $sha:path`) of a commit it lacks makes git fetch it from
+# the promisor remote with no haves, potentially transferring its entire commit and tree history. A miss is fetched
+# by name instead (checkout below), allowing git to negotiate with this clone's existing commits.
+commit_here() {
+  GIT_NO_LAZY_FETCH=1 git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null
+}
+
 # src_at SHA: $src's HEAD is SHA, or the caller stops. What a receipt (state.json base) names is read from the tree.
 src_at() {
   local have
@@ -791,13 +799,13 @@ checkout() {
         || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
     fi
   fi
-  if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
+  if ! sha="$(commit_here "$src" "$ref")"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
-    git -C "$src" rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 \
+    commit_here "$src" "$ref" >/dev/null \
       || [[ "$(git -C "$src" remote get-url origin)" == "$repo_url" ]] \
       || git -C "$src" -c protocol.version=2 fetch --no-recurse-submodules -q --no-tags "$repo_url" "$ref" 2>/dev/null || true
-    sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
+    sha="$(commit_here "$src" "$ref")" || die "no commit $ref on origin (push it, or use a feat-cmux-next ancestor)"
   fi
   git -C "$src" checkout -q --detach -f "$sha" || die "git checkout of ${sha:0:12} in $src failed; nothing was built"
   # Build products inside the tree survive: the FFI and the generated project.
@@ -2066,6 +2074,9 @@ def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so no
 #     two builds kept twice);
 #   - pair_floor (under the floor itself only, as each costs the next pair build its warm start): ModuleCache.noindex,
 #     then Build/Intermediates.noindex, of dd and then mac-dd.
+#     Then, a day after the pair was last built, the cargo targets of its checkout: only build caches, no app runs from them.
+PAIR_TARGETS = ("src/cmux-tui/target", "src/cmux-next-ios/rust/target", "src/Native/OptChat/optchat-chief/target",
+                "src/cmux-tui/crates/cmux-rd-host/target")
 CLONE_MIN = 16384
 def pair_nums():
     try: return sorted(int(x) for x in os.listdir(os.path.join(base, "pairs")) if x.isdigit() and int(x) < 100)
@@ -2141,6 +2152,16 @@ def pair_floor(p, d):
                 "mac-dd/Build/Intermediates.noindex"):
         if not under_floor(): return
         premove(p, os.path.join(d, rel), rel)
+    try: age = now - os.stat(os.path.join(d, "state.json")).st_mtime  # every pair-up build writes it
+    except OSError: return
+    if age < PARKED_S: return
+    for rel in PAIR_TARGETS:
+        path = os.path.join(d, rel)
+        if not under_floor(): return
+        if not os.path.isdir(path): continue
+        why = open_by(path)
+        if why: say("pair %d: kept %s: %s" % (p, rel, why)); continue
+        premove(p, path, "%s (under the floor, last built %.0f h ago)" % (rel, age / 3600))
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
 for phase in (old_runs, parked, leftovers, builds, warm_build):
@@ -2389,7 +2410,8 @@ plist_label=com.cmux.ios-live.supervise
 # 15: the supervisor follows the tip (supervisor_follow_tip): it reads this file at the fleet mirror's tip and installs
 # itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
 # keeper copies) for days.
-supervisor_version=15
+# 16: under the floor the disk trim also takes the cargo targets of a running pair last built over a day ago.
+supervisor_version=16
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2619,7 +2641,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     has_live_code && [[ "$(state_get build_kind)" == live-code ]] || die "the running app is not a live code build: use swap"
     live_base="$(state_get base)"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$live_base" ]] || die "your base ${ref:0:12} is not the running app's ${live_base:0:12}: swap once (or rebase onto it), then swift"
     t0=$(now_ms)
     live_patch_apply "$patch"
@@ -2800,7 +2822,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
   phone-patch)  # phone-patch OWNER BASE PATCH: compile the patch's Swift files for the phone build, unsigned, into phone/stage
     owner="${1:?}"; ref="${2:?}"; patch="$(abs "${3:?}")"
     phone_base="$(state_get phone_base)"; [[ -n "$phone_base" && -f "$root/phone/xcodebuild.log" ]] || die "no phone build here: ios-live phone build"
-    want="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
+    want="$(commit_here "$src" "$ref" || true)"
     [[ "$want" == "$phone_base" ]] || die "your base ${ref:0:12} is not the phone build's ${phone_base:0:12}: ios-live phone build again"
     checkout "$phone_base" "$patch" >/dev/null
     files=()
@@ -3198,7 +3220,7 @@ print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 
     mdir="$(dirname "$self")"; mpy="$mdir/measure-slots.py"; sha="$(basename "$mdir")"
     if [[ ! -s "$mpy" ]]; then
       p="$sha:scripts/ios-live/measure-slots.py"
-      { git -C "$mirror" show "$p" 2>/dev/null || git -C "$base_root/src" show "$p" 2>/dev/null \
+      { GIT_NO_LAZY_FETCH=1 git -C "$mirror" show "$p" 2>/dev/null || GIT_NO_LAZY_FETCH=1 git -C "$base_root/src" show "$p" 2>/dev/null \
           || git -C "$base_root/hostsh.git" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$sha" 2>/dev/null \
           && git -C "$base_root/hostsh.git" show "$p" 2>/dev/null; } >"$mpy.tmp" && [[ -s "$mpy.tmp" ]] && mv "$mpy.tmp" "$mpy" \
         || { rm -f "$mpy.tmp"; die "no measure-slots.py at ${sha:0:12} (push it)"; }

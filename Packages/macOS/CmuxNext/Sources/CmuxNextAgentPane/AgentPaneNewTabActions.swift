@@ -214,7 +214,7 @@ public final class AgentPaneNewTabActions {
     }
 
     nonisolated static func encode(_ actions: [AgentPaneOmnibar.Action]) -> String {
-        (try? JSONEncoder().encode(actions)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        (try? JSONCoders.encode(actions)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 }
 

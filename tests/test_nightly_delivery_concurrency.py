@@ -1,22 +1,42 @@
 """Nightly and Dev delivery must never cancel started work."""
 
+import copy
+import functools
 from pathlib import Path
 import re
+
+import yaml
+
 import os as _os, sys as _sys  # noqa: E402
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
 import gh_expressions as gh  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+@functools.lru_cache(maxsize=None)
+def _load_repo_workflow(path: Path) -> dict:
+    return _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
+
+
+def _load_workflow(path: Path) -> dict:
+    if path.parent == WORKFLOWS:
+        return _load_repo_workflow(path)
+    return _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
+
+
 def pull_request_check(path: Path) -> bool:
     """A workflow that runs only on pull requests (and by hand) checks a change and delivers nothing, so a newer
     push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree."""
-    import yaml
-
-    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    document = _load_workflow(path)
     on = document.get("on", document.get(True))
     triggers = set(on) if isinstance(on, dict) else set([on] if isinstance(on, str) else on or [])
     return "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}
@@ -49,9 +69,7 @@ def test_dev_daily_jobs_take_no_concurrency_group() -> None:
     publish alone keeps its non-cancelling group in this branch's copy: it updates the rolling release
     with no lease, so the group serializes it (main's copy, which runs, uses an R2 lease instead). The
     dispatcher's own top-level group is allowed: it builds and signs nothing."""
-    import yaml
-
-    document = yaml.safe_load((WORKFLOWS / "cmux-next-dev-daily.yml").read_text(encoding="utf-8"))
+    document = _load_workflow(WORKFLOWS / "cmux-next-dev-daily.yml")
     assert "concurrency" not in document, "cmux-next-dev-daily.yml has a workflow-level group"
     grouped = sorted(name for name, job in document["jobs"].items() if "concurrency" in job and name != "publish")
     assert not grouped, f"cmux-next-dev-daily.yml jobs with a concurrency group: {grouped}"
@@ -116,9 +134,7 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     build slot (nightly-next-build-app-warm) and signing slot (nightly-next-legacy-identity) did
     that to waiting nightlies, and a holder stuck on a dead runner label held every newer tip.
     """
-    import yaml
-
-    document = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+    document = _load_workflow(WORKFLOWS / "nightly.yml")
     top = document["concurrency"]["group"]
     # The nightly-next branch is the expression's first operand, so no other branch can win first. A
     # nightly-next push shares one group, so a waiting push run is replaced by a newer one and only the
@@ -172,9 +188,7 @@ KEEPS_PUBLISH_LOCK: dict[str, str] = {}
 
 
 def test_a_publish_never_shares_a_group_with_a_non_publish_job() -> None:
-    import yaml
-
-    jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
+    jobs = _load_workflow(WORKFLOWS / "nightly.yml")["jobs"]
 
     def group_of(job: dict) -> str:
         concurrency = job.get("concurrency")
@@ -215,9 +229,7 @@ FEED_STEP_WORDS = ("feed", "Publish", "Upload", "Recheck", "Prune", "Move channe
 
 
 def _nightly_jobs() -> dict:
-    import yaml
-
-    return yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
+    return copy.deepcopy(_load_workflow(WORKFLOWS / "nightly.yml")["jobs"])
 
 
 def test_next_feed_writers_share_no_group_on_nightly_next() -> None:
@@ -357,11 +369,9 @@ def test_the_tolerated_ancestor_check_catches_the_2026_11_12_shape() -> None:
 
 
 def test_a_tolerated_need_never_skips_its_dependents() -> None:
-    import yaml
-
     found = []
     for path in delivery_workflows():
-        jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        jobs = _load_workflow(path).get("jobs") or {}
         found += [f"{path.name}: {entry}" for entry in jobs_a_tolerated_ancestor_skips(jobs)]
     assert not found, ("a timed-out continue-on-error ancestor skips these jobs; give their `if` "
                        f"!cancelled() and the needs' results: {found}")

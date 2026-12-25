@@ -8,7 +8,14 @@ import CmuxNextDesign
 /// buttons do. It draws inside a `SidebarItemRowView`, which owns the hover
 /// pill, the click and accessibility.
 final class SidebarAvatarView: NSView {
-    var avatar: SidebarAvatar? { didSet { if avatar != oldValue { needsDisplay = true } } }
+    var avatar: SidebarAvatar? {
+        didSet {
+            guard avatar != oldValue else { return }
+            if avatar?.imageData != oldValue?.imageData { decodedPicture = Self.picture(avatar) }
+            needsDisplay = true
+        }
+    }
+    private var decodedPicture: NSImage?
     /// Full strength under the pointer or keyboard focus, secondary at rest
     /// (the same rule as the sidebar's other icon items).
     var isStrong = false { didSet { if isStrong != oldValue { needsDisplay = true } } }
@@ -30,14 +37,18 @@ final class SidebarAvatarView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let avatar else { return }
-        performWithTheme { Self.draw(avatar, in: circleFrame, strong: isStrong) }
+        performWithTheme { Self.draw(avatar, picture: decodedPicture, in: circleFrame, strong: isStrong) }
     }
 
     /// The picture clipped round, else the initial on the profile's color or the theme accent,
     /// glazed like glass (Leo 2026-10-21: "just make it a good icon").
     /// theme-scoped: called from the footer or the menu image renderer.
     static func draw(_ avatar: SidebarAvatar, in circle: NSRect, strong: Bool) {
-        if let picture = picture(avatar) {
+        draw(avatar, picture: picture(avatar), in: circle, strong: strong)
+    }
+
+    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool) {
+        if let picture {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: circle).addClip()
             picture.draw(in: circle, from: .zero, operation: .sourceOver, fraction: strong ? 1 : 0.85, respectFlipped: true, hints: nil)
@@ -61,10 +72,14 @@ final class SidebarAvatarView: NSView {
                             withAttributes: attributes)
     }
 
+    private static let glazeGradient = NSGradient(
+        colorsAndLocations: (NSColor.white.withAlphaComponent(0.3), 0),
+        (NSColor.white.withAlphaComponent(0), 0.6)
+    )
+
     /// The glass sheen: light falling on the disc's top half and fading out by its middle.
     private static func drawGlaze(in circle: NSRect) {
-        guard let glaze = NSGradient(colorsAndLocations: (NSColor.white.withAlphaComponent(0.3), 0),
-                                     (NSColor.white.withAlphaComponent(0), 0.6)) else { return }
+        guard let glaze = glazeGradient else { return }
         // Angle 90 runs from minY to maxY: the top in a flipped view, the bottom in a bitmap.
         let flipped = NSGraphicsContext.current?.isFlipped ?? true
         glaze.draw(in: NSBezierPath(ovalIn: circle), angle: flipped ? 90 : -90)

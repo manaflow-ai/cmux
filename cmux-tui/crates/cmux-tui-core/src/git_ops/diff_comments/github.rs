@@ -147,7 +147,7 @@ pub(in super::super) fn import(file: &mut File, comments: &[Value], now: &str) -
 }
 
 fn fits(comment: &Map<String, Value>) -> bool {
-    serde_json::to_vec(comment).map(|bytes| bytes.len()).unwrap_or(usize::MAX) <= MAX_COMMENT_BYTES
+    crate::json_bytes::object_bytes(comment) <= MAX_COMMENT_BYTES
 }
 
 /// Whether a thread or reply already carries GitHub comment `id`.

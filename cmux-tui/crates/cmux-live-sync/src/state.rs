@@ -1,8 +1,8 @@
 //! What each side keeps outside the synced folder: the synced revision (cmux-sync's
-//! content-addressed [`Revision`], head written after the revision so a crash keeps the old one)
+//! content-addressed `Revision`, head written after the revision so a crash keeps the old one)
 //! and the bytes of synced text files, the base a three-way merge needs.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ impl State {
 
     /// Drops bases no synced path names.
     pub fn prune_bases(&self, tree: &Tree) {
-        let keep: BTreeSet<&str> = tree.values().map(String::as_str).collect();
+        let keep: HashSet<&str> = tree.values().map(String::as_str).collect();
         if let Ok(read) = fs::read_dir(self.dir.join("bases")) {
             for e in read.flatten() {
                 if e.file_name().to_str().is_none_or(|n| !keep.contains(n)) {

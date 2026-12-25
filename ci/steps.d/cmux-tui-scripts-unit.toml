@@ -1,0 +1,21 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 32).
+[step.cmux-tui-scripts-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "cmux-tui release delivery, idle-scale-gate, and measure-frames unit tests"
+about = "unit tests for cmux-tui/scripts/check_release_delivery.py, idle-scale-gate.py, and measure-frames.py"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-tui-scripts-unit.toml",
+  "cmux-tui/scripts/check_release_delivery.py",
+  "cmux-tui/scripts/test_check_release_delivery.py",
+  "cmux-tui/scripts/idle-scale-gate.py",
+  "cmux-tui/scripts/test_idle_scale_gate.py",
+  "cmux-tui/scripts/measure-frames.py",
+  "cmux-tui/scripts/tests/test_measure_frames.py",
+]
+ignore = ["**/*.md"]
+run = "set -euo pipefail\npython3 cmux-tui/scripts/test_check_release_delivery.py\npython3 cmux-tui/scripts/test_idle_scale_gate.py\npython3 -m unittest cmux-tui/scripts/tests/test_measure_frames.py"

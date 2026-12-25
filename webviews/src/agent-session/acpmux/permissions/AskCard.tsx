@@ -3,6 +3,7 @@
 // grouped panel (Panel.tsx). What the ask runs, edits or lists sits in one recessed well that scrolls
 // at once (136 px for a command or a list, 204 px for a diff, 300 px after Expand), with a live fade at
 // the edge that has more past it. The header's Expand shows only while the well holds more than it shows.
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { Button } from "../../../ui/Button";
@@ -39,9 +40,14 @@ export function AskWell({
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
+    let raf = 0;
+    let lastOverflow: boolean | undefined;
     const measure = () => {
       const overflow = element.scrollHeight > element.clientHeight + 2;
-      onOverflow?.(overflow);
+      if (overflow !== lastOverflow) {
+        lastOverflow = overflow;
+        onOverflow?.(overflow);
+      }
       if (!overflow) {
         setFade(undefined);
         return;
@@ -50,16 +56,26 @@ export function AskWell({
       const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 2;
       setFade(atTop && atBottom ? undefined : atTop ? "bottom" : atBottom ? "top" : "both");
     };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame !== "function") {
+        measure();
+        return;
+      }
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
+    };
     measure();
-    element.addEventListener("scroll", measure, { passive: true });
+    element.addEventListener("scroll", schedule, { passive: true });
     // The content grows after mount (a diff paints in a later frame): the well itself keeps its height.
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    observer?.observe(element);
-    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    const stopResize = observeElementsResize([element, element.firstElementChild], schedule);
     return () => {
-      element.removeEventListener("scroll", measure);
-      observer?.disconnect();
-      onOverflow?.(false);
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      element.removeEventListener("scroll", schedule);
+      stopResize();
+      if (lastOverflow) onOverflow?.(false);
     };
   }, [expanded, kind, onOverflow]);
   return (

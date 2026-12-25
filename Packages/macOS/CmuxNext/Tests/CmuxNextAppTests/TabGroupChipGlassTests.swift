@@ -131,4 +131,19 @@ import Testing
         ReduceTransparency.shared.override = false
         #expect(!chip.rim.isHidden && chip.pill.borderWidth == 0)
     }
+
+    @Test func liftedChipSetsAndUpdatesShadowPathWithBounds() throws {
+        let scope = try #require(GroupPaletteDefaultTests.themes().first?.1)
+        let chip = Self.chip(.blue, scope: scope)
+        #expect(chip.pill.shadowPath == nil)
+        chip.isLifted = true
+        let initial = try #require(chip.pill.shadowPath)
+        #expect(initial.boundingBoxOfPath == chip.pill.bounds)
+
+        // Narrower than its slot: a wider frame leaves the pill at its content's width.
+        chip.frame = CGRect(x: 0, y: 0, width: chip.slotWidth - 8, height: 28)
+        let resized = try #require(chip.pill.shadowPath)
+        #expect(resized.boundingBoxOfPath == chip.pill.bounds)
+        #expect(resized.boundingBoxOfPath.width < initial.boundingBoxOfPath.width)
+    }
 }

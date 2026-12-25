@@ -1,4 +1,5 @@
-public import Foundation
+import Foundation
+import CmuxNextCompat
 
 /// Wire values from acpmux's `protocol/here.rs`. Status reduction stays in Rust.
 public nonisolated struct AcpmuxHere: Decodable, Sendable, Equatable {
@@ -8,7 +9,7 @@ public nonisolated struct AcpmuxHere: Decodable, Sendable, Equatable {
     public let sync: [SyncPeer]?
 
     init(result: [String: Any]) throws {
-        self = try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: result))
+        self = try JSONCoders.decode(Self.self, from: JSONSerialization.data(withJSONObject: result))
     }
 
     public nonisolated struct Member: Decodable, Sendable, Equatable {

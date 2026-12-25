@@ -1693,7 +1693,7 @@ impl Spawner {
                             }
                         }
                     }
-                    TurnSignal::Streamed => {}
+                    TurnSignal::Streamed | TurnSignal::Handoff => {}
                     TurnSignal::Done(mut answer) => {
                         if let Ok(value) = &mut answer
                             && let Some(fields) = value.as_object_mut()

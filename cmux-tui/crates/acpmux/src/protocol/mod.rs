@@ -22,8 +22,17 @@ pub mod presence;
 pub mod process;
 pub mod range;
 pub mod session;
+mod session_changes;
 pub mod signature;
 pub mod sync;
+/// Outbound extension for Codex and OpenCode. Never a client-callable hub method.
+pub(crate) const SESSION_STEERING: &str = "_session/steering";
+/// The `_meta.acpmux` field of `session/new` that asks for a mode that asks the person
+/// (`hub/require_asking.rs`).
+pub const REQUIRE_ASKING_FIELD: &str = "requireAsking";
+/// The `_meta.acpmux` field of `session/new` that keys a create (`hub/create_key.rs`).
+pub const CREATE_KEY_FIELD: &str = "createKey";
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
@@ -370,6 +379,12 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GOAL_SET, Request),
         untyped(method::MUX_GOAL_UPDATE, Request),
         untyped(method::MUX_GOAL_GET, Request),
+        untyped(method::ARTIFACT_CREATE, Request),
+        untyped(method::ARTIFACT_UPDATE, Request),
+        untyped(method::ARTIFACT_LIST, Request),
+        untyped(method::ARTIFACT_GET, Request),
+        untyped(method::ARTIFACT_DELETE, Request),
+        untyped(method::ARTIFACT_EXPORT, Request),
         untyped(method::MUX_HISTORY_READ, Request),
         untyped(method::MUX_SURGERY, Request),
         untyped(method::MUX_PLAN_BUILD, Request),
@@ -670,6 +685,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WEB_TOKEN_ROTATE, Request),
         untyped(method::MUX_RELOAD_CONFIG, Request),
         untyped(method::MUX_SCHEMA, Request),
+        untyped(crate::api::API_LIST, Request),
+        untyped(crate::api::API_DESCRIBE, Request),
+        untyped(crate::api::API_LLMS, Request),
         // The result is this IR document (`ir()`), left open: its own
         // schema would describe itself.
         request::<ProtocolParams, Value>(method::MUX_PROTOCOL),

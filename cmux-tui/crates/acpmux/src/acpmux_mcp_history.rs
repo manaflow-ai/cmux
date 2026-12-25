@@ -10,9 +10,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) const NAME: &str = "chat_history";
-/// What every chat with the tool is told.
-pub(super) const STEER: &str = "After a compaction, call chat_history with a range from your summary \
-(<session>@<first>-<last>) to read what was asked and run there; with seq for one result whole.";
 
 pub(super) fn tool() -> Value {
     json!({

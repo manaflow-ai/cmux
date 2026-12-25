@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "إظهار رسائلي فقط"
+            "value" : "طلباتي"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prikaži samo moje poruke"
+            "value" : "Moji upiti"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis kun mine beskeder"
+            "value" : "Mine prompts"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Nur meine Nachrichten anzeigen"
+            "value" : "Meine Prompts"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Only My Messages"
+            "value" : "My Prompts"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar solo mis mensajes"
+            "value" : "Mis prompts"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Afficher uniquement mes messages"
+            "value" : "Mes prompts"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostra solo i miei messaggi"
+            "value" : "I miei prompt"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "自分のメッセージのみ表示"
+            "value" : "自分のプロンプト"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បង្ហាញតែសាររបស់ខ្ញុំ"
+            "value" : "ការបញ្ចូលរបស់ខ្ញុំ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "내 메시지만 표시"
+            "value" : "내 프롬프트"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Vis bare mine meldinger"
+            "value" : "Mine prompter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pokaż tylko moje wiadomości"
+            "value" : "Moje prompty"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Mostrar só minhas mensagens"
+            "value" : "Meus prompts"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показать только мои сообщения"
+            "value" : "Мои запросы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "แสดงเฉพาะข้อความของฉัน"
+            "value" : "พรอมต์ของฉัน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Yalnızca mesajlarımı göster"
+            "value" : "İstemlerim"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Показати лише мої повідомлення"
+            "value" : "Мої запити"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Chỉ hiện tin nhắn của tôi"
+            "value" : "Câu lệnh của tôi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "仅显示我的消息"
+            "value" : "我的提示词"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "僅顯示我的訊息"
+            "value" : "我的提示詞"
           }
         }
       }

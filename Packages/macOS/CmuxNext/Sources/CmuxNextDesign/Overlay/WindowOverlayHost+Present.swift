@@ -273,10 +273,10 @@ extension WindowOverlayHost {
         updateMouseRouting()
     }
 
-    /// Where an overlay of `size` goes, clamped inside `bounds` (8 pt inset).
+    /// Where an overlay of `size` goes, clamped inside `bounds` (8 pt inset; none for a dialog, whose view fills its region).
     nonisolated static func origin(for size: NSSize, options: OverlayOptions, in bounds: NSRect) -> NSPoint {
-        if options.kind == .attached, let anchor = options.anchor { return anchor.origin }
-        let inset: CGFloat = 8
+        if options.kind == .attached || options.pinsToAnchor, let anchor = options.anchor { return anchor.origin }
+        let inset: CGFloat = options.kind == .dialog ? 0 : 8
         var origin: NSPoint
         switch (options.kind, options.anchor) {
         case (.dialog, let anchor?):

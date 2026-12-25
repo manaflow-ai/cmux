@@ -41,7 +41,7 @@ public struct RemoteInstaller: Sendable {
     }
 
     /// ``plan(commit:treeKey:platform:remoteBinary:)`` for any published `artifact`.
-    public func plan(commit: String, treeKey: String? = nil, artifact: String, remoteBinary: String) async throws -> RemoteInstallPlan {
+    @concurrent public func plan(commit: String, treeKey: String? = nil, artifact: String, remoteBinary: String) async throws -> RemoteInstallPlan {
         let (status, data) = try await get(RemoteInstallPlan.manifestURL(commit: commit))
         if status == 200 {
             return try RemoteInstallPlan(commit: commit, artifact: artifact, manifest: CmuxTUIManifest.decode(data), remoteBinary: remoteBinary)
@@ -70,7 +70,7 @@ public struct RemoteInstaller: Sendable {
 
     /// GET `url` as JSON: the status and body. The query string bypasses a
     /// 404 the CDN edge cached before the build was published.
-    private func get(_ url: URL) async throws -> (status: Int, data: Data) {
+    @concurrent private func get(_ url: URL) async throws -> (status: Int, data: Data) {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         var request = URLRequest(url: components?.url ?? url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
@@ -100,7 +100,7 @@ public struct RemoteInstaller: Sendable {
     }
 
     /// Fetches (or uploads) and checks `plan` on the machine; the script's output.
-    private func put(_ plan: RemoteInstallPlan, on host: SSHHost, environment: [String: String],
+    @concurrent private func put(_ plan: RemoteInstallPlan, on host: SSHHost, environment: [String: String],
                      progress: @Sendable (Phase) -> Void) async throws -> String {
         progress(.remoteDownload)
         let fetched = try await ssh(host, script: plan.fetchScript, environment: environment, label: "remote install",
@@ -198,7 +198,7 @@ public struct RemoteInstaller: Sendable {
 /// binary (`commit=`), else the commit in `cmux-tui --version`.
 public struct BundledCmuxTUI {
     public init() {}
-    public static func commit(binary: URL) async -> String? {
+    @concurrent public static func commit(binary: URL) async -> String? {
         let versionFile = binary.deletingLastPathComponent().appendingPathComponent("cmux-tui.version")
         if let text = try? String(contentsOf: versionFile, encoding: .utf8),
            let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("commit=") }) {

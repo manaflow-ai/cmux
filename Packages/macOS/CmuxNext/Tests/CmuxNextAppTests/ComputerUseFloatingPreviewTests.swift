@@ -1,12 +1,15 @@
 import AppKit
 @testable import CmuxNextComputerUsePreview
 import CmuxNextDaemon
+import CmuxNextDesign
+import CmuxNextTestSupport
+import CmuxTheme
 import Testing
 
 /// The floating Computer Use preview (`computerUse.floatingPreview`, prototype). User 2026-11-22:
 /// "Where is the preview of the running situation and the ability to drag it around and
 /// HIDE IT"; its constraint: "you're foregrounding stuff", so the panel never takes focus.
-@MainActor
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ComputerUseFloatingPreviewTests {
     static func line(_ session: String, done: Bool? = false) -> CmuxNextDaemon.JSONValue {
         var line: [String: CmuxNextDaemon.JSONValue] = ["session": .string(session), "surface": .object(["chat": .string("c1")])]
@@ -84,5 +87,19 @@ struct ComputerUseFloatingPreviewTests {
         preview.take(Self.line("other"))
         #expect(preview.card?.session == "other" && preview.isShown)
         preview.setShown(false)
+    }
+
+    /// The floating preview panel adopts the app theme scope so its overlay glass follows dark/light
+    /// and custom theme switches rather than remaining stuck in the system appearance.
+    @Test func thePanelAdoptsTheAppThemeScope() {
+        let saved = ThemeScope.app.store.input
+        defer { _ = ThemeScope.app.store.apply(saved) }
+        _ = ThemeScope.app.store.apply(ThemeInput(background: ThemeRGB(hex: 0x2B1650), foreground: ThemeRGB(hex: 0xF4E3FF)))
+        let panel = ComputerUseFloatingPreviewPanel(contentRect: NSRect(x: 100, y: 100, width: 360, height: 225))
+        defer { panel.orderOut(nil) }
+        #expect(panel.themeScope === ThemeScope.app)
+        #expect(panel.appearance?.name == .darkAqua)
+        _ = ThemeScope.app.store.apply(ThemeInput(background: ThemeRGB(hex: 0xF7F2FF), foreground: ThemeRGB(hex: 0x2B1650)))
+        #expect(panel.appearance?.name == .aqua)
     }
 }

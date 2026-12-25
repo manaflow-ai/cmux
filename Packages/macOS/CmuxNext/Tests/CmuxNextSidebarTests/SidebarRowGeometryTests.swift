@@ -1,13 +1,14 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// The sidebar list's passes over its realized rows read the row inset once (CMUX NEXT Stable perf gate). The inset is
 /// derived from the density, the text size and the glyph size on every read, and a row's frame read it four to six
 /// times. In the fleet's traces of a 400-workspace sidebar with 15 agents ticking, `realizeVisibleRows` and its prune
 /// spent nearly all their time there: 213 of 242 samples across the workspace switch matrix, 68 of 77 while ticking.
-@MainActor @Suite struct SidebarRowGeometryTests {
+@MainActor @Suite(.closesItsWindows) struct SidebarRowGeometryTests {
     struct Harness {
         let sidebar: SidebarView
         let window: NSWindow

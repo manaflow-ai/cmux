@@ -1,8 +1,17 @@
 import Foundation
+import CmuxNextCompat
 
 /// The personal window-state document.
 public struct WindowStateDocument: Codable, Sendable, Hashable {
     public static let schemaVersion: UInt32 = 1
+
+    /// A persisted projection must never be turned into an empty document when it cannot be
+    /// decoded.  The launch restore uses this distinction to keep the existing Dock state safe.
+    public enum PersistenceError: Error, Sendable, Equatable {
+        case unsupportedSchema(UInt32)
+        case missingProjection
+        case malformedProjection(String)
+    }
     public var windows: [WindowRecord]
     /// Sidebar group collapse state (group key -> collapsed).
     public var collapsedGroups: [String: Bool]
@@ -94,11 +103,24 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     }
 
     func jsonValue() throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(self))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(self))
     }
 
     init(jsonValue: JSONValue) throws {
-        self = try JSONDecoder().decode(WindowStateDocument.self, from: JSONEncoder().encode(jsonValue))
+        self = try JSONCoders.decode(WindowStateDocument.self, from: JSONCoders.encode(jsonValue))
+    }
+
+    /// Decodes a projection written by this or an older NEXT build.  Projection schemas are
+    /// additive, so older versions are decoded by the current Codable migration defaults.  A
+    /// newer schema is rejected and the caller must leave the saved projection untouched.
+    public static func decodePersisted(storedSchemaVersion: UInt32, projection: JSONValue) throws -> Self {
+        guard storedSchemaVersion <= schemaVersion else { throw PersistenceError.unsupportedSchema(storedSchemaVersion) }
+        guard projection != .null else { throw PersistenceError.missingProjection }
+        do {
+            return try Self(jsonValue: projection)
+        } catch {
+            throw PersistenceError.malformedProjection(String(describing: error))
+        }
     }
 }
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Predictive local echo for a terminal whose shell runs on another machine (a Cloud VM, an SSH host): which typed characters cmux may draw before the remote echoes them, and when to take them back. Policy only; the macOS app draws the overlay (asked over the app FFI)"
+autotests = false
 
 [lints]
 workspace = true
@@ -13,3 +14,24 @@ workspace = true
 [dependencies]
 # Each echo's latency goes into the felt-latency histogram (`felt.snapshot`).
 cmux-felt.workspace = true
+memchr.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "prediction_break_delete"
+path = "tests/prediction_break_delete.rs"
+
+[[test]]
+name = "prediction_break_engine"
+path = "tests/prediction_break_engine.rs"
+
+[[test]]
+name = "prediction_break_render_race"
+path = "tests/prediction_break_render_race.rs"
+
+[[test]]
+name = "simulation"
+path = "tests/simulation.rs"

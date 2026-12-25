@@ -35,7 +35,7 @@
 //! for a moment, keeps its last good copy; with none the cap is unknown, which
 //! is logged and admitted, and a `FLEET_REGISTRY` that is missing counts as one
 //! that cannot be read. `_meta.acpmux.forceAdmit` (`acpmux new --force-admit`)
-//! remains accepted for compatibility; floors and host caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
+//! remains accepted for compatibility; floors and host lane caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
 //! the composer's aside (`_acpmux/ask`) and sub-session starts are checked; a
 //! send, a resume, a restart, an adopt that never forks, a side chat (`btw.rs`)
 //! and a handoff target never are. A Claude create while the sr2 model pool is short starts with a
@@ -178,33 +178,10 @@ pub(crate) fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bo
     on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
 }
 
-/// The refusal of [`holds_saturated`], naming where to start instead. `cost`: what the new
-/// session costs against the host's room (`admission_cost::describe`).
-fn saturated_refusal(
-    live: usize,
-    cost: &str,
-    why: &str,
-    suggested: Option<&str>,
-    scaling: bool,
-) -> RpcError {
-    let host = super::start_gate::host_label();
-    let next = match suggested {
-        Some(peer) => format!(
-            "Next: start it on {peer} (`acpmux new --machine {peer}`), or `--machine auto`."
-        ),
-        None if scaling => {
-            "Next: a machine is being added; start it with `--machine auto` once it joins.".into()
-        }
-        None => {
-            "Next: no connected host has room; start it with `--machine auto` once one does.".into()
-        }
-    };
-    let message = format!(
-        "new session refused: {host} is saturated ({why}) and {cost}, so it does not fit ({live} live sessions); a session here would slow the ones it has. {next} Override: acpmux new --force-admit, or {SATURATED_HOLD_ENV}=0 on this host.",
-    );
-    let data = json!({"live": live, "cost": cost, "saturated": why, "suggestedHost": suggested});
-    super::subsession_guard::refusal(REASON, message, data)
-}
+use cap::saturated_refusal;
+
+#[path = "admission_cap.rs"]
+pub(crate) mod cap;
 
 /// How long a create the saturated hold refuses waits for a slot before it is refused.
 pub(crate) const SLOT_QUEUE_BOUND: std::time::Duration = std::time::Duration::from_secs(90);
@@ -218,7 +195,7 @@ fn slot_queue() -> &'static tokio::sync::Mutex<()> {
     QUEUE.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-/// Whether `e` is [`saturated_refusal`]: the one refusal that waiting can lift.
+/// Whether `e` is [`saturated_refusal`]: the refusal waiting for RAM/CPU room can lift.
 pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
     e.data.as_ref().is_some_and(|d| {
         d.get("reason").and_then(Value::as_str) == Some(REASON) && d.get("saturated").is_some()
@@ -994,9 +971,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
-            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
-            // a redirected start there fails for lack of gh and wt.
+            // Nor one giving a lane no gh or wt, nor a person's own machine (owner-only too: 2026-12-17).
             .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
+            .filter(|c| !crate::placement::personal(registry, &c.name))
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);

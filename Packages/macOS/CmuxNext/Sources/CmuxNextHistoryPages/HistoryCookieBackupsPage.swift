@@ -1,9 +1,6 @@
 public import AppKit
-public import CmuxNextBrowserAutomation
-import CmuxNextDaemonService
 public import CmuxNextDesign
 public import CmuxNextHistory
-public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 import os
@@ -30,7 +27,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     public static let prefix = "cmux.history.cookie_backups."
     /// The History page's mutations that need the person's gesture (cmux-tui/spec/page-router.json `history.gesture`).
     public static let gestureOperations: Set<String> = ["cmux.history.entries.remove", "cmux.history.site.remove", "cmux.history.clear"]
-    private let backups: () -> CookieBackups?
+    private let backups: () -> CookieBackupStore?, personOnlyMessage: () -> String
     /// The daemon relay for the rest of `cmux.history.`; none answers `unknown_op`.
     public var relay: (any PageProvider)?
     /// The app's History owner for the list, remove and clear (HistoryService, as the native page); nil relays them.
@@ -46,8 +43,8 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
         await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app).button == "confirm"
     }
 
-    public init(backups: @escaping () -> CookieBackups?) {
-        self.backups = backups
+    public init(personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." }, backups: @escaping () -> CookieBackupStore?) {
+        (self.personOnlyMessage, self.backups) = (personOnlyMessage, backups)
     }
 
     public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
@@ -88,29 +85,26 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     /// A mutation runs only on the person's own key or pointer event, one per event.
     private func spendGesture(_ context: PageCallContext) throws {
         guard context.userGesture, let event = context.gestureEvent, event != spentGesture else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
         }
         spentGesture = event
     }
 
     /// The backups, newest first, read off the main actor (the files are decrypted with the Keychain key).
-    public func list() async -> [CookieBackups.Summary] {
+    public func list() async -> [CookieBackupSummary] {
         guard let backups = backups() else { return [] }
-        return await Task.detached {
-            backups.pruneExpired()
-            return backups.summaries()
-        }.value
+        return await Task.detached { backups.list() }.value
     }
 
     /// Deletes `ids` for good; answers how many went.
     public func delete(_ ids: [String]) async -> Int {
         guard let backups = backups() else { return 0 }
-        let deleted = await Task.detached { ids.filter { (try? backups.remove($0)) != nil }.count }.value
+        let deleted = await Task.detached { ids.filter { backups.remove($0) }.count }.value
         Self.logger.info("deleted \(deleted, privacy: .public) of \(ids.count, privacy: .public) cookie backups at the person's request")
         return deleted
     }
 
-    private static func json(_ summary: CookieBackups.Summary) -> CmuxNextSettings.JSONValue {
+    private static func json(_ summary: CookieBackupSummary) -> CmuxNextSettings.JSONValue {
         var object: [String: CmuxNextSettings.JSONValue] = [
             "id": .string(summary.restoreID),
             "created_at_ms": .number((summary.createdAt.timeIntervalSince1970 * 1_000).rounded()),

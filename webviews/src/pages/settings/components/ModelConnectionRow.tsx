@@ -6,6 +6,7 @@ import { useConnectionQuiet } from "../../../ui/lasting";
 import { Switch } from "../editors/ToggleEditor";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useSettingsSelector, useStore } from "../context";
+import { formatDate } from "../../../ui/intl";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
@@ -151,9 +152,11 @@ export function ModelConnectionRow({
   const kimiOtherBuild = otherBuild && connection.kind === "kimi-plan";
   const checking = access.state === "checking";
   const failure = access.result && "failure" in access.result;
-  const expires = cloud && connection.expiresAt ? new Date(connection.expiresAt * 1000) : undefined;
   const remaining = tokenTimeRemaining(connection, now);
-  const date = expires?.toLocaleDateString(locale(), { dateStyle: "medium" });
+  const date =
+    cloud && connection.expiresAt
+      ? formatDate(connection.expiresAt * 1000, locale(), { dateStyle: "medium" })
+      : undefined;
   const renewal =
     date && remaining <= 30 * 24 * 60 * 60 * 1000
       ? remaining <= 0

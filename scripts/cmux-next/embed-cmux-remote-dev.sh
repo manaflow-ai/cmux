@@ -72,8 +72,19 @@ if [[ "$fetch" == "3" && "$allow_no_source" == "1" ]]; then
 fi
 [[ "$fetch" == "0" ]] || exit "$fetch"
 [[ -n "$zip" ]] || skip "the pinned cmux Remote is unavailable"
-want="$(shasum -a 256 "$zip" | awk '{print $1}')"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$want" ]] && codesign --verify --strict "$dest" 2>/dev/null; then
+if command -v sha256sum >/dev/null 2>&1; then
+  read -r want _ < <(sha256sum "$zip")
+else
+  want="$(python3 -I -c '
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+' "$zip")"
+fi
+if [[ -f "$stamp" && "$(<"$stamp")" == "$want" ]] && codesign --verify --strict "$dest" 2>/dev/null; then
   echo "note: cmux Remote (dev) already embedded ($want)"
   exit 0
 fi
@@ -82,16 +93,52 @@ mkdir -p "$app/Contents/Library"
 ditto -x -k "$zip" "$app/Contents/Library"
 [[ -d "$dest" ]] || { echo "error: $zip has no $name" >&2; exit 1; }
 codesign --verify --strict --deep "$dest" || { echo "error: the embedded cmux Remote's signature does not verify" >&2; exit 1; }
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$dest/Contents/Info.plist")" == com.cmuxterm.remote.dev ]] ||
-  { echo "error: the embedded cmux Remote is not com.cmuxterm.remote.dev" >&2; exit 1; }
+_verify_rc=0
+python3 -I - "$dest" <<'PY' || _verify_rc=$?
+import os, plistlib, sys
+
+dest = sys.argv[1]
+try:
+    with open(os.path.join(dest, "Contents", "Info.plist"), "rb") as f:
+        bid = plistlib.load(f).get("CFBundleIdentifier")
+except Exception:
+    bid = None
+if bid != "com.cmuxterm.remote.dev":
+    sys.stderr.write("error: the embedded cmux Remote is not com.cmuxterm.remote.dev\n")
+    sys.exit(1)
+
+# Nothing in it may be a .framework: a fleet cross build re-signs nested frameworks ad hoc.
+stack = [dest]
+while stack:
+    cur = stack.pop()
+    try:
+        with os.scandir(cur) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name.endswith(".framework"):
+                        sys.stderr.write("error: cmux Remote must ship no nested .framework (build-cmux-remote-dev.sh)\n")
+                        sys.exit(2)
+                    stack.append(entry.path)
+    except OSError:
+        continue
+
+if not os.path.isfile(os.path.join(dest, "Contents", "Frameworks", "libcmux_computer_use.dylib")):
+    sys.stderr.write(
+        "error: the pinned cmux Remote has no libcmux_computer_use.dylib "
+        "(built before the Computer Use engine; rebuild it with build-cmux-remote-dev.sh)\n"
+    )
+    sys.exit(2)
+PY
+if [[ "$_verify_rc" -eq 2 ]]; then
+  rm -rf "$dest"
+  exit 1
+elif [[ "$_verify_rc" -ne 0 ]]; then
+  exit 1
+fi
 python3 -I "$SCRIPT_DIR/../ci/macho_minos.py" scan "$dest" --floor "${MACOSX_DEPLOYMENT_TARGET:-14.0}" ||
   { rm -rf "$dest"; echo "error: the pinned cmux Remote cannot load on macOS ${MACOSX_DEPLOYMENT_TARGET:-14.0}" >&2; exit 1; }
-mkdir -p "$(dirname "$stamp")"
-# Nothing in it may be a .framework: a fleet cross build re-signs nested frameworks ad hoc.
-if find "$dest" -name "*.framework" -type d | grep -q .; then
-  rm -rf "$dest"; echo "error: cmux Remote must ship no nested .framework (build-cmux-remote-dev.sh)" >&2; exit 1
-fi
-[[ -f "$dest/Contents/Frameworks/libcmux_computer_use.dylib" ]] ||
-  { rm -rf "$dest"; echo "error: the pinned cmux Remote has no libcmux_computer_use.dylib (built before the Computer Use engine; rebuild it with build-cmux-remote-dev.sh)" >&2; exit 1; }
+stamp_dir="${stamp%/*}"
+[[ "$stamp_dir" != "$stamp" && -n "$stamp_dir" ]] && mkdir -p "$stamp_dir"
+
 echo "$want" > "$stamp"
 echo "note: embedded cmux Remote (dev) sha256 $want"

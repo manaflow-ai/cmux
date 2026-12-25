@@ -4,6 +4,7 @@ use crate::{Error, Result};
 pub type ChunkId = [u8; 32];
 
 const ID_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk id key";
+#[cfg(any(test, feature = "seal"))]
 const SEAL_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk seal key";
 
 /// A pair's two bundle keys, derived from a secret only the pair's two ends hold (for the phone
@@ -11,6 +12,7 @@ const SEAL_CONTEXT: &str = "cmux-bundle v1 2026-11-24 chunk seal key";
 #[derive(Clone)]
 pub struct PairKey {
     id: [u8; 32],
+    #[cfg(any(test, feature = "seal"))]
     seal: [u8; 32],
 }
 
@@ -19,6 +21,7 @@ impl PairKey {
     pub fn derive(secret: &[u8]) -> Self {
         Self {
             id: blake3::derive_key(ID_CONTEXT, secret),
+            #[cfg(any(test, feature = "seal"))]
             seal: blake3::derive_key(SEAL_CONTEXT, secret),
         }
     }
@@ -32,6 +35,7 @@ impl PairKey {
         blake3::Hasher::new_keyed(&self.id)
     }
 
+    #[cfg(feature = "seal")]
     pub(crate) fn seal_key(&self) -> &[u8; 32] {
         &self.seal
     }
@@ -43,14 +47,27 @@ impl std::fmt::Debug for PairKey {
     }
 }
 
+#[inline]
+const fn nibble_hex(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + (n - 10) }
+}
+
+/// An id as 64 lowercase ASCII hex bytes on the stack (zero heap allocations).
+pub(crate) fn hex_bytes(id: &ChunkId) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (&b, pair) in id.iter().zip(out.chunks_exact_mut(2)) {
+        if let [hi, lo] = pair {
+            *hi = nibble_hex(b >> 4);
+            *lo = nibble_hex(b & 0x0f);
+        }
+    }
+    out
+}
+
 /// An id as 64 lowercase hex digits (the relay cache's URL form).
 pub fn hex(id: &ChunkId) -> String {
-    use std::fmt::Write as _;
-    let mut s = String::with_capacity(64);
-    for b in id {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
+    let bytes = hex_bytes(id);
+    String::from_utf8(bytes.to_vec()).unwrap_or_default()
 }
 
 /// The id 64 hex digits name.

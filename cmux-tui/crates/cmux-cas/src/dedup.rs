@@ -138,12 +138,23 @@ fn walk(root: &Path, out: &mut dyn FnMut(PathBuf, std::fs::Metadata)) {
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
-            let path = e.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            if meta.is_dir() {
-                stack.push(path);
-            } else if meta.is_file() {
-                out(path, meta);
+            match e.file_type() {
+                Ok(ft) if ft.is_dir() => stack.push(e.path()),
+                Ok(ft) if ft.is_file() => {
+                    if let Ok(meta) = e.metadata() {
+                        out(e.path(), meta);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    let path = e.path();
+                    let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+                    if meta.is_dir() {
+                        stack.push(path);
+                    } else if meta.is_file() {
+                        out(path, meta);
+                    }
+                }
             }
         }
     }
@@ -156,19 +167,74 @@ struct Cut {
     first: Vec<u8>,
 }
 
-/// The chunks of one file, streamed.
-fn chunk_file(path: &Path) -> std::io::Result<Cut> {
+/// Reads all bytes from `file` into `buf` without `File::read_to_end`'s extra `statx` + `lseek`.
+fn read_into(file: &mut File, hint: u64, buf: &mut Vec<u8>) -> std::io::Result<()> {
+    buf.clear();
+    let initial = usize::try_from(hint).unwrap_or(8192).saturating_add(1);
+    let mut len = 0usize;
+    buf.resize(initial, 0);
+    loop {
+        if len == buf.len() {
+            let grow = buf.len().max(4096);
+            buf.resize(len.saturating_add(grow), 0);
+        }
+        let Some(tail) = buf.get_mut(len..) else { break };
+        match file.read(tail) {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    buf.truncate(len);
+    Ok(())
+}
+
+/// The chunks of one file, reusing `buf` across calls to avoid per-file buffer allocations and
+/// zero-fills, and hashing single-chunk files only once.
+fn chunk_file(path: &Path, expected_len: u64, buf: &mut Vec<u8>) -> std::io::Result<Cut> {
     let mut f = File::open(path)?;
+    buf.clear();
     let window = cdc::MAX.saturating_mul(2);
-    let mut buf: Vec<u8> = Vec::with_capacity(window.saturating_mul(2));
-    let mut whole = blake3::Hasher::new();
+    if expected_len <= cdc::MAX as u64 {
+        read_into(&mut f, expected_len, buf)?;
+        if buf.is_empty() {
+            return Ok(Cut { chunks: Vec::new(), whole: key(&[]), first: Vec::new() });
+        }
+        if buf.len() <= cdc::MIN {
+            let k = key(buf);
+            let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+            return Ok(Cut { chunks: vec![(k, len)], whole: k, first: buf.clone() });
+        }
+        let mut out = Vec::with_capacity(buf.len() / cdc::AVG + 1);
+        let mut rest: &[u8] = buf;
+        let mut first = Vec::new();
+        while !rest.is_empty() {
+            let len = cdc::cut(rest).clamp(1, rest.len());
+            let Some((piece, tail)) = rest.split_at_checked(len) else { break };
+            if out.is_empty() {
+                first = piece.to_vec();
+            }
+            out.push((key(piece), u32::try_from(len).unwrap_or(u32::MAX)));
+            rest = tail;
+        }
+        let whole = if out.len() == 1 {
+            out.first().map_or_else(|| key(&[]), |(k, _)| *k)
+        } else {
+            key(buf)
+        };
+        return Ok(Cut { chunks: out, whole, first });
+    }
+
+    let mut whole: Option<blake3::Hasher> = None;
     let mut out = Vec::new();
     let mut eof = false;
     let mut first = Vec::new();
     loop {
         while !eof && buf.len() < window {
             let at = buf.len();
-            buf.resize(at.saturating_add(window), 0);
+            let target = at.saturating_add(window.saturating_sub(at).max(cdc::MAX));
+            buf.resize(target, 0);
             let n = match buf.get_mut(at..) {
                 Some(tail) => f.read(tail)?,
                 None => 0,
@@ -179,24 +245,40 @@ fn chunk_file(path: &Path) -> std::io::Result<Cut> {
         if buf.is_empty() {
             break;
         }
-        let mut rest: &[u8] = &buf;
+        let mut rest: &[u8] = buf;
         while !rest.is_empty() && (eof || rest.len() >= cdc::MAX) {
             let len = cdc::cut(rest).clamp(1, rest.len());
             let Some((piece, tail)) = rest.split_at_checked(len) else { break };
-            whole.update(piece);
             if out.is_empty() {
                 first = piece.to_vec();
+            } else {
+                let hasher = whole.get_or_insert_with(|| {
+                    let mut h = blake3::Hasher::new();
+                    h.update(&first);
+                    h
+                });
+                hasher.update(piece);
             }
             out.push((key(piece), u32::try_from(len).unwrap_or(u32::MAX)));
             rest = tail;
         }
         let used = buf.len().saturating_sub(rest.len());
-        buf.drain(..used);
+        let keep = buf.len().saturating_sub(used);
+        if used > 0 {
+            if keep > 0 {
+                buf.copy_within(used.., 0);
+            }
+            buf.truncate(keep);
+        }
         if eof && buf.is_empty() {
             break;
         }
     }
-    Ok(Cut { chunks: out, whole: key16(&whole.finalize()), first })
+    let whole_key = match whole {
+        Some(h) => key16(&h.finalize()),
+        None => out.first().map_or_else(|| key(&[]), |(k, _)| *k),
+    };
+    Ok(Cut { chunks: out, whole: whole_key, first })
 }
 
 /// Add one cut file of root `i` to the totals.
@@ -280,13 +362,14 @@ pub fn measure(roots: &[(String, PathBuf)], opts: &Options) -> Report {
     std::thread::scope(|s| {
         for _ in 0..opts.threads.max(1) {
             s.spawn(|| {
+                let mut buf = Vec::new();
                 loop {
                     let Ok((i, path, meta)) =
                         rx.lock().unwrap_or_else(PoisonError::into_inner).recv()
                     else {
                         break;
                     };
-                    let got = chunk_file(&path);
+                    let got = chunk_file(&path, meta.len(), &mut buf);
                     let mut st = state.lock().unwrap_or_else(PoisonError::into_inner);
                     match got {
                         Ok(cut) => record(&mut st, i, &meta, cut, opts),

@@ -2,7 +2,7 @@
 //! changed, the gitignore rules the seed export uses, and the writes and deletes a round asks
 //! for, each compare-and-swap against the state the round decided on.
 //!
-//! A file's state is its [`Hash`]: the SHA-256 of its bytes, with `+x` when it is executable,
+//! A file's state is its [`tyalias@Hash`]: the SHA-256 of its bytes, with `+x` when it is executable,
 //! or `l:` and the SHA-256 of the target for a symlink. Directories are not entries (as in git):
 //! one appears when a file under it is written. Absent is `None`.
 //!
@@ -12,10 +12,11 @@
 //! and the next round decides again with it. The window left is between that check and the
 //! rename (microseconds), the same one an editor's own atomic save has.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -81,9 +82,19 @@ pub struct Replica {
     reported: BTreeSet<String>,
     /// Files hashed since the last [`Replica::take_hashed`] (the scan cost a bench reports).
     hashed: u64,
+    /// Reusable read buffer for streaming SHA-256 hashing (avoids per-file 256 KiB allocations).
+    hash_buf: Vec<u8>,
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static CACHED_PID: OnceLock<u32> = OnceLock::new();
+
+#[inline]
+fn process_id() -> u32 {
+    *CACHED_PID.get_or_init(std::process::id)
+}
+
+const HASH_BUF_LEN: usize = 64 * 1024;
 
 impl Replica {
     pub fn new(root: impl Into<PathBuf>) -> io::Result<Self> {
@@ -97,6 +108,7 @@ impl Replica {
             alerts: Vec::new(),
             reported: BTreeSet::new(),
             hashed: 0,
+            hash_buf: Vec::new(),
         })
     }
 
@@ -139,23 +151,64 @@ impl Replica {
     /// Whether a relative path is never synced: a state folder, a temporary write, or ignored by
     /// a `.gitignore` in any folder above it.
     pub fn ignored(&self, rel: &str, is_dir: bool) -> bool {
-        let parts: Vec<&str> = rel.split('/').collect();
-        if parts.iter().any(|p| STATE_NAMES.contains(p) || p.starts_with(TMP_MARK)) {
+        if rel.split('/').any(|p| STATE_NAMES.contains(&p) || p.starts_with(TMP_MARK)) {
             return true;
         }
-        // Each folder's .gitignore, from the root down, on the path relative to that folder.
-        for depth in 0..parts.len() {
-            let dir = parts.get(..depth).map(|d| d.join("/")).unwrap_or_default();
-            if let Some(gi) = self.ignores.get(&dir) {
+        if self.ignores.is_empty() {
+            return false;
+        }
+        // Each folder's .gitignore, from the root down, on the path relative to that folder,
+        // sliced directly from `rel` with zero heap allocations.
+        let mut dir_end = 0usize;
+        let mut sub_start = 0usize;
+        loop {
+            let dir = rel.get(..dir_end).unwrap_or("");
+            if let Some(gi) = self.ignores.get(dir) {
                 // Every ancestor folder of the path below `dir` counts too (an ignored folder
                 // ignores what is in it).
-                for end in depth + 1..=parts.len() {
-                    let sub = parts.get(depth..end).map(|d| d.join("/")).unwrap_or_default();
-                    let sub_is_dir = end < parts.len() || is_dir;
-                    if gi.matched(&sub, sub_is_dir).is_ignore() {
+                let tail = rel.get(sub_start..).unwrap_or("");
+                for (slash, _) in tail.match_indices('/') {
+                    if let Some(sub) = tail.get(..slash)
+                        && gi.matched(sub, true).is_ignore()
+                    {
                         return true;
                     }
                 }
+                if gi.matched(tail, is_dir).is_ignore() {
+                    return true;
+                }
+            }
+            let rest = rel.get(sub_start..).unwrap_or("");
+            let Some(next_slash) = rest.find('/') else {
+                break;
+            };
+            dir_end = sub_start + next_slash;
+            sub_start = dir_end + 1;
+        }
+        false
+    }
+
+    /// Fast ignore check during a top-down `full_scan` walk where every ancestor directory was
+    /// already checked before descending and `active_ignores` holds the exact ancestor directory
+    /// slice lengths present in `self.ignores`.
+    fn ignored_walk_child(
+        &self,
+        rel: &str,
+        name: &str,
+        is_dir: bool,
+        active_ignores: &[usize],
+    ) -> bool {
+        if STATE_NAMES.contains(&name) || name.starts_with(TMP_MARK) {
+            return true;
+        }
+        for &dir_len in active_ignores {
+            let dir = rel.get(..dir_len).unwrap_or("");
+            let sub_start = if dir_len == 0 { 0 } else { dir_len + 1 };
+            if let Some(gi) = self.ignores.get(dir)
+                && let Some(sub) = rel.get(sub_start..)
+                && gi.matched(sub, is_dir).is_ignore()
+            {
+                return true;
             }
         }
         false
@@ -202,11 +255,13 @@ impl Replica {
     /// Walks the whole folder: every file's state, rehashing only what changed since the index
     /// saw it. Returns the paths whose state changed.
     pub fn full_scan(&mut self) -> BTreeSet<String> {
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::with_capacity(self.index.len());
         let mut changed = BTreeSet::new();
+        let mut active_ignores = Vec::new();
         self.ignores.clear();
-        self.walk("", &mut seen, &mut changed);
-        let gone: Vec<String> = self.index.keys().filter(|p| !seen.contains(*p)).cloned().collect();
+        self.walk("", true, &mut active_ignores, &mut seen, &mut changed);
+        let gone: Vec<String> =
+            self.index.keys().filter(|p| !seen.contains(p.as_str())).cloned().collect();
         for p in gone {
             self.index.remove(&p);
             changed.insert(p);
@@ -214,13 +269,20 @@ impl Replica {
         changed
     }
 
-    fn walk(&mut self, dir_rel: &str, seen: &mut BTreeSet<String>, changed: &mut BTreeSet<String>) {
-        self.load_ignore(dir_rel);
+    fn walk(
+        &mut self,
+        dir_rel: &str,
+        ancestors_checked: bool,
+        active_ignores: &mut Vec<usize>,
+        seen: &mut HashSet<String>,
+        changed: &mut BTreeSet<String>,
+    ) {
         let dir = if dir_rel.is_empty() { self.root.clone() } else { self.abs(dir_rel) };
         let read = match fs::read_dir(&dir) {
             Ok(r) => r,
             Err(e) => {
                 // Unreadable: what the index holds under it stays as it was, never "deleted".
+                self.ignores.remove(dir_rel);
                 self.report(
                     format!("{dir_rel}/"),
                     format!(
@@ -238,8 +300,11 @@ impl Replica {
                 return;
             }
         };
-        self.reported.remove(&format!("{dir_rel}/"));
-        let mut names: Vec<(String, bool)> = vec![];
+        if !self.reported.is_empty() {
+            self.reported.remove(&format!("{dir_rel}/"));
+        }
+        let mut names: Vec<(String, bool)> = Vec::new();
+        let mut has_gitignore = false;
         for e in read {
             let e = match e {
                 Ok(e) => e,
@@ -271,21 +336,53 @@ impl Replica {
             };
             // file_type() does not follow symlinks: a link to a folder syncs as a link.
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if !is_dir && name == ".gitignore" {
+                has_gitignore = true;
+            }
             names.push((name, is_dir));
+        }
+        // Only stat/read `.gitignore` when `read_dir` actually observed one in this folder.
+        let mut pushed_ignore = false;
+        if has_gitignore {
+            self.load_ignore(dir_rel);
+            if ancestors_checked && self.ignores.contains_key(dir_rel) {
+                active_ignores.push(dir_rel.len());
+                pushed_ignore = true;
+            }
+        } else if !self.ignores.is_empty() {
+            self.ignores.remove(dir_rel);
         }
         names.sort();
         for (name, is_dir) in names {
-            let rel = if dir_rel.is_empty() { name } else { format!("{dir_rel}/{name}") };
-            if is_dir {
-                if !self.ignored(&rel, true) {
-                    self.walk(&rel, seen, changed);
-                }
-            } else if !self.ignored(&rel, false) {
-                seen.insert(rel.clone());
-                if self.refresh(&rel) {
-                    changed.insert(rel);
-                }
+            let rel = if dir_rel.is_empty() {
+                name
+            } else {
+                let mut s = String::with_capacity(dir_rel.len() + 1 + name.len());
+                s.push_str(dir_rel);
+                s.push('/');
+                s.push_str(&name);
+                s
+            };
+            let child_name = rel.rsplit('/').next().unwrap_or(&rel);
+            let is_ignored = if ancestors_checked {
+                self.ignored_walk_child(&rel, child_name, is_dir, active_ignores)
+            } else {
+                self.ignored(&rel, is_dir)
+            };
+            if is_ignored {
+                continue;
             }
+            if is_dir {
+                self.walk(&rel, ancestors_checked, active_ignores, seen, changed);
+            } else {
+                if self.refresh_with_meta(&rel, None) {
+                    changed.insert(rel.clone());
+                }
+                seen.insert(rel);
+            }
+        }
+        if pushed_ignore {
+            active_ignores.pop();
         }
     }
 
@@ -294,6 +391,7 @@ impl Replica {
     /// whose state changed.
     pub fn rescan_paths(&mut self, paths: impl IntoIterator<Item = String>) -> BTreeSet<String> {
         let mut changed = BTreeSet::new();
+        let mut active_ignores = Vec::new();
         for rel in paths {
             let abs = self.abs(&rel);
             match fs::symlink_metadata(&abs) {
@@ -301,14 +399,14 @@ impl Replica {
                     if rel.rsplit('/').next().is_some_and(|n| STATE_NAMES.contains(&n)) {
                         continue;
                     }
-                    let mut seen = BTreeSet::new();
-                    self.walk(&rel, &mut seen, &mut changed);
+                    let mut seen = HashSet::new();
+                    self.walk(&rel, false, &mut active_ignores, &mut seen, &mut changed);
                     let prefix = format!("{rel}/");
                     let gone: Vec<String> = self
                         .index
                         .range(prefix.clone()..)
                         .take_while(|(p, _)| p.starts_with(&prefix))
-                        .filter(|(p, _)| !seen.contains(*p))
+                        .filter(|(p, _)| !seen.contains(p.as_str()))
                         .map(|(p, _)| p.clone())
                         .collect();
                     for p in gone {
@@ -319,7 +417,7 @@ impl Replica {
                         changed.insert(rel);
                     }
                 }
-                Ok(_) => {
+                Ok(meta) => {
                     if rel.ends_with(".gitignore") {
                         let dir = rel.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
                         self.load_ignore(&dir);
@@ -328,7 +426,7 @@ impl Replica {
                         if self.index.remove(&rel).is_some() {
                             changed.insert(rel);
                         }
-                    } else if self.refresh(&rel) {
+                    } else if self.refresh_with_meta(&rel, Some(meta)) {
                         changed.insert(rel);
                     }
                 }
@@ -360,11 +458,64 @@ impl Replica {
         changed
     }
 
-    /// Reads one file's state into the index; true when it changed.
-    fn refresh(&mut self, rel: &str) -> bool {
-        let before = self.index.get(rel).map(|e| e.hash.clone());
-        self.sync_index(rel);
-        before != self.index.get(rel).map(|e| e.hash.clone())
+    /// Reads one file's state into the index; true when it changed. Fast-paths unchanged stats
+    /// with zero allocations and reuses any `symlink_metadata` already fetched by the caller.
+    fn refresh_with_meta(&mut self, rel: &str, prefetched: Option<fs::Metadata>) -> bool {
+        let abs = self.abs(rel);
+        let meta = match prefetched {
+            Some(m) => m,
+            None => match fs::symlink_metadata(&abs) {
+                Ok(m) => m,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if !self.reported.is_empty() {
+                        self.reported.remove(rel);
+                    }
+                    return self.index.remove(rel).is_some();
+                }
+                Err(e) => {
+                    self.report(
+                        rel.to_owned(),
+                        format!("not synced, stat failed: {}", first_line(&e.to_string())),
+                    );
+                    return false;
+                }
+            },
+        };
+        if meta.is_dir() {
+            if !self.reported.is_empty() {
+                self.reported.remove(rel);
+            }
+            return self.index.remove(rel).is_some();
+        }
+        let stat = Stat::of(&meta);
+        if let Some(existing) = self.index.get(rel)
+            && existing.stat == stat
+        {
+            if !self.reported.is_empty() {
+                self.reported.remove(rel);
+            }
+            return false;
+        }
+        match self.hash_from_meta(&abs, &meta, stat) {
+            Now::Present(entry) => {
+                if !self.reported.is_empty() {
+                    self.reported.remove(rel);
+                }
+                let changed = self.index.get(rel).is_none_or(|old| old.hash != entry.hash);
+                self.index.insert(rel.to_owned(), entry);
+                changed
+            }
+            Now::Absent => {
+                if !self.reported.is_empty() {
+                    self.reported.remove(rel);
+                }
+                self.index.remove(rel).is_some()
+            }
+            Now::Unknown(why) => {
+                self.report(rel.to_owned(), format!("not synced, {why}"));
+                false
+            }
+        }
     }
 
     /// The index follows the disk; a path that cannot be read keeps its last state (an alert
@@ -373,11 +524,15 @@ impl Replica {
         let now = self.state_now(rel);
         match &now {
             Now::Present(e) => {
-                self.reported.remove(rel);
+                if !self.reported.is_empty() {
+                    self.reported.remove(rel);
+                }
                 self.index.insert(rel.to_owned(), e.clone());
             }
             Now::Absent => {
-                self.reported.remove(rel);
+                if !self.reported.is_empty() {
+                    self.reported.remove(rel);
+                }
                 self.index.remove(rel);
             }
             Now::Unknown(why) => self.report(rel.to_owned(), format!("not synced, {why}")),
@@ -402,13 +557,17 @@ impl Replica {
         {
             return Now::Present(e.clone());
         }
+        self.hash_from_meta(&abs, &meta, stat)
+    }
+
+    fn hash_from_meta(&mut self, abs: &Path, meta: &fs::Metadata, stat: Stat) -> Now {
         if meta.file_type().is_symlink() {
-            return match fs::read_link(&abs) {
+            return match fs::read_link(abs) {
                 Ok(target) => {
                     self.hashed += 1;
                     Now::Present(Entry {
                         stat,
-                        hash: format!("l:{}", sha_hex(target.as_os_str().as_encoded_bytes())),
+                        hash: hash_of(target.as_os_str().as_encoded_bytes(), true, false),
                     })
                 }
                 Err(e) => Now::Unknown(format!("readlink failed: {}", first_line(&e.to_string()))),
@@ -420,25 +579,26 @@ impl Replica {
         if meta.len() > MAX_FILE_BYTES {
             return Now::Unknown(format!("over {} MiB", MAX_FILE_BYTES >> 20));
         }
+        if self.hash_buf.len() < HASH_BUF_LEN {
+            self.hash_buf.resize(HASH_BUF_LEN, 0);
+        }
         let mut h = Sha256::new();
         let read = (|| -> io::Result<()> {
-            let mut f = fs::File::open(&abs)?;
-            let mut buf = vec![0u8; 256 * 1024];
+            let mut f = fs::File::open(abs)?;
             loop {
-                let n = f.read(&mut buf)?;
+                let n = f.read(&mut self.hash_buf)?;
                 if n == 0 {
                     return Ok(());
                 }
-                h.update(buf.get(..n).unwrap_or(&[]));
+                h.update(self.hash_buf.get(..n).unwrap_or(&[]));
             }
         })();
         if let Err(e) = read {
             return Now::Unknown(format!("read failed: {}", first_line(&e.to_string())));
         }
         self.hashed += 1;
-        let exec = plat::mode(&meta) & 0o111 != 0;
-        let hex = hex(&h.finalize());
-        Now::Present(Entry { stat, hash: if exec { format!("{hex}+x") } else { hex } })
+        let exec = plat::mode(meta) & 0o111 != 0;
+        Now::Present(Entry { stat, hash: format_digest(&h.finalize(), false, exec) })
     }
 
     /// The bytes at the path and their hash now (the index follows), or `None` when absent. For
@@ -486,18 +646,31 @@ impl Replica {
         }
         let abs = self.abs(rel);
         let parent = abs.parent().unwrap_or(&self.root).to_path_buf();
-        // A file in the way of a parent folder (the other side made `a/b`, this side has a file
-        // `a`) is a conflict the round sees on `a`; here it only fails.
-        fs::create_dir_all(&parent)?;
         let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("f");
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent.join(format!("{TMP_MARK}{}-{seq}-{name}", std::process::id()));
+        let tmp = parent.join(format!("{TMP_MARK}{}-{seq}-{name}", process_id()));
         let is_link = hash.starts_with("l:");
-        if is_link {
-            let target = std::ffi::OsStr::from_bytes_lossless(bytes);
-            plat::symlink(target, &tmp)?;
-        } else {
-            fs::write(&tmp, bytes)?;
+        // Write directly into `parent` and only call `create_dir_all` when the folder does not
+        // exist yet, eliminating parent-stat walks on writes into existing directories.
+        let stage = |tmp_path: &Path| -> io::Result<()> {
+            if is_link {
+                let target = std::ffi::OsStr::from_bytes_lossless(bytes);
+                plat::symlink(target, tmp_path)
+            } else {
+                fs::write(tmp_path, bytes)
+            }
+        };
+        if let Err(err) = stage(&tmp) {
+            if err.kind() == io::ErrorKind::NotFound && parent != self.root {
+                // A file in the way of a parent folder (the other side made `a/b`, this side has
+                // a file `a`) is a conflict the round sees on `a`; here it only fails.
+                fs::create_dir_all(&parent)?;
+                stage(&tmp)?;
+            } else {
+                return Err(err);
+            }
+        }
+        if !is_link {
             let mode = if hash.ends_with("+x") { 0o755 } else { 0o644 };
             plat::set_mode(&tmp, mode)?;
         }
@@ -573,25 +746,26 @@ pub fn safe_rel(rel: &str) -> bool {
 
 /// The state of bytes as a file (or a symlink's target).
 pub fn hash_of(bytes: &[u8], symlink: bool, exec: bool) -> Hash {
-    let hex = sha_hex(bytes);
+    format_digest(&Sha256::digest(bytes), symlink, exec)
+}
+
+fn format_digest(bytes: &[u8], symlink: bool, exec: bool) -> Hash {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let extra = if symlink || exec { 2 } else { 0 };
+    let mut s = String::with_capacity(bytes.len() * 2 + extra);
     if symlink {
-        format!("l:{hex}")
-    } else if exec {
-        format!("{hex}+x")
-    } else {
-        hex
+        s.push_str("l:");
     }
-}
-
-fn sha_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(s, "{b:02x}");
+    for &b in bytes {
+        if let Some(&hi) = HEX.get(usize::from(b >> 4)) {
+            s.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(b & 0x0f)) {
+            s.push(char::from(lo));
+        }
+    }
+    if !symlink && exec {
+        s.push_str("+x");
     }
     s
 }

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Where the Chief call flow is, as ``ChiefCallCoordinator/state`` reports it.
 public enum ChiefCallState: Sendable, Equatable {

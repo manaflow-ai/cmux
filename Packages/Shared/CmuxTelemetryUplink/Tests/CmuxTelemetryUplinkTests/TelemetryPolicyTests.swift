@@ -53,6 +53,23 @@ import Testing
         #expect(TelemetryEnablement(config: .appStore, isTeam: true, appStoreShares: false, developerSwitch: false).isEnabled)
     }
 
+    /// A stored Share diagnostics choice decides on every build and for every account: the team and cmux INTERNAL
+    /// stop on "off", a Debug build sends on "on". Only a Debug build's developer switch still sends after "off".
+    @Test func aStoredChoiceDecidesOnEveryBuild() {
+        for config in TelemetryBuildConfig.allCases {
+            for isTeam in [false, true] {
+                #expect(TelemetryEnablement(config: config, isTeam: isTeam, appStoreShares: false, developerSwitch: false,
+                                            userChoice: true).isEnabled, "\(config) team=\(isTeam) on")
+                #expect(!TelemetryEnablement(config: config, isTeam: isTeam, appStoreShares: true, developerSwitch: false,
+                                             userChoice: false).isEnabled, "\(config) team=\(isTeam) off")
+            }
+        }
+        #expect(TelemetryEnablement(config: .debug, isTeam: false, appStoreShares: false, developerSwitch: true,
+                                    userChoice: false).isEnabled)
+        #expect(!TelemetryEnablement(config: .appStore, isTeam: false, appStoreShares: false, developerSwitch: true,
+                                     userChoice: false).isEnabled)
+    }
+
     @Test func channelFollowsTheBuild() {
         #expect(TelemetryBuildConfig(name: "Debug").channel == .dev)
         #expect(TelemetryBuildConfig(name: "Demo").channel == .dev)

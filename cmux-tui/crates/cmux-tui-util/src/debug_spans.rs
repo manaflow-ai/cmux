@@ -60,7 +60,8 @@ struct Followed {
     left: Vec<&'static str>,
 }
 
-static FOLLOWED: Mutex<Vec<Followed>> = Mutex::new(Vec::new());
+static FOLLOWED: Mutex<std::collections::VecDeque<Followed>> =
+    Mutex::new(std::collections::VecDeque::new());
 
 /// Some terminal is owed a mark: the only check output paths pay otherwise.
 static FOLLOWING: AtomicBool = AtomicBool::new(false);
@@ -162,9 +163,9 @@ pub fn follow(terminal: &str) {
     let mut owed = FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner);
     owed.retain(|entry| entry.terminal != followed.terminal);
     if owed.len() >= FOLLOW_LIMIT {
-        owed.remove(0);
+        owed.pop_front();
     }
-    owed.push(followed);
+    owed.push_back(followed);
     FOLLOWING.store(true, Ordering::Release);
 }
 
@@ -309,6 +310,7 @@ fn write_line(line: &serde_json::Value) {
 
 /// Mark the start of every commit on a registry connection: the gap after
 /// `sqlite.commit` is the commit's write and sync.
+#[cfg(feature = "rusqlite")]
 pub fn traced(connection: rusqlite::Connection) -> rusqlite::Connection {
     if enabled() {
         let _ = connection.commit_hook(Some(|| {
