@@ -74,9 +74,53 @@ fn chunk_text(params: &Value) -> Option<&str> {
     chunk_text_msg(params.get("msg")?)
 }
 
-/// Formats one compact `_acpmux/chunk` JSON-RPC notification line directly into a byte buffer
-/// without constructing a `serde_json::Value` map or `Message`. Returns `None` if the text or
-/// formatted frame exceeds `MAX_MESSAGE_BYTES`.
+/// Formats one compact `_acpmux/chunk` JSON-RPC notification line directly through a capped
+/// writer without constructing a `serde_json::Value` map or `Message`. Returns `None` as soon as
+/// writing the frame (including JSON string escaping) would exceed `MAX_MESSAGE_BYTES`.
+fn format_compact_chunk_line_with_cap(
+    chunk_ref: u64,
+    seq: u64,
+    dt: u64,
+    text: &str,
+    prev: u64,
+    max_bytes: usize,
+) -> Option<String> {
+    use std::io::Write as _;
+    if text.len() >= max_bytes {
+        return None;
+    }
+    struct Capped {
+        buf: Vec<u8>,
+        cap: usize,
+    }
+    impl std::io::Write for Capped {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.buf.len().saturating_add(data.len()) > self.cap {
+                return Err(std::io::Error::other("past the cap"));
+            }
+            self.buf.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let init_cap =
+        (112usize.saturating_add(text.len()).saturating_add(text.len() / 8)).min(max_bytes);
+    let mut out = Capped { buf: Vec::with_capacity(init_cap), cap: max_bytes };
+    write!(
+        out,
+        r#"{{"jsonrpc":"2.0","method":"_acpmux/chunk","params":{{"ref":{chunk_ref},"seq":{seq},"dt":{dt},"text":"#
+    )
+    .ok()?;
+    serde_json::to_writer(&mut out, text).ok()?;
+    if prev > 0 {
+        write!(out, r#","prev":{prev}"#).ok()?;
+    }
+    out.write_all(b"}}\n").ok()?;
+    String::from_utf8(out.buf).ok()
+}
+
 fn format_compact_chunk_line(
     chunk_ref: u64,
     seq: u64,
@@ -84,25 +128,14 @@ fn format_compact_chunk_line(
     text: &str,
     prev: u64,
 ) -> Option<String> {
-    use std::io::Write as _;
-    if text.len() >= crate::rpc::MAX_MESSAGE_BYTES {
-        return None;
-    }
-    let cap = (112 + text.len() + text.len() / 8).min(crate::rpc::MAX_MESSAGE_BYTES);
-    let mut buf = Vec::with_capacity(cap);
-    let _ = write!(
-        buf,
-        r#"{{"jsonrpc":"2.0","method":"_acpmux/chunk","params":{{"ref":{chunk_ref},"seq":{seq},"dt":{dt},"text":"#
-    );
-    serde_json::to_writer(&mut buf, text).ok()?;
-    if prev > 0 {
-        let _ = write!(buf, r#","prev":{prev}"#);
-    }
-    buf.extend_from_slice(b"}}\n");
-    if buf.len() > crate::rpc::MAX_MESSAGE_BYTES {
-        return None;
-    }
-    String::from_utf8(buf).ok()
+    format_compact_chunk_line_with_cap(
+        chunk_ref,
+        seq,
+        dt,
+        text,
+        prev,
+        crate::rpc::MAX_MESSAGE_BYTES,
+    )
 }
 
 /// Splices per-connection `prev` and/or `chunkRef` fields into a pre-serialized `_acpmux/event`

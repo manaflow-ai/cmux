@@ -153,7 +153,37 @@ pub(super) fn event_notification_line(session_id: &str, rec: &EventRecord) -> Op
             msg,
         },
     };
-    crate::rpc::Message::line_within_serializable(&notice, crate::rpc::MAX_MESSAGE_BYTES)
+    write_capped_json_line(&notice, crate::rpc::MAX_MESSAGE_BYTES)
+}
+
+/// Serializes `value` as a single newline-terminated JSON line when it fits within `cap` bytes,
+/// refusing as soon as a write would pass `cap`.
+fn write_capped_json_line<T: serde::Serialize>(value: &T, cap: usize) -> Option<String> {
+    struct Capped {
+        buf: Vec<u8>,
+        cap: usize,
+    }
+    impl std::io::Write for Capped {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.buf.len().saturating_add(data.len()) > self.cap {
+                return Err(std::io::Error::other("past the cap"));
+            }
+            self.buf.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    // One byte of the cap is the newline.
+    let mut out = Capped { buf: Vec::with_capacity(256.min(cap)), cap: cap.saturating_sub(1) };
+    serde_json::to_writer(&mut out, value).ok()?;
+    out.buf.push(b'\n');
+    let slack = out.buf.capacity() - out.buf.len();
+    if slack > 4096 && slack > out.buf.len() / 8 {
+        out.buf.shrink_to_fit();
+    }
+    String::from_utf8(out.buf).ok()
 }
 
 /// [`event_value`] that takes the record, so its message moves instead of being copied.

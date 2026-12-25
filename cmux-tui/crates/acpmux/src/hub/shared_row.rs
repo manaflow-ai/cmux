@@ -130,22 +130,16 @@ impl SharedRow {
     }
 
     /// Returns the shared `session_patch::Shape` for `row` (which must be the row returned by
-    /// `get_or_build*` on this cell), building it at most once across all watching connections.
+    /// `get_or_build*` on this cell), building it at most once across all watching connections
+    /// (including concurrent fan-out workers).
     pub(crate) fn shape_for(&self, row: &Arc<Value>) -> Arc<crate::server::session_patch::Shape> {
-        {
-            let slot = self.0.lock();
-            if slot.seen.upgrade().is_some_and(|cur| Arc::ptr_eq(&cur, row))
-                && let Some(shape) = slot.seen_shape.upgrade()
-            {
-                return shape;
-            }
+        let mut slot = self.0.lock();
+        let same_row = slot.seen.upgrade().is_some_and(|cur| Arc::ptr_eq(&cur, row));
+        if same_row && let Some(shape) = slot.seen_shape.upgrade() {
+            return shape;
         }
         let built = Arc::new(crate::server::session_patch::shape_of(row));
-        let mut slot = self.0.lock();
-        if slot.seen.upgrade().is_some_and(|cur| Arc::ptr_eq(&cur, row)) {
-            if let Some(existing) = slot.seen_shape.upgrade() {
-                return existing;
-            }
+        if same_row {
             slot.seen_shape = Arc::downgrade(&built);
             if slot.held.is_some() {
                 slot.held_shape = Some(built.clone());

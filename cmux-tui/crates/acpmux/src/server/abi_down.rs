@@ -39,6 +39,33 @@ impl Conn {
         changed.then_some(copy)
     }
 
+    /// [`Self::written_down`] of a shared `session/update` line, parsed only when a rule
+    /// changes that event for this connection's revision.
+    pub(super) fn written_down_line(&self, line: &str) -> Option<String> {
+        self.written_down_line_for(crate::rpc::method::SESSION_UPDATE, line)
+    }
+
+    /// Enqueues a pre-serialized notification line for a local raw-text connection, preserving
+    /// durable gating, wire-size accounting, perf-watch accounting, and ABI write-down.
+    // perf-hot: 1us acpmux-token-fanout (every streamed token, per attached connection)
+    pub(super) fn send_notification_line(&self, method: &str, line: std::borrow::Cow<'_, str>) {
+        self.raise_gate();
+        if line.len() > crate::rpc::MAX_MESSAGE_BYTES {
+            crate::wire_size::observe(crate::wire_size::What::Method(method), crate::rpc::OVER_CAP);
+            self.left_out_too_large(Some(method), crate::rpc::OVER_CAP);
+            return;
+        }
+        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+        if crate::perf_watch::on() {
+            self.perf_bytes(|| method.to_owned(), line.len());
+        }
+        if let Some(rewritten) = self.written_down_line_for(method, &line) {
+            self.out.push(rewritten);
+            return;
+        }
+        self.out.push(line.into_owned());
+    }
+
     /// [`Self::written_down`] of a pre-serialized notification line for `method`, parsed only
     /// when a rule changes that event for this connection's revision.
     pub(super) fn written_down_line_for(&self, method: &str, line: &str) -> Option<String> {

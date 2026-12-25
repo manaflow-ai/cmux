@@ -357,3 +357,51 @@ fn session_patch_eight_watcher_fanout_cost() {
         unshared_ms / shared_ms
     );
 }
+
+/// Concurrent watchers on separate threads calling `SharedRow::shape_for` coordinate on the
+/// first build so the row is hashed only once total across all threads.
+#[test]
+fn concurrent_watchers_hash_shared_row_once() {
+    use std::sync::{Barrier, atomic::AtomicUsize};
+
+    let threads = 8usize;
+    let row_val = json!({
+        "status": "running",
+        "seq": 42,
+        "title": "concurrent",
+        "timeBreakdown": {"totalMs": 42, "spans": spans(0..128, 127)},
+        "tools": [{"name": "Bash"}, {"name": "Read"}],
+    });
+    let expected_hashes = {
+        let before = hashed();
+        let _ = shape_of(&row_val);
+        hashed() - before
+    };
+    let cell = crate::hub::SharedRow::default();
+    let shared_row = cell.get_or_build_for(threads, || Some(row_val)).unwrap();
+    let barrier = Barrier::new(threads);
+    let total_hashes = AtomicUsize::new(0);
+    let shapes: Vec<Arc<Shape>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let before = hashed();
+                    let shape = cell.shape_for(&shared_row);
+                    total_hashes.fetch_add(hashed() - before, Ordering::Relaxed);
+                    shape
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(
+        total_hashes.load(Ordering::Relaxed),
+        expected_hashes,
+        "concurrent watchers must hash the shared row once total"
+    );
+    for shape in &shapes[1..] {
+        assert!(Arc::ptr_eq(&shapes[0], shape), "every concurrent watcher shares the same Arc");
+    }
+    cell.release();
+}

@@ -304,3 +304,25 @@ fn local_record_fast_path_matches_value_frame_json() {
         }
     }
 }
+
+/// An escape-heavy chunk whose raw `text.len()` fits under the cap but whose JSON-escaped form
+/// exceeds it is rejected by the capped writer without allocating past the cap.
+#[test]
+fn compact_chunk_capped_writer_rejects_escape_heavy_boundary() {
+    let cap = 256;
+    // Each `"` escapes to `\"` (2 bytes): 100 quotes is < 256 raw bytes but > 256 bytes with
+    // JSON escaping + JSON-RPC envelope.
+    let escape_heavy = "\"".repeat(100);
+    assert!(escape_heavy.len() < cap);
+    assert!(
+        format_compact_chunk_line_with_cap(1, 2, 10, &escape_heavy, 1, cap).is_none(),
+        "escape-heavy chunk exceeding cap must be rejected"
+    );
+    // A shorter escape-heavy chunk that fits within `cap` still formats as valid JSON.
+    let fits = "\"".repeat(40);
+    let line = format_compact_chunk_line_with_cap(1, 2, 10, &fits, 1, cap)
+        .expect("escape-heavy chunk within cap should fit");
+    assert!(line.len() <= cap);
+    let parsed: Value = serde_json::from_str(&line).expect("valid json");
+    assert_eq!(parsed["params"]["text"], json!(fits));
+}
