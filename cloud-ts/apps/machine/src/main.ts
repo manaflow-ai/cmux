@@ -801,7 +801,9 @@ setInterval(() => {
     if (helloTries > HELLO_TRIES) answered();
     else {
       helloAt = null;
-      dial();
+      // A clone frozen between a hello and its answer wakes here holding its source's identity, and its clock may show
+      // no gap: asked of the host first, as on a wake.
+      dial(bootFile && id ? soon(id) : undefined);
     }
   }
 }, 1000);

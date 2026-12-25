@@ -21,11 +21,11 @@ const machine = (lost = 0) => {
       },
     },
   });
-  const run = (through = server.port, stderr: "ignore" | "pipe" = "ignore") => {
+  const run = (through = server.port, stderr: "ignore" | "pipe" = "ignore", instanceFile = "") => {
     const dir = mkdtempSync(join(tmpdir(), "first-dial-"));
     mkdirSync(join(dir, "boot"), { recursive: true });
     const bootFile = join(dir, "boot", "boot.json");
-    writeFileSync(bootFile, JSON.stringify({ machineId: "m_fd", token: "tok", controlUrl: `ws://127.0.0.1:${through}/v1/machine`, t0: 1 }));
+    writeFileSync(bootFile, JSON.stringify({ machineId: "m_fd", token: "tok", controlUrl: `ws://127.0.0.1:${through}/v1/machine`, t0: 1, ...(instanceFile && { instance: "source" }) }));
     return Bun.spawn(["bun", MAIN], {
       env: {
         ...process.env,
@@ -35,6 +35,7 @@ const machine = (lost = 0) => {
         CLOUD_TS_HOME: join(dir, "home"),
         CLOUD_TS_PAUSING_MARK: join(dir, "pausing"),
         CLOUD_TS_WARM: "",
+        CLOUD_TS_INSTANCE_PROBE: instanceFile && `cat ${instanceFile}`,
         CLOUD_TS_DIAL_LATE_MS: "300",
         CLOUD_TS_HELLO_WAIT_MS: "500",
       },
@@ -143,6 +144,22 @@ test("the agent's journal has each dial's steps, with no address and no token", 
     const steps = lines.map((l) => l.replace(/(\w+): .*$/, "$1").replace(/^link /, ""));
     expect(steps).toEqual(["dial=1 try=1 start", "dial=1 try=1 opened", "dial=1 try=1 hello", "dial=1 unanswered", "dial=2 try=1 start", "dial=2 try=1 opened", "dial=2 try=1 hello", "dial=2 answered"]);
     expect(lines.join("\n")).not.toMatch(/tok|ws:|127\.0\.0\.1|m_fd/);
+  } finally {
+    proc.kill();
+    m.server.stop(true);
+  }
+}, 30_000);
+
+test("a clone frozen before its source's hello was answered says none of its own", async () => {
+  const m = machine(Number.POSITIVE_INFINITY);
+  const instance = join(mkdtempSync(join(tmpdir(), "first-dial-host-")), "instance");
+  writeFileSync(instance, "source\n");
+  const proc = m.run(undefined, "ignore", instance);
+  try {
+    expect(await until(() => m.hellos.length === 1, 15_000)).toBe(true);
+    writeFileSync(instance, "clone\n"); // it wakes on another host, and no clock says so
+    await Bun.sleep(5_000); // past the wait for an answer, twice over
+    expect(m.hellos.length).toBe(1);
   } finally {
     proc.kill();
     m.server.stop(true);
