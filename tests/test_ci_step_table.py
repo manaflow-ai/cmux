@@ -95,6 +95,25 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
+class XcodebuildCompilationCacheLimitTest(unittest.TestCase):
+    """Every xcodebuild step inherits the iOS job's bounded unified compilation cache."""
+
+    def test_every_xcodebuild_step_has_the_shared_cache_cap(self) -> None:
+        table = ci_steps.load()
+        expected = "export COMPILATION_CACHE_LIMIT_SIZE=3221225472"
+        self.assertIn(expected, table.setup["ios"])
+        for step in table.steps.values():
+            if "xcodebuild" not in step.run:
+                continue
+            with self.subTest(step=step.name):
+                self.assertIn(step.job, table.setup, f"{step.name} has no job setup")
+                self.assertIn(
+                    expected,
+                    table.setup[step.job],
+                    f"{step.name} invokes xcodebuild without the shared compilation-cache cap",
+                )
+
+
 class WebTestsLandGateTest(unittest.TestCase):
     """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
     web/ runs them (land_gate); one that touches none of their inputs does not."""
