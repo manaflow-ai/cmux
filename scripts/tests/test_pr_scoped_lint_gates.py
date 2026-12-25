@@ -27,6 +27,7 @@ SCRIPTS = (
     'scripts/cmux-next/check-concurrency.sh',
     'scripts/cmux-next/check-closure-mutex.py',
     'scripts/cmux-next/check-per-call-temp-files.py',
+    'scripts/cmux-next/check-observation-ignored-one-var.py',
     'scripts/cmux-next/check-main-actor-work.py',
     # check-main-actor-work.py imports it for the exemption ledger (#85543).
     'scripts/cmux-next/toml_compat.py',
