@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51739642696",
+  "recorded_at": "2026-12-25T06:47:51Z",
+  "reason": "cmux-tui 14252d98cbc3 changes the image's cmux-tui (pinned cdbd04ee7a45)",
+  "dry_run": false,
+  "cmux_tui": "14252d98cbc3f1246b3b48106ab5790ca8b9f8cd",
+  "fixes": [
+    {
+      "sha": "68064735435bf5e566824a8029bbab3170b97028",
+      "mergedAt": "2026-12-25T05:55:19Z",
+      "subject": "perf(cmux-view-rows): prefix/suffix edit trimming, single-lookup diff, O(n) nearly-sorted LIS, O(k) in-place append, and zero-clone structural apply (#88735)"
+    },
+    {
+      "sha": "6ce61a722209f2ceed8560e535f80eeaa7b6b4f0",
+      "mergedAt": "2026-12-25T05:52:41Z",
+      "subject": "perf(cmux-browser-import): bulk LZ4 copy, zero-alloc URL/search/version paths, O(U+K log K) exported history, and fsync-free SQLite snapshot (#88738)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-25T06:47:51Z",
+    "snapshot_id": "sh-81126a170f6a47afaac3370663e0568e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51739642696): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7e7f756a1287dfaa55e37d3c7ff3228d3fecf9ba",
+    "image": "cloud-native-auto-14252d98-51739642696-1",
+    "revision": "ci-51739642696-1",
+    "at": "2026-12-25T06:47:51Z"
+  },
+  "rolled_back": false
+}
