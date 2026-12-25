@@ -34,21 +34,39 @@ sources=(
 
 mkdir -p "$work"
 stamp="$work/stamp"
-hash_files_nul() {
-  if command -v shasum >/dev/null 2>&1; then
-    xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec shasum -a 256 "$@"; fi' _
-  else
-    xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec sha256sum "$@"; fi' _
-  fi
-}
-sha256_stdin() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256
-  else
-    sha256sum
-  fi
-}
-key="$( { echo "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}"; (cd "$src" && find . -type f -print0 | LC_ALL=C sort -z | hash_files_nul); } | sha256_stdin | cut -d' ' -f1)"
+# Single-process input key: replaces find/sort/xargs/sh/2x shasum/cut forks
+# on every warm incremental build with one python3 -I pass.
+key="$(
+  python3 -I - "${archs[*]} $minimum ${EXPANDED_CODE_SIGN_IDENTITY:--}" "$src" <<'PY'
+import hashlib
+import os
+import sys
+
+header, src = sys.argv[1], sys.argv[2]
+files = []
+stack = [("", src)]
+while stack:
+    rel_dir, abs_dir = stack.pop()
+    with os.scandir(abs_dir) as it:
+        for entry in it:
+            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if entry.is_dir(follow_symlinks=False):
+                stack.append((rel, entry.path))
+            elif entry.is_file(follow_symlinks=False):
+                files.append((f"./{rel}", entry.path))
+files.sort()
+
+h = hashlib.sha256()
+h.update((header + "\n").encode("utf-8", "surrogateescape"))
+for rel_dot, full_path in files:
+    fh = hashlib.sha256()
+    with open(full_path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            fh.update(chunk)
+    h.update(f"{fh.hexdigest()}  {rel_dot}\n".encode("utf-8", "surrogateescape"))
+print(h.hexdigest())
+PY
+)"
 if [[ -f "$stamp" && "$(cat "$stamp")" == "$key" && -f "$framework/Versions/A/MediaRemoteAdapter" \
       && -f "$resources/mediaremote-adapter.pl" ]]; then
   echo "note: MediaRemote adapter unchanged"

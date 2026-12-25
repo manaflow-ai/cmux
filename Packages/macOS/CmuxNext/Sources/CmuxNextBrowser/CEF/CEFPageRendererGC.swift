@@ -53,6 +53,7 @@ final class CEFPageRendererGC {
         var browser: Int32
         var isCmuxPage: Bool
         var rendererClients: [Int32]
+        var isHidden: Bool = false
     }
 
     /// One check target: a renderer and the live page its calls go through.
@@ -124,12 +125,14 @@ final class CEFPageRendererGC {
         guard hasTargets else { return maintenanceTimer.cancel() }
         maintenanceTimer.schedule(after: maintenanceDelay) { @MainActor [weak self] in
             self?.count("maintenance_runs")
-            await self?.check(quiet: true)
+            await self?.check(quiet: true, doubleCollect: false)
         }
     }
 
     /// `quiet`: the check once closes stopped, against ``quietBound(afterLastCollection:)``.
-    func check(quiet: Bool = false) async {
+    /// `doubleCollect`: whether to run a second collection for DOM wrappers unhooked by closed pages
+    /// (defaults to `quiet`; periodic maintenance passes `false` so steady-state ticks avoid a second blocking GC).
+    func check(quiet: Bool = false, doubleCollect: Bool? = nil) async {
         guard !checking else {
             // The burst's check is running: the quiet one still runs, later.
             if quiet { scheduleQuietCheck() }
@@ -138,6 +141,7 @@ final class CEFPageRendererGC {
         }
         checking = true
         defer { checking = false }
+        let runSecondPass = doubleCollect ?? quiet
         let targets = Self.targets(pages())
         count(quiet ? "quiet_checks" : "checks")
         count("last_targets", targets.count)
@@ -152,7 +156,7 @@ final class CEFPageRendererGC {
             count(quiet ? "quiet_collections" : "collections")
             // What the first collection unhooked (closed pages' DOM, freed by the wrappers that went) goes back
             // only with a second one.
-            if quiet {
+            if runSecondPass {
                 await collect(target.browser)
                 count("quiet_second_collections")
             }
@@ -175,15 +179,22 @@ final class CEFPageRendererGC {
         max(live ?? 0, 0) + quietFloorBytes
     }
 
-    /// One cmux page per renderer that hosts cmux pages (the lowest browser id of its main-frame renderer), in
-    /// browser order. A page whose renderer is unknown is skipped: a page still loading has nothing to collect.
+    /// One cmux page per renderer that hosts cmux pages (preferring a non-hidden page so probes avoid
+    /// older hidden/frozen tabs, breaking ties by lowest browser id), in browser order.
+    /// A page whose renderer is unknown is skipped: a page still loading has nothing to collect.
     static func targets(_ pages: [Page]) -> [Target] {
-        var byRenderer: [Int32: Int32] = [:]
+        var byRenderer: [Int32: (browser: Int32, isHidden: Bool)] = [:]
         for page in pages where page.isCmuxPage {
             guard let renderer = page.rendererClients.first else { continue }
-            byRenderer[renderer] = min(byRenderer[renderer] ?? page.browser, page.browser)
+            if let current = byRenderer[renderer] {
+                let better = (!page.isHidden && current.isHidden)
+                    || (page.isHidden == current.isHidden && page.browser < current.browser)
+                if better { byRenderer[renderer] = (page.browser, page.isHidden) }
+            } else {
+                byRenderer[renderer] = (page.browser, page.isHidden)
+            }
         }
-        return byRenderer.map { Target(renderer: $0.key, browser: $0.value) }.sorted { $0.browser < $1.browser }
+        return byRenderer.map { Target(renderer: $0.key, browser: $0.value.browser) }.sorted { $0.browser < $1.browser }
     }
 
     static func isCmuxPage(_ url: URL?) -> Bool { url?.scheme == "cmux-page" }

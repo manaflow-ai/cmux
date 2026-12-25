@@ -161,8 +161,10 @@ extension CloudDaemon {
         return try await daemon("owner.slack_awake", args, timeout: CloudOwnerAPIClient.bound(.seconds(20)), auth: "owner")
     }
 
+    private static let chiefIDRegex = try? NSRegularExpression(pattern: #"^agent_[0-9A-HJKMNP-TV-Z]{26}$"#)
+
     /// A Chief id: `agent_` and 26 Crockford base32 digits (cmux-cloud-api checks it again).
     static func isChiefID(_ id: String) -> Bool {
-        id.range(of: #"^agent_[0-9A-HJKMNP-TV-Z]{26}$"#, options: .regularExpression) != nil
+        chiefIDRegex?.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)) != nil
     }
 }

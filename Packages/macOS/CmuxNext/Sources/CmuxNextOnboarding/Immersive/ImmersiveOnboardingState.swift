@@ -1,8 +1,8 @@
 public import AppKit
 import CmuxNextBrowserImport
 import CmuxNextCompat
-public import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextDesign
+import CmuxNextSettings
 public import Foundation
 import ImageIO
 public import Observation
@@ -196,7 +196,7 @@ public final class ImmersiveOnboardingState {
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
     /// all of its panes (Agent Chat, local browser, Ghostty terminal) with sidebar collapsed.
     public var isSplashRealWindowReady = false
-    /// Flips true as soon as CoreAudio + bundled SFX WAVs are hot (or audio is muted/unavailable)
+    /// Flips true as soon as CoreAudio + bundled SFX audio are hot (or audio is muted/unavailable)
     /// so `SplashBezelBounceStage` starts `t = 0` with zero startup audio lag.
     public var isSplashAudioReady = false
     /// Continuous 0..1 aurora crossfade progress locked 1:1 to the 440ms Get Started optical scale.

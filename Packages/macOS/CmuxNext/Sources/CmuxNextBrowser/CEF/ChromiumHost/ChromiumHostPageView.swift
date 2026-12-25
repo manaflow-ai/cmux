@@ -104,13 +104,11 @@ public final class ChromiumHostPageView: NSView {
     /// area delivers its moves, so a page that moves with its pane costs AppKit no tracking-area work (RESIZE MAIN BUDGET).
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = nil
-        guard !isServedByPanePointerArea else { return }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
+        keepVisibleRectTrackingArea(
+            &tracking,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow],
+            enabled: !isServedByPanePointerArea
+        )
     }
 
     public override func mouseDown(with event: NSEvent) {

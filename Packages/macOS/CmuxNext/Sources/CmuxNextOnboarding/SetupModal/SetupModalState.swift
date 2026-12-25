@@ -1,8 +1,8 @@
-public import AppKit
+import AppKit
 import CmuxNextBrowserImport
-public import CmuxNextDesign
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextDesign
+import CmuxNextSettings
+import Foundation
 public import Observation
 
 /// Ordered essential setup steps in the separated in-window Checklist Rail Onboarding Modal.

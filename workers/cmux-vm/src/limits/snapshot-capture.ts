@@ -1,5 +1,6 @@
 /** Permanent snapshot commands. No provider identifiers or caller-supplied keys are stored. */
 import { Schema } from "effect";
+import { actorReachesCloudResource } from "../domain/principal.ts";
 import { SnapshotId, VmId } from "../lib/ids.ts";
 import type { LedgerStorage } from "./ledger.ts";
 
@@ -33,7 +34,7 @@ export const SnapshotCaptureResult = Schema.Union(
 );
 export type SnapshotCaptureResult = typeof SnapshotCaptureResult.Type;
 export type SnapshotCaptureCommand =
-  | { readonly op: "fence"; readonly key: string; readonly expectedId: SnapshotId | null; readonly createdBy: string; readonly labels: Readonly<Record<string, string>> }
+  | { readonly op: "fence"; readonly key: string; readonly expectedId: SnapshotId | null; readonly createdBy: string; readonly labels: Readonly<Record<string, string>>; readonly cloudCreatorRule?: boolean }
   | { readonly op: "list"; readonly cursor?: string; readonly limit: number }
   | { readonly op: "inspect"; readonly key: string }
   | { readonly op: "get"; readonly id: SnapshotId }
@@ -81,6 +82,7 @@ export const snapshotCapture = (storage: LedgerStorage, command: SnapshotCapture
       if (isCapture(raw)) {
         if (raw.intent.id !== command.expectedId) return recordResult(raw);
         const allowed = Object.entries(command.labels).every(([k, v]) => raw.intent.labels[k] === v)
+          && actorReachesCloudResource(command.createdBy, raw.intent, command.cloudCreatorRule ?? true)
           && (!command.createdBy.startsWith("service:") || raw.intent.createdBy === command.createdBy);
         if (!allowed) return { state: "mismatch" };
         const terminal = raw.state === "cancelled" || raw.state === "claimed" || (raw.state === "pending" && (raw.dispatch?.state === "ready" || raw.dispatch?.state === "rejected"));

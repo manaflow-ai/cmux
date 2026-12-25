@@ -127,4 +127,14 @@ import CmuxNextDesignTokens
         #expect(top.card.minX == 260)
         #expect(top.card.maxY == nested.maxY)
     }
+
+    /// Moving the card vertically to keep its top pinned shifts the card and its gap strip together.
+    @Test func movingCardVerticallyUpdatesCardAndGapStrip() {
+        let g = HoverCardEscapeGeometry(anchor: row, cardSize: size, visible: screen, scale: 2, gap: 4)
+        let moved = g.movingCard(toY: g.card.minY - 24)
+        #expect(moved.card.minY == g.card.minY - 24)
+        #expect(moved.card.maxY == g.card.maxY - 24)
+        #expect(moved.gapStrip.minY == g.gapStrip.minY - 24)
+        #expect(moved.escapeSlot == .zero)
+    }
 }

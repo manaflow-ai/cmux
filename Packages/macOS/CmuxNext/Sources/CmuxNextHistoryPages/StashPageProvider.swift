@@ -2,7 +2,6 @@ public import AppKit
 import CmuxNextDesign
 public import CmuxNextPages
 public import CmuxNextSettings
-public import CmuxNextStash
 import CmuxNextWakeups
 import Foundation
 
@@ -38,14 +37,7 @@ public final class StashPageProvider: PageProvider {
     var presentUndo: PresentUndo
     public static var title: String { StashPageStrings.title }
 
-    public convenience init(stash: StashService, relay: any PageProvider,
-                            personOnlyMessage: @escaping () -> String,
-                            describeError: @escaping (any Error) -> String) {
-        self.init(restore: { try await stash.restore($0, members: $1, inNewWorkspace: $2) }, delete: { try await stash.delete($0, members: $1) },
-                  importEngine: { stash.importEngine }, relay: relay, personOnlyMessage: personOnlyMessage, describeError: describeError)
-    }
-
-    init(restore: @escaping @MainActor (String, [String]?, Bool) async throws -> Void,
+    public init(restore: @escaping @MainActor (String, [String]?, Bool) async throws -> Void,
          delete: @escaping @MainActor (String, [String]?) async throws -> Void,
          importEngine: @escaping @MainActor () -> String, relay: any PageProvider,
          personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." },

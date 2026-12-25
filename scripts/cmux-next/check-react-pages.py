@@ -20,6 +20,7 @@ that imports WebKit or the pages module, or names a web view type, fails.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -41,15 +42,34 @@ def palette_findings(root: pathlib.Path) -> list[str]:
     """One finding per line of the palette's target that brings in a web view (comment lines do not count)."""
     found: list[str] = []
     directory = root / PALETTE
-    for path in sorted(directory.rglob("*.swift")) if directory.is_dir() else []:
+    swift_entries: list[tuple[str, str]] = []
+    if directory.is_dir():
+        stack = [(os.fspath(directory), f"{PALETTE}/")]
+        while stack:
+            cur, prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{prefix}{entry.name}/"))
+                            elif entry.name.endswith(".swift"):
+                                swift_entries.append((f"{prefix}{entry.name}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        swift_entries.sort(key=lambda item: item[0].split("/"))
+    for rel_path, full_path in swift_entries:
         try:
-            lines = path.read_text(errors="replace").splitlines()
+            with open(full_path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
         except OSError:
             continue
         for number, line in enumerate(lines, 1):
             code = line.split("//", 1)[0]
             if WEB_IMPORT.search(code) or WEB_VIEW.search(code):
-                found.append(f"{path.relative_to(root)}:{number}: the Command Palette is Swift; no web view in its "
+                found.append(f"{rel_path}:{number}: the Command Palette is Swift; no web view in its "
                              f"rows, pages or previews (question 3, plans/cmux-next/language-layers.md): {line.strip()[:120]}")
     return found
 

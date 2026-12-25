@@ -270,6 +270,7 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde = { version = "1", features = ["derive", "rc"] }
 # raw_value: an OpenCode config keeps its keys as written (src/opencode_ask.rs).
+parking_lot.workspace = true
 serde_json = { version = "1", features = ["raw_value"] }
 jsonschema.workspace = true
 sha1.workspace = true
@@ -414,7 +415,7 @@ turmoil = "0.7.2"
 cmux-relay = { path = "../cmux-relay" }
 # hub/turn_attestation_tests.rs mocks `cmux_server::pairing::Transport`.
 cmux-server = { path = "../cmux-server" }
-axum.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).

@@ -18,4 +18,4 @@ serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "sync", "time", "rt", "macros"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "test-util"] }

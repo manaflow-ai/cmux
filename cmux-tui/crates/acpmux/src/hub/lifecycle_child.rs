@@ -542,7 +542,7 @@ impl Hub {
         writes.extend(present("configOptions").map(ModeWrite::ConfigOptions));
         self.write_mode_state(session, writes);
         if let Some(models) = present("models") {
-            session.meta.lock().unwrap().models = Some(models);
+            session.meta.lock().unwrap().models = Some(models.into());
         }
     }
 

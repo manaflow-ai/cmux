@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Builds a ``HangReport`` by allow-list: it copies only the fields of hang-reports-DESIGN.md
 /// section 4 from typed inputs, and every frame goes through ``ImageClassifier``.
@@ -130,20 +130,24 @@ public nonisolated struct HangReportBuilder: Sendable {
         value.isFinite && value >= 0 && value <= 1_000 ? value : nil
     }
 
+    private static let dayRegex = try? NSRegularExpression(pattern: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#)
+    private static let versionRegex = try? NSRegularExpression(pattern: #"^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$"#)
+    private static let buildRegex = try? NSRegularExpression(pattern: #"^[0-9]{1,20}$"#)
+
     /// `yyyy-MM-dd`, else `1970-01-01`.
     static func safeDay(_ day: String) -> String {
-        day.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil ? day : "1970-01-01"
+        dayRegex?.firstMatch(in: day, range: NSRange(day.startIndex..., in: day)) != nil ? day : "1970-01-01"
     }
 
     /// Digits and dots (at most 4 parts of at most 6 digits), else `0`.
     static func safeVersion(_ version: String) -> String {
-        version.range(of: #"^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$"#, options: .regularExpression) != nil ? version : "0"
+        versionRegex?.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)) != nil ? version : "0"
     }
 
     /// A build number: a version, or one run of up to 20 digits (NIGHTLY's `CFBundleVersion` is the
     /// CI run id plus the attempt, about 13 digits); else `0`.
     static func safeBuild(_ build: String) -> String {
-        build.range(of: #"^[0-9]{1,20}$"#, options: .regularExpression) != nil ? build : safeVersion(build)
+        buildRegex?.firstMatch(in: build, range: NSRange(build.startIndex..., in: build)) != nil ? build : safeVersion(build)
     }
 
     static func safeApp(_ app: HangReport.App) -> HangReport.App {

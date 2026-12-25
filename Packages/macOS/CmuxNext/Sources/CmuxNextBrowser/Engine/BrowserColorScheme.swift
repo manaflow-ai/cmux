@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 public import CmuxNextIcons
 
 /// The color scheme a page sees (`prefers-color-scheme`), chosen per tab

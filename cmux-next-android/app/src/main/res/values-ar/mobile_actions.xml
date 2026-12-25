@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="icon_light">فاتح</string>
+    <string name="icon_dark">داكن</string>
+    <string name="icon_mono">أحادي</string>
+    <string name="icon_tinted">ملوّن</string>
+    <string name="icon_tinted_dark">ملوّن داكن</string>
+    <string name="icon_clear">شفاف</string>
+    <string name="icon_clear_dark">شفاف داكن</string>
+    <string name="icon_note">يستخدم الوضع التلقائي أيقونة النظام. قد يغيّر مشغّل التطبيقات الشكل والألوان. قد يستغرق التغيير بعض الوقت.</string>
+    <string name="icon_failed">تعذر تغيير أيقونة التطبيق. حاول مرة أخرى.</string>
+    <string name="workspace_create_failure_title">تعذر إنشاء مساحة عمل.</string>
+    <string name="action_dismiss">إغلاق</string>
+</resources>

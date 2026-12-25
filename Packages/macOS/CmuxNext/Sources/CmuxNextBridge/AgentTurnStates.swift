@@ -1,4 +1,5 @@
-public import CmuxNextDaemon
+import CmuxNextCompat
+import CmuxNextDaemon
 public import Foundation
 public import Observation
 import os
@@ -316,13 +317,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     /// a counter (`cloud-item-14`) or has a hex run of 6 or more with a digit
     /// (`dispatch-019a3f2e`). Leo 2026-11-02: "that's the agents naming them like that".
     public static func isOpaqueName(_ name: String) -> Bool {
-        let bare = name.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? name
-        let parts = bare.split(whereSeparator: { "-_.".contains($0) })
-        let digits = { (part: Substring) in part.allSatisfy { ("0"..."9").contains($0) } }
-        if parts.count > 1, let last = parts.last, digits(last) { return true }
-        return parts.contains { part in
-            part.count >= 6 && part.allSatisfy(\.isHexDigit) && part.contains { ("0"..."9").contains($0) }
-        }
+        name.isOpaqueSessionName
     }
 
     /// Whether someone renamed the chat (acpmux `rename`): it has former names, and its title is the one

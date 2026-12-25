@@ -46,7 +46,7 @@ public nonisolated struct AcpmuxChiefSessionRouter: AgentPaneHostProviding {
     /// Whether the daemon on `socketPath` runs `session` itself: its exact resolve names it, and not
     /// as a peer's row (resolve also reads the rows it mirrors from its peers). False when it has no
     /// such session or does not answer.
-    static func runs(_ session: String, socketPath: String) async -> Bool {
+    @concurrent static func runs(_ session: String, socketPath: String) async -> Bool {
         guard !session.isEmpty,
               let found = try? await AcpmuxStatusClient.sessionSummary(socketPath: socketPath, sessionId: session, deadline: AcpmuxEnvironment.answerDeadline)
         else { return false }

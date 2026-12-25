@@ -1,3 +1,4 @@
+#if os(iOS)
 import CoreGraphics
 import SwiftUI
 import Testing
@@ -57,3 +58,4 @@ import Testing
     /// CGFloat equality.
     private func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
 }
+#endif

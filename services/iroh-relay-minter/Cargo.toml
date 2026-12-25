@@ -35,10 +35,10 @@ sha2 = "0.10.9"
 time = { version = "0.3.44", features = ["formatting", "parsing"] }
 tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"] }
 vercel_runtime = "=2.0.0"
-zeroize = "1.8.1"
+zeroize = { version = "1.8.1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
-futures-util = "0.3.31"
+futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 hyper-util = { version = "0.1.17", features = ["server", "http1", "tokio"] }
 tokio = { version = "1.47.1", features = ["net"] }
 

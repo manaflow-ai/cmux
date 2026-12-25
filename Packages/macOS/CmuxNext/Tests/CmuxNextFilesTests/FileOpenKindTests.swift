@@ -62,4 +62,16 @@ struct FileOpenKindTests {
         #expect(FileOpenKind(url: folder) == .folder)
         #expect(FileOpenKind(url: temp.url.appendingPathComponent("missing.html")) == nil)
     }
+
+    @Test func fastPathExtensionsClassifyConsistentlyAcrossCase() {
+        let cases: [(String, FileOpenKind)] = [
+            ("config.JSON", .editor), ("config.yml", .editor), ("Info.plist", .editor),
+            ("script.PY", .editor), ("run.ZSH", .editor), ("main.cpp", .editor),
+            ("archive.ZIP", .other), ("installer.DMG", .other), ("report.DOCX", .other),
+            ("bundle.tar", .other), ("deck.KEY", .other), ("custom.unknownext123", .editor),
+        ]
+        for (name, expected) in cases {
+            #expect(FileOpenKind(fileName: name, isDirectory: false, isPackage: false) == expected)
+        }
+    }
 }

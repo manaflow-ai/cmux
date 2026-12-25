@@ -107,9 +107,16 @@ fn floor_of(file: &Path, copied: u64) -> u64 {
     if copied == 0 {
         return 0;
     }
-    static CACHE: Mutex<Option<HashMap<(PathBuf, u64), u64>>> = Mutex::new(None);
+    const MAX_FLOOR_CACHE: usize = 4096;
+    static CACHE: Mutex<Option<(HashMap<(PathBuf, u64), (u64, u64)>, u64)>> = Mutex::new(None);
     let key = (file.to_path_buf(), copied);
-    if let Some(hit) = CACHE.lock().ok().and_then(|c| c.as_ref()?.get(&key).copied()) {
+    if let Some(hit) = CACHE.lock().ok().and_then(|mut c| {
+        let (map, tick) = c.as_mut()?;
+        let (val, t) = map.get_mut(&key)?;
+        *tick = tick.wrapping_add(1);
+        *t = *tick;
+        Some(*val)
+    }) {
         return hit;
     }
     let found = (|| {
@@ -140,7 +147,16 @@ fn floor_of(file: &Path, copied: u64) -> u64 {
     })()
     .unwrap_or(0);
     if let Ok(mut cache) = CACHE.lock() {
-        cache.get_or_insert_with(HashMap::new).insert(key, found);
+        let (map, tick) = cache.get_or_insert_with(|| (HashMap::new(), 0));
+        *tick = tick.wrapping_add(1);
+        let now = *tick;
+        if !map.contains_key(&key) && map.len() >= MAX_FLOOR_CACHE {
+            let mut order: Vec<u64> = map.values().map(|(_, t)| *t).collect();
+            let cut = order.len() / 4;
+            let (_, &mut cutoff, _) = order.select_nth_unstable(cut);
+            map.retain(|_, (_, t)| *t > cutoff);
+        }
+        map.insert(key, (found, now));
     }
     found
 }

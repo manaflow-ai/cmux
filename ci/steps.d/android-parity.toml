@@ -1,0 +1,53 @@
+# The native build and the coverage inventory change independently. Renaming
+# an iOS flow or a test must reach the inventory without downloading an SDK.
+[step.android-parity]
+job = "linux"
+land_gate = true
+timeout = 180
+title = "Android parity matrix and evidence checks"
+about = "check iOS FlowSuite coverage, source and Android test references, and paired report verification"
+inputs = [
+  ".github/workflows/cmux-android-parity.yml",
+  ".github/workflows/pr-router.yml",
+  ".github/workflows/pr-pipeline.yml",
+  "ci/android_route.py",
+  "ci/android_emulator.py",
+  "ci/verify_android_debug.py",
+  "cmux-tui/Cargo.lock",
+  "tests/test_ci_android_parity.py",
+  "scripts/ci/new_red_only.sh",
+  "cmux-next-android/*.gradle.kts",
+  "cmux-next-android/gradle.properties",
+  "cmux-next-android/gradlew",
+  "cmux-next-android/parity/**",
+  "cmux-next-android/scripts/**",
+  "cmux-next-android/app/*.gradle.kts",
+  "cmux-next-android/app/src/main/**",
+  "cmux-next-android/app/src/debug/**",
+  "cmux-next-android/app/src/release/**",
+  "cmux-next-android/gradle/wrapper/**",
+  "cmux-next-android/app/src/test/**",
+  "cmux-next-android/app/src/androidTest/**",
+  "cmux-next-ios/FlowSuite/**",
+  "cmux-next-ios/CmuxMobileKit/Sources/**",
+  "cmux-next-ios/UITests/**",
+  "cmux-next-ios/NotificationService/**",
+  "cmux-next-ios/contract/**",
+  "cmux-next-ios/design/**",
+  "cmux-next-ios/rust/**",
+  "cmux-next-ios/verify/**",
+  "cmux-tui/crates/cmux-mobile-core/**",
+  "cmux-tui/crates/cmux-mobile-ffi/**",
+  "cmux-tui/crates/cmux-terminal-projection/**",
+  "Packages/iOS/CmuxTabsKit/**",
+  "docs/android-parity/ios-parity-matrix.md",
+  "docs/android-parity/report.html",
+  "scripts/android-parity-report.py",
+]
+run = '''
+set -euo pipefail
+scripts/ci/new_red_only.sh "Android parity CI" -- python3 -B tests/test_ci_android_parity.py
+python3 -IB cmux-next-android/scripts/resources/test_import_ios_strings.py
+python3 -IB -m unittest discover -s cmux-next-android/scripts -p 'test_*.py'
+python3 -IB cmux-next-android/scripts/validate-parity-matrix.py
+'''

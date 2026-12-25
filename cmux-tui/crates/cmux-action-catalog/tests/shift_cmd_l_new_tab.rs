@@ -1,10 +1,10 @@
-//! Shift-Cmd-L behaves identically to Cmd-T (`newTab.default`, PR #53398).
+//! Shift-Cmd-L always opens the New Tab page with its browser omnibar.
 //!
-//! - `Cmd-T` is `newTab.default`'s catalog shortcut (`when: None`, no arguments).
-//! - `Shift-Cmd-L` is bound in `SCOPED_DEFAULTS` to `newTab.default` (`when: None`, no argument,
-//!   no arguments, `source: "default"`), so it invokes the exact same action as `Cmd-T` everywhere.
-//! - `openBrowser` drops its default shortcut while remaining available on the palette, keyboard
-//!   rebind, context menu, and CLI (`tab new-browser`).
+//! - `Cmd-T` remains `newTab.default`'s catalog shortcut (`when: None`, no arguments).
+//! - `Shift-Cmd-L` is bound in `SCOPED_DEFAULTS` to `newTab.page` (`when: None`, no argument,
+//!   no arguments, `source: "default"`), so terminal-first work styles cannot intercept it.
+//! - `openBrowser` remains available on the palette, keyboard rebind, context menu, and CLI
+//!   (`tab new-browser`).
 use cmux_action_catalog::{Binding, CMD, SHIFT, actions, bindings, find, json};
 
 /// Every default binding table loaded by the app's binding table.
@@ -25,7 +25,7 @@ fn binding_tables() -> [&'static [Binding]; 11] {
 }
 
 #[test]
-fn shift_cmd_l_matches_cmd_t_as_new_tab_default() {
+fn shift_cmd_l_always_opens_new_tab_page() {
     let new_tab = find("newTab.default").expect("newTab.default exists");
     let cmd_t = new_tab.default_shortcut.expect("newTab.default has Cmd-T");
     assert_eq!((cmd_t.key, cmd_t.modifiers), ("t", CMD));
@@ -57,7 +57,8 @@ fn shift_cmd_l_matches_cmd_t_as_new_tab_default() {
         "expected exactly one default binding for Shift-Cmd-L: {matches:?}"
     );
     let binding = matches[0];
-    assert_eq!(binding.command, new_tab.id);
+    assert_eq!(binding.command, "newTab.page");
+    assert!(find("newTab.page").is_some(), "newTab.page exists");
     assert_eq!(binding.when, None, "Shift-Cmd-L must be unscoped like Cmd-T");
     assert_eq!(binding.argument, None);
     assert!(binding.arguments.is_empty());
@@ -70,7 +71,7 @@ fn shift_cmd_l_matches_cmd_t_as_new_tab_default() {
 }
 
 #[test]
-fn catalog_json_exports_shift_cmd_l_for_new_tab_default() {
+fn catalog_json_exports_shift_cmd_l_for_new_tab_page() {
     let value = json::catalog_value(0);
     let scoped =
         value["key_binding_defaults"]["scoped_defaults"].as_array().expect("scoped_defaults array");
@@ -88,21 +89,22 @@ fn catalog_json_exports_shift_cmd_l_for_new_tab_default() {
             })
         })
         .expect("Shift-Cmd-L exported in scoped_defaults");
-    assert_eq!(entry["command"], "newTab.default");
+    assert_eq!(entry["command"], "newTab.page");
     assert!(entry["when_text"].is_null());
     assert!(entry["argument"].is_null());
     assert!(entry["arguments"].as_object().is_some_and(|m| m.is_empty()));
     assert_eq!(entry["source"], "default");
 
-    let new_tab = value["actions"]
+    let new_tab_page = value["actions"]
         .as_array()
         .expect("actions array")
         .iter()
-        .find(|a| a["id"] == "newTab.default")
-        .expect("newTab.default action exported");
-    let aliases = new_tab["computed"]["default_aliases"]
+        .find(|a| a["id"] == "newTab.page")
+        .expect("newTab.page action exported");
+    assert_eq!(new_tab_page["opensWorkspaceContent"], true);
+    let aliases = new_tab_page["computed"]["default_aliases"]
         .as_array()
-        .expect("newTab.default computed.default_aliases");
+        .expect("newTab.page computed.default_aliases");
     assert!(
         aliases.iter().any(|a| {
             a["when"].is_null()
@@ -116,7 +118,7 @@ fn catalog_json_exports_shift_cmd_l_for_new_tab_default() {
                         })
                 })
         }),
-        "Shift-Cmd-L missing from newTab.default computed.default_aliases: {aliases:?}"
+        "Shift-Cmd-L missing from newTab.page computed.default_aliases: {aliases:?}"
     );
 
     let open_browser = value["actions"]

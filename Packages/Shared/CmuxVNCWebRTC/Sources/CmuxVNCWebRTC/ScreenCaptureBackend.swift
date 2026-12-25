@@ -1,9 +1,9 @@
 #if os(macOS)
-import AppKit
+public import AppKit
 import CmuxVNC
-import CoreMedia
-import Foundation
-import ScreenCaptureKit
+public import CoreMedia
+public import Foundation
+public import ScreenCaptureKit
 
 /// V2's frame source and input sink: ScreenCaptureKit captures one display
 /// at its native pixel size, at 60 fps or the rate the stream agreed on (up

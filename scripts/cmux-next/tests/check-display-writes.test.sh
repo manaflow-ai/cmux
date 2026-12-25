@@ -303,4 +303,72 @@ pass "fewer lines than the baseline (a note to lower the row)" "$ROW" "$A=$(view
 grep -q "Lower its row" "$tmp/err" || { echo "FAIL: the ratchet must say to lower the row" >&2; exit 1; }
 check "x\tnot-a-number\towner\n" "$A=$(view "$PARTS")" && { echo "FAIL: a bad baseline row must be refused" >&2; exit 1; }
 
+# Symlinked directory matching .swift extension must be skipped (not followed or crashed on),
+# and a non-trigger superclass file must still be loaded lazily on demand.
+ext_dir="$tmp/external-swift"
+mkdir -p "$ext_dir"
+cat > "$ext_dir/Leak.swift" <<'EOF'
+import AppKit
+final class LeakView: NSView {
+    override func updateLayer() { needsDisplay = true }
+}
+EOF
+sym_root="$tmp/sym-repo"
+rm -rf "$sym_root"
+mkdir -p "$sym_root/Packages/macOS/CmuxNext/Sources/CmuxNextDemo" "$sym_root/scripts/cmux-next"
+ln -s "$ext_dir" "$sym_root/Packages/macOS/CmuxNext/Sources/CmuxNextDemo/Linked.swift"
+cat > "$sym_root/Packages/macOS/CmuxNext/Sources/CmuxNextDemo/BaseNoTrigger.swift" <<'EOF'
+import AppKit
+class BaseNoTrigger: NSView {
+    func markDirty() { needsDisplay = true }
+}
+EOF
+cat > "$sym_root/Packages/macOS/CmuxNext/Sources/CmuxNextDemo/SubTrigger.swift" <<'EOF'
+import AppKit
+final class SubTrigger: BaseNoTrigger {
+    override func updateLayer() { markDirty() }
+}
+EOF
+if python3 "$CHECK" "$sym_root" > "$tmp/out" 2> "$tmp/err"; then
+    echo "FAIL: lazy non-trigger superclass helper write must be caught" >&2
+    exit 1
+fi
+grep -q "BaseNoTrigger.swift" "$tmp/err" || { echo "FAIL: expected BaseNoTrigger.swift in stderr" >&2; cat "$tmp/err" >&2; exit 1; }
+grep -q "Leak.swift" "$tmp/err" && { echo "FAIL: symlinked dir Leak.swift must not be scanned" >&2; cat "$tmp/err" >&2; exit 1; }
+
+python3 - "$CHECK" <<'PY'
+import ast, importlib.util, sys
+from pathlib import Path
+from unittest import mock
+
+script = Path(sys.argv[1])
+ast.parse(script.read_text(encoding="utf-8"), str(script), feature_version=(3, 9))
+spec = importlib.util.spec_from_file_location("cdw_mod", script)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+fake_ok = mock.MagicMock()
+fake_ctx = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_ok
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    with mod._managed_fork_pool(2) as p:
+        assert p is fake_ok
+fake_ok.close.assert_called_once()
+fake_ok.terminate.assert_not_called()
+fake_ok.join.assert_called_once()
+
+fake_err = mock.MagicMock()
+fake_ctx.Pool.return_value = fake_err
+with mock.patch.object(mod.multiprocessing, "get_context", return_value=fake_ctx):
+    try:
+        with mod._managed_fork_pool(2) as p:
+            assert p is fake_err
+            raise KeyboardInterrupt("stop")
+    except KeyboardInterrupt:
+        pass
+fake_err.terminate.assert_called_once()
+fake_err.close.assert_not_called()
+fake_err.join.assert_called_once()
+PY
+
 echo "check-display-writes tests: ok"

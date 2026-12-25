@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 /// Pages that can save their history for hibernation: the App closes the
 /// page and later recreates it from the state.

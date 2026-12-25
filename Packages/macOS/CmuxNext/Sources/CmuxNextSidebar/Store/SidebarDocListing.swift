@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+import CmuxNextDesign
 import Foundation
 
 /// The list's sections as the sidebar document places items (sidebar-v2):

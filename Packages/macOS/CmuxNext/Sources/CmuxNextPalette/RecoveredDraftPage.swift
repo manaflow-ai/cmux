@@ -17,17 +17,18 @@ public struct RecoveredDraftPage {
     public var spec: PalettePageSpec {
         let provider = AsyncPaletteProvider(id: Self.id) { [weak store] in
             guard let store else { return [] }
-            return await store.drafts().reversed().map { Self.item(for: $0, store: store) }
+            let now = Date()
+            return await store.drafts().reversed().map { Self.item(for: $0, store: store, now: now) }
         }
         return PalettePageSpec(id: Self.id, title: PaletteStrings.recoveredDraftsTitle,
                                placeholder: PaletteStrings.recoveredDraftsPlaceholder, symbol: "doc.badge.clock",
                                providers: [provider])
     }
 
-    static func item(for draft: RecoveryDraft, store: RecoveryDraftStore) -> PaletteItem {
+    static func item(for draft: RecoveryDraft, store: RecoveryDraftStore, now: Date = Date()) -> PaletteItem {
         PaletteItem(
             id: draft.id, title: draft.title, subtitle: draft.filePath,
-            accessory: RelativeDateTimeFormatter().localizedString(for: draft.savedAt, relativeTo: Date()),
+            accessory: PaletteItem.relativeDate(draft.savedAt, relativeTo: now),
             symbol: "doc.badge.clock", keywords: [draft.filePath ?? ""], isEnabled: store.restoreHandler != nil,
             primary: PaletteCommand(id: "open", title: PaletteStrings.open, symbol: "return",
                                     effect: .perform { [weak store] in store?.restoreHandler?(draft) }))

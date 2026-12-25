@@ -1,4 +1,4 @@
-package import Foundation
+import Foundation
 
 /// Which permission rows Page Info lists, in Chromium's order
 /// (`PageInfo::ShouldShowPermission`): a permission shows when the user

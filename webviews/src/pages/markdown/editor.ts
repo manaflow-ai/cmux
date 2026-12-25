@@ -37,7 +37,15 @@ import {
   type LinkHost,
 } from "./linkEditing";
 import { frontmatterRows, frontmatterTable } from "./frontmatter";
-import { findHeading, headingTargets, type HeadingTarget } from "./links";
+import {
+  findHeading,
+  headingPosition,
+  headingStructureVersion,
+  headingTargets,
+  stepHeadings,
+  type HeadingTarget,
+} from "./links";
+import { sameOutlineHeadings } from "./outline";
 import { githubReferences } from "../../githubReferences";
 import { LinkOverlays } from "./overlays";
 import {
@@ -146,6 +154,8 @@ export interface MarkdownEditorOptions {
   onRunnable?(runnable: boolean): void;
   /** The headings for the outline rail, once a frame when changed. */
   onOutline?(headings: readonly HeadingTarget[]): void;
+  /** Heading positions shifted without changing the outline's headings (slug, text, level). */
+  onOutlinePositions?(): void;
 }
 
 /** The languages a diagram node view renders. */
@@ -405,7 +415,7 @@ export class MarkdownEditor {
       .use(loadingGuardPlugin(() => this.slicing !== null))
       .use(codeHighlightPlugin(host))
       .use(commentMarkersPlugin())
-      .use(docChangePlugin((doc) => this.outlineChanged(doc)));
+      .use(docChangePlugin((doc, previous) => this.outlineChanged(doc, previous)));
     if (host.links)
       editor
         .use(brokenLinkPlugin(host.links))
@@ -514,25 +524,35 @@ export class MarkdownEditor {
   private outlineDoc: ProseNode | null = null;
   private outlineFrame = 0;
   private outline: readonly HeadingTarget[] = [];
+  private outlineReady = false;
+  private outlineVersion = -1;
 
-  /** On a changed document, sends headings to `onOutline` next frame if they differ. */
-  private outlineChanged(doc: ProseNode): void {
-    if (!this.options.onOutline) return;
+  /** On a changed document, sends headings to `onOutline` next frame only if visible headings differ. */
+  private outlineChanged(doc: ProseNode, previous: ProseNode | null): void {
+    if (!this.options.onOutline && !this.options.onOutlinePositions) return;
+    // Keep the heading BlockIndex stepped incrementally even when brokenLinkPlugin is not installed.
+    if (previous && !this.options.host.links) stepHeadings(previous, doc);
     this.outlineDoc = doc;
     if (this.outlineFrame) return;
     this.outlineFrame = requestAnimationFrame(() => {
       this.outlineFrame = 0;
       const doc = this.outlineDoc;
       if (!doc) return;
+      const version = headingStructureVersion(doc);
+      if (this.outlineReady && version === this.outlineVersion) {
+        this.options.onOutlinePositions?.();
+        return;
+      }
+      this.outlineVersion = version;
       const next = headingTargets(doc);
-      const same =
-        next.length === this.outline.length &&
-        next.every((heading, index) => {
-          const was = this.outline[index]!;
-          return heading.slug === was.slug && heading.level === was.level && heading.pos === was.pos;
-        });
-      this.outline = next;
-      if (!same) this.options.onOutline?.(next);
+      const same = this.outlineReady && sameOutlineHeadings(next, this.outline);
+      this.outlineReady = true;
+      if (!same) {
+        this.outline = next;
+        this.options.onOutline?.(next);
+      } else {
+        this.options.onOutlinePositions?.();
+      }
     });
   }
 
@@ -540,6 +560,14 @@ export class MarkdownEditor {
   headingElement(pos: number): HTMLElement | null {
     const dom = this.view?.nodeDOM(pos);
     return dom instanceof HTMLElement ? dom : null;
+  }
+
+  /** The element the `index`-th heading draws as, using its live position in the current document. */
+  headingElementAt(index: number): HTMLElement | null {
+    const doc = this.view?.state.doc;
+    if (!doc) return null;
+    const pos = headingPosition(doc, index);
+    return pos === undefined ? null : this.headingElement(pos);
   }
 
   /** Re-checks broken-link marks (the host answered). */
@@ -982,6 +1010,9 @@ export class MarkdownEditor {
     this.cancelSlices();
     if (this.outlineFrame) cancelAnimationFrame(this.outlineFrame);
     this.outlineFrame = 0;
+    this.outlineDoc = null;
+    this.outlineReady = false;
+    this.outlineVersion = -1;
     await this.editor?.destroy();
     this.editor = null;
     this.view = null;
@@ -1162,15 +1193,15 @@ function isUserEdit(tr: Transaction): boolean {
 }
 
 /** Calls `changed` with the document at view creation and after each change. */
-function docChangePlugin(changed: (doc: ProseNode) => void) {
+function docChangePlugin(changed: (doc: ProseNode, previous: ProseNode | null) => void) {
   return $prose(
     () =>
       new Plugin({
         view(view) {
-          changed(view.state.doc);
+          changed(view.state.doc, null);
           return {
             update(next, previous) {
-              if (next.state.doc !== previous.doc) changed(next.state.doc);
+              if (next.state.doc !== previous.doc) changed(next.state.doc, previous.doc);
             },
           };
         },

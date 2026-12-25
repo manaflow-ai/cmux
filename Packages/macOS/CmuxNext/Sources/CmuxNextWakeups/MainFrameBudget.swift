@@ -1,5 +1,4 @@
 public import Foundation
-import CmuxNextSignposts
 import Darwin
 
 /// The one main-thread scheduler's per-frame budget (plans/cmux-next/main-thread-budget.md).
@@ -61,7 +60,7 @@ public final class MainFrameBudget {
     let taskTimes = MainTaskTimes(capacity: MainFrameBudget.ownerTimesCapacity)
     private let input: any InputPendingSource
     let uptimeNanos: () -> UInt64
-    private let signposts: Bool
+    private let signposts: MainFrameSignpostHooks?
     // Frame window.
     private var windowStart: UInt64 = 0
     private var windowLength: UInt64 = 16_666_667
@@ -121,7 +120,7 @@ public final class MainFrameBudget {
     ///   - signposts: Whether each task opens a `stall.main_task` interval (the app: true).
     ///   - uptimeNanos: The clock (`CLOCK_UPTIME_RAW` nanoseconds); tests inject one they move.
     public init(budgets: Budgets = Budgets(), input: any InputPendingSource = NoInputPending(), board: MainTaskBoard = MainTaskBoard(),
-                signposts: Bool = false, uptimeNanos: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }) {
+                signposts: MainFrameSignpostHooks? = nil, uptimeNanos: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }) {
         self.budgets = budgets
         totalNanos = Self.nanos(budgets.total)
         passTargetNanos = Self.nanos(budgets.passTarget)
@@ -288,9 +287,9 @@ public final class MainFrameBudget {
         }
         open.append(task)
         board.begin(workClass, owner: owner.index, sequence: task.sequence, startNanos: task.start, budgetNanos: task.budgetNanos)
-        let interval = signposts ? Signposter.stall.begin(.stallMainTask, taskClass: workClass.description, owner: owner.name) : nil
+        let endSignpost = signposts?.beginTask(workClass.description, owner.name)
         defer {
-            if let interval { Signposter.stall.end(.stallMainTask, interval) }
+            endSignpost?()
             finish(index: index)
         }
         return try body()
@@ -325,9 +324,7 @@ public final class MainFrameBudget {
             if own > task.budgetNanos {
                 over = true
                 stats.overBudgetTasks[index] += 1
-                if signposts {
-                    Signposter.stall.event(.stallOverBudget, "class=\(task.workClass) owner=\(task.owner.name) ms=\(Self.milliseconds(own)) budget_ms=\(Self.milliseconds(task.budgetNanos))")
-                }
+                signposts?.overBudget("class=\(task.workClass) owner=\(task.owner.name) ms=\(Self.milliseconds(own)) budget_ms=\(Self.milliseconds(task.budgetNanos))")
             }
         }
         board.end(MainTaskBoard.Task(workClass: task.workClass, owner: task.owner.name, sequence: task.sequence, startNanos: task.start,

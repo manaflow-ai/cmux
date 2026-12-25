@@ -2,6 +2,8 @@
 // used by the entry view and matrix runner. It is intentionally a view of the registry rather
 // than a second set of synthetic thumbnails, so a card is useful for both visual scanning and
 // opening the exact entry/variant that produced it.
+import { startVisibleInterval } from "../../ui/visibleInterval";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useMemo, useState } from "react";
 import type { GalleryEnv } from "../env";
 import type { GalleryEntry } from "../format";
@@ -222,10 +224,7 @@ function BrowseCard({
     if (!previewNode) return;
     const measure = () => setWidth(previewNode.clientWidth);
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(previewNode);
-    return () => observer.disconnect();
+    return observeElementResize(previewNode, measure);
   }, [previewNode]);
   const variants = useMemo(
     () =>
@@ -247,14 +246,17 @@ function BrowseCard({
   }, [selectedVariant, variant]);
   useEffect(() => {
     if (!cycle || variants.length < 2 || env.reducedMotion) return;
-    const timer = window.setInterval(() => {
-      setVariant((current) => {
-        const next = nextBrowseVariant(current, variants) ?? current;
-        if (next !== current) onPick(entry.id, next);
-        return next;
-      });
-    }, 2600);
-    return () => window.clearInterval(timer);
+    return startVisibleInterval(
+      () => {
+        setVariant((current) => {
+          const next = nextBrowseVariant(current, variants) ?? current;
+          if (next !== current) onPick(entry.id, next);
+          return next;
+        });
+      },
+      2600,
+      { runOnResume: false },
+    );
   }, [cycle, env.reducedMotion, entry.id, onPick, variants]);
   return (
     <article className="gallery-browse-card" data-gallery-browse-entry={entry.id}>

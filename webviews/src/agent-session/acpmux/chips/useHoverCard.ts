@@ -66,8 +66,8 @@ function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => vo
 
 /// `dwell`: the pointer rest before it opens (the hover-card dwell; an icon-only control whose
 /// card replaces its tooltip waits the tooltip delay).
-export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
-  const [open, setOpen] = useState(false);
+export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen = false) {
+  const [open, setOpen] = useState(initialOpen);
   /// The card's Open in menu is open: the card stays until it closes.
   const menuOpen = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
@@ -86,28 +86,17 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
   const parked = useRef<PointerPlace | null>(null);
   /// Ends the open card's page-leave and blur watch (`watchCardEnd`).
   const unwatchEnd = useRef<(() => void) | undefined>(undefined);
+  /// Ends the active wheel subscription (`onWheel`); only subscribed while on-trigger or open so
+  /// idle list rows register zero wheel listeners.
+  const unwatchWheel = useRef<(() => void) | undefined>(undefined);
   const stopEndWatch = () => {
     unwatchEnd.current?.();
     unwatchEnd.current = undefined;
   };
-  bridge.current ??= new HoverBridge({
-    dwell,
-    grace: HOVER_INTENT.cardGrace,
-    open: () => {
-      setOpen(true);
-      // A card whose Open in menu is open stays, as it does for the pointer.
-      unwatchEnd.current ??= watchCardEnd(cardElement, () => {
-        if (!menuOpen.current) dismissNow();
-      });
-    },
-    close: () => {
-      stopWatching();
-      if (!menuOpen.current) {
-        stopEndWatch();
-        setOpen(false);
-      }
-    },
-  });
+  const stopWheelWatch = () => {
+    unwatchWheel.current?.();
+    unwatchWheel.current = undefined;
+  };
 
   const point = (event: PointerEvent<HTMLElement>): Point => ({ x: event.clientX, y: event.clientY });
   const rect = (element: Element | null): Rect | undefined => {
@@ -133,13 +122,57 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
     unwatch.current?.();
     unwatch.current = undefined;
   };
+  // A wheel or touchpad scroll, momentum included, puts the card (or its pending dwell) away at
+  // once; one inside the card itself keeps it. With the pointer still on the trigger, the card waits
+  // for the pointer to move again.
+  const watchWheel = () => {
+    if (unwatchWheel.current) return;
+    unwatchWheel.current = onWheel((target) => {
+      const state = bridge.current;
+      if (!state || menuOpen.current || !(state.open || onTrigger.current)) return;
+      if (target instanceof Node && cardElement()?.contains(target)) return;
+      if (onTrigger.current && !parked.current) parked.current = pointerPlace() ?? { x: NaN, y: NaN };
+      stopWatching();
+      stopEndWatch();
+      stopWheelWatch();
+      state.stop();
+      setOpen(false);
+    });
+  };
   /// Closes the card now, however it opened; the next hover or focus opens it again.
   function dismissNow() {
     stopWatching();
     stopEndWatch();
+    stopWheelWatch();
     bridge.current?.stop();
     setOpen(false);
   }
+  /// Lazily creates the `HoverBridge` on first hover or focus so idle list rows allocate none.
+  const ensureBridge = () => {
+    if (!bridge.current) {
+      bridge.current = new HoverBridge({
+        dwell,
+        grace: HOVER_INTENT.cardGrace,
+        open: () => {
+          setOpen(true);
+          watchWheel();
+          // A card whose Open in menu is open stays, as it does for the pointer.
+          unwatchEnd.current ??= watchCardEnd(cardElement, () => {
+            if (!menuOpen.current) dismissNow();
+          });
+        },
+        close: () => {
+          stopWatching();
+          if (!menuOpen.current) {
+            stopEndWatch();
+            if (!onTrigger.current) stopWheelWatch();
+            setOpen(false);
+          }
+        },
+      });
+    }
+    return bridge.current;
+  };
   const move = (event: PointerEvent<HTMLElement>) => {
     const still = parked.current;
     if (still) {
@@ -173,14 +206,35 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
       parked.current = null;
       intent.current?.();
     }
+    const active = ensureBridge();
+    watchWheel();
     watch();
     refresh();
-    bridge.current?.enter(
+    active.enter(
       region,
       region === "trigger" ? rect(event.currentTarget) : rect(cardElement()),
       point(event),
       immediate,
     );
+  };
+  const startHover = (element: HTMLElement, at: Point) => {
+    trigger.current = element;
+    onTrigger.current = true;
+    parked.current = null;
+    intent.current?.();
+    const active = ensureBridge();
+    watchWheel();
+    watch();
+    refresh();
+    active.enter("trigger", rect(element), at, false);
+  };
+  const startFocus = (element: HTMLElement) => {
+    trigger.current = element;
+    const active = ensureBridge();
+    watchWheel();
+    watch();
+    refresh();
+    active.enter("trigger", rect(element), undefined, true);
   };
   const leave = (region: "trigger" | "card", event?: PointerEvent<HTMLElement>) => {
     if (region === "trigger" && event) {
@@ -193,36 +247,22 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
       region === "trigger" ? rect(event?.currentTarget ?? trigger.current) : rect(cardElement()),
       event ? point(event) : undefined,
     );
-    if (!bridge.current?.open && region === "trigger") stopWatching();
+    if (!bridge.current?.open && region === "trigger") {
+      stopWatching();
+      stopWheelWatch();
+    }
   };
 
   // The portal gap has no React owner. One shared document listener fans pointer moves to active
   // bridges; each bridge's one timer owns the delayed close/stop condition.
-  useEffect(
-    () => () => {
-      stopWatching();
-      stopEndWatch();
-      bridge.current?.stop();
-    },
-    [],
-  );
-
-  // A wheel or touchpad scroll, momentum included, puts the card (or its pending dwell) away at
-  // once; one inside the card itself keeps it. With the pointer still on the trigger, the card waits
-  // for the pointer to move again.
   useEffect(() => {
     trackPointerRest();
-    return onWheel((target) => {
-      const state = bridge.current;
-      // Most chips have nothing open and no pointer: they skip the card lookup.
-      if (!state || menuOpen.current || !(state.open || onTrigger.current)) return;
-      if (target instanceof Node && cardElement()?.contains(target)) return;
-      if (onTrigger.current && !parked.current) parked.current = pointerPlace() ?? { x: NaN, y: NaN };
+    return () => {
       stopWatching();
       stopEndWatch();
-      state.stop();
-      setOpen(false);
-    });
+      stopWheelWatch();
+      bridge.current?.stop();
+    };
   }, []);
 
   // Stable across renders, so a caller's Escape listener can depend on it.
@@ -235,12 +275,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
       onPointerEnter: (event: PointerEvent<HTMLElement>) => enter("trigger", event),
       onPointerMove: move,
       onPointerLeave: (event: PointerEvent<HTMLElement>) => leave("trigger", event),
-      onFocus: (event: FocusEvent<HTMLElement>) => {
-        trigger.current = event.currentTarget;
-        watch();
-        refresh();
-        bridge.current?.enter("trigger", rect(event.currentTarget), undefined, true);
-      },
+      onFocus: (event: FocusEvent<HTMLElement>) => startFocus(event.currentTarget),
       onBlur: () => leave("trigger"),
     },
     /// For the card's content: the pointer or the keyboard focus inside keeps the card open.
@@ -254,20 +289,25 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
         // with no ring (Menu's focusAfterClose); that alone doesn't pin the card once the pointer
         // has left it.
         if (!focusRingShown(event.target as Element) && !event.currentTarget.matches(":hover")) return;
+        const active = ensureBridge();
+        watchWheel();
         watch();
         refresh();
-        bridge.current?.enter("card", rect(cardElement()), undefined, true);
+        active.enter("card", rect(cardElement()), undefined, true);
       },
       onBlurCapture: () => leave("card"),
     },
     /// Closes the card now (Escape), however it opened; the next hover or focus opens it again.
     dismiss,
+    /// Programmatic entry for a lazily activated trigger whose first pointerenter/focus mounted this hook.
+    startHover,
+    startFocus,
     /// Set by the card's content: called on hover intent, before the card opens.
     intent,
     /// The card's Open in menu opened or closed.
     menuChanged: (next: boolean) => {
       menuOpen.current = next;
-      if (next) bridge.current?.hold();
+      if (next) ensureBridge().hold();
       else bridge.current?.release();
     },
   };

@@ -291,8 +291,20 @@ struct IntentLog {
 
     func settled(standIn id: String, minted terminal: TerminalID) -> Bool { settledTerminals.contains { $0.standIn == id && $0.terminal == terminal } }
 
-    /// `entry` left the log unrefused: a terminal stand-in the person kept is remembered by the host id it minted.
+    /// The public pane id each recently settled split's (column's, row's, moved tab's) stand-in pane was made under
+    /// (bounded), by the stand-in's handle: a window can show the stand-in's record for a step after the split left the
+    /// log, and a create pressed on it then still names the daemon's pane (``DaemonStore/daemonTarget(_:)``).
+    private var settledPanes: [(standIn: PaneID, paneID: String)] = []
+
+    func settledPane(ofStandIn handle: PaneID) -> String? { settledPanes.last { $0.standIn == handle }?.paneID }
+
+    /// `entry` left the log unrefused: a stand-in pane the person kept is remembered by its public id, and a terminal
+    /// stand-in by the host id it minted.
     mutating func noteStandInSettled(_ entry: PendingIntent) {
+        if !entry.closeWhenCreated, !entry.standInClosed, let provisional = entry.kind.provisionalPane {
+            settledPanes.append((provisional.handle, provisional.paneID))
+            if settledPanes.count > Self.replacedStandInLimit { settledPanes.removeFirst(settledPanes.count - Self.replacedStandInLimit) }
+        }
         guard !entry.closeWhenCreated, !entry.standInClosed, let tab = entry.kind.standInTab,
               let id = tab.tabResourceID?.rawValue, let terminal = tab.terminalID else { return }
         settledTerminals.append((id, terminal))

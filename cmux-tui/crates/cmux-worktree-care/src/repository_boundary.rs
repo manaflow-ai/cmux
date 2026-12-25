@@ -63,7 +63,10 @@ pub(crate) fn check(root: &Path, path: &Path, deadline: Instant) -> Result<(), S
     inspect(path, deadline).map_err(|e| format!("cannot discard {} ({e})", path.display()))
 }
 
-fn inspect(path: &Path, deadline: Instant) -> io::Result<()> {
+/// Walks everything below the folder `path`. An error means it holds a
+/// repository, or that the walk could not finish: something unreadable, past
+/// `deadline`, or nested too deep.
+pub(crate) fn inspect(path: &Path, deadline: Instant) -> io::Result<()> {
     let mut stack = vec![fs::read_dir(path)?];
     while let Some(entries) = stack.last_mut() {
         let Some(entry) = entries.next() else {

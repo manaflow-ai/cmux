@@ -1,4 +1,4 @@
-import { writeScrollBy } from "../conversation/scrollController";
+import { writeBoxScrollTop, writeScrollBy } from "../conversation/scrollController";
 import { FIND_ACTIVE_HIGHLIGHT } from "../conversation/chatFind";
 
 /// Scrolls `scroller` so `range` sits a third of the way down it, when it is not already in view
@@ -20,10 +20,7 @@ export function scrollRangeIn(
 export function scrollRangeInBoxes(transcript: HTMLElement, range: Range) {
   for (let box = range.startContainer.parentElement; box && box !== transcript; box = box.parentElement)
     if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
-      scrollRangeIn(box, range, 0, (delta) => {
-        // scroll-writer-ok: a capped output inside a row, not the transcript.
-        box.scrollTop += delta;
-      });
+      scrollRangeIn(box, range, 0, (delta) => writeBoxScrollTop(box, box.scrollTop + delta));
 }
 
 /// How long Find keeps a new match in view while its groups open and the rows above it measure:

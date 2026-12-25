@@ -15,7 +15,9 @@ import copy
 import fnmatch
 import functools
 import importlib.util
+import io
 import json
+import multiprocessing
 import os
 import re
 import shlex
@@ -24,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -188,9 +191,16 @@ GRANT_PICK = ("fromJSON(needs.macos-placement.outputs.grant_runner) ||",
               "fromJSON(needs.macos-placement.outputs.grant_runner)[0] ||")
 
 
+# The base tier's daemon tests ask for a machine by size on attempt 1; the copy leaves that out, so the job's steps still
+# read the shared label (tests/test_ci_owned_job_wait_rescue.py).
+BASE_TIER_GRANT = ("github.event_name == 'workflow_dispatch' && inputs.base_tier == true && github.run_attempt == 1 && "
+                   "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-20g\"]', "
+                   "github.run_id, github.run_attempt)) || ")
+
+
 def label_copy(runs_on: str) -> str:
     """runs-on as the job's own CMUX_NEXT_RUNNER copy states it."""
-    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK)
+    return runs_on.replace(*DAILY_PICK).replace(*GRANT_PICK).replace(BASE_TIER_GRANT, "")
 
 class ChecksJobStructure(unittest.TestCase):
     def split(self) -> tuple[list[dict], list[dict], dict]:
@@ -4419,7 +4429,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
         and the tip check's Release compile, so neither this job nor its placement runs, and release-compile does
         not start in its place (Leo, 2026-11-25: "maintaining a partial semblance of checks. and we can infrequenrly
         have fuller checks.")."""
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         context = {**self.context(), "needs.path_route.outputs.mac_release": "false",
                    "needs.path_route.outputs.macos": "true", "vars.CI_PR_POOL_OWNED": "1",
                    "needs.app-compile-placement.outputs.gateway_attempt": "1",
@@ -4463,7 +4473,7 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
         self.assertNotIn("gateway_runner", job["if"])
 
     def test_both_placements_run_for_a_landing_pr_regardless_of_cargo(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         context = {
             **self.context(labels=("ready-to-land",)),
             "github.event.pull_request.base.ref": "feat-cmux-next",
@@ -5410,5 +5420,163 @@ class NetemJobsAskForTheNetemCap(unittest.TestCase):
         self.assertFalse(self.needs_netem("sudo tc qdisc add dev eth0 root netem loss 1% || true"))
 
 
+_HEAVY_CLASS_PRIORITY = {
+    "FastTierCargoRoute": 1,
+    "ChecksBringNodeAndTimeoutToAMini": 2,
+    "MacFastTierFollowsTheRoute": 3,
+    "PushPreflightBehavior": 4,
+    "ReleaseCompileOnCmuxNextSwiftPullRequests": 5,
+    "GodfilePullRequestScope": 6,
+    "ScriptTestsAreListed": 7,
+    "AppFfiPinStepJudgesWithTheBaseCopy": 8,
+    "FastTierStartsWarm": 9,
+    "PullRequestCompileOnTheBuildFleet": 10,
+    "PathRoutingStructure": 11,
+    "JobsReuseAPassOnTheSameInputs": 12,
+    "GodfileScopes": 13,
+}
+# Classes with expensive setUpClass fixtures stay grouped as one work item so setUpClass runs once.
+_CLASS_LEVEL_CLASSES = frozenset(("GodfileScopes",))
+
+
+def _available_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            n = len(os.sched_getaffinity(0))
+            if n > 0:
+                return n
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _run_checks_workflow_work_item(item: tuple[str, str | None]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    loader = unittest.defaultTestLoader
+    if method_name is None:
+        names = loader.getTestCaseNames(cls)
+        suite = unittest.TestSuite([cls(n) for n in names])
+    else:
+        suite = unittest.TestSuite([cls(method_name)])
+    stream = io.StringIO()
+    runner = unittest.TextTestRunner(stream=stream, verbosity=0)
+    result = runner.run(suite)
+    failures = [(result.getDescription(test), err) for test, err in result.failures]
+    errors = [(result.getDescription(test), err) for test, err in result.errors]
+    return (
+        result.testsRun,
+        failures,
+        errors,
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main() -> int:
+    t0 = time.perf_counter()
+    workers = min(_available_cpus(), 8)
+    # Warm cached YAML parse of the main workflow once before fork so workers inherit it copy-on-write.
+    if WORKFLOW.is_file():
+        try:
+            _parsed_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+
+    mod = sys.modules[__name__]
+    loader = unittest.defaultTestLoader
+    items: list[tuple[int, str, str | None]] = []
+    for name in dir(mod):
+        obj = getattr(mod, name)
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            methods = loader.getTestCaseNames(obj)
+            if not methods:
+                continue
+            prio = _HEAVY_CLASS_PRIORITY.get(obj.__name__, 50)
+            if obj.__name__ in _CLASS_LEVEL_CLASSES:
+                items.append((prio, obj.__name__, None))
+            else:
+                for method in methods:
+                    items.append((prio, obj.__name__, method))
+
+    items.sort(key=lambda t: (t[0], t[1], t[2] or ""))
+    work = [(cls_name, method) for _, cls_name, method in items]
+
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_checks_workflow_work_item, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        pool.close()
+        pool.join()
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CHECKS_WORKFLOW_SERIAL") != "1"
+        and _available_cpus() > 1
+        and len(threading.enumerate()) == 1
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()

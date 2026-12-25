@@ -1,5 +1,5 @@
-public import CoreGraphics
-public import Foundation
+import CoreGraphics
+import Foundation
 
 /// What caused a close. `mouse` and `middleClick` enter closing mode,
 /// which keeps tab widths frozen until the pointer leaves the strip.
