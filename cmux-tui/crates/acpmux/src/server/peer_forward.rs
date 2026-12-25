@@ -663,6 +663,9 @@ async fn forward_inner(
         if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
             return Err(super::trust_gate::peer_unsupported(&peer.name));
         }
+        if m == method::SESSION_FORK && super::fork_through::asks_account(params) {
+            return Err(super::fork_through::account_switch_unsupported(&peer.name));
+        }
         // A switch onto another harness goes only to a peer that takes one: an older build forks
         // on the chat's own harness and the next message would reach the old provider (review of
         // cmux#41030, F3).
