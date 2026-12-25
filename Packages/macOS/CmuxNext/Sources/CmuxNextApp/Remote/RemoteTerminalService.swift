@@ -20,12 +20,10 @@ import Observation
 @MainActor
 final class RemoteTerminalService {
     unowned let services: AppServices
-    /// `term_` ids of terminals by `<session>#<terminal>`, learned from a
-    /// move, a new terminal, or `set-terminal-keep`.
-    private var resources: [String: ResourceID] = [:]
-    private var resolving: Set<String> = []
-    /// Terminals whose session could not name them (older cmux-tui).
-    private var unresolvable: Set<String> = []
+    /// `term_` ids of terminals, learned from a move, a new terminal, or their machine.
+    private(set) lazy var names = RemoteTerminalNames(
+        refused: { [weak self] in self?.services.registry.refuse(RemoteStrings.machineHasNoTerminal) },
+        changed: { [weak self] session, terminals in self?.reshow { $0.sessionID == session && terminals.contains($0.terminalID) } })
     private var placeholders: [String: RemoteTerminalPlaceholderView] = [:]
     /// Live surfaces: the reference and the tab's own session, by tab id.
     private var live: [String: (ref: RemoteTerminalRef, home: DaemonService)] = [:]
@@ -36,8 +34,6 @@ final class RemoteTerminalService {
     init(services: AppServices) {
         self.services = services
     }
-
-    static func key(_ ref: RemoteTerminalRef) -> String { "\(ref.sessionID)#\(ref.terminalID.rawValue)" }
 
     // MARK: Availability
 
@@ -70,6 +66,7 @@ final class RemoteTerminalService {
             live[tabID] = nil
             titleTasks.removeValue(forKey: tabID)?.cancel()
         }
+        changed.forEach(names.connectionChanged)
         reshow { changed.contains($0.sessionID) }
     }
 
@@ -106,7 +103,7 @@ final class RemoteTerminalService {
                     return .terminal(entry)
                 }
             } else {
-                resolve(ref, on: daemon)
+                names.ask(ref, on: daemon)
             }
         }
         return .placeholder(placeholder(for: tab, home: home, ref: ref))
@@ -132,35 +129,11 @@ final class RemoteTerminalService {
     }
 
     func resource(for ref: RemoteTerminalRef, on daemon: DaemonService) -> ResourceID? {
-        if let known = resources[Self.key(ref)] { return known }
+        if let known = names.name(of: ref) { return known }
         return daemon.store.tab(terminal: ref.terminalID)?.terminalResourceID
     }
 
-    /// Learns a terminal's public id from its session (`set-terminal-keep`,
-    /// which also keeps it: its only view is in another layout).
-    private func resolve(_ ref: RemoteTerminalRef, on daemon: DaemonService) {
-        let key = Self.key(ref)
-        guard !resolving.contains(key), !unresolvable.contains(key), let connection = daemon.connection else { return }
-        resolving.insert(key)
-        // task-owner: one bounded keep request; `resolving` dedupes it and a gone service drops the result
-        Task { [weak self] in
-            let resource = try? await connection.keepTerminal(ref.terminalID)
-            guard let self else { return }
-            resolving.remove(key)
-            if let resource {
-                remember(ref, resource: resource)
-            } else {
-                unresolvable.insert(key)
-                services.registry.refuse(RemoteStrings.machineHasNoTerminal)
-            }
-            reshow { Self.key($0) == key }
-        }
-    }
-
-    func remember(_ ref: RemoteTerminalRef, resource: ResourceID) {
-        resources[Self.key(ref)] = resource
-        unresolvable.remove(Self.key(ref))
-    }
+    func remember(_ ref: RemoteTerminalRef, resource: ResourceID) { names.learn(ref, name: resource) }
 
     private func placeholder(for tab: TabModel, home: DaemonService, ref: RemoteTerminalRef?) -> RemoteTerminalPlaceholderView {
         let view: RemoteTerminalPlaceholderView
