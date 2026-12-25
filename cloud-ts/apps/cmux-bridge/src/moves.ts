@@ -296,9 +296,39 @@ async function settle(d: MoveDeps, entry: MoveEntry): Promise<MoveEntry> {
   return d.registry.put(atHome({ ...rest, asked }));
 }
 
-/** Settles every chat Cloud never answered for. */
-export async function settleAsked(d: MoveDeps): Promise<void> {
-  for (const e of d.registry.all().filter((x) => x.asked && x.local)) {
+/** The longest pause between two questions about one chat. */
+const LONGEST_PAUSE_MS = 60_000;
+
+/**
+ * When Cloud is asked again about a chat it never answered for: after `first`, then twice as long each time, up to a
+ * minute, for as long as the chat waits. By the clock, so a computer that slept past the pause asks at once.
+ */
+export class AskPauses {
+  private next = new Map<string, { at: number; pause: number }>();
+
+  constructor(private readonly first: number) {}
+
+  /** Whether to ask about `chatId` now; a yes counts as asked. */
+  due(chatId: string, now = Date.now()): boolean {
+    const last = this.next.get(chatId);
+    if (last && now < last.at) return false;
+    const pause = last ? Math.min(last.pause * 2, LONGEST_PAUSE_MS) : this.first;
+    this.next.set(chatId, { at: now + pause, pause });
+    return true;
+  }
+
+  /** Forgets every chat that no longer waits, so its next move starts with the short pause. */
+  keep(waiting: MoveEntry[]) {
+    for (const id of this.next.keys()) if (!waiting.some((e) => e.chatId === id)) this.next.delete(id);
+  }
+}
+
+/** Settles every chat Cloud never answered for, or those `pauses` has due. */
+export async function settleAsked(d: MoveDeps, pauses?: AskPauses): Promise<void> {
+  const waiting = d.registry.all().filter((x) => x.asked && x.local);
+  pauses?.keep(waiting);
+  for (const e of waiting) {
+    if (pauses && !pauses.due(e.chatId)) continue;
     try {
       const now = await settle(d, e);
       if (now.place === "cloud" && !now.asked) await show(d, now);
@@ -618,12 +648,13 @@ export class AutoCloud {
   run() {
     if (this.timer) return;
     const renewMs = this.o.renewMs ?? 10_000;
+    const pauses = new AskPauses(renewMs);
     const loop = async () => {
       this.timer = null;
       const all = this.d.registry.all();
       const [auto, asked] = [all.some((e) => e.policy === "auto"), all.some((e) => e.asked)];
       const ours = (auto || asked) && !this.locked();
-      if (ours && asked) await settleAsked(this.d);
+      if (ours && asked) await settleAsked(this.d, pauses);
       if (ours && auto) {
         try {
           // A tick after a long gap is the wake: the answer says what Cloud did meanwhile.

@@ -5,7 +5,7 @@ import { type Server, type Socket, createServer } from "node:net";
 import { join } from "node:path";
 import { type CloudClient, CloudError } from "@cloud-ts/client";
 import { AcpmuxSocket } from "../apps/cmux-bridge/src/acpmux.ts";
-import { type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place, settleAsked, toCloud } from "../apps/cmux-bridge/src/moves.ts";
+import { AskPauses, type MoveDeps, type MoveEntry, MoveRegistry, holdMoved, place, settleAsked, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 
 // The agent daemon holds a chat that runs in Cloud, so nothing wakes its copy here (acpmux `hub/in_cloud.rs`). These
 // are the bridge's words to it, over a real socket: what it sends for a chat that moved, came home, or was left between.
@@ -296,4 +296,15 @@ test("a chat Cloud never answered for keeps no other moved chat from its message
   d.registry.put(entry("s2"));
   expect(d.registry.threadOf("s2")).toBe("th_s2");
   expect(() => d.registry.threadOf("s1")).toThrow("has not said yet whether it has this chat");
+});
+
+test("Cloud is asked again after longer and longer pauses, at most a minute, and at once after a sleep", () => {
+  const pauses = new AskPauses(10_000);
+  const asked: number[] = [];
+  for (let now = 0; now <= 300_000; now += 10_000) if (pauses.due("mv_1", now)) asked.push(now / 1000);
+  expect(asked).toEqual([0, 10, 30, 70, 130, 190, 250]);
+  expect(pauses.due("mv_2", 300_000)).toBe(true);
+  expect(pauses.due("mv_1", 8 * 3_600_000)).toBe(true);
+  pauses.keep([]);
+  expect(pauses.due("mv_1", 8 * 3_600_000 + 1)).toBe(true);
 });
