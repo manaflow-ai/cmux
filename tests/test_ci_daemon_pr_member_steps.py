@@ -169,12 +169,12 @@ class IdleWakeupsStep(unittest.TestCase):
         cls.table = ci_steps.load()
         cls.step = cls.table.steps[IDLE_STEP]
 
-    def test_it_is_a_blocking_push_tier_step_off_the_landing_head(self) -> None:
+    def test_it_is_a_blocking_full_tier_step_off_the_landing_head(self) -> None:
         # RFD 0023 tier B: the post-merge gate (cmux-next-daemon-tests) runs these tests once per merge. Leo,
         # 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
         step = self.step
         self.assertEqual(step.job, "linux")
-        self.assertEqual(step.tier, "push")
+        self.assertEqual(step.tier, "full")
         self.assertFalse(step.land_gate)
         self.assertTrue(step.blocks and step.alone)
         self.assertEqual(set(step.needs), {"rust", "zig"})
@@ -195,6 +195,33 @@ class IdleWakeupsStep(unittest.TestCase):
         self.assertRegex(text, r"fn cmux_next_daemon_idle_has_no_periodic_wakeups\(")
         for script_input in (*WORKSPACE_INPUTS, *SCRIPT_INPUTS):
             self.assertIn(script_input, self.step.inputs)
+
+
+class OncePerBaseCommit(unittest.TestCase):
+    """The daemon gate runs these tests on each feat-cmux-next push; the base legs and the post-merge batch ran them again
+    (728 of 2,208 leg minutes over eight runs, 2026-12-25) and mostly reached no test. They stay for full-ci."""
+
+    REPEATS = {*STEPS, IDLE_STEP, "cmux-next-daemon-tests"}
+
+    def test_only_full_ci_runs_them(self) -> None:
+        table = ci_steps.load()
+        for tier, want in (("pr", set()), ("push", set()), ("full", self.REPEATS)):
+            with self.subTest(tier=tier):
+                self.assertEqual(self.REPEATS & set(ci_steps.route(table, None, tier=tier)["linux"]), want)
+
+    def test_the_base_legs_and_the_batch_ask_for_the_push_tier(self) -> None:
+        def text(name):
+            return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        runs = re.findall(r"ci/run run --job \"\$TABLE_JOB\"(.*)", text("cmux-next-base-linux.yml"))
+        self.assertEqual([r.startswith(" --tier push ") for r in runs], [True, True])
+        batch = text("cmux-next-pr-pipeline-linux-batch.yml")
+        self.assertRegex(batch, r"(?m)^ +TIER: push\b")
+        self.assertIn('ci/run run --job linux --tier "$TIER"', batch)
+
+    def test_the_gate_runs_on_each_push(self) -> None:
+        gate = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8")
+        self.assertIn("name: cmux_next_ daemon tests\n", gate)
+        self.assertIn("run: ../scripts/ci/cmux-next-daemon-tests.sh\n", gate)
 
 
 class MemberTestsOomRerun(unittest.TestCase):
