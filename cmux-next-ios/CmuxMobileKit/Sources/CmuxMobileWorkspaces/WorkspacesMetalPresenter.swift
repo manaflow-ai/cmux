@@ -105,6 +105,12 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
     }
 
     /// An SF Symbol's drawn size and its baseline above its bottom (how a SwiftUI `Image` sits on a text baseline).
+    /// A no-break space's advance in `font`: what joins an inline icon to the name at accessibility sizes.
+    nonisolated static func noBreakSpace(_ font: UIFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{00A0}", attributes: [.font: font]))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
     func symbolMetrics(_ symbol: ListSymbol) -> (size: CGSize, baseline: CGFloat) {
         lock.lock()
         if let known = symbolSizes[symbol] { lock.unlock(); return known }
@@ -321,10 +327,14 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
         var nameLines: [ListTextLine] = []
         var timeBelow = false
         var statusLines: [ListTextLine] = []
+        // After the pin and after the icon: 5 pt beside the name (an `HStack`). At accessibility sizes they are inline
+        // in the name's text (`nameText(holdingIcon:)`, `leadingText`), each joined to what follows by a no-break space
+        // in the font that text inherits, SwiftUI's `.body` (the row sets none): 5 pt put AX-L's names 2 pt left.
+        let leadGap = type.isAccessibility ? Self.noBreakSpace(type.body) : 5
         var leadWidth: CGFloat = 0
-        if let pin { leadWidth += symbolMetrics(pin).size.width + 5 }
-        if let iconSymbol { leadWidth += symbolMetrics(iconSymbol).size.width + 5 }
-        if let iconLine { leadWidth += iconLine.width + 5 }
+        if let pin { leadWidth += symbolMetrics(pin).size.width + leadGap }
+        if let iconSymbol { leadWidth += symbolMetrics(iconSymbol).size.width + leadGap }
+        if let iconLine { leadWidth += iconLine.width + leadGap }
         let attributed = statusAttributed(row, type: type, palette: palette)
         if type.isAccessibility {
             // `accessibleNameLine`: the name in up to 2 lines beside its time; else up to 3 across the row, the
@@ -425,16 +435,16 @@ final class WorkspacesMetalPresenter: ListRowPresenter, @unchecked Sendable {
             let metrics = symbolMetrics(pin)
             builder.symbol(pin, in: CGRect(x: x, y: imageY(metrics), width: metrics.size.width,
                                            height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "pin")
-            x += metrics.size.width + 5
+            x += metrics.size.width + leadGap
         }
         if let iconSymbol {
             let metrics = symbolMetrics(iconSymbol)
             builder.symbol(iconSymbol, in: CGRect(x: x, y: imageY(metrics), width: metrics.size.width,
                                                   height: metrics.size.height), tint: palette.label2, opacity: glyph, tag: "icon")
-            x += metrics.size.width + 5
+            x += metrics.size.width + leadGap
         } else if let iconLine {
             builder.text(iconLine, at: CGPoint(x: x, y: baseline), color: palette.label, opacity: glyph, tag: "icon")
-            x += iconLine.width + 5
+            x += iconLine.width + leadGap
         }
         for (index, line) in nameLines.enumerated() {
             builder.text(line, at: CGPoint(x: index == 0 ? x : gutter, y: baseline + (index == 0 ? 0 : bodyLine * CGFloat(index) + overhang.below)), color: titleColor,
