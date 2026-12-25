@@ -24,6 +24,7 @@ extension DaemonStore {
         _ = workspaces
         return index.workspacesByResource[id]
     }
+    public func workspace(idOrResource id: String) -> WorkspaceModel? { workspace(id: id) ?? workspace(resourceID: ResourceID(rawValue: id)) }
 
     /// The first daemon terminal of workspace `id` (never a provisional stand-in): the terminal the keys typed for a new
     /// workspace go into once the window shows it.
@@ -37,4 +38,7 @@ extension DaemonStore {
     public func holds(_ workspace: WorkspaceModel) -> Bool {
         index.workspacesByID[workspace.id] === workspace
     }
+    public func pane(id: String) -> PaneModel? { index.pane(id: id) }
+    public func pane(resourceID id: ResourceID) -> PaneModel? { index.panesByResource[id] }
+    public func workspace(containingPaneID id: String) -> WorkspaceModel? { index.pane(id: id).flatMap(index.screen(holding:)).flatMap(index.workspace(holding:)) }
 }

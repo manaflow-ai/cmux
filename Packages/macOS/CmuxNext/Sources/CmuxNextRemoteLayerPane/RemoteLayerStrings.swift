@@ -18,7 +18,7 @@ nonisolated enum RemoteLayerStrings {
     static var emptyDetail: String { t("remoteLayer.empty.detail", "Choose a helper app to show its window in this pane.") }
     static var chooseHelper: String { t("remoteLayer.empty.choose", "Choose Helper…") }
     static var chooseMessage: String { t("remoteLayer.choose.message", "Choose a helper app built with the cmux pane SDK.") }
-    static var pausedDetail: String { t("remoteLayer.paused.detail", "This helper was open before cmux restarted.") }
+    static var pausedDetail: String { t("remoteLayer.paused.detail", "This tab's helper is not running.") }
     static func start(_ name: String) -> String { String(format: t("remoteLayer.paused.start", "Start %@"), name) }
     static func starting(_ name: String) -> String { String(format: t("remoteLayer.starting", "Starting %@…"), name) }
     static func notResponding(_ name: String) -> String { String(format: t("remoteLayer.hang.title", "%@ is not responding"), name) }
@@ -114,5 +114,10 @@ nonisolated enum RemoteLayerStrings {
     static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
+    /// The same, for a build whose code is not sealed: using it does not end cmux's question at each start.
+    static var previewNoticeNotSealed: String {
+        t("remoteLayer.preview.noticeNotSealed",
+          "Preview of a new build. Your typing and clicks don’t reach it. macOS doesn’t check the code it loads, so cmux asks at each start.")
+    }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }
 }

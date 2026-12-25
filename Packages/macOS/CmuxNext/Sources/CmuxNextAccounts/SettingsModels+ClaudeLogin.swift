@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextPages
@@ -113,7 +113,7 @@ extension SettingsModels {
         if let attempt = claudeLoginAttempts.removeValue(forKey: .cloud) {
             dismissSignInPage?("claude:\(attempt.id)")
         }
-        claudeLogins[.cloud] = nil
+        if claudeLogins[.cloud] != nil { claudeLogins[.cloud] = nil }
         cloudClaudeStateAccount = account
         releaseCloudClaudeApprovalIfIdle(.cloud)
     }

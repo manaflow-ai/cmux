@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -44,8 +45,29 @@ PRODUCTS_RE = re.compile(r"^HOST_PRODUCTS=\(([^)]*)\)", re.M)
 def scenes_in(folder: Path) -> list[str]:
     """The `UiShellScene(name: "...")` names in FOLDER's Swift files (comments skipped), in source order."""
     scenes: list[str] = []
-    for source in sorted(folder.rglob("*.swift")):
-        code = "\n".join(line for line in source.read_text(encoding="utf-8").splitlines()
+    swift_paths: list[str] = []
+    stack = [os.fspath(folder)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".swift"):
+                            swift_paths.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    swift_paths.sort(key=lambda p: p.split("/"))
+    for full_path in swift_paths:
+        with open(full_path, "rb") as fh:
+            raw = fh.read()
+        if b"UiShellScene" not in raw:
+            continue
+        code = "\n".join(line for line in raw.decode("utf-8").splitlines()
                          if not line.lstrip().startswith("//"))
         for name in SCENE_RE.findall(code):
             if name not in scenes:

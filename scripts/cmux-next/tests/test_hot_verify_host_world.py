@@ -115,7 +115,10 @@ class HostWorldFlowSelectionTests(unittest.TestCase):
             self.assertEqual(ainfo["steps_source"], "ui-proof-suites/appearance-glass.json")
             self.assertTrue(Path(ainfo["host_world"]["flow_path"]).is_file())
             self.assertTrue(any(st.get("action") == "openSettings" for st in asteps))
-            self.assertTrue(any(st.get("rpc") == "settings.set" for st in asteps))
+            sets = [st["params"] for st in asteps if st.get("rpc") == "settings.set"]
+            self.assertTrue(sets)
+            for params in sets:  # the app reads `path` (ControlRouter settingsPath); `key` was refused as missing
+                self.assertEqual(set(params), {"path", "value"})
             self.assertFalse(any(str(st.get("action") or "").startswith(("ui.", "theme.")) for st in asteps))
 
             # thread-minimap-rail translates ui.goto(agent-chat)->palette.newAgentChat cleanly.

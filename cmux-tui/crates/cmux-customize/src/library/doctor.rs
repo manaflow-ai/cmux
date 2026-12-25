@@ -44,8 +44,8 @@ mod scan;
 mod stray;
 pub use recover::{RecoverPlan, Recovery};
 use scan::{
-    dir_bytes, dir_names, display_dir, display_path, file_name, line_of_key, looks_like_theme,
-    sentence, size_words, unknown_keys,
+    dir_bytes, dir_entries, dir_names, display_dir, display_path, ends_with_ignore_ascii_case,
+    file_name, line_of_key, looks_like_theme, sentence, size_words, unknown_keys,
 };
 
 const STATE: &str = "doctor.json";
@@ -546,10 +546,13 @@ impl Customize {
             .collect();
         let overlay = self.overlay_value().and_then(|value| value.as_str().map(PathBuf::from));
         let layers = self.roots().state_dir.join("layers");
-        for name in dir_names(&layers) {
-            let path = layers.join(&name);
-            if used.contains(&name) || !path.is_dir() || overlay.as_deref() == Some(path.as_path())
-            {
+        for entry in dir_entries(&layers) {
+            let name = &entry.name;
+            if used.contains(name) {
+                continue;
+            }
+            let path = layers.join(name);
+            if !entry.is_dir(&path) || overlay.as_deref() == Some(path.as_path()) {
                 continue;
             }
             let bytes = dir_bytes(&path, 4000);
@@ -826,10 +829,18 @@ pub(super) const KNOWN_TOP_FILES: &[&str] = &[
 
 /// A name that may hold a credential: the doctor never opens it.
 pub(super) fn secret_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    ["secret", "token", "key", "auth", "credential", "password", "passwd", ".env"]
-        .iter()
-        .any(|word| lower.contains(word))
+    const WORDS: &[&str] =
+        &["secret", "token", "key", "auth", "credential", "password", "passwd", ".env"];
+    if name.is_ascii() {
+        let bytes = name.as_bytes();
+        WORDS.iter().any(|word| {
+            let needle = word.as_bytes();
+            bytes.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle))
+        })
+    } else {
+        let lower = name.to_lowercase();
+        WORDS.iter().any(|word| lower.contains(word))
+    }
 }
 
 #[derive(Default)]

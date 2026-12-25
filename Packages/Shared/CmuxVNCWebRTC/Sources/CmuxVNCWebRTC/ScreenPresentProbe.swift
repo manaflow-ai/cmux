@@ -2,11 +2,11 @@
 #if DEBUG && canImport(UIKit)
 import AVFoundation
 import CoreVideo
-import Foundation
+public import Foundation
 import MetalKit
-import QuartzCore
-import UIKit
-import WebRTC
+public import QuartzCore
+public import UIKit
+public import WebRTC
 
 /// Times the glass-to-glass marker (`cmux-tui/crates/cmux-rd-host/scripts/mac-marker`: 20 cells,
 /// counter LSB first, then guards 1,0,1,0) as the iPhone app shows it: when a decoded frame first

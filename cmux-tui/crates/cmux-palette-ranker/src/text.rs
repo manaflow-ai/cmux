@@ -20,11 +20,19 @@ pub(crate) enum CharClass {
     Other,
 }
 
+#[inline]
+fn is_ascii_js_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
 /// JavaScript's `\s` (and the set `trim` removes): white space plus line terminators.
 pub(crate) fn is_js_space(c: char) -> bool {
+    if c.is_ascii() {
+        return is_ascii_js_space(c as u8);
+    }
     matches!(
         c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+        '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}'
                 | '\u{2028}'
                 | '\u{2029}'
@@ -52,6 +60,21 @@ pub(crate) fn js_words(text: &str) -> impl Iterator<Item = &str> {
 
 /// White space collapsed to one space, trimmed, lowercased.
 pub(crate) fn collapsed_lower(text: &str) -> String {
+    if text.is_ascii() {
+        let mut out = String::with_capacity(text.len());
+        let mut first = true;
+        for word in text.split(|c: char| is_ascii_js_space(c as u8)).filter(|word| !word.is_empty())
+        {
+            if !first {
+                out.push(' ');
+            }
+            first = false;
+            for byte in word.bytes() {
+                out.push(byte.to_ascii_lowercase() as char);
+            }
+        }
+        return out;
+    }
     js_words(text).collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
@@ -78,17 +101,26 @@ pub(crate) fn fold_scalar(c: char) -> char {
         .unwrap_or(c)
 }
 
-pub(crate) fn char_class(c: char) -> CharClass {
-    let value = c as u32;
-    match c {
-        'a'..='z' => return CharClass::Lower,
-        'A'..='Z' => return CharClass::Upper,
-        '0'..='9' => return CharClass::Digit,
-        _ => {}
+#[inline]
+fn ascii_char_class(byte: u8) -> CharClass {
+    match byte {
+        b'a'..=b'z' => CharClass::Lower,
+        b'A'..=b'Z' => CharClass::Upper,
+        b'0'..=b'9' => CharClass::Digit,
+        b'-' | b'_' | b'.' | b'/' | b':' | b',' | b'(' | b')' | b'[' | b']' | b'<' | b'>'
+        | b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c => CharClass::Delimiter,
+        _ => CharClass::Other,
     }
-    if "-_./:,()[]<>…、。（）".contains(c) || is_js_space(c) {
+}
+
+pub(crate) fn char_class(c: char) -> CharClass {
+    if c.is_ascii() {
+        return ascii_char_class(c as u8);
+    }
+    if matches!(c, '…' | '、' | '。' | '（' | '）') || is_js_space(c) {
         return CharClass::Delimiter;
     }
+    let value = c as u32;
     if (0x3040..=0x30ff).contains(&value)
         || (0x3400..=0x9fff).contains(&value)
         || (0xac00..=0xd7af).contains(&value)
@@ -151,8 +183,32 @@ pub(crate) struct FoldedText {
 }
 
 impl FoldedText {
-    pub(crate) fn new(original: &str) -> Self {
-        let original: Vec<char> = original.chars().collect();
+    pub(crate) fn new(original_str: &str) -> Self {
+        if original_str.is_ascii() {
+            let bytes = original_str.as_bytes();
+            let mut original = Vec::with_capacity(bytes.len());
+            let mut folded = Vec::with_capacity(bytes.len());
+            let mut bonus = Vec::with_capacity(bytes.len());
+            let mut initials = Vec::new();
+            let mut mask = 0;
+            let mut previous = CharClass::Delimiter;
+            for (index, &byte) in bytes.iter().enumerate() {
+                let scalar = byte as char;
+                let folded_scalar = byte.to_ascii_lowercase() as char;
+                let current = ascii_char_class(byte);
+                let b = boundary_bonus(previous, current, index == 0);
+                original.push(scalar);
+                folded.push(folded_scalar);
+                bonus.push(b);
+                mask |= mask_bit(folded_scalar);
+                if b >= 7 && current != CharClass::Delimiter {
+                    initials.push(folded_scalar);
+                }
+                previous = current;
+            }
+            return Self { original, folded, bonus, initials, mask, words: OnceCell::new() };
+        }
+        let original: Vec<char> = original_str.chars().collect();
         let mut folded = Vec::with_capacity(original.len());
         let mut bonus = Vec::with_capacity(original.len());
         let mut initials = Vec::new();
@@ -241,7 +297,8 @@ pub(crate) fn whole_key(text: &str) -> String {
     let trimmed = js_trim(text);
     let cut =
         trimmed.strip_suffix('\u{2026}').or_else(|| trimmed.strip_suffix("...")).unwrap_or(trimmed);
-    js_trim(cut).to_lowercase()
+    let cut = js_trim(cut);
+    if cut.is_ascii() { cut.to_ascii_lowercase() } else { cut.to_lowercase() }
 }
 
 /// Whether `title` (or a keyword) is the whole query, ignoring case, surrounding space and a
@@ -253,5 +310,8 @@ pub(crate) fn title_is_query(title: &str, raw: &str) -> bool {
 
 /// `a < b` for JavaScript strings: UTF-16 code unit order.
 pub(crate) fn js_string_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a.as_bytes().cmp(b.as_bytes());
+    }
     a.encode_utf16().cmp(b.encode_utf16())
 }

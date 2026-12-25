@@ -19,7 +19,7 @@ public struct CloudCLICall: Sendable {
     }
 
     /// Runs `cmux <arguments>` with `stdin`; the last non-empty stdout line.
-    public func run(_ arguments: [String], stdin: Data, timeout: Duration) async throws -> Data {
+    @concurrent public func run(_ arguments: [String], stdin: Data, timeout: Duration) async throws -> Data {
         guard let binary = await cli.resolve() else { throw NoAnswer(description: "this build has no cmux") }
         let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: nil, stdin: stdin,
                                                  timeout: timeout, clock: ContinuousClock())
@@ -395,7 +395,7 @@ public struct CloudDaemon: Sendable {
     // MARK: Transport
 
     /// `cloud.<call>` with `args`: answers its body as JSON, or throws its failure as a ``CloudAPIError``.
-    public func daemon(_ call: String, _ args: [String: any Sendable], timeout: Duration, auth: String = "owner", tail: Data? = nil) async throws -> Data {
+    @concurrent public func daemon(_ call: String, _ args: [String: any Sendable], timeout: Duration, auth: String = "owner", tail: Data? = nil) async throws -> Data {
         try buildSpace.check()
         let run: @Sendable (Data, Duration) async throws -> Data
         if let daemonCall { run = daemonCall }

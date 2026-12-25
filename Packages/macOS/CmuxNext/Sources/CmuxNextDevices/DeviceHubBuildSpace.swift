@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The cloud build space every call of a hub client carries (`X-Cmux-Build-Space`, docs/device-hub/PROTOCOL.md
 /// "Build spaces"). The App decides it once from its build identity (the build's `CMUXBuildSpaceState`) and passes it

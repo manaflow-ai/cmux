@@ -1,5 +1,5 @@
-public import CmuxNextSettings
-public import Foundation
+import CmuxNextSettings
+import Foundation
 
 /// The tabs an agent marked as needing the person (`tab-attention-v1`, `cmux attention request`),
 /// for every agent page's Needs you list (webviews `needsYou/attentionTabs.ts`). App-wide like the

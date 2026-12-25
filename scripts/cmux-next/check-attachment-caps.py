@@ -11,8 +11,11 @@ from __future__ import annotations
 import argparse
 import ast
 import bisect
+import multiprocessing
 import os
 import re
+import sys
+import threading
 from pathlib import Path
 
 # Protocol frames/ranges, filename validation and terminal ACK buffers do not reject an
@@ -189,46 +192,67 @@ def attachment_path(relative: Path) -> bool:
 _NL_RE = re.compile(r"\n")
 
 
+def _walk_candidates(root_str: str) -> list[tuple[str, str, bool]]:
+    candidates: list[tuple[str, str, bool]] = []
+    prefix_len = len(root_str.rstrip(os.sep)) + 1
+    sep = os.sep
+    excluded = EXCLUDED
+    suffixes = SOURCE_SUFFIXES
+    admission = ADMISSION_PATHS
+    extra = EXTRA_SOURCES
+    stack = [root_str]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        continue
+                    if is_dir:
+                        try:
+                            is_link = entry.is_symlink()
+                        except OSError:
+                            continue
+                        if not is_link and name[0] != "." and not name.endswith("Tests") and name.lower() not in excluded:
+                            stack.append(entry.path)
+                        continue
+                    if os.path.splitext(name)[1] not in suffixes or ".test." in name or ".spec." in name:
+                        continue
+                    full = entry.path
+                    rel_posix = full[prefix_len:] if sep == "/" else full[prefix_len:].replace(sep, "/")
+                    low_rel = rel_posix.lower()
+                    upload_code = (
+                        rel_posix in admission
+                        or name in extra
+                        or "attachment" in low_rel
+                        or "upload" in low_rel
+                    )
+                    candidates.append((full, rel_posix, upload_code))
+        except OSError:
+            continue
+    return candidates
+
+
 def files(root: Path, everywhere: bool = False) -> list[Path]:
-    found: list[Path] = []
-    root_str = str(root)
-    for folder, directories, names in os.walk(root_str):
-        directories[:] = [name for name in directories if name.lower() not in EXCLUDED and not name.endswith("Tests") and not name.startswith(".")]
-        for name in names:
-            if os.path.splitext(name)[1] not in SOURCE_SUFFIXES or ".test." in name or ".spec." in name:
-                continue
-            full = os.path.join(folder, name)
-            path = Path(full)
-            if everywhere or attachment_path(path.relative_to(root)):
-                found.append(path)
+    found = [
+        Path(full)
+        for full, _rel, upload_code in _walk_candidates(str(root))
+        if everywhere or upload_code
+    ]
     return sorted(found)
 
 
 _COUNT_ANYWHERE_BYTES = (b"ATTACHMENTS", b"UPLOADS", b"Attachments", b"Uploads")
+_COUNT_ANYWHERE_BYTES_RE = re.compile(rb"ATTACHMENTS|UPLOADS|Attachments|Uploads")
 
 
-def violations(root: Path) -> list[str]:
+def _scan_batch(batch: list[tuple[str, str, bool]]) -> list[str]:
     result: list[str] = []
-    root_str = str(root)
-    prefix_len = len(root_str.rstrip(os.sep)) + 1
-    candidates: list[tuple[str, str, bool]] = []
-    for folder, directories, names in os.walk(root_str):
-        directories[:] = [name for name in directories if name.lower() not in EXCLUDED and not name.endswith("Tests") and not name.startswith(".")]
-        for name in names:
-            if os.path.splitext(name)[1] not in SOURCE_SUFFIXES or ".test." in name or ".spec." in name:
-                continue
-            full = os.path.join(folder, name)
-            rel_posix = full[prefix_len:].replace(os.sep, "/")
-            low_rel = rel_posix.lower()
-            upload_code = (
-                rel_posix in ADMISSION_PATHS
-                or name in EXTRA_SOURCES
-                or "attachment" in low_rel
-                or "upload" in low_rel
-            )
-            candidates.append((full, rel_posix, upload_code))
-    candidates.sort(key=lambda item: item[1].split("/"))
-    for full, rel_posix, upload_code in candidates:
+    count_bytes_re = _COUNT_ANYWHERE_BYTES_RE
+    for full, rel_posix, upload_code in batch:
         try:
             with open(full, "rb") as handle:
                 raw = handle.read()
@@ -236,7 +260,7 @@ def violations(root: Path) -> list[str]:
             # A file the walk listed can go before it is read: the lint tree's other checks run alongside
             # (2026-11-28, cmux#63855: cmux-next-ios/verify/alignment/alignscan.swift raised and failed web lint).
             continue
-        if not upload_code and not any(needle in raw for needle in _COUNT_ANYWHERE_BYTES):
+        if not upload_code and count_bytes_re.search(raw) is None:
             continue
         try:
             source = raw.decode("utf-8")
@@ -276,6 +300,47 @@ def violations(root: Path) -> list[str]:
                 if not any(ROUTE_MARK in lines[at] for at in (line_number - 1, line_number - 2) if 0 <= at < len(lines)):
                     result.append(f"{rel_posix}:{line_number}: {finding}")
     return result
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def violations(root: Path) -> list[str]:
+    candidates = _walk_candidates(str(root))
+    candidates.sort(key=lambda item: item[1].split("/"))
+    workers = min(_usable_cpus(), 8)
+    if (
+        len(candidates) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_batch", None) is _scan_batch
+    ):
+        try:
+            ctx = multiprocessing.get_context("fork")
+        except ValueError:
+            ctx = None
+        if ctx is not None:
+            chunk_size = max(64, (len(candidates) + workers * 4 - 1) // (workers * 4))
+            chunks = [candidates[i:i + chunk_size] for i in range(0, len(candidates), chunk_size)]
+            try:
+                pool = ctx.Pool(processes=workers)
+            except (OSError, ValueError):
+                return _scan_batch(candidates)
+            try:
+                batches = pool.map(_scan_batch, chunks)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            return [finding for batch in batches for finding in batch]
+    return _scan_batch(candidates)
 
 
 def main() -> int:

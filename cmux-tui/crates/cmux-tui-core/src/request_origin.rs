@@ -175,7 +175,7 @@ pub(crate) struct ConnectionOrigin {
     /// `subscribe` hears only its page's conversation events.
     pub(crate) scoped_page: bool,
     /// Tokens issued for this connection as a relay (page relays only).
-    confirmations: Vec<Confirmation>,
+    confirmations: std::collections::VecDeque<Confirmation>,
 }
 
 struct Confirmation {
@@ -243,9 +243,9 @@ impl ConnectionOrigin {
     ) {
         self.confirmations.retain(|confirmation| confirmation.deadline_ms > now_ms);
         if self.confirmations.len() >= MAX_CONFIRMATIONS_PER_RELAY {
-            self.confirmations.remove(0);
+            self.confirmations.pop_front();
         }
-        self.confirmations.push(Confirmation { token, operation, params_sha256, deadline_ms });
+        self.confirmations.push_back(Confirmation { token, operation, params_sha256, deadline_ms });
     }
 
     /// Consumes `token` whatever the outcome (single use), and says whether
@@ -264,7 +264,7 @@ impl ConnectionOrigin {
         else {
             return false;
         };
-        let confirmation = self.confirmations.remove(index);
+        let Some(confirmation) = self.confirmations.remove(index) else { return false };
         confirmation.deadline_ms > now_ms
             && confirmation.operation == operation
             && cmux_local_auth::tokens_match(&params_sha256(params), &confirmation.params_sha256)

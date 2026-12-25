@@ -201,7 +201,7 @@ extension AppOnboardingServices {
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
                                           mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                           settingsImported: Bool, observed: String?, progress: (@MainActor (ClassicImportProgress) -> Void)?) async throws -> ClassicMigrationOutcome {
-        var outcome = ClassicMigrationOutcome(decision: reply.decision)
+        var outcome = ClassicMigrationOutcome(decision: reply.decision, summary: ClassicImportSummary(besideOwn: firstWorkspace == nil)) // no first workspace: the person's own stay above
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
             if firstContact { try await client.record(.seen) }
@@ -245,14 +245,9 @@ extension AppOnboardingServices {
         }
         let firstWindow = resumeWindow ?? firstWorkspace.flatMap { windows.registry.value.owner(of: $0) } ?? windows.active?.state.id
 
-        // A cut-off run's half-made workspaces close before they are made again.
+        // A cut-off run's half-made workspaces close before they are made again, except one the person works in: that one stays beside its remake.
         let store = services.daemon.store
-        if let connection = services.daemon.connection {
-            for half in plan.cleanup {
-                guard let key = store.workspace(id: half)?.key else { continue }
-                _ = try? await connection.closeWorkspace(key, endTerminals: true)
-            }
-        }
+        for half in plan.cleanup { await HalfMadeWorkspace(half, on: services.daemon).closeUnlessUsed() }
         let groups = await makeClassicGroups(plan.groups, client: client)
 
         // Every SSH host starts connecting now, all together. A workspace whose
@@ -316,7 +311,7 @@ extension AppOnboardingServices {
     }
 
     /// One classic window's workspaces, plus its Dock (restored into the right dock, hidden by default); returns waiting SSH turns.
-    fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState) async throws -> [ClassicWorkspaceTurn] {
+    fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState<DaemonService>) async throws -> [ClassicWorkspaceTurn] {
         var waiting: [ClassicWorkspaceTurn] = []
         for saved in run.plan.windows[index].workspaces {
             if let remote = saved.remote, let host = run.hosts[remote.sshDestination], host.connection == nil {
@@ -329,7 +324,7 @@ extension AppOnboardingServices {
     }
 
     /// Makes one classic workspace, recording it in the ledger before, while and after.
-    fileprivate func makeClassicWorkspace(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState) async throws {
+    fileprivate func makeClassicWorkspace(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState<DaemonService>) async throws {
         defer { run.handled() }
         let window = run.plan.windows[index]
         let frame = index == 0 ? nil : window.frame(onScreens: NSScreen.screens.map(\.visibleFrame))

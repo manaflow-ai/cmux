@@ -5,7 +5,7 @@ import CmuxNextAgentIntegrations
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
-import CmuxNextBrowser
+import CmuxNextBrowser; import CmuxNextBrowserCore
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextControl
@@ -27,7 +27,7 @@ import CmuxNextSettingsWindow
 import CmuxNextSidebar
 import CmuxNextTerminal
 import CmuxNextUpdater
-import CmuxNextWakeups
+import CmuxNextWakeups; import CmuxNextSignposts
 import os
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let firstFrame = FirstFrameGate()
         self.firstFrame = firstFrame
         launchSettle = LaunchSettle(firstFrame: firstFrame); DebugTimings.markLaunch("main.delegate.first_frame_gate")
-        let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: true))
+        TypingLatencyProbe.shared.setFlowHopSink { Signposter.key.flowHop($0, flow: $1, ageMicroseconds: $2) }; let mainWork = MainWorkScheduler.app(budget: MainFrameBudget(input: SessionInputPending(), signposts: MainFrameSignpostHooks(beginTask: { let iv = Signposter.stall.begin(.stallMainTask, taskClass: $0, owner: $1); return { Signposter.stall.end(.stallMainTask, iv) } }, overBudget: { Signposter.stall.event(.stallOverBudget, $0) })))
         self.mainWork = mainWork; DebugTimings.markLaunch("main.delegate.main_work"); launchHold = LaunchBackgroundHold(budget: mainWork.budget) { DebugTimings.markLaunch($0) } // the hold: before anything queues background work
         control = AppControl(mainWork: mainWork); DebugTimings.markLaunch("main.delegate.control")
         super.init()
@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The diff page's files live in the app bundle (markdown-viewer/webviews-app).
         PageDescriptor.registerDiffRoot()
         PageDescriptor.registerFilePageRoots()
-        PageDescriptor.registerAgentActivityRoot()
+        PageDescriptor.registerAgentActivityRoot(); if let r = AgentPaneView.bundledPage?.deletingLastPathComponent() { PageID.registerBundledRoot(r, for: PageDescriptor.agent.id) }
         DebugTimings.markLaunch("dfl.theme")
         let services = AppServices(environment: environment, keyWindowSource: { NSApp.keyWindow }, appActiveSource: { NSApp.isActive },
                                    heldKeyReplay: { event, _, _ in NSApp.sendEvent(event) }, memoryPressureSource: KernelMemoryPressureSource.app(), work: launchReads.work, mainWork: mainWork, launchImages: launchReads.images, relaunchWake: launchReads.wake, peerApprover: PeerApprovalsApp.approver(), preloadedSidebarSnapshot: .some(preloadedSidebar), preloadedChatFaces: .some(preloadedFaces))
@@ -191,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // App-scoped Ghostty actions (quit, toggle_visibility, ...) arrive with no surface.
         TerminalHooks(services: services).install()
         DebugTimings.markLaunch("dfl.bind")
-        startSettingsAndControl(services: services, launch: settingsRead)
+        startSettingsAndControl(services: services, launch: settingsRead, launchSnapshot: launchSnapshot)
         DebugTimings.markLaunch("dfl.settings")
         if services.crashRecovery.recovery.startsUpdaterBeforeWindows { services.updater.start() } // a restart loop: before the daemon and windows, so a build that ends before its first frame can still fetch its fix
         WindowActivation.activateApp(ignoringOtherApps: environment.relaunchToFront)
@@ -291,9 +291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.startChromiumRuntime(); DebugTimings.markLaunch("dfl.chromium_runtime"); launchHold.whenReleased { [weak services] in services?.startHiddenPageSpares() } // pages nobody sees (CMUX-629)
         // Other apps' sign-ins, before any request a launch by one delivers.
         // The engines' incognito profiles and the Chromium engine's sign-in tabs (AppServices).
-        let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger,
-                                                   profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
-                                                   contextMenus: services.contextMenus, activeLook: services.activeLook)
+        services.popups.makePageInfoWebContent = Self.makePageInfoWebContent
+        let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger, profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks, contextMenus: services.contextMenus, activeLook: services.activeLook, makePageInfoWebContent: Self.makePageInfoWebContent)
         // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
         webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
@@ -347,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// cmux-next.json settings and the tagged control socket (`action.list/describe/run`) over the same registry.
-    private func startSettingsAndControl(services: AppServices, launch: SettingsController.LaunchRead) {
+    private func startSettingsAndControl(services: AppServices, launch: SettingsController.LaunchRead, launchSnapshot: LaunchSnapshot?) {
         // Start the web OTA launch check before any restored or prewarmed page can
         // request its entry document. Otherwise the entry can come from the app
         // bundle while later chunks come from the kept update tree.
@@ -403,7 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
         // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
         services.featureFlags.refreshInBackground()
-        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }, tabsWorking: { StatusMapping.shared.isWorking(tabs: $0) }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
+        launchSettle.whenSettled { [weak services] in services.map { KeepAwakeService.shared.start(waitForSettings: { await settings.waitForLoad(atLeast: 1) }, readSettings: { let s = settings.snapshot.sessions; return KeepAwakeSettings(agents: KeepAwakePowerMode(rawValue: s.keepAwake.rawValue) ?? .pluggedIn, commands: s.keepAwakeForCommands, phone: KeepAwakePowerMode(rawValue: s.phoneKeepAwake.rawValue) ?? .pluggedIn, phoneWhileConnected: s.phoneKeepsAwakeWhileConnected) }, workspaces: { [weak s = $0.daemon.store] in s?.workspaces }, readWorkspace: { ws, readCmds in let tabs = ws.screens.flatMap(\.panes).flatMap(\.tabs); let cmds: [KeepAwakeCommandEntry] = readCmds ? tabs.compactMap { guard let since = $0.commandSinceMs else { return nil }; return KeepAwakeCommandEntry.from(KeepAwakeTabCommandSnapshot(commandSinceMs: since, commandSeenAt: $0.commandSeenAt, lastOutputMs: $0.lastOutputMs, lastOutputSeenAt: $0.lastOutputSeenAt, hasAgent: $0.agent != nil || $0.agentSession != nil, isTerminal: $0.kind == .pty)) } : []; return KeepAwakeWorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: cmds) }, onKeepingAwake: { [weak mb = $0.menuBarExtra] hold in mb?.keepingAwake = hold }, hasWorkingChat: { AgentTurnStateStore.shared.hasWorkingSession }); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after launch settles: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
         // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
         AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)
         Task { [weak services] in
@@ -440,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item; nor does a side copy add a menu bar icon (GuestLaunch).
         if !environment.noActivate { services.globalHotKeys.start() }; if GuestLaunch.showsMenuBarExtra(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment) { services.menuBarExtra.follow(settings, background: services.background) }
         services.cache.browserTabs.preference.follow(settings)
-        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { launchReads.chromium.preload(services.cache.cef, firstFrame: firstFrame) }
+        if settings.snapshot.browserDefaultEngine == .chromium, AgentPaneTunables.chromium.value, !services.crashRecovery.recovery.isSafeRestart { if AgentPaneLaunchImages.snapshotRestoresChromiumPage(launchSnapshot) { services.cache.cef.beginRestoredLaunch(prepareKeychain: !WebDevOverride.current.isActive && !WebProjection.shared.isActive) } else { launchReads.chromium.preload(services.cache.cef, firstFrame: firstFrame, isLiveWebActive: { WebDevOverride.current.isActive || WebProjection.shared.isActive }) } }
         BrowserLinkClickPreference.follow(settings, webKit: services.cache.webKit, cef: services.cache.cef)
         launchSettle.whenSettled { [weak services] in services.map { WorkspaceAutoNameWiring(services: $0).start(settings: settings) } } // hq#1957; its per-workspace watches: after launch settles
         BrowserOmnibarPreference.follow(settings, cache: services.cache)
@@ -453,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.terminalTheme.follow(settings)
         services.themes.start()
         services.themes.followChromeTheme(settings)
-        services.remoteLocalhost.follow(settings)
+        services.remoteLocalhost.follow { let s = settings.snapshot.remoteLocalhost; return .init(enabled: s.enabled, workspaceOverrides: s.workspaceOverrides) }
         services.bookmarks.follow(settings)
         services.apps.start()
         Task {
@@ -464,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)
                 control.registerRemoteMethods(services)
-                control.service?.router.register([services.keyRequests.controlMethod]) // keys.request (Settings > Keys)
+                control.service?.router.register([ControlMethod.async("keys.request") { [requests = services.keyRequests] call in switch await requests.handleControlRequest(params: call.params, onDisconnect: { let t = ControlConnectionClosures.shared.add(call.connection, $0); return { ControlConnectionClosures.shared.remove(t) } }) { case .stored(let n): return .object(["stored": .bool(true), "name": .string(n)]); case .declined(let n): throw ControlError(code: "declined", message: "The person declined the request for \(n)", data: ["name": .string(n)]); case .cancelled(let n): throw ControlError(code: "cancelled", message: "The request for \(n) ended before the person answered", data: ["name": .string(n)]); case .invalidParams(let m): throw ControlError.invalidParams(m) } }.withDeadline(.fixed(KeyRequests.longestWait))]) // keys.request (Settings > Keys)
                 control.registerUpdateMethods(services.updater, services: services)
                 control.registerInputMethods(services)
                 control.registerSettingsDebugMethods(services)
@@ -629,4 +628,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else { services?.windows.reopenOrCreateWindow() }
         return false
     }
+    static func makePageInfoWebContent(_ page: BrowserChromeWebPage) -> (any BrowserChromeWebContent)? { BrowserChromeWebHost(page) }
 }

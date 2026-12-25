@@ -1,6 +1,5 @@
 import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextSettings
 import Foundation
 
 extension AgentCLIUpdateActions {
@@ -139,7 +138,7 @@ extension AgentCLIUpdateActions {
     /// A terminal outcome: the ledger forgets the key, so it stops blocking and resuming.
     /// With `intent`, nothing ran and its job line goes too; an exit keeps its outcome shown.
     func settle(_ key: String, in intent: Intent?) async {
-        settled.insert(key); pendingSince[key] = nil
+        if !settled.contains(key) { settled.insert(key) }; if pendingSince[key] != nil { pendingSince[key] = nil }
         retained.removeAll { $0.intent.key == key }
         if let intent {
             intent.jobs.removeAll { $0["intent_key"]?.stringValue == key }

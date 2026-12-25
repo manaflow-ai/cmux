@@ -128,8 +128,10 @@ pub fn read_file(path: &Path, home: &str) -> Result<Option<Snapshot>, Error> {
 /// one names.
 pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Snapshot, Error> {
     limits::validate_encoded(data, limits::MAX_SNAPSHOT_BYTES)?;
-    let root: Value =
+    let mut root: Value =
         serde_json::from_slice(data).map_err(|error| Error::Json(error.to_string()))?;
+    let mut budget = Budget::default();
+    limits::trim_json(&mut root, &mut budget)?;
     let Some(object) = root.as_object() else { return Err(Error::NotASnapshot) };
     let windows = objects(object.get("windows")).unwrap_or_default();
     if windows.len() > limits::MAX_WINDOWS {
@@ -154,8 +156,6 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     }
     let docks: Vec<Option<&Map<String, Value>>> =
         windows.iter().map(|window| window.get("dock").and_then(Value::as_object)).collect();
-    let mut budget = Budget::default();
-    limits::validate_json(&root, &mut budget)?;
     for workspace in &all {
         limits::validate_workspace(workspace, &mut budget)?;
     }
@@ -167,7 +167,9 @@ pub fn decode(data: &[u8], checkpoints: Option<&Path>, home: &str) -> Result<Sna
     let mut all_containers = all.clone();
     all_containers.extend(docks.iter().flatten().copied());
     let mut scrollback = Checkpoints {
-        folder: checkpoints.filter(|_| !carries_scrollback(&all_containers)).map(Path::to_path_buf),
+        folder: checkpoints
+            .filter(|_| !budget.dropped_scrollback && !carries_scrollback(&all_containers))
+            .map(Path::to_path_buf),
         spent: 0,
     };
     let clues: Vec<names::Clues> =
@@ -358,6 +360,7 @@ fn decode_dock(
     Some(Workspace {
         key: names::dock_key(window_id, window_index, value),
         name: "Dock".to_string(),
+        named: false,
         working_directory,
         layout: decoded_layout,
         remote: None,
@@ -410,6 +413,7 @@ fn workspace(
     Workspace {
         key: names::key(value, &name, home),
         name,
+        named: names::named_by_person(value),
         working_directory: names::directory(value, home),
         layout,
         remote: remote(value),

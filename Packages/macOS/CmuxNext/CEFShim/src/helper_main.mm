@@ -10,6 +10,7 @@
 #include "include/cef_v8.h"
 #include "include/cef_sandbox_mac.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "command_line_apply.h"
 #include "helper_signal_policy.h"
 #include "page_call.h"
 #include "page_scheme_registration.h"
@@ -102,8 +103,9 @@ class HelperApp : public CefApp {
   // name, Ctrl-C to the app's group) no longer ends this helper before the
   // app, which made Chromium show "uBlock Origin has crashed" while the app
   // quit (helper_signal_policy.h).
-  void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine>) override {
+  void OnBeforeCommandLineProcessing(const CefString&, CefRefPtr<CefCommandLine> command_line) override {
     cmux_shim::InstallHelperQuitSignalPolicy();
+    cmux_shim::RestoreChildProcessTaskBatching(command_line);
   }
 
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override {

@@ -82,6 +82,20 @@ export interface PushRegistration {
   updatedAt: string
 }
 
+export interface FcmRegistration {
+  deviceId: string
+  /** The Android build space, as its device row. */
+  space: string
+  ownerUserId: string
+  token: string
+  projectId: string
+  packageName: string
+  kinds: Array<PushKind>
+  mutedMacs: Array<string>
+  previews: boolean
+  updatedAt: string
+}
+
 /**
  * Every read and write names the caller's build space (PROTOCOL.md "Build spaces"): a row of another space is
  * never found, listed, changed or deleted. Device ids stay unique across spaces. The one exception is
@@ -116,11 +130,15 @@ export interface Store {
    */
   deleteOwner(ownerUserId: string, scope: { space: string } | "all"): Promise<Array<Device>>
   setPush(p: Omit<PushRegistration, "updatedAt">): Promise<PushRegistration>
+  setFcm(p: Omit<FcmRegistration, "updatedAt">): Promise<FcmRegistration>
   deletePush(space: string, deviceId: string): Promise<void>
+  deleteFcm(space: string, deviceId: string): Promise<void>
   /** Push registrations of the owner's phones in `space`. */
   listOwnerPush(space: string, ownerUserId: string): Promise<Array<PushRegistration>>
+  listOwnerFcm(space: string, ownerUserId: string): Promise<Array<FcmRegistration>>
   /** Forget tokens of `space` that APNs reported as gone. */
   dropPushTokens(space: string, tokens: ReadonlyArray<string>): Promise<void>
+  dropFcmTokens(space: string, tokens: ReadonlyArray<string>): Promise<void>
   getPrefs(space: string, userId: string, teamId: string): Promise<Prefs>
   /** Only the given fields change; `undefined` keeps the stored value. */
   putPrefs(space: string, userId: string, teamId: string, patch: Partial<Prefs>): Promise<Prefs>

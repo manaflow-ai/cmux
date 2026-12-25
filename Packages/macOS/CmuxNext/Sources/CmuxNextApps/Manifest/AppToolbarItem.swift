@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// Manifest v2 `contributes.toolbarItems` (app-platform.md 17,
 /// titlebar-area.md 3): a button, a menu button or a small app view in the

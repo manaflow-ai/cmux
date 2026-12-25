@@ -1,7 +1,7 @@
 public import CMUXAuthCore
 public import Foundation
 #if canImport(FoundationNetworking)
-public import FoundationNetworking
+import FoundationNetworking
 #endif
 
 /// A ``HomeSource`` that speaks the hosted `cmux.wire/1` protocol directly

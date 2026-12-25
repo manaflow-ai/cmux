@@ -170,7 +170,14 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_STRIP=1: first, `ws-strip`, three panes of tabs of every kind and title
         // length for the paged strip's captures (PagedTabStripUITests).
         let strip = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" ? [Self.mockStripWorkspace(now: now)] : []
-        var all = (strip + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }
+        // CMUX_MOBILE_MOCK_COLD=K (with CMUX_MOBILE_MOCK_COLD_TABS=M, default 24): after the strip, K
+        // workspaces `ws-cold-0` ... of M mixed tabs each, none opened yet this launch (the tab
+        // grid's stress bench opens each once: a grid whose cards have no pictures yet).
+        let environment = ProcessInfo.processInfo.environment
+        let cold = (0..<min(environment["CMUX_MOBILE_MOCK_COLD"].flatMap(Int.init) ?? 0, 40)).map { k in
+            Self.mockColdWorkspace(k, tabs: environment["CMUX_MOBILE_MOCK_COLD_TABS"].flatMap(Int.init) ?? 24, now: now)
+        }
+        var all = (strip + cold + terminalAgents + workspaces + bare).enumerated().map { Self.mockLinkIDs($1, index: $0) }
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
@@ -387,6 +394,12 @@ extension AppStore {
 
     /// N tabs for one pane: terminals and agents by turns, short and long titles.
     static func mockStripTabs(count: Int, folder: String) -> [WorkspaceTab] {
+        // CMUX_MOBILE_MOCK_STRIP_MIX=1: terminals, agent chats and web pages in turn, each titled
+        // by its kind ("Terminal 1", "Chat 2", "Web 3"), the first a terminal (the tab grid's
+        // stress bench picks a card of each kind by its title).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_MIX"] == "1" {
+            return mockMixedTabs(count: count, prefix: "t-strip-g", folder: folder)
+        }
         let names = ["build", "server", "logs", "tests", "git", "Refactor auth", "Fix flaky CI", "docs", "deploy", "Review PR",
                      "zsh", "Benchmarks", "release notes", "db shell", "Triage issues", "lint"]
         return (0..<count).map { i in
@@ -396,6 +409,32 @@ extension AppStore {
             }
             return WorkspaceTab(id: "t-strip-g\(i)", kind: .terminal, title: title, subtitle: folder)
         }
+    }
+
+    /// `count` tabs of every kind in turn: a terminal, an agent chat, a web page.
+    static func mockMixedTabs(count: Int, prefix: String, folder: String) -> [WorkspaceTab] {
+        (0..<max(count, 1)).map { i in
+            let id = "\(prefix)\(i)"
+            switch i % 3 {
+            case 0: return WorkspaceTab(id: id, kind: .terminal, title: "Terminal \(i + 1)", subtitle: folder)
+            case 1: return WorkspaceTab(id: id, kind: .agent, title: "Chat \(i + 1)", subtitle: "Fix the flaky test \(i + 1)",
+                                        harness: i % 2 == 0 ? "codex" : "claude")
+            default: return WorkspaceTab(id: id, kind: .browser, title: "Web \(i + 1)", subtitle: "example.com",
+                                         url: URL(string: "https://example.com/?tab=\(i + 1)"))
+            }
+        }
+    }
+
+    /// `ws-cold-<k>`: one pane of `tabs` mixed tabs (`CMUX_MOBILE_MOCK_COLD`).
+    static func mockColdWorkspace(_ k: Int, tabs count: Int, now: Date) -> Workspace {
+        let folder = "~/Development/cold-\(k)"
+        let tabs = mockMixedTabs(count: min(max(count, 1), 200), prefix: "t-cold\(k)-", folder: folder)
+        var workspace = Workspace(id: "ws-cold-\(k)", macID: "mac-studio", title: "cold \(k)", directory: folder, branch: "main",
+                                  tabs: tabs, lastActivityAt: now.addingTimeInterval(-Double(30 + k)), activeTabID: tabs[0].id)
+        workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+            WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[0].id, isFocused: true),
+        ], root: .pane(1))])
+        return workspace
     }
 
     /// Mac-style public ids for the samples, so cmux links resolve in mock mode

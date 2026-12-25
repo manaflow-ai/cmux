@@ -38,6 +38,9 @@ extension RemoteLayerMessage: Codable {
         case "frame": self = .frame
         case "access": self = .access(try Access(from: decoder))
         case "accessRequest": self = .accessRequest(try AccessRequest(from: decoder))
+        case "badge": self = .badge(try Badge(from: decoder))
+        case "notify": self = .notify(try Notify(from: decoder))
+        case "link.open": self = .openLink(try OpenLink(from: decoder))
         case "surface.open": self = .surfaceOpen(try SurfaceOpen(from: decoder))
         case "surface.close": self = .surfaceClose(try SurfaceClose(from: decoder))
         case "surface": self = .surfaceState(try SurfaceState(from: decoder))
@@ -49,6 +52,8 @@ extension RemoteLayerMessage: Codable {
             let envelope = try SurfaceEnvelope(from: decoder)
             self = .surface(id: envelope.id, message: envelope.message)
         case "lifecycle": self = .lifecycle(try Lifecycle(from: decoder))
+        case "tabs.check": self = .tabsCheck(try TabsCheck(from: decoder))
+        case "tabs.status": self = .tabsStatus(try TabsStatus(from: decoder))
         default: self = .unknown(type)
         }
     }
@@ -94,12 +99,17 @@ extension RemoteLayerMessage: Codable {
         case .picture(let p): try p.encode(to: encoder)
         case .access(let p): try p.encode(to: encoder)
         case .accessRequest(let p): try p.encode(to: encoder)
+        case .badge(let p): try p.encode(to: encoder)
+        case .notify(let p): try p.encode(to: encoder)
+        case .openLink(let p): try p.encode(to: encoder)
         case .surface: break
         case .surfaceOpen(let p): try p.encode(to: encoder)
         case .surfaceClose(let p): try p.encode(to: encoder)
         case .surfaceState(let p): try p.encode(to: encoder)
         case .surfaceRequest(let p): try p.encode(to: encoder)
         case .lifecycle(let p): try p.encode(to: encoder)
+        case .tabsCheck(let p): try p.encode(to: encoder)
+        case .tabsStatus(let p): try p.encode(to: encoder)
         case .quit, .frame, .unknown: break
         }
     }

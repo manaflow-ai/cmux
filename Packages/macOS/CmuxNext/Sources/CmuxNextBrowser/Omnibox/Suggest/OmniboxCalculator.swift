@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The calculator row's arithmetic (plans/cmux-next/omnibar-suggestions.md,
 /// "Sources"): `+ - * / % ^`, `×` and `÷`, parentheses, unary minus and
@@ -16,14 +16,15 @@ public nonisolated struct OmniboxCalculator {
 
     /// The answer as shown and copied: an integer without a fraction, else
     /// up to 10 significant digits ("0.3333333333").
+    private static let makeNumberFormatter: @Sendable () -> NumberFormatter = {
+        let f = NumberFormatter(); f.numberStyle = .decimal; f.usesGroupingSeparator = false
+        f.locale = Locale(identifier: "en_US_POSIX"); f.usesSignificantDigits = true; f.maximumSignificantDigits = 10; return f
+    }
+
     public static func format(_ value: Double) -> String {
         if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.usesSignificantDigits = true
-        formatter.maximumSignificantDigits = 10
+        let dict = Thread.current.threadDictionary, key = "cmux.OmniboxCalculator.numberFormatter"
+        let formatter = (dict[key] as? NumberFormatter) ?? { let f = makeNumberFormatter(); dict[key] = f; return f }()
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 

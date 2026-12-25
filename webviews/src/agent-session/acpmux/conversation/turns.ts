@@ -1055,9 +1055,11 @@ export function turnViewFrom(
     }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
-    // Only the last turn can still be running.
+    // Only the last turn can still be running. When an optimistic follow-up prompt sits at the tail
+    // (pending, not a steer into a running turn) after a turn that already ended, `working` and
+    // `turnStartedAtMs` belong to that follow-up prompt rather than the completed turn before it.
     const last = at === starts.length - 1;
-    const live = working && last;
+    const live = working && last && !hasEndedBeforePendingFollowUp(rows, start, end);
     // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
     if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
@@ -2391,6 +2393,60 @@ const subagentsOnly = (work: readonly AcpmuxRow[], shown: ReadonlySet<string>) =
 
 const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
 
+/// Whether the last turn `[start, end)` already ended and only carries an optimistic follow-up
+/// prompt at its tail (`pending: true`, not a steer into a running turn). While `working` flips
+/// `true` before acpmux echoes `user_message` and clears `pending`, the completed turn before that
+/// follow-up must stay settled (`!live`) so its folded tool groups, duration, and footer do not
+/// unfold or pick up the new turn's `turnStartedAtMs`.
+function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  let pendingAt = -1;
+  for (let at = end - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === DATE || row.kind === SINCE_DIVIDER) continue;
+    if (row.kind === "user") {
+      if (
+        row.pending === true &&
+        !row.failed &&
+        !row.incoming &&
+        !row.received &&
+        !continuesTurn(row) &&
+        !sentSteer(row)
+      ) {
+        pendingAt = at;
+        break;
+      }
+      if (row.failed) continue;
+      return false;
+    }
+    // Work rows after a pending prompt mean the earlier turn is still actively running
+    // (a queued prompt sitting behind in-flight work), not an ended turn followed by a new send.
+    return false;
+  }
+  if (pendingAt < 0) return false;
+  for (let at = pendingAt - 1; at > start; at -= 1) {
+    const row = rows[at]!;
+    if (row.kind === "compaction" && row.compaction?.state === "running") return false;
+    if (row.kind === BACKGROUND_TURN && row.background?.running === true) return false;
+    if (row.kind === "assistant" && row.streaming === true) return false;
+    if (row.kind === "activity") {
+      if (
+        (row.items ?? []).some(
+          (item) =>
+            item.tool &&
+            (item.tool.status === "in_progress" || item.tool.status === "running" || item.tool.status === "pending"),
+        )
+      ) {
+        return false;
+      }
+    }
+    if (row.kind === "turnSummary") {
+      if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The tagged ask (nextStepAsk.ts) of the reply just before a non-person message (another agent's, a
 /// notice) steered into the turn, with that reply: the newest such, if the person said nothing after it.
 /// Each steer's reply is the last words before it (`repliesIn`); a cut-off reply stays in sight (`keptOut`).
@@ -2474,22 +2530,45 @@ function aroundReplies(
       return;
     }
     const work = all.flatMap(withoutDrafts);
-    const runs = work.filter(isRun);
-    if (!runs.length) return;
-    const from = work.indexOf(runs[0]!);
-    const to = work.lastIndexOf(runs.at(-1)!);
-    const received = work.filter(isReceivedLine);
-    const parts = work.slice(from, to + 1).filter((row) => isRun(row) || isShortNote(row));
+    let from = -1;
+    let to = -1;
+    let toolCount = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (isRun(row)) {
+        if (from === -1) from = i;
+        to = i;
+        toolCount += row.toolCount ?? 0;
+      }
+    }
+    if (from === -1) return;
+    const receivedBefore: typeof work = [];
+    const receivedAfter: typeof work = [];
+    const parts: typeof work = [];
+    const joined: string[] = [];
+    let version = 0;
+    for (let i = 0; i < work.length; i += 1) {
+      const row = work[i]!;
+      if (i >= from && i <= to && (isRun(row) || isShortNote(row))) {
+        parts.push(row);
+        joined.push(row.id);
+        version = mixVersion(version, row.version);
+      }
+      if (isReceivedLine(row)) {
+        if (i < from) receivedBefore.push(row);
+        else if (i > from) receivedAfter.push(row);
+      }
+    }
     shaped.push(
-      ...received.filter((row) => work.indexOf(row) < from),
+      ...receivedBefore,
       line({
-        ...runs[0]!,
+        ...work[from]!,
         items: parts.flatMap((row) => (isRun(row) ? (row.items ?? []) : [{ kind: "note", text: row.text!.trim() }])),
-        toolCount: runs.reduce((n, run) => n + (run.toolCount ?? 0), 0),
-        joined: parts.map((row) => row.id),
-        version: parts.reduce((version, row) => mixVersion(version, row.version), 0),
+        toolCount,
+        joined,
+        version,
       }),
-      ...received.filter((row) => work.indexOf(row) > from),
+      ...receivedAfter,
     );
   };
   for (const row of rows) {

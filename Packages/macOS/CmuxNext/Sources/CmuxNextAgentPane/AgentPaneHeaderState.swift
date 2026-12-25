@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-public import CmuxNextSettings
+import CmuxNextSettings
 public import Foundation
 
 /// What the chat header shows from the chat's tab, read with `pane.tabState` and pushed as the

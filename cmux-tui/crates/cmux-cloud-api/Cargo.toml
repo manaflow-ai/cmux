@@ -24,8 +24,8 @@ sha2.workspace = true
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
 unicode-segmentation.workspace = true
-uuid.workspace = true
-zeroize.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 # Paused time: the preview deadline tests run in no wall time.

@@ -7,8 +7,13 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::stamp::{FileStamp, FileState, Tally};
+
 /// Head and tail window size, as Claude Code's own session picker reads.
 pub(crate) const WINDOW: u64 = 64 * 1024;
+/// Initial prefix read size for incremental appends: one `BufReader` buffer, covering both
+/// `HeadPrint::MAX` (4 KiB) and typical JSONL header lines without over-reading large files.
+const INCREMENTAL_PREFIX: u64 = 8 * 1024;
 /// Upper bound for a whole-file JSON parse (Gemini legacy, Amp threads).
 pub(crate) const WHOLE_FILE_MAX: u64 = 8 * 1024 * 1024;
 /// Upper bound for one first line (Codex `session_meta` carries instructions).
@@ -45,13 +50,124 @@ pub(crate) fn read_head_tail(path: &Path) -> io::Result<HeadTail> {
     Ok(HeadTail { head: parse_lines(&head, false, true), tail: parse_lines(&tail, true, false) })
 }
 
+/// One open JSONL session file shared across first-record parsing, head-print verification,
+/// head/tail window extraction, and line folding so a session read opens the file once instead
+/// of four or five times.
+pub(crate) struct OpenedSession {
+    file: File,
+    raw_head: Vec<u8>,
+    whole_file: bool,
+    window: Option<HeadTail>,
+}
+
+impl OpenedSession {
+    /// Opens `path` once and loads its head and tail windows (`WINDOW` bytes each, or the whole
+    /// file when at most `2 * WINDOW` bytes).
+    pub(crate) fn open_head_tail(path: &Path) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len <= 2 * WINDOW {
+            let cap = usize::try_from(len).unwrap_or(0);
+            let mut raw_head = Vec::with_capacity(cap);
+            // Read one byte past `2 * WINDOW` only to detect EOF without racing concurrent appends.
+            (&mut file).take(2 * WINDOW + 1).read_to_end(&mut raw_head)?;
+            let whole_file = (raw_head.len() as u64) <= 2 * WINDOW;
+            let view = if whole_file {
+                raw_head.as_slice()
+            } else {
+                raw_head.get(..(2 * WINDOW) as usize).unwrap_or(raw_head.as_slice())
+            };
+            let window = HeadTail { head: parse_lines(view, false, false), tail: Vec::new() };
+            return Ok(Self { file, raw_head, whole_file, window: Some(window) });
+        }
+        let mut raw_head = vec![0; WINDOW as usize];
+        file.read_exact(&mut raw_head)?;
+        file.seek(SeekFrom::Start(len.saturating_sub(WINDOW)))?;
+        let mut tail = vec![0; WINDOW as usize];
+        file.read_exact(&mut tail)?;
+        let window = HeadTail {
+            head: parse_lines(&raw_head, false, true),
+            tail: parse_lines(&tail, true, false),
+        };
+        Ok(Self { file, raw_head, whole_file: false, window: Some(window) })
+    }
+
+    /// Opens `path` once and loads a bounded prefix (`WINDOW` bytes for a cold read, or
+    /// `INCREMENTAL_PREFIX` when `incremental` is true so appended large files read minimal bytes).
+    pub(crate) fn open_prefix(path: &Path, incremental: bool) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let limit = if incremental { INCREMENTAL_PREFIX } else { WINDOW };
+        let len = file.metadata()?.len();
+        let cap = usize::try_from(len.min(limit)).unwrap_or(0);
+        let mut raw_head = Vec::with_capacity(cap);
+        (&mut file).take(limit + 1).read_to_end(&mut raw_head)?;
+        let whole_file = (raw_head.len() as u64) <= limit;
+        Ok(Self { file, raw_head, whole_file, window: None })
+    }
+
+    pub(crate) fn window(&self) -> Option<&HeadTail> {
+        self.window.as_ref()
+    }
+
+    /// Parses the first line without reopening `self.file`.
+    pub(crate) fn first_record(&mut self) -> io::Result<Option<Value>> {
+        if let Some(nl) = memchr::memchr(b'\n', &self.raw_head) {
+            let line = self.raw_head.get(..nl).unwrap_or_default();
+            return Ok(serde_json::from_slice(trim_padding(line)).ok());
+        }
+        if self.whole_file {
+            return Ok(serde_json::from_slice(trim_padding(&self.raw_head)).ok());
+        }
+        self.file.seek(SeekFrom::Start(0))?;
+        let mut line = Vec::new();
+        BufReader::new(&mut self.file).take(FIRST_LINE_MAX).read_until(b'\n', &mut line)?;
+        Ok(serde_json::from_slice(trim_padding(&line)).ok())
+    }
+
+    pub(crate) fn resume_point(&self, prev: Option<&FileState>, stamp: &FileStamp) -> (u64, Tally) {
+        FileState::resume_point_with_prefix(prev, stamp, &self.raw_head)
+    }
+
+    pub(crate) fn fold_from(&mut self, from: u64, fold: impl FnMut(&[u8])) -> io::Result<u64> {
+        if self.whole_file {
+            return Ok(fold_slice(&self.raw_head, from, fold));
+        }
+        self.file.seek(SeekFrom::Start(from))?;
+        fold_reader(BufReader::new(&mut self.file), from, fold)
+    }
+
+    pub(crate) fn folded_state(&self, stamp: FileStamp, offset: u64, tally: Tally) -> FileState {
+        FileState::folded_with_prefix(&self.raw_head, stamp, offset, tally)
+    }
+}
+
+fn fold_slice(bytes: &[u8], from: u64, mut fold: impl FnMut(&[u8])) -> u64 {
+    let Ok(mut offset) = usize::try_from(from) else {
+        return from;
+    };
+    if offset >= bytes.len() {
+        return from;
+    }
+    while let Some(rest) = bytes.get(offset..) {
+        let Some(nl) = memchr::memchr(b'\n', rest) else {
+            break;
+        };
+        let line = rest.get(..nl).unwrap_or_default();
+        offset = offset.saturating_add(nl).saturating_add(1);
+        if (line.len() as u64) <= FIRST_LINE_MAX {
+            fold(trim_padding(line));
+        }
+    }
+    offset as u64
+}
+
 fn parse_lines(bytes: &[u8], drop_first: bool, drop_last: bool) -> Vec<Value> {
     let mut slice = bytes;
     if drop_first {
-        slice = slice.iter().position(|byte| *byte == b'\n').map_or(&[][..], |at| &slice[at + 1..]);
+        slice = memchr::memchr(b'\n', slice).and_then(|at| slice.get(at + 1..)).unwrap_or_default();
     }
     if drop_last {
-        slice = slice.iter().rposition(|byte| *byte == b'\n').map_or(&[][..], |at| &slice[..at]);
+        slice = memchr::memrchr(b'\n', slice).and_then(|at| slice.get(..at)).unwrap_or_default();
     }
     slice
         .split(|byte| *byte == b'\n')
@@ -65,7 +181,7 @@ fn parse_lines(bytes: &[u8], drop_first: bool, drop_last: bool) -> Vec<Value> {
 /// preallocated write); its own reader strips it, and so does this one.
 pub(crate) fn trim_padding(line: &[u8]) -> &[u8] {
     let start = line.iter().position(|byte| *byte != 0).unwrap_or(line.len());
-    &line[start..]
+    line.get(start..).unwrap_or_default()
 }
 
 /// The first line of a file, parsed, when it is at most `FIRST_LINE_MAX` bytes.
@@ -107,7 +223,7 @@ pub(crate) fn fold_newest_lines(path: &Path, max: u64, fold: impl FnMut(&[u8])) 
             if buf.is_empty() {
                 return Ok(());
             }
-            let (used, ends) = match buf.iter().position(|byte| *byte == b'\n') {
+            let (used, ends) = match memchr::memchr(b'\n', buf) {
                 Some(at) => (at.saturating_add(1), true),
                 None => (buf.len(), false),
             };
@@ -139,12 +255,12 @@ fn fold_reader(
                 // End of file inside a line: leave it for the next read.
                 return Ok(offset);
             }
-            let (take, ends) = match buf.iter().position(|byte| *byte == b'\n') {
+            let (take, ends) = match memchr::memchr(b'\n', buf) {
                 Some(at) => (at, true),
                 None => (buf.len(), false),
             };
             if !oversized && (line.len() + take) as u64 <= FIRST_LINE_MAX {
-                line.extend_from_slice(&buf[..take]);
+                line.extend_from_slice(buf.get(..take).unwrap_or_default());
             } else {
                 oversized = true;
                 line.clear();

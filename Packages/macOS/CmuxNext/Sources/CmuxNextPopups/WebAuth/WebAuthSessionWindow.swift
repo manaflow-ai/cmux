@@ -23,6 +23,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
     private let contextMenus: BrowserContextMenuBuilder
     /// The app's ``ActiveLookScope``, for the panel's backdrop.
     private let activeLook: ActiveLookScope?
+    private let makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     /// Orders the panel in (`WindowActivation.show` in the app).
     private let present: @MainActor (NSWindow, WindowActivation.Intent) -> Void
     private let onEnd: (UUID) -> Void
@@ -40,6 +41,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
         signInCallbacks: CEFSignInCallbacks,
         contextMenus: BrowserContextMenuBuilder,
         activeLook: ActiveLookScope?,
+        makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil,
         present: @escaping @MainActor (NSWindow, WindowActivation.Intent) -> Void,
         onEnd: @escaping (UUID) -> Void
     ) {
@@ -55,6 +57,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
         self.signInCallbacks = signInCallbacks
         self.contextMenus = contextMenus
         self.activeLook = activeLook
+        self.makePageInfoWebContent = makePageInfoWebContent
         self.present = present
         self.onEnd = onEnd
     }
@@ -85,7 +88,7 @@ final class WebAuthSessionWindow: NSObject, WebAuthSessionSurface, BrowserTabDel
             signInCallbacks.set(Self.shimCallback(callback), on: cef) { [weak self] url in self?.shimStopped(url) }
         }
         let panel = BrowserPopupWindow(page: page, frame: Self.frame(over: appWindow?.frame, screen: appWindow?.screen?.visibleFrame), readOnlyAddress: true,
-                                       navigation: true, activeLook: activeLook) // Back to the service's sign-in choices from a provider's page
+                                       navigation: true, activeLook: activeLook, makePageInfoWebContent: makePageInfoWebContent) // Back to the service's sign-in choices from a provider's page
         panel.onEscape = { [weak self] in self?.close() }
         panel.onClose = { [weak self] in self?.end() }
         self.panel = panel

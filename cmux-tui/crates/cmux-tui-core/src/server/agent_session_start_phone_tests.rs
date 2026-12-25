@@ -42,13 +42,25 @@ fn connect_with(label: &str, phone: bool, floor: PhoneFloor) -> Phone {
 
 /// [`connect_with`], with `extra`'s catalog timing (`catalog_after`, `catalog_hang_ups`).
 fn connect_fixture(label: &str, phone: bool, floor: PhoneFloor, extra: Fixture) -> Phone {
+    connect_host(label, phone, floor, extra, AgentStartHost::OwnerCloud)
+}
+
+/// [`connect_fixture`] on `on`; an SSH host ([`AgentStartHost::Allowed`]) has no carrier role.
+fn connect_host(
+    label: &str,
+    phone: bool,
+    floor: PhoneFloor,
+    extra: Fixture,
+    on: AgentStartHost,
+) -> Phone {
+    let ssh = matches!(on, AgentStartHost::Allowed);
     let (family, mode) = (floor.family, floor.mode.clone());
     let fake = FakeAcpmux::start_with(
         label,
         Fixture { start_folder_trusted: Some(true), phone: Some(floor), ..extra },
     );
     let mux = mux_with(&fake, label);
-    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    mux.set_agent_start_host(Arc::new(move || on));
     let (_, pane) = terminal_pane(&mux);
     let host = agent_session_attach::agent_session_start::store_host(&mux);
     let surface = run(
@@ -59,8 +71,10 @@ fn connect_fixture(label: &str, phone: bool, floor: PhoneFloor, extra: Fixture) 
         .as_u64()
         .unwrap();
     let mut client = Client::connect(&mux, label);
-    let stamped = client.request(json!({"cmd":"carrier-role","vmk":"owner"}));
-    assert_eq!(stamped["ok"], json!(true), "{stamped}");
+    if !ssh {
+        let stamped = client.request(json!({"cmd":"carrier-role","vmk":"owner"}));
+        assert_eq!(stamped["ok"], json!(true), "{stamped}");
+    }
     if phone {
         let info = client.request(json!({"cmd":"set-client-info","kind":"ios",
             "capabilities":["cloud-mobile-chat-v1","conversation-tabs-v1","agent-session-tabs-v1"]}));
@@ -228,5 +242,77 @@ fn a_keyed_start_checks_the_key_again_on_the_restarted_acpmux() {
             assert_eq!(answer["error_code"], json!("agent_session.needs_keyed_start"), "{answer}");
             assert_eq!(answer["data"]["safe_to_restart"], json!(true), "{answer}");
         }
+    }
+}
+
+/// A chat started from the app on an SSH machine, whose acpmux starts sessions in a mode that does
+/// not ask: only a keyed start under full access keeps it (Codex and opencode, which have no mode
+/// that asks, included). Any other start there gets policy `ask` and is moved to a mode that asks,
+/// or is refused before an agent starts.
+#[test]
+fn an_ssh_start_keeps_full_access_only_when_keyed_and_asked_for() {
+    let cases = [
+        ("claude", "bypassPermissions", true, Some("fullAccess"), Some("bypassPermissions")),
+        ("codex", "agent-full-access", true, Some("fullAccess"), Some("agent-full-access")),
+        ("claude", "bypassPermissions", true, Some("standard"), Some("default")),
+        ("claude", "bypassPermissions", true, Some("ask"), Some("default")),
+        ("claude", "bypassPermissions", true, None, Some("default")),
+        ("claude", "bypassPermissions", false, Some("fullAccess"), Some("default")),
+        ("codex", "agent-full-access", true, Some("ask"), None),
+        ("codex", "agent-full-access", false, Some("fullAccess"), None),
+    ];
+    for (index, (family, starts_in, keyed, permission_mode, ends_in)) in
+        cases.into_iter().enumerate()
+    {
+        let case = format!("{family} keyed={keyed} {permission_mode:?}");
+        let mode = Arc::new(Mutex::new(starts_in.to_owned()));
+        let floor = PhoneFloor { strict: true, family, mode, stuck: false, table_gate: None };
+        let run = KeyedRun { current: Arc::new(Mutex::new("run-a")), restarted: "run-a" };
+        let fixture = Fixture { keyed_run: Some(run), ..Default::default() };
+        let label = format!("ssh-start-{index}");
+        let mut ssh = connect_host(&label, false, floor, fixture, AgentStartHost::Allowed);
+        let mut start = json!({"cmd":"agent-session-start","surface":ssh.surface,"cwd":ssh.cwd,
+            "harness":family});
+        if keyed {
+            start["require_person_key"] = json!(true);
+            start["person_instance"] = json!("run-a");
+        }
+        if let Some(permission_mode) = permission_mode {
+            start["permission_mode"] = json!(permission_mode);
+        }
+        let answer = ssh.client.request(start);
+        let mut created = None;
+        while let Ok(frame) = ssh.fake.frames.recv_timeout(Duration::from_millis(300)) {
+            if frame["method"] == json!("session/new") {
+                created = Some(frame["params"]["_meta"]["acpmux"].clone());
+            }
+        }
+        let Some(ends_in) = ends_in else {
+            assert_code(&answer, "agent_session.not_asking");
+            assert_eq!(created, None, "{case}");
+            continue;
+        };
+        assert_eq!(answer["ok"], json!(true), "{case}: {answer}");
+        assert_eq!(*ssh.mode.lock().unwrap(), ends_in, "{case}");
+        let policy = if ends_in == starts_in { Value::Null } else { json!("ask") };
+        assert_eq!(created.unwrap()["policy"], policy, "{case}");
+    }
+}
+
+/// A team VM the caller's app keyed keeps asking under full access: only an SSH host takes it.
+#[test]
+fn a_keyed_start_on_a_team_vm_still_asks() {
+    let mode = Arc::new(Mutex::new("bypassPermissions".to_owned()));
+    let floor = PhoneFloor { strict: true, family: "claude", mode, stuck: false, table_gate: None };
+    let run = KeyedRun { current: Arc::new(Mutex::new("run-a")), restarted: "run-a" };
+    let fixture = Fixture { keyed_run: Some(run), ..Default::default() };
+    let mut team = connect_host("keyed-team", false, floor, fixture, AgentStartHost::TeamVm);
+    let answer = team.client.request(json!({"cmd":"agent-session-start","surface":team.surface,
+        "cwd":team.cwd,"harness":"claude","vm_kind":"owner","require_person_key":true,
+        "person_instance":"run-a","permission_mode":"fullAccess"}));
+    if answer["ok"] == json!(true) {
+        assert_eq!(*team.mode.lock().unwrap(), "default", "{answer}");
+    } else {
+        assert!(!team.methods().contains(&"session/new".to_owned()), "{answer}");
     }
 }

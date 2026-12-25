@@ -11,7 +11,7 @@ import Testing
 /// an install nobody clicked (Sparkle's automatic driver, the relaunch behind the person's app), whose
 /// failures bring nothing back, so only a relaunch the person asked for hides the windows, and a
 /// relaunch behind that does not quit brings them back.
-@MainActor @Suite(.serialized) struct UpdateRelaunchHandoffTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct UpdateRelaunchHandoffTests {
     private static func updater() -> UpdaterService {
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.relaunch-handoff", shortVersion: "1.0.0",
                                            build: "100", minimumSystemVersion: nil,
@@ -82,6 +82,7 @@ import Testing
         let updater = Self.updater()
         let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         window.orderFront(nil)
         defer { window.orderOut(nil) }
@@ -107,6 +108,7 @@ import Testing
         let updater = Self.updater()
         let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         window.orderFront(nil)
         defer { window.orderOut(nil) }

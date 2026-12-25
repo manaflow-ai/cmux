@@ -271,16 +271,28 @@ _MATCH_PATTERNS = {
 }
 
 
+_FAST_STRIP_RE = re.compile(r'//[^\n]*|"[^"\\]*(?:\\[\s\S][^"\\]*)*(?:"|\\?\Z)')
+
+
 def _blank_span(chunk: str) -> str:
     if "\n" not in chunk:
         return " " * len(chunk)
     return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
 
 
+def _blank_match(match: re.Match[str]) -> str:
+    s = match.group(0)
+    if "\n" not in s:
+        return " " * len(s)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), s)
+
+
 def strip_comments_and_strings(text: str) -> str:
     """Blank comments and string literals, keeping offsets and newlines intact."""
     if "//" not in text and "/*" not in text and '"' not in text:
         return text
+    if "/*" not in text and '#"' not in text and '"""' not in text:
+        return _FAST_STRIP_RE.sub(_blank_match, text)
     out: list[str] = []
     last = 0
     i, n = 0, len(text)
@@ -633,13 +645,33 @@ def hits_in_source(
     return findings
 
 
+def _abort_proc(proc: subprocess.Popen[bytes] | None) -> None:
+    if proc is None:
+        return
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait()
+    except OSError:
+        pass
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+
 def tracked_macos_swift_files(root: Path) -> list[tuple[Path, str]] | None:
     """Return tracked Swift files under SCAN_ROOTS when `root` is a git checkout, else None."""
     if not (root / ".git").exists():
         return None
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--", *SCAN_ROOTS],
+            ["git", "-c", "core.quotePath=false", "-C", str(root), "ls-files", "-z", "--", *SCAN_ROOTS],
             check=True,
             capture_output=True,
         ).stdout.decode("utf-8", "replace")
@@ -654,6 +686,61 @@ def tracked_macos_swift_files(root: Path) -> list[tuple[Path, str]] | None:
         if isfile(full):
             files.append((Path(full), rel))
     return files
+
+
+def _git_grep_swift_files(
+    root: Path,
+    needles: tuple[str, ...],
+    *,
+    word: bool = False,
+) -> list[tuple[Path, str]] | None:
+    """Return tracked Swift files under SCAN_ROOTS matching any of NEEDLES (plus any tracked symlinks).
+    Returns None when `root` is not a git checkout or git grep fails."""
+    if not (root / ".git").exists():
+        return None
+    existing = [r for r in SCAN_ROOTS if (root / r).is_dir()]
+    if not existing:
+        return []
+    pathspecs = [f"{r}/**/*.swift" for r in existing]
+    grep_cmd = [
+        "git", "--glob-pathspecs", "-c", "core.quotePath=false", "-c", "grep.ignoreCase=false",
+        "-c", "grep.fullName=false", "-C", str(root), "grep",
+        "--no-color", "--no-recurse-submodules", "-alwFz" if word else "-alFz",
+    ]
+    for needle in needles:
+        grep_cmd.extend(["-e", needle])
+    grep_cmd.append("--")
+    grep_cmd.extend(pathspecs)
+    ls_cmd = ["git", "--glob-pathspecs", "-c", "core.quotePath=false", "-C", str(root), "ls-files", "-s", "-z", "--", *pathspecs]
+    p_grep: subprocess.Popen[bytes] | None = None
+    p_ls: subprocess.Popen[bytes] | None = None
+    try:
+        p_grep = subprocess.Popen(grep_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p_ls = subprocess.Popen(ls_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        grep_out, _ = p_grep.communicate()
+        ls_out, _ = p_ls.communicate()
+    except OSError:
+        return None
+    finally:
+        _abort_proc(p_grep)
+        _abort_proc(p_ls)
+    if p_grep.returncode not in (0, 1) or p_ls.returncode != 0:
+        return None
+    grep_rels = {p for p in grep_out.decode("utf-8", "replace").split("\0") if p.endswith(".swift")}
+    sym_rels: list[str] = []
+    for entry in ls_out.decode("utf-8", "replace").split("\0"):
+        if entry.startswith("120000 "):
+            _, sep, rel = entry.partition("\t")
+            if sep and rel.endswith(".swift") and rel not in grep_rels:
+                sym_rels.append(rel)
+    root_str = str(root)
+    join = os.path.join
+    if sym_rels:
+        isfile = os.path.isfile
+        for rel in sym_rels:
+            if isfile(join(root_str, rel)):
+                grep_rels.add(rel)
+    return [(Path(join(root_str, rel)), rel) for rel in sorted(grep_rels)]
 
 
 def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
@@ -679,14 +766,26 @@ def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
         scan_dir = root / scan_root
         if not scan_dir.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(scan_dir):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".swift"):
-                    continue
-                abs_path = Path(dirpath) / name
-                rel = abs_path.relative_to(root).as_posix()
-                out.append((abs_path, rel))
+        scan_clean = str(scan_root).rstrip("/")
+        init_prefix = "" if not scan_clean or scan_clean == "." else f"{scan_clean}/"
+        stack = [(os.fspath(scan_dir), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if name.endswith(".swift"):
+                            out.append((Path(entry.path), f"{rel_prefix}{name}"))
+            except OSError:
+                pass
     return sorted(out, key=lambda pair: pair[1])
 
 
@@ -694,7 +793,7 @@ def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
     base, _, tip = changed_range.partition("..")
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", base, tip],
+            ["git", "-c", "core.quotePath=false", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", base, tip],
             check=True,
             capture_output=True,
         ).stdout.decode("utf-8", "replace")
@@ -704,25 +803,146 @@ def changed_files_in_range(root: Path, changed_range: str) -> set[str]:
     return {p for p in out.split("\0") if p.endswith(".swift") and p.startswith(tuple(f"{r}/" for r in SCAN_ROOTS))}
 
 
-def _scan_class_chunk(
-    items: list[tuple[Path, str]],
-) -> tuple[list[tuple[str, str, str]], list[ClassInfo]]:
-    kept: list[tuple[str, str, str]] = []
-    infos: list[ClassInfo] = []
-    for path, rel in items:
-        with open(path, "rb") as handle:
-            raw_b = handle.read()
-        if b"class" not in raw_b or b":" not in raw_b:
+def _extract_class_headers(code: str) -> list[tuple[str, str]]:
+    """Extract lightweight (class_name, first_superclass) pairs without parsing init bodies."""
+    headers: list[tuple[str, str]] = []
+    for match in CLASS_DECL.finditer(code):
+        sup = first_superclass(match.group("bases"))
+        if not sup:
+            continue
+        if find_matching(code, match.end() - 1, "{", "}") < 0:
+            continue
+        headers.append((match.group("name"), sup))
+    return headers
+
+
+def _scan_header_chunk(
+    items: list[tuple[str, str]],
+) -> list[tuple[str, str, bool, bool, list[tuple[str, str]]]]:
+    """Pass 1 worker: read file, strip comments/strings, return (rel, path, has_super, has_super_init, headers)."""
+    records: list[tuple[str, str, bool, bool, list[tuple[str, str]]]] = []
+    for path_str, rel in items:
+        try:
+            with open(path_str, "rb") as handle:
+                raw_b = handle.read()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            continue
+        if b"class" not in raw_b or b":" not in raw_b or b"{" not in raw_b:
             continue
         text = raw_b.decode("utf-8", errors="replace")
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         code = strip_comments_and_strings(text)
-        file_infos = extract_class_infos(text, code=code)
-        if file_infos:
-            infos.extend(file_infos)
-            kept.append((rel, text, code))
-    return kept, infos
+        headers = _extract_class_headers(code)
+        if headers:
+            has_super = "super" in text
+            has_super_init = has_super and bool(SUPER_INIT.search(code))
+            records.append((rel, path_str, has_super, has_super_init, headers))
+    return records
+
+
+def _extract_infos_chunk(paths: list[str]) -> list[ClassInfo]:
+    infos: list[ClassInfo] = []
+    for path_str in paths:
+        try:
+            with open(path_str, "rb") as handle:
+                raw_b = handle.read()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        infos.extend(extract_class_infos(text))
+    return infos
+
+
+def _hits_chunk(
+    arg: tuple[list[tuple[str, str]], dict[str, list[ClassInfo]]],
+) -> list[str]:
+    items, class_map = arg
+    out: list[str] = []
+    for rel, path_str in items:
+        try:
+            with open(path_str, "rb") as handle:
+                raw_b = handle.read()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        out.extend(hits_in_source(text, rel, class_map=class_map))
+    return out
+
+
+def _reachable_ancestors(
+    header_map: dict[str, list[str]],
+    roots: frozenset[str] | set[str],
+) -> set[str]:
+    """All class names in `header_map` that can transitively reach `roots`."""
+    rev: dict[str, list[str]] = {}
+    for cls_name, sups in header_map.items():
+        for sup in sups:
+            rev.setdefault(sup, []).append(cls_name)
+    ancestors = set(roots)
+    queue = list(roots)
+    while queue:
+        cur = queue.pop()
+        for child in rev.get(cur, ()):
+            if child not in ancestors:
+                ancestors.add(child)
+                queue.append(child)
+    return ancestors
+
+
+def _build_appkit_class_map(
+    records: list[tuple[str, str, bool, bool, list[tuple[str, str]]]],
+    pool,
+    workers: int,
+) -> tuple[dict[str, list[ClassInfo]], set[str], set[str]]:
+    header_map: dict[str, list[str]] = {}
+    for _, _, _, _, headers in records:
+        for cls_name, sup in headers:
+            header_map.setdefault(cls_name, []).append(sup)
+    all_ancestors = _reachable_ancestors(header_map, ALL_SUPERCLASSES)
+    copy_ancestors = _reachable_ancestors(header_map, set(COPY_RULES))
+    # Only intermediate non-AppKit superclasses of an AppKit subclass need designated_inits populated.
+    used_supers = {sup for _, _, _, _, headers in records for _, sup in headers}
+    inter_need_inits = (all_ancestors - ALL_SUPERCLASSES) & used_supers
+    inter_paths: list[str] = []
+    seen_paths: set[str] = set()
+    for _, path_str, _, _, headers in records:
+        if any(cls_name in inter_need_inits for cls_name, _ in headers):
+            if path_str not in seen_paths:
+                seen_paths.add(path_str)
+                inter_paths.append(path_str)
+    detailed: dict[str, list[ClassInfo]] = {}
+    if inter_paths:
+        if pool is not None and len(inter_paths) >= 32:
+            csize = max(16, (len(inter_paths) + workers * 2 - 1) // (workers * 2))
+            p_chunks = [inter_paths[i:i + csize] for i in range(0, len(inter_paths), csize)]
+            for infos in pool.map(_extract_infos_chunk, p_chunks):
+                for info in infos:
+                    if info.name in inter_need_inits:
+                        detailed.setdefault(info.name, []).append(info)
+        else:
+            for info in _extract_infos_chunk(inter_paths):
+                if info.name in inter_need_inits:
+                    detailed.setdefault(info.name, []).append(info)
+    class_map: dict[str, list[ClassInfo]] = {}
+    for cls_name in all_ancestors:
+        if cls_name in detailed:
+            class_map[cls_name] = detailed[cls_name]
+        elif cls_name in header_map:
+            class_map[cls_name] = [ClassInfo(cls_name, sup, frozenset()) for sup in header_map[cls_name]]
+    return class_map, all_ancestors, copy_ancestors
+
+
+def _class_candidate_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
+    if not explicit:
+        grepped = _git_grep_swift_files(root, ("class",), word=True)
+        if grepped is not None:
+            return grepped
+    return swift_files(root, explicit)
 
 
 def check_root(
@@ -730,58 +950,89 @@ def check_root(
     explicit: list[str] | None = None,
     changed_range: str = "",
 ) -> list[str]:
-    all_files = swift_files(root, explicit or [])
     if changed_range and not explicit:
         changed = changed_files_in_range(root, changed_range)
         if not changed:
             return []
-        targets = [(p, rel) for p, rel in all_files if rel in changed]
+        root_str = str(root)
+        targets = [
+            (Path(full), rel)
+            for rel in sorted(changed)
+            for full in (os.path.join(root_str, rel),)
+            if os.path.isfile(full)
+        ]
+        same_file_set = False
     else:
-        targets = all_files
+        targets = _class_candidate_files(root, explicit or [])
+        same_file_set = True
 
-    # Build transitive class map across all scanned Swift files when any target has a non-AppKit superclass.
-    # Both extract_class_infos and hits_in_source require ASCII `class` and `:`, so skip files lacking them in bytes.
-    same_file_set = targets is all_files
     workers = min(os.cpu_count() or 1, 8)
     can_fork = (
         workers >= 2
         and threading.active_count() == 1
-        and getattr(sys.modules.get(__name__), "_scan_class_chunk", None) is _scan_class_chunk
+        and getattr(sys.modules.get(__name__), "_scan_header_chunk", None) is _scan_header_chunk
     )
-    if same_file_set and len(targets) >= 256 and can_fork:
-        try:
-            import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
 
-            chunk_size = max(128, (len(targets) + workers * 2 - 1) // (workers * 2))
-            chunks = [targets[i:i + chunk_size] for i in range(0, len(targets), chunk_size)]
-            target_items: list[tuple[str, str, str]] = []
-            class_map: dict[str, list[ClassInfo]] = {}
-            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-                for chunk_items, chunk_infos in pool.map(_scan_class_chunk, chunks):
-                    target_items.extend(chunk_items)
-                    for info in chunk_infos:
-                        class_map.setdefault(info.name, []).append(info)
-            findings: list[str] = []
-            for rel, text, code in target_items:
-                findings.extend(hits_in_source(text, rel, class_map=class_map, code=code))
-            return findings
-        except (OSError, ValueError):
-            pass
+    if same_file_set:
+        items = [(str(p), rel) for p, rel in targets]
+        if len(items) >= 256 and can_fork:
+            try:
+                import multiprocessing
+                from concurrent.futures import ProcessPoolExecutor
+
+                with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                    csize = max(128, (len(items) + workers * 2 - 1) // (workers * 2))
+                    chunks = [items[i:i + csize] for i in range(0, len(items), csize)]
+                    records: list[tuple[str, str, bool, bool, list[tuple[str, str]]]] = []
+                    for chunk_rec in pool.map(_scan_header_chunk, chunks):
+                        records.extend(chunk_rec)
+                    class_map, all_ancestors, copy_ancestors = _build_appkit_class_map(records, pool, workers)
+                    hit_targets = [
+                        (rel, path_str)
+                        for rel, path_str, has_super, has_super_init, headers in records
+                        if has_super and (
+                            (has_super_init and any(sup in all_ancestors for _, sup in headers))
+                            or any(sup in copy_ancestors for _, sup in headers)
+                        )
+                    ]
+                    if not hit_targets:
+                        return []
+                    if len(hit_targets) >= 32:
+                        hsize = max(16, (len(hit_targets) + workers * 2 - 1) // (workers * 2))
+                        hchunks = [(hit_targets[i:i + hsize], class_map) for i in range(0, len(hit_targets), hsize)]
+                        findings: list[str] = []
+                        for part in pool.map(_hits_chunk, hchunks):
+                            findings.extend(part)
+                        return findings
+                    return _hits_chunk((hit_targets, class_map))
+            except (OSError, ValueError):
+                pass
+        records = _scan_header_chunk(items)
+        class_map, all_ancestors, copy_ancestors = _build_appkit_class_map(records, None, 1)
+        hit_targets = [
+            (rel, path_str)
+            for rel, path_str, has_super, has_super_init, headers in records
+            if has_super and (
+                (has_super_init and any(sup in all_ancestors for _, sup in headers))
+                or any(sup in copy_ancestors for _, sup in headers)
+            )
+        ]
+        return _hits_chunk((hit_targets, class_map)) if hit_targets else []
 
     target_texts: list[tuple[str, str]] = []
-    text_by_rel: dict[str, str] = {}
     needs_transitive = False
     for path, rel in targets:
-        with open(path, "rb") as handle:
-            raw_b = handle.read()
-        if b"class" not in raw_b or b":" not in raw_b:
+        try:
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+            continue
+        if b"class" not in raw_b or b":" not in raw_b or b"{" not in raw_b:
             continue
         text = raw_b.decode("utf-8", errors="replace")
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         target_texts.append((rel, text))
-        text_by_rel[rel] = text
         if not needs_transitive and "super" in text:
             for m in CLASS_DECL.finditer(text):
                 sup = first_superclass(m.group("bases"))
@@ -791,22 +1042,27 @@ def check_root(
 
     stripped_by_rel: dict[str, str] = {}
     class_map = {}
-    if needs_transitive and not same_file_set:
-        for path, rel in all_files:
-            text = text_by_rel.get(rel)
-            if text is None:
-                with open(path, "rb") as handle:
-                    raw_b = handle.read()
-                if b"class" not in raw_b or b":" not in raw_b:
-                    continue
-                text = raw_b.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-            code = strip_comments_and_strings(text)
-            if rel in text_by_rel:
-                stripped_by_rel[rel] = code
-            for info in extract_class_infos(text, code=code):
-                class_map.setdefault(info.name, []).append(info)
+    if needs_transitive:
+        all_class_files = _class_candidate_files(root, [])
+        items = [(str(p), rel) for p, rel in all_class_files]
+        if len(items) >= 256 and can_fork:
+            try:
+                import multiprocessing
+                from concurrent.futures import ProcessPoolExecutor
+
+                with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                    csize = max(128, (len(items) + workers * 2 - 1) // (workers * 2))
+                    chunks = [items[i:i + csize] for i in range(0, len(items), csize)]
+                    records = []
+                    for chunk_rec in pool.map(_scan_header_chunk, chunks):
+                        records.extend(chunk_rec)
+                    class_map, _, _ = _build_appkit_class_map(records, pool, workers)
+            except (OSError, ValueError):
+                records = _scan_header_chunk(items)
+                class_map, _, _ = _build_appkit_class_map(records, None, 1)
+        else:
+            records = _scan_header_chunk(items)
+            class_map, _, _ = _build_appkit_class_map(records, None, 1)
     else:
         for rel, text in target_texts:
             code = strip_comments_and_strings(text)

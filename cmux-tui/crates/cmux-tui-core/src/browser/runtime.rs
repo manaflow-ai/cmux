@@ -353,6 +353,7 @@ pub(crate) fn new_surface_with_resource_identity(
         command_order: command_order.clone(),
         latest_nav: latest_nav.clone(),
         latest_authority: latest_authority.clone(),
+        kill_wake: Mutex::default(),
         navigation_hold: Mutex::default(),
         #[cfg(test)]
         worker_done: Mutex::new(Some(worker_done_rx)),

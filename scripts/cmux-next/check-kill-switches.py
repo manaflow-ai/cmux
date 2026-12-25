@@ -211,17 +211,29 @@ def call_sites(root: Path, errors: list[str]) -> dict[str, dict[str, list[str]]]
         if not base.is_dir():
             continue
         work: list[tuple[str, str, bool]] = []
-        for dirpath, _, filenames in os.walk(str(base)):
-            for name in filenames:
-                if not name.endswith(suffixes):
-                    continue
-                full = os.path.join(dirpath, name)
-                rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
-                if os.sep != "/":
-                    rel = rel.replace(os.sep, "/")
-                if NOT_CALL_SITES.search(rel):
-                    continue
-                work.append((full, rel, name.endswith(".swift")))
+        folder_clean = str(folder).rstrip("/")
+        init_prefix = f"{folder_clean}/" if folder_clean and folder_clean != "." else ""
+        stack = [(os.fspath(base), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(suffixes):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if NOT_CALL_SITES.search(rel):
+                            continue
+                        work.append((entry.path, rel, name.endswith(".swift")))
+            except OSError:
+                pass
         work.sort(key=lambda item: item[1].split("/"))
         if (
             len(work) >= 256

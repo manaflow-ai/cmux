@@ -372,6 +372,6 @@ final class SidebarNowPlayingRevealButton: NSButton {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        superview?.menu(for: event)
+        NSMenu.withoutSystemItems(superview?.menu(for: event))
     }
 }

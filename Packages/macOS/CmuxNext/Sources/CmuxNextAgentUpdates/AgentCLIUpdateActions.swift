@@ -1,7 +1,5 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextPages
-public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 import Observation
@@ -11,7 +9,7 @@ import Observation
 @MainActor
 @Observable
 public final class AgentCLIUpdateActions {
-    public typealias JSONValue = CmuxNextSettings.JSONValue
+    public typealias JSONValue = CmuxNextDaemon.JSONValue
     /// One captured machine/session owner; every call rechecks `isCurrent`.
     public struct Route {
         let machine: ResourceID
@@ -158,17 +156,17 @@ public final class AgentCLIUpdateActions {
 
     /// Settings' Update (`id`), Update All, Resume and Dismiss gestures (`cmux.settings.harnesses.run`).
     /// Resume and Dismiss name a retained intent key, never a new operation id.
-    public func runPage(_ params: JSONValue, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
+    public func runPage(_ params: JSONValue, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
         let action = params["action"]?.stringValue
         guard action == "resumeUpdate" || action == "dismissUpdate" else {
             return try await runSettings(id: action == "update" ? params["id"]?.stringValue : nil, context: context, registry: registry)
         }
         guard let key = params["intent"]?.stringValue, !key.isEmpty else {
-            throw PageError.invalidParams("\(action ?? "") needs the retained intent key")
+            throw AgentCLIUpdatePageError.invalidParams("\(action ?? "") needs the retained intent key")
         }
         if action == "resumeUpdate" { return try await resumeRetained(key: key, context: context, registry: registry) }
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         try await dismiss(key)
         return state
@@ -176,9 +174,9 @@ public final class AgentCLIUpdateActions {
 
     /// Settings uses the same registry handler, with the host's context and
     /// operation id kept outside page-controlled arguments.
-    func runSettings(id: String?, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+    func runSettings(id: String?, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         let key = context.opid ?? UUID().uuidString.lowercased()
         let scope = DaemonCommandScope(idempotencyKey: key)
@@ -188,9 +186,9 @@ public final class AgentCLIUpdateActions {
     }
 
     /// A new gesture authorizes the retained intent, never a replacement key.
-    func resumeRetained(key: String, context: PageCallContext, registry: ActionRegistry) async throws -> JSONValue {
-        guard context.userGesture || context.isConfirmedUser else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
+    func resumeRetained(key: String, context: AgentCLIUpdatePageContext, registry: ActionRegistry) async throws -> JSONValue {
+        guard context.authorized else {
+            throw AgentCLIUpdatePageError.userOnly(personOnlyMessage())
         }
         return try await runRegistry(ActionInvocation(arguments: ["intent": .string(key)], origin: .user),
             scope: DaemonCommandScope(idempotencyKey: key), registry: registry)
@@ -200,9 +198,9 @@ public final class AgentCLIUpdateActions {
         let work = DaemonCommandScope.$current.withValueInTask(scope) {
             registry.capturingWork { registry.perform("agent.harness.updateAll", invocation: invocation) }
         }
-        guard !work.isEmpty else { throw PageError.unavailable(unsupported()) }
+        guard !work.isEmpty else { throw AgentCLIUpdatePageError.unavailable(unsupported()) }
         for task in work {
-            if let failure = await task.value { throw PageError.unavailable(failure.message) }
+            if let failure = await task.value { throw AgentCLIUpdatePageError.unavailable(failure.message) }
         }
         return state
     }

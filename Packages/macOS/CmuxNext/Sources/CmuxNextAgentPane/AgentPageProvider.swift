@@ -1,7 +1,6 @@
-import CmuxNextApps
 public import CmuxNextPages
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 
 public extension PageDescriptor {
     /// The agent pane, and with it the new tab page (react-pages.md, agent pane move). It reaches
@@ -18,13 +17,13 @@ public extension PageDescriptor {
     /// bundle images under `__appbundle/` (``AppsPanelsPageProvider``), and the chart and diagram
     /// libraries (Ondine, Mermaid, Vega) under `__lib/` (``AgentPageResources``).
     static let agent = PageDescriptor(
-        id: "cmux.agent", resource: "agent-pane", namespaces: [AgentPageOps.namespace, AppsPanelsPageProvider.namespace, CustomizeChatPage.namespace],
+        id: "cmux.agent", resource: "agent-pane", namespaces: [AgentPageOps.namespace, PagePanelsConstants.namespace, PagePanelsConstants.customizeNamespace],
         nativeOps: [PageVisibleSlices.stream],
         csp: PageCSP(connect: ["'none'"],
                      frame: [AgentPaneRenderFrame.source, "cmux-page://cmux.agent/__artifact", "http://localhost:*", "http://127.0.0.1:*", "https://localhost:*", "https://127.0.0.1:*"],
                      media: ["'self'"],
                      script: ["'wasm-unsafe-eval'"], inlineScript: false),
-        dynamicPrefixes: [AgentPageMediaResource.prefix, AgentPaneChatSnapshots.prefix, AppsPanelsPageProvider.bundlePrefix,
+        dynamicPrefixes: [AgentPageMediaResource.prefix, AgentPaneChatSnapshots.prefix, PagePanelsConstants.bundlePrefix,
                           MarkdownPageResource.library],
         // Permission cards (Allow once, Allow for chat), tool cards, Push, Apply and Remove act on one click and
         // appear when the agent decides: a click meant only to bring the window forward must not answer them.

@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+import CmuxNextCompat
 public import Foundation
 
 /// Where this app's acpmux daemon lives and how to start it.

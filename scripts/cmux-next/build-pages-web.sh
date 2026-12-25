@@ -68,8 +68,10 @@ SPLIT_STRINGS="settings home-channels onboarding"
 # Pages that also carry a subset of the agent pane's table (generated/pane-strings.json, for the
 # pane rows they reuse): it ships the same way, as pane-locales/<locale>.js into __cmuxPaneStrings.
 SPLIT_PANE_STRINGS="home-channels"
-# Pages kept unpacked (pack-pages.mjs --keep): the first window's, and onboarding (a first launch's).
-UNPACKED_PAGES="home-channels,sidebar-chats,setup-card,onboarding"
+# Pages kept unpacked (pack-pages.mjs --keep): the warm first window's pages.
+# Native Home (MessagesLabHome) is the default Home view; optional Channels (home-channels),
+# first-run onboarding, and on-demand setup-card pack into __shared like the other cold pages.
+UNPACKED_PAGES="sidebar-chats"
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required to build the pages" >&2; exit 1; }
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
@@ -147,10 +149,10 @@ $pane_loader" ;;
   } | perl -pe 's/[ \t]+$//' > "$WORK/$page/index.html"
 done
 # The pages the first window never shows are stored raw-deflated and inflated in memory when a page
-# asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). Home,
-# what the first window shows with it (its messages, the sidebar's chats, the setup card) and the
-# first-run onboarding stay as they are, with every chunk they import statically; their dynamic
-# imports (KaTeX, emoji data, the palette, the highlighter) are packed and inflated on first use.
+# asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). The
+# warm first window's kept pages ($UNPACKED_PAGES) and every chunk they import statically stay
+# unpacked; their dynamic imports (KaTeX, emoji data, the palette, the highlighter) and all cold
+# pages (including optional Channels, onboarding, and setup-card) are packed and inflated on demand.
 bun scripts/pages/pack-pages.mjs "$WORK" "$WORK/metafile.json" --keep "$UNPACKED_PAGES" $PAGES
 for page in $PAGES; do
   out="$OUT_ROOT/$page/index.html"

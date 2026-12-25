@@ -9,7 +9,14 @@
 //!
 //! - `list`: `GET /api/vm` (15 s). Answers `{machines: [{id, name, status, stage}]}`: each VM the
 //!   account's team has, its shown name (`displayName`, else `slug`, else the id), classic's status
-//!   word and the composer's stage for it ([`stage`]); a deleted VM is left out.
+//!   word and the composer's stage for it ([`stage`]); a deleted VM is left out. `memoryOptionsMb`
+//!   is added when classic names the sizes the plan may create (`limits.memoryOptionsMb`).
+//! - `create`: `POST /api/vm` (300 s) with `{displayName?, memoryMb?}` (`args.name`, `memory_mb`) and
+//!   the `Idempotency-Key` header (`args.idempotency_key`, required: a create costs money, so a
+//!   repeat of one press never makes a second VM). Answers the new VM's row.
+//! - `pause`: `POST /api/vm/{id}/pause` (60 s). Answers `{}`.
+//! - `rename`: `PATCH /api/vm/{id}` (20 s) with `{displayName}` (`args.name`). Answers `{}`.
+//! - `delete`: `DELETE /api/vm/{id}` (60 s). Answers `{}`.
 //! - `resume`: `POST /api/vm/{id}/resume` (60 s). Answers `{}`.
 //! - `attach`: `POST /api/vm/{id}/attach-endpoint` (20 s) with `{transport: "cmux-remote",
 //!   deviceFingerprint, clientCapabilities}` (`args.device_fingerprint`; the capabilities are
@@ -48,10 +55,20 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
     }
     match text(args, "verb")? {
         "list" => list(http).await,
-        "resume" => {
-            let id = vm_id(args)?;
-            let segments = ["api", "vm", id, "resume"];
+        "create" => create(http, args).await,
+        verb @ ("resume" | "pause") => {
+            let segments = ["api", "vm", vm_id(args)?, verb];
             send(http, Method::POST, &segments, Some(json!({})), 60).await?;
+            Ok(json!({}))
+        }
+        "rename" => {
+            let segments = ["api", "vm", vm_id(args)?];
+            let body = json!({ "displayName": text(args, "name")?.trim() });
+            send(http, Method::PATCH, &segments, Some(body), 20).await?;
+            Ok(json!({}))
+        }
+        "delete" => {
+            send(http, Method::DELETE, &["api", "vm", vm_id(args)?], None, 60).await?;
             Ok(json!({}))
         }
         "attach" => {
@@ -61,7 +78,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             if let Some(fingerprint) =
                 optional_text(args, "device_fingerprint").map(str::trim).filter(|f| !f.is_empty())
             {
-                body["deviceFingerprint"] = json!(fingerprint);
+                put(&mut body, "deviceFingerprint", json!(fingerprint));
             }
             let answer =
                 send(http, Method::POST, &["api", "vm", id, "attach-endpoint"], Some(body), 20)
@@ -79,7 +96,34 @@ async fn list(http: &Http) -> Result<Value, Failure> {
         .get("vms")
         .and_then(Value::as_array)
         .ok_or_else(|| Failure::Decoding("/api/vm: no vms".into()))?;
-    Ok(json!({ "machines": vms.iter().filter_map(row).collect::<Vec<_>>() }))
+    let mut out = json!({ "machines": vms.iter().filter_map(row).collect::<Vec<_>>() });
+    if let Some(options) = answer.pointer("/limits/memoryOptionsMb").filter(|o| o.is_array()) {
+        put(&mut out, "memoryOptionsMb", options.clone());
+    }
+    Ok(out)
+}
+
+async fn create(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
+    let key = text(args, "idempotency_key")?.trim();
+    if key.is_empty() {
+        return Err(Failure::Transport("a create needs an idempotency_key".into()));
+    }
+    let mut body = Map::new();
+    if let Some(name) = optional_text(args, "name").map(str::trim).filter(|n| !n.is_empty()) {
+        body.insert("displayName".into(), json!(name));
+    }
+    if let Some(memory) = args.get("memory_mb").and_then(Value::as_u64) {
+        body.insert("memoryMb".into(), json!(memory));
+    }
+    let answer =
+        send_keyed(http, Method::POST, &["api", "vm"], Some(Value::Object(body)), Some(key), 300)
+            .await?;
+    // A create that answers no status has finished: classic's own app reads it as running.
+    let mut vm = answer;
+    if vm.get("status").and_then(Value::as_str).is_none_or(str::is_empty) {
+        put(&mut vm, "status", json!("running"));
+    }
+    row(&vm).ok_or_else(|| Failure::Decoding("/api/vm: the create answered no machine".into()))
 }
 
 /// One listed VM, or none for a record with no id or a deleted VM.
@@ -144,10 +188,10 @@ pub(crate) fn attachable(answer: &Value) -> Result<Value, Failure> {
     if let Some(addresses) =
         answer.get("networkAddresses").or_else(|| answer.get("network_addresses"))
     {
-        out["networkAddresses"] = addresses.clone();
+        put(&mut out, "networkAddresses", addresses.clone());
     }
     if let Some(build) = build {
-        out["daemonBuild"] = build.clone();
+        put(&mut out, "daemonBuild", build.clone());
     }
     Ok(out)
 }
@@ -196,6 +240,13 @@ fn vm_id(args: &Map<String, Value>) -> Result<&str, Failure> {
     Ok(id)
 }
 
+/// Sets `key` of a JSON object; any other value has no keys and stays as it is.
+fn put(object: &mut Value, key: &str, value: Value) {
+    if let Some(object) = object.as_object_mut() {
+        object.insert(key.into(), value);
+    }
+}
+
 /// One classic route: its JSON answer, or classic's refusal.
 async fn send(
     http: &Http,
@@ -204,13 +255,25 @@ async fn send(
     body: Option<Value>,
     seconds: u64,
 ) -> Result<Value, Failure> {
+    send_keyed(http, method, segments, body, None, seconds).await
+}
+
+/// [`send`] with an `Idempotency-Key`.
+async fn send_keyed(
+    http: &Http,
+    method: Method,
+    segments: &[&str],
+    body: Option<Value>,
+    key: Option<&str>,
+    seconds: u64,
+) -> Result<Value, Failure> {
     let path = format!("/{}", segments.join("/"));
     let reply = http
         .send(
             method,
             http.url(segments, &[]),
             body.map(Body::Json),
-            None,
+            key,
             Duration::from_secs(seconds),
             &path,
         )
