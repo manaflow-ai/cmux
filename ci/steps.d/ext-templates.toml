@@ -1,0 +1,30 @@
+# The first build every `cmux ext new` template ships (templates/KIND/dist/main.js) is the packer's build of its
+# src/main.ts with this checkout's extension SDK. cmux#88708 changed only the SDK: the Rust test that compares them did
+# not run on it, app-platform is push tier, and six stale builds were on the base for everyone who starts from a
+# template. land_gate: a landing head that changes the SDK, the packer or a template runs it, so the landing fails.
+[step.ext-templates]
+job = "linux"
+# reads_diff = false: packs the tree's templates and compares them with the tree's files; never reads git diff or HEAD^1.
+reads_diff = false
+# Push tier like every step that needs a tool; land_gate keeps it in the pull request's own run and on the landing head.
+tier = "push"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "Extension templates ship the build the packer makes"
+about = "ext-templates.ts --check: every `cmux ext new` template's dist/main.js equals the packer's build of its src/main.ts with this checkout's SDK"
+needs = ["bun"]
+inputs = [
+  "ci/steps.d/ext-templates.toml",
+  "cmux-tui/crates/cmux-app-host/tools/ext-templates.ts",
+  "cmux-tui/crates/cmux-app-host/tools/pack.ts",
+  "cmux-tui/crates/cmux-app-host/schema/v2/events.json",
+  "cmux-tui/crates/cmux-app-host/generated/scopes.json",
+  "cmux-tui/crates/cmux-extension-sdk/typescript/package.json",
+  "cmux-tui/crates/cmux-extension-sdk/typescript/src/**",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/templates/*/src/**",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/templates/*/dist/**",
+]
+run = '''
+bun cmux-tui/crates/cmux-app-host/tools/ext-templates.ts --check
+'''
