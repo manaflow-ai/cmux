@@ -73,14 +73,16 @@ nonisolated enum AcpmuxVersionHandoff {
 
     /// Whether a lookup that may start daemons stops the one `status` describes: another build or a
     /// replaced bundle (``decide(_:_:_:chatsOnDisk:replaced:)``), or, when its chats survive the
-    /// restart, another agent launch policy (``launchPolicyDiffers(daemon:environment:)``) or an
-    /// older login session (``LoginSessions/outlived(_:)``).
+    /// restart, another agent launch policy (``launchPolicyDiffers(daemon:environment:)``), an
+    /// older login session (``LoginSessions/outlived(_:)``) or another responsible process than
+    /// this app (``Responsibility/misattributed(_:)``: its agents lack the app's Full Disk Access).
     static func restarts(_ status: AcpmuxStatus, bundled: String?, replaced: Bool, policyDiffers: Bool,
-                         outlivedLogin: Bool = false) -> Bool {
+                         outlivedLogin: Bool = false, misattributed: Bool = false) -> Bool {
         if decide(status.build, bundled, status.agentHosts, chatsOnDisk: status.chatsOnDisk, replaced: replaced) == .restart {
             return true
         }
-        return (policyDiffers || outlivedLogin) && keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk)
+        return (policyDiffers || outlivedLogin || misattributed)
+            && keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk)
     }
 
     /// Whether daemon `pid` runs an executable whose file is gone: the app's bundle was replaced
@@ -124,15 +126,20 @@ nonisolated enum AcpmuxVersionHandoff {
     /// Returns true when it stopped that daemon, so the caller starts the
     /// bundled one.
     static func handOffIfStale(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, daemons: AcpmuxLocalDaemons,
-                               sessions: LoginSessions = .live) async -> Bool {
+                               sessions: LoginSessions = .live, responsibility: Responsibility = .live) async -> Bool {
         let bundled = await bundledBuild(environment)
         AgentPaneLaunchTimings.shared.mark("acpmux.bundled_build_read")
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: true)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
         let outlived = sessions.outlived(status)
-        guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
+        let misattributed = responsibility.misattributed(status)
+        guard restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived,
+                       misattributed: misattributed),
               let pid = status.pid else {
             return false
+        }
+        if misattributed {
+            logger.info("acpmux \(pid) is charged to responsible process \(responsibility.responsibleFor(pid).map(String.init) ?? "?", privacy: .public), not this app (\(responsibility.app(), privacy: .public)): its agents would lack this app's privacy grants")
         }
         if policy {
             logger.info("acpmux \(pid) runs agent launch \(status.agentLaunch ?? "?", privacy: .public); this app's is \(AcpmuxEnvironment.agentLaunchDisabled(environment.childEnvironment) ? "deny" : "allow", privacy: .public)")
@@ -164,12 +171,13 @@ nonisolated enum AcpmuxVersionHandoff {
         }
         logger.info("acpmux \(pid) runs build \(status.build ?? "?", privacy: .public)\(isReplaced ? " from a replaced bundle" : "", privacy: .public)\(status.agentHosts ? "" : " without agent hosts; its chats resume from disk", privacy: .public); handing off to \(bundled ?? "?", privacy: .public)")
         let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs"
-            : outlived ? "older login session" : "another build"
+            : outlived ? "older login session" : misattributed ? "not this app's responsible process" : "another build"
         let reason = "version handoff: \(trigger) (build \(status.build ?? "?") -> \(bundled ?? "?"))"
         // A replaced bundle's daemon swaps to the installed build itself, make-before-break. Not one
-        // from an ended login: the build it starts would inherit that session too, so this app
-        // stops it and starts the bundled build in its own.
-        if isReplaced, !outlived, await swapReplaced(environment, pid: pid, reason: reason) { return true }
+        // from an ended login, nor one charged to another responsible process: the build it starts
+        // is its child and would inherit that session or that responsible process too, so this app
+        // stops it and starts the bundled build itself.
+        if isReplaced, !outlived, !misattributed, await swapReplaced(environment, pid: pid, reason: reason) { return true }
         do {
             try await handOffShutdown(environment, pid: pid, reason: reason)
             AgentPaneLaunchTimings.shared.mark("acpmux.handoff_shutdown_sent")
@@ -258,12 +266,14 @@ nonisolated enum AcpmuxVersionHandoff {
     /// ``handOffIfStale(_:environment:daemons:)`` would stop it now. An attached daemon is never
     /// handed off (a lookup never starts or stops one), nor a socket this launch handed off once.
     static func handsOff(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, bundled: String?,
-                         sessions: LoginSessions = .live) -> (replaced: Bool, handsOff: Bool) {
+                         sessions: LoginSessions = .live,
+                         responsibility: Responsibility = .live) -> (replaced: Bool, handsOff: Bool) {
         let isReplaced = runsReplacedExecutable(status, environment: environment, log: false)
         let policy = launchPolicyDiffers(daemon: status.agentLaunch, environment: environment.childEnvironment)
         let outlived = sessions.outlived(status)
         guard !environment.isAttached,
-              restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived),
+              restarts(status, bundled: bundled, replaced: isReplaced, policyDiffers: policy, outlivedLogin: outlived,
+                       misattributed: responsibility.misattributed(status)),
               let pid = status.pid else { return (isReplaced, false) }
         let key = handOffKey(environment, bundled: bundled, pid: pid)
         return (isReplaced, !handedOff.withLock { $0.contains(key) })
