@@ -47,9 +47,9 @@ fn off_unless_turned_on() {
         rules(Some(&nested)),
         Rules { on_merge: true, on_close: false, idle_ms: Some(7 * DAY_MS) }
     );
-    let flat = json!({"agents.autoSettle.onClose": true, "agents.autoSettle.idleDays": 0});
+    let flat = json!({"agents": {"autoSettle": {"onClose": true, "idleDays": 0}}});
     assert_eq!(rules(Some(&flat)), Rules { on_merge: false, on_close: true, idle_ms: None });
-    let wild = json!({"agents.autoSettle.idleDays": 9000});
+    let wild = json!({"agents": {"autoSettle": {"idleDays": 9000}}});
     assert_eq!(rules(Some(&wild)).idle_ms, Some(IDLE_DAYS_MAX * DAY_MS), "clamped");
 }
 

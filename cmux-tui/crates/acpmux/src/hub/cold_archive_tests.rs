@@ -321,9 +321,7 @@ fn the_setting_is_off_by_default() {
         Some(std::time::Duration::from_secs(30 * 86_400))
     );
     assert_eq!(
-        auto_after(
-            &json!({"agents.chats.coldArchive": true, "agents.chats.coldArchiveAfterDays": 7})
-        ),
+        auto_after(&json!({"agents": {"chats": {"coldArchive": true, "coldArchiveAfterDays": 7}}})),
         Some(std::time::Duration::from_secs(7 * 86_400))
     );
 }

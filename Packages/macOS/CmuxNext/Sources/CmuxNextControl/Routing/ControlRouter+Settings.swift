@@ -12,6 +12,10 @@ extension ControlRouter {
         if value != nil, SettingsSchema.isRetired(path) {
             throw ControlError(code: "removed", message: String(describing: SettingRetired(key: path.joined(separator: "."))))
         }
+        // A setting has one name and one place in the file: a second spelling is never a raw file write.
+        if let named = SettingsSchema.otherSpelling(path) {
+            throw ControlError.invalidParams(String(describing: SettingMisspelled(written: path.joined(separator: "."), key: named.id)))
+        }
         let descriptor = SettingsSchema.descriptor(for: path)
         if let descriptor, let value, !descriptor.accepts(value) {
             throw ControlError.invalidParams(String(describing: SettingRefused(key: descriptor.id, value: value)))

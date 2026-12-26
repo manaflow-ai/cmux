@@ -121,7 +121,7 @@ fn every_session_gets_computer_use_even_when_the_mode_is_off() {
         Some("{"),
         Some(r#"{"computerUse":{"mode":"fullAccess"}}"#),
         Some(r#"{"computerUse":{"mode":"lookOnly"}}"#),
-        Some(r#"{"computerUse.mode":"askEveryTime"}"#),
+        Some(r#"{"computerUse": {"mode": "askEveryTime"}}"#),
         Some(r#"{"computerUse":{"mode":"off"}}"#),
         Some("{\n// mine\n\"computerUse.mode\": \"off\",\n}"),
     ] {
@@ -933,7 +933,7 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
         Some("{}"),
         Some(r#"{"agents": {"cmuxMcp": "on"}}"#),
         Some(r#"{"agents": {"cmuxMcp": "ask"}}"#),
-        Some(r#"{"agents.cmuxMcp": "yes"}"#),
+        Some(r#"{"agents": {"cmuxMcp": "yes"}}"#),
         Some("{\n// mine\n\"agents.cmuxMcp\": \"on\",\n}"),
         Some("{"),
     ] {
@@ -1414,8 +1414,8 @@ fn an_agent_switched_off_gets_the_answer_off() {
     assert!(super::agent_switched_off(settings, "codex"));
     assert!(!super::agent_switched_off(settings, "claude"));
     assert!(!super::agent_switched_off(settings, "gemini"));
-    assert!(!super::agent_switched_off(Some(r#"{"agents.cmuxMcpClaude": "no"}"#), "claude"));
-    assert!(super::agent_switched_off(Some(r#"{"agents.cmuxMcpClaude": false}"#), "claude"));
+    assert!(!super::agent_switched_off(Some(r#"{"agents": {"cmuxMcpClaude": "no"}}"#), "claude"));
+    assert!(super::agent_switched_off(Some(r#"{"agents": {"cmuxMcpClaude": false}}"#), "claude"));
     assert!(!super::agent_switched_off(None, "claude"));
     let answer = |agent: Option<&str>, mut env: BTreeMap<String, String>| {
         super::agent_switch_answer(&mut env, settings, agent);

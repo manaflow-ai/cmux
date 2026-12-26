@@ -837,12 +837,12 @@ fn the_inbox_relay_is_added_unasked_only_when_the_person_turned_it_on() {
         Settings::Unreadable("x".to_owned()),
         parsed("{}"),
         parsed(r#"{"agents": {"claudeCodeInboxRelay": false}}"#),
-        parsed(r#"{"agents.claudeCodeInboxRelay": "true"}"#),
+        parsed(r#"{"agents": {"claudeCodeInboxRelay": "true"}}"#),
     ] {
         assert!(!relay_setting_on(&off));
     }
     assert!(relay_setting_on(&parsed(r#"{"agents": {"claudeCodeInboxRelay": true}}"#)));
-    assert!(relay_setting_on(&parsed(r#"{"agents.claudeCodeInboxRelay": true}"#)));
+    assert!(relay_setting_on(&parsed(r#"{"agents": {"claudeCodeInboxRelay": true}}"#)));
     assert!(
         RELAY_HINT.contains("acpmux desktop link --app claude-code")
             && RELAY_HINT.contains(RELAY_SETTING)

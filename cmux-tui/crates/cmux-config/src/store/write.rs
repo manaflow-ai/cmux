@@ -12,7 +12,7 @@ use super::{
 use crate::guard::{managed_key_for_path, managed_key_for_removal};
 use crate::history::{self, HistoryEntry};
 use crate::jsonc::{self, JsoncError};
-use crate::keypath::{RESERVED_SHORTCUT_KEYS, dotted};
+use crate::keypath::{RESERVED_SHORTCUT_KEYS, dotted, spelled_parts, spells};
 use crate::refusal::Refusal;
 use crate::schema::{
     Row, accepts, normalize_backdrop, recents_of, record_recent, replaced_by_row, retired_keys,
@@ -175,7 +175,9 @@ fn restore_text(state: &State, text: &str, meta: &WriteMeta) -> Result<String, R
             }
         }
         let (current, earlier) = (without_rows(current, state), without_rows(&root, state));
-        if let Some(path) = first_difference(&current, &earlier, &mut Vec::new()) {
+        let mut paths = Vec::new();
+        differences(&current, &earlier, &mut Vec::new(), &mut paths);
+        for path in paths {
             check_agent(state, None, &path, meta)?;
         }
     }
@@ -210,26 +212,29 @@ fn remove_value(value: &mut Value, path: &[String]) {
     }
 }
 
-/// The first path where `a` and `b` differ (objects compared member by member).
-fn first_difference(a: &Value, b: &Value, path: &mut Vec<String>) -> Option<Vec<String>> {
-    match (a, b) {
-        (Value::Object(left), Value::Object(right)) => {
-            for name in left.keys().chain(right.keys()) {
-                path.push(name.clone());
-                let found = match (left.get(name), right.get(name)) {
-                    (Some(x), Some(y)) => first_difference(x, y, path),
-                    (x, y) if x != y => Some(path.clone()),
-                    _ => None,
-                };
-                path.pop();
-                if found.is_some() {
-                    return found;
-                }
+/// Every path where `a` and `b` differ, added to `found`: objects are compared member by member,
+/// and an object only one side has is named by each value inside it, so no name in it goes unseen.
+fn differences(a: &Value, b: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+    let none = serde_json::Map::new();
+    let (left, right) = match (a, b) {
+        (Value::Object(left), Value::Object(right)) => (left, right),
+        (Value::Object(left), Value::Null) if !left.is_empty() => (left, &none),
+        (Value::Null, Value::Object(right)) if !right.is_empty() => (&none, right),
+        _ if a != b => return found.push(path.clone()),
+        _ => return,
+    };
+    let added = right.keys().filter(|name| !left.contains_key(*name));
+    for name in left.keys().chain(added) {
+        path.push(name.clone());
+        match (left.get(name), right.get(name)) {
+            (Some(x), Some(y)) => differences(x, y, path, found),
+            // A member set to `null` is not a missing one, though both read as no value.
+            (Some(Value::Null), None) | (None, Some(Value::Null)) => found.push(path.clone()),
+            (x, y) => {
+                differences(x.unwrap_or(&Value::Null), y.unwrap_or(&Value::Null), path, found);
             }
-            None
         }
-        _ if a != b => Some(path.clone()),
-        _ => None,
+        path.pop();
     }
 }
 
@@ -287,6 +292,9 @@ fn writable_path(state: &State, target: &Target) -> Result<Vec<String>, Refusal>
 /// A security row ([`Row::needs_person`]) also needs the proof: a caller that
 /// only declares the person ([`Origin::Claimed`]) is refused, as is any
 /// other caller's write to the object above such a row (a reset removes it).
+///
+/// A path with no row that spells a user-only or security row another way (`["agents.trust",
+/// "autoTrust"]`, another case, an empty part) is that row: a reader of the file may take it so.
 fn check_agent(
     state: &State,
     row: Option<&Row>,
@@ -294,9 +302,12 @@ fn check_agent(
     meta: &WriteMeta,
 ) -> Result<(), Refusal> {
     if meta.origin == Origin::Claimed || !meta.origin.is_person() {
-        let under = |row: &&Row| {
-            row.needs_person() && (row.path.starts_with(path) || path.starts_with(&row.path))
+        let spelled = spelled_parts(path);
+        let guarded = |row: &Row| {
+            row.needs_person()
+                || (!meta.origin.is_person() && !row.agent_settable && !row.path.starts_with(path))
         };
+        let under = |row: &&Row| guarded(row) && spells(&spelled, &row.key);
         if let Some(row) = state.schema.rows.iter().find(under) {
             return Err(Refusal::AgentRefused {
                 key: row.key.clone(),
@@ -510,13 +521,11 @@ fn without_replaced(mut text: String, path: &[String]) -> Result<String, Refusal
 
 /// A non-row path may not hold or sit inside a row: writing an ancestor
 /// object would replace rows without validating them, and writing below a
-/// row would turn its value into an object.
+/// row would turn its value into an object. A path that only spells a row
+/// another way is refused too, for every writer: a setting has one place.
 fn check_row_overlap(state: &State, path: &[String]) -> Result<(), Refusal> {
-    let overlapping = state
-        .schema
-        .rows
-        .iter()
-        .find(|row| row.path.iter().zip(path).all(|(row_part, part)| row_part == part));
+    let spelled = spelled_parts(path);
+    let overlapping = state.schema.rows.iter().find(|row| spells(&spelled, &row.key));
     match overlapping {
         None => Ok(()),
         Some(row) => Err(Refusal::InvalidParams {

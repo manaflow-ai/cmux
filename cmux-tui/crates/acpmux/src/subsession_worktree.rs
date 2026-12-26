@@ -1859,7 +1859,7 @@ mod tests {
         assert!(!home.join(".cmux/worktrees/proj").exists());
 
         // A `~/` location is the home folder's; an unusable prefix is the default.
-        let doc = serde_json::json!({"worktrees.location": "~/wt", "worktrees.branchPrefix": "-x"});
+        let doc = serde_json::json!({"worktrees": {"location": "~/wt", "branchPrefix": "-x"}});
         let names = Names::from_settings(&doc);
         assert_eq!(names.branch_prefix, "cmux/");
         let chat = make_worktree_in(repo.as_path().into(), "Next", &home, &names).unwrap();

@@ -18,7 +18,7 @@ fn cache(settings: &Settings) -> Option<Value> {
 #[test]
 fn a_project_value_wins_over_the_users_but_not_a_managed_one() {
     let layer = project(r#"{"agents": {"promptCache": "5m"}, "appearance": {"theme": "x"}}"#);
-    let user = || Settings::Parsed(serde_json::json!({"agents.promptCache": "1h", "a": 1}));
+    let user = || Settings::Parsed(serde_json::json!({"agents": {"promptCache": "1h"}, "a": 1}));
     let merged = overlay(user(), &layer, &|_| false);
     assert_eq!(cache(&merged), Some(Value::from("5m")));
     let Settings::Parsed(doc) = &merged else { panic!() };

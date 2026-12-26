@@ -46,11 +46,10 @@ fn a_long_key_is_cut_to_the_platforms_limit() {
 #[test]
 fn the_setting_is_on_only_for_a_json_true() {
     assert!(on(&json!({"labs": {"autoCloud": true}, "cloud": {"autoCloud": true}})));
-    assert!(on(&json!({"labs.autoCloud": true, "cloud.autoCloud": true})));
     for doc in [
-        json!({"cloud.autoCloud": false}),
-        json!({"labs.autoCloud": true, "cloud": {"autoCloud": "true"}}),
-        json!({"labs.autoCloud": true, "cloud.autoCloud": false}),
+        json!({"cloud": {"autoCloud": false}}),
+        json!({"labs": {"autoCloud": true}, "cloud": {"autoCloud": "true"}}),
+        json!({"labs": {"autoCloud": true}, "cloud": {"autoCloud": false}}),
     ] {
         assert!(!on(&doc), "{doc}");
     }
@@ -59,10 +58,10 @@ fn the_setting_is_on_only_for_a_json_true() {
 #[test]
 fn the_setting_ignores_the_legacy_labs_flag() {
     for doc in [
-        json!({"cloud.autoCloud": true}),
         json!({"cloud": {"autoCloud": true}}),
-        json!({"labs.autoCloud": false, "cloud.autoCloud": true}),
-        json!({"labs.autoCloud": "true", "cloud.autoCloud": true}),
+        json!({"cloud": {"autoCloud": true}}),
+        json!({"labs": {"autoCloud": false}, "cloud": {"autoCloud": true}}),
+        json!({"labs": {"autoCloud": "true"}, "cloud": {"autoCloud": true}}),
     ] {
         assert!(on(&doc), "{doc}");
     }

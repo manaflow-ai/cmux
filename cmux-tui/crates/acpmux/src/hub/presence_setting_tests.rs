@@ -5,7 +5,7 @@ use serde_json::json;
 #[test]
 fn only_true_is_live() {
     assert!(live_from_doc(&json!({"presence": {"live": true}})));
-    assert!(live_from_doc(&json!({"presence.live": true})), "the flat form the owner may write");
+    assert!(!live_from_doc(&json!({"presence.live": true})), "a flat name is no setting");
     assert!(!live_from_doc(&json!({})), "off by default");
     assert!(!live_from_doc(&json!({"presence": {"live": false}})));
     assert!(!live_from_doc(&json!({"presence": {"live": "true"}})));

@@ -41,7 +41,7 @@ fn the_setting_is_never_by_default_and_reads_days() {
     assert_eq!(archive_after(&json!({"agents": {"chats": {"archiveInactive": true}}})), None);
     assert_eq!(archive_after(&json!({"agents": {"chats": {"archiveInactive": "7d"}}})), days(7));
     assert_eq!(archive_after(&json!({"agents": {"chats": {"archiveInactive": 3}}})), days(3));
-    assert_eq!(archive_after(&json!({"agents.chats.archiveInactive": "30"})), days(30));
+    assert_eq!(archive_after(&json!({"agents": {"chats": {"archiveInactive": "30"}}})), days(30));
 }
 
 #[tokio::test]

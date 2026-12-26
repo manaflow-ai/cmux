@@ -13,21 +13,21 @@ struct AgentMemoryEnabledSettingTests {
         #expect(!Self.snapshot(.object([:])).agentMemoryEnabled)
     }
 
-    @Test func onWhenTheNestedOrFlatKeyIsTrue() {
+    @Test func onWhenTheKeyIsTrue() {
         #expect(Self.snapshot(.object(["agents": .object(["memory": .object(["enabled": .bool(true)])])])).agentMemoryEnabled)
-        #expect(Self.snapshot(.object(["agents.memory.enabled": .bool(true)])).agentMemoryEnabled)
     }
 
     @Test(arguments: [JSONValue.bool(false), .string("true"), .number(1), .null, .object([:])])
     func onlyTrueTurnsItOn(value: JSONValue) {
         #expect(!Self.snapshot(.object(["agents": .object(["memory": .object(["enabled": value])])])).agentMemoryEnabled)
-        #expect(!Self.snapshot(.object(["agents.memory.enabled": value])).agentMemoryEnabled)
     }
 
-    @Test func theFlatKeyWinsAsInTheIndexTool() {
+    /// The settings owner guards the nested key, so a flat name in the file is no setting.
+    @Test func aFlatNameIsNoSetting() {
+        #expect(!Self.snapshot(.object(["agents.memory.enabled": .bool(true)])).agentMemoryEnabled)
         let root: JSONValue = .object([
-            "agents.memory.enabled": .bool(false),
-            "agents": .object(["memory": .object(["enabled": .bool(true)])]),
+            "agents.memory.enabled": .bool(true),
+            "agents": .object(["memory": .object(["enabled": .bool(false)])]),
         ])
         #expect(!Self.snapshot(root).agentMemoryEnabled)
     }

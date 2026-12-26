@@ -729,27 +729,21 @@ async fn a_remote_chain_reads_the_keychain_only_with_the_setting_on() {
     std::fs::create_dir_all(dir.join("work")).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
     let dylib = interposer(&dir);
-    // Off by default: no file key, and a value that is not `true`.
+    // Off by default: no file key, a value that is not `true`, and a flat name (no setting).
     for (name, settings) in [
         ("absent", json!({})),
         ("off", json!({"agents": {"remoteChains": {"claudeKeychainLogin": false}}})),
-        ("string", json!({"agents.remoteChains.claudeKeychainLogin": "true"})),
+        ("string", json!({"agents": {"remoteChains": {"claudeKeychainLogin": "true"}}})),
+        ("flat", json!({"agents.remoteChains.claudeKeychainLogin": true})),
     ] {
         let text = remote_chain_log(&dir, &dylib, name, settings);
         assert!(!reads_claude_login(&text), "a remote chain read the keychain ({name}):\n{text}");
         let calls: Vec<&str> = text.lines().filter(|l| l.starts_with("call ")).collect();
         assert!(calls.is_empty(), "keychain calls ({name}): {calls:?}");
     }
-    // On (either form the settings owner writes): the read is attempted.
-    for (name, settings) in [
-        ("on", json!({"agents": {"remoteChains": {"claudeKeychainLogin": true}}})),
-        ("flat", json!({"agents.remoteChains.claudeKeychainLogin": true})),
-    ] {
-        let text = remote_chain_log(&dir, &dylib, name, settings);
-        assert!(
-            reads_claude_login(&text),
-            "no keychain read with the setting on ({name}):\n{text}"
-        );
-    }
+    // On: the read is attempted.
+    let on = json!({"agents": {"remoteChains": {"claudeKeychainLogin": true}}});
+    let text = remote_chain_log(&dir, &dylib, "on", on);
+    assert!(reads_claude_login(&text), "no keychain read with the setting on:\n{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -11,13 +11,13 @@ fn organizer_board_is_off_unless_labs_explicitly_true() {
         Settings::Missing,
         Settings::Unreadable("bad file".into()),
         Settings::Parsed(json!({})),
-        Settings::Parsed(json!({"labs.previewFeatures": "true"})),
+        Settings::Parsed(json!({"labs": {"previewFeatures": "true"}})),
         Settings::Parsed(json!({"labs": {"previewFeatures": false}})),
     ] {
         assert!(!enabled(&settings));
     }
     assert!(enabled(&Settings::Parsed(json!({"labs": {"previewFeatures": true}}))));
-    assert!(enabled(&Settings::Parsed(json!({"labs.previewFeatures": true}))));
+    assert!(enabled(&Settings::Parsed(json!({"labs": {"previewFeatures": true}}))));
 }
 
 #[test]

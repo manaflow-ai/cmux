@@ -25,7 +25,7 @@ fn switches_preserve_backward_compatible_parsing_and_user_skills_default() {
     assert_eq!(first_turn_text(Family::Codex, &defaults, &[]), None);
     assert_eq!(first_turn_text(Family::Other, &defaults, &[]), None);
     let sw = Switches::from_settings_text(Some(
-        r#"{"agents": {"guidance": {"codex": true}}, "agents.guidance.userSkills": false}"#,
+        r#"{"agents": {"guidance": {"codex": true, "userSkills": false}}}"#,
     ));
     assert!(!sw.claude && sw.codex && !sw.other && !sw.user_skills);
     assert_eq!(first_turn_text(Family::Codex, &sw, &[]), None);

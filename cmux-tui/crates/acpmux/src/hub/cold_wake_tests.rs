@@ -67,7 +67,7 @@ fn both_settings_are_off_by_default_and_compacting_first_needs_batching() {
     assert_eq!(settings(Some(&batching)), on(true, false));
     let compact_alone = json!({"agents": {"coldWake": {"compact": true}}});
     assert_eq!(settings(Some(&compact_alone)), on(false, false));
-    let off = json!({"agents.coldWake.enabled": false});
+    let off = json!({"agents": {"coldWake": {"enabled": false}}});
     assert_eq!(settings(Some(&off)), on(false, false));
 }
 
@@ -76,10 +76,20 @@ fn the_compaction_line_is_a_setting_clamped_to_its_range_and_100k_by_default() {
     let line = |doc: Value| settings(Some(&doc)).compact_above;
     assert_eq!(settings(None).compact_above, 100_000, "the default is 100K");
     assert_eq!(line(json!({"agents": {"coldWake": {"compactAboveTokens": 80_000}}})), 80_000);
-    assert_eq!(line(json!({"agents.coldWake.compactAboveTokens": 120_000})), 120_000);
-    assert_eq!(line(json!({"agents.coldWake.compactAboveTokens": 1})), COMPACT_ABOVE_RANGE.0);
-    assert_eq!(line(json!({"agents.coldWake.compactAboveTokens": 9e9})), COMPACT_ABOVE_RANGE.1);
-    assert_eq!(line(json!({"agents.coldWake.compactAboveTokens": "big"})), 100_000, "junk");
+    assert_eq!(line(json!({"agents": {"coldWake": {"compactAboveTokens": 120_000}}})), 120_000);
+    assert_eq!(
+        line(json!({"agents": {"coldWake": {"compactAboveTokens": 1}}})),
+        COMPACT_ABOVE_RANGE.0
+    );
+    assert_eq!(
+        line(json!({"agents": {"coldWake": {"compactAboveTokens": 9e9}}})),
+        COMPACT_ABOVE_RANGE.1
+    );
+    assert_eq!(
+        line(json!({"agents": {"coldWake": {"compactAboveTokens": "big"}}})),
+        100_000,
+        "junk"
+    );
 }
 
 #[test]

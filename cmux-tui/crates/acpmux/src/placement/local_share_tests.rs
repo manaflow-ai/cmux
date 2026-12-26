@@ -31,9 +31,9 @@ fn clamp_takes_numbers_and_percent_strings_and_says_what_it_moved() {
 #[test]
 fn percent_in_reads_the_setting_and_defaults_to_half() {
     assert_eq!(percent_in(&json!({})), DEFAULT);
-    assert_eq!(percent_in(&json!({"autocloud.localShare": 20})), 20);
+    assert_eq!(percent_in(&json!({"autocloud": {"localShare": 20}})), 20);
     assert_eq!(percent_in(&json!({"autocloud": {"localShare": 120}})), 99);
-    assert_eq!(percent_in(&json!({"autocloud.localShare": "nope"})), DEFAULT);
+    assert_eq!(percent_in(&json!({"autocloud": {"localShare": "nope"}})), DEFAULT);
 }
 
 #[test]

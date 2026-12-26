@@ -342,7 +342,10 @@ mod tests {
         assert!(auto("Sidebar: shown\nlook up a sha").user);
         let never = Rules::from_user(Some(&json!({"chief": {"subagentSidebar": "never"}})), true);
         assert!(!decide(task, Requested::User, &never).user);
-        let always = Rules::from_user(Some(&json!({"chief.subagentSidebar": "always"})), false);
+        let always = Rules::from_user(
+            Some(&json!({"chief": {"subagentSidebar": "always"}})),
+            false,
+        );
         assert!(decide("look up a sha", Requested::Chief, &always).user);
         let legacy = Rules::from_user(None, true);
         let c = decide("say hello", Requested::Chief, &legacy);

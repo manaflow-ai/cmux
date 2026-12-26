@@ -253,7 +253,7 @@ fn invalid_tailnet_setting_types_stay_off() {
     use serde_json::json;
     for value in [json!(false), json!(true), json!(0), json!(1), json!([]), json!({})] {
         for doc in [
-            json!({"transport.tailnetCarrier": value}),
+            json!({"transport": {"tailnetCarrier": value}}),
             json!({"transport": {"tailnetCarrier": value}}),
         ] {
             let setting = || crate::user_settings::value(&doc, crate::tailnet_carrier::SETTING);

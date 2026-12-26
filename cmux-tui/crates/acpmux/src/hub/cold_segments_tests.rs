@@ -65,8 +65,8 @@ fn cold(sessions: &Path, id: &str) -> usize {
 #[test]
 fn the_history_setting_is_on_unless_false() {
     assert!(history_of(&json!({})));
-    assert!(history_of(&json!({"agents.chats.coldSegmentsHistory": true})));
-    assert!(!history_of(&json!({"agents.chats.coldSegmentsHistory": false})));
+    assert!(history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": true}}})));
+    assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
     assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
 }
 
@@ -75,15 +75,15 @@ fn the_history_setting_is_on_unless_false() {
 #[test]
 fn the_setting_is_off_by_default_and_names_the_level() {
     assert_eq!(level_of(&json!({})), None);
-    assert_eq!(level_of(&json!({"agents.chats.coldSegments": false})), None);
-    assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), None);
-    assert_eq!(level_of(&json!({"agents.chats.coldSegments": true})), Some(3));
+    assert_eq!(level_of(&json!({"agents": {"chats": {"coldSegments": false}}})), None);
+    assert_eq!(level_of(&json!({"agents": {"chats": {"coldSegmentsLevel": 9}}})), None);
+    assert_eq!(level_of(&json!({"agents": {"chats": {"coldSegments": true}}})), Some(3));
     assert_eq!(
         level_of(&json!({"agents": {"chats": {"coldSegments": true, "coldSegmentsLevel": 7}}})),
         Some(7)
     );
     assert_eq!(
-        level_of(&json!({"agents.chats.coldSegments": true, "agents.chats.coldSegmentsLevel": 40})),
+        level_of(&json!({"agents": {"chats": {"coldSegments": true, "coldSegmentsLevel": 40}}})),
         Some(3)
     );
 }
