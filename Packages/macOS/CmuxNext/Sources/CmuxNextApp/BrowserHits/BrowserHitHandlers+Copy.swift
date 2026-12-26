@@ -1,5 +1,4 @@
 import AppKit
-import CmuxEgress
 import CmuxNextActions
 import CmuxNextBrowser
 
@@ -14,10 +13,11 @@ extension BrowserHitHandlers {
         registry.bind("browser.selection.copy", run: { pasteboard().writeText(try Self.text($0)) })
         registry.bind("browser.image.copy", run: { invocation in
             let url = try Self.url(invocation)
+            let page = Self.page(invocation, context)
             let board = pasteboard()
             let registry = context.services.registry
             registry.track(Task {
-                guard let data = try? await BrowserImageData.load(url), let image = NSImage(data: data) else {
+                guard let image = await BrowserImageData.loadImage(url, page: page) else {
                     registry.refuse(BrowserHitStrings.imageCopyFailed)
                     return ActionWorkFailure(BrowserHitStrings.imageCopyFailed)
                 }
@@ -54,20 +54,5 @@ extension BrowserHitHandlers {
                 }
             })
         }
-    }
-}
-
-/// The bytes behind an image address for Copy Image. A `data:` address
-/// decodes in place; `http(s)` loads without the page's cookies (neither
-/// engine gives the host its cached image yet), at most 64 MB. The person picked it, so its host passes.
-enum BrowserImageData {
-    static let limit = 64 << 20
-
-    static func load(_ url: URL, session: URLSession? = nil) async throws -> Data {
-        guard ["http", "https", "data"].contains(url.scheme?.lowercased() ?? "") else { throw URLError(.unsupportedURL) }
-        let (data, response) = try await (session ?? CmuxEgress.named(url, site: "CmuxNextApp.BrowserImageData")).data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-        guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
-        return data
     }
 }
