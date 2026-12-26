@@ -67,16 +67,16 @@ impl Ledger {
         struct Header {
             version: u32,
         }
-        match serde_json::from_slice::<Header>(bytes) {
-            Ok(header) if header.version > VERSION => Load::Newer(header.version),
-            Ok(_) => match serde_json::from_slice::<Ledger>(bytes) {
-                Ok(ledger) => match ledger.damage() {
-                    None => Load::Ledger(ledger),
-                    Some(reason) => Load::Unreadable(reason),
-                },
-                Err(error) => Load::Unreadable(error.to_string()),
+        match serde_json::from_slice::<Ledger>(bytes) {
+            Ok(ledger) if ledger.version > VERSION => Load::Newer(ledger.version),
+            Ok(ledger) => match ledger.damage() {
+                None => Load::Ledger(ledger),
+                Some(reason) => Load::Unreadable(reason),
             },
-            Err(error) => Load::Unreadable(error.to_string()),
+            Err(error) => match serde_json::from_slice::<Header>(bytes) {
+                Ok(header) if header.version > VERSION => Load::Newer(header.version),
+                _ => Load::Unreadable(error.to_string()),
+            },
         }
     }
 
