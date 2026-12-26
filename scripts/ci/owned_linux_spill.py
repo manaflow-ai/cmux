@@ -53,11 +53,18 @@ def measured_class(workflow: str, job_id: str, name: object = None, classes: dic
     if classes is None:
         classes = json.loads(runner_vocabulary.JOB_CLASSES.read_text(encoding="utf-8"))
     jobs = classes.get("jobs") or {}
-    for key in (f".github/workflows/{workflow}|{name}" if name else None, f".github/workflows/{workflow}|{job_id}"):
-        row = jobs.get(key) if key else None
-        if isinstance(row, dict) and row.get("class"):
-            return str(row["class"])
-    return None
+
+    def measured(key: object) -> str | None:
+        row = jobs.get(f".github/workflows/{workflow}|{key}")
+        return str(row["class"]) if isinstance(row, dict) and row.get("class") else None
+
+    # A computed name (merge-freeze.yml check) is measured under the names it can take: the largest of their classes.
+    literals = re.findall(r"'([^']*)'", str(name)) if "${{" in str(name or "") else [name] if name else []
+    found = [key for literal in literals if (key := measured(literal))]
+    if found:
+        order = [size["key"] for size in runner_vocabulary.sizes(runner_vocabulary.load())]
+        return max(found, key=order.index)
+    return measured(job_id)
 
 
 def spill_for(workflow: str, job_id: str, name: object = None, *, vocab: dict | None = None,

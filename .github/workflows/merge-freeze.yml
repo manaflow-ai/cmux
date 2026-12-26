@@ -52,7 +52,7 @@ jobs:
       # A label event (freeze-ok added or removed) waits for the check in flight at the same head, never cancels it
       # (cmux#78727: a label cycle cancelled a 13-minute-old run; tests/test_ci_label_events_skip_full_ci.py on feat-cmux-next).
       cancel-in-progress: ${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: pull_request_target with a read token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: pull_request_target with a read token
     timeout-minutes: 20
     permissions:
       contents: read
