@@ -315,6 +315,8 @@ extension AgentPaneDictation {
             String(localized: "agentPane.dictation.microphoneDenied", defaultValue: "Dictation needs microphone access. Turn it on for cmux in System Settings.", bundle: .localizedModule)
         case .speechRecognition:
             String(localized: "agentPane.dictation.speechDenied", defaultValue: "Dictation in this language needs speech recognition. Turn it on for cmux in System Settings.", bundle: .localizedModule)
+        case .accessibility:
+            String(localized: "agentPane.dictation.accessibilityDenied", defaultValue: "Allow cmux in System Settings > Privacy & Security > Accessibility.", bundle: .localizedModule)
         }
     }
 
