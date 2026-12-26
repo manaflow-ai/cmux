@@ -52,7 +52,7 @@ def resolve(workers, targets="rd,webrtc"):
 GRANTED = ["measure", "gui-session-v1", "cores-12", "screen-eval-granted"]
 
 
-def run_until_submit(workers, targets):
+def run_until_submit(workers, targets, *, fail_filtered=False, status=0):
     """The eval step's shell from the empty-worker resolver to its submit, against a client that lists `workers`
     (None: the list cannot be read). Returns (exit code, output, whether it went on to a Mac)."""
     text = WORKFLOW.read_text()
@@ -67,7 +67,12 @@ def run_until_submit(workers, targets):
             client.write_text("#!/bin/bash\nexit 3\n")
         else:
             listing.write_text(json.dumps(workers))
-            client.write_text(f'#!/bin/bash\ncat "{listing}"\n')
+            filtered = Path(tmp) / "gui.json"
+            gui = {k: w for k, w in workers.items() if "gui-session-v1" in w["labels"]} if isinstance(workers, dict) else workers
+            filtered.write_text(json.dumps(gui))
+            lookup = "exit 3" if fail_filtered else f'cat "{filtered}"'
+            client.write_text(f'#!/bin/bash\nif [[ "$*" == *"--label"* ]]; then {lookup}; '
+                              f'else cat "{listing}"; fi\nexit {status}\n')
         client.chmod(0o755)
         summary = Path(tmp) / "summary"
         script = f'set -uo pipefail\nclient="{client}"; WORKER=""; TARGETS="{targets}"\n{body}\necho "GOES ON"\n'
@@ -95,6 +100,20 @@ class NoMacForTheIPhoneViewer(unittest.TestCase):
     def test_an_unreadable_worker_list_is_no_proof_of_no_mac(self):
         for workers in (None, {}):
             self.assertTrue(run_until_submit(workers, "iphone-sim")[2], workers)
+
+    def test_filtered_lookup_failure_cannot_hide_an_eligible_mac(self):
+        code, said, went_on = run_until_submit(self.PHONE_MAC, "iphone-sim", fail_filtered=True)
+        self.assertEqual((code, went_on), (0, True), said)
+        self.assertIn("mac-b", said)
+
+    def test_only_a_successful_worker_map_can_establish_no_mac(self):
+        for workers, status in ((self.MAC, 3), (["invalid"], 0)):
+            with self.subTest(workers=workers, status=status):
+                self.assertTrue(run_until_submit(workers, "iphone-sim", status=status)[2])
+
+    def test_a_simulator_without_a_gui_session_is_ineligible(self):
+        workers = {"mac-c": {"labels": ["simulator", "measure", "cores-12", "screen-eval-granted"]}}
+        self.assertFalse(run_until_submit(workers, "iphone-sim")[2])
 
     def test_a_run_with_rd_keeps_its_budget_gate(self):
         self.assertTrue(run_until_submit(self.MAC, "rd,iphone-sim")[2])
