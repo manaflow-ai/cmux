@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51972913011",
+  "recorded_at": "2026-12-26T16:19:40Z",
+  "reason": "cmux-tui 2f5ea8272baf changes the image's cmux-tui (pinned d7d5d1903dc8)",
+  "dry_run": false,
+  "cmux_tui": "2f5ea8272bafd2c8ea24f75171c0fea0ce23a211",
+  "fixes": [
+    {
+      "sha": "2f5ea8272bafd2c8ea24f75171c0fea0ce23a211",
+      "mergedAt": "2026-12-26T15:30:19Z",
+      "subject": "fix(cmux-hop-relay): address Greptile review findings on SeenWindow aliasing, RecentRing reordering, and LatestMap TTL (#89802)"
+    },
+    {
+      "sha": "2e69cb64762561070cb68955b88a560d68a309d9",
+      "mergedAt": "2026-12-26T15:21:37Z",
+      "subject": "perf(acpmux): cache remote.circuit capability per daemon socket in __pipe-host (#89595)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T16:19:40Z",
+    "snapshot_id": "sh-38da41e0f750495a8a29059d2e8d1e80",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51972913011): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1329f973c76cf990c2c1658fbd942001c41fcc3b",
+    "image": "cloud-native-auto-2f5ea827-51972913011-1",
+    "revision": "ci-51972913011-1",
+    "at": "2026-12-26T16:19:40Z"
+  },
+  "rolled_back": false
+}
