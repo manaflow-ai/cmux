@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { foldChat, mergeRecords, type ChatRecord } from "./chatLog";
 import { cloudTheme } from "./cloudTheme";
 import { countClicks, type Clicks } from "./clicks";
-import { controlByte, macKeyBytes } from "./keys";
+import { controlByte, FIELD_PAD, fieldEdit, macKeyBytes } from "./keys";
 import type { MacRow, MacWorkspace } from "./session";
 import { goTo, locate, pickPane, pickScreen, pickTab, visibleRows, type Picks } from "./view";
 
@@ -23,6 +23,19 @@ describe("keys", () => {
       expect(macKeyBytes(other)).toBeNull();
     expect(controlByte("c")).toBe("\x03");
     expect(controlByte("hello")).toBeNull();
+  });
+
+  it("takes a delete of the phone's keyboard, which can come without a key press", () => {
+    expect(fieldEdit(FIELD_PAD.slice(1), "deleteContentBackward")).toEqual({ key: "Backspace" });
+    expect(fieldEdit("", "deleteWordBackward")).toEqual({ text: "\x17" });
+    expect(fieldEdit("", "deleteSoftLineBackward")).toEqual({ text: "\x15" });
+    // An input method replaces its own text; that deletes nothing in the terminal.
+    expect(fieldEdit(FIELD_PAD, "deleteCompositionText")).toEqual({ text: "" });
+  });
+  it("does not send the characters that the field keeps", () => {
+    expect(FIELD_PAD.length).toBeGreaterThan(0);
+    expect(fieldEdit(`${FIELD_PAD}ls\n`, "insertText")).toEqual({ text: "ls\r" });
+    expect(fieldEdit(FIELD_PAD, "insertFromComposition")).toEqual({ text: "" });
   });
 });
 

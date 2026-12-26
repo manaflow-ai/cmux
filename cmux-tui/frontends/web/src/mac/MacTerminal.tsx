@@ -3,7 +3,7 @@ import { debounce } from "../lib/debounce";
 import { GhosttyTerminal, MOUSE, WHEEL } from "../lib/ghosttyRenderer";
 import { CLICK_UNITS, countClicks, type Clicks } from "./clicks";
 import { Icon } from "./icons";
-import { controlByte, macKeyBytes } from "./keys";
+import { controlByte, FIELD_PAD, fieldEdit, macKeyBytes } from "./keys";
 import type { MacSession } from "./session";
 import { m } from "./strings";
 
@@ -157,9 +157,20 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
   };
   const press = (key: string) => {
     const event = { key, code: key, ctrlKey: ctrl, altKey: false, shiftKey: false, metaKey: false };
-    const sent = live.current?.terminal.key(event);
-    if (sent) live.current?.send(sent);
+    const terminal = live.current?.terminal;
+    const sent = terminal?.key(event);
+    if (terminal && sent) {
+      terminal.scrollToBottom();
+      terminal.clearSelection();
+      terminal.wake();
+      live.current?.send(sent);
+    }
     setCtrl(false);
+  };
+  /** Empties the text field. On a phone it keeps characters that the keyboard can delete. */
+  const clear = (input: HTMLTextAreaElement) => {
+    input.value = coarse ? FIELD_PAD : "";
+    input.setSelectionRange(input.value.length, input.value.length);
   };
   /** Puts the text field on the cursor, where an input method opens its window. */
   const follow = () => {
@@ -196,7 +207,10 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
           autoComplete="off"
           spellCheck={false}
           enterKeyHint="enter"
-          onFocus={() => setTyping(true)}
+          onFocus={(event) => {
+            clear(event.currentTarget);
+            setTyping(true);
+          }}
           onBlur={() => setTyping(false)}
           onKeyDown={(event) => {
             const terminal = live.current?.terminal;
@@ -230,16 +244,20 @@ export function MacTerminal({ session, surface, focused, cloud = false }: Termin
           }}
           onInput={(event) => {
             const input = event.currentTarget;
-            if ((event.nativeEvent as InputEvent).isComposing) return;
-            text(input.value.replaceAll("\n", "\r"));
-            input.value = "";
+            const { isComposing, inputType } = event.nativeEvent as InputEvent;
+            if (isComposing) return;
+            const edit = fieldEdit(input.value, inputType);
+            clear(input);
+            if ("key" in edit) press(edit.key);
+            else text(edit.text);
           }}
           onCompositionStart={follow}
           onCompositionUpdate={(event) => live.current?.terminal.setPreedit(event.data)}
           onCompositionEnd={(event) => {
             live.current?.terminal.setPreedit("");
-            text(event.currentTarget.value);
-            event.currentTarget.value = "";
+            const edit = fieldEdit(event.currentTarget.value, "");
+            clear(event.currentTarget);
+            if ("text" in edit) text(edit.text);
           }}
         />
         {selection && (
