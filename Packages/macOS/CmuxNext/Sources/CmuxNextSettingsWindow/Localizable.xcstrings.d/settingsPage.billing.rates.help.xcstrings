@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.billing.rates.help" : {
+      "comment" : "Settings > Accounts > Billing: under How usage counts, %@ is the standard machine (e.g. 4 CPU / 16 GB)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Machine time is counted by the second, in standard %@ machines. A bigger machine counts for more."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُحتسب وقت الأجهزة بالثانية، بوحدات أجهزة قياسية %@. الجهاز الأكبر يُحتسب بأكثر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vrijeme mašina računa se po sekundi, u standardnim mašinama %@. Veća mašina se računa više."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maskintid tælles pr. sekund i standardmaskiner på %@. En større maskine tæller mere."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maschinenzeit wird sekundengenau in Standardmaschinen mit %@ gezählt. Eine größere Maschine zählt mehr."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El tiempo de máquina se cuenta por segundo, en máquinas estándar de %@. Una máquina más grande cuenta más."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le temps machine est compté à la seconde, en machines standard %@. Une machine plus grande compte davantage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tempo macchina è conteggiato al secondo, in macchine standard da %@. Una macchina più grande conta di più."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "マシン時間は秒単位で、標準マシン（%@）換算でカウントされます。大きいマシンほど多くカウントされます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ពេលវេលាម៉ាស៊ីនត្រូវបានគណនាតាមវិនាទី ជាម៉ាស៊ីនស្តង់ដារ %@។ ម៉ាស៊ីនធំជាងរាប់ច្រើនជាង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머신 시간은 초 단위로, 표준 머신(%@) 기준으로 계산됩니다. 더 큰 머신은 더 많이 계산됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maskintid telles per sekund, i standardmaskiner på %@. En større maskin teller mer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czas maszyn liczony jest co do sekundy, w standardowych maszynach %@. Większa maszyna liczy się bardziej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O tempo de máquina é contado por segundo, em máquinas padrão de %@. Uma máquina maior conta mais."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время машин считается посекундно, в стандартных машинах %@. Машина побольше считается за большее."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เวลาเครื่องนับเป็นวินาที โดยเทียบเป็นเครื่องมาตรฐาน %@ เครื่องที่ใหญ่กว่าจะนับมากกว่า"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Makine süresi saniye saniye, standart %@ makineler cinsinden sayılır. Daha büyük bir makine daha fazla sayılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Час машин рахується посекундно, у стандартних машинах %@. Більша машина рахується більше."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thời gian máy được tính theo giây, quy về máy chuẩn %@. Máy lớn hơn được tính nhiều hơn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机器时间按秒计算，以标准机器（%@）为单位。更大的机器计得更多。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機器時間按秒計算，以標準機器（%@）為單位。更大的機器計得更多。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
