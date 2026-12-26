@@ -1,4 +1,4 @@
-import Foundation
+package import Foundation
 
 /// Zero-allocation civil-time UTC date arithmetic and formatting shared by
 /// `BrowserCookie`, `GmailInboxFeed`, and `DERElement`.

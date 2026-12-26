@@ -1,4 +1,4 @@
-import Foundation
+package import Foundation
 
 /// Zero-ObjC UTF-8 Atom XML scanner for `GmailInboxFeed`.
 package nonisolated struct GmailInboxFeedFastPath: Sendable {

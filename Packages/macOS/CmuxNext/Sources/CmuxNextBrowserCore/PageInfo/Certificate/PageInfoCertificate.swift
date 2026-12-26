@@ -111,17 +111,18 @@ public nonisolated struct PageInfoCertificate: Hashable, Sendable {
         return "-----BEGIN CERTIFICATE-----\n\(body)\n-----END CERTIFICATE-----\n"
     }
 
-    package static func hex(_ digest: some Collection<UInt8>) -> String {
-        let count = digest.count
-        guard count > 0 else { return "" }
-        return String(unsafeUninitializedCapacity: count * 2) { buf in
-            var idx = 0
-            for byte in digest {
-                buf[idx] = lowerHexTable[Int(byte >> 4)]
-                buf[idx + 1] = lowerHexTable[Int(byte & 0x0F)]
-                idx += 2
+    package static func hex(_ digest: some ContiguousBytes) -> String {
+        digest.withUnsafeBytes { raw in
+            let count = raw.count
+            guard count > 0 else { return "" }
+            return String(unsafeUninitializedCapacity: count * 2) { buf in
+                for i in 0..<count {
+                    let byte = raw[i]
+                    buf[i * 2] = lowerHexTable[Int(byte >> 4)]
+                    buf[i * 2 + 1] = lowerHexTable[Int(byte & 0x0F)]
+                }
+                return count * 2
             }
-            return idx
         }
     }
 
