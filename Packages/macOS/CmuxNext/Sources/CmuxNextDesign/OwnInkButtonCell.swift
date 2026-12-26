@@ -1,4 +1,4 @@
-import AppKit
+package import AppKit
 
 /// A button cell that draws a disabled button's title in the inks of the button's own `attributedTitle`.
 ///
