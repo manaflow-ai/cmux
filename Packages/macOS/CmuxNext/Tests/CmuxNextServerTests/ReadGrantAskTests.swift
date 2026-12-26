@@ -69,6 +69,17 @@ import Testing
         #expect(fake.answers.map(\.0) == ["t1"])
     }
 
+    /// A folder's name is another program's text: it draws as one line that reads as it is, on the card and
+    /// in the Touch ID prompt, which names the folder.
+    @Test func aFolderNameCannotPassForAnother() throws {
+        let folder = "/Users/p/safe\nTrusted by you \u{202E}gpj\u{200B}"
+        let ask = try #require(ReadGrantAsk.parse(["id": "t1", "kind": "trust", "machine": "", "action": "trust", "folder": folder, "at": 5]))
+        let clean = "/Users/p/safe\\u{A}Trusted by you \\u{202E}gpj\\u{200B}"
+        #expect(ReadGrantAskStrings.lines(ask).first == clean)
+        #expect(ReadGrantAskStrings.confirm(ask) == "let agents work in " + clean)
+        #expect(ask.folder == folder, "the answer is about the folder itself")
+    }
+
     @Test func showsTheOldestAskAndHidesWhenNoneIsLeft() async {
         let fake = Fake()
         fake.asks = [Self.read("b", at: 20), Self.read("a", at: 10)]

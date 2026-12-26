@@ -41,7 +41,7 @@ afterAll(async () => {
 /// The other Mac: Trust there only asks, until `answer` is what the person there chose.
 function otherMac() {
   const sets: string[] = [];
-  let answer: "none" | "waits" | "allowed" | "declined" = "none";
+  let answer: "none" | "waits" | "allowed" | "declined" | "quiet" = "none";
   return {
     sets,
     answers: (next: typeof answer) => (answer = next),
@@ -52,6 +52,8 @@ function otherMac() {
           : { cwd, level: "unknown", decided: false, ...(answer === "waits" ? { asked: true } : {}) },
       set: async (cwd: string, level: string) => {
         sets.push(level);
+        // The person there chose Not Now a moment ago: they are not asked again yet.
+        if (answer === "quiet") throw Object.assign(new Error("trust.declined: no"), { reason: "trust.declined" });
         answer = "waits";
         return { cwd, level: "unknown", asked: true };
       },
@@ -125,6 +127,19 @@ test("Not Now at the other Mac brings the question back and says why", async () 
   mac.answers("allowed");
   await readsPass();
   expect(sent()).toBe(1);
+});
+
+test("Trust again soon after a Not Now says when the other Mac can be asked", async () => {
+  const mac = otherMac();
+  await act(async () => root.render(<Pane key="quiet" mac={mac} cwd="/far/quiet" />));
+  await act(async () => {
+    shown!.refused(Object.assign(new Error("untrusted"), { reason: "trust.pending", cwd: "/far/quiet" }), () => {});
+  });
+  mac.answers("quiet");
+  await act(async () => button()!.click());
+  expect(shown!.ask?.state).toBe("failed");
+  expect(shown!.trusted).toBe(false);
+  expect(host.textContent).toContain("You can ask there again in an hour");
 });
 
 test("a chat opened while the question is out shows that it waits", async () => {
