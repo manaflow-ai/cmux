@@ -82,7 +82,7 @@ test("a session start sent into a link that died goes again when the machine lin
     fourth.hello();
     expect(fourth.starts()).toEqual([]);
     // What the plane has of this machine's messages, said on each hello.
-    expect(fourth.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["e1", 1] });
+    expect(fourth.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["e1", 1], terms: {} });
   } finally {
     app.stop();
     removeDir(dataDir);
@@ -160,7 +160,7 @@ test("a plane that restarted knows the last message it took from a machine, and 
     const b = fakeLink(c, machineId);
     b.hello();
     // The agent sends what came after 7 again, and nothing twice.
-    expect(b.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["ep", 7] });
+    expect(b.got.find((m) => m.op === "link.seq")).toEqual({ op: "link.seq", seq: ["ep", 7], terms: {} });
     b.say({ op: "session.event", sessionId: t.sessionId, ev: { t: "text", text: "a" }, seq: ["ep", 7] });
     b.say({ op: "session.event", sessionId: t.sessionId, ev: { t: "text", text: "b" }, seq: ["ep", 8] });
     expect(c.events(t.id).filter((e) => e.ev.t === "text")).toHaveLength(2);
