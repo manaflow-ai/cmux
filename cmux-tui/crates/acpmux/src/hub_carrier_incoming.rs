@@ -4,7 +4,7 @@ use super::*;
 
 /// How long the close of a circuit this machine ends may take.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
-/// How long a circuit past its machine's limit has to read why: a round trip.
+/// How long a circuit that gets no place has to read why: a round trip.
 const REFUSE_WAIT: Duration = Duration::from_secs(1);
 
 impl Incoming {
@@ -220,6 +220,17 @@ impl Incoming {
             return;
         };
         let from = Some(base64::engine::general_purpose::STANDARD.encode(key));
+        if self.carrier.target_only(&key) {
+            tracing::warn!(
+                target: "audit",
+                peer = ?peer,
+                via = %via,
+                key = %accepted.grant.device_id,
+                "hub carrier: a circuit was refused: its machine is target only"
+            );
+            self.refuse(Arc::new(accepted.link), target_only::refusal()).await;
+            return;
+        }
         if peer != NetworkPeer::Relay {
             // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
             // with the machine key that proved itself, beside the refused ones above.
@@ -239,7 +250,9 @@ impl Incoming {
                     "hub carrier: a circuit was refused: its machine holds {} already",
                     live::CIRCUITS_PER_MACHINE
                 );
-                self.refuse_busy(link).await;
+                let busy =
+                    "this machine holds as many circuits from the asking machine as it takes";
+                self.refuse(link, ServiceRefusal::new("service.busy", busy)).await;
                 return;
             }
         };
@@ -262,13 +275,9 @@ impl Incoming {
         }
     }
 
-    /// End a circuit past its machine's limit. It is told why without a wait for what it is for;
-    /// then it has one round trip, as its own hello may still be on the way.
-    async fn refuse_busy(&self, link: Arc<dyn FrameLink>) {
-        let refusal = ServiceRefusal::new(
-            "service.busy",
-            "this machine holds as many circuits from the asking machine as it takes",
-        );
+    /// End a circuit that gets no place. It is told why without a wait for what it is for; then
+    /// it has one round trip, as its own hello may still be on the way.
+    async fn refuse(&self, link: Arc<dyn FrameLink>, refusal: ServiceRefusal) {
         let refuse = async {
             if link.send(service_answer(&Err(refusal))).await.is_ok() {
                 let _ = link.receive().await;
