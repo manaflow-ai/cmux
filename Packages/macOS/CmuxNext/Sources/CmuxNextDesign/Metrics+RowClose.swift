@@ -43,7 +43,7 @@ public extension Metrics {
         let row = rowHeight ?? (isActive ? chromeRowHeight : (tokens.tokens["browserRowHeight"].map { CGFloat($0) } ?? chromeRowHeight))
         let controlSide = rowControlSize(rowHeight: row)
         let optical = isActive ? activeRowGlyphOpticalSide(tokens: tokens) : presetRowGlyphOpticalSide(tokens: tokens)
-        let ratio = rowPinInkRatio
+        let ratio = RowPinInk.share(at: RowPinInk.side(tokens: tokens, isActive: isActive))
         let side = ratio > 0 ? optical / ratio : optical
         return min(controlSide, max(.iconFloor, (side * 2).rounded() / 2))
     }
@@ -77,35 +77,4 @@ public extension Metrics {
         let ink = tokens.tokens["sidebarGlyphInk"].map { CGFloat($0) } ?? tabIcon * 11 / 16
         return (ink * 2).rounded() / 2
     }
-
-    /// Ink extent of `.statePinned` (`.solid`) as a share of its image box, measured once with the same alpha
-    /// threshold (64/255) and aspect fit (`max(height, width / 1.25)`) as `SidebarGlyphInk` / `SidebarOpticalGlyph`.
-    @MainActor private static let rowPinInkRatio: CGFloat = {
-        let probe: CGFloat = 32
-        let scale: CGFloat = 4
-        let pixels = Int((probe * scale).rounded(.up))
-        let image = NSImage.icon(.statePinned, size: probe, style: .solid)
-        guard pixels > 0,
-              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return 1 }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(pixels), height: CGFloat(pixels)))
-        NSGraphicsContext.restoreGraphicsState()
-        guard let data = context.data else { return 1 }
-        let bytes = data.bindMemory(to: UInt8.self, capacity: pixels * pixels * 4)
-        var minX = pixels, minY = pixels, maxX = -1, maxY = -1
-        for y in 0..<pixels {
-            for x in 0..<pixels where bytes[(y * pixels + x) * 4 + 3] >= 64 {
-                minX = min(minX, x); maxX = max(maxX, x)
-                minY = min(minY, y); maxY = max(maxY, y)
-            }
-        }
-        guard maxX >= minX, maxY >= minY else { return 1 }
-        let inkW = CGFloat(maxX - minX + 1) / scale
-        let inkH = CGFloat(maxY - minY + 1) / scale
-        let fitted = max(inkH, inkW / 1.25)
-        return fitted > 0 ? fitted / probe : 1
-    }()
 }
