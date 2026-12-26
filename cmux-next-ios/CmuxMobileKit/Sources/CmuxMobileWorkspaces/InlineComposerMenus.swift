@@ -253,9 +253,11 @@ struct InlineComposerPlaceModel: Equatable {
     struct Mac: Equatable, Hashable {
         var id: String
         var name: String
+        /// Why it can't take a task now ("Offline"); nil when it can.
+        var unavailable: String?
     }
 
-    /// The Macs to pick from: none when there is only one.
+    /// The team's Macs, the ones that can start a task first; empty only with no Mac on the team.
     var macs: [Mac]
     var mac: Mac?
     var folders: [String]
@@ -269,14 +271,32 @@ struct InlineComposerPlaceModel: Equatable {
     }
 }
 
-/// The Mac chip (when the team has several) and the folder chip, above the card.
+/// The words for `TaskMacUnavailable`, drawn by the device picker, which offers another Mac beside them.
+enum TaskMacStateText {
+    /// In a few words ("Offline · Asleep"). No last-seen time: it would change an open menu as the clock moves.
+    static func words(_ state: TaskMacUnavailable) -> String {
+        if state == .noAgents {
+            return String(localized: "workspaces.inlineComposer.mac.noAgents", defaultValue: "No agents set up", bundle: .module)
+        }
+        if state == .notConnected {
+            return String(localized: "workspaces.inlineComposer.mac.notConnected", defaultValue: "Not connected", bundle: .module)
+        }
+        let offline = String(localized: "workspaces.inlineComposer.mac.offline", defaultValue: "Offline", bundle: .module)
+        return state.offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
+    }
+}
+
+/// The folder chip and then the device picker, above the card.
 struct InlineComposerPlaceMenus: View, Equatable {
     let model: InlineComposerPlaceModel
+    /// A start is on its way: neither menu opens. Set on each menu, never around this view, where it
+    /// would be outside what `==` skips.
+    var sending = false
     var probe = "inline"
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
+        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.sending == rhs.sending && lhs.probe == rhs.probe
     }
 
     #if DEBUG
@@ -291,23 +311,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
         #endif
         // A plain row, not a horizontal scroll view: chips truncate their names instead.
         HStack(spacing: 8) {
-            if !model.macs.isEmpty, let mac = model.mac {
-                Menu {
-                    #if DEBUG
-                    let _ = MenuBuildProbe.built("\(probe).mac")
-                    #endif
-                    Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
-                        ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
-                            Text(option.name).tag(option.id)
-                        }
-                    }
-                } label: {
-                    InlineComposerChip(title: mac.name, systemImage: "laptopcomputer")
-                }
-                .accessibilityLabel("Mac, \(mac.name)")
-                .accessibilityIdentifier("workspaces.inlineComposer.mac")
-            }
-            if model.mac != nil {
+            if let mac = model.mac, mac.unavailable == nil {
                 let name = model.folder.map(WorkspaceComposeButton.folderName)
                 // The Mac's recent folders, and Browse Folders… for any other one: its Use This
                 // Folder button hands the folder back here (`MacFolderPrompts.choose`).
@@ -331,13 +335,45 @@ struct InlineComposerPlaceMenus: View, Equatable {
                     InlineComposerChip(title: name ?? "Choose a folder", systemImage: "folder")
                 }
                 .menuOrder(.fixed)
-                .disabled(model.folders.isEmpty && !model.browses)
+                .disabled(sending || (model.folders.isEmpty && !model.browses))
                 .accessibilityLabel("Folder, \(name ?? "none")")
                 .accessibilityIdentifier("workspaces.inlineComposer.folder")
+            }
+            // After the folder (Aziz, 2026-12-24).
+            if !model.macs.isEmpty {
+                macMenu
             }
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The device picker: every Mac of the team, the task's own checked. One that can't take a task
+    /// is listed with why ("Offline") and can't be picked.
+    private var macMenu: some View {
+        let name = model.mac?.name ?? String(localized: "workspaces.inlineComposer.mac.none", defaultValue: "Choose a Mac", bundle: .module)
+        let away = model.mac?.unavailable
+        return Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("\(probe).mac")
+            #endif
+            ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
+                // A toggle, not a picker's option: the row keeps its second line and its checkmark.
+                Toggle(isOn: Binding(get: { option.id == model.mac?.id }, set: { _ in actions.chooseMac(option.id) })) {
+                    Text(option.name)
+                    if let why = option.unavailable { Text(why) }
+                }
+                .disabled(option.unavailable != nil)
+                .accessibilityIdentifier("workspaces.inlineComposer.mac.\(option.id)")
+            }
+        } label: {
+            InlineComposerChip(title: away.map { "\(name) · \($0)" } ?? name,
+                               systemImage: away == nil ? "laptopcomputer" : "exclamationmark.triangle")
+        }
+        .menuOrder(.fixed)
+        .disabled(sending)
+        .accessibilityLabel(away.map { "Mac, \(name), \($0)" } ?? "Mac, \(name)")
+        .accessibilityIdentifier("workspaces.inlineComposer.mac")
     }
 }
 
