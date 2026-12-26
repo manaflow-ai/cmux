@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// Which reuse queue a transcript row's cell goes back to.
 ///

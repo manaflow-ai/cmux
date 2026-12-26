@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// Older history is read well before the reader reaches it: a page

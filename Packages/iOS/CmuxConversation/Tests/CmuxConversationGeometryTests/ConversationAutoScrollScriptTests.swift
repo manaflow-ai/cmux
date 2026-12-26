@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// The DEBUG lab's scripted scroll (`CMUX_UITEST_CONVERSATION_AUTOSCROLL`):
