@@ -134,13 +134,8 @@ final class SettingsPageProvider: PageProvider {
     func widen(_ key: String, _ id: String, reason: String, on: Bool, _ context: PageCallContext,
                _ write: @escaping @MainActor (String, Bool) async -> String?) async throws -> String? {
         if on { try requirePersonsGesture(context) }
-        let confirm: (@MainActor () async -> Bool)?
-        if let owner = ownerConfirm {
-            let confirmReason = reason
-            confirm = { @MainActor in await owner.authenticate(reason: confirmReason) }
-        } else {
-            confirm = nil
-        }
+        var confirm: (@MainActor () async -> Bool)?
+        if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: reason) } }
         return try await wideningGate.set("\(key) \(id)", on: on, confirm: confirm, refusal: Self.personOnly) { on, _ in
             return await write(id, on)
         }
@@ -491,8 +486,10 @@ final class SettingsPageProvider: PageProvider {
 
     /// SECURITY: a security setting (`descriptor` nil: Reset All) needs the person here (``PageCallContext/requirePerson(for:on:backs:refusal:gate:confirm:)``).
     func requirePerson(_ context: PageCallContext, for descriptor: SettingDescriptor? = nil) async throws {
+        var confirm: (@MainActor (String) async -> Bool)?
+        if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: $0) } }
         try await context.requirePerson(for: descriptor, on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly,
-                                        gate: wideningGate, confirm: ownerConfirm.map { owner in { await owner.authenticate(reason: $0) } })
+                                        gate: wideningGate, confirm: confirm)
     }
 
     static var personOnly: PageError { PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage) } // an agent's person-only op
