@@ -217,6 +217,23 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_a_pause_counts_how_its_signal_to_the_agent_went(self):
+        hold, failed = "cloud.pause.watchdog_hold", "cloud.pause.agent_signal"
+        said = ["ok", "ok", "no_unit", "denied", "Jane's words", ["ok"]]
+        holds = [event({"msg": hold, "machine": VM, "outcome": "held", "ms": 10, "guest": {"held": True, "agent_signal": w}})
+                 for w in said]
+        # A guest from before the word, and one that never answered.
+        holds += [event({"msg": hold, "outcome": "held", "guest": {"held": True}}), event({"msg": hold, "outcome": "failed"})]
+        lines = [event({"msg": failed, "machine": VM, "outcome": "denied"})]
+        for i, e in enumerate(holds + lines):
+            e["$metadata"]["id"] = f"n{i}"
+        self.assertTrue(logs.count_needle_ok(failed))
+        _, rows = logs.count_totals({hold: (holds, 1, 0), failed: (lines, 1, 0)}, 1)
+        self.assertEqual({(r["msg"], r["outcome"], r.get("agent_signal")): r["n"] for r in rows}, {
+            (hold, "held", "ok"): 2, (hold, "held", "no_unit"): 1, (hold, "held", "denied"): 1,
+            (hold, "held", "unknown"): 2, (hold, "held", None): 1, (hold, "failed", None): 1, (failed, "denied", None): 1})
+        self.assertNotRegex(json.dumps(rows), r"vm_|Jane|\"machine\"|\"guest\"")
+
     def test_a_plan_read_with_no_account_counts_its_teams_and_names_none(self):
         msg = "cloud.entitlement.no_stack_user"
         self.assertTrue(logs.count_needle_ok(msg))
@@ -654,10 +671,13 @@ class GuardTests(unittest.TestCase):
                          "totalMs": 70})
         odd = event({"event": "vm_create", "vmId": VM, "ok": True, "admission": "hunter2", "admitQueued": "7"})
         unavailable = event({"event": "vm_create_admission_unavailable", "vmId": VM})
+        limit = {"event": "vm_create_over_limit", "vmLimit": 20, "vmLive": 0, "heldCreates": 20, "overCreates": 19,
+                 "oldestHeldMin": 32}
         path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_create"})
         try:
             code, _, _, upload = run_main(["--from", "2026-11-26T19:30:30Z", "--from-event", path],
-                                          response={"result": {"events": {"events": [refused, odd, unavailable]}}})
+                                          response={"result": {"events": {"events": [refused, odd, unavailable,
+                                                                                         event({**limit, "vmId": VM})]}}})
         finally:
             os.unlink(path)
         self.assertEqual(code, 0)
@@ -668,6 +688,7 @@ class GuardTests(unittest.TestCase):
                        "totalMs": 70}, logs_kept)
         self.assertIn({"event": "vm_create", "ok": True}, logs_kept)
         self.assertIn({"event": "vm_create_admission_unavailable"}, logs_kept)
+        self.assertIn(limit, logs_kept)
         text = json.dumps(rows)
         for leak in (VM, "hunter2"):
             self.assertNotIn(leak, text)
@@ -2036,6 +2057,13 @@ class CountTests(unittest.TestCase):
         fields, _ = logs.vm_log(f'level=WARN message="{msg}" state={VM} resend=12')
         self.assertEqual(fields, {"msg": msg, "level": "warn"})
 
+    def test_vm_log_keeps_the_state_of_a_vm_the_provider_would_not_delete(self):
+        msg = "cmux-vm delete failed and the VM is still there"
+        for state, kept in (("stopped", "stopped"), (VM, "other")):
+            fields, why = logs.vm_log(f'level=WARN message="{msg}" state={state} status=500 vmId={VM}')
+            self.assertIsNone(why)
+            self.assertEqual(fields, {"msg": msg, "level": "warn", "status": 500, "state": kept})
+
     def test_gaps_keeps_each_machines_pauses_and_wakes_with_no_id(self):
         def ev(ms, msg, machine, eid, **extra):
             e = event({"msg": msg, "team": TEAM, "machine": machine, **extra}, status=200)
@@ -2072,6 +2100,153 @@ class CountTests(unittest.TestCase):
         self.assertEqual([r["e"] for r in rows], ["0p 19F 30i 14F 1f", "0p"])
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
+
+    def after(self, lines, without="", days_since=3, ident="after", asked=None):
+        """What `after` (or `ident`) publishes for `lines`: (minute, team, message and fields)."""
+        evs = []
+        for i, (minute, team, log) in enumerate(lines):
+            e = event({**log, "team": team}, status=200)
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"a{i}"
+            evs.append(e)
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            if asked is not None:
+                asked.add((service, needle))
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": ident, "needles": ident, "days": "3", "without_teams": without,
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.object(logs.time, "time", return_value=self.T0 / 1000 + days_since * 86_400), \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                self.assertEqual(logs.main(), 0)
+        finally:
+            os.unlink(path)
+        _, header, rows = up.call_args.args
+        return header, rows
+
+    NO_ACCOUNT = {"msg": "vm api tenant not ready", "code": "platform.machines_off"}
+    NO_ANSWER = {"msg": "vm api tenant not ready", "code": "timeout"}
+
+    def test_after_says_how_many_teams_had_a_machine_later_and_names_none(self):
+        no, slow = self.NO_ACCOUNT, self.NO_ANSWER
+        made = {"msg": "workspace_machine.ensure", "machine": VM, "state": "running"}
+        create = {"msg": "platform machine call", "op": "create"}
+        soon, day, late, never, before, new = (f"team_{c * 20}" for c in "abcdef")
+        header, rows = self.after([
+            (60, soon, no), (65, soon, made),
+            (60, day, no), (61, day, no), (60 + 600, day, {**create, "ok": True, "id": VM}),
+            (60, late, no), (60 + 1_500, late, {"msg": "cloud.spare.claimed", "machine": VM}),
+            # A refused create, another call that worked, or a machine that failed while it started is no machine.
+            (60, never, no), (62, never, {**create, "ok": False, "code": "cloud.platform.provision_failed"}),
+            (63, never, {"msg": "platform machine call", "op": "destroy", "ok": True}),
+            (64, never, {**made, "state": "failed"}),
+            (10, before, made), (60, before, slow), (3 * 1_440 - 60, new, no)])
+        self.assertEqual((header["id_kind"], header["teams"]), ("after", 6))
+        self.assertEqual(header["teams_by_cause"], {"no_account": 5, "timeout": 1})
+        self.assertEqual(rows, [
+            {"first_day": "2026-11-23", "cause": "no_account", "teams": 4, "lines": 5, "had_one_before": 0,
+             "tried_once": 3, "reads_cut": 0, "placed": {"no_placement": 5},
+             "within_10_min": 1, "within_a_day": 1, "later": 1, "never": 1},
+            {"first_day": "2026-11-23", "cause": "timeout", "teams": 1, "lines": 1, "had_one_before": 1,
+             "tried_once": 1, "reads_cut": 0, "placed": {"no_placement": 1}, "never": 1},
+            {"first_day": "2026-11-25", "cause": "no_account", "teams": 1, "lines": 1, "had_one_before": 0,
+             "tried_once": 1, "reads_cut": 0, "placed": {"no_placement": 1}, "not_yet": 1}])
+        self.assertEqual(header["by_hour"], [
+            {"hour": "2026-11-23T01Z", "cause": "no_account", "lines": 5, "teams": 4},
+            {"hour": "2026-11-23T01Z", "cause": "timeout", "lines": 1, "teams": 1},
+            {"hour": "2026-11-25T23Z", "cause": "no_account", "lines": 1, "teams": 1}])
+        said = json.dumps(rows) + json.dumps(header)
+        for team in (soon, day, late, never, before, new, VM):
+            self.assertNotIn(team, said)
+            self.assertNotIn(logs.base.tag(team), said)
+
+    def test_after_groups_by_the_lines_own_reason_and_leaves_our_own_teams_out(self):
+        theirs, ours = "team_" + "a" * 20, "team_" + "b" * 20
+        line = {**self.NO_ACCOUNT, "reason": "no_record"}
+        header, rows = self.after([(60, theirs, line), (61, ours, line)], without=ours)
+        self.assertEqual([(r["cause"], r["teams"], r["never"]) for r in rows], [("no_record", 1, 1)])
+        self.assertEqual((header["without_teams"], header["events_left_out"]), (1, 1))
+
+    def test_after_says_what_placement_chose_and_a_paused_machine_is_not_never(self):
+        a, b = "team_" + "a" * 20, "team_" + "b" * 20
+        placed = {"msg": "machine placement", "providers": [], "skipped": [], "eligible": 1, "admitted": "admit"}
+        _, rows = self.after([
+            (60, a, self.NO_ANSWER), (60.1, a, {**placed, "chosen": "freestyle"}),
+            (70, a, self.NO_ANSWER), (70.2, a, {**placed, "chosen": None, "admitted": "queue"}),
+            (80, a, self.NO_ANSWER), (82, a, {**placed, "chosen": "freestyle"}),
+            (80, b, self.NO_ANSWER), (400, b, {"msg": "cloud.machine.pausing_told", "machine": VM})])
+        self.assertEqual(rows[0]["placed"], {"freestyle": 1, "none": 1, "no_placement": 2})
+        self.assertEqual((rows[0]["never"], rows[0]["had_one_paused_later"]), (1, 1))
+
+    def test_after_says_how_the_busiest_team_asks_and_when_a_read_was_cut(self):
+        a, b = "team_" + "a" * 20, "team_" + "b" * 20
+        lines = [(60 + 5 * i, a, self.NO_ACCOUNT) for i in range(25)] + [(60, b, self.NO_ANSWER)]
+        with patch.object(logs, "fetch_split", side_effect=lambda read, x, y, n: (read(x, y, n)[0], 1, 1)):
+            header, rows = self.after(lines)
+        self.assertEqual(header["busiest"][0], {
+            "cause": "no_account", "lines": 25, "first": "2026-11-23T01:00Z", "last": "2026-11-23T03:00Z",
+            "hours_with_lines": 3, "hours_of_day": 3, "wait_s_p10_p50_p90": [300, 300, 300], "end": "never"})
+        self.assertGreater(header["reads_cut"], 0)
+        self.assertEqual({r["reads_cut"] for r in rows}, {header["reads_cut"]})
+
+    def test_cause_counts_why_cmux_api_gives_no_account_and_prints_no_sentence(self):
+        a, b, ours = ("team_" + c * 20 for c in "abc")
+        msg = {"msg": "personal vm api tenant not ready", "status": "unavailable"}
+        many = {**msg, "reason": "Stack team has 2 members, not only the owner"}
+        failed = {**msg, "status": "pending", "reason": "Stack call failed: TypeError: secret words",
+                  "stack": {"call": "members", "status": 429, "code": "SOME_CODE"}}
+        asked = set()
+        header, rows = self.after(
+            [(60, a, failed), (61, a, many), (62, a, many), (63, a, many), (1_500, b, {**msg, "reason": "a new sentence"}),
+             (70, ours, many)], without=ours, ident="cause", asked=asked)
+        self.assertEqual(asked, {("cmux-api", "personal vm api tenant not ready")})
+        self.assertEqual(rows, [
+            {"day": "2026-11-23", "cause": "call_failed.members.429", "status": "pending", "lines": 1, "teams": 1},
+            {"day": "2026-11-23", "cause": "more_members", "status": "unavailable", "lines": 3, "teams": 1},
+            {"day": "2026-11-24", "cause": "unlisted", "status": "unavailable", "lines": 1, "teams": 1}])
+        self.assertEqual((header["id_kind"], header["teams"], header["events_left_out"]), ("cause", 2, 1))
+        self.assertEqual(header["busiest"][0], {
+            "lines": 4, "first": "2026-11-23T01:00Z", "last": "2026-11-23T01:03Z", "hours_with_lines": 1,
+            "hours_of_day": 1, "wait_s_p10_p50_p90": [60, 60, 60],
+            "causes": [{"cause": "call_failed.members.429", "lines": 1, "first": "2026-11-23T01:00Z",
+                        "last": "2026-11-23T01:00Z"},
+                       {"cause": "more_members", "lines": 3, "first": "2026-11-23T01:01Z",
+                        "last": "2026-11-23T01:03Z"}]})
+        said = json.dumps(rows) + json.dumps(header)
+        for word in (a, b, ours, logs.base.tag(a), "secret", "sentence", "SOME_CODE"):
+            self.assertNotIn(word, said)
+
+    def test_cause_names_every_reason_the_api_writes(self):
+        word = lambda reason: logs.cause_word({"reason": reason})
+        self.assertEqual([word(f"Stack team has {n} members, not only the owner") for n in (0, 1, 2, 12)],
+                         ["no_members", "other_member", "more_members", "more_members"])
+        self.assertEqual(word("3 Stack teams carry this marker"), "marker_twice")
+        for start, name in logs.CAUSE_WORDS:
+            self.assertEqual(word(start), name)
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "../../backend/apps/api/src/team-vm-api-personal.ts")
+        with open(source) as f:
+            text = f.read()
+        written = re.findall(r'no\("(?:pending|unavailable)", (?:deps\.allowCreate \? )?["`]([^"`]+)["`]', text)
+        self.assertGreater(len(written), 10)
+        for reason in written:
+            self.assertNotEqual(word(re.sub(r"\$\{[^}]*\}", "2", reason)), "unlisted", reason)
+
+    def test_cause_reads_only_beside_a_platform_worker(self):
+        for service, needles in ((PROD, "vm_x"), ("cmux-platform-development", "cause"), ("cmux-vm-production", "cause")):
+            path = event_file({"service": service, "id": "cause", "needles": needles, "days": "1"})
+            try:
+                with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                        patch("sys.argv", ["x", "--from-event", path]), self.assertRaises(SystemExit):
+                    logs.main()
+            finally:
+                os.unlink(path)
 
     def unasked(self, lines, without=""):
         """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""

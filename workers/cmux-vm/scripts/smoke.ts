@@ -22,8 +22,10 @@
  * limited to role=chief VMs and to that team, cx-b4h.13) it checks: 401
  * without X-Cmux-Team-Id, 403 for a VM without role=chief, 404 on the smoke
  * tenant's VM, then create role=chief, exec, pause and delete by exact id.
+ * Before that create it clears what earlier service smokes left (smoke-leftovers.ts).
  */
 import { retryWhileQueueFull } from "./create-retry.ts";
+import { clearLeftovers, type Machine } from "./smoke-leftovers.ts";
 const base = process.env["CMUX_VM_SMOKE_URL"];
 const key = process.env["CMUX_VM_SMOKE_API_KEY"];
 // Production has no tenant smoke key: there the smoke runs the service leg alone (on a dev/test team).
@@ -170,6 +172,13 @@ try {
       const foreign = await call("GET", `/v1/vms/${vmId}`, undefined, asService.headers, serviceKey);
       expectStatus("service GET the smoke tenant's VM", foreign.status, 404, foreign.body);
     }
+
+    // Before the create: a team at its limit refuses it, and the list is what clears rows of machines already gone.
+    const before = await call("GET", "/v1/vms", undefined, asService.headers, serviceKey);
+    expectStatus("service list before the create", before.status, 200, before.body);
+    const machines = field(before.body, "items");
+    if (!Array.isArray(machines)) throw new Error("service list has no items");
+    await clearLeftovers(machines as ReadonlyArray<Machine>, (id) => call("DELETE", `/v1/vms/${id}`, undefined, asService.headers, serviceKey));
 
     const chief = await retryWhileQueueFull(() => call(
       "POST",

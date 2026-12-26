@@ -18,7 +18,7 @@ import type {
   TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { TYPED_MS, newId, PROTOCOL_VERSION } from "@cloud-ts/protocol";
+import { TYPED_MS, newId, speaksProtocol } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
@@ -30,6 +30,7 @@ import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
+type LinkWaiter = { res: (l: Link) => void; rej: (e: Error) => void };
 type Link = {
   send(m: ToMachine): void;
   sendBin?(frame: Uint8Array): void;
@@ -86,6 +87,9 @@ type TermOwner = {
   /** Its client's connection was lost and may come back: until when it waits, and what the client is told then. */
   waits?: TermWait;
 };
+
+/** Closed terminals whose exit may still come: a shell asked for again meanwhile sends none, and its name stays. */
+const TERMS_CLOSED_MAX = 200;
 
 const unmet = () => {
   let said!: () => void;
@@ -340,7 +344,7 @@ export class Control {
   private links = new Map<string, Link>();
   /** Each machine's harnesses as it last reported them, kept while it sleeps (its link gone) until it is deleted. */
   private lastHarnesses = new Map<string, HarnessInfo[]>();
-  private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
+  private linkWaiters = new Map<string, LinkWaiter[]>();
   /**
    * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
    * that restarted while a machine's link was down still knows what it has, so the agent sends the rest again
@@ -375,6 +379,8 @@ export class Control {
   /** Machines a new thread's start is waiting for: their wake is that start's (`marks.path`), not a resume sample. */
   private placing = new Set<string>();
   private termOwners = new Map<string, TermOwner>();
+  /** The asks (`term.open`'s `as`) whose terminal was closed since: their exit is news to nobody, whoever has the id by then. */
+  private termsClosed = new Set<string>();
   private holdSweep: (() => void) | null = null;
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
@@ -973,7 +979,7 @@ export class Control {
    * A failed resume before any hello rejects; one after it is the caller's to handle.
    */
   private async helloOrResume(machineId: string, resuming: Promise<void>): Promise<"linked" | "resumed"> {
-    let waiter!: { res: (l: Link) => void; rej: (e: Error) => void };
+    let waiter!: LinkWaiter;
     const hello = new Promise<"linked">((res) => (waiter = { res: () => res("linked"), rej: () => {} }));
     const arr = this.linkWaiters.get(machineId) ?? [];
     arr.push(waiter);
@@ -981,10 +987,14 @@ export class Control {
     try {
       return await Promise.race([resuming.then(() => "resumed" as const), hello]);
     } finally {
-      const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
-      if (left?.length) this.linkWaiters.set(machineId, left);
-      else if (left) this.linkWaiters.delete(machineId);
+      this.dropLinkWaiter(machineId, waiter);
     }
+  }
+
+  private dropLinkWaiter(machineId: string, waiter: LinkWaiter) {
+    const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
+    if (left?.length) this.linkWaiters.set(machineId, left);
+    else if (left) this.linkWaiters.delete(machineId);
   }
 
   // ---------- resume samples ----------
@@ -1270,7 +1280,8 @@ export class Control {
     const from = this.spareClock.now();
     let drop = () => {};
     const over = (ms: number) => new Promise<undefined>((res) => (drop = this.spareClock.after(ms, () => res(undefined))));
-    const linked = this.startLink(m.id);
+    const waiting = new AbortController();
+    const linked = this.startLink(m.id, waiting.signal);
     linked.catch(() => {});
     let why: string;
     try {
@@ -1287,6 +1298,8 @@ export class Control {
     } finally {
       drop();
     }
+    // Deletion can wait on the provider. This placement no longer needs a hello, but other callers still might.
+    waiting.abort();
     this.placing.delete(m.id);
     if (this.machines.get(m.id) === m) this.silent.add(m.id);
     this.log(`spare ${m.id} ${why}: another machine is taken`);
@@ -1459,6 +1472,10 @@ export class Control {
   }
 
   waitLink(machineId: string): Promise<Link> {
+    return this.linkOrWait(machineId);
+  }
+
+  private linkOrWait(machineId: string, signal?: AbortSignal): Promise<Link> {
     const l = this.links.get(machineId);
     if (l) return this.linkQuiet(machineId, l) ? this.probed(machineId, l) : Promise.resolve(l);
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
@@ -1468,8 +1485,13 @@ export class Control {
     this.wakeUnlinked(machineId);
     return new Promise((res, rej) => {
       const arr = this.linkWaiters.get(machineId) ?? [];
-      arr.push({ res, rej });
+      const waiter = { res, rej };
+      arr.push(waiter);
       this.linkWaiters.set(machineId, arr);
+      signal?.addEventListener("abort", () => {
+        this.dropLinkWaiter(machineId, waiter);
+        rej(signal.reason);
+      }, { once: true });
     });
   }
 
@@ -1561,7 +1583,7 @@ export class Control {
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
         link.build = msg.build;
-        link.makesRoom = msg.makesRoom === true && msg.version === PROTOCOL_VERSION;
+        link.makesRoom = msg.makesRoom === true && speaksProtocol(msg.version);
         this.agentSeen(msg);
         if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
         this.dropOlder(machineId);
@@ -1614,6 +1636,7 @@ export class Control {
       }
       case "term.data":
       case "term.exit": {
+        if (msg.op === "term.exit" && msg.as && this.termsClosed.delete(msg.as)) return;
         const owner = this.termOwners.get(msg.termId);
         const nothingHeard = !!owner?.open;
         if (owner?.open) owner.open = undefined;
@@ -1638,7 +1661,7 @@ export class Control {
         if (!owner) return;
         // The machine has met this viewer now. One that has not, when the terminal is asked for again, has a new shell.
         if (owner.reopen?.op === "term.open" && owner.reopen.typed?.w === msg.w && msg.at !== null) owner.reopen.typed.known = true;
-        owner.sub.send(msg);
+        owner.sub.send({ ...msg, repeats: true });
         return;
       }
       case "term.have":
@@ -2142,10 +2165,10 @@ export class Control {
   }
 
   /** `waitLink` for a new thread's start: a wake it asks for is the start's own time, not a resume sample. */
-  private async startLink(machineId: string): Promise<Link> {
+  private async startLink(machineId: string, signal?: AbortSignal): Promise<Link> {
     this.placing.add(machineId);
     try {
-      return await this.waitLink(machineId);
+      return await this.linkOrWait(machineId, signal);
     } finally {
       this.placing.delete(machineId);
     }
@@ -2720,7 +2743,7 @@ export class Control {
   private termAsk(machineId: string, a: TermAsk & { termId: string; typed?: TypedFrom }): ToMachine {
     const t = a.threadId ? this.threads.get(a.threadId) : undefined;
     const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    return { op: "term.open", termId: a.termId, cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
+    return { op: "term.open", termId: a.termId, as: newId("ask"), cols: a.cols, rows: a.rows, ...place, ...(a.typed ? { typed: { ...a.typed } } : {}) };
   }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that
@@ -2729,6 +2752,13 @@ export class Control {
    */
   termInput(termId: string, data: string, typed?: TypedAt, wake = true) {
     const o = wake ? undefined : this.termOwners.get(termId);
+    if (o && !o.queue && typed) {
+      // Sent again, and nobody typed it now: only a machine that is awake gets it. Nothing is kept for later: its viewer
+      // sends it once more, as long as it may still be typed.
+      const l = this.links.get(o.machineId);
+      if (l && !o.behind && this.machines.get(o.machineId)?.state !== "paused" && !this.linkQuiet(o.machineId, l)) this.termDeliver(o, l, [{ op: "term.input", termId, data, typed }]);
+      return;
+    }
     if (o && !o.queue) return this.sendAwake(o.machineId, `keys ${termId}`, (link) => this.termOwners.get(termId) === o && this.termDeliver(o, link, [{ op: "term.input", termId, data }]));
     if (!typed) return this.termSend(termId, { op: "term.input", termId, data }, data.length);
     this.termSend(termId, { op: "term.input", termId, data, typed }, data.length, Date.now() - typed.age);
@@ -2768,6 +2798,10 @@ export class Control {
     if (!o) return;
     this.termForget(termId, o);
     if (o.waits?.exited) return;
+    if (o.reopen?.op === "term.open" && o.reopen.as) {
+      this.termsClosed.add(o.reopen.as);
+      if (this.termsClosed.size > TERMS_CLOSED_MAX) this.termsClosed.delete(this.termsClosed.keys().next().value!);
+    }
     // While its machine is asked for, the link in hand may be a paused machine's: the close goes when it answers.
     if (o.queue) o.closed = true;
     else this.links.get(o.machineId)?.send({ op: "term.close", termId });

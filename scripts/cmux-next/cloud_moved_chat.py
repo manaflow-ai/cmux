@@ -27,6 +27,17 @@ SEND_S = 300
 MOVE_S = 900
 
 
+# A DEV app runs the acpmux this names instead of its own (AcpmuxEnvironment+DebugOverride.swift). acpmux offers Cloud
+# only with cmux-cloud-v2-bridge beside it, and that is in the app's bin, not beside the job's fresh build.
+OTHER_ACPMUX = "CMUX_NEXT_ACPMUX_BIN"
+BRIDGE = "cmux-cloud-v2-bridge"
+
+
+def app_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` for an app that runs the acpmux it was built with, as a person's app does."""
+    return {key: value for key, value in env.items() if key != OTHER_ACPMUX}
+
+
 def stub_home(*words: str) -> tuple[int, str, str]:
     done = subprocess.run([sys.executable, "-I", str(STUB_HOME), *words], capture_output=True, text=True, timeout=120)
     return done.returncode, done.stdout, done.stderr
@@ -107,6 +118,8 @@ class MovedChat:
         if not self.step("chat here", answer, answer[0] == 0 and bool(session) and
                          find(body, "reply").strip() == f"here-{nonce}", started, session_id=session or None):
             return "fail: the chat gave no reply on this computer"
+        if refused := self.offers_cloud():
+            return refused
 
         started = time.monotonic()
         answer = self.cmux("chat", "move", session, "--on", "cloud", "--json", timeout=MOVE_S)
@@ -149,6 +162,20 @@ class MovedChat:
                     why=None if works else (self.why(err, out) or None),
                     elapsed_ms=round((time.monotonic() - started) * 1000))
         return "pass"
+
+    def offers_cloud(self) -> str:
+        """Which acpmux answers here, and whether the bridge that lets it offer Cloud lies beside it. Empty when so."""
+        started = time.monotonic()
+        answer = self.cmux("acp", "--json", "daemon", "status", timeout=60)
+        status = last_json(answer[1])
+        exe = find(status, "exe")
+        there = bool(exe) and os.access(Path(exe).parent / BRIDGE, os.X_OK)
+        if answer[0] == 0 and not there:
+            answer = (1, answer[1], f"{exe or 'an unnamed acpmux'} has no {BRIDGE} beside it")
+        if self.step("the acpmux that moves the chat", answer, there, started, exe=exe or None,
+                     build=find(status, "build") or None, bridge_beside_it=there):
+            return ""
+        return f"fail: the app's acpmux can't offer Cloud ({exe or 'none answered'}; no {BRIDGE} beside it)"
 
     def close(self) -> None:
         """Stops the stub this run started here."""

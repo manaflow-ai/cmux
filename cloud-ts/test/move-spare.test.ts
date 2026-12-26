@@ -189,7 +189,10 @@ test("a start that is refused takes no spare, and one that fails on its machine 
   expect((await c.ready()).machineId).toBe(spare.id);
   const ask = app.control.ctx.requestMachine;
   app.control.ctx.requestMachine = (async () => Promise.reject(new Error("the machine did not answer"))) as never;
-  await expect(c.move(spare.id)).rejects.toThrow("the machine did not answer");
+  const silent = await c.move(spare.id).then(() => null, (e) => e); // prettier-ignore
+  expect(silent.message).toContain("the machine did not answer");
+  // It names the machine it leaves behind: the move's own check could not, and one stayed on for hours a day.
+  expect(silent.refusal?.details).toEqual({ machineId: spare.id });
   app.control.ctx.requestMachine = ask;
   expect(taken()).toEqual([spare.id]);
   expect((await c.ready()).machineId).toBe(spare.id);
