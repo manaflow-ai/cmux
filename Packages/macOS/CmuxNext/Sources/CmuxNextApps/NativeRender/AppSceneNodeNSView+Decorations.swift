@@ -162,7 +162,7 @@ extension AppSceneNodeNSView {
         let target = space.transform(scale: parts.scale, degrees: parts.degrees, offset: parts.offset)
         if !CATransform3DEqualToTransform(layer.transform, target) {
             let from = appliedTransform
-            withoutActions { layer.transform = target }
+            place(layer, at: target)
             // From the old value's parts, so a resize alone never animates.
             if let from, from != parts { animateTransform(layer, from: from, to: parts, in: space) }
         }
@@ -175,7 +175,14 @@ extension AppSceneNodeNSView {
     func reassertTransform() {
         guard let layer, let parts = appliedTransform else { return }
         let target = SceneTransformSpace(layer: layer).transform(scale: parts.scale, degrees: parts.degrees, offset: parts.offset)
-        if !CATransform3DEqualToTransform(layer.transform, target) { withoutActions { layer.transform = target } }
+        if !CATransform3DEqualToTransform(layer.transform, target) { place(layer, at: target) }
+    }
+
+    /// Sets the node's own transform so that it stays when AppKit commits the layer.
+    private func place(_ layer: CALayer, at target: CATransform3D) {
+        withoutActions {
+            if let own = layer as? AppSceneNodeLayer { own.placed = target } else { layer.transform = target }
+        }
     }
 
     /// Animates the own transform from `from`'s parts to `to`'s, additively. Core Animation adds an
