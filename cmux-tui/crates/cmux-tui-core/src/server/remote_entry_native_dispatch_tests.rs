@@ -635,8 +635,10 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "update-tab-group",
     "wait-for",
     "ws-listen",
-    // The requests the build generates, which this contract did not read until 2026-12-25: refused
-    // before and refused now. None was decided one by one; the carrier takes one only by name.
+    // The requests the build generates, which this contract did not read until 2026-12-25. The
+    // carrier's own list takes none of them, and nobody has decided them one by one. An entry that
+    // admits chats answers `conversation-list`, `-snapshot`, `-history`, `-op` and `-typing` for
+    // the owner's own chats by its own path (`remote_relay::intercept`).
     "chief-inspect",
     "cloud-conversation-history",
     "cloud-conversation-live",
