@@ -1,12 +1,13 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy>=1.26", "pillow>=10"]
+# dependencies = []
 # ///
 """Linux vs Mac parity for the webview gallery: is a Linux render a faithful stand-in for the Mac?
 
 Pairs two gallery-matrix runner output folders (each holds results.json and the PNGs it names) by
-case id and engine, and compares each pair with shotdiff (scripts/ci/shotdiff.py, F1). The Linux
+case id and engine, and compares each pair with cmux-shotdiff (F1, cmux-tui/crates/cmux-shotdiff; the
+binary is $CMUX_SHOTDIFF, else cmux-shotdiff on PATH, else cmux-tui/target/release/cmux-shotdiff). The Linux
 side is the gallery CI render (Chromium, Playwright WebKit on Ubuntu); the Mac side is
 scripts/measure/gallery-mac-reference.sh on a fleet Mac (system Chrome, the engine CEF embeds, and
 Playwright WebKit, the engine WKWebView embeds). Engines pair as chromium<->chromium and
@@ -31,16 +32,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "ci"))
-import shotdiff  # noqa: E402  (scripts/ci/shotdiff.py)
-
+REPO = HERE.parent.parent
 DEFAULT_TOLERANCES = HERE / "parity-tolerances.json"
+SPEC_KEYS = ("channel_tolerance", "max_changed_ratio", "min_ssim", "min_tile_ssim", "scale", "ignore", "regions")
+
+
+class ShotdiffError(Exception):
+    pass
+
+
+def shotdiff_binary() -> str:
+    for candidate in (os.environ.get("CMUX_SHOTDIFF"), shutil.which("cmux-shotdiff"),
+                      str(REPO / "cmux-tui" / "target" / "release" / "cmux-shotdiff")):
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise ShotdiffError("cmux-shotdiff not found: set CMUX_SHOTDIFF, or build it with "
+                        "`cargo build --release -p cmux-shotdiff` in cmux-tui/")
+
+
+def shotdiff_compare(base: Path, head: Path, spec: dict[str, Any], diff_out: Path | None) -> dict[str, Any]:
+    """One cmux-shotdiff compare; returns its cmux-shotdiff.verdict/v1 JSON. Exit 0 pass, 1 fail, 2 error."""
+    unknown = sorted(set(spec) - set(SPEC_KEYS))
+    if unknown:
+        raise ShotdiffError(f"not cmux-shotdiff spec keys: {', '.join(unknown)}")
+    with tempfile.TemporaryDirectory(prefix="parity-") as scratch:
+        spec_path, verdict_path = Path(scratch) / "spec.json", Path(scratch) / "verdict.json"
+        spec_path.write_text(json.dumps(spec))
+        command = [shotdiff_binary(), "compare", str(base), str(head), "--spec", str(spec_path), "--json", str(verdict_path)]
+        if diff_out:
+            command += ["--diff", str(diff_out)]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        if done.returncode not in (0, 1) or not verdict_path.is_file():
+            raise ShotdiffError(f"cmux-shotdiff exited {done.returncode}: {(done.stderr or done.stdout).strip()[:300]}")
+        return json.loads(verdict_path.read_text())
 
 
 def load_results(folder: Path) -> dict[tuple[str, str], dict[str, Any]]:
@@ -64,6 +98,7 @@ def spec_for(entry: str, tolerances: dict[str, Any]) -> tuple[dict[str, Any], bo
     own = tolerances.get("entries", {}).get(entry, {})
     mac_only = bool(own.get("mac_only"))
     spec.update({key: value for key, value in own.items() if key not in ("mac_only", "why")})
+    spec.pop("_comment", None)
     return spec, mac_only
 
 
@@ -79,9 +114,17 @@ def compare_pair(linux_dir: Path, mac_dir: Path, linux: dict[str, Any] | None, m
         if not png.is_file():
             return {"verdict": "missing", "reasons": [f"{side} screenshot {png.name} absent"]}
     # The Mac is the reference ("golden"); the Linux render is the shot judged against it.
-    result = shotdiff.compare(mac_png, linux_png, spec, diff_out)
-    verdict = "same" if result.ok else ("size" if result.ssim is None else "differs")
-    return {"verdict": verdict, **result.to_json()}
+    result = shotdiff_compare(mac_png, linux_png, spec, diff_out)
+    reasons = list(result.get("reasons") or [])
+    if result.get("pass"):
+        verdict = "same"
+    elif any(str(reason).startswith("size") for reason in reasons):
+        verdict = "size"
+    else:
+        verdict = "differs"
+    return {"verdict": verdict, "reasons": reasons, "ssim": result.get("ssim"),
+            "changed": result.get("changed_ratio"), "worst_tile": result.get("worst_tile"),
+            "boxes": (result.get("boxes") or [])[:8]}
 
 
 def build(linux_dir: Path, mac_dir: Path, tolerances: dict[str, Any], diff_dir: Path | None) -> dict[str, Any]:
@@ -147,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         tolerances = json.loads(args.tolerances.read_text())
         report = build(args.linux, args.mac, tolerances, args.diff_dir)
-    except (OSError, ValueError, shotdiff.ShotdiffError) as error:
+    except (OSError, ValueError, ShotdiffError) as error:
         print(f"parity: {error}", file=sys.stderr)
         return 2
     args.out.write_text(json.dumps(report, indent=2) + "\n")
