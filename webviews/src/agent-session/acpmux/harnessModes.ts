@@ -99,6 +99,45 @@ const CODEX: HarnessModeMenu = {
   remoteStart: { id: "ask", name: "Ask" },
 };
 
+/** Antigravity's permission levels, as its own app names them (Local Permissions: Request Review, Default, Auto, Turbo;
+ * Leo 2026-12-15: "we like the full access mode cuz agy is actually limited right now compared to even the antigravity
+ * gui"). `agy acp` reports ACP modes `default`, `accept-edits`, `auto` and `plan`; acpmux adds `full-access`
+ * (hub/full_access_standins.rs), which is Antigravity's Turbo: no asks and no sandbox. Each description says what
+ * the level does in a cmux chat, so Turbo's stand-in and Auto's sandbox are visible, not silent. Antigravity's own
+ * "Default" has no ACP mode of its own, so the menu shows agy's Accept edits in its place rather than invent one. */
+const ANTIGRAVITY: HarnessModeMenu = {
+  numbered: false,
+  rows: [
+    {
+      id: "default",
+      name: "Request review",
+      description: "Ask before each edit and command",
+      icon: "hand",
+    },
+    {
+      id: "accept-edits",
+      name: "Accept edits",
+      description: "Approve file edits in the workspace without asking",
+    },
+    {
+      id: "auto",
+      name: "Auto",
+      description: "Approve edits and safe commands in Antigravity's sandbox; ask before irreversible actions",
+      icon: "terminal-shield",
+    },
+    {
+      id: "full-access",
+      name: "Turbo",
+      description: "Run all commands without restrictions, outside the sandbox; cmux approves every tool request",
+      icon: "shield-alert",
+    },
+    { id: "plan", name: "Plan", description: "Plan carefully before executing a task" },
+  ],
+  hidden: [],
+  highest: "full-access",
+  remoteStart: { id: "default", name: "Request review" },
+};
+
 /** The family's own menu (by acpmux family, else harness id: a second Claude account's profile is `claude-…`), when the harness reports at least one of its modes. Adapters reporting other ids show what they report. */
 export function harnessModeMenu(
   family: string | undefined,
@@ -210,6 +249,8 @@ function familyMenu(family: string | undefined, harness: string | undefined): Ha
     const id = (value ?? "").toLowerCase();
     if (id === "claude" || id.startsWith("claude-") || id.startsWith("claude_")) return CLAUDE;
     if (id === "codex" || id.startsWith("codex-") || id.startsWith("codex_")) return CODEX;
+    if (id === "antigravity" || id === "agy" || id.startsWith("agy-") || id.startsWith("antigravity-"))
+      return ANTIGRAVITY;
     return undefined;
   };
   return of(family) ?? of(harness);
