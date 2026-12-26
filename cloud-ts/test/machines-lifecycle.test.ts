@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join, resolve } from "node:path";
 import type { MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
 import type {
   LimitsResponse,
@@ -18,7 +19,12 @@ let idle: App; // idle pause on, for keep
 const dirs = [tempDir("lifecycle"), tempDir("lifecycle-idle")] as const;
 const feature = machinesLifecycle();
 
+// A harness whose session a machine without it can load or start anew, as every real one's (echo keeps none).
+const keptAcp = { CLOUD_TS_CLAUDE_ACP: process.env.CLOUD_TS_CLAUDE_ACP, FAKE_ACP_STATE: process.env.FAKE_ACP_STATE };
+
 beforeAll(async () => {
+  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`;
+  process.env.FAKE_ACP_STATE = join(dirs[0], "fake-acp"); // machines inherit both
   const env = { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_LIFECYCLE_SWEEP_MS: "20", CLOUD_TS_API_TOKEN: undefined };
   app = await start({
     port: 0,
@@ -36,6 +42,7 @@ afterAll(() => {
   app.stop();
   idle.stop();
   removeDir(...dirs);
+  for (const [k, v] of Object.entries(keptAcp)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 });
 
 async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Promise<T> {
@@ -173,7 +180,7 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
 
   // Restore: a machine from the snapshot takes the original's place, keeping its name and settings.
   await call(app, "PATCH", `/v1/machines/${m.id}`, { keep: true });
-  const chat = (await call<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { machineId: m.id, agent: "echo", prompt: "before the restore" })).body.thread;
+  const chat = (await call<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { machineId: m.id, agent: "claude", prompt: "before the restore" })).body.thread;
   await until(() => app.control.getThread(chat.id)?.status === "idle");
   const restored = await call<RestoreMachineResponse>(app, "POST", `/v1/machines/${m.id}/restore`, { snapshotId: snap.id });
   expect(restored.status).toBe(200);
@@ -185,9 +192,15 @@ test("snapshot, list, create from a snapshot, fork, restore and delete", async (
   // The machine's threads and snapshots follow it to its new id, and a thread still takes a prompt there.
   expect(app.control.getThread(chat.id)?.machineId).toBe(restored.body.machine.id);
   expect((await call<{ snapshots: SnapshotInfo[] }>(app, "GET", `/v1/machines/${restored.body.machine.id}/snapshots`)).body.snapshots.map((x) => x.id)).toContain(snap.id);
-  const before = app.control.getThread(chat.id)!.lastSeq;
   expect((await call(app, "POST", `/v1/threads/${chat.id}/prompt`, { text: "after the restore" })).status).toBe(200);
-  await until(() => app.control.getThread(chat.id)!.lastSeq > before && app.control.getThread(chat.id)?.status === "idle");
+  // Answered, not only taken: the thread is idle and holds the message before its answer comes.
+  const said = () => app.store.events(chat.id).map((e) => e.ev);
+  const ends = await until(() => {
+    const all = said().filter((ev) => ev.t === "turn_end" || ev.t === "error");
+    return all.length >= 2 && all;
+  });
+  expect(ends.map((ev) => ev.t)).toEqual(["turn_end", "turn_end"]);
+  expect(said().flatMap((ev) => (ev.t === "text" ? [ev.text] : [])).join("")).toContain("after the restore");
 
   expect((await call(app, "POST", `/v1/machines/${restored.body.machine.id}/restore`, { snapshotId: "snap_missing" })).status).toBe(404);
   expect((await call(app, "POST", "/v1/snapshots/snap_missing/machines", {})).status).toBe(404);

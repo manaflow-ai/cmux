@@ -69,7 +69,8 @@ export async function startThread(app: Plane, body: object): Promise<ThreadInfo>
   const r = await api<{ thread: ThreadInfo }>(app, "POST", "/v1/threads", { agent: "echo", prompt: "Reply with exactly: ok", ...body });
   return until(() => {
     const t = app.control.getThread(r.body.thread.id)!;
-    return (t.marks.turn_end !== undefined || t.status === "error") && t;
+    // `turn_end` comes a moment before the thread is idle again, and a thread that works takes no repository.
+    return ((t.marks.turn_end !== undefined && t.status !== "working") || t.status === "error") && t;
   });
 }
 

@@ -55,6 +55,17 @@ function streamOf(chunks: string[], gapMs = 0, signal?: AbortSignal) {
     },
   });
 }
+/** Sends each event only once the client has read the one before it (`readOne`). */
+let readOne = () => {};
+function streamInStep(chunks: string[]) {
+  let i = 0;
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      readOne = () => (i < chunks.length ? c.enqueue(enc.encode(chunks[i++]!)) : c.close());
+      readOne();
+    },
+  });
+}
 const eventStream = { "content-type": "text/event-stream", "request-id": "req_fake", "set-cookie": "upstream=1" };
 
 const upstream = Bun.serve({
@@ -92,7 +103,8 @@ const upstream = Bun.serve({
             { headers: eventStream },
           );
         }
-        return new Response(streamOf(MESSAGE_EVENTS, Number(scenario.split("gap:")[1] ?? 0), req.signal), { headers: eventStream });
+        if (scenario === "in step") return new Response(streamInStep(MESSAGE_EVENTS), { headers: eventStream });
+        return new Response(streamOf(MESSAGE_EVENTS), { headers: eventStream });
       }
       case "/v1/messages/count_tokens":
         return Response.json({ input_tokens: 12 });
@@ -231,21 +243,18 @@ test("count_tokens passes through and is not counted as usage", async () => {
 });
 
 test("events reach the client as the upstream sends them (no buffering), with upstream headers kept", async () => {
-  const r = await post(`${A}/v1/messages`, { headers: { "x-scenario": "gap:120" } });
+  const r = await post(`${A}/v1/messages`, { headers: { "x-scenario": "in step" } });
   expect(r.headers.get("content-type")).toBe("text/event-stream");
   expect(r.headers.get("request-id")).toBe("req_fake");
   expect(r.headers.get("set-cookie")).toBeNull();
-  const at: number[] = [];
-  let text = "";
+  const got: string[] = [];
   const dec = new TextDecoder();
   const reader = r.body!.getReader();
   for (let c = await reader.read(); !c.done; c = await reader.read()) {
-    at.push(performance.now());
-    text += dec.decode(c.value, { stream: true });
+    got.push(dec.decode(c.value, { stream: true }));
+    readOne(); // a route that held an event back would never be sent the next one
   }
-  expect(text).toBe(MESSAGE_EVENTS.join(""));
-  expect(at.length).toBe(MESSAGE_EVENTS.length);
-  for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThan(80);
+  expect(got).toEqual(MESSAGE_EVENTS);
 });
 
 test("added time to first byte through the route is near zero", async () => {
