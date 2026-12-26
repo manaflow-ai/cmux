@@ -9,6 +9,7 @@ import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../u
 import { useT } from "../i18n";
 import { copyText } from "../conversation/clipboard";
 import { ChevronDown, Copy, Globe } from "../conversation/icons";
+import { Icon } from "../icons/Icon";
 import { callChipHost } from "../chips/host";
 
 export type Browser = { id: string; name: string; icon?: string };
@@ -50,8 +51,8 @@ export function OpenInMenu({
       </MenuButton>
       <MenuPopup align="end" className="acpmux-quick-menu">
         <MenuItem className="acpmux-quick-item" onSelect={() => onOpenInPane(url)}>
-          <Globe size={16} className="acpmux-open-in__icon" />
-          {t("preview.cmuxBrowser")}
+          <Icon name="browser" size={16} className="acpmux-open-in__icon" />
+          <span className="acpmux-open-in__label--sr">{t("preview.cmuxBrowser")}</span>
         </MenuItem>
         {browsers?.map((browser) => (
           <MenuItem
