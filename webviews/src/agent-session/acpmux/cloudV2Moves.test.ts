@@ -97,10 +97,11 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   ]);
   expect(await cloudV2Offload("bringBack", refused.port)).toBe(true);
   expect(refused.sets[0]).toEqual([CLOUD_V2_OPTION.move, "here"]);
-  // No toast: the failed move, its reason and its files stay on the machine row with Retry.
-  expect(refused.notices).toEqual([]);
+  // Said once, and the reason and its files stay on the machine row with Retry.
+  expect(refused.notices).toEqual(["the folder changed here: a.txt"]);
   expect(refused.reports).toEqual([
     ["cloud-chat", "moving"],
+    ["cloud-chat", undefined],
     ["cloud-chat", "failed", "a.txt"],
   ]);
   expect(refused.shown).toEqual([]);
@@ -130,6 +131,54 @@ test("Bring Back shows the local chat; a conflict is said with its files and the
   );
   await cloudV2Offload("bringBack", rowless.port);
   expect(rowless.notices).toEqual(["a turn is running: a.txt"]);
+});
+
+test("a move to Cloud that did not happen: the person is back on their chat, with the reason and Retry there", async () => {
+  const local = { sessionId: "local-1", harness: "claude", cwd: "/w" };
+  const NOT_HERE = "Your Cloud machine did not answer. This chat stays on your computer.";
+  /// A pane that follows what is opened and shown in it, as the app's does.
+  const walk = (answers: (CloudV2Meta | undefined)[], over: Partial<CloudV2MovePort> = {}) => {
+    let on: { sessionId?: string; harness?: string; cwd?: string } = local;
+    const p = pane(local, answers, {
+      chat: () => on,
+      open: async () => {
+        on = { sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/w" };
+        return "cloud-chat";
+      },
+      show: (sessionId) => {
+        on = sessionId === "local-1" ? local : { sessionId };
+      },
+      ...over,
+    });
+    return { ...p, on: () => on.sessionId, go: (sessionId: string) => void (on = { sessionId }) };
+  };
+  const failed = { move: { state: "failed", to: "cloud", message: NOT_HERE } } as const;
+
+  const refused = walk([undefined, failed]);
+  expect(await cloudV2Offload("move", refused.port)).toBe(true);
+  expect(refused.on()).toBe("local-1");
+  expect(refused.notices).toEqual(["Your Cloud machine did not answer. This chat stays on your computer"]);
+  expect(refused.reports.at(-1)).toEqual(["local-1", "failed"]);
+  expect(refused.reports).toContainEqual(["cloud-chat", undefined]);
+
+  // The bridge would not even start it.
+  const thrown = walk([], {
+    set: async () => {
+      throw new Error("this chat is working: stop it first");
+    },
+  });
+  await cloudV2Offload("move", thrown.port);
+  expect(thrown.on()).toBe("local-1");
+  expect(thrown.notices).toEqual(["this chat is working: stop it first"]);
+
+  // The person went to another chat while it moved: they stay there, and are told.
+  const away = walk([undefined, { move: { state: "moving", to: "cloud" } }, failed], {
+    wait: async () => away.go("other"),
+  });
+  await cloudV2Offload("move", away.port);
+  expect(away.on()).toBe("other");
+  expect(away.notices).toHaveLength(1);
+  expect(away.reports.at(-1)).toEqual(["local-1", "failed"]);
 });
 
 test("a move the bridge refuses outright is said in its words, and is still Cloud v2's", async () => {

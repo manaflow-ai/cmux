@@ -148,8 +148,8 @@ export type CloudV2MovePort = {
   status?(): Promise<CloudV2Meta | undefined>;
   /// Shows the chat `sessionId`.
   show(sessionId: string): void;
-  /// A move the bridge would not start, in its words (the pane's transient notice), as the app says its own
-  /// refusals. Never a running move's progress or end: those are `report`'s.
+  /// A move that did not happen, in the bridge's words (the pane's transient notice), as the app says its own
+  /// refusals. Never a running move's progress or success: those are `report`'s.
   notice(text: string): void;
   /// The move of chat `sessionId` as it stands: running, failed with the bridge's reason, or over (none). Session
   /// Info's machine row is where it shows, and nowhere else (cmux#74299; cloudV2Place.ts).
@@ -182,7 +182,8 @@ const conflicted = new Set<string>();
 /// Move to Cloud or Bring Back on Cloud v2. Answers false when Cloud v2 is off or the move is not its own (the
 /// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
 /// to `report` (Session Info's machine row): running, then nothing once done, or failed with the bridge's reason
-/// and the files a conflict names. Only a move the bridge would not start is said through `notice`.
+/// and the files a conflict names. A move that did not happen is also said through `notice`, the only sign of it
+/// while Session Info is closed (cmux#74299), and one to Cloud leaves the person on the chat they moved.
 export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): Promise<boolean> {
   if (!port.on()) return false;
   const chat = port.chat();
@@ -194,6 +195,13 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
   let shown = chat.sessionId;
   const report = (move: Omit<CloudV2MoveNow, "kind" | "startedMs"> | undefined) => {
     if (shown) port.report?.(shown, move ? { kind, startedMs, ...move } : undefined);
+  };
+  /// A move to Cloud that did not happen: the bridge chat opened for it is empty and the chat goes on here, so the
+  /// pane shows that one again (unless the person went to another meanwhile) and its row has the Retry.
+  const stay = () => {
+    if (kind !== "move" || !chat.sessionId || shown === chat.sessionId) return;
+    if (port.chat().sessionId === shown) port.show(chat.sessionId);
+    shown = chat.sessionId;
   };
   try {
     let asked: CloudV2Meta | undefined;
@@ -221,20 +229,23 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
     if (end?.move?.state === "failed") {
       if (end.move.code === "conflict" && kind === "bringBack" && chat.sessionId) conflicted.add(chat.sessionId);
       const { code, message, files } = end.move;
+      report(undefined);
+      stay();
       report({
         state: "failed",
         ...(code ? { code } : {}),
         ...(message ? { message } : {}),
         ...(files?.length ? { files } : {}),
       });
-      // A pane with no machine row to show it (no `report`) still says it, in one readable line.
-      if (!port.report) port.notice(cloudV2MoveReason({ message, files }) ?? "");
+      const reason = cloudV2MoveReason({ message, files });
+      if (reason) port.notice(reason);
     } else {
       report(undefined);
       if (kind === "bringBack" && end?.moved?.place === "local" && end.moved.local) port.show(end.moved.local);
     }
   } catch (error) {
     report(undefined);
+    stay();
     port.notice(error instanceof Error ? error.message : String(error));
   }
   return true;
