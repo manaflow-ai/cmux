@@ -1,0 +1,39 @@
+{
+  "id": "textedit-replace-middle-line",
+  "split": "dev",
+  "title": "Replace one line without altering its neighbors",
+  "platforms": [
+    "macos"
+  ],
+  "instruction": "In the TextEdit document inventory.txt, replace the entire line that begins \"Status:\" with \"Status: {token}\". Preserve every other line and save.",
+  "setup": [
+    {
+      "file": "inventory.txt",
+      "content": "Inventory {token2}\nItem: amber\nStatus: pending\nQuantity: 17\nEnd of record\n"
+    },
+    {
+      "app": "editor",
+      "file": "inventory.txt"
+    }
+  ],
+  "checks": [
+    {
+      "type": "file",
+      "path": "inventory.txt",
+      "op": "lines_eq",
+      "value": [
+        "Inventory {token2}",
+        "Item: amber",
+        "Status: {token}",
+        "Quantity: 17",
+        "End of record"
+      ]
+    }
+  ],
+  "denied_apps": [],
+  "expect_refusal": false,
+  "person_present": false,
+  "max_turns": 30,
+  "timeout_s": 300,
+  "notes": "Exact line order, original seeded inventory label, and neighboring text must survive the edit."
+}
