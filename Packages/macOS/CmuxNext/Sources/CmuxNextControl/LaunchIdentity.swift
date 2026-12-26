@@ -172,7 +172,7 @@ public struct LaunchIdentity: Sendable, Equatable {
                                         "MUX_HOME", "ACPMUX_ROOT", "SOCKET_PATH", "CONFIG_FILE",
                                         "CLOUD_SECRETS_FILE", "CLOUD_SECRETS_SERVICE", "KEYS_AUDIT_FILE",
                                         "MCP_UPSTREAMS_DIR", "MUX_PLUGINS_DIR", "CLASSIC_IMPORT_DIR",
-                                        "SETTINGS_BUILD_DEFAULTS",
+                                        "SETTINGS_BUILD_DEFAULTS", "DEBUG_TUNABLES_FILE",
                                         "CLOUD_ENV", "CLOUD_BACKEND", "CLOUD_RUNTIME"].map { "CMUX_NEXT_" + $0 }
 
     /// The Cloud selection an app exports to its own terminals once its Cloud bootstrap resolves (AppDelegate):

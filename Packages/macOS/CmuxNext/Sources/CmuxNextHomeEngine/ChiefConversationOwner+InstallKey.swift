@@ -25,7 +25,8 @@ extension ChiefConversationOwner {
         let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
             // Only the owner this connection found keyless: after a reconnect to another owner process the
             // restart is moot (the pid fence would refuse it anyway, and it spends the launcher's one handoff).
-            guard await connection.identity?.pid == identity.pid else { return false }
+            guard !Task.isCancelled, let current = await connection.identity,
+                  Self.sameProcess(current, identity) else { return false }
             let started = await launcher.handOffForInstallKey(identity: identity, using: connection)
             logger.info("chief owner \(identity.pid) does not verify this app; restart with the install key: \(started ? "started" : "refused", privacy: .public)")
             return started
