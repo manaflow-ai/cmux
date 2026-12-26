@@ -29,7 +29,7 @@ public struct EditionPreference {
         self.defaults = defaults
     }
 
-    /// Failed checks in a row a `next` choice survives before classic goes back to its own feed.
+    /// Failed checks and installs a `next` choice survives before classic goes back to its own feed.
     public static let failedChecksAllowed = 3
     static let failedChecksKey = "cmux.edition.nextFailedChecks"
 
@@ -44,7 +44,7 @@ public struct EditionPreference {
         defaults.removeObject(forKey: Self.failedChecksKey)
     }
 
-    /// Update checks in a row that failed while the choice was `next`.
+    /// Update cycles that failed since the choice became `next`.
     var failedChecks: Int {
         defaults.integer(forKey: Self.failedChecksKey)
     }
