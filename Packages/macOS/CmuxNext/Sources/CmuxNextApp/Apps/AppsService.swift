@@ -11,12 +11,8 @@ import CmuxNextSidebar
 import CmuxNextTerminal
 import Foundation
 
-/// App platform in the App (plans/cmux-next/app-platform.md section 13):
-/// the client of the local daemon's app supervisor (`apps-v1`). The
-/// supervisor owns installs, grants, storage and the app hosts; this service
-/// mirrors them (`client`), serves the Mac-side app op families over the
-/// provider channel once the control router exists, and owns the App
-/// Store's and the app pages' tabs. Nothing here runs app code.
+/// App platform in the App (plans/cmux-next/app-platform.md section 13): mirrors the daemon's app supervisor (`apps-v1`, which owns
+/// installs, grants, storage and hosts), serves the Mac-side app ops over the provider channel, and owns the App Store's and app pages' tabs.
 @MainActor
 final class AppsService {
     unowned let services: AppServices
@@ -25,9 +21,7 @@ final class AppsService {
     let overlays: AppOverlayPresenter // app overlays (`presentation.overlay`), opened by the person only
     /// The control router once the socket starts.
     private(set) var controlRouter: ControlRouter?
-    /// An App Store request made while no main window could hold it (S22:
-    /// the App Store is never a window of its own); the first window that
-    /// mounts a pane shows it (`windowDidShowContent`).
+    /// An App Store request no main window could hold (S22: never a window of its own), shown by the first one (`windowDidShowContent`).
     private var waitingStore: (appID: String?, tab: AppStoreTab?, focus: Bool)?
     var isStoreWaiting: Bool { waitingStore != nil }
     /// App pages (`app:<id>`), one provider per app, registered on first open.
@@ -83,14 +77,8 @@ final class AppsService {
         }
     }
 
-    /// Opens the App Store (palette "App Store", `appStore.show`): a user
-    /// run shows it as the active window's App Store top page
-    /// (TOP-SECTION-ITEMS-ARE-PAGES); automation, which never changes the
-    /// view, opens it as a background tab (internal page `app-store`, one
-    /// per window). `appID` opens that listing, `tab` a store tab (Discover,
-    /// Installed). With no main window that can hold it, the request waits for
-    /// one (a closed window comes back, or a new one opens), as Settings
-    /// does: S22, the App Store never opens a window of its own. Nothing while it is hidden (`showsAppStore`).
+    /// Opens the App Store (`appStore.show`): a user run as the active window's top page, automation as a background tab (`app-store`, one per
+    /// window), at listing `appID` or store `tab`. With no window to hold it, it waits for one as Settings does (S22); nothing while hidden.
     func showStore(appID: String? = nil, tab: AppStoreTab? = nil, focus: Bool = true) {
         guard services.settings?.snapshot.showsAppStore == true else { return }
         pendingRoute = AppStoreTab.route(appID: appID, tab: tab)
@@ -109,9 +97,7 @@ final class AppsService {
         if case let windows = services.windows, windows.restored, windows.controllers.isEmpty { windows.reopenOrCreateWindow() }
     }
 
-    /// The first window opened or a window mounted a pane: a request that
-    /// waited runs again (a user run shows the top page as soon as a window
-    /// exists; an automation run still waits until a pane can hold its tab).
+    /// A window opened or mounted a pane: a waiting request runs again (an automation run waits for a pane to hold its tab).
     func windowDidShowContent() {
         guard let request = waitingStore else { return }
         showStore(appID: request.appID, tab: request.tab, focus: request.focus)
@@ -129,7 +115,7 @@ final class AppsService {
         switch AppOpenTarget(app) {
         case .scenePane:
             guard AppPanePage.opens(app), let provider = pageProvider(appID: appID) else { throw .noPage }
-            guard services.pages.show(provider.page, in: services.windows.active, focus: focus) != nil else { throw .noWindow }
+            try openPane(provider.page, in: services.windows.active, focus: focus, runningCommand: command != nil)
         case .web(let url):
             // A web app is a browser tab in the active workspace, through the one browser-open path
             // (`openBrowser`), so the browser's policy, engine and placement rules apply as for any tab.
@@ -152,8 +138,21 @@ final class AppsService {
         return AppCommandPalette.run(AppCommandPalette.Entry(app: app, command: found), services: services, origin: origin)
     }
 
-    /// The page provider of app `appID` (registered on first use): the app's own
-    /// pane page; nil when the app has no page.
+    /// Shows app page `page`; a background repeat (no focus, no command) that would leave it hidden refuses (`.needsFocus`).
+    func openPane(_ page: InternalPageID, in window: WindowController?, focus: Bool, runningCommand: Bool) throws(AppsServiceError) {
+        guard let window else { throw .noWindow }
+        let pages = services.pages
+        if !focus && !runningCommand {
+            if window.shownTopPage == .page(page) { return }
+            guard window.shownTopPage == nil else { throw .needsFocus }
+            guard let content = window.content, window.holdsVisiblePageTab else { throw .noPane }
+            if content.panes.values.contains(where: { $0.stripModel.selectedID.flatMap { pages.page(ofTab: $0.rawValue) } == page || $0.selectedTab?.page == page.rawValue }) { return }
+            if pages.window(showing: page, windows: [window]) != nil { throw .needsFocus }
+        }
+        guard pages.show(page, in: window, focus: focus) != nil else { throw .noPane }
+    }
+
+    /// App `appID`'s pane page provider (registered on first use); nil when the app is inactive or has no page.
     func pageProvider(appID: String) -> (any InternalPageProvider)? {
         guard let app = client.app(appID), app.isActive, AppPanePage.opens(app) else { return nil }
         let provider = appPages[appID] ?? AppPanePage(appID: appID, apps: self)
@@ -219,7 +218,7 @@ extension AppServices {
 }
 
 enum AppsServiceError: Error {
-    case unknownApp, noPage, noWindow, unknownCommand
+    case unknownApp, noPage, noWindow, noPane, needsFocus, unknownCommand
     /// A remote pane whose instance is not running yet (install it with a deploy target).
     case notDeployed
     /// Installed but turned off.
