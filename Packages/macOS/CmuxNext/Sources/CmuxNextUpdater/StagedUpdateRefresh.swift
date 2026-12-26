@@ -363,6 +363,11 @@ final class StagedUpdateRefresh {
             updater.log.append("staged build \(staged) is the newest \(updater.ring.rawValue) build")
             return nil
         }
+        // A held install keeps its build: swapping it downloads the newer one again while the person is busy.
+        if !asked, updater.relaunchMomentHold.isHolding || updater.controller?.isHoldingAutomaticInstall == true {
+            updater.log.append("build \(item.version) is newer than staged build \(staged), but its install is held; keeping it")
+            return nil
+        }
         return item.version
     }
 
