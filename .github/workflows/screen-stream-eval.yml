@@ -221,7 +221,7 @@ jobs:
             [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline, paused or lacks the labels for targets $TARGETS; resolving a granted worker instead"
           fi
           if [ -z "$WORKER" ]; then
-            WORKER=$("$client" workers --online 2>/dev/null | python3 -I -c '
+            if WORKER=$("$client" workers --online 2>/dev/null | python3 -I -c '
           import json, sys
           try:
               rows, _ = json.JSONDecoder().raw_decode(sys.stdin.read())
@@ -249,13 +249,16 @@ jobs:
           names = sorted((n for n, w in rows.items() if ok(w)),
                          key=lambda n: ("bench" in rows[n].get("labels", []), bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
-          ' "$TARGETS") || WORKER=cmux20-bench
-            # Decide from the same online list that selected the worker. A failed lookup keeps the
-            # normal submit path, and a run with rd keeps its fail-by-default budget gate.
-            if [ -z "$WORKER" ] && [[ ",${TARGETS// /}," == *",iphone-sim,"* && ",${TARGETS// /}," != *",rd,"* ]]; then
-              echo "::warning title=screen stream eval::not measured: no online Mac has every label for targets $TARGETS"
-              echo "Not measured, no verdict: no online Mac has every label for targets $TARGETS." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+          ' "$TARGETS"); then
+              # Decide from the same online list that selected the worker. A failed lookup keeps the
+              # normal submit path, and a run with rd keeps its fail-by-default budget gate.
+              if [ -z "$WORKER" ] && [[ ",${TARGETS// /}," == *",iphone-sim,"* && ",${TARGETS// /}," != *",rd,"* ]]; then
+                echo "::warning title=screen stream eval::not measured: no online Mac has every label for targets $TARGETS"
+                echo "Not measured, no verdict: no online Mac has every label for targets $TARGETS." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              WORKER=""
             fi
             [ -n "$WORKER" ] || WORKER=cmux20-bench
             echo "screen-stream-eval: no worker named; resolved the granted worker $WORKER"

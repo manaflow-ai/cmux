@@ -56,7 +56,7 @@ def run_until_submit(workers, targets, *, fail_filtered=False, status=0):
     """The eval step's shell from the empty-worker resolver to its submit, against a client that lists `workers`
     (None: the list cannot be read). Returns (exit code, output, whether it went on to a Mac)."""
     text = WORKFLOW.read_text()
-    start = text.index('          if [ -z "$WORKER" ]; then\n            WORKER=$(')
+    start = text.index('          if [ -z "$WORKER" ]; then\n')
     end = text.index("          target=()\n", start)
     # GitHub strips the block scalar's own 10 spaces; the python bodies inside rely on it.
     body = "\n".join(line[10:] if line.startswith(" " * 10) else line for line in text[start:end].splitlines())
