@@ -583,3 +583,25 @@ test("a move to Cloud carries the person's model login, as a start does: with th
     (client as { call: unknown }).call = call;
   }
 });
+
+test("a move whose Cloud machine never answers stops nothing here: the chat goes on, and is known as no moved chat", async () => {
+  const local = new Local();
+  const b = bridge(local, "no-machine");
+  const chat = await local.start(makeRepo("no-machine"));
+  expect(await local.say(chat, "before")).toBe("turn 1: before");
+  const session = local.chats.get(chat)!.session;
+  const asked: string[] = [];
+  const silent = new CloudClient({
+    baseUrl: app.url,
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      asked.push(path.split("/").at(-1)!);
+      return path.endsWith("/ready") ? Response.json({ error: "Your Cloud machine did not answer.", code: "ready_failed" }, { status: 502 }) : fetch(url, init);
+    }) as typeof fetch,
+  });
+  await expect(place({ ...b.deps, client: silent }, chat, "cloud")).rejects.toThrow("did not answer");
+  expect(asked.at(-1)).toBe("ready"); // nothing went up
+  expect(local.chats.get(chat)!.session).toBe(session); // the same harness, never stopped
+  expect(await local.say(chat, "after")).toBe("turn 2: after");
+  expect(b.deps.registry.find(chat)).toBeUndefined();
+});

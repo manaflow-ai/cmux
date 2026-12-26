@@ -283,6 +283,15 @@ class GuardTests(unittest.TestCase):
                          {"for": "other", "code": "other"})
         self.assertEqual(logs.window_needle(["cloud.v2.create_refused"]), "cloud.v2.create_refused")
 
+    def test_a_silent_spare_leaves_as_who_waited_and_whole_seconds(self):
+        def silent(**row):
+            rows = logs.window_totals([event({"msg": "cloud.v2.spare_silent", **row})], ["cloud.v2.spare_silent"])[1]
+            return {k: v for k, v in rows[0]["log"].items() if k != "msg"}
+
+        self.assertEqual(silent(**{"for": "chat", "waited_ms": 10_004}), {"for": "chat", "waited_s": 10})
+        self.assertEqual(silent(**{"for": "move", "waited_ms": 20_000}), {"for": "move", "waited_s": 20})
+        self.assertEqual(silent(**{"for": VM, "waited_ms": "Jane", "machine": VM}), {"for": "other"})
+
     def test_window_counts_requests_by_route_and_status_with_no_id(self):
         def req(status, route="/v1/cloud/machines/:/exec", ms=12, **more):
             return event({"msg": "http.request", "method": "POST", "route": route, "status": status, "ms": ms, **more})
