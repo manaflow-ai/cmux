@@ -33,10 +33,11 @@ set -eu
 # logout, and linger is left as it is. `--dry-run` prints what would happen
 # and changes nothing.
 #
-# `--system` (Linux) stages the signed apt/yum source and archive keyring, then
-# installs the build's exact .deb with `apt-get`, or its exact .rpm with `dnf`,
-# through sudo: /usr/bin/cmux and the other cmux binaries are owned by the
-# package manager. A build whose signed release file names no package is refused.
+# `--system` (Linux) installs the build's .deb with `apt-get install`, or its
+# .rpm with `dnf install`, through sudo: /usr/bin/cmux and the other cmux
+# binaries, owned by the package manager. The package is the one the signed
+# release file names, checked against its signed size and sha256 first; a
+# build whose release file names none is refused.
 want_server=""
 want_nightly=""
 want_stable=""
@@ -661,7 +662,7 @@ if [ -n "$want_system" ]; then
     package_install="apt-get install -y"
   elif command -v dnf >/dev/null 2>&1; then
     package=rpm
-    package_install="dnf --disablerepo=cmux install -y"
+    package_install="dnf install -y"
   else
     echo "cmux: --system needs apt-get or dnf, and this machine has neither" >&2
     echo "next: run this again without --system, which installs cmux to ~/.cmux/bin" >&2
@@ -679,12 +680,6 @@ if [ -n "$want_system" ]; then
 fi
 
 files_base="https://files.cmux.com/cmux-tui"
-archive_keyring_url="https://files.cmux.com/linux/cmux-archive-keyring.gpg"
-apt_source_path="/etc/apt/sources.list.d/cmux.list"
-apt_keyring_path="/usr/share/keyrings/cmux-archive-keyring.gpg"
-rpm_repo_path="/etc/yum.repos.d/cmux.repo"
-rpm_key_path="/etc/pki/rpm-gpg/RPM-GPG-KEY-cmux"
-rpm_cache_path="/var/lib/cmux/rpm"
 nightly_commit() {
   # The cmux server verbs ship in cmux NIGHTLY builds: the build the current
   # NIGHTLY app runs (the first cmux:sourceCommit of its update feed).
@@ -740,7 +735,7 @@ if [ -n "$dry_run" ]; then
       release_url="$files_base/$2/release.json"
     fi
     if [ -n "$want_system" ]; then
-      echo "Would download $release_url, check its signature, validate $archive_keyring_url, configure the $package source, and install its .$package for $target with: ${as_root:+$as_root }$package_install ./<the .$package>"
+      echo "Would download $release_url, check its signature, and install its .$package for $target with: ${as_root:+$as_root }$package_install ./<the .$package>"
       bin_dir=/usr/bin
     else
       echo "Would download $release_url, check its signature, and install its cmux-tui for $target to $bin_dir/cmux"
@@ -775,61 +770,6 @@ clr_pick() {
   return 1
 }
 
-stage_package_resources() {
-  package_keyring="$tmp_dir/cmux-archive-keyring.gpg"
-  if ! command -v gpg >/dev/null 2>&1; then
-    echo "cmux: --system needs gpg to validate the package archive keyring" >&2
-    echo "next: install gnupg, then run this again; nothing was installed" >&2
-    return 1
-  fi
-  if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 1048576 \
-      "$archive_keyring_url" -o "$package_keyring"; then
-    echo "cmux: could not download the package archive keyring; nothing was installed" >&2
-    echo "next: check this machine's outbound HTTPS to files.cmux.com, then run this again" >&2
-    return 1
-  fi
-  package_gnupg="$tmp_dir/gnupg"
-  mkdir -m 700 "$package_gnupg"
-  if ! GNUPGHOME="$package_gnupg" gpg --batch --no-options --with-colons --import-options show-only --import \
-      "$package_keyring" >"$tmp_dir/keyring.info" 2>"$tmp_dir/keyring.error" ||
-      ! grep -q '^pub:' "$tmp_dir/keyring.info"; then
-    echo "cmux: the downloaded package archive keyring is not a readable OpenPGP keyring; nothing was installed" >&2
-    echo "next: report the keyring at $archive_keyring_url, then run this again" >&2
-    return 1
-  fi
-  if [ "$package" = deb ]; then
-    printf 'deb [signed-by=%s] https://files.cmux.com/linux/apt %s main\n' "$apt_keyring_path" "$clr_channel" \
-      >"$tmp_dir/cmux.list"
-    if ! $as_root install -d -m 755 "$(dirname "$apt_source_path")" "$(dirname "$apt_keyring_path")" ||
-       ! $as_root install -m 644 "$package_keyring" "$apt_keyring_path" ||
-       ! $as_root install -m 644 "$tmp_dir/cmux.list" "$apt_source_path"; then
-      echo "cmux: could not stage the apt source or archive keyring; nothing was installed" >&2
-      echo "next: fix the root permissions above, then run this again with --system" >&2
-      return 1
-    fi
-  else
-    printf '%s\n' \
-      '[cmux]' \
-      "name=cmux ($clr_channel)" \
-      'enabled=1' \
-      'baseurl=file:///var/lib/cmux/rpm/' \
-      'gpgcheck=1' \
-      'repo_gpgcheck=1' \
-      "gpgkey=file://$rpm_key_path" \
-      'metadata_expire=0' >"$tmp_dir/cmux.repo"
-    printf 'channel=%s\n' "$clr_channel" >"$tmp_dir/cmux-cache"
-    if ! $as_root install -d -m 755 "$(dirname "$rpm_repo_path")" "$(dirname "$rpm_key_path")" "$rpm_cache_path" ||
-       ! $as_root install -m 644 "$package_keyring" "$rpm_key_path" ||
-       ! $as_root install -m 644 "$tmp_dir/cmux.repo" "$rpm_repo_path" ||
-       ! $as_root install -m 644 "$tmp_dir/cmux-cache" "$rpm_cache_path/.cmux-cache" ||
-       ! $as_root rpm --import "$package_keyring"; then
-      echo "cmux: could not stage the yum source, cache, or archive keyring; nothing was installed" >&2
-      echo "next: fix the root permissions above, then run this again with --system" >&2
-      return 1
-    fi
-  fi
-}
-
 if [ -n "$want_system" ]; then
   if ! clr_tools || ! clr_pick "$@"; then
     clr_report
@@ -843,9 +783,6 @@ if [ -n "$want_system" ]; then
   package_file="$tmp_dir/cmux-$clr_sequence.$package"
   if ! clr_download "$target" "$package" "$package_file"; then
     clr_report
-    exit 1
-  fi
-  if ! stage_package_resources; then
     exit 1
   fi
   # The package manager reads the file as root (apt as its _apt user, which

@@ -19,7 +19,11 @@ directory, checks it against a sha256 the command carries, and runs only the fil
   install-static-pin.py           check (exit 1, with a next: line, on any difference)
   install-static-pin.py --write   write ARCHIVE/<sha256>.sh for this tree's script and set every SITES
                                   constant to its sha256 (README.md is moved by hand: it names a
-                                  pushed commit)
+                                  pushed commit); refused when the script names a package archive that
+                                  is not live or whose key it does not pin
+  install-static-pin.py --served  ask the live addresses (cmux-tui-artifacts.yml's publishing step, not a
+                                  PR's tests): cmux.com serves every copy in ARCHIVE unchanged, and the
+                                  package archive the script names, if any, answers with the pinned key
 
 The check also fails on any doc or app string that offers the bare `curl ... install-static.sh | sh`
 (or `install.sh | sh`) for cmux. The bare URL itself keeps working; it is only no longer offered.
@@ -30,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SCRIPT = "web/public/tui/install-static.sh"
@@ -101,6 +106,81 @@ def script_at(commit):
     return shown.stdout if shown.returncode == 0 else None
 
 
+SERVED = "https://cmux.com/tui/install-static"
+ARCHIVE_URL = "https://files.cmux.com/linux/"
+KEYRING_URL = ARCHIVE_URL + "cmux-archive-keyring.gpg"
+# What scripts/ci/linux-archive-publish.sh uploads last for its channel: these answer once the whole
+# apt and yum repositories are up.
+REPOSITORY_URLS = (ARCHIVE_URL + "apt/dists/feat-cmux-next/InRelease",
+                   ARCHIVE_URL + "rpm/feat-cmux-next/repodata/repomd.xml")
+KEY_PIN = re.compile(r'^archive_key_fingerprint="([0-9A-F]{40})"$', re.MULTILINE)
+
+
+def fetch(url):
+    """The bytes at `url`, or None when it does not answer with them."""
+    got = subprocess.run(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL", "--retry", "3",
+                          "--max-time", "60", url], capture_output=True)
+    return got.stdout if got.returncode == 0 else None
+
+
+def key_fingerprints(keyring):
+    """The primary keys' fingerprints in the OpenPGP `keyring`; none when gpg cannot read it."""
+    with tempfile.TemporaryDirectory() as home:
+        shown = subprocess.run(["gpg", "--batch", "--no-options", "--homedir", home, "--with-colons",
+                                "--import-options", "show-only", "--import"], input=keyring, capture_output=True)
+    found, primary = [], False
+    for row in (line.split(":") for line in shown.stdout.decode(errors="replace").splitlines()):
+        if row[0] == "fpr" and primary:
+            found.append(row[9])
+        primary = row[0] == "pub"
+    return found
+
+
+def archive_errors(script, get=fetch, fingerprints=key_fingerprints):
+    """Why `script` may not be handed out for the package archive it names: --system would stop on every
+    machine (#85236: the keyring was not there), or would trust any key the address serves."""
+    if ARCHIVE_URL not in script:
+        return []
+    errors = [f"{SCRIPT} names the package archive, and {url} does not answer"
+              for url in REPOSITORY_URLS if get(url) is None]
+    pinned = KEY_PIN.findall(script)
+    if len(pinned) != 1:
+        errors.append(f'{SCRIPT} names the package archive and pins no key: archive_key_fingerprint="<40 hex>"')
+    keyring = get(KEYRING_URL)
+    if keyring is None:
+        errors.append(f"{SCRIPT} names the package archive, and {KEYRING_URL} does not answer")
+    elif pinned and fingerprints(keyring) != pinned[:1]:
+        errors.append(f"{KEYRING_URL} holds the keys {fingerprints(keyring)}, not the pinned {pinned[0]}")
+    return errors
+
+
+def copy_errors(digests, get=fetch):
+    """The immutable copies cmux.com does not serve: an app or CLI built with that pin shows a command that
+    stops at the download."""
+    errors = []
+    for digest in digests:
+        url = f"{SERVED}/{digest}.sh"
+        body = get(url)
+        if body is None or sha256(body) != digest:
+            errors.append(f"{url} {'does not answer' if body is None else 'is not the script it names'}: "
+                          f"add {ARCHIVE}/{digest}.sh to main, which cmux.com is built from")
+    return errors
+
+
+def report(errors):
+    for e in errors:
+        print(f"install-static-pin: {e}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def served():
+    copies = sorted(name[:-len(".sh")] for name in os.listdir(os.path.join(ROOT, ARCHIVE)))
+    bad = report(copy_errors(copies) + archive_errors(read(SCRIPT).decode()))
+    if not bad:
+        print(f"install-static-pin: cmux.com serves all {len(copies)} copies; the script's addresses answer")
+    return bad
+
+
 def check():
     errors = []
     want = sha256(read(SCRIPT))
@@ -145,6 +225,8 @@ def check():
 
 
 def write():
+    if report(archive_errors(read(SCRIPT).decode())):
+        return 1
     data = read(SCRIPT)
     want = sha256(data)
     os.makedirs(os.path.join(ROOT, ARCHIVE), exist_ok=True)
@@ -167,8 +249,11 @@ def write():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--write", action="store_true")
-    return write() if parser.parse_args().write else check()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--served", action="store_true")
+    args = parser.parse_args()
+    return write() if args.write else served() if args.served else check()
 
 
 if __name__ == "__main__":

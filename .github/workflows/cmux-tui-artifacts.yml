@@ -6707,9 +6707,7 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh "$RUNNER_TEMP/machine-channel/linux-release/built" "$RUNNER_TEMP/linux-appimage"
 
-      # The AppImage of the Linux nightly channel (linux/appimage/nightly/, its own update file): built from the
-      # signed release file of the commit linux-nightly.json names (set by the follow step above), so a nightly
-      # AppImage updates within nightly. Skips when that channel's AppImage is at the commit already.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-appimage-channels.md
       - name: Publish the nightly AppImage
         continue-on-error: true
         timeout-minutes: 15
@@ -6721,9 +6719,7 @@ jobs:
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-nightly" nightly
 
-      # The AppImage of the Linux stable channel (linux/appimage/stable/, its own update file): built from the
-      # signed release file of the commit linux-stable.json names (set by the follow step above), so a stable
-      # AppImage updates within stable. Skips when that channel's AppImage is at the commit already.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-appimage-channels.md
       - name: Publish the stable AppImage
         continue-on-error: true
         timeout-minutes: 15
@@ -6734,6 +6730,13 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           ARCHIVE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_ARCHIVE_SIGNING_KEY }}
         run: scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-stable" stable
+
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/installer-addresses.md
+      - name: The installer's addresses answer
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 -I cmux-tui/scripts/install-static-pin.py --served
 
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-more-mac-live-channel-delivery.md
   point-mac-live-channel:
