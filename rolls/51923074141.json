@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51923074141",
+  "recorded_at": "2026-12-26T08:58:42Z",
+  "reason": "cmux-tui 86df3c5feb65 changes the image's cmux-tui (pinned 5249c2b9e2e0)",
+  "dry_run": false,
+  "cmux_tui": "86df3c5feb65298b922fb542e721b25d4be81d59",
+  "fixes": [
+    {
+      "sha": "86df3c5feb65298b922fb542e721b25d4be81d59",
+      "mergedAt": "2026-12-26T08:27:31Z",
+      "subject": "Linux daemon: C code gives its memory back too (day 40: 36 MB, was 495 to 758) (#89608)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T08:58:42Z",
+    "snapshot_id": "sh-3b847a02225342ca900347efd7335c18",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51923074141): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7acb2e25f30e0775f626a3acc491cfb33470899a",
+    "image": "cloud-native-auto-86df3c5f-51923074141-1",
+    "revision": "ci-51923074141-1",
+    "at": "2026-12-26T08:58:42Z"
+  },
+  "rolled_back": false
+}
