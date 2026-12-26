@@ -47,7 +47,7 @@ public nonisolated struct BrowserToolbarPolicy {
         case .downloads:
             var state = BrowserToolbarButtonState(icon: facts.downloads.inProgress ? .browserToolbarDownloadsActive : .browserToolbarDownloads,
                                                   label: hinted(Strings.toolbarDownloads),
-                                                  isActive: facts.downloads.inProgress)
+                                                  isActive: false)
             // Chrome's ring around the Downloads icon while a download runs.
             if facts.downloads.inProgress { state.progress = facts.downloads.progress ?? -1 }
             return state
