@@ -172,7 +172,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
             guard let services, let daemon, let workspace = daemon.store.workspace(key: key) else { throw DaemonError.notConnected }
             // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
-            guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
+            guard WorkspaceSpawner.opensFirstPage(on: daemon, services: services) else { return try await fallbackCreate(key) }
             return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)
         }
         themeScope.root(contentView); if let parentThemeScope { themeScope.setParent(parentThemeScope) }; services.themes.contentDidShow(self)
@@ -364,7 +364,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
 
     private func newFromEmptyState(terminal: Bool = false, conversation: String? = nil) {
         guard let key = workspace.key else { services.windows.newWorkspace(in: state); return }
-        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal, conversation: conversation, created: firstTabCreated)
+        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal || (conversation == nil && WorkspaceSpawner.isTerminals(services)), conversation: conversation, created: firstTabCreated)
     }
 
     private var firstTabCreated: @MainActor (SurfaceID) -> Void {
@@ -374,7 +374,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// A lost terminal gets one replacement, focused when it lands. A new empty workspace a window shows opens the New
     /// Tab composer on this Mac, what Return opens there; another machine's keeps the blank page (cx-k21v).
     private func repairIfEmpty() {
-        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && services.agentTabs.opensFirstPage(on: daemon), created: firstTabCreated)
+        emptyWorkspaceRepair.check(workspace, opensFirstTab: contentView.window != nil && !contentView.isHiddenOrHasHiddenAncestor && WorkspaceSpawner.opensFirstEmptyTab(on: daemon, services: services), created: firstTabCreated)
     }
 
     /// The local daemon's repair, or the owning Cloud machine's.

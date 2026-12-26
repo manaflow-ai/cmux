@@ -182,3 +182,19 @@ struct WorkspaceSpawner {
         }
     }
 }
+
+extension WorkspaceSpawner {
+    static func isTerminals(_ services: AppServices) -> Bool { services.settings?.snapshot.newTabTemplate == .terminal }
+    static func opensFirstPage(on daemon: DaemonService, services: AppServices) -> Bool { WorkspaceSpawn.opensFirstPage(terminals: isTerminals(services), canOpenPage: services.agentTabs.opensFirstPage(on: daemon)) }
+    static func opensFirstEmptyTab(on daemon: DaemonService, services: AppServices) -> Bool { WorkspaceSpawn.opensFirstEmptyTab(terminals: isTerminals(services), isLocal: daemon.isLocal, canOpenPage: services.agentTabs.opensFirstPage(on: daemon)) }
+    static func spawn(_ base: WorkspaceSpawn = WorkspaceSpawn(), wantsNewTabPage: Bool, byPerson: Bool = true, services: AppServices) -> WorkspaceSpawn { base.applyingWorkStyle(wantsNewTabPage: wantsNewTabPage, byPerson: byPerson, terminals: isTerminals(services)) }
+    static func start(_ base: WorkspaceSpawn, wantsNewTabPage: Bool, byPerson: Bool = true, followsWorkStyle: Bool = true, on daemon: DaemonService? = nil, into target: String?, inheritingCwd: Bool = false, services: AppServices, frame: CGRect? = nil) -> () async throws -> String {
+        var spawn = base; let targetDaemon = daemon ?? services.daemon, source = target.flatMap(services.windows.controller(for:)) ?? services.windows.active
+        if followsWorkStyle { spawn.applyWorkStyle(wantsNewTabPage: wantsNewTabPage, byPerson: byPerson, terminals: isTerminals(services)) } else { spawn.opensNewTabPage = wantsNewTabPage }
+        if inheritingCwd, let focused = source?.focusedPane, spawn.inheritsLocalCwd(byPerson: byPerson, targetIsLocal: targetDaemon === services.daemon, inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnLocal: focused.daemon === services.daemon) { spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services) }
+        let holds = spawn.holdsTerminalKeys(target: target, sourceWindow: source?.state.id, opensPage: WorkspaceCreation.opensPage(spawn, on: targetDaemon, tabs: services.agentTabs))
+        let terminalWindow = holds ? source : nil, creationKeys = services.keyRouter.creationInputCoordinator
+        let ticket = creationKeys.beginWorkspace(in: terminalWindow), keyWindow = terminalWindow?.window, create = services.windows.startWorkspace(spawn, on: daemon, into: target, frame: frame)
+        return { var made: String?; defer { creationKeys.resolve(ticket, landed: made != nil, workspace: made, in: keyWindow) }; let id = try await create(); made = id; return id }
+    }
+}

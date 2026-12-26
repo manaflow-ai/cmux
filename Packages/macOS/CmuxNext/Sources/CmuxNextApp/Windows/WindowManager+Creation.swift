@@ -17,7 +17,7 @@ extension WindowManager {
     func createWorkspace(cwd: String? = nil, on daemon: DaemonService? = nil, into windowID: String? = nil,
                          frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil, profile: ProfileID? = nil) async -> String? {
         let daemon = daemon ?? services.daemon
-        var spawn = WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage)
+        var spawn = WorkspaceSpawner.spawn(WorkspaceSpawn(cwd: cwd), wantsNewTabPage: newTabPage, byPerson: newTabPage, services: services)
         (spawn.inputToken, spawn.profile) = (inputToken, profile)
         do {
             return try await createWorkspace(spawn, on: daemon, into: windowID, frame: frame)
@@ -31,15 +31,10 @@ extension WindowManager {
     /// open, else in a new window (the app has no open window: Dock, CLI, menu).
     /// `slot` places it in that window's sidebar once it is reported.
     func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil) {
-        let target = targetWindow(preferring: state?.id)
-        var spawn = WorkspaceSpawn(newTabPage: true)
-        spawn.slot = slot
+        var spawn = WorkspaceSpawn(); spawn.slot = slot
+        let run = WorkspaceSpawner.start(spawn, wantsNewTabPage: true, on: daemon, into: targetWindow(preferring: state?.id), inheritingCwd: true, services: services)
         Task { [services] in
-            do {
-                _ = try await createWorkspace(spawn, on: daemon, into: target)
-            } catch {
-                (daemon ?? services.daemon).logger.error("create workspace failed: \(String(describing: error), privacy: .public)")
-            }
+            do { _ = try await run() } catch { (daemon ?? services.daemon).logger.error("create workspace failed: \(String(describing: error), privacy: .public)") }
         }
     }
 
@@ -50,16 +45,16 @@ extension WindowManager {
     /// `space`: the window opens on that space (a window is a view of a space, as in Arc), its first workspace pinned there.
     /// `preparing`: makes `space` first (New Window's own space, `RoomHandlers.create`); the keys are held from the call on.
     func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
-                   preparing: (@MainActor () async throws -> Void)? = nil) -> String {
+                   byPerson: Bool = ActionRunScope.isPersonsAction(), preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
-        let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
+        let keys = byPerson && WorkspaceSpawner.opensFirstPage(on: services.daemon, services: services) ? input.beginIncoming(in: keyWindow, followsNewWindow: true) : nil
         if let space, preparing == nil { state(for: windowID).enterProfile(space) }
         Task { [services] in
             if let preparing {
                 do { try await preparing() } catch { input.endIncoming(keys, pageMade: false); return services.daemon.logger.error("new window failed: \(String(describing: error), privacy: .public)") }
                 if let space { state(for: windowID).enterProfile(space) }
             }
-            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys, profile: space)
+            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: byPerson, inputToken: keys, profile: space)
             input.endIncoming(keys, pageMade: made != nil); withExtendedLifetime(services) {}
         }
         return windowID

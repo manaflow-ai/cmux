@@ -1180,6 +1180,15 @@ fn ops_decisions() {
     );
     assert_eq!(decision["holdsPageKeys"], true);
     assert_eq!(decision["focus"], json!({"shows": true, "activatesApp": false}));
+    let terminals = op(
+        "workspace_creation_new_workspace",
+        json!({"spawn": {"opensNewTabPage": true}, "facts": {"origin": "user", "hasOpenWindow": true, "sourceWindow": "w", "targetWindow": "w", "terminalFirst": true, "tabs": {"canHostChat": true, "hasLocalHost": true, "holdsTabs": true, "daemonIsLocal": true}}}),
+    );
+    assert_eq!(terminals["byPerson"], true);
+    assert_eq!(terminals["opensNewTabPage"], false);
+    assert_eq!(terminals["opensPage"], false);
+    assert_eq!(terminals["holdsPageKeys"], false);
+    assert_eq!(terminals["holdsTerminalKeys"], true);
     let plan = op(
         "workspace_creation_start_plan",
         json!({"spawn": {}, "facts": {"inWindow": true, "connected": true, "workspaces": [{"name": "workspace-1"}]}}),
