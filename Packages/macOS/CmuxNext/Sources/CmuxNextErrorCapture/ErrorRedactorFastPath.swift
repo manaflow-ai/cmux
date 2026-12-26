@@ -7,7 +7,7 @@ import Glibc
 
 /// Zero-regex pure-ASCII fast path for `ErrorRedactor.redact(_:)`.
 /// Produces bit-for-bit identical output to the `NSRegularExpression` pipeline on every ASCII input.
-struct ErrorRedactorFastPath {
+package struct ErrorRedactorFastPath {
     static let redactedBytes: [UInt8] = Array("<redacted>".utf8)
     static let bearerRedactedBytes: [UInt8] = Array("Bearer <redacted>".utf8)
     static let jwtBytes: [UInt8] = Array("<jwt>".utf8)
@@ -25,7 +25,7 @@ struct ErrorRedactorFastPath {
     }
 
     /// SWAR 8-byte check for pure ASCII (`byte < 0x80`).
-    static func isASCII(_ buffer: UnsafeBufferPointer<UInt8>) -> Bool {
+    package static func isASCII(_ buffer: UnsafeBufferPointer<UInt8>) -> Bool {
         let count = buffer.count
         guard let base = buffer.baseAddress, count > 0 else { return true }
         var i = 0

@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 package import Foundation
 
 /// Settings > Keys (design/settings-keys.md): the page's `cmux.settings.keys.*` ops and its

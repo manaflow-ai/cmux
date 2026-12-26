@@ -2,7 +2,7 @@ public import AppKit; public import CmuxNextWakeups
 public import CmuxNextBrowserCore
 import CmuxNextIcons
 public import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 public import Foundation
 public import Observation
 
