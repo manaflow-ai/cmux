@@ -218,7 +218,9 @@ public final class GhosttyRuntime {
     /// `ghostty_init` frees the environ copy libghostty reads, and the next
     /// `ghostty_config_finalize` crashes (SIGSEGV; `ProcessEnvironmentGuard`).
     static func loadConfig(diagnostics: inout [String], opacity: inout Double, theme: String? = nil,
-                           configFile: String? = nil) -> ghostty_config_t? {
+                           configFile: String? = nil,
+                           preferredLanguages: [String] = Locale.preferredLanguages,
+                           onLoadedCJKLine: ((String) -> Void)? = nil) -> ghostty_config_t? {
         guard let config = ghostty_config_new() else { return nil }
         // cmux's defaults, before the user's files so theirs win.
         loadPaddingDefault(into: config)
@@ -235,10 +237,23 @@ public final class GhosttyRuntime {
         for line in themeLines(theme ?? themeOverride, isDark: colorSchemeIsDark, edits: themeEdits) + highlightLines(themeEdits.highlight) {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux.json") }
         }
-        let fallbackFamilies = fontOverride.family == nil ? [] : GhosttyConfigFontFamily.families(
-            inFiles: finalizedLoadedFiles(of: config))
+        let cjkMappings = cjkFallbackMappings(preferredLanguages: preferredLanguages)
+        let userFontSummary: GhosttyConfigFontFamily.Summary = (fontOverride.family != nil || !cjkMappings.isEmpty)
+            ? GhosttyConfigFontFamily.summary(inFiles: finalizedLoadedFiles(of: config))
+            : .init()
+        let fallbackFamilies = fontOverride.family == nil ? [] : userFontSummary.families
         for line in fontOverrideLines(fontOverride, fallbackFamilies: fallbackFamilies) + fontOverride.cursorLines {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux.json") }
+        }
+        if !cjkMappings.isEmpty {
+            for line in cjkFallbackLines(
+                mappings: cjkMappings,
+                userSummary: userFontSummary,
+                overrideFamily: fontOverride.family
+            ) {
+                line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux-next") }
+                onLoadedCJKLine?(line)
+            }
         }
         return finalizeConfig(config, diagnostics: &diagnostics, opacity: &opacity, theme: theme)
     }

@@ -11,6 +11,17 @@ import Foundation
 /// GhosttyConfigFontFamily.family(inFiles: GhosttyRuntime.loadedFiles(configFile: path)) // "Fira Code"
 /// ```
 enum GhosttyConfigFontFamily {
+    /// Font directives scanned in a single pass across Ghostty's loaded config files.
+    nonisolated struct Summary: Equatable, Sendable {
+        var families: [String]
+        var hasCodepointMap: Bool
+
+        init(families: [String] = [], hasCodepointMap: Bool = false) {
+            self.families = families
+            self.hasCodepointMap = hasCodepointMap
+        }
+    }
+
     /// The family `paths` name, read in order.
     nonisolated static func family(inFiles paths: [String]) -> String? {
         families(inFiles: paths).first
@@ -19,12 +30,19 @@ enum GhosttyConfigFontFamily {
     /// Every `font-family` entry in the loaded config, in Ghostty's precedence
     /// order. An empty entry resets the list, just as Ghostty does.
     nonisolated static func families(inFiles paths: [String]) -> [String] {
-        var families: [String] = []
+        summary(inFiles: paths).families
+    }
+
+    /// Scans `font-family` and `font-codepoint-map` directives across `paths` in
+    /// Ghostty's load order in a single pass. Empty values reset each directive,
+    /// matching Ghostty's repeatable-key semantics.
+    nonisolated static func summary(inFiles paths: [String]) -> Summary {
+        var result = Summary()
         for path in paths {
             guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-            families = fontFamilies(configText: text, after: families)
+            result = fontConfigSummary(configText: text, after: result)
         }
-        return families
+        return result
     }
 
     private static var loads = 0
@@ -53,16 +71,27 @@ enum GhosttyConfigFontFamily {
 
     /// `families` after the `font-family` lines of one config file's `text`.
     nonisolated static func fontFamilies(configText text: String, after families: [String] = []) -> [String] {
-        var result = families
+        fontConfigSummary(configText: text, after: Summary(families: families)).families
+    }
+
+    /// `summary` after the `font-family` and `font-codepoint-map` lines of one config file's `text`.
+    nonisolated static func fontConfigSummary(configText text: String, after summary: Summary = .init()) -> Summary {
+        var result = summary
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { continue }
-            guard line[..<equals].trimmingCharacters(in: .whitespaces) == "font-family" else { continue }
-            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
-                value = decodeQuotedValue(String(value.dropFirst().dropLast()))
+            let key = line[..<equals].trimmingCharacters(in: .whitespaces)
+            guard key == "font-family" || key == "font-codepoint-map" else { continue }
+            let rawValue = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            if key == "font-family" {
+                var value = rawValue
+                if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+                    value = decodeQuotedValue(String(value.dropFirst().dropLast()))
+                }
+                if value.isEmpty { result.families = [] } else { result.families.append(value) }
+            } else {
+                result.hasCodepointMap = !rawValue.isEmpty && rawValue != "\"\""
             }
-            if value.isEmpty { result = [] } else { result.append(value) }
         }
         return result
     }
