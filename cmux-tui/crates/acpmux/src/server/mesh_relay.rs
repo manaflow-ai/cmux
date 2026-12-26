@@ -1087,21 +1087,6 @@ async fn wait_control_result(
     .flatten()
 }
 
-/// A start's params with `_meta.acpmux.cmuxTools` (the answer of the Mac that sends the start,
-/// `hub/cmux_tools_answer.rs`) only when the hub stamped the sending daemon
-/// (`message.from.daemon_id`): a start from no daemon carries no daemon's answer, whatever the
-/// relay's own sender rules say.
-fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> serde_json::Value {
-    let from_daemon = message.from.daemon_id.as_deref().is_some_and(|id| !id.is_empty());
-    if !from_daemon
-        && let Some(meta) =
-            params.pointer_mut("/_meta/acpmux").and_then(serde_json::Value::as_object_mut)
-    {
-        meta.remove(crate::hub::cmux_tools_answer::FIELD);
-    }
-    params
-}
-
 /// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
 /// stamped it (its daemon key, and its host when the stamp names one), the shape
 /// `transfer_hub {resolve}` answers.
@@ -1800,6 +1785,10 @@ fn inline_class(body: &str) -> (Option<crate::prompt_class::PromptClass>, &str) 
         _ => (None, body),
     }
 }
+
+#[path = "mesh_control_sender.rs"]
+mod control_sender;
+use control_sender::without_unsent_answer;
 
 #[cfg(test)]
 #[path = "mesh_relay_tests.rs"]

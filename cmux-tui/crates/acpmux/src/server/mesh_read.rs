@@ -985,7 +985,7 @@ pub(crate) async fn run_from(
             "this machine's hub book does not list the reading machine",
         ));
     }
-    if !reads_allowed_from(hub, from).await {
+    if !super::control_sender::reads_allowed_from(hub, from).await {
         return Err(refused(
             "mesh.control_not_allowed",
             "this machine's controlFrom grants no read",
@@ -1004,29 +1004,6 @@ pub(crate) async fn run_from(
         Ok(text) => json!({"text": text}),
         Err(why) => json!({"refused": why}),
     })
-}
-
-#[cfg(feature = "hub-carrier")]
-/// Whether this daemon's `controlFrom` grants `read` to machine `from`, the sender a hub read
-/// of it would carry: its `daemonId`, and this machine's own person, since the book lists only
-/// that person's machines (`mesh_book::mine`).
-async fn reads_allowed_from(hub: &Hub, from: &str) -> bool {
-    let Some(relay) = hub.config.read().await.mesh_relay.clone() else { return false };
-    let mut allowed = relay.control_from;
-    if relay.credential.as_deref() == Some("join") {
-        crate::mesh_relay_config::upgrade_join_entries(&mut allowed);
-    }
-    let own_user = if allowed.iter().any(|entry| entry.same_user) {
-        tokio::task::spawn_blocking(crate::cloud_join::machine_user_id).await.ok().flatten()
-    } else {
-        None
-    };
-    let sender = crate::mesh::Sender {
-        daemon_id: Some(from.to_owned()),
-        user: own_user.clone(),
-        ..Default::default()
-    };
-    allowed.iter().any(|entry| entry.allows(&sender, own_user.as_deref(), "read"))
 }
 
 /// An answer the receiver holds in parts, read part by part and put together. A page's answer
