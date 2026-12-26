@@ -6,6 +6,7 @@ import {
   elapsedNow,
   landedOnFailure,
   moveActions,
+  moveStepKey,
   orderedCarries,
   runsAtName,
   seconds,
@@ -122,7 +123,7 @@ export function MoveProgress({
   }, [move.state, move.startedMs, linger]);
   if (gone) return null;
   const actions = moveActions(move);
-  const stepLabel = t(stepKey(move.step, move.direction));
+  const stepLabel = t(moveStepKey(move));
   const why = triggerKey(move.trigger);
   const elapsed = seconds(elapsedNow(move, clock));
   const budget = seconds(move.budgetMs);
@@ -135,8 +136,11 @@ export function MoveProgress({
         : move.state === "live"
           ? t("place.move.live", { to: move.to })
           : t("place.move.title", { to: move.to });
-  const counter = t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount });
-  const time = t("place.move.time", { elapsed, budget });
+  // Cloud v2's move counts no steps and has no bound: "Step 1 of 0" and "14 s of 0.0 s" say nothing.
+  const counter = move.stepCount ? t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) : undefined;
+  const clockLine = move.budgetMs ? (
+    <span className="acpmux-move-clock">{t("place.move.time", { elapsed, budget })}</span>
+  ) : null;
   const controls = (
     <>
       {actions.cancel && (
@@ -159,7 +163,7 @@ export function MoveProgress({
   );
   // The turn that will not survive the move is said before the freeze (while moving, up to it).
   const warn = running && move.interruptsTurn;
-  const bar = (
+  const bar = counter && (
     <div
       className="acpmux-move-bar"
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a segmented step bar, one segment per step state, which <progress> cannot draw
@@ -194,8 +198,8 @@ export function MoveProgress({
         <div className="acpmux-move-line">
           <span className="acpmux-move-dot" data-state={move.state} aria-hidden="true" />
           <span className="acpmux-move-step">{ended || move.state === "live" ? title : stepLabel}</span>
-          {running && <span className="acpmux-move-count">{counter}</span>}
-          <span className="acpmux-move-clock">{time}</span>
+          {running && counter && <span className="acpmux-move-count">{counter}</span>}
+          {clockLine}
           {controls}
         </div>
         {warn && <p className="acpmux-move-warn">{t("place.carry.turnInterrupted")}</p>}
@@ -208,7 +212,7 @@ export function MoveProgress({
       <section {...root}>
         <header className="acpmux-move-head">
           <span className="acpmux-move-title">{title}</span>
-          <span className="acpmux-move-clock">{time}</span>
+          {clockLine}
           {controls}
         </header>
         {why && running && <p className="acpmux-move-note">{t(why)}</p>}
@@ -243,14 +247,14 @@ export function MoveProgress({
           <EnvironmentIcon kind={move.direction === "toCloud" ? "cloud" : "local"} />
         </span>
         <span className="acpmux-move-title">{title}</span>
-        <span className="acpmux-move-clock">{time}</span>
+        {clockLine}
       </header>
       {why && running && <p className="acpmux-move-note">{t(why)}</p>}
       {bar}
       {running && (
         <p className="acpmux-move-stepline">
           <span className="acpmux-move-step">{stepLabel}</span>
-          <span className="acpmux-move-count">{counter}</span>
+          {counter && <span className="acpmux-move-count">{counter}</span>}
         </p>
       )}
       <Carries move={move} t={t} />

@@ -393,6 +393,13 @@ export function stepKey(step: MoveStep, direction: MoveDirection): StringKey {
   return `place.step.${step}` as StringKey;
 }
 
+/// What a move is doing now. One that counts no steps (Cloud v2's) says it waits for the person's Cloud machine in the
+/// words a Cloud start has for it.
+export function moveStepKey(move: Pick<MoveView, "step" | "direction" | "stepCount">): StringKey {
+  if (!move.stepCount && move.step === "machine" && move.direction === "toCloud") return "cloudStart.stage.machine";
+  return stepKey(move.step, move.direction);
+}
+
 export function triggerKey(trigger: MoveTrigger): StringKey | undefined {
   if (trigger === "person") return undefined;
   if (trigger === "evacuate") return "place.trigger.evacuate";
