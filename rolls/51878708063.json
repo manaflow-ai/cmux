@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51878708063",
+  "recorded_at": "2026-12-26T01:56:34Z",
+  "reason": "cmux-tui 10152a812b4c changes the image's cmux-tui (pinned e6ff65be2409)",
+  "dry_run": false,
+  "cmux_tui": "10152a812b4ccd67df7e3b3afa0ab8d135d6c0a7",
+  "fixes": [
+    {
+      "sha": "10152a812b4ccd67df7e3b3afa0ab8d135d6c0a7",
+      "mergedAt": "2026-12-25T17:08:10-08:00",
+      "subject": "Phone prompts to Cloud chats: tests and SECURITY.md say what is in force (#89294)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T01:56:34Z",
+    "snapshot_id": "sh-bbc2db83f0f947cd8a14ffe84f9b8576",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51878708063): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0f2e76308771d089fc0c90d06813fd4144b90bcf",
+    "image": "cloud-native-auto-10152a81-51878708063-1",
+    "revision": "ci-51878708063-1",
+    "at": "2026-12-26T01:56:34Z"
+  },
+  "rolled_back": false
+}
