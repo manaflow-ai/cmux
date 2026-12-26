@@ -1,0 +1,44 @@
+[step.cmux-agent-status-unit]
+job = "linux"
+tier = "push"
+land_gate = true
+timeout = 300
+title = "Agent status policy unit tests"
+about = "Exercise the independent agent roster and display status policy"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-agent-status-unit.toml",
+  "cmux-tui/crates/cmux-agent-status/*",
+  "cmux-tui/crates/cmux-agent-status/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/agent_status.rs",
+  "cmux-tui/crates/cmux-tui-core/src/agent_status_tests.rs",
+  "cmux-tui/rust-toolchain.toml",
+]
+run = '''
+set -euo pipefail
+cd cmux-tui
+old=crates/cmux-tui-core/src
+new=crates/cmux-agent-status
+if [ -f "$old/agent_status.rs" ] && [ -f "$old/agent_status_tests.rs" ] && [ ! -e "$new" ]; then
+  echo "Legacy agent status layout"
+  exit 0
+fi
+if [ -e "$old/agent_status.rs" ] || [ -e "$old/agent_status_tests.rs" ] ||
+   [ ! -f "$new/Cargo.toml" ] || [ ! -f "$new/src/lib.rs" ] ||
+   [ ! -f "$new/src/agent_status.rs" ] || [ ! -f "$new/src/agent_status_tests.rs" ]; then
+  echo "Incomplete or duplicate agent status relocation" >&2
+  exit 1
+fi
+tree="$(cargo tree --locked -p cmux-agent-status --target all -e normal,build,dev --prefix none)"
+printf '%s\n' "$tree"
+if [[ "$tree" != "cmux-agent-status v"* || "$tree" == *$'\n'* ]]; then
+  echo "Agent status must remain dependency-free" >&2
+  exit 1
+fi
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+cargo test --locked -p cmux-agent-status --lib 2>&1 | tee "$log"
+grep -Fx 'test agent_status::tests::finished_turn_is_done_until_its_marker_is_read ... ok' "$log"
+grep -Fx 'test agent_status::tests::rollup_prefers_blocked_then_done_then_working ... ok' "$log"
+grep -Fx 'test agent_status::tests::status_words_round_trip_and_accept_old_cli_words ... ok' "$log"
+'''
