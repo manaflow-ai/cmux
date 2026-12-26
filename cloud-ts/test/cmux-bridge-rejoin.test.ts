@@ -189,7 +189,7 @@ for (const method of ["session/load", "session/resume"]) {
 
     const [first, second] = method === "session/load" ? [reopened, original] : [original, reopened];
     const threadId = threadOf(await prompt(first, sessionId, [{ type: "text", text: "one" }]));
-    const machineId = app.control.getThread(threadId)!.machineId;
+    const machineId = app.control.getThread(threadId)!.machineId!;
     expect(machineId).toBeTruthy();
     first.stop();
     const threads = app.control.listThreads().length;

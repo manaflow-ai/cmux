@@ -651,23 +651,22 @@ export class Bridge {
   private async rejoin(s: Session, blocks: unknown): Promise<unknown> {
     if (s.threadId || s.forkOf) return blocks;
     const chat = s.chat ?? this.chat;
-    if (!chat) return blocks;
-    const rest = Array.isArray(blocks)
+    const rest = chat && Array.isArray(blocks)
       ? (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")))
       : undefined;
     const hasRestored = rest !== undefined && rest.length < (blocks as Json[]).length;
-    // Without an explicit chat binding from acpmux (`_meta.acpmux.chatId`), only rejoin when
-    // `<restored_transcript>` marks a restored chat: multi-chat clients or tests spawned inside
-    // an agent shell can inherit an unrelated `ACPMUX_SESSION_ID` from `process.env`.
-    if (!s.chatBound && !hasRestored) return blocks;
-    const before = this.store.byChat(chat, s.id);
+    // A second start for this session's clientRef would replay the first answer and drop this prompt.
+    // Check the exact session even without a chat binding. Only fall back to another session when
+    // explicitly bound or restored: a shell can inherit an unrelated ACPMUX_SESSION_ID.
+    const before = this.store.started(s.id, s.chatBound || hasRestored ? chat : undefined);
     if (!before) return blocks;
     let thread: ThreadInfo;
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
     } catch (e) {
-      // A thread Cloud no longer has: the chat starts again, from its transcript.
-      if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
+      // A restored chat can start from its transcript if the earlier session is gone.
+      // Never replace this session's own thread just because we could not open it.
+      if (before.id !== s.id && e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
       throw e;
     }
     this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
