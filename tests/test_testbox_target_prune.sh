@@ -51,6 +51,9 @@ touch -d '5 days ago' "$target/release"
 "$prune" "$target" 250000 3 >/dev/null
 [[ ! -e "$target/release" ]] || fail "the oldest profile survived"
 [[ -f "$target/debug/deps/libdep.rlib" ]] || fail "a newer profile was removed while an older one was enough"
+# Some filesystems (XFS, tmpfs) give a small dir no blocks, so an entry of dirs alone is not over
+# any bound there: the other triple gets a file, as a real one has.
+fill "$target/x86_64-pc-windows-gnu/debug/deps/winlib.rlib" 1000
 "$prune" "$target" 1 3 >/dev/null
 [[ -d "$target" ]] || fail "the target dir (a mount point) was removed"
 [[ -z "$(ls -A "$target")" ]] || fail "the target dir is not empty under a tiny bound"
