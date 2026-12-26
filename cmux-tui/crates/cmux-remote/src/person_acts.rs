@@ -4,7 +4,7 @@
 //! ([`crate::connection::ClientConnection::person_acts`]). A client says far more than that with
 //! nobody there: it attaches its terminals and resizes them as its windows come back, reports the
 //! focus, polls, forwards ports, moves files, and answers what a program asks its terminal. So the
-//! acts are named here, and a command added later is none until it is.
+//! acts are named here, and a command added later is none until it is ([`counts`]).
 //!
 //! What this cannot tell apart: text an agent or a script types into a terminal through cmux
 //! arrives as the same `send`.
@@ -45,6 +45,75 @@ struct Params<'a> {
     bytes_base64: Word<'a>,
 }
 
+/// What makes a named kind of line a person's act.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Counts {
+    /// The line itself: a key, a wheel, a terminal somebody opens, a command they run.
+    Always,
+    /// Its text or bytes, unless a terminal wrote them by itself ([`only_reports`]).
+    Typed,
+    /// Its start and its end, not the chunks between: a file or picture put into a terminal.
+    File,
+    /// A button, not the pointer alone passing over a pane.
+    Pointer,
+}
+
+/// The kinds of line that are a person's act. Every other one the daemon knows is listed in
+/// `person_acts_by_itself.txt`; a kind in neither fails a test, so a new one is sorted by whoever
+/// adds it.
+fn counts(name: &str) -> Option<Counts> {
+    Some(match name {
+        "send" | "terminal.input.write" => Counts::Typed,
+        "paste-image" => Counts::File,
+        "browser-mouse"
+        | "browser-mouse-guarded"
+        | "terminal.input.mouse"
+        | "browser.input.mouse" => Counts::Pointer,
+        // Keys and wheels.
+        "send-key"
+        | "browser-key"
+        | "browser-key-press"
+        | "browser-insert-text"
+        | "browser-wheel"
+        | "browser-wheel-guarded"
+        | "terminal.input.keys"
+        | "browser.input.key"
+        | "browser.input.text"
+        | "browser.input.wheel"
+        // A terminal, a pane or a workspace somebody opens. `create-terminal` is not here: the app
+        // also sends it by itself, to give an empty workspace a terminal.
+        | "new-tab"
+        | "new-pane"
+        | "new-pane-right"
+        | "split"
+        | "new-workspace"
+        | "restart-tab"
+        | "tab.create_terminal"
+        | "pane.create"
+        | "pane.split"
+        | "workspace.create"
+        // A command or a message for that machine. `shell-run` is not here: the app reads git
+        // through it by itself.
+        | "run"
+        | "pane.run"
+        | "workspace.run"
+        | "agent.message.send"
+        | "conversation.send"
+        // A page somebody opens in a browser that runs there.
+        | "new-browser-tab"
+        | "tab.create_browser"
+        | "browser-navigate"
+        | "browser-back"
+        | "browser-forward"
+        | "browser-reload"
+        | "browser.navigate"
+        | "browser.back"
+        | "browser.forward"
+        | "browser.reload" => Counts::Always,
+        _ => return None,
+    })
+}
+
 /// Whether LINE, one client line of the mux control stream, is a person's act.
 pub(crate) fn is_act(line: &[u8]) -> bool {
     let Ok(line) = serde_json::from_slice::<Line<'_>>(line) else { return false };
@@ -53,29 +122,13 @@ pub(crate) fn is_act(line: &[u8]) -> bool {
         Some(_) => (line.kind, line.text, line.bytes),
         None => (params.kind, params.text, params.bytes_base64),
     };
-    match line.cmd.as_str().or(line.operation.as_str()) {
-        Some("send" | "terminal.input.write") => typed(text.as_str(), bytes.as_str()),
-        Some(
-            "send-key"
-            | "browser-key"
-            | "browser-key-press"
-            | "browser-insert-text"
-            | "browser-wheel"
-            | "browser-wheel-guarded"
-            | "terminal.input.keys"
-            | "browser.input.key"
-            | "browser.input.text"
-            | "browser.input.wheel",
-        ) => true,
-        Some("paste-image") => line.op.as_str() == Some("commit"),
-        // The pointer alone passing over a pane is no act.
-        Some(
-            "browser-mouse"
-            | "browser-mouse-guarded"
-            | "terminal.input.mouse"
-            | "browser.input.mouse",
-        ) => kind.as_str() != Some("move"),
-        _ => false,
+    let Some(name) = line.cmd.as_str().or(line.operation.as_str()) else { return false };
+    match counts(name) {
+        Some(Counts::Always) => true,
+        Some(Counts::Typed) => typed(text.as_str(), bytes.as_str()),
+        Some(Counts::File) => matches!(line.op.as_str(), Some("begin" | "commit")),
+        Some(Counts::Pointer) => kind.as_str() != Some("move"),
+        None => false,
     }
 }
 
