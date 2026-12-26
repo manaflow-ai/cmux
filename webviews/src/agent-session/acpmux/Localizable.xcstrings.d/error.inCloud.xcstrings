@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.inCloud" : {
+      "comment" : "Agent pane: why a message was not sent (after 'Not sent:'): the chat moved to Cloud, and its copy on this computer takes no messages until it is brought back from its Cloud chat",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعمل هذه المحادثة الآن في Cloud. تابع في محادثتها على Cloud، أو أعدها من هناك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj razgovor sada radi u Cloudu. Nastavi u njegovom Cloud razgovoru ili ga vrati odatle."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chat kører nu i Cloud. Fortsæt i dens Cloud-chat, eller hent den tilbage derfra."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat läuft jetzt in Cloud. Mach in seinem Cloud-Chat weiter oder hol ihn von dort zurück."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chat runs in Cloud now. Go on in its Cloud chat, or bring it back from there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat ahora se ejecuta en Cloud. Continúa en su chat de Cloud o tráelo de vuelta desde allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette discussion tourne maintenant dans Cloud. Continuez dans sa discussion Cloud, ou ramenez-la depuis celle-ci."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa chat ora è in esecuzione su Cloud. Continua nella sua chat Cloud o riportala qui da lì."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットは現在 Cloud で実行中です。Cloud のチャットで続けるか、そこから戻してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកនេះកំពុងដំណើរការក្នុង Cloud ឥឡូវនេះ។ បន្តក្នុងការជជែក Cloud របស់វា ឬយកវាត្រឡប់មកវិញពីទីនោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채팅은 이제 Cloud에서 실행됩니다. Cloud 채팅에서 계속하거나 거기에서 다시 가져오세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne chatten kjører nå i Cloud. Fortsett i Cloud-chatten, eller hent den tilbake derfra."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten czat działa teraz w Cloud. Kontynuuj w jego czacie w Cloud albo sprowadź go stamtąd z powrotem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat agora roda no Cloud. Continue no chat dele no Cloud ou traga-o de volta por lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот чат теперь работает в Cloud. Продолжите в его чате в Cloud или верните его оттуда."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชทนี้ทำงานอยู่ใน Cloud แล้ว ไปต่อในแชท Cloud ของแชทนี้ หรือนำกลับมาจากที่นั่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sohbet artık Cloud'da çalışıyor. Cloud sohbetinde devam et ya da oradan geri getir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей чат тепер працює в Cloud. Продовжуйте в його чаті в Cloud або поверніть його звідти."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện này hiện chạy trong Cloud. Tiếp tục trong cuộc trò chuyện Cloud của nó hoặc đưa nó trở lại từ đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此聊天现在在 Cloud 中运行。请在它的 Cloud 聊天中继续，或从那里将它移回。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此聊天現在在 Cloud 中執行。請在它的 Cloud 聊天中繼續，或從那裡將它移回。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

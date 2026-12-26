@@ -1034,9 +1034,8 @@ impl Hub {
             // Fresh reconstruction copies visible history only; hidden guidance must
             // reach the new harness again. Native transcript forks already retain it.
             cmux_context_delivered: delivered_before && !helpers_noted,
-            // Rules the parent's transcript carries, which a native fork keeps when its cut is
-            // after the turn that carried them; from its own start on, so its own forks keep
-            // them at any cut.
+            // Rules the parent's transcript carries: a native fork keeps them when its cut is
+            // after their turn, and from its own start on, so its own forks do at any cut.
             cmux_rules_in_transcript: rules_kept,
             cmux_rules_seq: rules_kept.then_some(0),
             cmux_rules_session: rules_session,
@@ -1067,6 +1066,7 @@ impl Hub {
             idle_launch: None,
             start_level: None,
             moved_to: None,
+            in_cloud: None,
             claude_profile: None,
             last_turn: None,
             auth_change: None,
