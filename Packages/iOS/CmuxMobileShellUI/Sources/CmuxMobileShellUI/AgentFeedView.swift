@@ -42,7 +42,6 @@ struct AgentFeedView: View {
     @State private var projection: AgentFeedProjection
     @State private var now = Date()
     @State private var composeContext: AgentFeedComposeContext?
-    @State private var readingItem: MobileAgentFeedItem?
 
     init(
         items: [MobileAgentFeedItem],
@@ -85,7 +84,6 @@ struct AgentFeedView: View {
         rowActions.retryTerminalReply = { item, text in
             composeContext = AgentFeedComposeContext(item: item, kind: .terminalReply, initialDraft: text)
         }
-        rowActions.viewFullText = { readingItem = $0 }
         return rowActions
     }
 
@@ -129,10 +127,6 @@ struct AgentFeedView: View {
             }
             .overlay { MobileReplayPrivacyMask().allowsHitTesting(false) }
         }
-        .sheet(item: $readingItem) { item in
-            AgentFeedFullTextView(item: item, load: actions.loadFullText)
-                .overlay { MobileReplayPrivacyMask().allowsHitTesting(false) }
-        }
         .onAppear {
             now = Date()
         }
@@ -147,7 +141,6 @@ struct AgentFeedView: View {
         .onChange(of: itemsRevision) { oldRevision, newRevision in
             if oldRevision.scopeRevision != newRevision.scopeRevision {
                 composeContext = nil
-                readingItem = nil
             }
             projection.update(items: items, itemsRevision: itemsRevision)
         }
@@ -238,7 +231,7 @@ struct AgentFeedView: View {
         }
         .modifier(AgentFeedPerformanceModifier(
             observer: performanceObserver,
-            isActive: isActive && composeContext == nil && readingItem == nil,
+            isActive: isActive && composeContext == nil,
             itemCount: items.count
         ))
         .listStyle(.plain)
