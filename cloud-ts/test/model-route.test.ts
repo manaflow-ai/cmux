@@ -41,7 +41,8 @@ type Seen = { path: string; search: string; headers: Record<string, string>; bod
 const seen: Seen[] = [];
 const upstreamState = { aborted: 0, produced: 0, warmups: [] as Record<string, string>[] };
 const BIG_CHUNK = new Uint8Array(64 * 1024).fill(97);
-const BIG_TOTAL = 256 * 1024 * 1024;
+/** A quarter of it is more than two connections can hold: some computers allow each 64 MB to send and 64 MB to receive. */
+const BIG_TOTAL = 4 * 1024 * 1024 * 1024;
 
 function streamOf(chunks: string[], gapMs = 0, signal?: AbortSignal) {
   return new ReadableStream<Uint8Array>({
@@ -305,7 +306,7 @@ test("a slow reader holds the upstream back (backpressure), and what is read is 
   expect(stalledAt).toBeLessThan(BIG_TOTAL / 4);
   // Reading again lets it move.
   let got = first.value!.byteLength;
-  while (got < 8 * 1024 * 1024) got += (await reader.read()).value!.byteLength;
+  while (got < 8 * 1024 * 1024 || (upstreamState.produced <= stalledAt && got < stalledAt)) got += (await reader.read()).value!.byteLength;
   await until(() => upstreamState.produced > stalledAt);
   ac.abort();
 });

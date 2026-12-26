@@ -16,6 +16,12 @@ if command -v flock >/dev/null; then flock "$lock" bun install --frozen-lockfile
   { echo "red: cloud-ts: bun install"; exit 1; }
 tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cloud-ts-tests.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# No test acts as root. A machine of a test is a process on this computer, and where sudo asks for no password it mounted
+# folders here for real, wrote /etc/gitconfig, and left root's files behind that the test could not remove.
+mkdir "$tmp/bin"
+printf '#!/bin/sh\necho "sudo: not in the tests of cloud-ts" >&2\nexit 1\n' > "$tmp/bin/sudo"
+chmod +x "$tmp/bin/sudo"
+export PATH="$tmp/bin:$PATH"
 
 # reds OUTPUT: the failed tests of a run, as "red: ..." and "not required: ..." lines.
 reds() {
