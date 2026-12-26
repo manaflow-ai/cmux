@@ -7,10 +7,12 @@ test file that failed in the full run but was not selected (a miss, the number t
 ever replace the full run).
 
 A test's reach: its import closure (relative imports; workspace packages by their `name` in package.json, which
-reach every file of that package's directory), plus, for a Worker test, the project's src/ and wrangler config when
+reach every file of that package's directory and its declared local dependency closure), plus, for a Worker test,
+the project's src/ and declared local dependencies and wrangler config when
 it imports cloudflare:test or cloudflare:workers (the Worker is loaded whole), plus the project's test/setup files.
 A change to a project's vitest config, package.json or lockfile selects the whole project. A path no test reaches
-selects nothing; that is what the shadow run measures. Same approach as web_tests_affected.py, which it reuses.
+selects nothing; that is what the shadow run measures. Compare both merge-base and head graphs so deleted
+inputs retain their old reverse edges. Explicit --paths mode uses the requested head graph alone.
 
   vitest_affected_shadow.py plan [--base B] [--head H] [--paths FILE]      JSON plan on stdout
   vitest_affected_shadow.py report --plan FILE [--failed FILE|--log FILE...]  Markdown on stdout
@@ -49,20 +51,58 @@ def project_of(tree: wta.Tree) -> dict[str, str]:
     return out
 
 
-def workspace_names(tree: wta.Tree) -> dict[str, str]:
+def workspace_names(tree: wta.Tree) -> dict[str, set[str]]:
     names = {}
-    for f in tree.files:
+    for f in sorted(tree.files):
         if posixpath.basename(f) == "package.json" and f.startswith(("backend/", "clients/ts/", "workers/cmux-vm/sdk/", "cmux-next-ios/backend/")):
             try:
                 name = json.loads(tree.text(f)).get("name")
             except ValueError:
                 continue
             if name:
-                names[name] = posixpath.dirname(f)
+                names.setdefault(name, set()).add(posixpath.dirname(f))
     return names
 
 
-def closure(tree: wta.Tree, test: str, names: dict[str, str], memo: dict) -> tuple[set[str], set[str]]:
+def workspace_dependencies(tree: wta.Tree, names: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Conservative local-package edges: include all dependency kinds, even when optional."""
+    packages = {d for dirs in names.values() for d in dirs}
+    edges: dict[str, set[str]] = {}
+    for directory in sorted(packages):
+        manifest = json.loads(tree.text(directory + "/package.json"))
+        deps: set[str] = set()
+        for kind in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            for name, spec in (manifest.get(kind) or {}).items():
+                deps.update(names.get(name, ()))
+                if not isinstance(spec, str):
+                    continue
+                if spec.startswith(("file:", "link:", "workspace:")):
+                    target = spec.split(":", 1)[1]
+                    if target.startswith(("./", "../")):
+                        resolved = wta.norm(posixpath.join(directory, target))
+                        if resolved in packages:
+                            deps.add(resolved)
+                    elif spec.startswith("workspace:"):
+                        # workspace:@scope/pkg@* is a package alias.
+                        alias = target.rsplit("@", 1)[0] if "@" in target[1:] else target
+                        deps.update(names.get(alias, ()))
+        edges[directory] = deps
+    return edges
+
+
+def expand_workspace(dirs: set[str], edges: dict[str, set[str]]) -> set[str]:
+    """Traverse reverse-impact inputs through local-package dependencies, including cycles."""
+    seen = set(dirs)
+    todo = list(dirs)
+    while todo:
+        for dependency in edges.get(todo.pop(), ()):
+            if dependency not in seen:
+                seen.add(dependency)
+                todo.append(dependency)
+    return seen
+
+
+def closure(tree: wta.Tree, test: str, names: dict[str, set[str]], memo: dict) -> tuple[set[str], set[str]]:
     files: set[str] = {test}
     dirs: set[str] = set()
     todo = [test]
@@ -85,7 +125,7 @@ def closure(tree: wta.Tree, test: str, names: dict[str, str], memo: dict) -> tup
                 parts = spec.split("/")
                 pkg = "/".join(parts[:2]) if spec.startswith("@") else parts[0]
                 if pkg in names:
-                    d.add(names[pkg])
+                    d.update(names[pkg])
             memo[path] = (f, d, bool(WORKER_IMPORT.search(text)))
         f, d, worker = memo[path]
         dirs |= d
@@ -103,19 +143,23 @@ def select(tree: wta.Tree, changed: list[str]) -> dict:
     changed = sorted({c for c in changed if c})
     projects = project_of(tree)
     names = workspace_names(tree)
+    edges = workspace_dependencies(tree, names)
     memo: dict = {}
     selected: dict[str, str] = {}
     for test, proj in sorted(projects.items()):
         files, dirs = closure(tree, test, names, memo)
         worker = "__worker__" in dirs
         dirs.discard("__worker__")
+        if worker:
+            dirs.update(edges.get(proj, ()))
+        dirs = expand_workspace(dirs, edges)
         setup = f"{proj}/test/setup/"
         for c in changed:
             why = None
             if c == test or c in files:
                 why = f"imports {c}" if c != test else "changed itself"
-            elif any(c.startswith(d + "/") for d in dirs):
-                why = f"workspace package {next(d for d in dirs if c.startswith(d + '/'))}"
+            elif any(c == d or c.startswith(d + "/") for d in dirs):
+                why = f"workspace package {next(d for d in sorted(dirs) if c == d or c.startswith(d + '/'))}"
             elif worker and c.startswith(f"{proj}/src/"):
                 why = "loads the Worker whole"
             elif c.startswith(setup):
@@ -131,10 +175,20 @@ def select(tree: wta.Tree, changed: list[str]) -> dict:
             "why": selected}
 
 
+def select_pair(base: wta.Tree, head: wta.Tree, changed: list[str]) -> dict:
+    """Union old and new edges, excluding test files that no longer exist."""
+    old, plan = select(base, changed), select(head, changed)
+    recovered = sorted((set(old["selected"]) & set(plan["all"])) - set(plan["selected"]))
+    plan["why"].update({test: "merge-base: " + old["why"][test] for test in recovered})
+    plan["selected"] = sorted(set(plan["selected"]) | set(recovered))
+    plan["base_only"] = recovered
+    return plan
+
+
 def changed_paths(base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}...{head}"], check=True,
+    out = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, head], check=True,
                          capture_output=True, text=True).stdout
-    return out.split()
+    return [path for path in out.split("\0") if path]
 
 
 def failed_from_logs(text: str, all_tests: list[str]) -> list[str]:
@@ -158,6 +212,7 @@ def report(plan: dict, failed: list[str], ran_full: bool) -> str:
              "| | |", "|---|---|",
              f"| changed files | {len(plan['changed'])} |",
              f"| test files selected | {sel} of {total} ({(100 * sel / total if total else 0):.0f}%) |",
+             f"| tests recovered from merge-base graph | {len(plan.get('base_only', []))} |",
              f"| full run seen | {'yes' if ran_full else 'no (the Backend suite did not run on this head)'} |",
              f"| failed in the full run | {len(failed)} |",
              f"| failed and not selected (misses) | {len(missed)} |", ""]
@@ -182,8 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-full-run", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
-        changed = wta.read_paths(a.paths) if a.paths else changed_paths(a.base, a.head)
-        print(json.dumps(select(wta.Tree(a.head if not a.paths else "HEAD"), changed), indent=1))
+        if a.paths:
+            plan = select(wta.Tree(a.head), wta.read_paths(a.paths))
+        else:
+            base = subprocess.check_output(["git", "merge-base", a.base, a.head], text=True).strip()
+            plan = select_pair(wta.Tree(base), wta.Tree(a.head), changed_paths(base, a.head))
+        print(json.dumps(plan, indent=1))
         return 0
     plan = json.loads(Path(a.plan).read_text())
     text = "\n".join(Path(x).read_text(errors="replace") for x in a.log)
