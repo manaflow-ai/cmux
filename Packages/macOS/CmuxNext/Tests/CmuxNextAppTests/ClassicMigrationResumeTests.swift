@@ -1,5 +1,6 @@
 import CmuxNextAppCore
 @testable import CmuxNextApp
+import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextOnboarding
@@ -43,9 +44,10 @@ extension ClassicMigrationTests {
         return services.sidebarRows(window: window).compactMap { services.daemon.store.workspace(id: $0)?.name }
     }
 
-    /// The update's own launch, whose connection goes once three workspaces are done, and the next launch's connection
-    /// to the same daemon. Returns the starting workspace the first launch made and its window.
-    private func cutOff(_ mac: Mac, _ services: AppServices) async throws -> (start: String, window: String) {
+    /// The update's own launch, whose connection goes once three workspaces are done (or as soon as `cut` holds), and
+    /// the next launch's connection to the same daemon. Returns the starting workspace the first launch made and its window.
+    private func cutOff(_ mac: Mac, _ services: AppServices,
+                        when cut: (@MainActor @Sendable (DaemonStore) -> Bool)? = nil) async throws -> (start: String, window: String) {
         let onboarding = services.onboarding
         let defaults = try #require(UserDefaults(testSuiteName: "cn-migrate-resume-\(UUID().uuidString)"))
         onboarding.firstLaunchDefaults = defaults
@@ -55,11 +57,20 @@ extension ClassicMigrationTests {
         let start = try await services.windows.createWorkspace(WorkspaceSpawn(), into: window)
         onboarding.classicRestoreProgress = ClassicRestoreProgressCoordinator(
             modal: { nil }, showPanel: { _ in },
-            updatePanel: { if $0.handled == 3 { services.daemon.shutdownConnection() } }, dismissPanel: {})
+            updatePanel: { if cut == nil, $0.handled == 3 { services.daemon.shutdownConnection() } }, dismissPanel: {})
+        let watch = cut.map { cut in
+            Task { @MainActor in
+                for await now in ObservationStream({ cut(services.daemon.store) }) where now {
+                    services.daemon.shutdownConnection()
+                    return
+                }
+            }
+        }
         let restored = await AppOnboardingServices(owner: onboarding).migrateClassicAtLaunch(firstWorkspace: start)
+        watch?.cancel()
         #expect(restored && FirstLaunchOnboarding(defaults: defaults).classicRestorePending)
         let ledger = try mac.readLedger(), done = ledger.workspaces.values.filter { $0.stage == "done" }.count
-        #expect(ledger.state == "inProgress" && done >= 3 && done < Self.order.count, "fixture: not cut off partway: \(ledger)")
+        #expect(ledger.state == "inProgress" && (cut != nil || done >= 3) && done <= Self.order.count, "fixture: not cut off partway: \(ledger)")
 
         services.daemon.start(makeConnection: try #require(mac.connect))
         let deadline = ContinuousClock.now + .seconds(30)
@@ -101,6 +112,60 @@ extension ClassicMigrationTests {
         }
         let ledger = try mac.readLedger()
         #expect(ledger.state == "completed" && ledger.runs == 2, "\(ledger)")
+    }
+
+    enum JustMade: String, CaseIterable, Sendable {
+        case first = "alpha", grouped = "in one b", loose = "beta", dock = "Dock", group = "Second"
+    }
+
+    /// The app goes right after the daemon made something, before the import heard back: the next launch still knows it
+    /// as the import's own, so it is there once and not twice.
+    @Test(arguments: JustMade.allCases)
+    func whatTheDaemonHadJustMadeComesBackOnce(_ last: JustMade) async throws {
+        let mac = try Mac {
+            Self.mixed(&$0, Self.order, one: ["in one", "in one b"], two: ["in two"])
+            guard var windows = $0["windows"] as? [[String: Any]] else { return }
+            let panel = "11111111-1111-1111-1111-111111111111"
+            let terminal: [String: Any] = ["id": panel, "type": "terminal", "title": "lazygit", "terminal": [String: Any]()]
+            let layout: [String: Any] = ["type": "pane", "pane": ["panelIds": [panel]]]
+            windows[0]["dock"] = ["layout": layout, "panels": [terminal]] as [String: Any]
+            $0["windows"] = windows
+        }
+        _ = try await launch(mac, answer: .unanswered) { services in
+            let store = services.daemon.store, name = last.rawValue
+            let (_, window) = try await cutOff(mac, services) { store in
+                last == .group ? store.personal.groups.contains { $0.name == name } : store.workspaces.contains { $0.name == name }
+            }
+            if last != .group {
+                #expect(store.workspaces.filter { $0.name == name }.count == 1, "fixture: \(name) was not made before the cut")
+                #expect(try mac.readLedger().workspaces.values.contains { $0.stage == "pending" }, "fixture: \(name) was finished")
+            }
+            _ = await finish(services)
+            let names = await rows(services, window).filter(Self.order.contains)
+            #expect(names == Self.order, "\(names)")
+            #expect(store.workspaces.filter { $0.name == "Dock" }.count == 1, "\(store.workspaces.map(\.name))")
+            let groups = store.personal.groups.map(\.name).sorted()
+            #expect(groups == ["Backend", "Second"], "\(groups)")
+        }
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && ledger.runs == 2, "\(ledger)")
+    }
+
+    /// What the next run closes to make again: a half-made workspace nobody typed in.
+    @Test func aHalfMadeWorkspaceSomeoneTypedInIsNotClosed() async throws {
+        let mac = try mixedMac()
+        _ = try await launch(mac, answer: .unanswered) { services in
+            let store = services.daemon.store, connection = try #require(services.daemon.connection)
+            let typed = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: "typed"))
+            let untouched = try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: "untouched"))
+            _ = try await services.daemon.appliedThroughSyncBarrier()
+            let tab = try #require(store.workspace(id: typed)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            try await connection.send(tab.surface, text: "ls")
+            for id in [typed, untouched] { await HalfMadeWorkspace(id, on: services.daemon).closeUnlessUsed() }
+            _ = try await services.daemon.appliedThroughSyncBarrier()
+            #expect(store.workspace(id: typed) != nil, "the workspace someone typed in was closed")
+            #expect(store.workspace(id: untouched) == nil, "the untouched one stayed")
+        }
     }
 
     /// What the person moved or made before the update finished stays where it is; the rest comes in below, in order.

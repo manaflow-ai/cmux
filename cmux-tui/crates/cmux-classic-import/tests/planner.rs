@@ -306,6 +306,54 @@ fn a_cut_off_run_resumes_without_duplicates() {
     assert_eq!(plan.skipped[HOME], Skip::AlreadyMigrated);
 }
 
+/// The app quit right after the daemon made the workspace, before the import
+/// heard back. The entry named it beforehand, so it is closed and made again;
+/// one that was named and never made is only made. The Dock is no different.
+#[test]
+fn a_workspace_named_before_it_was_made_is_not_doubled() {
+    const DOCK: &str = "dock:classic-win-0";
+    let panel = "11111111-1111-1111-1111-111111111111";
+    let snapshot = snapshot_with(|root| {
+        root["windows"][0]["windowId"] = Value::from("classic-win-0");
+        root["windows"][0]["dock"] = json!({
+            "layout": {"type": "pane", "pane": {"panelIds": [panel]}},
+            "panels": [{"id": panel, "type": "terminal", "title": "lazygit", "terminal": {}}]
+        });
+    });
+    let mut ledger = Ledger::new(State::InProgress);
+    ledger.source = Some(source(1.0));
+    ledger.workspaces.insert(HOME.into(), Entry::new(Stage::Done, Some("next-0"), None));
+    ledger.workspaces.insert(SPLIT.into(), Entry::new(Stage::Pending, Some("next-made"), None));
+    ledger.workspaces.insert(PINNED.into(), Entry::new(Stage::Pending, Some("next-never"), None));
+    ledger.workspaces.insert(DOCK.into(), Entry::new(Stage::Pending, Some("next-dock"), None));
+    let live = set(&["next-0", "next-made", "next-dock"]);
+    let plan = plan::plan(&snapshot, Some(&ledger), &live, &set(&[]), Mode::Automatic);
+    assert_eq!(plan.cleanup, ["next-made", "next-dock"]);
+    assert_eq!(keys(&plan), [SPLIT, PINNED, SECOND]);
+    assert_eq!(plan.windows[0].dock.as_ref().map(|dock| dock.key.as_str()), Some(DOCK));
+}
+
+/// A group is recorded before it is made too: a pinned one without members
+/// that a cut-off run never got to make still comes over, one it made is
+/// used again, and one deleted after a finished run stays deleted.
+#[test]
+fn a_group_named_before_it_was_made_is_made_once() {
+    let mut ledger = finished(&first_plan(), &[(BACKEND, "grp_1"), (SAVED, "grp_2")]);
+    ledger.state = State::InProgress;
+    ledger.workspaces.insert(SECOND.into(), Entry::new(Stage::Pending, None, None));
+    let saved = |ledger: &Ledger, groups: &[&str]| {
+        plan::plan(&snapshot(), Some(ledger), &set(&[]), &set(groups), Mode::Automatic)
+            .groups
+            .into_iter()
+            .find(|group| group.classic.id == SAVED)
+            .map(|group| group.existing)
+    };
+    assert_eq!(saved(&ledger, &["grp_1"]), Some(None));
+    assert_eq!(saved(&ledger, &["grp_1", "grp_2"]), None);
+    ledger.state = State::Completed;
+    assert_eq!(saved(&ledger, &["grp_1"]), None);
+}
+
 #[test]
 fn whether_a_launch_runs() {
     let cases = [
