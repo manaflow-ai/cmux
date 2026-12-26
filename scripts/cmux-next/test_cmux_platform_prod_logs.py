@@ -2101,8 +2101,8 @@ class CountTests(unittest.TestCase):
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
 
-    def after(self, lines, without="", days_since=3):
-        """What `after` publishes for `lines`: (minute, team, message and fields)."""
+    def after(self, lines, without="", days_since=3, ident="after", asked=None):
+        """What `after` (or `ident`) publishes for `lines`: (minute, team, message and fields)."""
         evs = []
         for i, (minute, team, log) in enumerate(lines):
             e = event({**log, "team": team}, status=200)
@@ -2110,9 +2110,11 @@ class CountTests(unittest.TestCase):
             evs.append(e)
 
         def answer(token, service, frm, to, offset=None, needle=None):
+            if asked is not None:
+                asked.add((service, needle))
             got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
             return {"result": {"events": {"events": got}}}
-        path = event_file({"service": PROD, "id": "after", "needles": "after", "days": "3", "without_teams": without,
+        path = event_file({"service": PROD, "id": ident, "needles": ident, "days": "3", "without_teams": without,
                            "start": "2026-11-23T00:00:00Z"})
         try:
             with patch.object(logs, "query", side_effect=answer), \
@@ -2192,6 +2194,59 @@ class CountTests(unittest.TestCase):
             "hours_with_lines": 3, "hours_of_day": 3, "wait_s_p10_p50_p90": [300, 300, 300], "end": "never"})
         self.assertGreater(header["reads_cut"], 0)
         self.assertEqual({r["reads_cut"] for r in rows}, {header["reads_cut"]})
+
+    def test_cause_counts_why_cmux_api_gives_no_account_and_prints_no_sentence(self):
+        a, b, ours = ("team_" + c * 20 for c in "abc")
+        msg = {"msg": "personal vm api tenant not ready", "status": "unavailable"}
+        many = {**msg, "reason": "Stack team has 2 members, not only the owner"}
+        failed = {**msg, "status": "pending", "reason": "Stack call failed: TypeError: secret words",
+                  "stack": {"call": "members", "status": 429, "code": "SOME_CODE"}}
+        asked = set()
+        header, rows = self.after(
+            [(60, a, failed), (61, a, many), (62, a, many), (63, a, many), (1_500, b, {**msg, "reason": "a new sentence"}),
+             (70, ours, many)], without=ours, ident="cause", asked=asked)
+        self.assertEqual(asked, {("cmux-api", "personal vm api tenant not ready")})
+        self.assertEqual(rows, [
+            {"day": "2026-11-23", "cause": "call_failed.members.429", "status": "pending", "lines": 1, "teams": 1},
+            {"day": "2026-11-23", "cause": "more_members", "status": "unavailable", "lines": 3, "teams": 1},
+            {"day": "2026-11-24", "cause": "unlisted", "status": "unavailable", "lines": 1, "teams": 1}])
+        self.assertEqual((header["id_kind"], header["teams"], header["events_left_out"]), ("cause", 2, 1))
+        self.assertEqual(header["busiest"][0], {
+            "lines": 4, "first": "2026-11-23T01:00Z", "last": "2026-11-23T01:03Z", "hours_with_lines": 1,
+            "hours_of_day": 1, "wait_s_p10_p50_p90": [60, 60, 60],
+            "causes": [{"cause": "call_failed.members.429", "lines": 1, "first": "2026-11-23T01:00Z",
+                        "last": "2026-11-23T01:00Z"},
+                       {"cause": "more_members", "lines": 3, "first": "2026-11-23T01:01Z",
+                        "last": "2026-11-23T01:03Z"}]})
+        said = json.dumps(rows) + json.dumps(header)
+        for word in (a, b, ours, logs.base.tag(a), "secret", "sentence", "SOME_CODE"):
+            self.assertNotIn(word, said)
+
+    def test_cause_names_every_reason_the_api_writes(self):
+        word = lambda reason: logs.cause_word({"reason": reason})
+        self.assertEqual([word(f"Stack team has {n} members, not only the owner") for n in (0, 1, 2, 12)],
+                         ["no_members", "other_member", "more_members", "more_members"])
+        self.assertEqual(word("3 Stack teams carry this marker"), "marker_twice")
+        for start, name in logs.CAUSE_WORDS:
+            self.assertEqual(word(start), name)
+        source = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "../../backend/apps/api/src/team-vm-api-personal.ts")
+        with open(source) as f:
+            text = f.read()
+        written = re.findall(r'no\("(?:pending|unavailable)", (?:deps\.allowCreate \? )?["`]([^"`]+)["`]', text)
+        self.assertGreater(len(written), 10)
+        for reason in written:
+            self.assertNotEqual(word(re.sub(r"\$\{[^}]*\}", "2", reason)), "unlisted", reason)
+
+    def test_cause_reads_only_beside_a_platform_worker(self):
+        for service, needles in ((PROD, "vm_x"), ("cmux-platform-development", "cause"), ("cmux-vm-production", "cause")):
+            path = event_file({"service": service, "id": "cause", "needles": needles, "days": "1"})
+            try:
+                with patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                        patch("sys.argv", ["x", "--from-event", path]), self.assertRaises(SystemExit):
+                    logs.main()
+            finally:
+                os.unlink(path)
 
     def unasked(self, lines, without=""):
         """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
