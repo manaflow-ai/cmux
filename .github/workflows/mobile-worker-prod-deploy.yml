@@ -39,6 +39,11 @@ name: Mobile Worker prod deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      older_reason:
+        description: "why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)"
+        type: string
+        default: ""
   push:
     branches: [feat-cmux-next]
     paths:
@@ -129,6 +134,17 @@ jobs:
         # (the dev deploy, run 45503849278); 30 s per test keeps a real hang a failure.
         run: bunx vitest run --testTimeout=30000 --hookTimeout=30000
 
+      # Older deploys carry no version tag: the first deploy with this step stops, and a person dispatches it with a reason.
+      - name: Stop if production serves a newer commit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
+          GITHUB_TOKEN: ${{ github.token }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-mobile-api-prod --serving-tag \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON"
+
       - name: Deploy to prod
         id: deploy
         env:
@@ -137,7 +153,7 @@ jobs:
         run: |
           set -o pipefail
           # The wrangler pinned in bun.lock (wrangler 4), not a fresh download.
-          bunx wrangler deploy --env prod 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          bunx wrangler deploy --env prod --tag "${GITHUB_SHA::12}" 2>&1 | tee "$RUNNER_TEMP/deploy.log"
           # `|| true`: a log without the line must reach the warning below, not end the step under pipefail.
           version="$(grep -oE 'Current Version ID: [0-9a-f-]+' "$RUNNER_TEMP/deploy.log" | tail -n 1 | sed 's/.*: //' || true)"
           if [ -z "$version" ]; then

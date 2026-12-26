@@ -288,7 +288,7 @@ describe("guard", () => {
   const line = [old, mid, tip]
   const live = { serving: mid as string | null, health: 200, api: 200, reads: 0 }
   const relation = (base: string, head: string) => {
-    const at = (rev: string) => line.indexOf(rev === "feat-cmux-next" ? tip : rev)
+    const at = (rev: string) => line.findIndex((sha) => sha.startsWith(rev === "feat-cmux-next" ? tip : rev))
     if (base === head) return "identical"
     const [b, h] = [at(base), at(head)]
     if (b < 0 || h < 0) return "diverged"
@@ -353,6 +353,35 @@ describe("guard", () => {
     expect(r.said).toContain("reason given: image list is broken ::error::x")
     expect((await guard(old, {}, ["--older-reason", "  "])).code).toBe(1)
     expect((await guard(tip, { health: 503 }, ["--older-reason", "production is down, fix"])).code).toBe(0)
+  })
+  it("reads the serving commit from the version tag, and stops when the version has none", async () => {
+    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0 })
+    const env = { GITHUB_API_URL: at, GITHUB_REPOSITORY: "acme/app" }
+    const args = (candidate: string, ...extra: Array<string>) => ["guard", "--worker", "w", "--candidate", candidate, "--branch", "feat-cmux-next", "--interval-ms", "1", ...extra]
+    const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]))
+    Object.assign(process.env, env)
+    try {
+      expect((await runServing(args(tip, "--serving-tag"), mid.slice(0, 12))).code).toBe(0)
+      const older = await runServing(args(old, "--serving-tag"), mid.slice(0, 12))
+      expect(older.code).toBe(1)
+      expect(older.logs.join()).toContain("would step back")
+      expect((await runServing(args(tip, "--serving-tag"), undefined)).logs.join()).toContain("could not read the commit that serves now")
+      expect((await runServing(args(tip, "--serving-tag", "--older-reason", "first tagged deploy"), undefined)).code).toBe(0)
+      expect((await runServing(args(tip), mid)).code).toBe(2)
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
+  })
+  it("runs right before the device hub's and the mobile Worker's production upload, which tags its version", () => {
+    for (const [file, name] of [["device-hub.yml", "cmux-device-hub"], ["mobile-worker-prod-deploy.yml", "cmux-mobile-api-prod"]] as const) {
+      const workflow = Bun.YAML.parse(readFileSync(new URL(`../../../../.github/workflows/${file}`, import.meta.url), "utf8")) as any
+      const steps = workflow.jobs["deploy-prod"].steps
+      const upload = steps.findIndex((s: any) => /wrangler deploy --env/.test(s.run ?? ""))
+      expect(steps[upload].run).toContain('--tag "${GITHUB_SHA::12}"')
+      expect(steps[upload - 1].run).toContain(`worker-release.ts guard --worker ${name} --serving-tag`)
+      expect(steps[upload - 1]["continue-on-error"]).toBeUndefined()
+      expect(steps[upload].if).toBeUndefined()
+    }
   })
   it("the first deploy reads nothing, and a short commit id is refused", async () => {
     expect((await guard(tip, { serving: null }, ["--allow-first-deploy"])).code).toBe(0)
