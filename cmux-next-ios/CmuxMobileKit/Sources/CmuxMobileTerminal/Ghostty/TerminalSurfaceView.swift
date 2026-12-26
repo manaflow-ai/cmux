@@ -188,7 +188,28 @@ final class TerminalSurfaceView: UIView {
         onEvent?(.cellSize)
         observePresents()
         observeFontSize()
+        frameOrder = TerminalFrameOrder()
+        ghostty_surface_set_present_callback(surface, { userdata, present in
+            guard let userdata, Thread.isMainThread else { return }
+            let sequence = present.pointee.seq
+            nonisolated(unsafe) let pointer = userdata
+            MainActor.assumeIsolated {
+                guard let view = Unmanaged<InputBox>.fromOpaque(pointer).takeUnretainedValue().view else { return }
+                // (Counted before the commit, `observeCommits`: nothing calls Ghostty from here.)
+                if sequence > 0 { view.newFrames.sequence = sequence } else { view.newFrames.onMain += 1 }
+                view.newFrames.lastOnMain = sequence == 0
+            }
+        }, Unmanaged.passUnretained(box).toOpaque())
     }
+
+    /// Which viewport the frame on screen shows (`TerminalFrameOrder`), counted as frames are
+    /// presented and viewports asked for.
+    var frameOrder = TerminalFrameOrder()
+    /// The frames presented since the last commit: the last number, and those drawn on the main thread.
+    private var newFrames: (sequence: UInt64, onMain: Int, lastOnMain: Bool) = (0, 0, false)
+
+    /// A rebuilt mirror's replay is in: the frames drawn until now show it half read.
+    func replayParsed() { frameOrder.replayParsed(drawn: renderedFrames) }
 
     // MARK: Occlusion
 
@@ -226,6 +247,7 @@ final class TerminalSurfaceView: UIView {
         drawsFrames = visible
         ghostty_surface_set_occlusion(surface, visible)
         ghostty_surface_set_focus(surface, visible)
+        if visible { frameOrder.forgetCount() }
         // Seen again: a frame of what was parsed while hidden (no batch asks
         // for one then, `setNeedsTerminalDraw`).
         if visible { ghostty_surface_refresh(surface) }
@@ -687,31 +709,64 @@ final class TerminalSurfaceView: UIView {
 
     /// Asks Ghostty to move the viewport so `row` (0 = oldest scrollback row)
     /// is its top row. The frame for it is presented asynchronously (`onPresent`).
-    func scroll(toRow row: Int) {
+    /// `named`: the row's number as the page has it, when Ghostty's is another one (the report that says
+    /// rows were dropped is being read, and the page's numbers move once their count is known).
+    func scroll(toRow row: Int, named: Int? = nil) {
         guard let surface else { return }
+        #if DEBUG
+        if lateScroll != nil {
+            lateScroll?.row = row
+            frameOrder.asked(row: named ?? row, before: .max, after: .max)
+            lateScroll?.asked(row)
+            return
+        }
+        #endif
         pinnedRow = row
+        // (The request waits for the terminal's lock: draws can be made meanwhile.)
+        let before = renderedFrames
         scrollViewport(row)
+        frameOrder.asked(row: named ?? row, before: before, after: renderedFrames, corrected: named != nil)
         ghostty_surface_refresh(surface)
     }
+
+    #if DEBUG
+    private var lateScroll: (row: Int?, asked: (Int) -> Void)?
+
+    /// The bench's: the requests of the next 50 ms reach Ghostty after them, as the last one
+    /// (`TerminalViewController.benchReportsFirst`).
+    func scrollsAreLate(asked: @escaping (Int) -> Void, then: @escaping () -> Void) {
+        guard lateScroll == nil else { return }
+        lateScroll = (nil, asked)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            let row = self?.lateScroll?.row
+            self?.lateScroll = nil
+            if let row { self?.scroll(toRow: row) }
+            then()
+        }
+    }
+    #endif
 
     /// Asks Ghostty for the viewport that ends at the newest row and stays there as rows arrive
     /// (its active area), through the same path as `scroll(toRow:)` so the two keep their order.
     /// By name, not by its top row: while output streams the page's row count is a frame or
     /// more old, and Ghostty takes any row above its own active area as a row to pin.
-    func scrollToNewestRows() {
-        scroll(toRow: Self.rowPastTheEnd)
-    }
+    /// The last viewport asked for is that one.
+    var newestRowsRequested: Bool { pinnedRow == TerminalFrameOrder.newestRows }
 
-    /// A row no scrollback holds: Ghostty reads a row at or below its active area's top as the active area.
-    private static let rowPastTheEnd = Int(Int32.max)
+    func scrollToNewestRows() {
+        // (Ghostty reads a row at or below its active area's top as the active area.)
+        scroll(toRow: TerminalFrameOrder.newestRows)
+    }
 
     /// Moves Ghostty's viewport to the active area; it re-renders and
     /// reports its scrollbar (used after leaving the alternate screen).
     func scrollToActiveArea() {
         guard let surface else { return }
         viewportEpoch += 1
+        let before = renderedFrames
         let action = "scroll_to_bottom"
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(strlen($0))) }
+        frameOrder.asked(row: TerminalFrameOrder.newestRows, before: before, after: renderedFrames)
         ghostty_surface_refresh(surface)
     }
 
@@ -911,6 +966,11 @@ final class TerminalSurfaceView: UIView {
             MainActor.assumeIsolated {
                 guard let self, self.presentPending else { return }
                 self.presentPending = false
+                if self.newFrames.sequence > 0 || self.newFrames.onMain > 0 {
+                    self.frameOrder.presented(sequence: self.newFrames.sequence, onMain: self.newFrames.onMain,
+                                              lastOnMain: self.newFrames.lastOnMain, drawn: self.renderedFrames)
+                    self.newFrames = (0, 0, false)
+                }
                 self.prediction?.presented()
                 self.onPresent?()
             }

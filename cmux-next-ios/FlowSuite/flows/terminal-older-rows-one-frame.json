@@ -1,0 +1,20 @@
+{
+  "id": "terminal-older-rows-one-frame",
+  "title": "Older rows load under a reader while an agent streams: no frame of other rows is shown when the page is put back",
+  "source": [
+    "regression:terminal-older-rows-one-frame",
+    "aziz:2026-12-17"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalOlderRowsWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalSurfaceView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalFrameOrder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalHeldFrame.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/UITests/TerminalOlderRowsWhileStreamingUITests.swift"
+  ]
+}

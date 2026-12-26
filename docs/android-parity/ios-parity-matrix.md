@@ -364,10 +364,12 @@ Several comparisons still need more than the linked tests cover.
 | `tagged-simulator-isolation` | RU-10 | `CaptureIsolationTest#onlyExplicitEmulatorsCanBeConfiguredAndFailureRestoresTheirSettings` |
 | `team-drawer-swipe-asks-each-class-once` | GE-03 | `ChiefGestureDeviceTest#drawerOpensOnEmptyTranscriptButEditorKeepsText` |
 | `terminal-attach-names-its-place` | TE-01 | `TerminalProtocolTest#attachUsesTheDaemonGenerationAndDurableIdentity` |
+| `terminal-burst-as-the-end-is-left` | TE-02 | Missing |
 | `terminal-composer-always` | TE-04 | `TerminalChatDockDeviceTest#everyConnectionStateKeepsItsOwnKeyRowAndComposer` |
 | `terminal-composer-bar` | TE-04 | `TerminalNoticeDeviceTest#pasteGlyphMatchesTheShiftAndTabKeysInLightAndDark` |
 | `terminal-composer-empty-return` | TE-03 | `TerminalComposerDeviceTest#emptySendMeansReturnOnlyInAFullScreenProgram` |
 | `terminal-dock-every-tab` | TE-09 | `TerminalChatDockDeviceTest#everyConnectionStateKeepsItsOwnKeyRowAndComposer TerminalChatUiTest#chatHidesTheTerminalDockAndFindDismissesWithoutChangingFaces` |
+| `terminal-dropped-rows-one-frame` | TE-02 | Missing |
 | `terminal-field-dark-themes` | TE-04 | `TerminalComposerDeviceTest#coloredDarkThemesKeepTheirTintAtOneThreeNineAndSixteenLines` |
 | `terminal-field-steady-height` | TE-04 | `TerminalComposerDeviceTest#rimAndFillStaySteadyAsTheFieldGrows` |
 | `terminal-first-attach` | TE-01 | `TerminalDeviceTest#firstFrameAndComposerReachTheSameShell` |
@@ -382,13 +384,18 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-knob-light-theme` | TE-06 | Missing |
 | `terminal-loading-cover-above-composer` | TE-01 | `TerminalDeviceTest#loadingCoverEndsAboveComposer` |
 | `terminal-new-tab-attaches` | TE-01 | `TerminalProtocolTest#newTabBecomesAttachableOnlyWhenListed` |
+| `terminal-oldest-rows-stay` | TE-02 | Missing |
+| `terminal-older-rows-one-frame` | TE-02 | Missing |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |
 | `terminal-parses-at-its-size` | TE-02 | `TerminalDeviceTest#rendererParsesReplayAtItsDeclaredGrid` |
+| `terminal-prompt-while-older-rows-load` | TE-02 | Missing |
 | `terminal-scroll-while-streaming` | TE-02 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
 | `terminal-size-claim-release` | TE-07 | `TerminalProtocolTest#backgroundAndLockReleaseTheClaimAndResumeReclaims` |
 | `terminal-size-steady-under-output` | TE-07 | `TerminalSizeDeviceTest#gridIsSteadyWhileOutputAdvances` |
 | `terminal-size-yields-every-leave` | TE-07 | `TerminalProtocolTest#onlyTheVisibleFocusedTerminalFaceCanClaim` |
+| `terminal-status-bar-tap` | TE-02 | Missing |
 | `terminal-third-party-keyboard` | TE-03 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty TerminalControlsTest#committedTextArrivesExactlyOnceEvenWhenImeFinishesImmediatelyAfterCommit` |
+| `terminal-top-bounce` | TE-02 | Missing |
 | `terminal-tui-keyboard-resize` | TE-07 | `TerminalSizeDeviceTest#tuiResizesOncePerKeyboardToggle` |
 | `terminal-tui-line-scroll-and-input` | TE-06 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty` |
 | `terminals-after-mac-reregisters` | TE-01 | `TerminalProtocolTest#aReregisteredMacCannotUseAnOfflineMacsSlot` |

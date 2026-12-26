@@ -128,7 +128,7 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
         for (key, stats) in phases {
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): the following page went back up (at most \(stats["followBackMaxPt"] ?? "-") pt): \(scroll["followBack"] ?? "-")")
         }
         XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page follows after the stream")
@@ -180,7 +180,7 @@ final class TerminalSettleWhileStreamingUITests: XCTestCase {
         XCTAssertNil(phases["following+flood"], "the page followed the stream")
         for (key, stats) in phases {
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            TerminalScrollWhileStreamingUITests.expectRowsInPlace(key, stats, scroll)
             if key.hasPrefix("reading") {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
             }
