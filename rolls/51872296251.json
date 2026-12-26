@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51872296251",
+  "recorded_at": "2026-12-26T00:56:08Z",
+  "reason": "cmux-tui d2b79971ce36 changes the image's cmux-tui (pinned b11d10e94ec0)",
+  "dry_run": false,
+  "cmux_tui": "d2b79971ce365f95e1066308d3ec54e9153e9196",
+  "fixes": [
+    {
+      "sha": "937cea0c75533ab72d44c1ac5bb3c244d90d72c8",
+      "mergedAt": "2026-12-25T15:51:11-08:00",
+      "subject": "fix(next): another channel's Classic import never brings back a removed setting (#88658)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T00:56:08Z",
+    "snapshot_id": "sh-3e389515b33c42e1a031f33fb87b4737",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51872296251): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c62b129b040e53fbec86b5b761749e3d018074a6",
+    "image": "cloud-native-auto-d2b79971-51872296251-1",
+    "revision": "ci-51872296251-1",
+    "at": "2026-12-26T00:56:08Z"
+  },
+  "rolled_back": false
+}
