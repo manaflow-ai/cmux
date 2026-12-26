@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from choose_ci_suite import CHANGED_SUITES_BUDGET_MS  # noqa: E402
+from git_root import GitRoot  # noqa: E402
 from cmux_unit_test_shard import (  # noqa: E402
     DEFAULT_TIMINGS_PATH,
     FALLBACK_TEST_MS,
@@ -595,8 +596,13 @@ def run(args: argparse.Namespace) -> dict:
         root = args.root
         diff: str | None = None
         if args.head:
-            root = Path(scratch)
-            extract_revision(args.repo, args.head, root)
+            if args.extract_revision:
+                root = Path(scratch)
+                extract_revision(args.repo, args.head, root)
+            else:
+                # Read from git objects: extracting the trees wrote thousands of files per call, one fseventsd event
+                # each (cosmic-gray, 2026-12-01), for a selection that reads them once.
+                root = GitRoot(str(args.repo), args.head)
             diff = git(
                 args.repo, "diff", "--no-renames", "-U0", args.base or f"{args.head}^1", args.head,
                 "--", "Sources", "Packages/macOS", "Packages/Shared", "CLI",
@@ -617,6 +623,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--diff-from", help="`git diff -U0` of Sources/, Packages/ and CLI/; omit when unreadable")
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="with --head: the repository to read")
     parser.add_argument("--head", help="read the new side from this revision instead of --root")
+    parser.add_argument("--extract-revision", action="store_true",
+                        help="with --head: write the trees to a scratch folder first (the old way) instead of reading git objects")
     parser.add_argument("--base", help="with --head: the old side (default: its first parent)")
     parser.add_argument("--timings", type=Path, default=DEFAULT_TIMINGS_PATH)
     parser.add_argument("--output", help="write the JSON report here")
