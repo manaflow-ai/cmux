@@ -32,6 +32,20 @@ struct AgentResumeArgvTests {
         )
     }
 
+    @Test("Copilot replaces the short resume option with the saved session ID", arguments: [
+        ["copilot", "--allow-all", "-r"],
+        ["copilot", "-r", "--allow-all"],
+        ["copilot", "-r", "old-session", "--allow-all"],
+        ["copilot", "-r=old-session", "--allow-all"],
+    ])
+    func copilotShortResumeOption(arguments: [String]) {
+        #expect(
+            AgentResumeArgv().builtInKind(
+                kind: "copilot", sessionId: "SID", executablePath: nil, arguments: arguments
+            ) == ["copilot", "--resume", "SID", "--allow-all"]
+        )
+    }
+
     @Test("Built-in special-shaped kinds")
     func builtInSpecialShapes() {
         #expect(
