@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51887772242",
+  "recorded_at": "2026-12-26T03:16:58Z",
+  "reason": "cmux-tui 83db0ec280c8 changes the image's cmux-tui (pinned 413ec5111835)",
+  "dry_run": false,
+  "cmux_tui": "83db0ec280c856509f7d249546eb402a733fb913",
+  "fixes": [
+    {
+      "sha": "5c6407da879afa95e938837b316496268a277dfe",
+      "mergedAt": "2026-12-26T02:35:16Z",
+      "subject": "cmux-remote: a held pipe whose first handshake breaks is asked for once more (#89418)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T03:16:58Z",
+    "snapshot_id": "sh-c7ce8bcc808e4abf8edbb7d3316924e8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51887772242): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6ec539235bc9b4a81e5e1a0409cfa858a1ce3b5e",
+    "image": "cloud-native-auto-83db0ec2-51887772242-1",
+    "revision": "ci-51887772242-1",
+    "at": "2026-12-26T03:16:58Z"
+  },
+  "rolled_back": false
+}
