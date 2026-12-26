@@ -461,3 +461,31 @@ fn team_rows_show_only_the_accounts_own_default_team_as_personal() {
     );
     assert_eq!((both[1].title.as_str(), both[1].kind), ("leo@cmux.com's Team", TeamKind::Team));
 }
+
+#[test]
+fn a_sign_out_the_app_did_not_see_still_ends_the_old_sign_in() {
+    let at = |account: Option<&str>, sign_outs| AccountMoment {
+        account: account.map(str::to_owned),
+        sign_outs,
+    };
+    let steps = |before: Option<AccountMoment>, now| {
+        let s = account_steps(before.as_ref(), &now);
+        (s.ends, s.begins, s.switched)
+    };
+    // Signed out and in again as the same person behind a slow sign-in: end, then begin.
+    assert_eq!(steps(Some(at(Some("a"), 0)), at(Some("a"), 1)), (true, true, false));
+    // Signed in as somebody else the same way: the old sign-in ended, so it is no switch.
+    assert_eq!(steps(Some(at(Some("a"), 0)), at(Some("b"), 1)), (true, true, false));
+    // A team switch, a plain sign-in, a plain sign-out.
+    assert_eq!(steps(Some(at(Some("a"), 0)), at(Some("b"), 0)), (false, true, true));
+    assert_eq!(steps(Some(at(None, 1)), at(Some("a"), 1)), (false, true, false));
+    assert_eq!(steps(Some(at(Some("a"), 0)), at(None, 1)), (true, false, false));
+    // The start: signed in begins; signed out ends whatever an earlier run left.
+    assert_eq!(steps(None, at(Some("a"), 0)), (false, true, false));
+    assert_eq!(steps(None, at(None, 0)), (true, false, false));
+    // The same moment again, signed in or out: nothing to do.
+    assert_eq!(steps(Some(at(Some("a"), 1)), at(Some("a"), 1)), (false, false, false));
+    assert_eq!(steps(Some(at(None, 1)), at(None, 1)), (false, false, false));
+    // Signed out twice with a sign-in between that was never begun: nothing to end.
+    assert_eq!(steps(Some(at(None, 1)), at(None, 2)), (false, false, false));
+}
