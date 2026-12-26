@@ -11,6 +11,9 @@
 pub mod boot;
 pub mod chat;
 pub mod conn;
+#[cfg(test)]
+#[path = "../../cmux-unix-socket/src/one_test.rs"]
+mod one_test;
 #[cfg(all(test, feature = "allocation-metrics"))]
 mod allocation_metrics {
     use std::alloc::{GlobalAlloc, Layout, System};

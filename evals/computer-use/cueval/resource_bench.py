@@ -65,8 +65,37 @@ def parse_linux_stat(text, pid, ticks_per_second, page_size):
             "rss_bytes": rss * page_size}
 
 
+_ORIG_SYSCONF = os.sysconf
+_ORIG_PATH_READ_TEXT = Path.read_text
+_LINUX_SYSCONF: tuple[int, int] | None = None
+
+
+def _read_proc_stat_raw(pid: int) -> str:
+    fd = os.open(f"/proc/{pid}/stat", os.O_RDONLY)
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+    finally:
+        os.close(fd)
+    return raw.decode("utf-8", errors="replace")
+
+
 def read_snapshot(pids):
+    global _LINUX_SYSCONF
     if sys.platform.startswith("linux"):
+        if os.sysconf is _ORIG_SYSCONF and Path.read_text is _ORIG_PATH_READ_TEXT:
+            if _LINUX_SYSCONF is None:
+                _LINUX_SYSCONF = (os.sysconf("SC_CLK_TCK"), os.sysconf("SC_PAGE_SIZE"))
+            ticks_per_second, page_size = _LINUX_SYSCONF
+            return {
+                pid: parse_linux_stat(_read_proc_stat_raw(pid), pid, ticks_per_second, page_size)
+                for pid in pids
+            }
         ticks_per_second = os.sysconf("SC_CLK_TCK")
         page_size = os.sysconf("SC_PAGE_SIZE")
         return {

@@ -214,6 +214,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine_request",
     "cloud.machine_request.consent_failed",
     "cloud.member_removed.paused",
+    # A machine's hour of awake time nobody asked for is used up for the day: from here its minutes count again.
+    "cloud.meter.unused_wake_limit",
     "cloud.migration.classic_admitted",
     "cloud.mutations.orphan_resolved",
     "cloud.mutations.pre_fence",
@@ -275,7 +277,9 @@ PLATFORM_MSGS = frozenset({
     "cloud.create.conflict",
     # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
     "cloud.edge_signin.refused",
+    "machines.alarm.failed",
     "machines.sweep.intent_refused",
+    "machines.sweep.intent_ended",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
     "cloud.v2.idle_pause",
@@ -381,7 +385,9 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.pruned",
     "machines.lease.side_state_pruned",
+    "machines.lease.store_large",
     "machines.lease.wake",
     "machines.outbox.unknown_op",
     "machines.parked_prune_failed",
@@ -422,6 +428,8 @@ PLATFORM_MSGS = frozenset({
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
+    # Mesh.ts: a control message its sender may not send, by `code` and the operation's fixed name (`op`).
+    "mesh.send.refused",
     "native network target",
     "outbox dead letters replayed",
     "outbox delivery failed",
@@ -628,6 +636,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
                  # call, claim to fill start, the fill's age; and how many spares a claim could take.
                  "reserve_ms": INT, "claim_to_fill_ms": INT, "fill_age_ms": INT, "claimable": INT,
+                 # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
+                 # stand, and the size of the one value that holds them.
+                 "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
@@ -673,7 +684,8 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
 # cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
+# mesh.hub.unavailable `retried`: the first of two tries (cmux-platform Mesh.ts hubCallRetried), not a refusal.
+PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
                 "credits")
@@ -742,7 +754,16 @@ START_BEFORE = frozenset({"paused", "stopped", "pausing", "starting", "running",
 # A create trace's `kind`, why the create ran (cmux-platform#2507 CloudCore.ts createKind): an unclaimed spare's, a
 # restore's or fork's, else a start kind. cmux-vm's create queue is 3 slots, shared by development and staging, and
 # 2026-11-28 01:36-01:48Z it refused 61 of 69 creates; only this says who filled it. Fixed words only, as above.
-CREATE_KINDS = START_KINDS | {"spare", "restore"}
+# `chat_spare` is a Cloud v2 standby, made ahead of a chat that has not come: nobody waits for it, so it is no person's.
+CREATE_KINDS = START_KINDS | {"spare", "restore", "chat_spare"}
+# A line's `team_tag` (cmux-platform TeamTag.ts): already one way, so a count reads how many teams and never which.
+TEAM_TAG_OK = re.compile(r"t[0-9a-f]{10}")
+
+
+def team_tag(j):
+    """{"team_tag": tag} when the line carries a well-formed one, else {}."""
+    v = j.get("team_tag")
+    return {"team_tag": v} if isinstance(v, str) and TEAM_TAG_OK.fullmatch(v) else {}
 
 
 # cloud.start.first_reply (cmux-platform StartTrace.ts firstReplyOf): `steps`, each hop's ms of one real chat's start
@@ -914,6 +935,16 @@ PROVIDER_REFUSAL = re.compile(
     r"^: (?:QuotaExceeded(?: \(([a-zA-Z][a-zA-Z0-9.]{0,40})\))?"
     r"|ServiceUnavailable(?: \(([a-zA-Z][a-zA-Z0-9._-]{0,63}(?: \((?:HTTP [0-9]{3}|no response)\))?)\))?"
     r"|ForkIncomplete)$")
+# The same for a 409 (vmapi/CloudProvider.ts vmApiError): "VM API: HTTP 409: Conflict (<name>)", the name one of the
+# platform's own fixed ones (its KNOWN_REFUSALS). Production 2026-12-25 12:33Z: one machine's create was refused four
+# times and the class read only "VM API: HTTP 409", so nobody could tell a create that still ran from a full provider.
+# A name not listed here is dropped, as is everything after the name.
+PROVIDER_CONFLICTS = frozenset({
+    "a create under this key is still running", "this create's key was used elsewhere", "this create was cancelled",
+    "no capacity for a new VM right now", "the team's private network is full", "the image's revision changed",
+    "this create's key refuses it for good",
+})
+PROVIDER_CONFLICT = re.compile(r"^: Conflict(?: \(([^()]{1,80})\))?")
 # Every provider module prefixes its messages with its name (vmapi/CloudProvider.ts unavailable: "VM API: ...",
 # vmapi/Network.ts "VM API network: ...", gce "GCE: ...", ownhost "own-host: "); the class keeps the prefix.
 PROVIDER_SOURCES = ("VM API network: ", "VM API: ", "GCE: ", "own-host: ")
@@ -982,6 +1013,10 @@ def _provider_phrase_class(message):
     m = PROVIDER_HTTP.match(message)
     if m:
         refusal = PROVIDER_REFUSAL.match(message[m.end():])
+        conflict = PROVIDER_CONFLICT.match(message[m.end():]) if m.group(1) == "409" else None
+        if conflict:
+            name = conflict.group(1)
+            return "HTTP 409: Conflict" + (f" ({name})" if name in PROVIDER_CONFLICTS else "")
         return f"HTTP {m.group(1)}" + (message[m.end():] if refusal else "")
     m = PROVIDER_STEP_HTTP.match(message)
     if m:
@@ -1649,10 +1684,11 @@ def machine_event(j):
 # move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
 # and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
 CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
-                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left"})
+                        "cv2.idle.error", "cv2.before_session", "cv2.wake.left", "cv2.chat.sent_again"})
 # cv2.wake.left (wakeLeft.ts): a wake or a pause that a restart of the chat's controller cut off, its state and age.
-CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s")
-CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state")
+# cv2.chat.sent_again (sentAgain.ts): what a person did in a chat went to the machine again, its kind and which send.
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s", "age_s", "sends")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature", "state", "op")
 CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
 CV2_WHY_MAX = 8
 
@@ -1793,11 +1829,19 @@ def create_conflict(j):
     return out
 
 
-def sweep_refused(j):
-    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
-    code = j.get("code")
-    out = {"msg": "machines.sweep.intent_refused",
-           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+# The sweep's own codes beside a refusal's (SpareFill.ts spareFillError, Scaler.ts sweepEach), and what it read that the
+# lost create left (CreateLeft.ts).
+SWEEP_CODES = CREATE_REFUSED_CODES | {"create.indeterminate", "create.failed", "read.failed", "none"}
+SWEEP_LEFT = ("none", "deleted", "running", "present", "unknown")
+
+
+def sweep_intent(j):
+    """machines.sweep.intent_refused's and intent_ended's typed projection: the code and what the create left, each from
+    a fixed list, how many refusals in a row, and the one-way team tag."""
+    code, left = j.get("code"), j.get("left")
+    out = {"msg": j["msg"], "code": code if isinstance(code, str) and code in SWEEP_CODES else "other", **team_tag(j)}
+    if "left" in j:
+        out["left"] = left if isinstance(left, str) and left in SWEEP_LEFT else "other"
     if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
         out["refusals"] = j["refusals"]
     return out
@@ -1832,8 +1876,8 @@ def public_log(j):
         return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
         return create_conflict(j), None
-    if msg == "machines.sweep.intent_refused":
-        return sweep_refused(j), None
+    if msg in ("machines.sweep.intent_refused", "machines.sweep.intent_ended"):
+        return sweep_intent(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1873,6 +1917,7 @@ def public_log(j):
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
             out["kind"] = j["kind"]
+        out.update(team_tag(j))
     if msg == "cloud.start.trace":
         out.pop("kind", None)
         if j.get("kind") in START_KINDS:
@@ -2046,6 +2091,25 @@ def included_paid(e):
     return None
 
 
+# cloud-ts server/control/src/control.ts termCaughtUp: a terminal's client came back and lacked output. How many bytes,
+# how many of them had gone into its dead connection (`dead`: any at all; they were missing for good before cmux#89465),
+# and whether all of it was sent again. Only that whole line is read, only its numbers and the fixed words leave.
+TERM_BACK = "terminal client back"
+TERM_BACK_LINE = re.compile(re.escape(TERM_BACK) + r": (\d{1,12}) bytes behind, (\d{1,12}) lost in its dead connection, "
+                            r"(all|not all) sent again", re.A)
+
+
+def term_back(e):
+    """The returning terminal client's line, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = TERM_BACK_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": TERM_BACK, "dead": int(m.group(2)) > 0, "whole": m.group(3) == "all",
+                    "behind": int(m.group(1)), "lost": int(m.group(2))}
+    return None
+
+
 # cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
 # is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
 # line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
@@ -2158,7 +2222,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or bind_exit(e) or bind_done(e)) if j is None else None
+    paid = (included_paid(e) or term_back(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2348,7 +2412,7 @@ def window_needle(needles):
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
-            or needle in (BIND_EXIT, BIND_DONE)):
+            or needle in (TERM_BACK, BIND_EXIT, BIND_DONE)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2387,7 +2451,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, BIND_EXIT, BIND_DONE))
+            or needle in (INCLUDED_PAID, TERM_BACK, BIND_EXIT, BIND_DONE))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2469,7 +2533,30 @@ def count_totals(by_needle, days):
     return head, out[:MAX_ROWS]
 
 
-def count_main(args, service, needles, gaps=False):
+WITHOUT_TEAMS_MAX = 20
+
+
+def without_teams(text):
+    """The teams a count leaves out (our own test teams), from the dispatch's input; a bad one is refused, never echoed."""
+    teams = {t.strip() for t in text.split(",") if t.strip()}
+    if len(teams) > WITHOUT_TEAMS_MAX or any(id_kind(t) != "team" for t in teams):
+        sys.exit(f"without_teams: at most {WITHOUT_TEAMS_MAX} exact team_ ids, comma-separated")
+    return teams
+
+
+def leave_out(by_needle, teams):
+    """(the events of nobody in `teams`, how many were left out): every line of theirs, and of a machine any line of the
+    run gives to them."""
+    def named(e, kind):
+        return {v for v in identity_values(e, ID_KEYS[kind]) or () if isinstance(v, str)}
+    machines = {m for events, _, _ in by_needle.values() for e in events if named(e, "team") & teams
+                for m in named(e, "vm")}
+    kept = {needle: ([e for e in events if not (named(e, "team") & teams or named(e, "vm") & machines)], reads, cut)
+            for needle, (events, reads, cut) in by_needle.items()}
+    return kept, sum(len(v[0]) for v in by_needle.values()) - sum(len(v[0]) for v in kept.values())
+
+
+def count_main(args, service, needles, gaps=False, without=frozenset()):
     """`count`: each needle's events over whole days, by UTC day and fixed fields, in one run."""
     raw = args.days if args.days is not None else base.event_input(args.from_event, "days") if args.from_event else ""
     try:
@@ -2506,16 +2593,21 @@ def count_main(args, service, needles, gaps=False):
             reads += n
             cut += c
         by_needle[needle] = (events, reads, cut)
+    left = {}
+    if without:
+        by_needle, dropped = leave_out(by_needle, without)
+        left = {"without_teams": len(without), "events_left_out": dropped}
     if gaps:
         per, rows, hours = gap_rows(by_needle, frm)
         head = {"days": days, "per_needle": per, "machines": len({r["m"] for r in rows}), "by_hour": hours,
+                "unasked": gap_unasked(by_needle),
                 "kept_any": bool(rows), "rows_cut": False}
     else:
         head, rows = count_totals(by_needle, days)
     started = datetime.datetime.fromtimestamp(frm / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pointer = base.private_upload(private_token, {
         "service": service, "id_kind": GAPS if gaps else COUNT, "id": GAPS if gaps else COUNT, "range_utc": [started, days],
-        "truncated": any(v[2] for v in by_needle.values()), **head}, rows)
+        "truncated": any(v[2] for v in by_needle.values()), **left, **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0
 
@@ -2649,6 +2741,49 @@ def gap_awake(evs, frm):
         elif kind in "ilekr" and since is None:
             since = (ts, kind)
     return lengths, by_hour
+
+
+# The awake time nobody asked for that cmux-platform leaves free, per machine and day (UnusedWake.ts UNUSED_WAKE_FREE_MS).
+UNASKED_FREE_S = 3600
+
+
+def gap_unasked(by_needle):
+    """What wakes nobody asked for come to, by UTC day, over all machines and none of them named: how many machines, the
+    minutes they ran until a pause or a person's wake or reply, and beyond the free hour how many machines, of how many
+    teams, and how many minutes. Too high where a person used the machine without a wake or a reply of theirs: no line
+    says so. A machine not paused again in the run counts nowhere."""
+    timelines, team_of = {}, {}
+    for needle, (events, _, _) in by_needle.items():
+        for e in events:
+            g = gap_event(e, needle) if needle in GAP_KINDS else None
+            if g is None:
+                continue
+            timelines.setdefault(g[0], {})[base.dig(e, "$metadata", "id") or len(timelines)] = (g[1], g[2])
+            for team in identity_values(e, ID_KEYS["team"]) or ():
+                if isinstance(team, str):
+                    team_of[g[0]] = team
+    awake = {}
+    for machine, evs in timelines.items():
+        since, person = None, False
+        for ts, kind in sorted(evs.values()):
+            if kind == "i":
+                since = ts if since is None and not person else since
+            elif kind in "pleks":
+                while since is not None and since < ts:
+                    day = since // 86_400_000
+                    end = min(ts, (day + 1) * 86_400_000)
+                    days = awake.setdefault(day, {})
+                    days[machine] = days.get(machine, 0) + (end - since) / 1000
+                    since = end
+                since, person = None, kind != "p"
+    out = []
+    for day, machines in sorted(awake.items()):
+        over = {m: n - UNASKED_FREE_S for m, n in machines.items() if n > UNASKED_FREE_S}
+        out.append({"day": datetime.datetime.fromtimestamp(day * 86_400, datetime.timezone.utc).strftime("%Y-%m-%d"),
+                    "machines": len(machines), "awake_min": round(sum(machines.values()) / 60),
+                    "over_machines": len(over), "over_teams": len({team_of.get(m, m) for m in over}),
+                    "over_min": round(sum(over.values()) / 60)})
+    return out
 
 
 def gap_hours(timelines, frm, pause_failed=()):
@@ -2820,6 +2955,7 @@ def main():
     ap.add_argument("--service", default=None)
     ap.add_argument("--id", dest="ident", default=None)
     ap.add_argument("--needles", default=None)
+    ap.add_argument("--without-teams", default=None)
     args = ap.parse_args()
 
     def given(value, key):
@@ -2838,12 +2974,15 @@ def main():
         sys.exit("needles: at least one search term is required")
     if any(not base.NEEDLE_OK.match(n) for n in needles):
         sys.exit("needles: each 3-80 chars of letters, digits, _ . / : - and space")
+    without = without_teams(given(args.without_teams, "without_teams"))
+    if without and ident not in (GAPS, COUNT):
+        sys.exit("without_teams: only for `count` and `gaps`")
     if ident == GAPS:
         if service in VM_SERVICES:
             sys.exit("id: `gaps` reads cmux-platform's own lines")
         if needles != [GAPS]:
             sys.exit("needles: `gaps` requires the fixed literal `gaps`")
-        return count_main(args, service, [], gaps=True)
+        return count_main(args, service, [], gaps=True, without=without)
     kind = WINDOW if ident == WINDOW else COUNT if ident == COUNT else "team" if team_of else id_kind(ident)
     if service in VM_SERVICES and kind not in (WINDOW, COUNT):
         sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
@@ -2852,7 +2991,7 @@ def main():
     if kind == COUNT:
         if len(needles) > COUNT_NEEDLES_MAX or not all(count_needle_ok(n) for n in needles):
             sys.exit(f"needles: a count takes 1-{COUNT_NEEDLES_MAX} of the reader's own msg literals")
-        return count_main(args, service, needles)
+        return count_main(args, service, needles, without=without)
     if not args.frm:
         sys.exit("logs: --from is required")
     start = datetime.datetime.strptime(args.frm, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
