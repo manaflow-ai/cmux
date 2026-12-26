@@ -571,7 +571,8 @@
    --acpmux-inline-image-width wide, so a wide screenshot is a whole wide strip and a tall one a
    whole narrow one, never a two-line crop of its middle. Its height comes from its width bound and
    its shape (--acpmux-thumb-ratio, set on the picture and on a loading chip), so its box is final
-   before it decodes. `contain`: a shape not known yet letterboxes the picture, never crops it. */
+   before it decodes. `cover`: pictures within 0.4:1..4:1 fill their exact-aspect box uncropped, and
+   panoramas or tall strips past those bounds fill cleanly with no grey letterbox bars. */
 .acpmux-md-inline-chip {
   --acpmux-inline-image-height: 120px; /* imageWork.ts INLINE_THUMB_HEIGHT */
   --acpmux-inline-image-width: 320px;
@@ -591,7 +592,7 @@
     var(--acpmux-inline-image-height),
     calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
   );
-  object-fit: contain;
+  object-fit: cover;
 }
 /* An image in the text whose picture is still on its way (attachmentIntake.tsx `data-glyph`): its
    glyph in the box the picture lands in, a square until its shape is known. */
