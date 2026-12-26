@@ -1315,12 +1315,14 @@ mod model;
 fn a_restored_shell_has_the_environment_of_the_daemon_that_restores_it() {
     const NAMES: [&str; 2] = ["CMUX_TOKEN", "FROM_THE_FIRST_DAEMON"];
     let mut harness = resume_harness("restored-env", None, None);
+    harness.sigkill();
     harness.extra_env.extend(NAMES.map(|name| (name.to_string(), "first".to_string())));
     harness.restart();
     let pane = new_pane(&harness, "restored-env");
     let ask = "${CMUX_TOKEN:-none}-${FROM_THE_FIRST_DAEMON:-none}";
     assert_eq!(shell_value(&harness, pane.surface, "before", ask), "first-first");
 
+    harness.sigkill();
     harness.extra_env.retain(|(name, _)| !NAMES.contains(&name.as_str()));
     harness.restart();
     // The shell itself goes on across the restart, with its own environment; a lost one is new.
