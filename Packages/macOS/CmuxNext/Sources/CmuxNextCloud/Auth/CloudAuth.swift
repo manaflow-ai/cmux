@@ -61,9 +61,8 @@ public final class CloudAuth {
     public var teams: [CMUXAuthTeam] { activeTeam.teams }
     /// The team API calls use (``ActiveTeam/id``).
     public var teamID: String? { activeTeam.id }
-    /// Who is signed in and in which team, nil signed out: a change means the account's data (its
-    /// machines, its team's lists) belongs to someone else now. Observable (both halves are).
-    public var accountKey: String? { isSignedIn ? "\(user?.id ?? "")|\(teamID ?? "")" : nil }
+    /// How many sign-outs finished in this launch (``CloudAccountMoment/signOuts``).
+    private(set) var signOuts = 0
 
     /// How a launch signs in from the credentials it was given (Rust's `LaunchSignIn`, cmux-cloud-config `auth`).
     struct LaunchSignIn: Equatable, Codable {
@@ -510,6 +509,7 @@ public final class CloudAuth {
     public func signOut() async {
         guard !captureCleanupActive else { return }
         await browserSignIn.signOut()
+        signOuts += 1
     }
 
     /// DEBUG-only proof and cleanup for the exact auth stores of a protected

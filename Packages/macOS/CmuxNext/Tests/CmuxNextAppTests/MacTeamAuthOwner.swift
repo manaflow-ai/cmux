@@ -10,6 +10,7 @@ actor MacTeamAuthOwner: InstallAuthTransport {
     private var contexts: [String: (install: String, team: String?, prefix: String)] = [:]
     private var denied: Set<String> = []
     private var hold = false
+    private var holdOwn = false
     private var pending: CheckedContinuation<Void, Never>?
     private let held = AsyncStream<Void>.makeStream()
     private(set) var requestedTeams: [String] = []
@@ -25,6 +26,8 @@ actor MacTeamAuthOwner: InstallAuthTransport {
     func deny(_ team: String) { denied.insert(team) }
     func publicKey(_ install: String) -> Data? { keys[install]?.x963Representation }
     func holdNextTeamToken() { hold = true }
+    /// The next token for the install's own team waits for ``release()``, also once its task was cancelled.
+    func holdNextOwnToken() { holdOwn = true }
     func waitUntilHeld() async { var iterator = held.stream.makeAsyncIterator(); _ = await iterator.next() }
     func release() { pending?.resume(); pending = nil }
 
@@ -63,8 +66,8 @@ actor MacTeamAuthOwner: InstallAuthTransport {
         let proof = signature.count == 64 ? try P256.Signing.ECDSASignature(rawRepresentation: signature) : try P256.Signing.ECDSASignature(derRepresentation: signature)
         guard key.isValidSignature(proof, for: Data((context.prefix + nonce).utf8)) else { throw Failure.invalidRequest }
         if let team = context.team, denied.contains(team) { return try reply(["code": "auth.forbidden"], status: 403) }
-        if context.team != nil, hold {
-            hold = false
+        if context.team != nil ? hold : holdOwn {
+            if context.team != nil { hold = false } else { holdOwn = false }
             await withCheckedContinuation { pending = $0; held.continuation.yield(()) }
             cancelledAtToken = Task.isCancelled
         }
