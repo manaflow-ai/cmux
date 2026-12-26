@@ -26,7 +26,7 @@ import PackageDescription
 //   CmuxNextDesign -> CmuxTheme, CCmuxAppFFI (cmux-motion curves and color mix), Icons (OverflowButton's glyph), Signposts (the resize steps' records); CmuxNextActions -> Signposts, CCmuxAppFFI (the action catalog); CmuxNextDaemon -> Wakeups
 //   CmuxNextSignposts -> Compat, system frameworks (always-on os_signpost intervals, the one name catalog, CommitBoundary,
 //     the opt-in MetricKit mirror for hang reports)
-//   CmuxNextDesignTokens -> Compat, Wakeups, CmuxTheme, CCmuxAppFFI (Design's values without views: tunables,
+//   CmuxNextDesignTokens -> Compat, CmuxTheme, CCmuxAppFFI (Design's values without views: tunables,
 //     motion tokens, theme specs, settings enums; CmuxNextDesign re-exports it)
 //   CmuxNextIcons -> system frameworks only (the cmux icon pack, catalog, renderer and Icon view)
 //   CmuxNextAgentPane -> CmuxNextAgentPanePlacement (pure right-column placement, no dependency; re-exported)
@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 698edf75c90a55e1bbd0fc922a21143fee65e1d9c05cb65dba7723fed298df15
+// app-ffi-pin-checksum: dd39a47e2c44356aa7ef0d36cb3e8957ff2f69d466dfabcd047e07739b5e8fa8
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -542,13 +542,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextNotifications",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextAgentPane",
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
-                "CmuxNextMobileHost",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
@@ -1517,7 +1515,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextFiles",
-                "CmuxNextPages",
                 "CmuxNextSettings",
                 .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
             ],
@@ -2018,7 +2015,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextRemoteViewSessions",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
-                "CmuxNextBrowser",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
@@ -2176,7 +2173,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             // CmuxNextActions, CmuxNextPalette: the palette's joined-machine pick (JoinedMachineStore+Palette).
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextPages",
@@ -2555,7 +2551,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
-                "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxTheme", package: "CmuxTheme"),
             ],
@@ -3468,9 +3463,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentActivity",
                 "CmuxNextBrowserImport",
-                "CmuxNextCloud",
                 "CmuxNextDesign",
                 "CmuxNextPages",
+                "CmuxNextProcessEnvironment",
                 "CmuxNextRemote",
                 "CmuxNextServer",
                 "CmuxNextSettings",

@@ -1,8 +1,7 @@
 public import Foundation; public import CmuxNextSettings
-public import CmuxNextCloud
 public import CmuxNextPages
 import os
-import CmuxNextCompat
+public import CmuxNextCompat
 
 extension JoinConsentModel {
     /// The Labs switch (`labs.machineJoin`).
@@ -12,10 +11,10 @@ extension JoinConsentModel {
     public var shown: Bool { services.enabled() && status?.credentialPresent == true && status?.revoked != true }
 
     /// Share This Mac's join default (Z4): whether the last join read is to `auth`'s person's own account.
-    public func ownsJoin(_ auth: CloudAuth?) -> Bool { shareJoin?.isOwn(signedIn: auth) ?? false }
+    public func ownsJoin(_ auth: (any CloudSignedInIdentityProviding)?) -> Bool { shareJoin?.isOwn(signedIn: auth) ?? false }
 
     /// ``ownsJoin(_:)`` after reading the join again (``readJoinForShare()``).
-    public func readOwnJoin(_ auth: CloudAuth?) async -> Bool { await readJoinForShare()?.isOwn(signedIn: auth) ?? false }
+    public func readOwnJoin(_ auth: (any CloudSignedInIdentityProviding)?) async -> Bool { await readJoinForShare()?.isOwn(signedIn: auth) ?? false }
 
     /// The Labs switch turned on or off: what was read before no longer counts, then it reads.
     public func featureChanged() async {

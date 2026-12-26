@@ -1,7 +1,7 @@
 //! Teams and team scope: Swift `AuthCoordinatorTests` (teams),
 //! `AuthCoordinatorTeamScopeRecoveryTests` and the team-scope generation rules.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -17,7 +17,7 @@ export class TypedOnce {
    * does not (a new shell, or it was forgotten). It must not type then: it could be the second time.
    */
   open(f: TypedFrom): number | null {
-    if (f.instead !== undefined && f.instead !== f.w) this.upTo.delete(f.instead);
+    for (const w of [f.instead, ...(f.also ?? [])]) if (w !== undefined && w !== f.w) this.upTo.delete(w);
     const has = this.upTo.get(f.w);
     if (has === undefined && f.known) return null;
     const at = has ?? f.from;

@@ -53,6 +53,9 @@ pub fn run_then_exit<R: Channel, W: Write>(read: R, write: W, limits: Limits) ->
     code
 }
 
+const RETAINED_BUF_CAP: usize = 256 * 1024;
+const INITIAL_BUF_CAP: usize = 4096;
+
 /// The loop. The VM it creates stays in `vm` on every return, so the caller decides its end.
 fn serve<R: Channel, W: Write>(
     read: R,
@@ -61,14 +64,21 @@ fn serve<R: Channel, W: Write>(
     vm: &mut Option<AppVm>,
 ) -> i32 {
     let mut reader = BufReader::new(read);
-    let mut line: Vec<u8> = Vec::new();
+    let mut line: Vec<u8> = Vec::with_capacity(INITIAL_BUF_CAP);
+    let mut out_buf: Vec<u8> = Vec::with_capacity(INITIAL_BUF_CAP);
+    // Track whether the socket currently has a read deadline (or has not yet been initialized)
+    // so steady-state timerless loops skip redundant `setsockopt(SO_RCVTIMEO)` syscalls.
+    let mut deadline_armed = true;
     loop {
         let timeout = vm
             .as_ref()
             .and_then(AppVm::next_timer_due)
             .map(|due| due.saturating_duration_since(Instant::now()));
-        if reader.get_ref().set_read_deadline(timeout).is_err() {
-            return exit::IO;
+        if timeout.is_some() || deadline_armed {
+            if reader.get_ref().set_read_deadline(timeout).is_err() {
+                return exit::IO;
+            }
+            deadline_armed = timeout.is_some();
         }
         match reader.read_until(b'\n', &mut line) {
             Ok(0) if line.is_empty() => return exit::OK,
@@ -81,7 +91,7 @@ fn serve<R: Channel, W: Write>(
                 }
                 if let Some(vm) = vm.as_mut() {
                     let fired = vm.fire_due_timers(Instant::now());
-                    if let Some(code) = flush(vm, &mut write, fired) {
+                    if let Some(code) = flush(vm, &mut write, &mut out_buf, fired) {
                         return code;
                     }
                 }
@@ -98,6 +108,9 @@ fn serve<R: Channel, W: Write>(
             Err(_) => return exit::PROTOCOL,
         };
         line.clear();
+        if line.capacity() > RETAINED_BUF_CAP {
+            line.shrink_to(INITIAL_BUF_CAP);
+        }
         match (vm.as_mut(), message) {
             (_, ToHost::Shutdown) => return exit::OK,
             (
@@ -118,7 +131,7 @@ fn serve<R: Channel, W: Write>(
                 let created = match AppVm::new(limits) {
                     Ok(created) => vm.insert(created),
                     Err(error) => {
-                        let _ = send(&mut write, &FromHost::InitFailed { error });
+                        let _ = send(&mut write, &mut out_buf, &FromHost::InitFailed { error });
                         return exit::FATAL;
                     }
                 };
@@ -144,12 +157,13 @@ fn serve<R: Channel, W: Write>(
                     Err(VmError::Fatal { .. }) => None,
                 };
                 let fatal = matches!(outcome, Err(VmError::Fatal { .. }));
-                if let Some(code) = flush(created, &mut write, if fatal { outcome } else { Ok(()) })
+                if let Some(code) =
+                    flush(created, &mut write, &mut out_buf, if fatal { outcome } else { Ok(()) })
                 {
                     return code;
                 }
                 if let Some(ready) = ready {
-                    if send(&mut write, &ready).is_err() {
+                    if send(&mut write, &mut out_buf, &ready).is_err() {
                         return exit::IO;
                     }
                     if matches!(ready, FromHost::InitFailed { .. }) {
@@ -159,14 +173,14 @@ fn serve<R: Channel, W: Write>(
             }
             (None, _) | (Some(_), ToHost::Init { .. }) => return exit::PROTOCOL,
             (Some(vm), message) => {
-                let outcome = handle(vm, message, &mut write);
-                if let Some(code) = flush(vm, &mut write, outcome) {
+                let outcome = handle(vm, message, &mut write, &mut out_buf);
+                if let Some(code) = flush(vm, &mut write, &mut out_buf, outcome) {
                     return code;
                 }
                 // Steady supervisor traffic never lets the read time out, so
                 // timers that came due meanwhile fire here.
                 let fired = vm.fire_due_timers(Instant::now());
-                if let Some(code) = flush(vm, &mut write, fired) {
+                if let Some(code) = flush(vm, &mut write, &mut out_buf, fired) {
                     return code;
                 }
             }
@@ -174,15 +188,19 @@ fn serve<R: Channel, W: Write>(
     }
 }
 
-fn handle<W: Write>(vm: &mut AppVm, message: ToHost, write: &mut W) -> Result<(), VmError> {
+fn handle<W: Write>(
+    vm: &mut AppVm,
+    message: ToHost,
+    write: &mut W,
+    out_buf: &mut Vec<u8>,
+) -> Result<(), VmError> {
     match message {
         ToHost::Mount { mount, export, ctx } => {
             let error = vm.mount(&mount, &export, &ctx)?;
-            // Scene ops of the first render go out before `mounted`.
-            for message in vm.take_outbox() {
-                let _ = send(write, &message);
-            }
-            let _ = send(write, &FromHost::Mounted { mount, error });
+            // Scene ops of the first render go out before `mounted` in one batched write.
+            let mut batch = vm.take_outbox();
+            batch.push(FromHost::Mounted { mount, error });
+            let _ = send_batch(write, out_buf, &batch);
             Ok(())
         }
         ToHost::Unmount { mount } => vm.unmount(&mount),
@@ -202,11 +220,15 @@ fn handle<W: Write>(vm: &mut AppVm, message: ToHost, write: &mut W) -> Result<()
 }
 
 /// Writes the outbox; returns an exit code when the loop must end.
-fn flush<W: Write>(vm: &mut AppVm, write: &mut W, outcome: Result<(), VmError>) -> Option<i32> {
-    for message in vm.take_outbox() {
-        if send(write, &message).is_err() {
-            return Some(exit::IO);
-        }
+fn flush<W: Write>(
+    vm: &mut AppVm,
+    write: &mut W,
+    out_buf: &mut Vec<u8>,
+    outcome: Result<(), VmError>,
+) -> Option<i32> {
+    let outbox = vm.take_outbox();
+    if !outbox.is_empty() && send_batch(write, out_buf, &outbox).is_err() {
+        return Some(exit::IO);
     }
     match outcome {
         Err(VmError::Fatal { .. }) => Some(exit::FATAL),
@@ -221,9 +243,35 @@ fn runtime_version(vm: &mut AppVm) -> String {
     }
 }
 
-fn send<W: Write>(write: &mut W, message: &FromHost) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(message).map_err(std::io::Error::other)?;
-    line.push(b'\n');
-    write.write_all(&line)?;
-    write.flush()
+fn encode_line(out_buf: &mut Vec<u8>, message: &FromHost) -> std::io::Result<()> {
+    serde_json::to_writer(&mut *out_buf, message).map_err(std::io::Error::other)?;
+    out_buf.push(b'\n');
+    Ok(())
+}
+
+fn flush_buf<W: Write>(write: &mut W, out_buf: &mut Vec<u8>) -> std::io::Result<()> {
+    let res = write.write_all(out_buf).and_then(|()| write.flush());
+    out_buf.clear();
+    if out_buf.capacity() > RETAINED_BUF_CAP {
+        out_buf.shrink_to(INITIAL_BUF_CAP);
+    }
+    res
+}
+
+fn send<W: Write>(write: &mut W, out_buf: &mut Vec<u8>, message: &FromHost) -> std::io::Result<()> {
+    out_buf.clear();
+    encode_line(out_buf, message)?;
+    flush_buf(write, out_buf)
+}
+
+fn send_batch<W: Write>(
+    write: &mut W,
+    out_buf: &mut Vec<u8>,
+    messages: &[FromHost],
+) -> std::io::Result<()> {
+    out_buf.clear();
+    for message in messages {
+        encode_line(out_buf, message)?;
+    }
+    flush_buf(write, out_buf)
 }

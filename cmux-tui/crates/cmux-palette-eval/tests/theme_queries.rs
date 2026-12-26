@@ -3,8 +3,7 @@
 //! global default Theme setting (`setting:appearance.theme`), followed by workspace/space theme
 //! actions, never buried behind Customize Appearance.
 
-#[path = "support/catalog.rs"]
-mod catalog;
+use crate::support_catalog as catalog;
 
 use cmux_palette_ranker::{RankRequest, rank_request};
 use serde_json::{Value, json};

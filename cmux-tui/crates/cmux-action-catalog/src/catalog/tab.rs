@@ -197,7 +197,8 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "macwindow",
         surfaces: PALETTE,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), ..SurfacePlan::DEFAULT },
+        // Not in the pane's right-click menu (#76346 cut it down); Screen Sharing's picker lists this Mac's windows too.
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         // `app` (a name, bundle id or window title) or `window` (a CGWindowID from `cmux app-pane list`) names
         // the window, `window` first; neither, from the palette, shows This Mac's windows to pick one.
         // `device`: another of your Macs (Screen Sharing), named with `window`; none is this Mac.

@@ -1,7 +1,7 @@
 //! RFD 0170 phase 3: the shared-document projection. Property tests for role intersection, revoke,
 //! deduplication and the suggestion state machine, plus an ignored bench at 20 participants.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::time::Instant;
