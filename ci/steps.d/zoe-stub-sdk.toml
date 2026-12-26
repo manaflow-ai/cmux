@@ -1,0 +1,11 @@
+# Scratch branch only, never to land: are the CoreServices stub's added names in the real SDK?
+[step.zoe-stub-sdk]
+job = "mac"
+reads_diff = false
+timeout = 300
+title = "CoreServices stub names against the SDK (scratch)"
+about = "one-off check of the names a stub change adds"
+inputs = ["scripts/zoe-sdk/**"]
+run = '''
+python3 scripts/zoe-sdk/check.py
+'''
