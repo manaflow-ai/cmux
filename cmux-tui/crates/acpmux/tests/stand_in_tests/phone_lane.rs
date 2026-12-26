@@ -246,23 +246,31 @@ async fn full_access_off_holds_the_phones_daemon_lane_to_the_web_rules() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The Cloud mobile marker (`via: cloud-mobile`), which the unix socket may stamp on a prompt,
-/// gives an off phone's lane nothing: its prompt is held to the same rule as without it.
+/// The Cloud mobile marker (`via: cloud-mobile`), which cmux-tui's mobile relay stamps on every
+/// phone prompt, changes nothing on a phone's lane: the phone's Full access setting decides. Off,
+/// a prompt into a chat in a mode that does not ask is refused, whatever the prompt claims; on,
+/// it runs, as the Mac app's does.
 #[tokio::test]
-async fn the_cloud_mobile_marker_gives_an_off_phones_lane_nothing() {
-    let d = dir("marker");
-    let hub = hub(&d);
-    let path = socket(&hub, &d);
-    let mut mac = Local::new(&hub);
-    let s = mac.mac_chat(&d).await;
-    paired(&hub, false);
-    let (mut lane, _) = Link::phone(&path, PHONE).await;
-    let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "marked"}],
-        "_meta": {"acpmux": {"promptId": "phone-1", "via": "cloud-mobile",
-            "ownerPhone": {"device": PHONE, "fullAccess": true}}}});
-    let r = lane.call("session/prompt", p).await;
-    assert!(r.get("error").is_some(), "the marker ran a prompt in bypassPermissions: {r}");
-    let _ = std::fs::remove_dir_all(&d);
+async fn a_marked_phone_prompt_follows_the_phones_full_access() {
+    for on in [false, true] {
+        let d = dir(if on { "marker-on" } else { "marker-off" });
+        let hub = hub(&d);
+        let path = socket(&hub, &d);
+        let mut mac = Local::new(&hub);
+        let s = mac.mac_chat(&d).await;
+        paired(&hub, on);
+        let (mut lane, _) = Link::phone(&path, PHONE).await;
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "marked"}],
+            "_meta": {"acpmux": {"promptId": "phone-1", "via": "cloud-mobile",
+                "ownerPhone": {"device": PHONE, "fullAccess": true}}}});
+        let r = lane.call("session/prompt", p).await;
+        if on {
+            assert_eq!(r["result"]["stopReason"], "end_turn", "Full access on: {r}");
+        } else {
+            assert_eq!(reason(&r), "remote.mode_not_asking", "Full access off: {r}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 /// Full access on (the default for a phone): the lane is the unix socket's, the Mac app's own

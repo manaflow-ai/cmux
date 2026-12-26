@@ -35,19 +35,13 @@ fn isolated(name: &str, body: impl FnOnce(&Path)) {
     let dir = scratch(name);
     let home = dir.join("h");
     std::fs::create_dir(&home).unwrap();
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads=1"])
-        .env("ACPMUX_LOST_HOME_TEST", name)
-        .env("ACPMUX_HOME", &home)
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        out.status.success(),
-        "{name}: {}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    cmux_unix_socket::runs_one_test(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env("ACPMUX_LOST_HOME_TEST", name)
+            .env("ACPMUX_HOME", &home),
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The daemon holds `home`, then it is replaced ([`replace`]).

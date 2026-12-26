@@ -1,0 +1,20 @@
+# cmux#88740 (2026-12-26) used a tier only ci-stable's ci_steps.py knows. Its landing head was green, because the job
+# lays ci-stable first; the fleet steps that keep this repository's copy then died with TableError.
+[step.step-table-every-copy]
+job = "linux"
+land_gate = true
+# reads_diff = false: it loads the table of the tree and of the commit, never a diff.
+reads_diff = false
+timeout = 300
+title = "Every copy that reads the step table can load it (test_ci_steps_own_copy_loads.py)"
+about = "the step table loads with ci-stable's ci_steps.py and with this repository's committed one"
+inputs = [
+  "ci/steps.toml",
+  "ci/steps.d/**",
+  "scripts/ci/ci_steps.py",
+  "scripts/ci/ci_process_tree.py",
+  "scripts/ci/fleet_config.py",
+  "scripts/ci/new_red_only.sh",
+  "tests/test_ci_steps_own_copy_loads.py",
+]
+run = 'scripts/ci/new_red_only.sh "Step table loads" -- python3 tests/test_ci_steps_own_copy_loads.py'

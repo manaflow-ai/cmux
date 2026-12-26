@@ -423,6 +423,8 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudArtifactsRead
         | ResourceOperation::CloudMachineIo
         | ResourceOperation::CloudMachineChatAccess
+        | ResourceOperation::CloudMachinePersonalRead
+        | ResourceOperation::CloudMachinePersonalChange
         | ResourceOperation::CloudMachineShareChat
         | ResourceOperation::CloudMachineChatSecrets
         | ResourceOperation::CloudMachineChiefStart

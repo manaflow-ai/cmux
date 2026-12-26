@@ -361,7 +361,6 @@ cmux-tui/crates/ghostty-vt-sys/build_support_tests.rs
 cmux-tui/crates/ghostty-vt-sys/src/**
 cmux-tui/crates/ghostty-vt/Cargo.toml
 cmux-tui/crates/ghostty-vt/src/**
-cmux-tui/relays/cloudflare-do/src/slot.rs
 cmux-tui/rust-toolchain
 cmux-tui/rust-toolchain.toml
 cmux-tui/rustfmt.toml

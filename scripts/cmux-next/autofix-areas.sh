@@ -65,7 +65,8 @@ area locks '(.*/)?Cargo\.(toml|lock)$'
 # acpmux crate, plus schemars in the lockfile (cmux-tui-spec.yml acpmux-protocol-ir); the surface check is
 # cmux-api-compat's. The same repair writes the wire manifests (cmux-tui/spec/wire), from acpmux, cmux-remote-protocol
 # and cmux-transport's relay frame, and the manifests themselves (a merge that kept one side).
-area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat|cmux-remote-protocol|cmux-transport|cmux-wire-lockstep)/|cmux-tui/spec/wire/|cmux-tui/Cargo\.lock$'
+# Two inputs sit in other crates: a session icon's glyph type and the peer pages feature's name.
+area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat|cmux-remote-protocol|cmux-transport|cmux-wallpaper-signature|cmux-wire-lockstep)/|cmux-tui/crates/acpmux-core/src/hub\.rs$|cmux-tui/spec/wire/|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$'
 # The phone's app-level API contract (base-autofix.sh --phone-api): built from the SDK schema and the acpmux IR, so
 # every input of the sdk and acpmuxir repairs, which regenerate them in the same run, plus hostd's allow lists and
 # the lowering in cmux-mobile-host and cmux-mobile-api, and their workspace's lock.
@@ -73,7 +74,9 @@ area phoneapi 'cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/crates/(acpmux
 # The CLI request fixture (base-autofix.sh --cli-requests): made from the action export by the CLI's encoder, so the
 # export, the CLI that encodes the requests, and the fixture itself (a merge that kept one side). 0ed36ace9d18
 # regenerated the export alone and left the fixture stale, ArgumentActionContractTests red.
-area clirequests 'plans/cmux-next/action-surfaces\.json$|cmux-tui/crates/cmux-tui/src/cli/|cmux-tui/spec/fixtures/cli-action-requests\.json$'
+# The files outside cli/ are the ones that ran, or hold a constant or a catalog those read, when the fixture's test ran
+# with coverage on 2026-12-26.
+area clirequests 'plans/cmux-next/action-surfaces\.json$|cmux-tui/crates/cmux-tui/src/(cli|localization|feature_flags|main)(\.rs$|/)|cmux-tui/crates/cmux-tui-core/src/(packed_catalogs\.rs$|resource/)|cmux-tui/crates/cmux-config/src/(language|location)\.rs$|cmux-tui/crates/(cmux-apps/src/cli|cmux-embed/src/lib|cmux-phone-page/src/lib)\.rs$|cmux-tui/spec/(resource-operations-v2|browser-host-operations|fixtures/cli-action-requests)\.json$|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$'
 # cargo clippy --fix: the cmux-tui Rust a pull request changes, and on the base what changed since the
 # last successful run (base-autofix-repair.sh, with the crates it can affect: cargo_affected.py).
 area clippy 'cmux-tui/.*\.rs$'

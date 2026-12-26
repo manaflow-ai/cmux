@@ -104,11 +104,13 @@ def package_text(package: Path, package_path: str) -> bytes:
 
 
 def digest(path: Path) -> str:
-    value = hashlib.sha256()
     with path.open("rb") as source:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        value = hashlib.sha256()
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             value.update(chunk)
-    return value.hexdigest()
+        return value.hexdigest()
 
 
 def _raise_walk_error(error: OSError) -> None:
@@ -122,15 +124,32 @@ def license_files(root: Path) -> list[Path]:
     # regular-file and byte-limit checks, and deterministic relative ordering.
     if ".git" in root.parts or not root.is_dir():
         return []
-    result: list[Path] = []
-    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
-        dirs[:] = [name for name in dirs if name != ".git"]
-        for name in files:
-            if LICENSE_NAME.match(name):
-                path = Path(directory) / name
-                if path.is_file() and path.stat().st_size <= MAX_LICENSE_BYTES:
-                    result.append(path)
-    return sorted(result, key=lambda value: value.relative_to(root).as_posix())
+    result: list[tuple[str, Path]] = []
+    match_name = LICENSE_NAME.match
+    stack = [(str(root), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                name = entry.name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    if name != ".git":
+                        next_rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                        stack.append((entry.path, next_rel))
+                    continue
+                if match_name(name):
+                    try:
+                        if entry.is_file(follow_symlinks=True) and entry.stat(follow_symlinks=True).st_size <= MAX_LICENSE_BYTES:
+                            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                            result.append((rel, Path(entry.path)))
+                    except OSError:
+                        continue
+    result.sort(key=lambda item: item[0])
+    return [path for _, path in result]
 
 
 def safe_component(value: str) -> str:
@@ -207,42 +226,42 @@ DEPENDENCY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 ZIG_PKG_DIRECTORY = "zig-pkg"
 
 
+_ZON_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\\n])*(?:"|$)|(?P<comment>//[^\n]*)')
+
+
+def _drop_zon_comment(match: re.Match[str]) -> str:
+    return "" if match.lastgroup == "comment" else match.group()
+
+
 def strip_zon_comments(text: str) -> str:
     """Drop `//` comments; a `//` inside a string literal (a URL) stays."""
-    lines = []
-    for line in text.splitlines():
-        # Without a comment marker, quote and escape tracking is unnecessary.
-        if "//" not in line:
-            lines.append(line)
-            continue
-        in_string = False
-        escaped = False
-        cut = len(line)
-        for index, character in enumerate(line):
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif character == "\\":
-                    escaped = True
-                elif character == '"':
-                    in_string = False
-            elif character == '"':
-                in_string = True
-            elif line.startswith("//", index):
-                cut = index
-                break
-        lines.append(line[:cut])
-    return "\n".join(lines)
+    joined = "\n".join(text.splitlines())
+    if "//" not in joined:
+        return joined
+    return _ZON_COMMENT_RE.sub(_drop_zon_comment, joined)
 
 
 def zon_manifest_files(root: Path):
     """Yield manifests without descending into excluded .git directories."""
-    for directory, dirs, files in os.walk(root, onerror=_raise_walk_error):
-        dirs[:] = [name for name in dirs if name != ".git"]
-        if "build.zig.zon" in files:
-            zon = Path(directory) / "build.zig.zon"
-            if zon.is_file():
-                yield zon
+    if not root.is_dir():
+        return
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        subdirs: list[str] = []
+        with os.scandir(current) as it:
+            for entry in it:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if name != ".git":
+                            subdirs.append(entry.path)
+                    elif name == "build.zig.zon" and entry.is_file(follow_symlinks=True):
+                        yield Path(entry.path)
+                except OSError:
+                    continue
+        if subdirs:
+            stack.extend(reversed(subdirs))
 
 
 def zon_declarations(roots: list[Path]) -> dict[str, tuple[str, str]]:

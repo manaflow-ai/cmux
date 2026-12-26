@@ -63,7 +63,25 @@ export type AcpmuxSendCall = AcpmuxSend & { state: SendState };
 /// The send a shell call makes, with its state, or nil for other calls.
 export function acpmuxSendCall(tool: Tool, priorFiles?: ReadonlyMap<string, string>): AcpmuxSendCall | undefined {
   if (tool.kind !== "execute" || !tool.command) return undefined;
-  const send = acpmuxSend(tool.command, undefined, 0, priorFiles);
+  return acpmuxSendCallWithParsed(tool, priorFiles);
+}
+
+function acpmuxSendCallWithParsed(
+  tool: Tool,
+  priorFiles?: ReadonlyMap<string, string>,
+  parsedCommands?: readonly ShellCommand[],
+): AcpmuxSendCall | undefined {
+  const command = tool.command!;
+  const send = readAcpmuxSend(
+    command,
+    undefined,
+    0,
+    priorFiles,
+    undefined,
+    undefined,
+    { sends: 0, opaque: false },
+    parsedCommands,
+  );
   if (!send) return undefined;
   // A backgrounded send runs and ends there (model.ts `background`).
   const background = tool.background?.state;
@@ -115,14 +133,90 @@ export type ShellCommand = {
 
 type Pending = Partial<Pick<ShellCommand, "stdin" | "runs">>;
 
-const REDIRECT = /^(?:\d*(?:<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|&>>|&>)/;
-/// What ends a word: shell blanks (space, tab, line break; not U+00A0 or Unicode spaces) and
-/// operators.
-const META = /[ \t\r\n;&|()<>]/;
+// ASCII lookup table for zero-regex character classification in the POSIX lexer.
+const F_META = 1; // [ \t\r\n;&|()<>]
+const F_COMMENT_PREV = 2; // [\s;&|()] in ASCII
+const F_WORD_STOP = 4; // F_META | ['"\\$`*?[\]{}]
+const CHAR_FLAGS = new Uint8Array(128);
+for (const code of [32, 9, 13, 10, 59, 38, 124, 40, 41, 60, 62]) CHAR_FLAGS[code]! |= F_META | F_WORD_STOP;
+for (const code of [9, 10, 11, 12, 13, 32, 59, 38, 124, 40, 41]) CHAR_FLAGS[code]! |= F_COMMENT_PREV;
+for (const code of [39, 34, 92, 36, 96, 42, 63, 91, 123, 125]) CHAR_FLAGS[code]! |= F_WORD_STOP;
+
+const NON_ASCII_COMMENT_PREV = /[\s;&|()]/;
+
+function isCommentPrev(line: string, prevIndex: number): boolean {
+  const c = line.charCodeAt(prevIndex);
+  if (c < 128) return (CHAR_FLAGS[c]! & F_COMMENT_PREV) !== 0;
+  return NON_ASCII_COMMENT_PREV.test(line[prevIndex]!);
+}
+
+function isDigitsOrDash(text: string): boolean {
+  const len = text.length;
+  if (len === 0) return false;
+  if (len === 1 && text.charCodeAt(0) === 45) return true;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) return false;
+  }
+  return true;
+}
+
+function hasQuoteOrBackslash(line: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const c = line.charCodeAt(i);
+    if (c === 39 || c === 34 || c === 92) return true;
+  }
+  return false;
+}
+
+type ParsedRedirect = { op: string; fd: string | undefined; end: number };
+
+/// Zero-alloc equivalent of `/^(?:\d*(?:<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|&>>|&>)/` over up to 8 chars at `index`.
+function matchRedirectAt(line: string, index: number, len: number): ParsedRedirect | undefined {
+  const first = line.charCodeAt(index);
+  if (first === 38) {
+    // `&>` or `&>>`
+    if (index + 1 < len && line.charCodeAt(index + 1) === 62) {
+      if (index + 2 < len && line.charCodeAt(index + 2) === 62) {
+        return { op: "&>>", fd: undefined, end: index + 3 };
+      }
+      return { op: "&>", fd: undefined, end: index + 2 };
+    }
+    return undefined;
+  }
+  let p = index;
+  const maxEnd = Math.min(len, index + 8);
+  while (p < maxEnd) {
+    const d = line.charCodeAt(p);
+    if (d < 48 || d > 57) break;
+    p += 1;
+  }
+  if (p >= maxEnd) return undefined;
+  const c1 = line.charCodeAt(p);
+  if (c1 !== 60 && c1 !== 62) return undefined;
+  const fd = p > index ? line.slice(index, p) : undefined;
+  const c2 = p + 1 < maxEnd ? line.charCodeAt(p + 1) : 0;
+  if (c1 === 60) {
+    if (c2 === 60) {
+      const c3 = p + 2 < maxEnd ? line.charCodeAt(p + 2) : 0;
+      if (c3 === 60) return { op: "<<<", fd, end: p + 3 };
+      if (c3 === 45) return { op: "<<-", fd, end: p + 3 };
+      return { op: "<<", fd, end: p + 2 };
+    }
+    if (c2 === 38) return { op: "<&", fd, end: p + 2 };
+    if (c2 === 62) return { op: "<>", fd, end: p + 2 };
+    return { op: "<", fd, end: p + 1 };
+  }
+  if (c2 === 62) return { op: ">>", fd, end: p + 2 };
+  if (c2 === 38) return { op: ">&", fd, end: p + 2 };
+  if (c2 === 124) return { op: ">|", fd, end: p + 2 };
+  return { op: ">", fd, end: p + 1 };
+}
 
 /// A line's simple commands in order, split and quoted as POSIX shell does. Lenient: an unclosed
 /// quote or substitution runs to the end.
 export function shellCommands(line: string): ShellCommand[] {
+  const len = line.length;
   const commands: ShellCommand[] = [];
   let words: ShellWord[] = [];
   let stdin: ShellCommand["stdin"];
@@ -184,19 +278,50 @@ export function shellCommands(line: string): ShellCommand[] {
     docs = [];
   };
   const readBodies = () => {
+    if (pending.length === 0) return;
     for (const doc of pending) {
-      const lines: string[] = [];
-      while (index < line.length) {
-        const stop = line.indexOf("\n", index);
-        const raw = line.slice(index, stop < 0 ? line.length : stop);
-        index = stop < 0 ? line.length : stop + 1;
-        const text = doc.strip ? raw.replace(/^\t+/, "") : raw;
-        if (text === doc.delimiter) break;
-        lines.push(text);
+      const delim = doc.delimiter;
+      const dLen = delim.length;
+      let body: string;
+      if (!doc.strip) {
+        const bodyStart = index;
+        let bodyEnd = index;
+        let hasLines = false;
+        while (index < len) {
+          const stop = line.indexOf("\n", index);
+          const lineEnd = stop < 0 ? len : stop;
+          if (lineEnd - index === dLen && line.startsWith(delim, index)) {
+            index = stop < 0 ? len : stop + 1;
+            break;
+          }
+          hasLines = true;
+          bodyEnd = lineEnd;
+          index = stop < 0 ? len : stop + 1;
+        }
+        body = !hasLines
+          ? ""
+          : bodyEnd < len && line.charCodeAt(bodyEnd) === 10
+            ? line.slice(bodyStart, bodyEnd + 1)
+            : `${line.slice(bodyStart, bodyEnd)}\n`;
+      } else {
+        const lines: string[] = [];
+        while (index < len) {
+          const stop = line.indexOf("\n", index);
+          const lineEnd = stop < 0 ? len : stop;
+          let trimmedStart = index;
+          while (trimmedStart < lineEnd && line.charCodeAt(trimmedStart) === 9) trimmedStart += 1;
+          index = stop < 0 ? len : stop + 1;
+          if (lineEnd - trimmedStart === dLen && line.startsWith(delim, trimmedStart)) break;
+          lines.push(line.slice(trimmedStart, lineEnd));
+        }
+        body = lines.length ? `${lines.join("\n")}\n` : "";
       }
-      const body = lines.length ? `${lines.join("\n")}\n` : "";
-      if (doc.stdin)
-        doc.command.stdin = { text: body, literal: doc.quoted || (!/[$`\\]/.test(body) && !body.includes("\\\n")) };
+      if (doc.stdin) {
+        doc.command.stdin = {
+          text: body,
+          literal: doc.quoted || (body.indexOf("$") < 0 && body.indexOf("`") < 0 && body.indexOf("\\") < 0),
+        };
+      }
       if (!doc.quoted) {
         const found = substitutions(body);
         if (found.length) doc.command.runs = [...(doc.command.runs ?? []), ...found];
@@ -204,146 +329,163 @@ export function shellCommands(line: string): ShellCommand[] {
     }
     pending = [];
   };
-  while (index < line.length) {
-    const char = line[index]!;
-    if (char === "\\" && line[index + 1] === "\n") {
+  while (index < len) {
+    const code = line.charCodeAt(index);
+    if (code === 92 && index + 1 < len && line.charCodeAt(index + 1) === 10) {
       index += 2;
       continue;
     }
-    if (char === " " || char === "\t" || char === "\r") {
+    if (code === 32 || code === 9 || code === 13) {
       index += 1;
       continue;
     }
-    if (char === "#" && (index === 0 || /[\s;&|()]/.test(line[index - 1]!))) {
-      while (index < line.length && line[index] !== "\n") index += 1;
+    if (code === 35 && (index === 0 || isCommentPrev(line, index - 1))) {
+      const nl = line.indexOf("\n", index + 1);
+      index = nl < 0 ? len : nl;
       continue;
     }
-    if (char === "\n") {
+    if (code === 10) {
       index += 1;
       end(";");
       readBodies();
       continue;
     }
-    const redirect = REDIRECT.exec(line.slice(index, index + 8));
-    if (redirect) {
-      const op = redirect[0].replace(/^\d+/, "");
-      index += redirect[0].length;
-      while (line[index] === " " || line[index] === "\t") index += 1;
-      const start = index;
-      const [target, next] = readWord(line, index, runs);
-      index = next;
-      // Stdout leaves the pipe (`> f`, `&> f`, `>&f`, `1> f`); `2> f` keeps output on the terminal and
-      // is not a message body source.
-      const fd = /^\d+/.exec(redirect[0])?.[0];
-      if (op.startsWith("<")) {
-        stdinRedirects += 1;
-      }
-      if (WRITES.has(op) || op === ">&" || op === "<&") {
-        redirectWrites += 1;
-        if (
-          op !== ">" ||
-          (fd !== undefined && fd !== "1") ||
-          !target.literal ||
-          target.text === "/dev/null" ||
-          redirectWrites > 1
-        )
-          redirectUnsafe = true;
-      }
-      // A later stdout redirect or fd duplication shadows an earlier candidate. Only one plain `>` to
-      // a literal path stays publishable; append, combined, `>&` and dynamic redirects clear it.
-      if ((fd === undefined || fd === "1") && (op.startsWith(">") || op.startsWith("&>")))
-        writeFile = op === ">" && target.literal && target.text !== "/dev/null" ? target : undefined;
-      if (redirectUnsafe) writeFile = undefined;
-      if (op === ">&" ? !/^(?:\d+|-)$/.test(target.text) : WRITES.has(op) && target.text !== "/dev/null") {
-        writes = true;
-      }
-      if ((op.startsWith(">") || op.startsWith("&>")) && (fd === undefined || fd === "1") && target.text !== "1")
-        stdout = true;
-      // The last stdin redirect wins. A here-string (`<<<`, also starts with `<`) is handled below.
-      const takesStdin = (fd === undefined || fd === "0") && (op === "<" || op === "<>" || op === "<<" || op === "<<-");
-      if (takesStdin) {
-        if ((stdin !== undefined && stdin !== "file") || stdinQuoted || docs.some((doc) => doc.stdin))
-          stdinUnsafe = true;
-        for (const doc of docs) doc.stdin = false;
-        stdinFile = op === "<" || op === "<>" ? target : undefined;
-      }
-      if (op === "<<" || op === "<<-") {
-        if (fd !== undefined && fd !== "0") {
-          redirectUnsafe = true;
+    if (code === 60 || code === 62 || code === 38 || (code >= 48 && code <= 57)) {
+      const redirect = matchRedirectAt(line, index, len);
+      if (redirect) {
+        const { op, fd } = redirect;
+        index = redirect.end;
+        while (index < len) {
+          const ws = line.charCodeAt(index);
+          if (ws !== 32 && ws !== 9) break;
+          index += 1;
+        }
+        const start = index;
+        const [target, next] = readWord(line, index, runs);
+        index = next;
+        // Stdout leaves the pipe (`> f`, `&> f`, `>&f`, `1> f`); `2> f` keeps output on the terminal and
+        // is not a message body source.
+        const opFirst = op.charCodeAt(0);
+        const isOutOp = opFirst === 62 || (opFirst === 38 && op.charCodeAt(1) === 62);
+        if (opFirst === 60) {
+          stdinRedirects += 1;
+        }
+        if (WRITES.has(op) || op === ">&" || op === "<&") {
+          redirectWrites += 1;
+          if (
+            op !== ">" ||
+            (fd !== undefined && fd !== "1") ||
+            !target.literal ||
+            target.text === "/dev/null" ||
+            redirectWrites > 1
+          )
+            redirectUnsafe = true;
+        }
+        // A later stdout redirect or fd duplication shadows an earlier candidate. Only one plain `>` to
+        // a literal path stays publishable; append, combined, `>&` and dynamic redirects clear it.
+        if ((fd === undefined || fd === "1") && isOutOp)
+          writeFile = op === ">" && target.literal && target.text !== "/dev/null" ? target : undefined;
+        if (redirectUnsafe) writeFile = undefined;
+        if (op === ">&" ? !isDigitsOrDash(target.text) : WRITES.has(op) && target.text !== "/dev/null") {
+          writes = true;
+        }
+        if (isOutOp && (fd === undefined || fd === "1") && target.text !== "1") stdout = true;
+        // The last stdin redirect wins. A here-string (`<<<`, also starts with `<`) is handled below.
+        const takesStdin =
+          (fd === undefined || fd === "0") && (op === "<" || op === "<>" || op === "<<" || op === "<<-");
+        if (takesStdin) {
+          if ((stdin !== undefined && stdin !== "file") || stdinQuoted || docs.some((doc) => doc.stdin))
+            stdinUnsafe = true;
+          for (const doc of docs) doc.stdin = false;
+          stdinFile = op === "<" || op === "<>" ? target : undefined;
+        }
+        if (op === "<<" || op === "<<-") {
+          if (fd !== undefined && fd !== "0") {
+            redirectUnsafe = true;
+            stdinUnsafe = true;
+          }
+          const quoted = hasQuoteOrBackslash(line, start, next);
+          const validDelimiter = target.literal;
+          if (!validDelimiter) {
+            redirectUnsafe = true;
+            stdinUnsafe = true;
+          }
+          const doc = {
+            delimiter: target.text,
+            strip: op === "<<-",
+            quoted: validDelimiter && quoted,
+            stdin: validDelimiter && (fd === undefined || fd === "0"),
+            command: {},
+          };
+          pending.push(doc);
+          docs.push(doc);
+          stdin = undefined;
+          stdinFile = undefined;
+          // A non-zero fd's heredoc is not stdin; leave no quoted metadata for stdinOf or a pipe.
+          stdinQuoted = validDelimiter && (fd === undefined || fd === "0") ? quoted : false;
+        } else if (op === "<<<") {
+          if (fd !== undefined || stdinQuoted || stdinFile !== undefined || docs.some((doc) => doc.stdin))
+            stdinUnsafe = true;
+          for (const doc of docs) doc.stdin = false;
+          if (fd === undefined || fd === "0") stdin = { text: `${target.text}\n`, literal: target.literal };
+          else redirectUnsafe = true;
+        } else if (op === "<" || op === "<>") {
+          stdin = "file";
+        }
+        // An fd 0 output redirect replaces any earlier heredoc/file source; ordinary `> out` keeps stdin
+        // (`cat <<EOF > out`).
+        if (fd === "0" && isOutOp) {
+          for (const doc of docs) doc.stdin = false;
+          stdin = undefined;
+          stdinFile = undefined;
+          stdinQuoted = false;
           stdinUnsafe = true;
         }
-        const quoted = /['"\\]/.test(line.slice(start, next));
-        const validDelimiter = target.literal;
-        if (!validDelimiter) {
-          redirectUnsafe = true;
+        // fd duplication can close or replace fd 0 (`0<&-`, `0<&3`): not a body source, and it shadows
+        // an earlier heredoc/file.
+        if (op === "<&" && (fd === undefined || fd === "0")) {
+          for (const doc of docs) doc.stdin = false;
+          stdin = undefined;
+          stdinFile = undefined;
+          stdinQuoted = false;
           stdinUnsafe = true;
         }
-        const doc = {
-          delimiter: target.text,
-          strip: op === "<<-",
-          quoted: validDelimiter && quoted,
-          stdin: validDelimiter && (fd === undefined || fd === "0"),
-          command: {},
-        };
-        pending.push(doc);
-        docs.push(doc);
-        stdin = undefined;
-        stdinFile = undefined;
-        // A non-zero fd's heredoc is not stdin; leave no quoted metadata for stdinOf or a pipe.
-        stdinQuoted = validDelimiter && (fd === undefined || fd === "0") ? quoted : false;
-      } else if (op === "<<<") {
-        if (fd !== undefined || stdinQuoted || stdinFile !== undefined || docs.some((doc) => doc.stdin))
-          stdinUnsafe = true;
-        for (const doc of docs) doc.stdin = false;
-        if (fd === undefined || fd === "0") stdin = { text: `${target.text}\n`, literal: target.literal };
-        else redirectUnsafe = true;
-      } else if (op === "<" || op === "<>") {
-        stdin = "file";
+        continue;
       }
-      // An fd 0 output redirect replaces any earlier heredoc/file source; ordinary `> out` keeps stdin
-      // (`cat <<EOF > out`).
-      if (fd === "0" && (op.startsWith(">") || op.startsWith("&>"))) {
-        for (const doc of docs) doc.stdin = false;
-        stdin = undefined;
-        stdinFile = undefined;
-        stdinQuoted = false;
-        stdinUnsafe = true;
-      }
-      // fd duplication can close or replace fd 0 (`0<&-`, `0<&3`): not a body source, and it shadows
-      // an earlier heredoc/file.
-      if (op === "<&" && (fd === undefined || fd === "0")) {
-        for (const doc of docs) doc.stdin = false;
-        stdin = undefined;
-        stdinFile = undefined;
-        stdinQuoted = false;
-        stdinUnsafe = true;
-      }
-      continue;
     }
-    if (char === ";" || char === "&" || char === "|" || char === "(" || char === ")") {
+    if (code === 59 || code === 38 || code === 124 || code === 40 || code === 41) {
       // Only syntax the lexer reaches counts; quotes, substitutions, comments and heredoc bodies are
       // consumed elsewhere and may hold these characters as text.
-      if (char === "(" || char === ")") grouped = true;
-      const two = line.slice(index, index + 2);
-      if (two === "&&" || two === "||" || two === ";;" || two === "|&") {
+      if (code === 40 || code === 41) grouped = true;
+      const nextCode = index + 1 < len ? line.charCodeAt(index + 1) : 0;
+      if (code === 38 && nextCode === 38) {
         index += 2;
-        end(two === "&&" ? "&&" : two === "||" ? "||" : two === "|&" ? "|" : ";");
+        end("&&");
+      } else if (code === 124 && nextCode === 124) {
+        index += 2;
+        end("||");
+      } else if (code === 59 && nextCode === 59) {
+        index += 2;
+        end(";");
+      } else if (code === 124 && nextCode === 38) {
+        index += 2;
+        end("|");
       } else {
         index += 1;
-        end(char === "|" ? "|" : char === "&" ? "&" : ";");
-        if (char === ")") closed = true;
+        end(code === 124 ? "|" : code === 38 ? "&" : ";");
+        if (code === 41) closed = true;
       }
       continue;
     }
     const [word, next] = readWord(line, index, runs);
-    const raw = line.slice(index, next);
-    index = next;
     // `{ …; }` groups commands; braces are not words.
-    if (raw === "{" || raw === "}") {
+    if (next - index === 1 && (code === 123 || code === 125)) {
+      index = next;
       grouped = true;
       end(";");
       continue;
     }
+    index = next;
     words.push(word);
   }
   end("");
@@ -407,7 +549,22 @@ function recordedMessageBodyChange(command: ShellCommand): RecordedMessageBodyCh
   return { reset: true };
 }
 
+/// Sound pre-filter: a command can only name `acpmux send` / `cmux acp send` if it contains `acp`
+/// and `send` (unless quotes or backslashes split `send`, e.g. `acpmux 's''e''n''d'`).
+function mayContainSend(line: string): boolean {
+  if (line.indexOf("acp") < 0) return false;
+  if (line.indexOf("send") >= 0) return true;
+  return line.indexOf("'") >= 0 || line.indexOf('"') >= 0 || line.indexOf("\\") >= 0;
+}
+
 export function recordedMessageBodyChanges(line: string): RecordedMessageBodyChange[] {
+  // Fast path: the only non-reset outcomes are (1) a standalone `acpmux send` (must pass `mayContainSend`),
+  // or (2) a standalone `cat` writing a quoted here-document (`<<`) via `>` to an absolute path (`/`).
+  // Every other shell command fails closed to `[{ reset: true }]` without lexing.
+  const maybeSend = mayContainSend(line);
+  if (!maybeSend && (line.indexOf("<<") < 0 || line.indexOf(">") < 0 || line.indexOf("/") < 0)) {
+    return [{ reset: true }];
+  }
   const commands = shellCommands(line);
   // A control operator can skip a write or change cwd; with no event-level execution record, drop
   // every cached producer. A heredoc line's synthetic `;` with no second command is still one
@@ -417,6 +574,7 @@ export function recordedMessageBodyChanges(line: string): RecordedMessageBodyCha
   // A successful standalone send only reads input, so a prior producer survives for another send,
   // even through a shell/reach wrapper; writes and uncertain shell state still reset.
   if (
+    maybeSend &&
     !command.grouped &&
     !command.writes &&
     !command.runs?.length &&
@@ -425,10 +583,10 @@ export function recordedMessageBodyChanges(line: string): RecordedMessageBodyCha
     (command.stdinRedirects ?? 0) <= 1
   ) {
     const provenance = { unsafe: false };
-    const send = readAcpmuxSend(line, undefined, 0, undefined, undefined, provenance);
+    const send = readAcpmuxSend(line, undefined, 0, undefined, undefined, provenance, undefined, commands);
     if (!provenance.unsafe && send?.ownsExit && !send.unsure && !send.others) return [];
   }
-  const change = recordedMessageBodyChange(commands[0]!);
+  const change = recordedMessageBodyChange(command);
   return change ? [change] : [];
 }
 
@@ -482,63 +640,108 @@ const WRITES = new Set([">", ">>", ">|", "<>", "&>", "&>>"]);
 
 /// The word at `from` and where it ends; its substitutions' scripts go in `runs`.
 function readWord(line: string, from: number, runs: string[] = []): [ShellWord, number] {
-  let text = "";
+  const len = line.length;
+  // Plain-word zero-copy fast path: scan forward while characters have no quotes, escapes,
+  // expansions, globs, braces or leading `~`.
+  let index = from;
+  if (index < len && line.charCodeAt(index) !== 126) {
+    while (index < len) {
+      const c = line.charCodeAt(index);
+      if (c < 128 && (CHAR_FLAGS[c]! & F_WORD_STOP) !== 0) break;
+      index += 1;
+    }
+    if (index >= len || (line.charCodeAt(index) < 128 && (CHAR_FLAGS[line.charCodeAt(index)]! & F_META) !== 0)) {
+      return [{ text: line.slice(from, index), literal: true }, index];
+    }
+  }
+  let text = index > from ? line.slice(from, index) : "";
   let literal = true;
   let brace = false;
-  let index = from;
-  while (index < line.length) {
-    const char = line[index]!;
-    if (META.test(char)) break;
-    if (char === "'") {
+  while (index < len) {
+    const c = line.charCodeAt(index);
+    if (c < 128 && (CHAR_FLAGS[c]! & F_META) !== 0) break;
+    if (c === 39) {
+      // Single-quoted string `'...'`
       const close = line.indexOf("'", index + 1);
-      const stop = close < 0 ? line.length : close;
+      const stop = close < 0 ? len : close;
       if (close < 0) runs.push(UNCLOSED);
-      text += line.slice(index + 1, stop);
+      if (stop > index + 1) text += line.slice(index + 1, stop);
       index = stop + 1;
-    } else if (char === "$" && line[index + 1] === "'") {
+    } else if (c === 36 && index + 1 < len && line.charCodeAt(index + 1) === 39) {
+      // ANSI-C string `$'...'`
       index += 2;
-      while (index < line.length && line[index] !== "'") {
-        if (line[index] === "\\" && index + 1 < line.length) {
+      let segStart = index;
+      while (index < len) {
+        const sc = line.charCodeAt(index);
+        if (sc === 39) break;
+        if (sc === 92 && index + 1 < len) {
+          if (index > segStart) text += line.slice(segStart, index);
           const escape = line[index + 1]!;
           // `\x41`, `\u00e9`, octal etc. are not decoded, so the word is not the shown text.
           if (!Object.prototype.hasOwnProperty.call(ANSI_C, escape)) literal = false;
           text += ANSI_C[escape] ?? escape;
           index += 2;
-        } else text += line[index++];
+          segStart = index;
+        } else {
+          index += 1;
+        }
       }
-      if (index >= line.length) runs.push(UNCLOSED);
+      if (index > segStart) text += line.slice(segStart, index);
+      if (index >= len) runs.push(UNCLOSED);
       index += 1;
-    } else if (char === '"') {
+    } else if (c === 34) {
+      // Double-quoted string `"..."`
       index += 1;
-      while (index < line.length && line[index] !== '"') {
-        const inner = line[index]!;
-        if (inner === "\\" && /[$`"\\\n]/.test(line[index + 1] ?? "")) {
-          if (line[index + 1] !== "\n") text += line[index + 1];
-          index += 2;
-        } else if (inner === "$" || inner === "`") {
+      let segStart = index;
+      while (index < len) {
+        const inner = line.charCodeAt(index);
+        if (inner === 34) break;
+        if (inner === 92 && index + 1 < len) {
+          const next = line.charCodeAt(index + 1);
+          if (next === 36 || next === 96 || next === 34 || next === 92 || next === 10) {
+            if (index > segStart) text += line.slice(segStart, index);
+            if (next !== 10) {
+              segStart = index + 1;
+            } else {
+              segStart = index + 2;
+            }
+            index += 2;
+            continue;
+          }
+          index += 1;
+        } else if (inner === 36 || inner === 96) {
           const stop = expansionEnd(line, index, runs);
           if (stop > index + 1) literal = false;
-          text += line.slice(index, stop);
           index = stop;
-        } else text += line[index++];
+        } else {
+          index += 1;
+        }
       }
-      if (index >= line.length) runs.push(UNCLOSED);
+      if (index > segStart) text += line.slice(segStart, index);
+      if (index >= len) runs.push(UNCLOSED);
       index += 1;
-    } else if (char === "\\") {
-      if (line[index + 1] !== "\n") text += line[index + 1] ?? "";
+    } else if (c === 92) {
+      if (index + 1 < len && line.charCodeAt(index + 1) !== 10) text += line[index + 1]!;
       index += 2;
-    } else if (char === "$" || char === "`") {
+    } else if (c === 36 || c === 96) {
       const stop = expansionEnd(line, index, runs);
       if (stop > index + 1) literal = false;
       text += line.slice(index, stop);
       index = stop;
     } else {
-      // An unquoted glob or brace expansion is not the word as typed.
-      if (char === "*" || char === "?" || char === "[" || (char === "}" && brace)) literal = false;
-      // `~` at a word's start is a home directory.
-      if (char === "~" && index === from) literal = false;
-      if (char === "{") brace = true;
-      text += line[index++];
+      const segStart = index;
+      while (index < len) {
+        const uc = line.charCodeAt(index);
+        if (uc < 128 && (CHAR_FLAGS[uc]! & F_META) !== 0) break;
+        if (uc === 39 || uc === 34 || uc === 92 || uc === 36 || uc === 96) break;
+        // An unquoted glob or brace expansion is not the word as typed.
+        if (uc === 42 || uc === 63 || uc === 91 || (uc === 125 && brace)) literal = false;
+        // `~` at a word's start is a home directory.
+        if (uc === 126 && index === from) literal = false;
+        if (uc === 123) brace = true;
+        index += 1;
+      }
+      text += line.slice(segStart, index);
     }
   }
   return [{ text, literal }, index];
@@ -549,41 +752,76 @@ const ANSI_C: Record<string, string> = { n: "\n", t: "\t", r: "\r", "'": "'", '"
 /// Where an expansion at `from` (`$name`, `${…}`, `$(…)`, backticks) ends; a lone `$` is one
 /// character. Substitution scripts go in `runs`.
 function expansionEnd(line: string, from: number, runs: string[] = []): number {
-  if (line[from] === "`") {
+  const len = line.length;
+  if (line.charCodeAt(from) === 96) {
     let index = from + 1;
-    while (index < line.length && line[index] !== "`") index += line[index] === "\\" ? 2 : 1;
-    runs.push(index < line.length ? line.slice(from + 1, index) : UNCLOSED);
-    return Math.min(line.length, index + 1);
+    while (index < len) {
+      const c = line.charCodeAt(index);
+      if (c === 96) break;
+      index += c === 92 ? 2 : 1;
+    }
+    runs.push(index < len ? line.slice(from + 1, index) : UNCLOSED);
+    return Math.min(len, index + 1);
   }
-  const next = line[from + 1];
-  if (next === "(" || next === "{") {
-    const close = balancedEnd(line, from + 1);
+  const nextPos = from + 1;
+  if (nextPos >= len) return nextPos;
+  const next = line.charCodeAt(nextPos);
+  if (next === 40 || next === 123) {
+    const close = balancedEnd(line, nextPos);
     if (close < 0) {
       runs.push(UNCLOSED);
-      return line.length;
+      return len;
     }
     // `$((…))` is arithmetic, not a command, but substitutions nested inside it still run, so scan
     // its body for them. `${V:-$(cmd)}` runs cmd too.
-    runs.push(
-      ...(next === "("
-        ? line[from + 2] === "("
-          ? substitutions(line.slice(from + 3, close - 2))
-          : [line.slice(from + 2, close - 1)]
-        : substitutions(line.slice(from + 2, close - 1))),
-    );
+    if (next === 40) {
+      if (from + 2 < len && line.charCodeAt(from + 2) === 40) {
+        const inner = substitutions(line.slice(from + 3, close - 2));
+        for (let i = 0; i < inner.length; i += 1) runs.push(inner[i]!);
+      } else {
+        runs.push(line.slice(from + 2, close - 1));
+      }
+    } else {
+      const inner = substitutions(line.slice(from + 2, close - 1));
+      for (let i = 0; i < inner.length; i += 1) runs.push(inner[i]!);
+    }
     return close;
   }
-  const name = /^(?:[A-Za-z_]\w*|[0-9#?$!@*-])/.exec(line.slice(from + 1));
-  return name ? from + 1 + name[0].length : from + 1;
+  // Equivalent to `/^(?:[A-Za-z_]\w*|[0-9#?$!@*-])/` at `nextPos` without slicing the suffix.
+  if ((next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 95) {
+    let p = nextPos + 1;
+    while (p < len) {
+      const w = line.charCodeAt(p);
+      if ((w >= 65 && w <= 90) || (w >= 97 && w <= 122) || (w >= 48 && w <= 57) || w === 95) p += 1;
+      else break;
+    }
+    return p;
+  }
+  if (
+    (next >= 48 && next <= 57) ||
+    next === 35 ||
+    next === 63 ||
+    next === 36 ||
+    next === 33 ||
+    next === 64 ||
+    next === 42 ||
+    next === 45
+  ) {
+    return nextPos + 1;
+  }
+  return nextPos;
 }
 
 /// Scripts of the command substitutions in an unquoted here-document body.
 function substitutions(body: string): string[] {
+  if (body.indexOf("$") < 0 && body.indexOf("`") < 0) return [];
   const runs: string[] = [];
-  for (let index = 0; index < body.length;) {
-    const char = body[index]!;
-    if (char === "\\") index += 2;
-    else if (char === "`" || (char === "$" && body[index + 1] === "(")) index = expansionEnd(body, index, runs);
+  const len = body.length;
+  for (let index = 0; index < len;) {
+    const c = body.charCodeAt(index);
+    if (c === 92) index += 2;
+    else if (c === 96 || (c === 36 && index + 1 < len && body.charCodeAt(index + 1) === 40))
+      index = expansionEnd(body, index, runs);
     else index += 1;
   }
   return runs;
@@ -591,19 +829,25 @@ function substitutions(body: string): string[] {
 
 /// End of the bracket at `open`, quotes inside kept whole; -1 if it never closes.
 function balancedEnd(line: string, open: number): number {
-  const close = line[open] === "(" ? ")" : "}";
+  const len = line.length;
+  const openCode = line.charCodeAt(open);
+  const closeCode = openCode === 40 ? 41 : 125;
   let depth = 0;
-  for (let index = open; index < line.length; index++) {
-    const char = line[index]!;
-    if (char === "\\") index += 1;
-    else if (char === "'") {
+  for (let index = open; index < len; index += 1) {
+    const c = line.charCodeAt(index);
+    if (c === 92) index += 1;
+    else if (c === 39) {
       const stop = line.indexOf("'", index + 1);
-      index = stop < 0 ? line.length : stop;
-    } else if (char === '"') {
+      index = stop < 0 ? len : stop;
+    } else if (c === 34) {
       index += 1;
-      while (index < line.length && line[index] !== '"') index += line[index] === "\\" ? 2 : 1;
-    } else if (char === line[open]) depth += 1;
-    else if (char === close && --depth === 0) return index + 1;
+      while (index < len) {
+        const dc = line.charCodeAt(index);
+        if (dc === 34) break;
+        index += dc === 92 ? 2 : 1;
+      }
+    } else if (c === openCode) depth += 1;
+    else if (c === closeCode && --depth === 0) return index + 1;
   }
   return -1;
 }
@@ -728,7 +972,18 @@ const own = (record: object, key: string) => Object.prototype.hasOwnProperty.cal
 const program = (word: ShellWord | undefined) => (word?.literal ? (word.text.split("/").pop() ?? "") : "");
 
 /// The command a wrapper runs, minus assignments, `env`, `timeout`, `nohup` and the like.
-function unwrapped(words: readonly ShellWord[]): ShellWord[] {
+function unwrapped(words: readonly ShellWord[]): readonly ShellWord[] {
+  if (words.length === 0) return words;
+  const first = words[0]!;
+  const firstName = program(first);
+  if (
+    !(first.literal && (ASSIGNMENT.test(first.text) || RESERVED.has(first.text))) &&
+    !own(RUNNERS, firstName) &&
+    firstName !== "gtimeout" &&
+    firstName !== "perl"
+  ) {
+    return words;
+  }
   let rest = [...words];
   for (let guard = 0; guard < 16 && rest.length; guard++) {
     const head = rest[0]!;
@@ -796,18 +1051,20 @@ function readAcpmuxSend(
   inheritedStdin?: ShellWord | "file",
   provenance?: { unsafe: boolean },
   scan?: SendScan,
+  parsedCommands?: readonly ShellCommand[],
 ): AcpmuxSend | undefined {
   const sendScan = scan ?? { sends: 0, opaque: false };
   if (depth > 3) {
     sendScan.opaque = true;
     return undefined;
   }
-  if (!/acp/.test(line)) return undefined;
-  const commands = shellCommands(line);
+  if (!mayContainSend(line)) return undefined;
+  const commands = parsedCommands ?? shellCommands(line);
   // File-backed bodies come only from writers recorded this turn; resolving a path never reads the host filesystem.
-  const recordedFiles = new Map<string, ShellWord>(
-    [...(priorFiles ?? [])].map(([path, text]) => [path, { text, literal: true }]),
-  );
+  const recordedFiles = new Map<string, ShellWord>();
+  if (priorFiles) {
+    for (const [path, text] of priorFiles) recordedFiles.set(path, { text, literal: true });
+  }
   // A line with several simple commands is opaque. Producer inference is for a standalone writer; cross-tool calls use the bounded turn map.
   const uncertainControlFlow =
     commands.length > 1 || commands.some((command) => command.op !== "" && command.op !== ";");
@@ -861,16 +1118,16 @@ function readAcpmuxSend(
   /// The send came from `acpmux send`'s own words, not a nested line.
   let direct = false;
   /// Commands that send, read or not (`acpmux send "$LANE" hi` has an unknown target).
-  for (const [index, command] of commands.entries()) {
+  for (let index = 0; index < commands.length; index += 1) {
+    const command = commands[index]!;
     // Apply producer events in shell order first, so a later unknown write or shadowing redirect can't reuse an earlier heredoc body.
-    const commandWords = unwrapped(command.words);
-    const commandName = program(commandWords[0]);
+    const words = unwrapped(command.words);
+    const name = program(words[0]);
     const isSendCommand =
-      ((commandName === "acpmux" || commandName === "acpmux-debug-cli") &&
-        commandWords.some((word) => word.text === "send")) ||
-      (commandName === "cmux" && commandWords[1]?.text === "acp" && commandWords[2]?.text === "send");
+      ((name === "acpmux" || name === "acpmux-debug-cli") && words.some((word) => word.text === "send")) ||
+      (name === "cmux" && words[1]?.text === "acp" && words[2]?.text === "send");
     if (
-      (isSendCommand || REMOTES.has(commandName) || SHELLS.has(commandName)) &&
+      (isSendCommand || REMOTES.has(name) || SHELLS.has(name)) &&
       (command.grouped ||
         command.writes ||
         command.runs?.length ||
@@ -882,8 +1139,6 @@ function readAcpmuxSend(
       inheritedStdin = undefined;
       if (provenance) provenance.unsafe = true;
     }
-    const words = unwrapped(command.words);
-    const name = program(words[0]);
     let send: AcpmuxSend | undefined;
     if (REMOTES.has(name)) {
       const remote = remoteRun(name, words);
@@ -1166,17 +1421,23 @@ const CONDITIONAL = new Set(["while", "until", "if", "then", "elif", "else", "fi
 /// `$(<path)`: bash's file read, nothing else.
 const READS_FILE = /^\s*<\s*[^\s;&|<>()]+\s*$/;
 
+const EMPTY_FUNCTIONS: ReadonlyMap<string, string> = new Map();
+const EMPTY_RECORDED_FILES: ReadonlyMap<string, ShellWord> = new Map();
+const EMPTY_BATCH_VALUES: ReadonlyMap<string, string> = new Map();
+
 /// The line minus function definitions, plus their bodies by name; nil if a definition never closes. A line with a here-document is kept as is, defining no function.
-function splitFunctions(line: string): { rest: string; functions: Map<string, string> } | undefined {
+function splitFunctions(line: string): { rest: string; functions: ReadonlyMap<string, string> } | undefined {
+  // Without `{`, no function definition can exist; with `<<`, here-document lines define no function.
+  if (line.indexOf("{") < 0 || line.indexOf("<<") >= 0) return { rest: line, functions: EMPTY_FUNCTIONS };
   const functions = new Map<string, string>();
-  if (line.includes("<<")) return { rest: line, functions };
+  const len = line.length;
   let rest = "";
+  let segStart = 0;
   let index = 0;
   let start = true;
-  while (index < line.length) {
-    const char = line[index]!;
-    if (char === " " || char === "\t" || char === "\r") {
-      rest += char;
+  while (index < len) {
+    const c = line.charCodeAt(index);
+    if (c === 32 || c === 9 || c === 13) {
       index += 1;
       continue;
     }
@@ -1189,33 +1450,36 @@ function splitFunctions(line: string): { rest: string; functions: Map<string, st
         const close = balancedEnd(line, open);
         if (close < 0) return undefined;
         functions.set(head[1]!, line.slice(open + 1, close - 1));
+        if (index > segStart) rest += line.slice(segStart, index);
         rest += ";";
         index = close;
+        segStart = close;
         start = false;
         continue;
       }
     }
-    if (char === "#" && start) {
-      while (index < line.length && line[index] !== "\n") index += 1;
+    if (c === 35 && start) {
+      if (index > segStart) rest += line.slice(segStart, index);
+      const nl = line.indexOf("\n", index + 1);
+      index = nl < 0 ? len : nl;
+      segStart = index;
       continue;
     }
-    if (";&|(){}\n".includes(char)) {
-      rest += char;
+    if (c === 59 || c === 38 || c === 124 || c === 40 || c === 41 || c === 123 || c === 125 || c === 10) {
       index += 1;
       start = true;
       continue;
     }
-    if (char === "<" || char === ">") {
-      rest += char;
+    if (c === 60 || c === 62) {
       index += 1;
       continue;
     }
     const [, next] = readWord(line, index);
-    const stop = Math.max(next, index + 1);
-    rest += line.slice(index, stop);
-    index = stop;
+    index = Math.max(next, index + 1);
     start = false;
   }
+  if (segStart === 0) return { rest: line, functions };
+  if (index > segStart) rest += line.slice(segStart, index);
   return { rest, functions };
 }
 
@@ -1231,8 +1495,12 @@ function bound(word: ShellWord, values: ReadonlyMap<string, string>): ShellWord 
 
 /// The messages a shell call sends as a batch; nil unless it can be named in full.
 export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
-  if (!/acp/.test(line)) return undefined;
-  const split = splitFunctions(line);
+  return readAcpmuxSendBatch(line);
+}
+
+function readAcpmuxSendBatch(line: string, parsedCommands?: readonly ShellCommand[]): AcpmuxSendBatch | undefined {
+  if (!mayContainSend(line)) return undefined;
+  const split = parsedCommands ? { rest: line, functions: EMPTY_FUNCTIONS } : splitFunctions(line);
   if (!split) return undefined;
   const sends: AcpmuxBatchSend[] = [];
   let others = 0;
@@ -1273,7 +1541,8 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
         refused = true;
         return;
       }
-      const words = unwrapped(command.words).map((word) => bound(word, values));
+      const rawWords = unwrapped(command.words);
+      const words = values.size === 0 ? rawWords : rawWords.map((word) => bound(word, values));
       // Bare reserved words (`do`, `then`) do nothing.
       if (!words.length && !command.writes && !command.runs?.length) continue;
       const name = program(words[0]);
@@ -1314,7 +1583,7 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
       if (args) {
         // A send that also writes a file or runs a non-reading substitution is other work, counted as for a single send.
         if (command.writes || busy.length) others += 1;
-        const send = sendArgs(args, stdinOf(commands, index, new Map()), undefined, pathOf(command));
+        const send = sendArgs(args, stdinOf(commands, index, EMPTY_RECORDED_FILES), undefined, pathOf(command));
         if (!send) {
           // `--status`, `--help`, a malformed line, or a target still an expansion.
           refused = true;
@@ -1343,7 +1612,7 @@ export function acpmuxSendBatch(line: string): AcpmuxSendBatch | undefined {
     // A loop left open: the shell refuses the line.
     if (loop) refused = true;
   };
-  walk(shellCommands(split.rest), new Map(), 0);
+  walk(parsedCommands ?? shellCommands(split.rest), EMPTY_BATCH_VALUES, 0);
   if (refused || !sends.length) return undefined;
   return { sends, ...(others && { others }) };
 }
@@ -1431,12 +1700,17 @@ export function acpmuxSendCalls(
       return memo.calls;
   }
   sendCallsParseCount += 1;
-  const single = acpmuxSendCall(tool, priorFiles);
   let calls: readonly AcpmuxSendCallPart[] | undefined;
-  if (single) calls = [single];
-  else {
-    const batch = acpmuxSendBatch(tool.command);
-    calls = batch ? batchCalls(tool, batch) : undefined;
+  if (mayContainSend(tool.command)) {
+    const parsedCommands = shellCommands(tool.command);
+    const single = acpmuxSendCallWithParsed(tool, priorFiles, parsedCommands);
+    if (single) calls = [single];
+    else {
+      // Reuse `parsedCommands` whenever no function definition is possible (`{` absent or heredoc present).
+      const reusable = tool.command.indexOf("{") < 0 || tool.command.indexOf("<<") >= 0 ? parsedCommands : undefined;
+      const batch = readAcpmuxSendBatch(tool.command, reusable);
+      calls = batch ? batchCalls(tool, batch) : undefined;
+    }
   }
   if (memoizable)
     sendCallsCache.set(tool, {

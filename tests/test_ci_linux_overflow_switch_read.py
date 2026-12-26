@@ -85,7 +85,6 @@ REMAINING: dict[str, int] = {
     "cloud-vm-image-graduate.yml": 1,
     "cloud-vm-image-promote.yml": 2,
     "cloud-vm-migrate.yml": 3,
-    "cloudflare-relay.yml": 7,
     "cmux-api-prod-logs.yml": 1,
     "cmux-art-publish.yml": 1,
     "cmux-browser-host-release.yml": 3,

@@ -295,10 +295,7 @@ fn mute_remove_and_create_checks() {
     let m = |conversation: &str, can_mute: bool| {
         op(
             "group.muteGate",
-            with(
-                book(),
-                json!({"change": "rename", "conversation": conversation, "canMute": can_mute}),
-            ),
+            with(book(), json!({"conversation": conversation, "canMute": can_mute})),
         )
     };
     assert_eq!(m("zz", true)["kind"], "unknownConversation");

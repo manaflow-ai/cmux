@@ -434,6 +434,14 @@ def warm(i):  # built, and its own DerivedData was built at that base (dd_base):
     try: st = json.load(open(os.path.join(base, "slots", str(i), "state.json")))
     except Exception: return False
     return bool(st.get("base")) and st.get("dd_base") == st.get("base")
+# An up or swap that outlives its lease still builds in the slot, under its drive lock: no one is given that slot until it
+# ends (it would finish into the slot of the next owner, whose own up would replace it).
+def driven(i):
+    try: fd = os.open(os.path.join(base, "slots", str(i), "lease", "drive.lock"), os.O_RDWR)
+    except OSError: return False
+    try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); return False
+    except OSError: return True
+    finally: os.close(fd)
 passed = False
 for pick in {"own": ("own",), "built": ("own", "warm", "built"), "nocold": ("own", "warm", "built", "tested")}.get(mode, ("own", "warm", "built", "free")):
     for i in range(1, n + 1):
@@ -445,7 +453,7 @@ for pick in {"own": ("own",), "built": ("own", "warm", "built"), "nocold": ("own
             continue
         lock, path, cur = read(i)
         if mode == "nocold" and pick != "own" and cur.get("owner") == CAP: passed = True
-        if (cur.get("owner") == owner) if pick == "own" else not cur:
+        if (cur.get("owner") == owner) if pick == "own" else not cur and not driven(i):
             now = int(time.time())
             try: old = json.load(open(path))
             except Exception: old = {}
@@ -2340,6 +2348,30 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
   done
 }
 
+# warm_same N TIP: nothing slot N's warm build reads differs between the commit its DerivedData was built at (dd_base)
+# and TIP, its test tree was built there too (logs/warm.tested), and the disk trim has removed neither build. Prints
+# dd_base. The inputs: the paths the FFI cache
+# recorded for the slot's own FFI build (logs/ffi-inputs.json: cmux-next-ios/rust and every path crate cargo names), the
+# app, the package folders it takes its local packages from, and the scripts that build it. ffi_outside: the files those
+# crates compile in from outside every crate (include_str!, a build script); tests/test_ios_live_warm_same_app.py finds
+# them in the sources and fails on one missing here. Compared in the fleet's mirror, so there is no checkout and no
+# network. Anything unknown (no mirror, no record, a commit the mirror lacks) is a no.
+ffi_outside=(cmux-tui/crates/acpmux/data/protected-folders.json plans/cmux-next/spec-proposals/visuals/design-tokens.json)
+warm_same() {
+  local d="$base_root/slots/$1" tip="$2" from paths=() p
+  [[ "$app_cache_mode" != 0 && -d "$mirror" ]] || return 1
+  for p in src dd test-src test-dd; do [[ -d "$d/$p" ]] || return 1; done
+  from="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("dd_base", ""))' "$d/state.json" 2>/dev/null)" || return 1
+  [[ "$from" =~ ^[0-9a-f]{40}$ && "$(cat "$d/logs/warm.tested" 2>/dev/null)" == "$from" ]] || return 1
+  while IFS= read -r p; do paths+=("$p"); done < <(python3 -I -c 'import json, sys
+print("\n".join(json.load(open(sys.argv[1]))["trees"]))' "$d/logs/ffi-inputs.json" 2>/dev/null)
+  (( ${#paths[@]} > 0 )) || return 1
+  git -C "$mirror" diff --quiet "$from" "$tip" -- "${paths[@]}" "${ffi_outside[@]}" cmux-next-ios Packages/iOS Packages/Shared vendor AppIcon.icon \
+    .xcode-version cmux-tui/Cargo.toml cmux-tui/rust-toolchain.toml scripts/ios-live scripts/live-code \
+    'scripts/ci/cmux-next-ios*' 'scripts/ci/ios*' >/dev/null 2>&1 || return 1
+  echo "$from"
+}
+
 # fill_tick (supervisor_version 8): every free slot's iPhone runs the tip, from the app cache. Once the cache holds the
 # tip (a slot's `up` or the warm keeper built it), a slot that is free, or that the disk cap holds, and whose base is not
 # the tip is brought up at the tip in the background (_fill-one, IOS_LIVE_APP_CACHE=only: no checkout and no build, a
@@ -2411,7 +2443,8 @@ plist_label=com.cmux.ios-live.supervise
 # itself when that copy's version is higher, so a host nobody takes no longer keeps an old supervisor (and its pairs'
 # keeper copies) for days.
 # 16: under the floor the disk trim also takes the cargo targets of a running pair last built over a day ago.
-supervisor_version=16
+# 17: a warm build is skipped when nothing it reads changed since the slot's last one (warm_same).
+supervisor_version=17
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2487,7 +2520,7 @@ esac
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
-  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type|swipe)
+  erase|up|_carry|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type|swipe)
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then
       admit "${1:-}"
       with_lock wait "$drive_lock" bash "$self" "$cmd" "$@"
@@ -2554,6 +2587,13 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
     echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
     t0=$(now_ms); rc=0
+    # Nothing the build reads changed since the slot's last one: that app is the tip's app. No build, no test build.
+    if from="$(warm_same "$n" "$tip")" && IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" _carry ios-live-warm "$from" "$tip" >/dev/null 2>&1; then
+      echo "$tip" >"$base_root/slots/$n/logs/warm.tested"
+      echo "$(date -u +%FT%TZ) warm slot $n: nothing its build reads changed since ${from:0:12}; kept that build in $(( ($(now_ms) - t0) / 1000 )) s"
+      IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true
+      exit 0
+    fi
     # Both legs at nice 10 and as warm builds (IOS_LIVE_WARM=1, build_slot_py): a real build waiting for a build slot
     # goes first, and stops a warm build that holds one; the leg then fails and the next tick builds again.
     # publish: built in the slot's own DerivedData (that is what keeps a swap there warm), and stored in the app cache.
@@ -2570,6 +2610,7 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
         sleep 15
       done
       echo "$(date -u +%FT%TZ) warm slot $n: test tree build: $st (in $(( ($(now_ms) - t1) / 1000 )) s)"
+      if [[ "$st" == "done 0"* ]]; then echo "$tip" >"$base_root/slots/$n/logs/warm.tested"; else rm -f "$base_root/slots/$n/logs/warm.tested"; fi
     fi
     IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" lease release ios-live-warm >/dev/null 2>&1 || true ;;
   _fill-one)  # _fill-one N TIP OWNER: slot N up at TIP from the app cache, as OWNER: ios-live-warm (leased here) or the
@@ -2630,6 +2671,15 @@ except Exception: print(0)' "$root/state.json")" ;;
   _reapply)  # the newest live patch into the relaunched app (supervise)
     top="$(live_patch_top)"; [[ -n "$top" ]] || exit 0
     has_live_code || die "no live code in the checkout"; read -r udid _ < <(find_udid); live_patch_apply "$top" ;;
+
+  _carry)  # _carry OWNER FROM TIP: the slot's build at FROM is TIP's too (warm_same): the cached app of FROM stored as
+    # TIP's, installed as any cached app is, and dd_base moved to TIP. Fails, building nothing, when the cache lacks FROM.
+    owner="${1:?}"; from="${2:?}"; tip="${3:?}"; pick_xcode
+    entry="$(app_cache_entry "$from")" || die "the app cache has no app of ${from:0:12}"
+    app="$(ls -d "$entry"/*.app | head -n 1)"
+    app_cache_store "$tip"
+    app_cache_mode=only; rebuild "$owner" up "$tip"
+    state_set dd_base="$tip" >/dev/null ;;
 
   up)  # up OWNER [REF]: rebuild the app at REF (default origin/feat-cmux-next) with no patch
     owner="${1:?up OWNER [REF]}"; rebuild "$owner" up "${2:-origin/$branch}" ;;

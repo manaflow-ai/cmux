@@ -50,6 +50,14 @@ test("a viewer under a new name: what still arrives under the old one is not typ
   expect(take(t, "new", 10, "now\n")).toEqual(["now\n", 14]);
 });
 
+test("a viewer renamed more than once: nothing arrives under any of the names before", () => {
+  const t = new TypedOnce();
+  t.open({ w: "a", from: 0 });
+  t.open({ w: "b", from: 0 });
+  expect(t.open({ w: "d", from: 5, instead: "c", also: ["b", "a"] })).toBe(5);
+  expect([take(t, "a", 0, "x"), take(t, "b", 0, "x"), take(t, "d", 5, "y")]).toEqual([["", null], ["", null], ["y", 6]]);
+});
+
 test("a viewer this terminal does not know, or knows no more, types nothing", () => {
   const t = new TypedOnce();
   expect(take(t, "never-opened", 0, "x")).toEqual(["", null]);
@@ -148,7 +156,8 @@ for (const [name, typer] of Object.entries({ "the app's terminal": appTyper, "a 
     expect(t.at.slice(1)).toEqual([L, L, L]);
     t.send("v", L, line(2) + line(3));
     await until(() => ran().length >= 3, "three lines");
-    expect(t.at.at(-1)).toBe(3 * L);
+    // Its own way back: the line has run before it is confirmed here.
+    await until(() => t.at.at(-1) === 3 * L, "the confirmation of the filled gap");
     expect(ran()).toEqual(["line-1", "line-2", "line-3"]);
     // Under a new name; the old one's last words arrive late.
     await t.open({ w: "v2", from: 9 * L, instead: "v" });

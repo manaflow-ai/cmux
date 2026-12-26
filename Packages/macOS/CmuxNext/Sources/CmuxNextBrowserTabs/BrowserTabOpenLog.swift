@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import Foundation
 import os
 

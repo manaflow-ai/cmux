@@ -363,7 +363,8 @@ pub fn mac_order<'a>(
                 })
             })
             .collect(),
-        window: WindowFilter { room: None, sessions: Some(vec![session.to_owned()]) },
+        // Every section: another machine's list may hold a workspace of this Mac (Elsewhere below).
+        window: WindowFilter { room: None, sessions: None },
         filter: None,
         // Every group open: the phone folds its own.
         collapsed: Some(Vec::new()),

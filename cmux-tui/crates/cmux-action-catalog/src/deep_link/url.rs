@@ -40,6 +40,9 @@ pub fn is_scheme(text: &str) -> bool {
 /// `text` percent-decoded, nil when an escape is malformed or the bytes are not UTF-8. With
 /// `keep_slash`, `%2F` stays encoded (`URL.path`).
 pub fn percent_decode(text: &str, keep_slash: bool) -> Option<String> {
+    if !text.as_bytes().contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let Some((&first, after)) = rest.split_first() {

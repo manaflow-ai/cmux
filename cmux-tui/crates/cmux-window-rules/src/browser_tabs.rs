@@ -452,8 +452,10 @@ fn machine_record_of(url: &Url<'_>) -> Option<MachineRecord> {
     if query.is_empty() {
         return None;
     }
-    let mut machine: Option<Cow<'_, str>> = None;
-    let mut initial_url: Option<Cow<'_, str>> = None;
+    // The first item of a name is the one that counts, also when it has no value: `?machine&machine=m2`
+    // names no machine, as `URLComponents.queryItems` read it.
+    let mut machine: Option<Option<Cow<'_, str>>> = None;
+    let mut initial_url: Option<Option<Cow<'_, str>>> = None;
     for item in query.split('&') {
         let (raw_name, raw_value) = match item.split_once('=') {
             Some((name, value)) => (name, Some(value)),
@@ -464,21 +466,17 @@ fn machine_record_of(url: &Url<'_>) -> Option<MachineRecord> {
             return None;
         }
         if name == "machine" && machine.is_none() {
-            if let Some(value) = raw_value {
-                machine = Some(percent_decode_cow(value));
-            }
-        } else if name == "url"
-            && initial_url.is_none()
-            && let Some(value) = raw_value
-        {
-            initial_url = Some(percent_decode_cow(value));
+            machine = Some(raw_value.map(percent_decode_cow));
+        } else if name == "url" && initial_url.is_none() {
+            initial_url = Some(raw_value.map(percent_decode_cow));
         }
     }
-    let machine = machine?;
+    let machine = machine??;
     if machine.is_empty() {
         return None;
     }
-    let initial_url = initial_url.filter(|value| Url::split(value).is_web()).map(Cow::into_owned);
+    let initial_url =
+        initial_url.flatten().filter(|value| Url::split(value).is_web()).map(Cow::into_owned);
     Some(MachineRecord { machine: machine.into_owned(), initial_url })
 }
 

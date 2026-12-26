@@ -1,8 +1,10 @@
 //! Bounded readers for append-only JSONL stores. Nothing here keeps line
 //! content beyond the call; callers fold what they need into metadata.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use serde_json::Value;
@@ -14,6 +16,9 @@ pub(crate) const WINDOW: u64 = 64 * 1024;
 /// Initial prefix read size for incremental appends: one `BufReader` buffer, covering both
 /// `HeadPrint::MAX` (4 KiB) and typical JSONL header lines without over-reading large files.
 const INCREMENTAL_PREFIX: u64 = 8 * 1024;
+/// Buffer size for streaming JSONL line folds (8x fewer read syscalls than std's 8 KiB default,
+/// and holds typical lines whole for the zero-copy fast path).
+const READ_BUF_CAPACITY: usize = 64 * 1024;
 /// Upper bound for a whole-file JSON parse (Gemini legacy, Amp threads).
 pub(crate) const WHOLE_FILE_MAX: u64 = 8 * 1024 * 1024;
 /// Upper bound for one first line (Codex `session_meta` carries instructions).
@@ -21,18 +26,13 @@ pub(crate) const FIRST_LINE_MAX: u64 = 4 * 1024 * 1024;
 
 /// Complete lines of the first and last `WINDOW` bytes, parsed as JSON.
 /// A small file is all head. Partial lines at the cut points are dropped.
+#[cfg(test)]
 pub(crate) struct HeadTail {
     pub head: Vec<Value>,
     pub tail: Vec<Value>,
 }
 
-impl HeadTail {
-    /// Head records, then tail records.
-    pub fn all(&self) -> impl Iterator<Item = &Value> {
-        self.head.iter().chain(self.tail.iter())
-    }
-}
-
+#[cfg(test)]
 pub(crate) fn read_head_tail(path: &Path) -> io::Result<HeadTail> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -51,18 +51,19 @@ pub(crate) fn read_head_tail(path: &Path) -> io::Result<HeadTail> {
 }
 
 /// One open JSONL session file shared across first-record parsing, head-print verification,
-/// head/tail window extraction, and line folding so a session read opens the file once instead
-/// of four or five times.
+/// raw head/tail window scanning, and line folding so a session read opens the file once
+/// without eagerly materializing `serde_json::Value` DOM trees for every line.
 pub(crate) struct OpenedSession {
     file: File,
     raw_head: Vec<u8>,
+    raw_tail: Option<Vec<u8>>,
     whole_file: bool,
-    window: Option<HeadTail>,
+    has_window: bool,
 }
 
 impl OpenedSession {
-    /// Opens `path` once and loads its head and tail windows (`WINDOW` bytes each, or the whole
-    /// file when at most `2 * WINDOW` bytes).
+    /// Opens `path` once and loads its raw head and tail windows (`WINDOW` bytes each, or the
+    /// whole file when at most `2 * WINDOW` bytes).
     pub(crate) fn open_head_tail(path: &Path) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
@@ -72,24 +73,14 @@ impl OpenedSession {
             // Read one byte past `2 * WINDOW` only to detect EOF without racing concurrent appends.
             (&mut file).take(2 * WINDOW + 1).read_to_end(&mut raw_head)?;
             let whole_file = (raw_head.len() as u64) <= 2 * WINDOW;
-            let view = if whole_file {
-                raw_head.as_slice()
-            } else {
-                raw_head.get(..(2 * WINDOW) as usize).unwrap_or(raw_head.as_slice())
-            };
-            let window = HeadTail { head: parse_lines(view, false, false), tail: Vec::new() };
-            return Ok(Self { file, raw_head, whole_file, window: Some(window) });
+            return Ok(Self { file, raw_head, raw_tail: None, whole_file, has_window: true });
         }
         let mut raw_head = vec![0; WINDOW as usize];
         file.read_exact(&mut raw_head)?;
         file.seek(SeekFrom::Start(len.saturating_sub(WINDOW)))?;
         let mut tail = vec![0; WINDOW as usize];
         file.read_exact(&mut tail)?;
-        let window = HeadTail {
-            head: parse_lines(&raw_head, false, true),
-            tail: parse_lines(&tail, true, false),
-        };
-        Ok(Self { file, raw_head, whole_file: false, window: Some(window) })
+        Ok(Self { file, raw_head, raw_tail: Some(tail), whole_file: false, has_window: true })
     }
 
     /// Opens `path` once and loads a bounded prefix (`WINDOW` bytes for a cold read, or
@@ -102,38 +93,118 @@ impl OpenedSession {
         let mut raw_head = Vec::with_capacity(cap);
         (&mut file).take(limit + 1).read_to_end(&mut raw_head)?;
         let whole_file = (raw_head.len() as u64) <= limit;
-        Ok(Self { file, raw_head, whole_file, window: None })
+        Ok(Self { file, raw_head, raw_tail: None, whole_file, has_window: false })
     }
 
-    pub(crate) fn window(&self) -> Option<&HeadTail> {
-        self.window.as_ref()
+    #[inline]
+    pub(crate) fn is_whole_file(&self) -> bool {
+        self.whole_file
     }
 
-    /// Parses the first line without reopening `self.file`.
-    pub(crate) fn first_record(&mut self) -> io::Result<Option<Value>> {
+    #[inline]
+    pub(crate) fn raw_head(&self) -> &[u8] {
+        &self.raw_head
+    }
+
+    fn head_window_slice(&self) -> &[u8] {
+        if self.raw_tail.is_some() {
+            memchr::memrchr(b'\n', &self.raw_head)
+                .and_then(|at| self.raw_head.get(..at))
+                .unwrap_or_default()
+        } else if self.whole_file {
+            self.raw_head.as_slice()
+        } else {
+            self.raw_head.get(..(2 * WINDOW) as usize).unwrap_or(self.raw_head.as_slice())
+        }
+    }
+
+    fn tail_window_slice(&self) -> Option<&[u8]> {
+        let tail = self.raw_tail.as_deref()?;
+        Some(memchr::memchr(b'\n', tail).and_then(|at| tail.get(at + 1..)).unwrap_or_default())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn window(&self) -> Option<HeadTail> {
+        if !self.has_window {
+            return None;
+        }
+        let head = parse_lines(self.head_window_slice(), false, false);
+        let tail = self
+            .tail_window_slice()
+            .map(|slice| parse_lines(slice, false, false))
+            .unwrap_or_default();
+        Some(HeadTail { head, tail })
+    }
+
+    /// Calls `f` for each non-blank trimmed raw line in the head window until `Break`.
+    pub(crate) fn for_each_head_line(&self, mut f: impl FnMut(&[u8]) -> ControlFlow<()>) {
+        if !self.has_window {
+            return;
+        }
+        let _ = for_each_raw_line(self.head_window_slice(), &mut f);
+    }
+
+    /// Calls `f` for each non-blank trimmed raw line in the head and tail windows.
+    pub(crate) fn for_each_window_line(&self, mut f: impl FnMut(&[u8])) {
+        if !self.has_window {
+            return;
+        }
+        let _ = for_each_raw_line(self.head_window_slice(), |line| {
+            f(line);
+            ControlFlow::Continue(())
+        });
+        if let Some(tail) = self.tail_window_slice() {
+            let _ = for_each_raw_line(tail, |line| {
+                f(line);
+                ControlFlow::Continue(())
+            });
+        }
+    }
+
+    /// Returns the first line's trimmed bytes without reopening `self.file` or building a DOM.
+    pub(crate) fn first_line_bytes(&mut self) -> io::Result<Cow<'_, [u8]>> {
         if let Some(nl) = memchr::memchr(b'\n', &self.raw_head) {
             let line = self.raw_head.get(..nl).unwrap_or_default();
-            return Ok(serde_json::from_slice(trim_padding(line)).ok());
+            return Ok(Cow::Borrowed(trim_padding(line)));
         }
         if self.whole_file {
-            return Ok(serde_json::from_slice(trim_padding(&self.raw_head)).ok());
+            return Ok(Cow::Borrowed(trim_padding(&self.raw_head)));
         }
         self.file.seek(SeekFrom::Start(0))?;
         let mut line = Vec::new();
-        BufReader::new(&mut self.file).take(FIRST_LINE_MAX).read_until(b'\n', &mut line)?;
-        Ok(serde_json::from_slice(trim_padding(&line)).ok())
+        BufReader::with_capacity(READ_BUF_CAPACITY, &mut self.file)
+            .take(FIRST_LINE_MAX)
+            .read_until(b'\n', &mut line)?;
+        let trimmed = trim_padding(&line);
+        if trimmed.len() == line.len() {
+            Ok(Cow::Owned(line))
+        } else {
+            Ok(Cow::Owned(trimmed.to_vec()))
+        }
+    }
+
+    /// Parses the first line as a `serde_json::Value` without reopening `self.file`.
+    #[cfg(test)]
+    pub(crate) fn first_record(&mut self) -> io::Result<Option<Value>> {
+        let line = self.first_line_bytes()?;
+        Ok(serde_json::from_slice(&line).ok())
     }
 
     pub(crate) fn resume_point(&self, prev: Option<&FileState>, stamp: &FileStamp) -> (u64, Tally) {
         FileState::resume_point_with_prefix(prev, stamp, &self.raw_head)
     }
 
-    pub(crate) fn fold_from(&mut self, from: u64, fold: impl FnMut(&[u8])) -> io::Result<u64> {
+    pub(crate) fn fold_from(&mut self, from: u64, mut fold: impl FnMut(&[u8])) -> io::Result<u64> {
         if self.whole_file {
             return Ok(fold_slice(&self.raw_head, from, fold));
         }
-        self.file.seek(SeekFrom::Start(from))?;
-        fold_reader(BufReader::new(&mut self.file), from, fold)
+        let next = if usize::try_from(from).is_ok_and(|f| f < self.raw_head.len()) {
+            fold_slice(&self.raw_head, from, &mut fold)
+        } else {
+            from
+        };
+        self.file.seek(SeekFrom::Start(next))?;
+        fold_reader(BufReader::with_capacity(READ_BUF_CAPACITY, &mut self.file), next, fold)
     }
 
     pub(crate) fn folded_state(&self, stamp: FileStamp, offset: u64, tally: Tally) -> FileState {
@@ -141,7 +212,29 @@ impl OpenedSession {
     }
 }
 
-fn fold_slice(bytes: &[u8], from: u64, mut fold: impl FnMut(&[u8])) -> u64 {
+fn for_each_raw_line(
+    mut slice: &[u8],
+    mut f: impl FnMut(&[u8]) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    loop {
+        let (line, rest) = match memchr::memchr(b'\n', slice) {
+            Some(at) => {
+                (slice.get(..at).unwrap_or_default(), Some(slice.get(at + 1..).unwrap_or_default()))
+            }
+            None => (slice, None),
+        };
+        let trimmed = trim_padding(line);
+        if !trimmed.is_empty() && !trimmed.iter().all(u8::is_ascii_whitespace) {
+            f(trimmed)?;
+        }
+        match rest {
+            Some(r) => slice = r,
+            None => return ControlFlow::Continue(()),
+        }
+    }
+}
+
+pub(crate) fn fold_slice(bytes: &[u8], from: u64, mut fold: impl FnMut(&[u8])) -> u64 {
     let Ok(mut offset) = usize::try_from(from) else {
         return from;
     };
@@ -161,6 +254,7 @@ fn fold_slice(bytes: &[u8], from: u64, mut fold: impl FnMut(&[u8])) -> u64 {
     offset as u64
 }
 
+#[cfg(test)]
 fn parse_lines(bytes: &[u8], drop_first: bool, drop_last: bool) -> Vec<Value> {
     let mut slice = bytes;
     if drop_first {
@@ -169,18 +263,34 @@ fn parse_lines(bytes: &[u8], drop_first: bool, drop_last: bool) -> Vec<Value> {
     if drop_last {
         slice = memchr::memrchr(b'\n', slice).and_then(|at| slice.get(..at)).unwrap_or_default();
     }
-    slice
-        .split(|byte| *byte == b'\n')
-        .map(trim_padding)
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect()
+    let mut out = Vec::new();
+    let _ = for_each_raw_line(slice, |line| {
+        if let Ok(val) = serde_json::from_slice(line) {
+            out.push(val);
+        }
+        ControlFlow::Continue(())
+    });
+    out
 }
 
 /// Claude Code can leave NUL padding before a line (a crash during a
 /// preallocated write); its own reader strips it, and so does this one.
+#[inline]
 pub(crate) fn trim_padding(line: &[u8]) -> &[u8] {
-    let start = line.iter().position(|byte| *byte != 0).unwrap_or(line.len());
+    if line.first().is_none_or(|&byte| byte != 0) {
+        return line;
+    }
+    let mut start = 0usize;
+    let (chunks, _) = line.as_chunks::<8>();
+    for &chunk in chunks {
+        if u64::from_ne_bytes(chunk) != 0 {
+            break;
+        }
+        start += 8;
+    }
+    while let Some(&0) = line.get(start) {
+        start += 1;
+    }
     line.get(start..).unwrap_or_default()
 }
 
@@ -199,7 +309,7 @@ pub(crate) fn read_first_record(path: &Path) -> io::Result<Option<Value>> {
 pub(crate) fn fold_lines(path: &Path, from: u64, fold: impl FnMut(&[u8])) -> io::Result<u64> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(from))?;
-    fold_reader(BufReader::new(file), from, fold)
+    fold_reader(BufReader::with_capacity(READ_BUF_CAPACITY, file), from, fold)
 }
 
 /// Calls `fold` for each complete line of at most the newest `max` bytes the file holds when it
@@ -213,7 +323,8 @@ pub(crate) fn fold_newest_lines(path: &Path, max: u64, fold: impl FnMut(&[u8])) 
     // From the byte before the cut: when that byte ends a line, only it is skipped.
     let from = len.saturating_sub(max).saturating_sub(1);
     file.seek(SeekFrom::Start(from))?;
-    let mut reader = BufReader::new(file.take(len.saturating_sub(from)));
+    let mut reader =
+        BufReader::with_capacity(READ_BUF_CAPACITY, file.take(len.saturating_sub(from)));
     let mut offset = from;
     if from > 0 {
         // The line the cut falls in is not whole.
@@ -246,6 +357,24 @@ fn fold_reader(
     let mut offset = from;
     let mut line = Vec::new();
     loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(offset);
+        }
+        // Fast zero-copy path: the entire line sits inside the reader buffer.
+        if let Some(at) = memchr::memchr(b'\n', buf) {
+            let used = at + 1;
+            if let Some(slice) = buf.get(..at)
+                && (slice.len() as u64) <= FIRST_LINE_MAX
+            {
+                fold(trim_padding(slice));
+            }
+            reader.consume(used);
+            offset += used as u64;
+            continue;
+        }
+
+        // Slow path: line spans multiple buffer fills.
         line.clear();
         let mut consumed = 0u64;
         let mut oversized = false;
@@ -305,20 +434,20 @@ pub(crate) fn read_array_head(
     let mut rest = trim_padding(&bytes);
     let skip_ws =
         |slice: &[u8]| -> usize { slice.iter().take_while(|b| b.is_ascii_whitespace()).count() };
-    rest = &rest[skip_ws(rest)..];
+    rest = rest.get(skip_ws(rest)..).unwrap_or_default();
     let Some(after) = rest.strip_prefix(b"[") else { return Ok(Vec::new()) };
     rest = after;
     let mut out = Vec::new();
     while out.len() < max_items {
-        rest = &rest[skip_ws(rest)..];
+        rest = rest.get(skip_ws(rest)..).unwrap_or_default();
         let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<Value>();
         let Some(Ok(value)) = stream.next() else { break };
         let used = stream.byte_offset();
         out.push(value);
         rest = rest.get(used..).unwrap_or_default();
-        rest = &rest[skip_ws(rest)..];
+        rest = rest.get(skip_ws(rest)..).unwrap_or_default();
         match rest.first() {
-            Some(b',') => rest = &rest[1..],
+            Some(b',') => rest = rest.get(1..).unwrap_or_default(),
             _ => break,
         }
     }

@@ -89,7 +89,6 @@ Agents use GitHub with your own gh sign-in on this Mac. Connect GitHub to your c
 
 ```bash
 cmux accounts github-connect
-cmux cloud setup-github
 ```
 
 | Where | What |

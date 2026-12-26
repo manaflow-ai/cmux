@@ -4485,20 +4485,7 @@
             ]
           },
           "chord": null,
-          "aliases": [
-            {
-              "keys": [
-                {
-                  "key": "l",
-                  "modifiers": [
-                    "shift",
-                    "cmd"
-                  ]
-                }
-              ],
-              "when": null
-            }
-          ]
+          "aliases": []
         },
         {
           "id": "focusLocation",
@@ -4563,6 +4550,41 @@
             "key": "`",
             "modifiers": [
               "ctrl"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "openBrowser",
+          "title": {
+            "en": "New Browser Tab",
+            "ar": "علامة تبويب متصفح جديدة",
+            "bs": "Novi tab preglednika",
+            "da": "Ny browserfane",
+            "de": "Neuer Browser-Tab",
+            "es": "Nueva pestaña de navegador",
+            "fr": "Nouvel onglet de navigateur",
+            "it": "Nuova scheda browser",
+            "ja": "新規ブラウザタブ",
+            "km": "ថេបកម្មវិធីរុករកថ្មី",
+            "ko": "새 브라우저 탭",
+            "no": "Ny nettleserfane",
+            "pl": "Nowa karta przeglądarki",
+            "pt-BR": "Nova Aba de Navegador",
+            "ru": "Новая вкладка браузера",
+            "th": "แท็บเบราว์เซอร์ใหม่",
+            "tr": "Yeni Tarayıcı Sekmesi",
+            "uk": "Нова вкладка браузера",
+            "vi": "Tab trình duyệt mới",
+            "zh-CN": "新建浏览器标签页",
+            "zh-TW": "新增瀏覽器標籤頁"
+          },
+          "shortcut": {
+            "key": "l",
+            "modifiers": [
+              "shift",
+              "cmd"
             ]
           },
           "chord": null,

@@ -451,13 +451,35 @@ async fn second_home_child() {
     let (args, fds) = plan(&p, &[p.home.join(".ssh")], &mountinfo, &command).unwrap();
     let mut child = tokio::process::Command::new("/usr/bin/bwrap");
     inherit_fds(&mut child, &fds);
-    let out = tokio::time::timeout(Duration::from_secs(20), child.args(args).output())
-        .await
-        .unwrap()
-        .unwrap();
+    let out = output_of(child.args(args)).await;
     assert!(out.status.success(), "{}: {}", out.status, String::from_utf8_lossy(&out.stderr));
     assert!(!p.home.join("Projects/repo/w").exists());
     println!("second home mount held");
+}
+
+/// Waits for what a real bwrap does, with no limit of its own. bwrap makes its namespaces and mounts with calls that a
+/// busy host can hold for longer than any limit that would still be a limit (one start takes 80 ms on a free host with
+/// 340 mounts, and took over 20 s on a busy one). One that dies closes its output, which ends every wait here at once;
+/// one that never ends is stopped by its CI job, and these lines say where it stood.
+async fn to_its_end<T>(pid: Option<u32>, work: impl Future<Output = T>) -> T {
+    tokio::pin!(work);
+    let mut waited = 0;
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            () = tokio::time::sleep(Duration::from_secs(20)) => {
+                waited += 20;
+                let at = pid.and_then(|pid| fs::read_to_string(format!("/proc/{pid}/wchan")).ok());
+                eprintln!("bwrap {pid:?} not done after {waited} s, waiting in {at:?}");
+            }
+        }
+    }
+}
+
+async fn output_of(command: &mut tokio::process::Command) -> std::process::Output {
+    let child =
+        command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+    to_its_end(child.id(), child.wait_with_output()).await.unwrap()
 }
 
 fn real_probe() -> bool {
@@ -570,17 +592,12 @@ async fn regression_real_bwrap_hides_credentials_created_during_session() {
         .unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut ready = String::new();
-    tokio::time::timeout(Duration::from_secs(20), stdout.read_line(&mut ready))
-        .await
-        .unwrap()
-        .unwrap();
+    let pid = child.id();
+    to_its_end(pid, stdout.read_line(&mut ready)).await.unwrap();
     assert_eq!(ready, "ready\n");
     fs::write(credential, "credential-created-after-sandbox-start").unwrap();
     child.stdin.take().unwrap().write_all(b"go\n").await.unwrap();
-    let output = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
+    let output = to_its_end(pid, child.wait_with_output()).await.unwrap();
     assert!(
         output.status.success(),
         "{}: {}",
@@ -588,6 +605,47 @@ async fn regression_real_bwrap_hides_credentials_created_during_session() {
         String::from_utf8_lossy(&output.stderr)
     );
     eprintln!("passed: credentials created during a session stay hidden");
+}
+
+/// Runs `script` with the HOME as `$1` in a sandbox planned now, after `meanwhile` changed the
+/// HOME between the plan and the start.
+async fn run_after(p: &Paths, script: &str, meanwhile: impl FnOnce()) -> std::process::Output {
+    let command = strings(&["/bin/sh", "-c", script, "late", p.home.to_str().unwrap()]);
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let (args, fds) = plan(p, &[p.home.join(".ssh")], &mounts, &command).unwrap();
+    meanwhile();
+    let mut command = tokio::process::Command::new("/usr/bin/bwrap");
+    inherit_fds(&mut command, &fds);
+    output_of(command.args(args).stdin(Stdio::null())).await
+}
+
+/// A protected file that appears while the sandbox starts, new or by rename, is out of the
+/// chat's reach under every name, in the first plan and in the one the keeper makes again.
+#[tokio::test]
+async fn regression_real_bwrap_hides_protected_files_that_appear_before_the_start() {
+    if !real_probe() {
+        return;
+    }
+    let look = "echo ran; ls \"$1/.claude\" >&2; if grep -rqs late-secret \"$1\"; then exit 49; fi";
+    let f = Fixture::real();
+    let p = f.create_paths();
+    let (login, key) = (p.home.join(".claude/.credentials.json"), p.home.join(".ssh/id"));
+    let out = run_after(&p, look, || {
+        fs::write(&login, "late-secret").unwrap();
+        fs::create_dir(p.home.join(".ssh")).unwrap();
+        fs::write(&key, "late-secret").unwrap();
+    })
+    .await;
+    assert!(out.status.success(), "new: {out:?}");
+    assert_eq!(out.stdout, b"ran\n");
+
+    // A save under a longer name, then the rename: hidden before it and after it.
+    fs::remove_file(&login).unwrap();
+    let part = p.home.join(".claude/.credentials.json.tmp.1");
+    fs::write(&part, "late-secret").unwrap();
+    let out = run_after(&p, look, || fs::rename(&part, &login).unwrap()).await;
+    assert!(out.status.success(), "renamed: {out:?}");
+    assert_eq!(out.stdout, b"ran\n");
 }
 
 /// Names that start with the name of a file of [`HIDDEN_BY_NAME_START`].
@@ -681,7 +739,8 @@ async fn found_inside(p: &Paths, running: bool, meanwhile: impl FnOnce()) -> Str
     command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
     let mut child = command.spawn().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    tokio::time::timeout(Duration::from_secs(20), async {
+    let pid = child.id();
+    to_its_end(pid, async {
         let mut ready = String::new();
         stdout.read_line(&mut ready).await.unwrap();
         assert_eq!(ready, "ready\n", "the sandbox did not start");
@@ -691,10 +750,11 @@ async fn found_inside(p: &Paths, running: bool, meanwhile: impl FnOnce()) -> Str
         child.stdin.take().unwrap().write_all(b"go\n").await.unwrap();
         let mut found = String::new();
         stdout.read_to_string(&mut found).await.unwrap();
+        let status = child.wait().await.unwrap();
+        assert!(status.success(), "the look through the HOME ended with {status}");
         found
     })
     .await
-    .unwrap()
 }
 
 #[tokio::test]
@@ -971,9 +1031,7 @@ async fn home_bind_survives_source_symlink_swap() {
     std::os::unix::fs::symlink(&secret, &allowed).unwrap();
     let mut child = tokio::process::Command::new("/usr/bin/bwrap");
     inherit_fds(&mut child, &fds);
-    child.args(args).kill_on_drop(true);
-    let output =
-        tokio::time::timeout(Duration::from_secs(20), child.output()).await.unwrap().unwrap();
+    let output = output_of(child.args(args)).await;
     assert!(
         output.status.success(),
         "{}: {}",
@@ -1231,16 +1289,8 @@ case "$bad_ipv6_route" in '') ;; *) fail 48 "non-loopback IPv6 route: observed=<
     .unwrap();
     let mut child = tokio::process::Command::new(bwrap);
     inherit_fds(&mut child, &fds);
-    child
-        .args(args)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(20), child.output())
-        .await
-        .expect("bwrap test exceeded 20 seconds")
-        .unwrap();
+    child.args(args).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::null());
+    let output = output_of(&mut child).await;
     assert!(
         output.status.success(),
         "status {}; stderr: {}",

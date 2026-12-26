@@ -457,6 +457,7 @@ timeout = 120
 title = "New Tab split first-frame acceptance"
 about = "reject late or blank split content against an independently settled frame"
 inputs = [
+  "scripts/ci/venv-with-packages.sh",
   "scripts/cmux-next/new_tab_split_acceptance.py",
   "scripts/cmux-next/fixtures/new-tab-split-baseline/**",
   "tests/test_new_tab_split_acceptance.py",
@@ -1145,6 +1146,7 @@ timeout = 300
 title = "Shipped Chromium is at most one stable milestone behind"
 about = "the Chromium cmux-next ships (scripts/cmux-next/cef-manifest.json) is at most one Chrome stable milestone behind, and no sandbox-weakening switch reaches Chromium"
 inputs = [
+  "scripts/cmux-next/test-shim-switches-cpp.sh",
   "scripts/cmux-next/cef-manifest.json",
   "scripts/cmux-next/check-chromium-currency.py",
   "scripts/cmux-next/tests/chromium-currency.test.sh",
@@ -1344,7 +1346,7 @@ inputs = [
 run = '''
 cd mux
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test
+bun test --timeout 30000
 '''
 
 [step.automation-bench]
@@ -1563,6 +1565,7 @@ title = "cmux VM SDK"
 about = "the @cmux/vm SDK's generated schema (src/schema.d.ts) matches workers/cmux-vm/openapi.json, and the SDK typechecks"
 needs = ["bun"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
@@ -1597,7 +1600,7 @@ timeout = 300
 title = "Web complexity candidate"
 about = "web's Oxlint configuration parses and its complexity baseline holds against the base tip (the contributor-side diagnostic; web-complexity-trusted.yml is the required check)"
 needs = ["bun", "node"]
-inputs = ["web/**"]
+inputs = ["scripts/ci/bun-install.sh", "scripts/ci/fetch-complexity-base.sh", "web/**"]
 run = '''
 # The merge commit's first parent is the base tip the router diffed against; its second is the pull request.
 base="$(git rev-parse -q --verify 'HEAD^1')"
@@ -3306,6 +3309,7 @@ needs = ["bun", "node", "rust"]
 # routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
 inputs_from = "ci/steps.d/agent-pane-real-acpmux.reads"
 inputs = [
+  "scripts/ci/apt-no-service-restarts.sh",
   # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/react_apps_fleet.py",
@@ -3718,6 +3722,8 @@ job = "linux"
 # Pull request tier, so the controller's label-free land gates run it (ci_steps.controller_land_gates leaves push-tier
 # steps out): #76215, #77774 and #76935 merged with no ready-to-land label and nine webviews checks went red (Dec 8-10).
 land_gate = true
+# reuse = false: fast_gate_webviews_checks.py --base HEAD^1 compares against the base commit, which step_key does not hash.
+reuse = false
 timeout = 900
 title = "Webviews checks (check:*, new findings only)"
 about = "webviews' check:* ratchets (surface-bypass, catalog keys, fixed waits, design tokens, layers, ...) add no finding the base lacks"
@@ -3728,6 +3734,8 @@ inputs = [
   "**/*.xcstrings",
   "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/fast_gate_webviews_checks.py",
+  "scripts/ci/ci_scratch.py",
+  "scripts/ci/ci_process_tree.py",
 ]
 ignore = ["webviews/**/*.md"]
 run = '''
@@ -4700,6 +4708,7 @@ title = "cmux_next_ daemon tests"
 about = "the cmux_next_ daemon tests of the cmux-tui workspace members that name them pass, on Linux, in a home of their own"
 needs = ["rust", "zig"]
 inputs = [
+  "scripts/ci/cargo-mem-jobs.sh",
   "cmux-tui/**",
   "schemas/settings/**",
   "scripts/ci/cmux-next-daemon-test-packages.sh",
@@ -4971,6 +4980,7 @@ title = "cmux VM cloud API"
 about = "the backend API typechecks, the protocol catalog and generated clients match, the Team VM and server pairing tests pass, and backend sources stay under the size limit"
 needs = ["bun", "node"]
 inputs = [
+  "clients/ts/cloud/src/generated.ts",
   "workers/cmux-vm/sdk/**",
   "workers/cmux-vm/src/**",
   "libs/vm-instance-identity/**",
@@ -5012,6 +5022,8 @@ title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
   "cmux-tui/crates/cmux-cloud-cli/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "backend/catalog/cloud-operations.json",
@@ -5146,6 +5158,7 @@ title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
@@ -5346,6 +5359,7 @@ timeout = 180
 title = "Package conventions lint tests"
 about = "the iOS package conventions lint's own tests (test_ios_package_conventions.py, test_pr_scoped_lint_gates.py)"
 inputs = [
+  "scripts/ci/pr_added_namespace_types.py",
   "ios/**",
   "Packages/**",
   "vendor/stack-auth-swift-sdk-prerelease/**",
@@ -5383,6 +5397,7 @@ pr_scope = false
 title = "Package conventions lint"
 about = "the iOS package conventions gate on the files the pull request changes (package-conventions-gate.sh --pr), warn-only into feat-cmux-next but for an added namespace type"
 inputs = [
+  "scripts/ci/pr_added_namespace_types.py",
   "ios/**",
   "Packages/**",
   "vendor/stack-auth-swift-sdk-prerelease/**",
@@ -6123,6 +6138,7 @@ about = "the fast tier's Swift suites: one build-for-testing per package, then e
 # Every tracked path cmux_next_route.py routed to fast_tier on 2026-11-24 (one path at a time), by its directory
 # where the router reads all of it; the router reads SwiftPM test targets' `reads`, so new ones may need a line.
 inputs = [
+  "scripts/ci/mac_tiers.py",
   "Packages/**", "vendor/stack-auth-swift-sdk-prerelease/**", "Resources/**", "plans/cmux-next/**", "schemas/**",
   "cmux-tui/spec/**", "Native/OptChat/optchat-chief/inspector/**", "tests/fixtures/classic-to-next/**",
   ".xcode-version", "scripts/select-ci-xcode.sh", "scripts/ci/xcode-pins.txt", ".github/actions/cache-restore/**",

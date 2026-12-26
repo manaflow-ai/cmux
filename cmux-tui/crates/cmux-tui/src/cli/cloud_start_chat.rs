@@ -516,13 +516,6 @@ fn send_again(request: &Request, machine_id: &str, session: &str) -> String {
     words.join(" ")
 }
 
-/// Whether the app is signed in to cmux Cloud now, as its own machine list answers
-/// (`cloud list-machines`, the first step of every start). An unreadable answer is signed out.
-pub(super) fn app_signed_in(global: &GlobalArgs) -> bool {
-    app_machines(global)
-        .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
-}
-
 /// The app's `cloud list-machines` answer, or its error. A list this process read within [`LIST_REUSE`] answers
 /// again (`cmux chat --on cloud` asks whether it is signed in, then for its VMs: one read).
 pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
@@ -3546,6 +3539,7 @@ use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 use repo::REPO_WITH_FOLDER;
 use repo::{in_clone, repo_ask};
 mod settings_exec;
+pub(in crate::cli) mod sign_in;
 #[cfg(test)]
 use settings_exec::settings_script;
 use settings_exec::{apply_settings, link_settings};

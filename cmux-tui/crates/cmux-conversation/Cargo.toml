@@ -23,3 +23,7 @@ unicase = "2.9"
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[bench]]
+name = "hot_paths"
+harness = false

@@ -5,6 +5,7 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::command_daemon::DaemonRunArgs;
+use crate::cli::entry_collate::collate_shim_call;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
 use crate::cli::one_shot::{one_shot_kind, workers_for};
@@ -292,20 +293,6 @@ fn exit_as_command(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// `run-vm --shim collate-PROGRAM -- ARGS` (what a collate shim runs, `collate.rs`): the exit of
-/// [`crate::collate::shim_main`]. `None` for anything else, or a word that is not UTF-8 (the
-/// CLI's own parse then answers it, as before).
-fn collate_shim_call(args: &[OsString]) -> Option<i32> {
-    let [run_vm, shim, program, dashes, rest @ ..] = args else { return None };
-    if run_vm != "run-vm" || shim != "--shim" || dashes != "--" {
-        return None;
-    }
-    let program = program.to_str()?.strip_prefix(crate::collate::SHIM_PREFIX)?;
-    let rest: Vec<String> =
-        rest.iter().map(|a| a.to_str().map(str::to_owned)).collect::<Option<_>>()?;
-    Some(crate::collate::shim_main(program, &rest))
-}
-
 /// The stdio MCP servers acpmux gives each agent session (`agent_tools.rs`).
 /// A harness starts a set of them for every thread it loads (a codex
 /// subagent gets its own set, kept until the app-server exits), so a tokio
@@ -376,10 +363,8 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(|| {
-            crate::daemon::runtime_stall::unparked();
-            crate::gauges::runtime_unparked();
-        });
+        let unparked = crate::daemon::runtime_stall::unparked;
+        builder.on_thread_unpark(crate::gauges::unpark_hook(unparked));
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -754,6 +739,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 crate::cli::uniichat_login::run(options).await
             } else {
                 crate::cli::uniichat_agent::run(options).await
+            }
+        }
+        Some(Command::OllamaAgent { action }) => {
+            if action.as_deref() == Some("login") {
+                crate::ollama::login().await
+            } else {
+                crate::ollama::run().await
             }
         }
         Some(Command::Stdio { model, preset, effort, policy }) => {

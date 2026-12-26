@@ -143,6 +143,7 @@ impl ResourceOperation {
                 | Self::CloudOwnerGithubRepos
                 | Self::CloudOwnerGithubList
                 | Self::CloudMachineChatAccess
+                | Self::CloudMachinePersonalRead
                 | Self::CloudOwnerTurns
                 | Self::CloudArtifactsRead
                 | Self::RoomList

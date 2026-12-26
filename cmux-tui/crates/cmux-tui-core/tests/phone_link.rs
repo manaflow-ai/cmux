@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `offer-link-to-phone` over the daemon socket. Leo, 2026-11-14: "I tried to open up a link on
 //! the terminal on iOS. And a direct open link one. It opened in Alma on Mac". A link a program
 //! opens while the phone drives the terminal goes to the phone; the Mac keeps every other one.

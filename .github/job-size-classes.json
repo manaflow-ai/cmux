@@ -1353,16 +1353,6 @@
    "runs": 26,
    "wall_p50_s": 94
   },
-  ".github/workflows/cloudflare-relay.yml|Cloudflare Durable Object relay": {
-   "class": "m",
-   "cores": 2.44,
-   "disk_gib": 5.76,
-   "mem_gib": 1.44,
-   "minutes": 29,
-   "oom": 0,
-   "runs": 3,
-   "wall_p50_s": 560
-  },
   ".github/workflows/cmux-browser-host-release.yml|build aarch64-unknown-linux-gnu": {
    "class": "m",
    "cores": 2.14,

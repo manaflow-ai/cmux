@@ -2,7 +2,14 @@ import { timing } from "./timing.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CloudClient, CloudError } from "@cloud-ts/client";
-import { isInferenceMode, type AgentKind, newId, type MachineSize, NEW_INFERENCE_CHAT } from "@cloud-ts/protocol";
+import {
+  isInferenceMode,
+  type AgentKind,
+  newId,
+  type MachineSize,
+  NEW_INFERENCE_CHAT,
+  type MachineInfo,
+} from "@cloud-ts/protocol";
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
@@ -10,7 +17,7 @@ import { CREDIT_KINDS, CREDIT_PACKS, MACHINE_MINUTE_PACKS } from "@cloud-ts/prot
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
-import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
+import { EXIT, OpError, Ops, toOpError, TOOL_RESUME_WAIT_S } from "../../../packages/client/src/ops.ts";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { optionsFromEnv } from "./config.ts";
@@ -61,7 +68,8 @@ export type CloudOp = {
   /** The array argument that takes every word after `--`. */
   rest?: string;
   kind: "read" | "write" | "destroy";
-  run: (c: CloudContext, a: Json) => Promise<Json>;
+  /** `asTool`: an agent called it as an MCP tool, and may give up on the call after a minute. */
+  run: (c: CloudContext, a: Json, asTool?: boolean) => Promise<Json>;
 };
 
 const s = (description: string, extra: Partial<Prop> = {}): Prop => ({ type: "string", description, ...extra });
@@ -171,6 +179,19 @@ async function startOffer(c: CloudContext, agent: AgentKind, model: string | und
   return offer;
 }
 
+// Recheck by id after preparing the start. A name or prefix may now belong to another machine.
+// A thread can be accepted before placement finishes, so a missing machine must fail before submission.
+async function selectedMachine(c: CloudContext, id: string): Promise<MachineInfo> {
+  const reply = await c.client.call<{ machine: MachineInfo }>("GET", `/v1/machines/${encodeURIComponent(id)}`).catch((e) => {
+    if (e instanceof CloudError && !e.refusal && !e.noRoute && (e.status === 404 || e.status === 410)) return undefined;
+    throw e;
+  });
+  if (reply?.machine?.id !== id || reply.machine.state === "deleted") {
+    throw new OpError("machine.not_found", `no machine ${id}`, EXIT.notFound);
+  }
+  return reply.machine;
+}
+
 async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const folderArg = str(a, "folder");
   const repo = str(a, "repo");
@@ -195,9 +216,10 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   // while the plan is asked, not after it: nothing of it is sent before the plan says yes.
   const github = a.github_login !== false ? t.span("cli.github_login", () => new GithubLogin(c.client, c.env, c.log).startFieldsSoon()) : undefined;
   github?.catch(() => {});
-  await t.span("cli.admit", async () => {
-    if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
-    else await admit(c, { size });
+  const machineId = await t.span("cli.admit", async () => {
+    const picked = machineSel ? await c.ops.machine(machineSel) : undefined;
+    await admit(c, picked ? { machineId: picked.id } : { size });
+    return picked?.id;
   });
 
   const extra: Json = { clientRef: newId("cli") };
@@ -260,6 +282,16 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     }
     extra.folder = folder.field;
   }
+  let machine: MachineInfo | undefined;
+  if (machineId) {
+    try {
+      machine = await selectedMachine(c, machineId);
+    } catch (e) {
+      folder?.discard();
+      throw e;
+    }
+    extra.machineId = machine.id;
+  }
   let sent: Promise<void> | undefined;
   const tStart = performance.now();
   const out = await c.ops.chatStart({
@@ -272,8 +304,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     repo,
     ref: repo ? str(a, "ref") : undefined,
     environment: envSel,
-    size: machineSel ? undefined : size,
-    machine: machineSel,
+    size: machine ? undefined : size,
     title: str(a, "title"),
     wait: a.wait === true,
     timeout_s: typeof a.timeout === "number" ? a.timeout : undefined,
@@ -284,6 +315,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
       sent = made && t.span("cli.folder_sent", () => made);
     },
   });
+  if (machine?.name) out.machine_name = machine.name;
   t.mark(`cli.${a.wait === true ? "reply" : "started"}.${Math.round(performance.now() - tStart)}ms`);
   await sent;
   // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
@@ -626,7 +658,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
     required: ["machine"],
     positional: ["machine"],
     kind: "write",
-    run: (c, a) => c.ops.machineResume({ machine: a.machine as string }),
+    run: (c, a, asTool) => c.ops.machineResume({ machine: a.machine as string, timeout_s: asTool ? TOOL_RESUME_WAIT_S : undefined }),
   },
   {
     tool: "cloud_machine_pause",
@@ -1087,7 +1119,7 @@ export async function handleCloudMcp(c: CloudContext, msg: unknown, all = false)
         if (a === null || typeof a !== "object" || Array.isArray(a)) throw new OpError("usage", "arguments must be an object", EXIT.usage);
         check(op, a);
         // `exit` is the command line's; a failed turn is the chat's news (state: "failed"), not the tool's.
-        const { exit: _exit, ...structured } = (await op.run(c, a)) as Json;
+        const { exit: _exit, ...structured } = (await op.run(c, a, true)) as Json;
         return ok({ content: [{ type: "text", text: JSON.stringify(structured) }], structuredContent: structured });
       } catch (e) {
         const r = refusalOf(e, name);

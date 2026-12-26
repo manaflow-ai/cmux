@@ -61,7 +61,12 @@ pub struct Usable {
 
 /// What of `cache` this launch may apply, given the build and displays now.
 pub fn usable(cache: &LayoutCache, now: &NowState) -> Usable {
-    let mut out = Usable::default();
+    let mut out = Usable {
+        windows: Vec::with_capacity(cache.windows.len()),
+        frames: Vec::with_capacity(cache.windows.len()),
+        content: Vec::new(),
+        reasons: Vec::new(),
+    };
     let same_build = cache.build_key == now.build_key;
     for w in &cache.windows {
         let reason = |kind, pane_id| Reason { window_id: w.id.clone(), kind, pane_id };
@@ -80,13 +85,12 @@ pub fn usable(cache: &LayoutCache, now: &NowState) -> Usable {
                 .displays
                 .iter()
                 .any(|d| d.id == placement.display_id && d.backing_scale == w.backing_scale);
-        let has_pictures = w.panes.leaves().iter().any(|l| l.last_content.is_some());
-        if has_pictures && !same_build {
+        if !same_build && w.panes.any_leaf(&mut |l| l.last_content.is_some()) {
             out.reasons.push(reason(ReasonKind::BuildChanged, None));
         }
         if pictures_fit {
-            for l in w.panes.leaves() {
-                let Some(c) = &l.last_content else { continue };
+            w.panes.visit_leaves(&mut |l| {
+                let Some(c) = &l.last_content else { return };
                 let taken =
                     if c.captured_at_ms == 0 { cache.written_at_ms } else { c.captured_at_ms };
                 if now.now_ms != 0 && now.now_ms.saturating_sub(taken) > CONTENT_MAX_AGE_MS {
@@ -94,7 +98,7 @@ pub fn usable(cache: &LayoutCache, now: &NowState) -> Usable {
                 } else {
                     out.content.push(l.pane_id.clone());
                 }
-            }
+            });
         }
         out.windows.push(w.id.clone());
         out.frames.push(placement);

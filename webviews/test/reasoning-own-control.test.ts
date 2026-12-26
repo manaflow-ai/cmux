@@ -84,7 +84,12 @@ await requireBrowserLane("reasoning-own-control.test.ts", async () => {
       test(`${where} at ${width} px: one model button names the effort; no separate Reasoning control`, async () => {
         const page = await open(entry, variant, width);
         expect(await page.locator(".acpmux-effort:visible, .acpmux-effort-menu, .acpmux-fast:visible").count()).toBe(0);
-        expect(await page.locator(root).getByRole("button", { name: /^(Effort|Reasoning)$/ }).count()).toBe(0);
+        expect(
+          await page
+            .locator(root)
+            .getByRole("button", { name: /^(Effort|Reasoning)$/ })
+            .count(),
+        ).toBe(0);
         expect(await page.locator(root).getByRole("button", { name: "Model", exact: true }).count()).toBe(1);
         const face = await page.locator(MODEL_BUTTON).innerText();
         expect(face).not.toContain("Reasoning");

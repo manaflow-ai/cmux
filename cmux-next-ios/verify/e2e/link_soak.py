@@ -21,6 +21,7 @@ link up (path, link_ready), path change, link down (reason), media session up or
 and the gap from each drop to the next link up.
 """
 import argparse
+from bisect import bisect_left
 import datetime
 import json
 import os
@@ -39,14 +40,42 @@ DEVICE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
 STREAM = "while :; do date +lrsoak-%H:%M:%S; sleep 0.2; done"
 RELAY_LOCK = __import__("threading").Lock()
 TS = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z"
+_UTC = datetime.timezone.utc
+_LINE_RE = re.compile(TS + r" +\w+ (\S+): (.*)")
+_SID_RE = re.compile(r'session_id="([0-9a-f-]{8})')
+_PATH_RE = re.compile(r"path=(\w+)")
+_LINK_READY_RE = re.compile(r"link_ready=([\d.]+)ms")
+_REASON_RE = re.compile(r'reason="([^"]*)"')
+_LINK_SESSION_RE = re.compile(r'link_session="([0-9a-f-]{8})')
+_MEDIA_ERR_RE = re.compile(r"error=(.*?) timings=")
+_EVENT_PREFIXES = (
+    "link up",
+    "link down",
+    "link path changed",
+    "media session up",
+    "media session failed",
+    "media session down",
+    "signaling ended",
+    "signaling connected",
+)
 
 
 def utc(epoch=None):
-    return datetime.datetime.fromtimestamp(epoch or time.time(), datetime.timezone.utc).strftime("%H:%M:%S")
+    return datetime.datetime.fromtimestamp(epoch or time.time(), _UTC).strftime("%H:%M:%S")
 
 
 def epoch_of(ts):
-    return datetime.datetime.strptime(ts[:26], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=datetime.timezone.utc).timestamp()
+    s = ts[:26]
+    if len(s) >= 21 and s[4] == "-" and s[7] == "-" and s[10] == "T" and s[13] == ":" and s[16] == ":" and s[19] == ".":
+        frac = s[20:]
+        if frac.isdigit():
+            us = int(frac.ljust(6, "0")[:6])
+            return datetime.datetime(
+                int(s[0:4]), int(s[5:7]), int(s[8:10]),
+                int(s[11:13]), int(s[14:16]), int(s[17:19]),
+                us, tzinfo=_UTC,
+            ).timestamp()
+    return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=_UTC).timestamp()
 
 
 class Rig:
@@ -131,28 +160,50 @@ def parse_host(text, since, phone=None):
     """The rig Mac's link and media events since `since` (epoch)."""
     out = []
     for line in text.splitlines():
-        m = re.match(TS + r" +\w+ (\S+): (.*)", line)
-        if not m or epoch_of(m.group(1)) < since:
+        if "link " not in line and "media session " not in line and "signaling " not in line:
             continue
-        t, body = epoch_of(m.group(1)), m.group(3)
-        sid = (re.search(r'session_id="([0-9a-f-]{8})', body) or [None, None])[1]
-        if body.startswith("link up") and (phone is None or phone in body):
-            out.append({"t": t, "ev": "up", "sid": sid, "path": re.search(r"path=(\w+)", body).group(1),
-                        "link_ready_ms": float((re.search(r"link_ready=([\d.]+)ms", body) or [0, 0])[1])})
+        m = _LINE_RE.match(line)
+        if not m:
+            continue
+        body = m.group(3)
+        if not body.startswith(_EVENT_PREFIXES):
+            continue
+        t = epoch_of(m.group(1))
+        if t < since:
+            continue
+        if body.startswith("link up"):
+            if phone is not None and phone not in body:
+                continue
+            sm = _SID_RE.search(body)
+            rm = _LINK_READY_RE.search(body)
+            out.append({"t": t, "ev": "up", "sid": sm.group(1) if sm else None,
+                        "path": _PATH_RE.search(body).group(1),
+                        "link_ready_ms": float(rm.group(1) if rm else 0)})
         elif body.startswith("link down"):
-            out.append({"t": t, "ev": "down", "sid": sid, "reason": (re.search(r'reason="([^"]*)"', body) or [0, ""])[1]})
+            sm = _SID_RE.search(body)
+            rm = _REASON_RE.search(body)
+            out.append({"t": t, "ev": "down", "sid": sm.group(1) if sm else None,
+                        "reason": rm.group(1) if rm else ""})
         elif body.startswith("link path changed"):
-            out.append({"t": t, "ev": "path", "sid": sid, "path": re.search(r"path=(\w+)", body).group(1)})
+            sm = _SID_RE.search(body)
+            out.append({"t": t, "ev": "path", "sid": sm.group(1) if sm else None,
+                        "path": _PATH_RE.search(body).group(1)})
         elif body.startswith("media session up"):
-            out.append({"t": t, "ev": "media_up", "path": (re.search(r"path=(\w+)", body) or [0, ""])[1],
-                        "link": (re.search(r'link_session="([0-9a-f-]{8})', body) or [0, ""])[1]})
+            pm = _PATH_RE.search(body)
+            lm = _LINK_SESSION_RE.search(body)
+            out.append({"t": t, "ev": "media_up", "path": pm.group(1) if pm else "",
+                        "link": lm.group(1) if lm else ""})
         elif body.startswith("media session failed"):
-            out.append({"t": t, "ev": "media_failed", "error": (re.search(r"error=(.*?) timings=", body) or [0, body[-80:]])[1],
-                        "link": (re.search(r'link_session="([0-9a-f-]{8})', body) or [0, ""])[1]})
+            em = _MEDIA_ERR_RE.search(body)
+            lm = _LINK_SESSION_RE.search(body)
+            out.append({"t": t, "ev": "media_failed", "error": em.group(1) if em else body[-80:],
+                        "link": lm.group(1) if lm else ""})
         elif body.startswith("media session down"):
-            out.append({"t": t, "ev": "media_down", "reason": (re.search(r'reason="([^"]*)"', body) or [0, ""])[1]})
+            rm = _REASON_RE.search(body)
+            out.append({"t": t, "ev": "media_down", "reason": rm.group(1) if rm else ""})
         elif body.startswith("signaling ended"):
-            out.append({"t": t, "ev": "signaling_down", "reason": (re.search(r'reason="([^"]*)"', body) or [0, ""])[1][:80]})
+            rm = _REASON_RE.search(body)
+            out.append({"t": t, "ev": "signaling_down", "reason": (rm.group(1) if rm else "")[:80]})
         elif body.startswith("signaling connected"):
             out.append({"t": t, "ev": "signaling_up"})
     return out
@@ -161,14 +212,41 @@ def parse_host(text, since, phone=None):
 def summarize(events):
     ups = [e for e in events if e["ev"] == "up"]
     downs = [e for e in events if e["ev"] == "down"]
+    up_ts = [u["t"] for u in ups]
+    ups_sorted = all(up_ts[i] <= up_ts[i + 1] for i in range(len(up_ts) - 1))
     gaps = []
+    if ups_sorted:
+        for d in downs:
+            idx = bisect_left(up_ts, d["t"])
+            gaps.append(round(up_ts[idx] - d["t"], 2) if idx < len(up_ts) else None)
+    else:
+        for d in downs:
+            nxt = next((u for u in ups if u["t"] >= d["t"]), None)
+            gaps.append(round(nxt["t"] - d["t"], 2) if nxt else None)
+    downs_by_sid = {}
     for d in downs:
-        nxt = next((u for u in ups if u["t"] >= d["t"]), None)
-        gaps.append(round(nxt["t"] - d["t"], 2) if nxt else None)
+        downs_by_sid.setdefault(d["sid"], []).append(d["t"])
+    sid_sorted = {
+        sid: all(ts[i] <= ts[i + 1] for i in range(len(ts) - 1))
+        for sid, ts in downs_by_sid.items()
+    }
+    now = None
     lifetimes = []
     for u in ups:
-        d = next((x for x in downs if x["sid"] == u["sid"] and x["t"] >= u["t"]), None)
-        lifetimes.append(round((d["t"] if d else time.time()) - u["t"], 1))
+        ts = downs_by_sid.get(u["sid"])
+        dt = None
+        if ts:
+            if sid_sorted[u["sid"]]:
+                idx = bisect_left(ts, u["t"])
+                if idx < len(ts):
+                    dt = ts[idx]
+            else:
+                dt = next((x for x in ts if x >= u["t"]), None)
+        if dt is None:
+            if now is None:
+                now = time.time()
+            dt = now
+        lifetimes.append(round(dt - u["t"], 1))
     paths = {}
     for e in events:
         if e["ev"] in ("up", "path"):

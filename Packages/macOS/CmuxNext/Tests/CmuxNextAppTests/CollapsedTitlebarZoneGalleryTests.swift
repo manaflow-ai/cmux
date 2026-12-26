@@ -24,7 +24,7 @@ import Testing
     static func openForwardFrame(_ root: WindowRootView) throws -> CGRect {
         root.titlebarReveal.setPointerInside(true)
         root.layoutSubtreeIfNeeded()
-        try #require(root.toolbarBand.presence == 1)
+        try #require(root.toolbarBand.presence == 1, "\(root.collapsedBand.widths)")
         let forward = root.toolbarBand.forwardButton
         return root.convert(forward.bounds, from: forward)
     }

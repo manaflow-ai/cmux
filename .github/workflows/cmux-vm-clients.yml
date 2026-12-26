@@ -28,6 +28,7 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
       # Scripts and actions its steps run (as on push).
+      - scripts/ci/cargo-mem-env.sh
       - scripts/ci/toolchain-r2.sh
       - scripts/ci/warnings_policy.py
   push:
@@ -47,6 +48,7 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/cargo-mem-env.sh
       - scripts/ci/toolchain-r2.sh
       - scripts/ci/warnings_policy.py
 
