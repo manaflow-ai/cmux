@@ -44,7 +44,6 @@ VM_JOBS = {
     "backend.yml#test": FALLBACK,
     "ci-web.yml#web-db-migrations": FALLBACK,
     "cloud-vm-guest-install.yml#guest-install": FALLBACK,
-    "cloudflare-relay.yml#cloudflare-relay": FALLBACK,
     "cmux-next-base-autofix.yml#package-dump": FALLBACK,
     "cmux-projection-publish.yml#build": FALLBACK,
     "release-rails.yml#rails": FALLBACK,
