@@ -14,8 +14,13 @@ fn shell_quote(text: &str) -> String {
 }
 
 fn paste_helper(request: serde_json::Value) -> Output {
+    paste_helper_with(request, &[])
+}
+
+fn paste_helper_with(request: serde_json::Value, env: &[(&str, &str)]) -> Output {
     let mut helper = Command::new(bin())
         .arg("__terminal-paste")
+        .envs(env.iter().copied())
         .env_remove("CMUX_TUI_SOCKET")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -177,4 +182,21 @@ fn terminal_paste_invalid_later_file_does_not_paste_an_earlier_file() {
     assert!(!output.status.success());
     let received = read_back(&server, &terminal, &result);
     assert_eq!(received, json!([]));
+}
+
+/// `DisableFileTransfer`: the helper sends nothing, whoever starts it.
+#[test]
+fn terminal_paste_is_refused_while_an_administrator_turns_file_transfer_off() {
+    let server = HeadlessServer::start("terminal-paste-managed");
+    assert_success(&json_cli(&server, &["workspace", "create", "--name", "paste-managed"]));
+    let terminals = json_output(&json_cli(&server, &["terminal", "list"]));
+    let managed = managed_locks::forced(&server.dir, &["DisableFileTransfer"]);
+    let output = paste_helper_with(
+        json!({"socket_path": server.socket, "terminal_id": terminals[0]["id"],
+            "image": {"mime": "image/png", "data": base64::engine::general_purpose::STANDARD.encode(IMAGE)}}),
+        &[("CMUX_NEXT_MANAGED_PREFS_FILE", managed.to_str().unwrap())],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let said = format!("{output:?}");
+    assert!(said.contains("file-transfer-disabled"), "{said}");
 }
