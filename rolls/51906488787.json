@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51906488787",
+  "recorded_at": "2026-12-26T06:14:38Z",
+  "reason": "cmux-tui f5e25359c296 changes the image's cmux-tui (pinned 218df9c3a602)",
+  "dry_run": false,
+  "cmux_tui": "f5e25359c2966a50bcb813cb020d08be5277e659",
+  "fixes": [
+    {
+      "sha": "f5e25359c2966a50bcb813cb020d08be5277e659",
+      "mergedAt": "2026-12-26T05:40:25Z",
+      "subject": "perf(cmux-tui-cdp): 8-way LUT canonical base64 check, zero-copy screencast/result moves, zero-DOM ACK and input serialization, and 4->0 panic-ratchet (#89542)"
+    },
+    {
+      "sha": "daad7163bcfaa258f7c4956f5194481f7c01d9d0",
+      "mergedAt": "2026-12-26T05:32:37Z",
+      "subject": "cmux-host: an install ordered by hand waits for a running answer (#89489)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T06:14:38Z",
+    "snapshot_id": "sh-52ec56f09e9c4b15a4549905c313fc3c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51906488787): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "61f595e6f25bf9f549f8da84ab9666c0a2c21572",
+    "image": "cloud-native-auto-f5e25359-51906488787-1",
+    "revision": "ci-51906488787-1",
+    "at": "2026-12-26T06:14:38Z"
+  },
+  "rolled_back": false
+}
