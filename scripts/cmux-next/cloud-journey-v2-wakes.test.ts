@@ -6,7 +6,7 @@ import { journeyStubScript, wakeSaid } from "./cloud-journey";
 import { parseV2Wakes, V2_PREFIX, type V2Call, v2Wakes, v2WakesText } from "./cloud-journey-v2-start";
 
 // A v2 plane with one chat on one machine, on a clock of its own: a message to a paused machine wakes it.
-function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reboots?: boolean } = {}) {
+function plane(o: { answerMs?: number; mute?: number; wakesItself?: number; refuses?: number; reboots?: boolean } = {}) {
   let t = 1_000_000;
   let state = "running";
   let boot = 1;
@@ -20,6 +20,7 @@ function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reb
     const r = route.slice(V2_PREFIX.length);
     if (r === "/v1/machines/m_1/exec") return { status: 200, body: { code: 0, stdout: `boot-${boot}\n`, stderr: "" } };
     if (r === "/v1/machines/m_1/pause") {
+      if (o.refuses && o.refuses-- > 0) return { status: 402, body: { error: { code: "cloud.machine.not_running" } } };
       state = "paused";
       return { status: 200, body: { ok: true } };
     }
@@ -41,7 +42,7 @@ function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reb
     t += ms;
     if (ms >= 5_000) {
       pauses.push(ms);
-      if (o.wakesItself) state = "running";
+      if (o.wakesItself && o.wakesItself-- > 0) state = "running";
     }
   };
   return { o: { thread: "t_1", machine: "m_1", said: wakeSaid("n0"), now: () => t, pause }, call, pauses };
@@ -66,9 +67,19 @@ describe("wakes by a message", () => {
     expect(wakes[1]!.why).toMatch(/^no answer in 90\d\d\d ms$/);
     expect(v2WakesText(wakes)).toContain("1 of 2 answered");
   });
-  test("a machine that did not stay paused counts as no wake", async () => {
-    const p = plane({ wakesItself: true });
-    expect(v2Wakes(p.call, { ...p.o, counts: { short: 1, long: 0 } })).rejects.toThrow("did not stay paused (running)");
+  test("a machine that did not stay paused gets no message, and is paused again", async () => {
+    for (const awake of [{ wakesItself: 2 }, { refuses: 2 }]) {
+      const p = plane(awake);
+      const wakes = await v2Wakes(p.call, { ...p.o, counts: { short: 2, long: 0 } });
+      expect(wakes.map((w) => [w.answered, w.paused_again])).toEqual([[true, 2], [true, undefined]]);
+      expect(v2WakesText(wakes)).toContain("2 of 2 answered");
+      expect(v2WakesText(wakes)).toContain("paused again 2 times");
+    }
+  });
+  test("one that never stays paused is an error", async () => {
+    const p = plane({ wakesItself: 99 });
+    await expect(v2Wakes(p.call, { ...p.o, counts: { short: 1, long: 0 } })).rejects.toThrow("did not stay paused (running), 5 times");
+    expect(p.pauses.length).toBe(5);
   });
   test("a machine that started anew is told from one that kept its memory", async () => {
     const p = plane({ reboots: true });
