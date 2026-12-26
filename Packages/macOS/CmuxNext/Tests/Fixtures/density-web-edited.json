@@ -7,8 +7,8 @@
   "tokens": {
     "sidebarRowHeight": 38,
     "browserRowHeight": 30,
-    "browserRowGap": 5,
-    "tabStripHeight": 40,
+    "browserRowGap": 3.5,
+    "tabStripHeight": 37,
     "omnibarRowGap": 6,
     "tabTitleSize": 14,
     "sidebarTitleSize": 14,
