@@ -54,7 +54,11 @@ import Testing
             let bar = h.sidebar.profileBar
             let mode = appearance == .aqua ? "light" : "dark"
             for style in SpaceSwitcherStyle.allCases {
+                print("PROBE ring before \(style) elsewhere \(bar.windowMarks.elsewhere.count) active \(bar.windowMarks.isActive)")
+                bar.windowMarks.elsewhere = [spaces[1].id: SpaceElsewhere(windowID: "second", incognito: false),
+                                             spaces[2].id: SpaceElsewhere(windowID: "third", incognito: false)]
                 bar.switcherStyleOverride = style
+                print("PROBE ring after \(style) elsewhere \(bar.windowMarks.elsewhere.count) \(bar.elsewhere(spaces[1]) as Any)")
                 html += "<section><h2>\(mode): \(style.rawValue)</h2><p>\(style.tunableTitle)</p>"
                 for hovered in [false, true] {
                     bar.setPointerInside(hovered)
