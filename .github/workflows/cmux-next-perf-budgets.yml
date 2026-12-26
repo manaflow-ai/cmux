@@ -626,9 +626,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.sha }} ${{ needs.plan.outputs.part }}${{ needs.plan.outputs.worker != '' && format(' on {0}', needs.plan.outputs.worker) || '' }}
     needs: plan
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.part != '' && vars.CI_PERF_CRON_GATEWAY == '' && vars.CMUX_NEXT_PERF_CRON_CONTROLLER == '1' }}
-    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # This job only emits the controller request line and has no secrets. Keep it off the busy build pool so
     # the controller webhook is not delayed behind build work.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -656,9 +656,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.sha }} ${{ needs.plan.outputs.linux_request }}
     needs: plan
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_request != '' }}
-    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # This job only emits the controller request line and has no secrets. Keep it off the busy build pool so
     # the controller webhook is not delayed behind build work.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -678,9 +678,9 @@ jobs:
     name: perf cron request ${{ needs.plan.outputs.side_sha }} ${{ needs.plan.outputs.side_request }}
     needs: plan
     if: ${{ needs.plan.outputs.side_request != '' && needs.plan.outputs.side_sha != '' }}
-    # This job only emits the controller request line and has no secrets. Keep it off the owned CI pool so
+    # This job only emits the controller request line and has no secrets. Keep it off the busy build pool so
     # the controller webhook is not delayed behind build work.
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     permissions: {}
     timeout-minutes: 5
     steps:
