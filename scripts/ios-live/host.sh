@@ -1889,13 +1889,13 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 # However full the volume is, once a day (idle_tick, _disk-trim idle; supervisor_version 18): a slot nobody used for 14 days
 # gives up the same four folders. Use is a lease of anyone but the cap and the warm keeper, or a build in the slot, the
 # keeper's too: a slot it keeps at the tip stays. So do a held slot, one whose drive or test lock is taken or whose
-# simulator runs, and always the slot used last. A checkout with changes of its own stays, less its cargo targets: they may
-# be the only copy (a test file nobody pushed, 2026-12-26).
+# simulator runs, and always the slot used last. A checkout with work of its own stays, less its cargo targets: a changed
+# file (in a submodule too), a stash, or a commit GitHub does not have (own_work).
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim | idle
   python3 -I -c '
-import fcntl, filecmp, json, os, stat, subprocess, sys, time
-base, n, floor, cold, cap, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+import fcntl, filecmp, json, os, stat, subprocess, sys, tempfile, time
+base, n, floor, cold, cap, repo_url, sub = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), *sys.argv[5:8]
 LOG_BASE = base
 '"$lease_log_py"'
 now = time.time()
@@ -2090,12 +2090,39 @@ def last_uses():  # slot -> when it was last used: its lease log whole (a slot i
             except OSError: pass
         if t: out[i] = t
     return out
-def changed(p):  # what git says is changed in the checkout p, "" for nothing; no answer counts as changed
-    try: r = subprocess.run(["git", "-C", p, "status", "--porcelain", "--ignore-submodules=all"], capture_output=True, text=True,
-                            timeout=300, env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_CEILING_DIRECTORIES=os.path.dirname(p)))
-    except Exception as e: return "git status gave no answer (%s)" % e.__class__.__name__
-    if r.returncode: return "git status failed"
-    k = len(r.stdout.splitlines()); return "%d changed files" % k if k else ""
+def git(p, *a, t=300):  # its output; an error or no answer raises
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0",
+               GIT_CEILING_DIRECTORIES=os.path.dirname(p))
+    return subprocess.run(["git", "-C", p, *a], capture_output=True, text=True, timeout=t, env=env, check=True).stdout
+def on_origin(url, sha):  # the repository at url hands out commit sha; asked from an empty one, as here it is there already
+    with tempfile.TemporaryDirectory(prefix="ios-live-idle-") as d:
+        try:
+            git(d, "init", "-q", "--bare", ".")
+            git(d, "fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", url, sha, t=120)
+            return True
+        except Exception: return False
+def own_work(p, url, module=False):  # what only the checkout p has, "" for nothing; no answer counts as something
+    try:
+        k = len(git(p, "status", "--porcelain", "--ignore-submodules=none").splitlines())
+        if k: return "%d changed files" % k
+        if git(p, "stash", "list").strip(): return "a stash"
+        # A slot checks out pull request commits by number, on no remote branch it knows: GitHub is asked for each such tip.
+        # The HEAD of a submodule is the commit its parent names (else status says so).
+        head = git(p, "rev-parse", "HEAD").strip()
+        tips = {} if module else {head: "HEAD"}
+        for x in git(p, "for-each-ref", "--format=%(objectname) %(refname)").splitlines():
+            sha, ref = x.split(" ", 1)
+            if not ref.startswith(("refs/remotes/", "refs/tags/")) and sha != head: tips[sha] = ref
+        for sha, ref in tips.items():
+            if git(p, "rev-list", "-n", "1", sha, "--not", "--remotes").strip() and not on_origin(url, sha):
+                return "commit %s (%s) is not on GitHub" % (sha[:12], ref)
+        for x in ([] if module else git(p, "submodule", "status", "--recursive").splitlines()):
+            if x[:1] == "-": continue  # never checked out
+            sub = os.path.join(p, x[1:].split(" ")[1])
+            why = own_work(sub, git(sub, "config", "remote.origin.url").strip(), True)
+            if why: return "%s: %s" % (os.path.relpath(sub, p), why)
+        return ""
+    except Exception as e: return "git gave no answer (%s)" % e.__class__.__name__
 def sim_runs(s):  # a simulator of this slot runs, or nobody can say
     try: r = subprocess.run(["pgrep", "-f", os.path.join(s, "sims") + "/"], capture_output=True, text=True, timeout=10)
     except Exception: return True
@@ -2107,7 +2134,7 @@ def idle(i, s):
     if sim_runs(s): say("slot %d: kept, not used for %.0f days: its simulator runs" % (i, age / 86400)); return
     for rel in have:
         p, what = os.path.join(s, rel), "%s (not used for %.0f days)" % (rel, age / 86400)
-        why = changed(p) if rel in ("src", "test-src") else ""
+        why = own_work(p, repo_url) if rel in ("src", "test-src") else ""
         if not why: remove(i, p, what); continue
         say("slot %d: kept %s: %s" % (i, what, why))
         for t in ("cmux-tui/target", "cmux-next-ios/rust/target"): remove(i, os.path.join(p, t), rel + "/" + t)
@@ -2226,7 +2253,7 @@ for phase in (pair_gone, pair_light, pair_floor):
         if done(): break
         in_pair(i, phase)
 say("end: Data %s GiB free (was %s)" % (free_gib(), f0))
-' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$@"
+' "$base_root" "$slot_count" "$min_free" "$cold_gib" "$cap_owner" "$repo_url" "$@"
 }
 
 # cap_refuse GROWING WHAT: the disk cap's refusal (no room for a cold slot over the floor), as floor_refuse.
