@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "build": "5188385298601",
+  "notes": "notes/5188385298601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89428,
+      "title": "perf(ios-verify): wave 3a in-process AF_UNIX RPC and zero-fork /proc across parity suite",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89354,
+      "title": "ci: a step lists the scripts it calls",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89388,
+      "title": "cmux chat --on vm: give the real reason, not \"sign in\"",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89424,
+      "title": "perf(webviews): zero-alloc POSIX shell lexer, sound send/message fast paths, and lazy dispatch JSON parsing (Wave 17A)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89424/hv-255daa5e1cdc-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89326,
+      "title": "fix(updater): a new machine outside the rollout share reports held, not failed",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
