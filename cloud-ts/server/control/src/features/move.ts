@@ -270,6 +270,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       return got.machine.id;
     })().finally(() => readying.delete(chat.id));
     readying.set(chat.id, p);
+    // Whoever asked may be gone before a new machine is made: it is still written down as this chat's, for the next try.
+    ctx.waitUntil(p.catch(() => {}));
     return p;
   }
 

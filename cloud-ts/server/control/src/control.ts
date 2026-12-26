@@ -180,14 +180,18 @@ export type Machine = MachineInfo & { providerId: string; token: string; ownerId
 /** How long a spare is held for a chat that asked about it: a move's upload, and no longer if none follows. */
 const SPARE_HOLD_MS = 3 * 60_000;
 /**
- * How long whoever waits for a spare waits, before another machine is taken: for its agent to dial in once it exists,
- * and, for one still being made, for its making. Production, the day to 2026-12-26: an agent dialed in within 2.3 s of
- * its machine's making (p95 of 27 cold starts) and 2.9 s of a wake (p95 of 20), so one silent for 10 s is not merely
- * slow. A machine is made within 19 s (p95) and the spare's making began before the ask, so past 20 s a new one is
- * sooner. Both waits and a new machine's making fit in the minute a move waits.
+ * When a spare is given up and another machine taken: when its agent has not dialed in this long after it was made (or
+ * asked for, if it was made before), and when its making has gone on for longer than a making does. That one counts
+ * from its start, not from the ask: a spare the pool began a few seconds before is nearly always done sooner than a new
+ * machine would be, and one long past its time is not waited for at all.
+ *
+ * Production, the day to 2026-12-26 06:07Z: an agent dialed in within 2.3 s of its machine's making (p95 of 27 cold
+ * starts) and 2.9 s of a wake (p95 of 20). A making is the provider's create (p95 18.6 s of 27 cold, 30.3 s of 19 on
+ * their own machine) and the agent's install (p95 2.8 s of those 19; the other groups' p95 is a stalled download, fixed
+ * at 04:06Z that day): 33 s, and some room. Three starts in staging waited up to 23.2 s for a spare being made.
  */
 export const SPARE_LINK_MS = 10_000;
-export const SPARE_MAKE_MS = 20_000;
+export const SPARE_MAKE_MS = 40_000;
 /** How long a wake may go without its agent's link or its provider's answer. Five times the
  * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
@@ -549,7 +553,7 @@ export class Control {
     this.machines.set(m.id, m);
     this.setMachine(m, {});
     let answered!: () => void;
-    this.making.set(m.id, new Promise<void>((res) => (answered = res)));
+    this.making.set(m.id, { since: this.spareClock.now(), done: new Promise<void>((res) => (answered = res)) });
     let providerId: string;
     try {
       ({ providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot, owner: this.ownerOf(m) }));
@@ -1179,8 +1183,8 @@ export class Control {
     }
   }
 
-  /** Machines whose provider create is in flight in this life of the plane (`createMachine`). */
-  private making = new Map<string, Promise<void>>();
+  /** Machines whose provider create is in flight in this life of the plane (`createMachine`), and since when. */
+  private making = new Map<string, { since: number; done: Promise<void> }>();
   /** Spares that did not dial in for whoever waited: each is being deleted (`giveUp`), and nobody else is given one. */
   private silent = new Set<string>();
   /** Those of them whose provider create is still in flight: deleted when it answers. */
@@ -1271,12 +1275,13 @@ export class Control {
     let why: string;
     try {
       const making = this.making.get(m.id);
-      const made = making ? await Promise.race([linked.then(() => true), making.then(() => true), over(SPARE_MAKE_MS)]) : true;
+      const left = making ? Math.max(0, making.since + SPARE_MAKE_MS - from) : 0;
+      const made = making ? await Promise.race([linked.then(() => true), making.done.then(() => true), over(left)]) : true;
       drop();
       const link = made && (await Promise.race([linked, over(SPARE_LINK_MS)]));
       if (link) return link;
       this.o.onSpareSilent?.({ for: by, waited_ms: this.spareClock.now() - from });
-      why = made ? `did not connect in ${SPARE_LINK_MS / 1000} s` : `was not made in ${SPARE_MAKE_MS / 1000} s`;
+      why = made ? `did not connect in ${SPARE_LINK_MS / 1000} s` : `was not made ${SPARE_MAKE_MS / 1000} s after it was begun`;
     } catch (e) {
       why = `was not to be had (${((e as Error).cause as Error | undefined)?.message ?? (e as Error).message})`;
     } finally {
@@ -2048,14 +2053,19 @@ export class Control {
         // The silent one was taken from the pool for this chat and has nothing on it: it goes.
         const silent = m;
         if (t.status === "error") return this.giveUp(silent);
+        const other = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by, true);
+        // Its own machine starts as any start's does, with none claimed until it is made: a host that ends a start whose
+        // machine is late counts from there. Once at most, since a machine of its own is the last one it gets.
+        if (!other) delete t.marks.machine_claimed;
         this.setThread(t, { machineId: null });
         this.giveUp(silent);
-        const other = this.claimPooled(size, principal?.teamId ?? null, principal?.userId ?? null, by, true);
         m = other ?? (await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null }));
         if ((t.status as ThreadInfo["status"]) === "error") return this.giveUp(m);
         if (!other) t.marks.path = "cold";
         this.setThread(t, { machineId: m.id });
-        if (!other) break;
+        if (other) continue;
+        this.mark(t.id, "machine_claimed");
+        break;
       }
     }
     link ??= await this.startLink(m.id);
