@@ -97,7 +97,11 @@ async fn an_open_link_to_a_paused_machine_sends_nothing_until_a_request_wakes_it
     link.peer.request(method::MUX_BRIEFS, json!({})).await.unwrap();
     assert!(started.elapsed() < Duration::from_millis(50), "{:?}", started.elapsed());
     let sent = link.asked.lock_or_recover()[asked..].to_vec();
-    assert_eq!(sent, [method::MUX_BRIEFS], "one request, one wake");
+    // The request goes first. Behind it, on the machine it woke, the link reads the health it
+    // left out while it rested (`peer_health.rs`, once a minute).
+    assert_eq!(sent[0], method::MUX_BRIEFS, "{sent:?}");
+    assert!(sent.len() <= 2, "one request, one wake: {sent:?}");
+    assert!(sent[1..].iter().all(|m| m == "_acpmux/host_health"), "{sent:?}");
     assert_eq!(link.peer.state(), PeerState::Connected);
     let before = frames();
     tokio::time::sleep(Duration::from_secs(60)).await;
