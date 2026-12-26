@@ -88,6 +88,13 @@ impl Brain {
             return;
         }
         let mut run = update.run;
+        // The runner can finish while an earlier owner Stop waits in
+        // the same mailbox. Check the serialized decision at publication.
+        if (self.owner_stopped || turn.owner_stopped)
+            && run.get("status").and_then(serde_json::Value::as_str) == Some("done")
+        {
+            run.insert("status".into(), serde_json::json!("cancelled"));
+        }
         run.insert("id".into(), serde_json::json!(update.turn));
         run.insert("turn".into(), serde_json::json!(update.turn));
         if !turn.answers.is_empty() {

@@ -43,6 +43,9 @@ pub struct Interrupt {
     /// (`TurnStart::keep`), so the next turn reads its cache and its work so
     /// far instead of starting a new Claude Code with the whole view uncached.
     keeps_session: AtomicBool,
+    /// A completion tool asked for the cancellation. A superseding prompt
+    /// can also keep this session, but does not complete the earlier run.
+    tool_end: AtomicBool,
     /// A stop that ends the session (the owner's Stop, a denial, an engine
     /// change) came too: it wins over `keeps_session`, whatever the order.
     ends_session: AtomicBool,
@@ -123,6 +126,9 @@ impl Interrupt {
     /// `request` from the Chief's own `stop` or `sleep`: a clean end, so
     /// the session may serve the next turn (`Settings::keep_turn_session`).
     pub fn request_own(&self) {
+        if !self.is_set() {
+            self.tool_end.store(true, Ordering::SeqCst);
+        }
         self.keeps_session.store(true, Ordering::SeqCst);
         self.signal();
     }
@@ -142,6 +148,7 @@ impl Interrupt {
     /// the turn. The runner cancels once no tool call runs (as for the
     /// owner's `chief.stop`), so the message never kills in-flight work.
     pub fn request_resumable(&self) {
+        self.tool_end.store(false, Ordering::SeqCst);
         self.keeps_session.store(true, Ordering::SeqCst);
         self.signal();
     }
@@ -249,6 +256,7 @@ impl Interrupt {
         self.hard.store(false, Ordering::SeqCst);
         self.keeps_session.store(false, Ordering::SeqCst);
         self.ends_session.store(false, Ordering::SeqCst);
+        self.tool_end.store(false, Ordering::SeqCst);
     }
 
     fn wake_with(&self, tx: Option<Sender<TurnSignal>>) {
@@ -994,9 +1002,11 @@ pub fn run_with_drafts(
     // The prompt's answer arrived (or never will: lost, past the limit).
     let mut answered = false;
     let mut last_cancel: Option<Instant> = None;
+    let mut sent_tool_stop = false;
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
+    let mut duplicate_cancel = false;
     let mut unconfirmed = false;
     let mut handoff_until = None;
     let mut carry_by = None;
@@ -1031,8 +1041,11 @@ pub fn run_with_drafts(
                     start.key
                 ));
             }
+            let own = interrupt.tool_end.load(Ordering::SeqCst);
             if let Err(e) = agents.cancel(&session) {
                 log(&format!("turn {}: interrupting: {e}", start.key));
+            } else {
+                sent_tool_stop |= own;
             }
             last_cancel = Some(Instant::now());
         }
@@ -1175,6 +1188,14 @@ pub fn run_with_drafts(
             TurnSignal::Done(answer) => {
                 answered = true;
                 answer_failed = answer.is_err();
+                // A completed duplicate can hand off to a live
+                // Claude continuation with a different prompt id.
+                duplicate_cancel = answer.as_ref().is_ok_and(|a| {
+                    a.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                        && a.pointer("/_meta/acpmux/duplicate")
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                });
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
                 cost = answer.as_ref().ok().and_then(answer_cost);
@@ -1193,7 +1214,11 @@ pub fn run_with_drafts(
                     ended_at = fold.ended().map(|_| Instant::now());
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
-                    if handoff_until.is_some() {
+                    if fold.expects_carry() && fold.ended().is_none() {
+                        // No first turn_end yet. Bound this gap even
+                        // when the tool stop disabled the idle timeout.
+                        carry_by = Some(receipt::deadline());
+                    } else if handoff_until.is_some() {
                         carry_by =
                             receipt::carry_deadline(agents, &session, true, receipt::deadline());
                     }
@@ -1206,7 +1231,17 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                let error = receipt::error(answer, fetched);
+                // A receipt for the previous prompt cannot settle a
+                // known continuation. Check before finish synthesizes
+                // an end from the stale stop reason on a failed read.
+                let unfinished_carry = fetched.is_err()
+                    && (fold.expects_carry() || fold.carries() > 0)
+                    && !fold.settled(true);
+                let error = if unfinished_carry {
+                    Some(crate::acpmux::UNCONFIRMED.to_owned())
+                } else {
+                    receipt::error(answer, fetched)
+                };
                 unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
                 let seq = fold.seq();
@@ -1289,6 +1324,16 @@ pub fn run_with_drafts(
     // as nearly every Chief turn ends with its own `stop` or `sleep`, almost
     // no session was kept (8 of ~1,400 turns, Nov 12-19): each turn started
     // a new Claude Code and wrote its whole input to the cache again.
+    forced_end |= fold.forced_end;
+    // A saved answer can omit cancelForced, or record only an intent to
+    // cancel. Keep the cancellation but don't reuse or call it a success
+    // without this prompt's terminal journal entry.
+    // A Send now can cancel the first prompt *and* start a
+    // continuation. Its own result is required by TurnFold::settled.
+    answer_failed |= cancelled
+        && duplicate_cancel
+        && fold.carries() == 0
+        && fold.cancelled_prompt.as_deref() != Some(start.prompt_id.as_str());
     let resumable = cancelled && interrupt.keeps_session() && !forced_end;
     // The owner's Stop (or a denial, an engine change) ends the session even
     // when the harness answered it `end_turn` (a turn that finished as the
@@ -1325,6 +1370,20 @@ pub fn run_with_drafts(
     // From here on the cost is this turn's own (the session's total less
     // what it was when this turn took the kept session).
     let cost = own_cost(cost, reused.and_then(|r| r.kept.cost_total));
+    // An accepted completion tool ends generation by cancelling the ACP
+    // prompt. Keep that receipt for recovery and session reuse. For the
+    // visible run only, distinguish it from Stop or a newer prompt.
+    let completed = sent_tool_stop
+        && resumable
+        && interrupt.tool_end.load(Ordering::SeqCst)
+        && !interrupt.is_hard()
+        && !interrupt.ends_session()
+        && !fold.ended_on_denial()
+        && !answer_failed
+        && !moved_work
+        && orphan.is_none()
+        && moved.is_none()
+        && over_budget.get().is_none();
     // The run's end: what is left of its steps, its use and cost.
     send_run(
         // A turn cut by a lost acpmux link (an update relaunch) runs again
@@ -1333,9 +1392,9 @@ pub fn run_with_drafts(
         crate::run::ended(
             error
                 .as_deref()
-                .filter(|_| orphan.is_none())
+                .filter(|_| orphan.is_none() && !completed)
                 .or(moved.as_deref()),
-            cancelled || orphan.is_some(),
+            (cancelled && !completed) || orphan.is_some(),
             totals.map(|(u, _)| u),
             cost,
             requests.last().and_then(|r| r.model.as_deref()),
