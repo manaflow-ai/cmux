@@ -149,3 +149,44 @@ it("shares one Stack member-list read among concurrent personal tenant reads, an
     }
   })
 })
+
+it("says in one line why a personal tenant that was ready is refused, and says it once", async () => {
+  const t = await mirroredTeam("Personal refused")
+  const personal = personalTeamIdFor(t.user), tenant = crypto.randomUUID()
+  await inDO(teamStub(personal), async (owner) => {
+    let found: Array<{ id: string; marker: PersonalTenantMarker }> = []
+    let members = [t.stackUser]
+    owner.personalStack = {
+      find: async () => found,
+      members: async () => members,
+      create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
+    }
+    const solo = (owner as unknown as { personalSolo: { checked: unknown } }).personalSolo
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const said = () => logged.mock.calls.map((args) => String(args[0])).filter((text) => text.includes("personal vm api tenant not ready")).map((text) => JSON.parse(text) as unknown)
+    const line = (reason: string) => ({ msg: "personal vm api tenant not ready", team: personal, status: "unavailable", reason, had: true })
+    try {
+      expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready" })
+      expect(said()).toEqual([])
+      // The person left the team behind their account: refused as before, now with a line, on the read and on the ensure.
+      members = []
+      solo.checked = undefined
+      expect(await owner.vmApiTenant(personal, "operate")).toBeNull()
+      expect(await owner.ensureVmApiTenant(personal)).toEqual({ status: "unavailable" })
+      expect(said()).toEqual([line("Stack team has 0 members, not only the owner")])
+      members = [t.stackUser, crypto.randomUUID()]
+      expect(await owner.vmApiTenant(personal, "operate")).toBeNull()
+      expect(said()).toHaveLength(2)
+      expect(said()[1]).toEqual(line("Stack team has 2 members, not only the owner"))
+      expect(JSON.stringify(said())).not.toContain(tenant)
+      expect(JSON.stringify(said())).not.toContain(t.stackUser)
+      // Cleanup still gets the tenant, and says nothing.
+      expect(await owner.vmApiTenant(personal, "cleanup")).toMatchObject({ team: personal, tenant })
+      expect(said()).toHaveLength(2)
+      members = [t.stackUser]
+      expect(await owner.vmApiTenant(personal, "operate")).toMatchObject({ team: personal, tenant })
+    } finally {
+      logged.mockRestore()
+    }
+  })
+})
