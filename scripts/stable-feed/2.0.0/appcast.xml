@@ -1,0 +1,35 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>cmux</title>
+        <item>
+            <title>2.0.0</title>
+            <pubDate>Wed, 16 Dec 2026 18:05:07 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/releases/tag/v2.0.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>117</sparkle:version>
+            <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:minimumUpdateVersion>999999999</sparkle:minimumUpdateVersion>
+            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v2.0.0/cmux-macos.dmg" length="668116392" type="application/octet-stream" sparkle:edSignature="LdlWTJ+Kj7AeJmE1cSlkpixKfFFc6sgfQJtHqMtxTw/m4KKxmzJ47ImtqpeNsYHzX91OREui9RLkuCWaYzJTCw=="/>
+        </item>
+        <item>
+            <title>2.0.0</title>
+            <pubDate>Wed, 16 Dec 2026 17:54:13 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/releases/tag/v2.0.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>117</sparkle:version>
+            <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v2.0.0/cmux-macos-arm64.dmg" length="336085440" type="application/octet-stream" sparkle:edSignature="ouM8DLsUjzm/7dSBGrryA6RL4urtFZz9tjHLUEWW9CwCYA1N0k2X3UBuiQ18PzAfnPN7votAcEIyqj7VgUnrBA==" />
+        </item>
+        <item>
+            <title>2.0.0</title>
+            <pubDate>Wed, 16 Dec 2026 17:55:25 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/releases/tag/v2.0.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>117</sparkle:version>
+            <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v2.0.0/cmux-macos-x86_64.dmg" length="389526234" type="application/octet-stream" sparkle:edSignature="6EHWkbkOX9S24OcFMJVo9hkUDnnNFbjhI1S8W7lFtvhQKoI32rwzrhef98sHZ5FzxpQQoUeZ/xAwz/7eqyr8DQ=="/>
+        </item>
+    </channel>
+</rss>

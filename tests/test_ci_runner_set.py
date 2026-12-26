@@ -192,6 +192,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'repair'}),
     'repair-v0-64-25-helper-rpaths.yml': ('release repair that re-signs: an ephemeral label the signing rule checks literally',
      {'repair'}),
+    'restore-stable-appcast.yml': ('holds the release storage key: the same ephemeral label as release publication',
+     {'restore'}),
     'resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
      {'resume', 'verify-stapled'}),
     'sdk-bootstrap-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
