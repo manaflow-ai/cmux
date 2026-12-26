@@ -293,7 +293,13 @@ fn listed_by_app(args: &[String], error: &Value, surface: Surface) -> Option<i32
     }
     match super::parse(args, surface).ok()? {
         ParsedCommand::Command { global, plan: CommandPlan::Protocol(plan) } => {
-            super::wire::listed_by_app(&global, &plan)
+            use super::wire::{list_filter, print_operation_error, print_result};
+            let error = json!({"code": "selector.not_found"});
+            let listed = super::cloud_workspaces::for_machine(&global, &plan, &error)?;
+            Some(match listed.and_then(|rows| list_filter::apply_listed(&plan, rows)) {
+                Ok(result) => print_result(&global, &plan, result),
+                Err(error) => print_operation_error(&error, global.output),
+            })
         }
         _ => None,
     }
@@ -452,6 +458,12 @@ pub(super) fn why_it_ended() -> Option<Value> {
 #[cfg(not(unix))]
 pub(super) fn why_it_ended() -> Option<Value> {
     None
+}
+
+/// The exit code of a stream whose connection ended: this machine's daemon went away (0, as it
+/// always was), or the machine `--machine` names ended it, which is said with its reason.
+pub(super) fn ended_by_other_side(output: super::OutputMode) -> i32 {
+    why_it_ended().map_or(0, |why| super::wire::print_local_error(&why, output, 3))
 }
 
 #[cfg(test)]

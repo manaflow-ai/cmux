@@ -59,7 +59,7 @@ pub(super) fn apply(
 /// come from this session (the app's Cloud machine workspaces): `--name`
 /// filters them, and a workspace or pane `--cwd`, which needs the session's
 /// terminals, is refused rather than ignored.
-pub(super) fn apply_listed(plan: &RequestPlan, result: Value) -> Result<Value, Value> {
+pub(in crate::cli) fn apply_listed(plan: &RequestPlan, result: Value) -> Result<Value, Value> {
     let WireOperation::Typed(operation) = &plan.operation else { return Ok(result) };
     let result = by_creator(&plan.filter, result);
     let Some(scope) = scope_of(*operation) else { return Ok(result) };

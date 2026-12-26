@@ -564,7 +564,7 @@ fn run_response(
         let value = match read_envelope(reader, plan.stream) {
             Ok(Some(value)) => value,
             Ok(None) if plan.stream && accepted_stream => {
-                return ended_by_other_side(global.output);
+                return super::machine_gate::ended_by_other_side(global.output);
             }
             Ok(None) => {
                 if !accepted_stream && tries.may_retry(retry::Failure::Dropped) {
@@ -1053,22 +1053,6 @@ pub(super) fn print_success(value: &Value, output: OutputMode) -> i32 {
     }
 }
 
-/// The exit code of a stream that ended: 0 for this machine's daemon, else said with its reason.
-pub(super) fn ended_by_other_side(output: OutputMode) -> i32 {
-    super::machine_gate::why_it_ended().map_or(0, |why| print_local_error(&why, output, 3))
-}
-
-/// `workspace list` of the Cloud machine `global` names from the app's rows, printed.
-#[cfg(unix)]
-pub(super) fn listed_by_app(global: &GlobalArgs, plan: &RequestPlan) -> Option<i32> {
-    let error = json!({"code": "selector.not_found"});
-    let listed = super::cloud_workspaces::for_machine(global, plan, &error)?;
-    Some(match listed.and_then(|rows| list_filter::apply_listed(plan, rows)) {
-        Ok(result) => print_result(global, plan, result),
-        Err(error) => print_operation_error(&error, global.output),
-    })
-}
-
 pub(super) fn print_operation_error(error: &Value, output: OutputMode) -> i32 {
     print_local_error(error, output, 1)
 }
@@ -1283,7 +1267,7 @@ mod closed_view;
 mod created_by_stamp;
 mod hints;
 mod human;
-mod list_filter;
+pub(super) mod list_filter;
 mod list_order;
 mod localize;
 mod notify_desktop;
