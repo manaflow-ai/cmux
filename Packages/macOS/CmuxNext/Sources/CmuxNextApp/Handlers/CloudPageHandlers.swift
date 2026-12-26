@@ -62,7 +62,7 @@ extension ClassicCloudController {
 
     /// The sidebar's machines from elsewhere. A Classic VM's header is its entry point, even before its daemon lists a workspace.
     static func sidebarRemotes(of machines: MachineRegistry) -> [(DaemonService, SidebarMachine, Bool, String?)] {
-        machines.classic.map { ($0.daemon, SidebarBridge.machine(for: $0.daemon, name: $0.name, kind: .cloud).classicHeader(status: $0.headerStatus), true, nil) }
+        machines.classic.map { ($0.daemon, SidebarBridge.machine(for: $0.daemon, name: $0.name, kind: .cloud).classicHeader(status: $0.headerStatus), true, Strings.untitledTerminal) }
             + machines.ssh.map { ($0.daemon, SidebarBridge.sshMachine($0, machines: machines), true, nil) }
     }
 
