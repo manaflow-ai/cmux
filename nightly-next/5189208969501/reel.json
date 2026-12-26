@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "build": "5189208969501",
+  "notes": "notes/5189208969501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89465,
+      "title": "cloud-ts: output printed into a dead connection comes back on the next one",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89471,
+      "title": "perf(webviews): zero-alloc forum/subsession/agent classifiers, zero-regex fileResults, and cached toolGroups (Wave 18A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89460,
+      "title": "cmux setup: stop offering a Cloud machine the app cannot make",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89280,
+      "title": "Child pipe test runs its children side by side",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89459,
+      "title": "The production log reader tells a hub call that is tried again from one that failed",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89259,
+      "title": "Hide Alerts works on a group again",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89259/hv-580b6b58a913-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
