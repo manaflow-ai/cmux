@@ -4,12 +4,14 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"; T="${RUNNER_TEMP:-/tmp}"; ulimit -n 65536 || true
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=0
 echo "TABLE thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled) kernel=$(uname -r) cpu=$(nproc)"
-arms=(mi332 mi332-nothp mi373-nothp glibc jemalloc)
-prep() { chmod +x "$1"/*/*; mkdir -p "$1/mi332-nothp"; for f in acpmux cmux-tui; do printf '#!/bin/sh\nexec env MIMALLOC_ALLOW_THP=0 "%s" "$@"\n' "$1/mi332/$f" > "$1/mi332-nothp/$f"; chmod +x "$1/mi332-nothp/$f"; done; }
+arms=(mi332 mi332-nothp mi373 mi373-purge64 mi373-nothp glibc jemalloc)
+wrap() { mkdir -p "$1/$2"; for f in acpmux cmux-tui; do printf '#!/bin/sh\nexec env %s "%s" "$@"\n' "$4" "$1/$3/$f" > "$1/$2/$f"; chmod +x "$1/$2/$f"; done; }
+prep() { chmod +x "$1"/*/*; wrap "$1" mi332-nothp mi332 MIMALLOC_ALLOW_THP=0; wrap "$1" mi373-purge64 mi373 MIMALLOC_ALLOW_THP=1; }
 case "$1" in
 build)
   case "$2" in
     glibc) x=() ;; mi332) x=(musl=1) ;;
+    mi373) x=(musl=1); python3 scripts/measure/mi373_patch.py plain || exit 1; sed -i 's/ --locked / /g' scripts/measure/infinite-items-linux.sh ;;
     mi373-nothp) x=(musl=1); python3 scripts/measure/mi373_patch.py || exit 1; sed -i 's/ --locked / /g' scripts/measure/infinite-items-linux.sh ;;
     jemalloc) x=(musl=1); python3 scripts/measure/alloc_patch.py jemalloc || exit 1; sed -i 's/ --locked / /g' scripts/measure/infinite-items-linux.sh ;;
   esac

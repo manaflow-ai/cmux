@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [mi332, mi373-nothp, glibc, jemalloc]
+        arm: [mi332, mi373, mi373-nothp, glibc, jemalloc]
     name: build ${{ matrix.arm }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 60
