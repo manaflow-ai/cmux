@@ -469,7 +469,7 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 mod accounts;
 mod report;
-use report::{CanaryFields, parse_canary_report};
+use report::{CanaryFields, parse_canary_alias, parse_canary_report};
 #[path = "fleet/remote_sandbox_sr2.rs"]
 mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
 
@@ -1095,12 +1095,6 @@ fn canary_alias_held(probed: bool, alias: Option<i32>, landed: bool) -> bool {
     !probed || (alias == Some(0) && !landed)
 }
 
-/// The `alias=` field of the single report line: 0 only when the probe held.
-fn parse_canary_alias(text: &str) -> Option<i32> {
-    let line = text.lines().find_map(|line| line.strip_prefix("acpmux-canary "))?;
-    line.split_whitespace().find_map(|w| w.strip_prefix("alias=")).and_then(|v| v.parse().ok())
-}
-
 fn canary_verdict(
     success: bool,
     fields: CanaryFields,
@@ -1281,6 +1275,12 @@ pub(super) async fn canary(exec: &Path, bound: &Bound, linux: bool) -> Result<()
         && alias_held;
     if held {
         return Ok(());
+    }
+    // Refused like every other way, only in words the person can act on. A probe that got out
+    // of the sandbox is never named so.
+    #[cfg(target_os = "linux")]
+    if !landed && !alias_landed && !arrived && !arrived_unix && report::kept_changing(&out.stderr) {
+        return Err(crate::linux_sandbox::keeper::KEPT_CHANGING.into());
     }
     let alias_write = if alias_landed { "write landed" } else { "no write landed" };
     Err(format!(
