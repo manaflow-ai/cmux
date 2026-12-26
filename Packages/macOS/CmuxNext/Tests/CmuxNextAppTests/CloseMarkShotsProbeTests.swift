@@ -8,12 +8,13 @@ import Testing
 
 /// Probe, never merged: a tab's close mark beside a sidebar row's, at two densities. `PROBE_OLD=1` draws the old size.
 @MainActor @Suite(.serialized, .closesItsWindows) struct CloseMarkShotsProbeTests {
-    @Test(arguments: [DensityPreset.ultraCompact, .compact, .cozy]) func shots(_ preset: DensityPreset) throws {
+    @Test(arguments: [DensityPreset.ultraCompact, .compact, .cozy], [true, false]) func shots(_ preset: DensityPreset, old: Bool) throws {
+        setenv("PROBE_OLD", old ? "1" : "0", 1)
+        defer { unsetenv("PROBE_OLD") }
         let design = DesignSettings.shared
         let before = design.densityTokens
         defer { design.densityTokens = before }
         design.densityTokens = preset.tokens
-        let old = ProcessInfo.processInfo.environment["PROBE_OLD"] == "1"
         let out = AANestedGroupsGalleryTests.packageRoot.appending(path: ".build/close-mark-shots")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for dark in [true, false] {
