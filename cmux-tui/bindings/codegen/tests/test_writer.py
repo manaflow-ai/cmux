@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -51,6 +53,18 @@ class WriterTests(unittest.TestCase):
             root = Path(raw_directory)
             write_generated(root, tree)
             check_generated(root, tree)
+
+    def test_rewrite_keeps_an_existing_files_mode(self) -> None:
+        tree = generate_twice(self.emitter, self.ir)
+        with tempfile.TemporaryDirectory() as raw_directory:
+            root = Path(raw_directory)
+            write_generated(root, tree)
+            output = root / "test" / "generated" / "z.txt"
+            if os.name == "posix":
+                os.chmod(output, 0o640)
+                write_generated(root, tree)
+                self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o640)
+            self.assertEqual(output.read_bytes(), b"protocol=10\n")
 
     def test_check_reports_changed_and_missing_files(self) -> None:
         tree = generate_twice(self.emitter, self.ir)

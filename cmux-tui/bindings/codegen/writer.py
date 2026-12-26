@@ -286,10 +286,12 @@ def _atomic_write(path: Path, content: bytes) -> None:
     temporary_path = Path(temporary)
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            os.fchmod(handle.fileno(), mode)
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        # os.fchmod is POSIX-only; chmod the private temporary path so the
+        # writer also runs on Windows, where the mode keeps what it supports.
+        os.chmod(temporary_path, mode)
         os.replace(temporary_path, path)
     finally:
         try:
