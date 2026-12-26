@@ -676,7 +676,8 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
 # cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
+# mesh.hub.unavailable `retried`: the first of two tries (cmux-platform Mesh.ts hubCallRetried), not a refusal.
+PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
                 "credits")
@@ -2082,6 +2083,25 @@ def included_paid(e):
     return None
 
 
+# cloud-ts server/control/src/control.ts termCaughtUp: a terminal's client came back and lacked output. How many bytes,
+# how many of them had gone into its dead connection (`dead`: any at all; they were missing for good before cmux#89465),
+# and whether all of it was sent again. Only that whole line is read, only its numbers and the fixed words leave.
+TERM_BACK = "terminal client back"
+TERM_BACK_LINE = re.compile(re.escape(TERM_BACK) + r": (\d{1,12}) bytes behind, (\d{1,12}) lost in its dead connection, "
+                            r"(all|not all) sent again", re.A)
+
+
+def term_back(e):
+    """The returning terminal client's line, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        m = TERM_BACK_LINE.fullmatch(cand) if isinstance(cand, str) else None
+        if m:
+            return {"msg": TERM_BACK, "dead": int(m.group(2)) > 0, "whole": m.group(3) == "all",
+                    "behind": int(m.group(1)), "lost": int(m.group(2))}
+    return None
+
+
 # cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
 # is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
 # line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
@@ -2194,7 +2214,7 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or bind_exit(e) or bind_done(e)) if j is None else None
+    paid = (included_paid(e) or term_back(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2384,7 +2404,7 @@ def window_needle(needles):
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
-            or needle in (BIND_EXIT, BIND_DONE)):
+            or needle in (TERM_BACK, BIND_EXIT, BIND_DONE)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2423,7 +2443,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, BIND_EXIT, BIND_DONE))
+            or needle in (INCLUDED_PAID, TERM_BACK, BIND_EXIT, BIND_DONE))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
