@@ -115,7 +115,6 @@ export class ForumStore {
   async reply(number: number, body: string): Promise<void> {
     if (!this.client || !body.trim()) return;
     const epoch = this.sessionEpoch;
-    this.bumpThread(number);
     try {
       await this.client.call(ForumOps.reply, { number, body, idempotency_key: this.newKey() });
       if (epoch !== this.sessionEpoch) return;
@@ -154,7 +153,6 @@ export class ForumStore {
         threads: [thread, ...others],
         comments: { ...snapshot.comments, [thread.number]: comments },
       },
-      error: undefined,
     });
   }
 }

@@ -33,7 +33,10 @@ afterEach(async () => {
 });
 
 test("switching target pull requests resets ReviewBox draft text instead of carrying PR #1's review into PR #2", async () => {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
   const globals: Record<string, unknown> = {
     window: dom.window,
     document: dom.window.document,

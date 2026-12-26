@@ -139,3 +139,35 @@ test("an in-flight openThread does not re-insert thread data after reload transi
   expect(store.getState().snapshot.threads).toEqual([]);
   expect(store.getState().snapshot.comments).toEqual({});
 });
+
+test("a failed reply while openThread is in flight still lets the initial thread comments load", async () => {
+  const mock = new MockForumProvider();
+  let releaseThread: (() => void) | undefined;
+  const baseCall = mock.call.bind(mock);
+  mock.call = (async <R>(op: string, params: unknown): Promise<R> => {
+    if (op === ForumOps.thread) {
+      const result = await baseCall<R>(op, params);
+      await new Promise<void>((resolve) => {
+        releaseThread = resolve;
+      });
+      return result;
+    }
+    if (op === ForumOps.reply) {
+      throw pageError("cmux.operation.failed", "Reply failed");
+    }
+    return baseCall<R>(op, params);
+  }) as typeof mock.call;
+
+  const store = new ForumStore(mock, { newKey: keys() });
+  await store.reload();
+  const thread = store.getState().snapshot.threads.find((t) => t.comments > 0) ?? store.getState().snapshot.threads[0]!;
+
+  const pendingOpen = store.openThread(thread.number);
+  await store.reply(thread.number, "Will fail");
+  expect(store.getState().error).toBeTruthy();
+
+  releaseThread?.();
+  await pendingOpen;
+  expect(store.getState().snapshot.comments[thread.number]).toBeDefined();
+  expect(store.getState().error).toBeTruthy();
+});
