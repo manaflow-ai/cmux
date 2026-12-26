@@ -5,8 +5,8 @@ import { CloudClient } from "../packages/client/src/index.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
-// A machine's shell and the socket that holds it. A closed tab kills its client without a word: the shell must go
-// with it. A socket that only dropped (a control plane restart closes every one at once) must not take the shell:
+// A machine's shell and the socket that holds it. A client killed without a word looks like a lost connection: the
+// shell waits for it a while (here a moment; test/term-hold.test.ts has the rest) and then must go. A socket that only dropped (a control plane restart closes every one at once) must not take the shell:
 // its client opens the terminal again under the same id and is back in the same shell. And a shell nobody holds
 // after such a restart is closed, not left on the machine.
 
@@ -17,6 +17,7 @@ let machineId: string;
 
 beforeAll(async () => {
   process.env.CLOUD_TS_TERM_HAVE_MS = "300";
+  process.env.CLOUD_TS_TERM_HOLD_MS = "300";
   app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "tok-rejoin" });
   client = new CloudClient({ baseUrl: app.url, token: "tok-rejoin" });
   machineId = (await app.control.createMachine({ size: "sm" })).id;
@@ -24,6 +25,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => {
   delete process.env.CLOUD_TS_TERM_HAVE_MS;
+  delete process.env.CLOUD_TS_TERM_HOLD_MS;
   app.stop();
   removeDir(dataDir);
 });
@@ -64,7 +66,7 @@ function socket() {
   return { live, got, text, pid };
 }
 
-test("a client killed without a word takes its shell with it", async () => {
+test("a client killed without a word takes its shell with it, a moment later", async () => {
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../apps/cmux-bridge/src/cli.ts"), "term", "--machine", machineId, "--url", app.url], {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, CMUX_CLOUD_V2_TOKEN: "tok-rejoin", CMUX_CLOUD_V2_STATE: join(dataDir, "bridge"), BUN_OPTIONS: "" },
     stdin: "pipe",

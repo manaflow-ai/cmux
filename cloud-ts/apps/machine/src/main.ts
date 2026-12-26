@@ -6,7 +6,7 @@ import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
-import type { AgentKind, FromMachine, ToMachine, ChatEvent, HarnessInfo, SessionResume } from "@cloud-ts/protocol";
+import type { AgentKind, FromMachine, ToMachine, ChatEvent, HarnessInfo, SessionResume, TermSeq } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { AcpHost } from "./agents/acp.ts";
@@ -19,6 +19,7 @@ import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResu
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { Ring } from "./ext/term.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
 import { TypedOnce } from "./typed.ts";
 
@@ -126,7 +127,21 @@ type TermEntry = {
   pendingInput?: Uint8Array[];
   pendingResize?: { cols: number; rows: number };
   typed: TypedOnce;
+  /** What the shell printed, the last of it, and its name in `TermSeq`. */
+  out: Ring;
+  shell: string;
+  /** Where the output begins that waits in `outbox`. */
+  waits?: number;
+  /** How far the control plane had it when it last said so. */
+  heard?: number;
+  /** Its exit, once it has ended: `sent` on a link that may have died with it. */
+  ended?: { code: number | null; sent: boolean };
 };
+/** Output kept to be sent again. */
+const TERM_KEEP = 2 << 20;
+/** Shells that ended lately: the last of their output, or the exit, may have been lost with a link. */
+const endedTerms = new Map<string, TermEntry>();
+const ENDED_MAX = 4;
 const terms = new Map<string, TermEntry>();
 /** How long after a link comes up the terminals still running are named to the control plane (term.have). */
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
@@ -137,7 +152,8 @@ function meetTyper(t: TermEntry, m: TermOpen) {
   if (m.typed) send({ op: "term.typed", termId: m.termId, w: m.typed.w, at: t.typed.open(m.typed) });
 }
 function openTerm(m: TermOpen) {
-  const t: TermEntry = { pendingInput: [], typed: new TypedOnce() };
+  const t: TermEntry = { pendingInput: [], typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
+  endedTerms.delete(m.termId);
   terms.set(m.termId, t);
   meetTyper(t, m);
   const candidates = [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd];
@@ -156,7 +172,11 @@ function openTerm(m: TermOpen) {
       terminal: {
         cols: size.cols,
         rows: size.rows,
-        data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
+        data(_t, d) {
+          const at = t.out.head;
+          t.out.write(d);
+          if (!send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at] })) t.waits ??= at;
+        },
       },
     });
     t.proc = proc;
@@ -168,9 +188,38 @@ function openTerm(m: TermOpen) {
       terms.delete(m.termId);
       // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
       if (t.again) return openTerm(t.again);
-      send({ op: "term.exit", termId: m.termId, code });
+      t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code }) };
+      endedTerms.set(m.termId, t);
+      if (endedTerms.size > ENDED_MAX) endedTerms.delete(endedTerms.keys().next().value!);
     });
   });
+}
+
+/** The control plane says how far it has a terminal's output, and passes over what it has. */
+let termsNamed = false;
+/**
+ * What the control plane lacks of a terminal's output: lost with a link. What was printed since that link waits in
+ * `outbox` and follows by itself.
+ */
+function sendTermAgain(termId: string, [shell, has]: TermSeq, again?: true) {
+  const t = terms.get(termId) ?? endedTerms.get(termId);
+  // Another shell than the one it heard: nothing of this one is known to be lost.
+  if (!t || (shell && t.shell !== shell) || !ws) return;
+  // This machine is back at an earlier state (a power cut): what it prints from now on is new.
+  if (has > t.out.head) {
+    t.out = new Ring(TERM_KEEP);
+    t.out.head = has;
+  }
+  t.heard = has;
+  const end = t.waits ?? t.out.head;
+  for (let at = Math.max(has, t.out.start); at < end; ) {
+    const to = Math.min(end, at + 64 * 1024);
+    const d = new Uint8Array(to - at);
+    t.out.read(at, to, d);
+    ws.send(JSON.stringify({ op: "term.data", termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at], ...(again ? { again } : {}) } satisfies FromMachine));
+    at = to;
+  }
+  if (t.ended?.sent) ws.send(JSON.stringify({ op: "term.exit", termId, code: t.ended.code } satisfies FromMachine));
 }
 
 let ws: WebSocket | null = null;
@@ -184,7 +233,8 @@ const EPOCH = crypto.randomUUID().slice(0, 8);
 const RECENT_MAX = 4000;
 const recent: { n: number; s: string; sent: boolean }[] = [];
 let seqN = 0;
-function send(m: FromMachine) {
+/** False: it waits in `outbox` for a link. */
+function send(m: FromMachine): boolean {
   // A link that has not answered its hello may be dead: what is said meanwhile waits for one that has (flushLink).
   const open = !!ws && ws.readyState === WebSocket.OPEN && helloAt === null;
   if (m.op === "session.event" || m.op === "session.ready") {
@@ -193,17 +243,22 @@ function send(m: FromMachine) {
     recent.push({ n, s, sent: open });
     if (recent.length > RECENT_MAX) recent.shift();
     if (open) ws!.send(s);
-    return;
+    return open;
   }
   const s = JSON.stringify(m);
   if (open) ws!.send(s);
   else outbox.push(s);
+  return open;
 }
 
 /** What waited for an answered link goes on it, once: the unnumbered messages, then the session messages no link took. */
 function flushLink() {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   for (const s of outbox.splice(0)) ws.send(s);
+  for (const t of [...terms.values(), ...endedTerms.values()]) {
+    t.waits = undefined;
+    if (t.ended) t.ended.sent = true;
+  }
   for (const r of recent) {
     if (r.sent) continue;
     r.sent = true;
@@ -298,6 +353,10 @@ const linkFresh = () => (justWoke() || Date.now() - linkWall < REWRITE_FRESH_MS)
 /** The current link takes messages from here on: it answered, or HELLO_TRIES links did not. */
 const answered = () => {
   helloAt = null;
+  // Kept with no answer: the control plane may have taken the hello, and its answer be late. What waits here must not go
+  // before what it lacks, or it passes over that when it is sent. So all it has not confirmed goes first; it drops what it has.
+  if (helloTries > HELLO_TRIES && termsNamed)
+    for (const [termId, t] of [...endedTerms, ...terms]) sendTermAgain(termId, [t.shell, t.heard ?? 0], true);
   flushLink();
 };
 /**
@@ -656,6 +715,8 @@ async function handle(m: ToMachine) {
       pinged = true;
       return send({ op: "pong", at: m.at });
     case "link.seq": {
+      termsNamed ||= m.terms !== undefined;
+      for (const [termId, has] of Object.entries(m.terms ?? {})) sendTermAgain(termId, has);
       // It knows this process's messages up to a count: the later ones were lost with a link.
       // It knows none of them (it started again): nothing to compare with, nothing is sent twice.
       if (!m.seq || m.seq[0] !== EPOCH || !ws || ws.readyState !== WebSocket.OPEN) return;
