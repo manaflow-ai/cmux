@@ -4368,6 +4368,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         appIsActive: Bool,
         windowIsKey: Bool,
         alreadyFirstResponder: Bool,
+        findFieldHasFocus: Bool,
         visibleInUI: Bool,
         hasUsableGeometry: Bool,
         hiddenInHierarchy: Bool
@@ -4376,6 +4377,8 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         guard pressedMouseButtons == 0 else { return false }
         guard appIsActive, windowIsKey else { return false }
         guard !alreadyFirstResponder else { return false }
+        // A mouse move over the terminal isn't a request to leave its find bar.
+        guard !findFieldHasFocus else { return false }
         guard visibleInUI, hasUsableGeometry, !hiddenInHierarchy else { return false }
         return true
     }
@@ -10051,6 +10054,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             appIsActive: NSApp.isActive,
             windowIsKey: window.isKeyWindow,
             alreadyFirstResponder: alreadyFirstResponder,
+            findFieldHasFocus: terminalSurface?.hostedView.findFieldIsFirstResponder(in: window) ?? false,
             visibleInUI: isVisibleInUI,
             hasUsableGeometry: hasUsableFocusGeometry,
             hiddenInHierarchy: isHiddenOrHasHiddenAncestor
@@ -13858,6 +13862,12 @@ final class GhosttySurfaceScrollView: NSView {
     private func isCurrentSurfaceSearchResponder(_ responder: NSResponder) -> Bool {
         guard let view = resolvedKeyboardFocusOwnerView(for: responder) else { return false }
         return view.isDescendant(of: self)
+    }
+
+    /// Whether this pane's find field is `window`'s first responder.
+    func findFieldIsFirstResponder(in window: NSWindow) -> Bool {
+        guard let firstResponder = window.firstResponder else { return false }
+        return isCurrentSurfaceSearchFieldResponder(firstResponder)
     }
 
     private func isCurrentSurfaceSearchFieldResponder(_ responder: NSResponder) -> Bool {
