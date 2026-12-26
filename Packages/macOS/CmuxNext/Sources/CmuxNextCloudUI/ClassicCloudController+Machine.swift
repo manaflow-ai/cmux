@@ -24,7 +24,7 @@ extension ClassicCloudController {
         case .newDisplay:
             await reporting(id) { if let number = try await session.inspection.startDisplay() { show(try await page(ofDisplay: number, session)) } }
         case .display(let number, let place): await reporting(id) { show(try await page(ofDisplay: number, session), in: place) }
-        case .copyDisplayLink(let number): await reporting(id) { copy(try await page(ofDisplay: number, session).absoluteString) }
+        case .copyDisplayLink(let number): await reporting(id) { try await Self.copyLink { try await page(ofDisplay: number, session) } }
         case .pause: await pause(session)
         case .rename: await rename(session)
         case .delete: await delete(session)
@@ -34,7 +34,7 @@ extension ClassicCloudController {
         case .place(let index): inventory.reorder { $0.place(id, before: index, in: $1) }
         case .copy(let text): copy(text)
         case .openPort(let port, let place): await reporting(id) { show(try await session.inspection.forward(port), in: place) }
-        case .copyPortLink(let port): await reporting(id) { copy(try await session.inspection.forward(port).absoluteString) }
+        case .copyPortLink(let port): await reporting(id) { try await Self.copyLink { try await session.inspection.forward(port) } }
         case .desktop: await reporting(id) { show(try await desktopPage(session)) }
         case .fullClient: await reporting(id) { try await openFullClient(session) }
         case .network: await reporting(id) { try await editNetwork(session) }
@@ -86,6 +86,14 @@ extension ClassicCloudController {
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Copies the link `make` answers, unless the person copied something else while it was on its way.
+    static func copyLink(to pasteboard: NSPasteboard = .general, _ make: () async throws -> URL) async throws {
+        let before = pasteboard.changeCount, link = try await make()
+        guard pasteboard.changeCount == before else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(link.absoluteString, forType: .string)
     }
 
     /// Opens a page of the machine where the person asked for it.

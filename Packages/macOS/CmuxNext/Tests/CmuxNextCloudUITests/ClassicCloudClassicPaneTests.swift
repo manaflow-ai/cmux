@@ -63,6 +63,20 @@ import Testing
         #expect(own.close(tab.id, on: "a") && store["p1"].isEmpty && released == [tab.id])
     }
 
+    /// A link that takes a while never replaces what the person copied meanwhile.
+    @Test func aLateLinkLeavesANewerCopyAlone() async throws {
+        let pasteboard = NSPasteboard.withUniqueName(), link = try #require(URL(string: "http://127.0.0.1:4000/"))
+        defer { pasteboard.releaseGlobally() }
+        try await ClassicCloudController.copyLink(to: pasteboard) { link }
+        #expect(pasteboard.string(forType: .string) == link.absoluteString)
+        try await ClassicCloudController.copyLink(to: pasteboard) {
+            pasteboard.clearContents()
+            pasteboard.setString("newer", forType: .string)
+            return link
+        }
+        #expect(pasteboard.string(forType: .string) == "newer")
+    }
+
     /// Classic wraps the guidance under a tab; the row list cut it short.
     @Test func aSentenceUnderATabWraps() throws {
         let list = ClassicCloudRowList()

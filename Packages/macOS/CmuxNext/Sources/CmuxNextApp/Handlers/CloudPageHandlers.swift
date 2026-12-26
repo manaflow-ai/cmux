@@ -86,12 +86,12 @@ extension ClassicCloudController {
         }
         host.shortcut = { registry.effectiveShortcut(for: $0)?.displayString }
         host.currentWorkspace = { shown()?.workspaceID }
-        host.openPage = { url, place in
-            guard let pane = frame()?.focusedPane else {
-                LinkRouter.shared.open(url)
-                return
+        host.openPage = { [weak services, openURL = host.openURL] url, place in
+            guard let pane = frame()?.focusedPane else { return openURL(url) }
+            let opener = PaneBrowserTabOpener(controller: pane), splits = place == .pane && opener.opensInSplit
+            if place == .pane, opener.makesUnmovableTab {
+                return ClassicCloudWindowTabs.split(pane.pane, on: pane.daemon, mounted: { _ = services?.paneMounts.generation; return services?.paneController(for: $0) }) { _ = ($0 ?? pane).newBrowserTab(url: url) }
             }
-            let splits = place == .pane && PaneBrowserTabOpener(controller: pane).opensInSplit
             _ = pane.newBrowserTab(url: url, split: splits ? BrowserTabSplitRequest(direction: .right) { _ in } : nil)
         }
         self.init(inventory: services.machines.classicInventory, host: host)

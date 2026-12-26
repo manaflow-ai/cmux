@@ -1,5 +1,7 @@
 public import CmuxNextBridge
 public import CmuxNextDaemon
+public import CmuxNextDaemonService
+import CmuxNextWakeups
 public import Foundation
 
 /// The browser tabs a window keeps in a Classic machine's panes. The machine's daemon keeps none (``LocalBrowserTabs``), so
@@ -43,6 +45,24 @@ public struct ClassicCloudWindowTabs {
         tabs[key].removeAll { $0.id == id }
         release(id)
         return true
+    }
+
+    /// A new pane right of `pane`, for a page of the window's own: the machine keeps no pane without a terminal, so the new one
+    /// has a shell beside the page. `open` gets it once it is on screen; nil: it could not be made, and the page opens here.
+    public static func split<Pane>(_ pane: PaneModel, on daemon: DaemonService, mounted: @escaping (PaneModel) -> Pane?, open: @escaping (Pane?) -> Void) {
+        Task { // task-owner: one click, bounded by the daemon's reply and the deadline below
+            var made: Pane?
+            do {
+                guard let connection = daemon.connection else { throw ClassicCloudController.gone }
+                let surface = try await connection.split(pane.handle, direction: .right).surface, store = daemon.store
+                let shown = { store.tab(surface: surface).flatMap { store.pane(holding: $0) }.flatMap(mounted) }
+                await ObservationDeadline(owner: "classic-cloud.split").until({ shown() != nil }, limit: .seconds(10))
+                made = shown()
+            } catch {
+                daemon.logger.error("classic split for a page failed: \(String(describing: error), privacy: .public)")
+            }
+            open(made)
+        }
     }
 
     private func key(of id: String) -> String? {
