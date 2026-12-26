@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51886528841",
+  "recorded_at": "2026-12-26T03:04:53Z",
+  "reason": "cmux-tui 413ec5111835 changes the image's cmux-tui (pinned 9e18feee7ea2)",
+  "dry_run": false,
+  "cmux_tui": "413ec51118359e288adc0891ed6b1669b5fb2555",
+  "fixes": [
+    {
+      "sha": "654a68a77b32b22a8d3da90f4a91bbba451a4361",
+      "mergedAt": "2026-12-26T02:22:11Z",
+      "subject": "acpmux: a sandboxed chat starts though a file in the home folder is renamed meanwhile (#89226)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T03:04:53Z",
+    "snapshot_id": "sh-c9786939d53446549ba4c200dc053320",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51886528841): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a61d5e99eb012fdabb9a81bf518c86f8e0538dc1",
+    "image": "cloud-native-auto-413ec511-51886528841-1",
+    "revision": "ci-51886528841-1",
+    "at": "2026-12-26T03:04:53Z"
+  },
+  "rolled_back": false
+}
