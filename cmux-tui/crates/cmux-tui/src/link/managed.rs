@@ -153,7 +153,7 @@ mod tests {
                 r#"{"DisableFileTransfer": true}"#
             };
             std::fs::write(&policy, text).unwrap();
-            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            let ran = cmux_process::Command::new(std::env::current_exe().unwrap())
                 .args(["a_folder_seeded_by_ssh_is_refused_too", "--nocapture"])
                 .env(CHILD, "1")
                 .env("CMUX_NEXT_MANAGED_PREFS_FILE", &policy)

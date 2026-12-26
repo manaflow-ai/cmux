@@ -199,7 +199,7 @@ public final class ControlService {
 
     /// The mode an administrator forces with `SocketControlMode`, which nothing else overrides: `cmuxOnly`
     /// or `off`, and `off` for any other forced value, as in classic cmux. Nil when nothing forces it.
-    public nonisolated static func managedAccessMode(_ policy: [String: JSONValue]) -> ControlAccessMode? {
+    public nonisolated static func managedAccessMode(_ policy: [String: CmuxNextSettings.JSONValue]) -> ControlAccessMode? {
         guard let value = policy["SocketControlMode"] else { return nil }
         return value.stringValue.flatMap(parseAccessMode) == .cmuxOnly ? .cmuxOnly : .off
     }
