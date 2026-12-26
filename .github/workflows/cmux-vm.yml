@@ -610,15 +610,15 @@ jobs:
           CMUX_VM_DATABASE_URL: ${{ secrets.CMUX_VM_DATABASE_URL }}
         run: bash scripts/deploy.sh
 
-  # The jobs of a staging or production deploy take cmux-need-secret-deploy, the owned label reserved for the deploy
-  # path (cloud-vm-image-roll.yml, whose roll these jobs finish, takes it too). On cmux-linux they stood in one line
-  # with every check: 2026-12-25 18:00Z to 12-26 01:10Z deploy-staging waited up to 23.5 min and smoke-production 8.4
-  # min in the median, while the deploy label's jobs started after 0.3 min in the median and 2.6 at most.
+  # The deploy path's jobs that need no root (migrate-staging, migrate-production, journey-production,
+  # image-roll-settle) take cmux-need-secret-deploy. The four deploy and smoke jobs stay on cmux-linux: they write
+  # /etc/hosts with sudo ("Pin the smoke host's address"), and that label's runner user has none
+  # (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
   deploy-staging:
     # After migrate-staging (feat-cmux-next): the ordering gate below then finds this commit's migrations applied.
     if: ${{ (!cancelled() && needs.check.result == 'success' && (needs.migrate-staging.result == 'success' || needs.migrate-staging.result == 'skipped') && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next')) || (github.event_name == 'workflow_dispatch' && (inputs.action == 'deploy-staging' || inputs.action == 'deploy-production')))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
     needs: [check, migrate-staging]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 45
     # The after-deploy journey's verdict, for journey-proof-staging.
     outputs:
@@ -721,6 +721,19 @@ jobs:
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
         run: bash scripts/cmux-next/cloud-journey-ci.sh
+      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first. Runners have no IPv6 route. Before
+      # the upload, and red when it fails: a smoke against an unpinned address proves nothing and could roll back a good
+      # version, and a red after the upload would make image-roll-settle take a good image out.
+      - name: Pin the smoke host's address
+        id: pin
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: .
+        env:
+          URL: ${{ vars.CMUX_VM_STAGING_URL }}
+        run: |
+          host="${URL:-https://vm-staging.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
+          line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
+          echo "$line" | sudo tee -a /etc/hosts
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -748,18 +761,6 @@ jobs:
       # Runs whenever the deploy step started, also when it failed half way (deploy.sh deploys, then
       # sets secrets: a failed `secret bulk` leaves a version that answers 503 "not configured"), and
       # on a cancel or timeout (always()).
-      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first, waits up to 300 s for a
-      # new domain's record. Runners have no IPv6 route and a fresh domain is NXDOMAIN at first (2026-10-09).
-      - name: Pin the smoke host's address
-        if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
-        continue-on-error: true
-        working-directory: .
-        env:
-          URL: ${{ vars.CMUX_VM_STAGING_URL }}
-        run: |
-          host="${URL:-https://vm-staging.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
-          line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
-          echo "$line" | sudo tee -a /etc/hosts
       - name: Smoke health and changed routes; roll back on red
         if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
         # Runtime smoke is diagnostic only; a flaky endpoint must not gate the
@@ -813,7 +814,7 @@ jobs:
     # implicit success() would skip this job there.
     if: ${{ (!cancelled() && needs.deploy-staging.result == 'success' && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next')) || (github.event_name == 'workflow_dispatch' && (inputs.action == 'deploy-staging' || inputs.action == 'deploy-production')))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
     needs: deploy-staging
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     environment: cmux-vm-staging
     concurrency:
@@ -866,11 +867,11 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first, waits up to 300 s for a
-      # new domain's record. Runners have no IPv6 route and a fresh domain is NXDOMAIN at first (2026-10-09).
+      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first. Runners have no IPv6 route. Red when
+      # it fails, and no smoke runs: a smoke against an unpinned address proves nothing.
       - name: Pin the smoke host's address
+        id: pin
         if: steps.gate.outputs.enabled == 'true'
-        continue-on-error: true
         working-directory: .
         env:
           URL: ${{ vars.CMUX_VM_STAGING_URL }}
@@ -902,7 +903,7 @@ jobs:
     # a song and dance ON AN EMPTY DATABASE"). The deploy ordering gate below still refuses a commit whose
     # migrations production lacks.
     needs: [check, migrate-production]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 45
     environment: cmux-vm-production
     concurrency:
@@ -1004,6 +1005,19 @@ jobs:
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
         run: bash scripts/cmux-next/cloud-journey-ci.sh
+      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first. Runners have no IPv6 route. Before
+      # the upload, and red when it fails: a smoke against an unpinned address proves nothing and could roll back a good
+      # version, and a red after the upload would make image-roll-settle take a good image out.
+      - name: Pin the smoke host's address
+        id: pin
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: .
+        env:
+          URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}
+        run: |
+          host="${URL:-https://vm.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
+          line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
+          echo "$line" | sudo tee -a /etc/hosts
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -1045,18 +1059,6 @@ jobs:
       # Runs whenever the deploy step started, also when it failed half way (deploy.sh deploys, then
       # sets secrets: a failed `secret bulk` leaves a version that answers 503 "not configured"), and
       # on a cancel or timeout (always()).
-      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first, waits up to 300 s for a
-      # new domain's record. Runners have no IPv6 route and a fresh domain is NXDOMAIN at first (2026-10-09).
-      - name: Pin the smoke host's address
-        if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
-        continue-on-error: true
-        working-directory: .
-        env:
-          URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}
-        run: |
-          host="${URL:-https://vm.cmux.dev}"; host="${host#https://}"; host="${host%%/*}"
-          line="$(bun scripts/cmux-next/release/pin-host.ts --host "$host" --wait-seconds 300)"
-          echo "$line" | sudo tee -a /etc/hosts
       - name: Smoke health and changed routes; roll back on red
         id: smoke
         if: ${{ always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped' }}
@@ -1219,7 +1221,7 @@ jobs:
     continue-on-error: true
     if: ${{ (!cancelled() && github.ref == 'refs/heads/feat-cmux-next' && ((github.event_name == 'workflow_dispatch' && inputs.action == 'smoke-production') || ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy-production')) && needs.deploy-production.result == 'success'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
     needs: deploy-production
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # 25: the product smoke may wait up to 10 minutes on the smoke team's 2-VM quota (scripts/smoke-product.ts
     # QUOTA_WAIT_MS), then boots for up to 5.
     timeout-minutes: 25
@@ -1233,13 +1235,16 @@ jobs:
       cancel-in-progress: false
     # The product create's own outcome (before the job-level continue-on-error), which image-roll-settle reads.
     outputs:
-      product: ${{ steps.product.outcome }}
+      # Empty, as `ran` below, when the address could not be pinned: no smoke ran, so settle deploys again instead of
+      # taking the image out.
+      product: ${{ steps.pin.outcome != 'failure' && steps.product.outcome || '' }}
       boot_image: ${{ steps.product.outputs.boot_image }}
       # "true" when the product create got the provider's 503 before any VM existed: settle smokes the roll again.
       create_unavailable: ${{ steps.product.outputs.create_unavailable }}
       done_at: ${{ steps.product.outputs.done_at }}
-      # The gate's output, "" only when no step ran (a runner lost before its first step): settle deploys again then.
-      ran: ${{ steps.gate.outputs.enabled }}
+      # The gate's output, "" when no step ran (a runner lost before its first step) or no smoke could (a failed pin):
+      # settle deploys again then.
+      ran: ${{ steps.pin.outcome != 'failure' && steps.gate.outputs.enabled || '' }}
     defaults:
       run:
         working-directory: workers/cmux-vm
@@ -1292,11 +1297,11 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first, waits up to 300 s for a
-      # new domain's record. Runners have no IPv6 route and a fresh domain is NXDOMAIN at first (2026-10-09).
+      # Pin the smoke host (scripts/cmux-next/release/pin-host.ts): DoH, IPv4 first. Runners have no IPv6 route. Red when
+      # it fails, and no smoke runs: a smoke against an unpinned address proves nothing.
       - name: Pin the smoke host's address
+        id: pin
         if: steps.gate.outputs.enabled == 'true'
-        continue-on-error: true
         working-directory: .
         env:
           URL: ${{ vars.CMUX_VM_PRODUCTION_URL }}

@@ -375,6 +375,26 @@ describe("guard", () => {
     // No always() or failure(): the upload does not run after a stop.
     expect(steps[upload].if).toBe("steps.gate.outputs.enabled == 'true'")
   })
+  it("never smokes cmux-vm at an unpinned address: a failed pin is red, before any upload", () => {
+    const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+    for (const name of ["deploy-staging", "smoke-staging", "deploy-production", "smoke-production"]) {
+      const steps = workflow.jobs[name].steps
+      const pin = steps.findIndex((s: any) => s.id === "pin")
+      expect(steps[pin].run).toContain("pin-host.ts")
+      expect(steps[pin]["continue-on-error"]).toBeUndefined()
+      const after = steps.slice(pin + 1).filter((s: any) => /worker-release\.ts verify|scripts\/smoke/.test(s.run ?? ""))
+      expect(after.length).toBeGreaterThan(0)
+      expect(steps.slice(0, pin).some((s: any) => /worker-release\.ts verify|scripts\/smoke/.test(s.run ?? ""))).toBe(false)
+      if (name.startsWith("deploy-")) {
+        // Nothing is uploaded, so nothing is smoked or rolled back, and image-roll-settle reads "never deployed".
+        expect(pin).toBeLessThan(steps.findIndex((s: any) => s.id === "deploy"))
+        for (const step of after) expect(step.if).toContain("steps.deploy.outcome != 'skipped'")
+      } else for (const step of after) expect(step.if).not.toContain("always()")
+    }
+    // smoke-production reports "never ran" to image-roll-settle, never a red product smoke.
+    const outputs = workflow.jobs["smoke-production"].outputs
+    for (const key of ["product", "ran"]) expect(outputs[key]).toStartWith("${{ steps.pin.outcome != 'failure' && ")
+  })
 })
 
 describe("verify", () => {
