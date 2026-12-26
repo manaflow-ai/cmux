@@ -13,7 +13,7 @@ let selectedTeamId: string | null = "team-1";
 let memberTeams: { id: string; personalCloud?: true }[] = [];
 let personalCloudPlan = false;
 /** What is on the personal Cloud account (`team-cloud`), or the reads that fail or hang. */
-type Contents = { key?: string | null; native?: true; claude?: true; shared?: true; fail?: "key" | "native"; hang?: true };
+type Contents = { key?: string | null; native?: true; claude?: true; shared?: true; machine?: "running" | "destroyed"; fail?: "key" | "native" | "machine"; hang?: true };
 let contents: Contents = {};
 let authorizationCalls = 0;
 let machineMetricsKind: "ready" | "unavailable" = "ready";
@@ -161,13 +161,18 @@ mock.module("../services/coderouter/vmMetrics", () => ({
 }));
 
 mock.module("../services/coderouter/teamMachines", () => ({
-  listTeamMachines: async () => [{
-    vmId: "0f4b1c2e-1111-4222-8333-444455556666",
-    providerVmId: null,
-    displayName: "builder-01",
-    destroyed: false,
-    createdAt: "2026-08-01T00:00:00.000Z",
-  }],
+  listTeamMachines: async (teamId: string) => {
+    const cloud = teamId === "team-cloud";
+    if (cloud && contents.fail === "machine") throw new Error("database unavailable");
+    if (cloud && !contents.machine) return [];
+    return [{
+      vmId: "0f4b1c2e-1111-4222-8333-444455556666",
+      providerVmId: null,
+      displayName: "builder-01",
+      destroyed: cloud && contents.machine === "destroyed",
+      createdAt: "2026-08-01T00:00:00.000Z",
+    }];
+  },
   findTeamMachine: async () => null,
   normalizeVmId: (value: string) => value,
 }));
@@ -368,14 +373,14 @@ describe("dashboard.coderouter.overview", () => {
     expect(((await get()).body.selectedTeam as { id: string }).id).toBe("team-cloud");
   });
 
-  test("lists a personal Cloud account exactly while a key or an account is on it", async () => {
+  test("lists a personal Cloud account as Cloud, exactly while a key or an account is on it or it had a machine", async () => {
     authorizedTeams = [
       { teamId: "team-cloud", teamName: "Personal", use: true, manageAccounts: true, manageApiKeys: true },
       { teamId: "user-1", teamName: "User One", use: true, manageAccounts: true, personal: true },
     ];
     memberTeams = [{ id: "team-cloud", personalCloud: true }];
     selectedTeamId = "team-cloud";
-    const tabs = [{ id: "user-1", name: "User One" }, { id: "team-cloud", name: "Personal" }];
+    const tabs = [{ id: "user-1", name: "User One" }, { id: "team-cloud", name: "Cloud" }];
     const cases: [Contents, boolean][] = [
       [{}, false],
       [{ key: "2026-08-01T00:00:00.000Z" }, false], // revoked
@@ -383,9 +388,12 @@ describe("dashboard.coderouter.overview", () => {
       [{ native: true }, true],
       [{ claude: true }, true],
       [{ shared: true }, true],
+      [{ machine: "running" }, true],
+      [{ machine: "destroyed" }, true],
       // Unread is shown, not hidden.
       [{ fail: "key" }, true],
       [{ fail: "native" }, true],
+      [{ fail: "machine" }, true],
       [{ hang: true }, true],
     ];
     for (const [on, listed] of cases) {
@@ -393,7 +401,7 @@ describe("dashboard.coderouter.overview", () => {
       const own = (await get()).body;
       expect([on, (own.selectedTeam as { id: string }).id, own.accountTabs]).toEqual([on, "user-1", listed ? tabs : []]);
       const link = (await get("team-cloud")).body;
-      expect([on, (link.selectedTeam as { id: string }).id]).toEqual([on, listed ? "team-cloud" : "user-1"]);
+      expect([on, link.selectedTeam]).toMatchObject([on, listed ? tabs[1]! : tabs[0]!]);
       // What is on it can be moved to the person's own account.
       if (listed) expect(link.transferTeams).toEqual([{ id: "user-1", name: "User One" }]);
     }

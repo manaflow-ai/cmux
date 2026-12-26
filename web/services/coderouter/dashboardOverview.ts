@@ -30,6 +30,8 @@ import {
 
 const SERVICE = "cmux-coderouter-dashboard";
 const MACHINE_PERIOD_DAYS = 30;
+/** What this page calls a personal Cloud account. A name, the same in every language. */
+const PERSONAL_CLOUD_NAME = "Cloud";
 /** How long the page waits to learn whether something is on a personal Cloud account. */
 const CONTENTS_BUDGET_MS = 2_000;
 
@@ -147,11 +149,12 @@ async function resolveCoderouterAuthorization(
     });
     if (!authenticated) return { kind: "missing" };
 
+    const personalCloud = new Set(authenticated.user.teams.filter((team) => team.personalCloud).map((team) => team.id));
     const open = authenticated.authorized
       .filter((candidate) => candidate.use || candidate.manageAccounts)
       .map((candidate) => ({
         id: candidate.teamId,
-        name: candidate.teamName,
+        name: personalCloud.has(candidate.teamId) ? PERSONAL_CLOUD_NAME : candidate.teamName,
         use: candidate.use,
         manageAccounts: candidate.manageAccounts,
         manageApiKeys: candidate.manageApiKeys,
@@ -195,8 +198,9 @@ export function selectCoderouterTeam(
 }
 
 /**
- * Whether a key that works or an account of any kind is on this one, so its person can still see and remove it. An
- * answer that failed or came late reads as yes: something that may cost money never drops out of sight.
+ * Whether a key that works, an account of any kind or a machine is on this one, so its person can still see and change
+ * it. A machine uses the accounts of the one it was created under; a deleted one counts too. An answer that failed or
+ * came late reads as yes: something that may cost money never drops out of sight.
  */
 async function hasContents(team: DashboardCoderouterTeam, accessToken: string, userId: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -205,10 +209,12 @@ async function hasContents(team: DashboardCoderouterTeam, accessToken: string, u
   });
   const read = Promise.all([
     listApiKeys(team.id),
+    listTeamMachines(team.id),
     loadNativeAccounts(team.id, userId),
     loadClaudeAccounts(team.id, userId),
     loadSharedAccounts(team, accessToken),
-  ]).then(([keys, ...sources]) =>
+  ]).then(([keys, machines, ...sources]) =>
+    machines.length > 0 ||
     keys.some((key) => key.revokedAt === null) ||
     sources.some((source) => source.kind === "ok" ? source.accounts.length > 0 : source.kind !== "notConfigured"));
   try {
