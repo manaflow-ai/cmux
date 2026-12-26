@@ -61,7 +61,16 @@ extension ControlRouter {
                 if call.params["reset"]?.boolValue == true { self.workQueue.resetStats() }
                 return stats
             },
-        ]
+        ] + Self.accessibilityMethods
+    }
+
+    /// `debug.ax_tree` (AccessibilityTree): the window's accessibility tree, read in process. DEBUG and bench only.
+    private static var accessibilityMethods: [ControlMethod] {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        [AccessibilityTree.method]
+        #else
+        []
+        #endif
     }
 }
 
