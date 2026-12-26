@@ -96,6 +96,7 @@ HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
     "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
     "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
+    "skills/cmux-native-pane/SKILL.md",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )

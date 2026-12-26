@@ -515,7 +515,8 @@
     "schemas/chief-profile/**",
     "schemas/settings/**",
     "schemas/theme/**",
-    "schemas/transcript-look/**"
+    "schemas/transcript-look/**",
+    "skills/cmux-native-pane/SKILL.md"
    ],
    "affects": [
     "Packages/**",
@@ -559,7 +560,8 @@
     "schemas/chief-profile/**",
     "schemas/settings/**",
     "schemas/theme/**",
-    "schemas/transcript-look/**"
+    "schemas/transcript-look/**",
+    "skills/cmux-native-pane/SKILL.md"
    ],
    "affects_why": "The Nightly's app compile reads the packages, vendored sources, resources, the Xcode project and the compile script with what it sources; the helpers read cmux-tui, cmux-next-ios/rust, Native/OptChat and DiffSidecar and the cargo config. nightly_pr_build.py route narrows it per build; nothing else changes what it builds."
   },
