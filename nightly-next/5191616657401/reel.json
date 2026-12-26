@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "build": "5191616657401",
+  "notes": "notes/5191616657401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89589,
+      "title": "cmux-platform logs: a period that times out is read in halves",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89579,
+      "title": "build(rust): consolidate cmux-team-messaging, cmux-auth-coordinator, cmux-palette-eval, cmux-git-cache, and cmux-pane-protocol test binaries from 36 to 5 (wave 55)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89588,
+      "title": "perf(cmux-chat-index): SIMD/SWAR zero-DOM JSONL scanners, zero-copy folding, direct RFC3339, O(120) titles, and zero-alloc index",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89250,
+      "title": "perf(macos): burn caller-isolated-blocking-pending to zero, prune ChiefProfilePageRelay cache, and hoist FilesUI DateFormatters (wave 18)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89250/hv-e4fb7553b973-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89581,
+      "title": "cmux-platform logs: count Durable Object resets for memory",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89481,
+      "title": "vt-link-graph: zig's packages come from our mirror",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89590,
+      "title": "perf(bundle): size-optimize bundled Swift/C helpers and strip Sentry/MediaRemote local symbols (-668 KiB/arch)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89586,
+      "title": "perf(webviews): fast-path prompt envelope, agent notice, relay label, and session list identity parsers with bounded two-gen caches (Wave 21A)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
