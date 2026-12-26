@@ -60,6 +60,10 @@ public enum ConversationRichTextStyler {
     }
 
     public static func font(base: ConversationPlatformFont, size: CGFloat, style: ConversationTextStyle) -> ConversationPlatformFont {
+        if style.contains(.code) {
+            // Code is the system monospaced face at the text's size (bold only from a heading's weight).
+            return ConversationPlatformFont.monospacedSystemFont(ofSize: size, weight: style.contains(.bold) ? .semibold : .regular)
+        }
         #if canImport(UIKit)
         var traits = base.fontDescriptor.symbolicTraits
         if style.contains(.bold) { traits.insert(.traitBold) }

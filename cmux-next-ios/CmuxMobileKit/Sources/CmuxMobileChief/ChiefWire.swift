@@ -138,13 +138,13 @@ struct ChiefWire {
         }
         // Chief and agents write Markdown links; the bubble shows each label as
         // a link. My own text stays as typed (Edit must get it back verbatim).
-        // Their `**bold**` draws bold, as on the Mac (CMUX-20), after the links.
+        // Their Markdown (bold, italic, strike, code, headings, bullets) draws as on the Mac (CMUX-20), after the links.
         let linked: (text: String, links: [ConversationTextLink], mentions: [ConversationMention]) = mine
             ? (shown, [], shownMentions)
             : ConversationMarkdownLinks.extract(shown, mentions: shownMentions)
         let styled = mine
-            ? ChiefMarkdownBold.Rendered(text: linked.text, runs: [], links: linked.links, mentions: linked.mentions)
-            : ChiefMarkdownBold.render(linked.text, links: linked.links, mentions: linked.mentions)
+            ? ChiefMarkdown.Rendered(text: linked.text, runs: [], links: linked.links, mentions: linked.mentions)
+            : ChiefMarkdown.render(linked.text, links: linked.links, mentions: linked.mentions)
         // Their Markdown tables (Chief's subagent and status tables) show as
         // columns, or as one record per row when too wide for the bubble; bold
         // runs move with the text. My own text stays as typed here too.
