@@ -1,7 +1,7 @@
 //! A load's replay becomes the adopted chat's turns (`load_history.rs`).
 
 use super::super::{Hub, Session};
-use super::{LoadedTurn, first_unshown, records, turns};
+use super::{LoadedTurn, first_unshown, keep_past_title, records, turns};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -248,6 +248,29 @@ async fn an_adopted_chat_shows_what_its_agent_replayed_once() {
     // The chat's next load replays the same past: it shows it already, and adds nothing.
     load(&hub, &session, replay());
     assert_eq!(shown(&hub), turn);
+}
+
+#[tokio::test]
+async fn a_chat_that_goes_on_another_keeps_its_title() {
+    let answer = |title: Value| json!({"_meta": {"acpmux": {"hasPast": true, "title": title}}});
+    let hub = hub();
+    let session = hub.resolve("chat").unwrap();
+    let mut m = session.meta();
+    // Said by an agent that knows none: the first prompt titles the chat, as before.
+    for none in [json!({}), answer(Value::Null), answer(json!("  "))] {
+        keep_past_title(&mut m, &none);
+        assert_eq!((&m.title, &m.title_source), (&None, &None));
+    }
+    keep_past_title(&mut m, &answer(json!("Retry failed uploads")));
+    assert_eq!(m.title.as_deref(), Some("Retry failed uploads"));
+    // Shown before the chat's own handle, and no harness or prompt title replaces it.
+    assert_eq!(m.title_source.as_deref(), Some("kept"));
+    keep_past_title(&mut m, &answer(json!("Another")));
+    assert_eq!(m.title.as_deref(), Some("Retry failed uploads"));
+    // Nor does the past's first prompt.
+    *session.meta.lock().unwrap() = m;
+    load(&hub, &session, [person("Uploads fail when the Wi-Fi drops"), agent("fixed")]);
+    assert_eq!(session.meta().title.as_deref(), Some("Retry failed uploads"));
 }
 
 #[tokio::test]

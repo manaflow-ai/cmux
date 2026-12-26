@@ -525,7 +525,7 @@ export class Bridge {
       // person's own words. One that does not say it does is sent the log after this answer.
       if (!loadsPastOf(p)) setTimeout(() => void this.replay(s, 0).catch((e) => this.log(`replay: ${(e as Error).message}`)), 0);
     }
-    const past = moved && loadsPastOf(p) ? { acpmux: { hasPast: true } } : {};
+    const past = moved && loadsPastOf(p) ? { acpmux: { hasPast: true, title: moved.title } } : {};
     if ("acpmux" in past) this.pastAsked.add(id);
     const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: { ...this.meta(s), ...past } };
     // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.

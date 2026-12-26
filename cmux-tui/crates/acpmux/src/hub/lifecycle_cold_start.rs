@@ -765,7 +765,7 @@ impl Hub {
                 "ACP session/new authenticated the harness",
             );
             if let Some(params) = past.filter(|_| super::load_history::has_past(&res)) {
-                self.load_past(session, &child, params).await;
+                self.load_past(session, &child, params, &res).await;
             }
             if had_history {
                 session.mark_rehydrate();

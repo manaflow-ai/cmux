@@ -273,16 +273,31 @@ pub(super) fn has_past(answer: &Value) -> bool {
     answer.pointer("/_meta/acpmux/hasPast").and_then(Value::as_bool) == Some(true)
 }
 
+/// Titles a chat that goes on another one by that one's title (`_meta.acpmux.title` of `answer`),
+/// as a fork keeps its parent's: the person looks for the name they know, and the past's first
+/// prompt, which titles a chat with none, is not it.
+pub(super) fn keep_past_title(m: &mut SessionMeta, answer: &Value) {
+    let title = answer.pointer("/_meta/acpmux/title").and_then(Value::as_str).unwrap_or_default();
+    if title.trim().is_empty() || m.title.is_some() {
+        return;
+    }
+    m.title = Some(short_text(title.trim(), 80));
+    m.title_source = Some(super::titles::KEPT.to_owned());
+    m.title_prompt = None;
+}
+
 impl Hub {
     /// Shows the past of the conversation `session`'s agent just opened ([`has_past`]): one load,
-    /// with the `params` it was opened with. A load that fails leaves the chat as it is: it goes
-    /// on, and shows nothing of its past.
+    /// with the `params` it was opened with; `opened` is the agent's answer to that. A load that
+    /// fails leaves the chat as it is: it goes on, and shows nothing of its past.
     pub(super) async fn load_past(
         &self,
         session: &Arc<Session>,
         child: &Arc<ChildAgent>,
         mut params: Value,
+        opened: &Value,
     ) {
+        keep_past_title(&mut session.meta.lock().unwrap_or_else(|e| e.into_inner()), opened);
         let sid = session.read_meta(|m| m.agent_session_id.clone());
         let (Some(sid), Some(root)) = (sid, params.as_object_mut()) else { return };
         root.insert("sessionId".into(), json!(sid));

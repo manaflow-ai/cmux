@@ -210,7 +210,9 @@ test.skipIf(!BIN)(
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "first");
     const local = (await page.request<{ sessionId: string }>("session/new", { cwd: repo, mcpServers: [], _meta: { acpmux: { harness: "fake-local" } } })).sessionId;
+    await page.request("_acpmux/attach", { sessionId: local, eventStream: true });
     expect(await page.prompt(local, "the word is wren")).toBe("turn 1: the word is wren");
+    await page.request("_acpmux/rename", { sessionId: local, newName: "find-the-wren" });
     // What a new Cloud chat somebody is about to open, or the one opened last, leaves behind.
     const warmed = await page.request("_acpmux/prewarm", { harness: "cloud-v2", cwd: repo, wait: true });
     expect(warmed).toMatchObject({ accepted: true, superseded: false });
@@ -228,7 +230,8 @@ test.skipIf(!BIN)(
     const said = attached.events.filter((e) => e.kind === "user_message").map((e) => (e.msg as { text?: string }).text);
     expect(said).toEqual(["the word is wren"]);
     const listed = (await page.request<{ sessions: { sessionId: string; title?: string }[] }>("_acpmux/sessions", {})).sessions;
-    expect(listed.find((s) => s.sessionId === cloud)?.title).toBe("the word is wren");
+    // It keeps the name the person knows it by, not its first message.
+    expect(listed.find((s) => s.sessionId === cloud)?.title).toBe("find-the-wren");
     expect(await page.prompt(cloud, "and now in cloud")).toBe("turn 2: and now in cloud");
     page.close();
   },
