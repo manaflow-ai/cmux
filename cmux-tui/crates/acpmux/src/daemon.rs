@@ -154,7 +154,7 @@ pub(crate) mod owner_relaunch;
 mod restart_backoff;
 pub(crate) mod unused_exit;
 #[cfg(target_os = "linux")]
-mod watchdog;
+pub(crate) mod watchdog;
 
 /// Holds systemd's watchdog of this daemon until the machine resumes (`_acpmux/watchdog_hold`,
 /// `daemon/watchdog.rs`): false when none is armed.

@@ -12,7 +12,8 @@
 //! and every registered client pool ([`Quiets`]) closes its idle connections, so nothing is open
 //! for the far side to answer on. The quiet ends once a thread of its own sees the machine
 //! resumed (a clock gap past [`RESUME_SLACK`] across a [`LOOK`] wait, the watchdog hold's rule),
-//! or after [`QUIET_BOUND`] with no gap (a pause the platform asked for but never made).
+//! once the platform takes the pause back ([`lift`]), or after [`QUIET_BOUND`] with neither (a pause
+//! the platform asked for but never made).
 //!
 //! Leo: "a paused machine comes back exactly as it was, with the agent, dev server and shell all
 //! intact."
@@ -96,6 +97,14 @@ pub(crate) fn enter() -> usize {
     pools.len()
 }
 
+/// The platform took the pause back (its mark is gone, `daemon_pause.rs`): the machine runs on, so
+/// every hub link opens again now, not after [`QUIET_BOUND`]. Whether it was quiet.
+pub(crate) fn lift() -> bool {
+    let state = state();
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    state.quiet.send_replace(false)
+}
+
 /// The one test a child process runs ([`tests::isolated`]): its full name.
 #[cfg(test)]
 const ISOLATED: &str = "ACPMUX_PAUSE_QUIET_TEST";
@@ -107,9 +116,7 @@ pub(crate) fn quiet() -> bool {
 
 #[cfg(all(test, feature = "hub-carrier"))]
 pub(crate) fn end_for_test() {
-    let state = state();
-    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    state.quiet.send_replace(false);
+    lift();
 }
 
 /// Waits until [`enter`].
@@ -154,7 +161,9 @@ fn watch_resume() {
         let (mono, wall) = (Instant::now(), SystemTime::now());
         std::thread::sleep(LOOK);
         let since = *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let held = since.map_or(QUIET_BOUND, |since| since.elapsed());
+        // Lifted: nothing is quiet, and the next enter starts a thread of its own.
+        let Some(since) = since else { return };
+        let held = since.elapsed();
         let took = mono.elapsed();
         let wall = SystemTime::now().duration_since(wall).unwrap_or_default();
         if !still_quiet(LOOK, took, wall, held) {

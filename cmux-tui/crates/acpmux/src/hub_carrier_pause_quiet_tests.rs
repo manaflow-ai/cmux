@@ -102,3 +102,48 @@ async fn closes_and_resumes() {
     primary_task.abort();
     placed_task.abort();
 }
+
+/// The platform took the pause back: the mark goes, as `PauseWatchdogHold.ts` takes it, and both
+/// relays have this machine again at once, not after the quiet's 5 min bound.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pause_taken_back_registers_on_both_relays_again() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "a_pause_taken_back_registers_on_both_relays_again",
+        taken_back_registers_again,
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn taken_back_registers_again() {
+    let (primary_relay, primary_url, primary_task) = start_open_relay().await;
+    let (placed_relay, placed_url, placed_task) = start_open_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("cmux-pausing");
+    let watching = tokio::spawn(crate::daemon_pause::mark_watch::watch(
+        mark.clone(),
+        Duration::from_secs(3600),
+        crate::daemon_pause::on_mark,
+    ));
+    let tickets = Arc::new(DualRelayTickets { primary: primary_url, placed: placed_url });
+    let carrier = HubCarrier::new(tickets, [9u8; 32], Timings::default());
+    let serve = carrier.serve("127.0.0.1:1".parse().unwrap());
+    wait_slots(&primary_relay, 1).await;
+    wait_slots(&placed_relay, 1).await;
+
+    std::fs::write(&mark, b"1").unwrap();
+    wait_slots(&primary_relay, 0).await;
+    wait_slots(&placed_relay, 0).await;
+
+    std::fs::remove_file(&mark).unwrap();
+    let gone = std::time::Instant::now();
+    wait_slots(&primary_relay, 1).await;
+    wait_slots(&placed_relay, 1).await;
+    println!("registered on both relays {:?} after the mark went", gone.elapsed());
+
+    drop(serve);
+    watching.abort();
+    primary_task.abort();
+    placed_task.abort();
+}

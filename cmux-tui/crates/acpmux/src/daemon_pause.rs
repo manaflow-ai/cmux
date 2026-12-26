@@ -20,6 +20,12 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
     // Enter pause_quiet first so hub_carrier reopen loops cannot race with closing idle dialer
     // circuits, and so HTTP hub pool closes drain in parallel with carrier quiet steps.
     let pools = crate::pause_quiet::enter();
+    #[cfg(target_os = "linux")]
+    if taken_back() {
+        // The platform took this pause back while its hold was still on the way here.
+        lift();
+        return serde_json::json!({ "held": false, "until_resume": false, "taken_back": true });
+    }
     #[cfg(feature = "hub-carrier")]
     let (told, dialer_closed, registrations) = tokio::join!(
         crate::hub_carrier::mux::announce_pausing(),
@@ -41,46 +47,73 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
     })
 }
 
+/// When the mark last went away, for a hold of the same pause that arrives after it.
+#[cfg(target_os = "linux")]
+static LIFTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Whether the pause a hold announces was taken back already: its mark, written before the hold is
+/// asked for, is gone again.
+#[cfg(target_os = "linux")]
+fn taken_back() -> bool {
+    let lifted = *LIFTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    lifted.is_some_and(|at| at.elapsed() < mark_watch::FRESH)
+        && !std::path::Path::new(mark_watch::PAUSING_FILE).exists()
+}
+
+/// The machine runs on: the hub links open again and systemd's watchdog counts again, now rather
+/// than after their own bounds. Whether the links were quiet.
+#[cfg(target_os = "linux")]
+fn lift() -> bool {
+    crate::daemon::watchdog::release();
+    crate::pause_quiet::lift()
+}
+
 /// Watches `/run/cmux-pausing` on Linux daemons so even when `_acpmux/watchdog_hold` is not called
 /// (or times out), touching the platform's pausing mark still holds the watchdog, quiets outbound
 /// HTTP pools, announces pausing on served circuits, and closes idle dialer circuits (relay
-/// registrations have their own watcher in `cmux-remote::relay_pausing_mark`).
+/// registrations have their own watcher in `cmux-remote::relay_pausing_mark`). The platform takes
+/// the mark away when the pause does not happen (someone connected first): everything opens again.
 #[cfg(target_os = "linux")]
 pub(crate) fn watch_pausing_mark_once() {
     // test-hook-allow: not a test hook; one watcher per daemon process
     static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     STARTED.get_or_init(|| {
-        runtime.spawn(async {
-            mark_watch::watch(
-                std::path::PathBuf::from(mark_watch::PAUSING_FILE),
-                mark_watch::FALLBACK_POLL,
-                || async {
-                    let held = crate::daemon::watchdog_hold();
-                    let pools = crate::pause_quiet::enter();
-                    #[cfg(feature = "hub-carrier")]
-                    let (told, dialer_closed) = tokio::join!(
-                        crate::hub_carrier::mux::announce_pausing(),
-                        crate::hub_carrier::mux::close_idle_dialer_circuits(),
-                    );
-                    #[cfg(not(feature = "hub-carrier"))]
-                    let (told, dialer_closed) = (0usize, 0usize);
-                    tracing::info!(
-                        held,
-                        pools,
-                        told,
-                        dialer_closed,
-                        "acpmux: pausing mark seen; quieted daemon links for VM pause"
-                    );
-                },
-            )
-            .await;
-        });
+        let mark = std::path::PathBuf::from(mark_watch::PAUSING_FILE);
+        runtime.spawn(mark_watch::watch(mark, mark_watch::FALLBACK_POLL, on_mark));
     });
 }
 
 #[cfg(target_os = "linux")]
-mod mark_watch {
+pub(crate) async fn on_mark(word: mark_watch::MarkWord) {
+    if word == mark_watch::MarkWord::Lifted {
+        *LIFTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        if lift() {
+            tracing::info!("acpmux: pausing mark gone; the machine runs on, hub links on");
+        }
+        return;
+    }
+    let held = crate::daemon::watchdog_hold();
+    let pools = crate::pause_quiet::enter();
+    #[cfg(feature = "hub-carrier")]
+    let (told, dialer_closed) = tokio::join!(
+        crate::hub_carrier::mux::announce_pausing(),
+        crate::hub_carrier::mux::close_idle_dialer_circuits(),
+    );
+    #[cfg(not(feature = "hub-carrier"))]
+    let (told, dialer_closed) = (0usize, 0usize);
+    tracing::info!(
+        held,
+        pools,
+        told,
+        dialer_closed,
+        "acpmux: pausing mark seen; quieted daemon links for VM pause"
+    );
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) mod mark_watch {
     use std::ffi::CString;
     use std::io::{Error, ErrorKind, Result};
     use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -91,22 +124,49 @@ mod mark_watch {
 
     pub(super) const PAUSING_FILE: &str = "/run/cmux-pausing";
     pub(super) const FALLBACK_POLL: Duration = Duration::from_millis(50);
-    const FRESH: Duration = Duration::from_secs(30);
+    pub(super) const FRESH: Duration = Duration::from_secs(30);
 
     fn mark_at(path: &Path) -> Option<SystemTime> {
         std::fs::metadata(path).and_then(|m| m.modified()).ok()
     }
 
-    struct MarkState(Option<SystemTime>);
+    /// What the platform says with the mark.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum MarkWord {
+        /// Written: a pause is coming.
+        Pausing,
+        /// Taken away: the pause does not happen.
+        Lifted,
+    }
+
+    /// The newest mark seen, and whether one was there at the last look.
+    struct MarkState {
+        newest: Option<SystemTime>,
+        there: bool,
+    }
 
     impl MarkState {
-        fn check(&mut self, mark: Option<SystemTime>, now: SystemTime) -> bool {
-            let Some(mark) = mark else { return false };
-            if self.0.is_some_and(|prev| mark <= prev) {
-                return false;
+        fn new(mark: Option<SystemTime>) -> Self {
+            Self { newest: mark, there: mark.is_some() }
+        }
+
+        /// `changed`: inotify named the mark, so one that is not there now went away, even when it
+        /// came and went between two looks.
+        fn look(
+            &mut self,
+            mark: Option<SystemTime>,
+            changed: bool,
+            now: SystemTime,
+        ) -> Option<MarkWord> {
+            let was_there = std::mem::replace(&mut self.there, mark.is_some());
+            let Some(mark) = mark else {
+                return (was_there || changed).then_some(MarkWord::Lifted);
+            };
+            if self.newest.is_some_and(|newest| mark <= newest) {
+                return None;
             }
-            self.0 = Some(mark);
-            !now.duration_since(mark).is_ok_and(|age| age > FRESH)
+            self.newest = Some(mark);
+            (!now.duration_since(mark).is_ok_and(|age| age > FRESH)).then_some(MarkWord::Pausing)
         }
     }
 
@@ -141,6 +201,8 @@ mod mark_watch {
                 | libc::IN_MOVED_TO
                 | libc::IN_ATTRIB
                 | libc::IN_MODIFY
+                | libc::IN_DELETE
+                | libc::IN_MOVED_FROM
                 | libc::IN_DELETE_SELF
                 | libc::IN_MOVE_SELF;
             // SAFETY: `owned` is a valid inotify fd and `parent_c` is NUL-terminated.
@@ -214,13 +276,13 @@ mod mark_watch {
         Ok(matched)
     }
 
-    pub(super) async fn watch<F, Fut>(path: PathBuf, fallback_poll: Duration, mut on_pause: F)
+    pub(crate) async fn watch<F, Fut>(path: PathBuf, fallback_poll: Duration, on_word: F)
     where
-        F: FnMut() -> Fut,
+        F: FnMut(MarkWord) -> Fut,
         Fut: std::future::Future<Output = ()>,
     {
-        let mut state = MarkState(mark_at(&path));
-        let mut inotify = InotifyWatch::new(&path)
+        let state = MarkState::new(mark_at(&path));
+        let inotify = InotifyWatch::new(&path)
             .inspect_err(|error| {
                 tracing::warn!(
                     path = %path.display(),
@@ -229,25 +291,42 @@ mod mark_watch {
                 );
             })
             .ok();
+        watch_with(path, state, inotify, fallback_poll, on_word).await;
+    }
+
+    async fn watch_with<F, Fut>(
+        path: PathBuf,
+        mut state: MarkState,
+        mut inotify: Option<InotifyWatch>,
+        fallback_poll: Duration,
+        mut on_word: F,
+    ) where
+        F: FnMut(MarkWord) -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
         // Check once after arming inotify so a mark written during watch setup is never missed,
         // while a prior pause's mark from before startup never falsely triggers on restart.
-        if state.check(mark_at(&path), SystemTime::now()) {
-            on_pause().await;
+        if let Some(word) = state.look(mark_at(&path), false, SystemTime::now()) {
+            on_word(word).await;
         }
         loop {
+            let mut changed = false;
             if let Some(w) = inotify.as_ref() {
-                if let Err(error) = w.wait_for_target().await {
-                    tracing::warn!(path = %path.display(), %error, "acpmux: re-arming inotify");
-                    inotify = InotifyWatch::new(&path).ok();
-                    if inotify.is_none() {
-                        tokio::time::sleep(fallback_poll).await;
+                match w.wait_for_target().await {
+                    Ok(()) => changed = true,
+                    Err(error) => {
+                        tracing::warn!(path = %path.display(), %error, "acpmux: re-arming inotify");
+                        inotify = InotifyWatch::new(&path).ok();
+                        if inotify.is_none() {
+                            tokio::time::sleep(fallback_poll).await;
+                        }
                     }
                 }
             } else {
                 tokio::time::sleep(fallback_poll).await;
             }
-            if state.check(mark_at(&path), SystemTime::now()) {
-                on_pause().await;
+            if let Some(word) = state.look(mark_at(&path), changed, SystemTime::now()) {
+                on_word(word).await;
             }
         }
     }
@@ -260,14 +339,77 @@ mod mark_watch {
 
         #[test]
         fn state_skips_prior_stale_and_duplicate_marks() {
+            use MarkWord::{Lifted, Pausing};
             let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-            let mut s = MarkState(Some(t0));
-            let s10 = t0 + Duration::from_secs(10);
-            let s100 = t0 + Duration::from_secs(100);
-            assert!(!s.check(None, t0) && !s.check(Some(t0), t0 + Duration::from_secs(1)));
-            assert!(!s.check(Some(s10), s10 + FRESH + Duration::from_secs(1)));
-            assert!(s.check(Some(s100), s100));
-            assert!(!s.check(Some(s100), s100 + Duration::from_secs(1)));
+            let after = |s| t0 + Duration::from_secs(s);
+            let mut s = MarkState::new(Some(t0));
+            assert_eq!(s.look(Some(t0), true, after(1)), None, "a prior pause's");
+            assert_eq!(s.look(Some(after(10)), true, after(41)), None, "stale");
+            assert_eq!(s.look(Some(after(100)), true, after(100)), Some(Pausing));
+            assert_eq!(s.look(Some(after(100)), true, after(101)), None, "said already");
+            assert_eq!(s.look(None, false, after(102)), Some(Lifted));
+            assert_eq!(s.look(None, false, after(103)), None, "said already");
+            assert_eq!(s.look(None, true, after(104)), Some(Lifted), "came and went unseen");
+            assert_eq!(s.look(Some(after(105)), true, after(105)), Some(Pausing), "the next pause");
+        }
+
+        /// The person came back before the machine froze: the platform takes the mark away, and
+        /// nothing waits out the quiet's own bound. In a process of its own, as the quiet is the
+        /// whole process's.
+        #[test]
+        fn a_mark_taken_away_ends_the_quiet_at_once() {
+            crate::pause_quiet::tests::isolated(
+                module_path!(),
+                "a_mark_taken_away_ends_the_quiet_at_once",
+                a_mark_taken_away_ends_the_quiet_at_once_body,
+            );
+        }
+
+        async fn a_mark_taken_away_ends_the_quiet_at_once_body() {
+            tokio::time::pause();
+            let dir = tempfile::tempdir().unwrap();
+            let mark = dir.path().join("cmux-pausing");
+            // No inotify: its events come on the real clock, the polls on the virtual one.
+            let state = MarkState::new(None);
+            let watching =
+                watch_with(mark.clone(), state, None, FALLBACK_POLL, super::super::on_mark);
+            let task = tokio::spawn(watching);
+            for _ in 0..2 {
+                std::fs::write(&mark, b"1").unwrap();
+                crate::pause_quiet::entered().await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                assert!(crate::pause_quiet::quiet(), "quiet until the pause, or until it is off");
+                std::fs::remove_file(&mark).unwrap();
+                let gone = tokio::time::Instant::now();
+                tokio::time::timeout(Duration::from_secs(299), crate::pause_quiet::awake())
+                    .await
+                    .expect("hub links still closed 299 s after the pause was taken back");
+                assert!(gone.elapsed() <= FALLBACK_POLL * 2, "after {:?}", gone.elapsed());
+            }
+            task.abort();
+        }
+
+        /// The pause's own hold can arrive after the platform took the pause back.
+        #[test]
+        fn a_hold_after_its_mark_went_keeps_nothing_quiet() {
+            crate::pause_quiet::tests::isolated(
+                module_path!(),
+                "a_hold_after_its_mark_went_keeps_nothing_quiet",
+                a_hold_after_its_mark_went_keeps_nothing_quiet_body,
+            );
+        }
+
+        async fn a_hold_after_its_mark_went_keeps_nothing_quiet_body() {
+            use super::super::{on_mark, watchdog_hold_reply};
+            tokio::time::pause();
+            // A hold with no mark at all, as a platform without one asks for it.
+            assert_eq!(watchdog_hold_reply().await["taken_back"], serde_json::Value::Null);
+            assert!(crate::pause_quiet::quiet());
+            on_mark(MarkWord::Pausing).await;
+            on_mark(MarkWord::Lifted).await;
+            assert!(!crate::pause_quiet::quiet());
+            assert_eq!(watchdog_hold_reply().await["taken_back"], true);
+            assert!(!crate::pause_quiet::quiet(), "the late hold closed the hub links again");
         }
 
         #[tokio::test]
@@ -282,9 +424,10 @@ mod mark_watch {
             let hits = Arc::new(AtomicUsize::new(0));
             let notify = Arc::new(tokio::sync::Notify::new());
             let (h, n) = (hits.clone(), notify.clone());
-            let task = tokio::spawn(watch(mark.clone(), Duration::from_secs(3600), move || {
+            let task = tokio::spawn(watch(mark.clone(), Duration::from_secs(3600), move |word| {
                 let (h, n) = (h.clone(), n.clone());
                 async move {
+                    assert_eq!(word, MarkWord::Pausing);
                     h.fetch_add(1, Ordering::SeqCst);
                     n.notify_one();
                 }
