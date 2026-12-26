@@ -92,7 +92,11 @@ final class WorkspacesMetalContainerView: UIView {
         super.didMoveToWindow()
         onWindowChange?()
         #if DEBUG
-        if window != nil { WorkspacesMetalDragHoldProbe.shared.shown("metal") }
+        if window != nil {
+            WorkspacesMetalDragHoldProbe.shared.shown("metal")
+        } else {
+            WorkspacesMetalDragHoldProbe.shared.left("metal")
+        }
         #endif
         guard window != nil, let scroll = list?.scrollView else { return }
         var responder: UIResponder? = self
