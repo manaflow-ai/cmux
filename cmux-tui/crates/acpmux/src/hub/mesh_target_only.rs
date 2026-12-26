@@ -36,3 +36,7 @@ impl Hub {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).cloud_daemons.extend(cloud);
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_target_only_tests.rs"]
+mod tests;

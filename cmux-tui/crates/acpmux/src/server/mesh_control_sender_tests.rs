@@ -225,3 +225,27 @@ async fn a_target_only_machine_sends_nothing_on_the_carrier() {
         b.shutdown_all().await;
     }
 }
+
+/// A move is the one control such a machine may send. The hub's mark on it is kept, so the chat
+/// it brings is known as that machine's though no list or book names it.
+#[tokio::test]
+async fn the_mark_on_a_move_is_kept_for_the_chat_it_brings() {
+    let hub = daemon();
+    let dir = tempfile::tempdir().unwrap();
+    let grant = MeshControlFrom { ops: vec!["move".into()], ..MeshControlFrom::same_user() };
+    let hook = MeshControlHook::new(vec![grant], Some(dir.path().join("mesh-controls.json")))
+        .with_own_user(Arc::new(|| Some("person-1".to_owned())));
+    let mut asked = control();
+    asked.message_id = format!("msg_{}", uuid::Uuid::now_v7().simple());
+    asked.op = Some("move".into());
+    asked.body = "{}".into();
+    asked.from.user = Some("person-1".into());
+    asked.from.daemon_id = Some("d-1".into());
+    hook.control(&hub, &asked).await.unwrap();
+    assert!(!hub.mesh_target_only("d-1"));
+    asked.message_id = format!("msg_{}", uuid::Uuid::now_v7().simple());
+    asked.from.cloud_machine = true;
+    let ack = hook.control(&hub, &asked).await.unwrap();
+    assert_ne!(ack.detail.as_deref(), Some("machine.target_only"), "{ack:?}");
+    assert!(hub.mesh_target_only("d-1"));
+}

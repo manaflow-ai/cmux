@@ -1,0 +1,155 @@
+//! A chat a target-only machine moved here asks before it acts and runs nothing until the person
+//! continues it (`mesh_target_only.rs`); one from the person's own Mac lands as before.
+
+use super::super::transfer_guard::{Guard, GuardedImport};
+use super::super::*;
+
+const CLOUD: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+const MAC: &str = "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=";
+
+/// The chat of `policy`, in full access, with one prompt waiting, as the move `from` brings it.
+async fn moved(hub: &Arc<Hub>, dir: &Path, from: &str, policy: &str) -> Arc<Session> {
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let work = std::fs::canonicalize(&work).unwrap();
+    let bundle = dir.join(format!("bundle-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(bundle.join("events")).unwrap();
+    let modes = ["default", "acceptEdits", "plan", "bypassPermissions"].map(|m| json!({"id": m}));
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": uuid::Uuid::now_v7().to_string(),
+        "name": "moved", "harness": "fake", "cwd": work, "status": "idle",
+        "createdAt": 1, "updatedAt": 1, "agentSessionId": "fake-before",
+        "permissionPolicy": policy, "policySource": "set",
+        "permissionRules": [{"tool": "*", "action": "allow"}],
+        "models": {"currentModelId": "opus"},
+        "modes": {"currentModeId": "bypassPermissions", "availableModes": modes},
+        "configOptions": [{"id": "effort", "currentValue": "low"},
+                          {"id": "mode", "currentValue": "bypassPermissions"}],
+    });
+    std::fs::write(bundle.join("session.json"), meta.to_string()).unwrap();
+    let record = |seq: u64, kind: &str, msg: Value| {
+        let e =
+            EventRecord { seq, at: 1, dir: "mux".into(), kind: kind.into(), msg, host_seq: None };
+        serde_json::to_string(&e).unwrap() + "\n"
+    };
+    let waits = json!({"promptId": "q-1", "turnId": "t-1", "text": "from the other machine",
+                       "blocks": [{"type": "text", "text": "from the other machine"}]});
+    let log = record(1, "created", json!({})) + &record(2, "queued", waits);
+    std::fs::write(bundle.join("events/000001.ndjson"), log).unwrap();
+    let guard =
+        Guard { control: Control::Peer, roots: vec![work], owner: true, vm_boundary: false };
+    let from = json!({"sessionId": "s", "via": "hub", "daemonId": from});
+    hub.guard_session(&bundle, &guard, None, &from, None).await.unwrap();
+    let guarded = GuardedImport { guard: &guard, replace_native: false };
+    let live = super::super::transfer::Live::Moved(None);
+    let chat =
+        hub.import_into(&bundle, None, live, Some(guarded), false, false, None).await.unwrap();
+    // As `transfer_finish` ends.
+    hub.resume_queue_of(&chat);
+    chat
+}
+
+fn hub_in(dir: &Path) -> Arc<Hub> {
+    std::fs::create_dir_all(dir).unwrap();
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let argv = ["/usr/bin/env", "FAKE_PICKER=1", "FAKE_PICKER_MODES=claude", "python3", fake];
+    let mut cfg: crate::config::Config = serde_json::from_value(
+        json!({"harnesses": {"fake": {"argv": argv}}, "defaultHarness": "fake"}),
+    )
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Local;
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, dir).unwrap());
+    let machine = |id: &str, cloud| crate::mesh::BookDaemon {
+        daemon_id: id.into(),
+        host: format!("host-{cloud}"),
+        user: "person-1".into(),
+        cloud,
+        ..Default::default()
+    };
+    let daemons = vec![machine(CLOUD, true), machine(MAC, false)];
+    let book = crate::mesh::AddressBook { daemons, ..Default::default() };
+    hub.apply_mesh_book(book, "person-1", None);
+    hub
+}
+
+fn ran(hub: &Hub, chat: &Session) -> Vec<String> {
+    let events = hub.events(&chat.id, 0, 1_000_000).unwrap();
+    let text = |e: &EventRecord| e.msg["text"].as_str().unwrap_or_default().to_owned();
+    events.iter().filter(|e| e.kind == "user_message").map(text).collect()
+}
+
+/// The chat's words that ran, once there are `n` of them or ten seconds passed.
+async fn ran_at_least(hub: &Hub, chat: &Session, n: usize) -> Vec<String> {
+    for _ in 0..200 {
+        if ran(hub, chat).len() >= n {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    ran(hub, chat)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_a_target_only_machine_moved_here_asks_and_waits_for_the_person() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let chat = moved(&hub, &dir, CLOUD, "approve-all").await;
+    let meta = chat.meta();
+    assert_eq!(meta.permission_policy.as_deref(), Some("ask"));
+    assert!(meta.permission_rules.is_none(), "its rules came along");
+    let mode = crate::web_modes::mode_of(&meta);
+    assert!(!mode.as_deref().is_some_and(crate::web_modes::is_full_access), "{mode:?}");
+    assert_eq!(serde_json::to_value(&meta).unwrap()["models"]["currentModelId"], "opus");
+    // Neither the landing, nor an agent's message, nor reading the chat runs what it brought.
+    let notice = json!({"sender": "watcher", "severity": "warn", "title": "a merge"});
+    let opts = PromptOptions {
+        prompt_id: Some("n-1".into()),
+        provenance: Some(crate::prompt_provenance::notice(&notice, "chat")),
+        ..PromptOptions::default()
+    };
+    let words = |t: &str| vec![json!({"type": "text", "text": t})];
+    hub.prompt_with(&chat, words("merged"), "test", false, opts).await.unwrap();
+    hub.release_for_view(&chat);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(hub.session_held(&chat), "reading the chat let it go");
+    assert_eq!(ran(&hub, &chat), Vec::<String>::new());
+    // The person continues: what waited runs, still asking.
+    let opts = PromptOptions {
+        prompt_id: Some("p-1".into()),
+        human_authenticated: true,
+        ..PromptOptions::default()
+    };
+    hub.prompt_with(&chat, words("go on"), "app", false, opts).await.unwrap();
+    let ran = ran_at_least(&hub, &chat, 2).await;
+    assert!(ran.iter().any(|t| t.contains("from the other machine")), "{ran:?}");
+    assert!(ran.iter().any(|t| t.contains("go on")), "{ran:?}");
+    assert_eq!(chat.meta().permission_policy.as_deref(), Some("ask"));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A policy that lets less through than `ask` stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deny_all_chat_a_target_only_machine_moved_here_still_denies() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let chat = moved(&hub, &dir, CLOUD, "deny-all").await;
+    assert_eq!(chat.meta().permission_policy.as_deref(), Some("deny-all"));
+    assert!(hub.session_held(&chat));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_the_persons_own_mac_moved_here_lands_and_runs_as_before() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let chat = moved(&hub, &dir, MAC, "approve-all").await;
+    let meta = chat.meta();
+    assert_eq!(meta.permission_policy.as_deref(), Some("approve-all"));
+    assert!(meta.permission_rules.is_some());
+    assert!(!hub.session_held(&chat));
+    assert_eq!(ran_at_least(&hub, &chat, 1).await, ["from the other machine"]);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
