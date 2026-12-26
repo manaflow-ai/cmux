@@ -134,7 +134,7 @@ extension AppSceneNodeNSView {
         guard let layer else { return }
         let radius = Float(node.blurRadius)
         // By name and key: the system's class does not declare the `CIGaussianBlur` protocol, so a cast to it fails.
-        let current = contentFilters.first { $0.name == "blur" }.map { (CheckedKVC.get("radius", of: $0) as? NSNumber)?.floatValue ?? 0 }
+        let current = contentFilters.first { $0.name == "blur" }.map { (CheckedKVC.get(kCIInputRadiusKey, of: $0) as? NSNumber)?.floatValue ?? 0 }
         guard radius > 0 || current != nil else { return }
         if current == radius {
             if changeMotion == nil { layer.removeAnimation(forKey: "scene.blur") }
