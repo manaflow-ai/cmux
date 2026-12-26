@@ -188,7 +188,7 @@ async fn refuse_standby(socket: &mut WebSocketStream<TcpStream>) {
 /// registered daemon also opens `STANDBY_SOCKETS` Standby sockets on every relay route; each is
 /// refused as a relay older than Standby would ([`refuse_standby`]), so a mock relay that is not
 /// about Standby behaves like one that predates it.
-async fn accept_skipping_standbys(
+pub(super) async fn accept_skipping_standbys(
     listener: &TcpListener,
 ) -> (WebSocketStream<TcpStream>, String, RelayControl) {
     loop {
@@ -206,7 +206,7 @@ async fn accept_skipping_standbys(
 /// Accept and refuse the `STANDBY_SOCKETS` Standbys a daemon opens once it is registered, as a
 /// relay that predates Standby would: the daemon asks again only after 600 s, so every later
 /// socket is the test's own.
-async fn refuse_standbys(listener: &TcpListener) {
+pub(super) async fn refuse_standbys(listener: &TcpListener) {
     for _ in 0..standby::STANDBY_SOCKETS {
         let (stream, _) = listener.accept().await.unwrap();
         let (mut socket, _) = accept_with_authorization(stream).await;
