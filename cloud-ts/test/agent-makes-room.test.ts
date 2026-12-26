@@ -339,7 +339,7 @@ for (const [how, command] of FORMS)
 test.skipIf(!existsSync("/proc/self/stat"))("a chat's own tool servers, also one that npm starts late, do not", async () => {
   const dir = tempDir("tools");
   server(dir);
-  const m = await machine(`(sleep 1001; true) & ${NPM} ${dir} run tool & wait`);
+  const m = await machine(`${NPM} ${dir} run tool & (sleep 1001 & touch "$TOOL_UP"; wait) & wait`);
   try {
     await Bun.sleep(2_500);
     m.next();
