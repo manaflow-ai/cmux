@@ -51,6 +51,7 @@ import Testing
         let reachPoint = NSPoint(x: sidebar.bounds.maxX + sidebar.paneReach / 2, y: root.contentHost.frame.midY)
         #expect(sidebar.hitTest(sidebar.convert(reachPoint, to: root)) != nil)
         let line = sidebar.handle.convert(sidebar.handleFrameForTesting(), to: root)
+        print("PROBE gap surface=\(design.sidebarSurface) seam=\(Metrics.cardEdgeIsSidebarSeam) curved=\(String(describing: ChromeTunables.mainPaneCurved.override)) shell=\(CornerFlush.isShellActive) chosen=\(CornerFlush.isChosen) lineMinY=\(sidebar.handle.lineMinY) handle=\(sidebar.handle.frame) flipped=\(sidebar.handle.isFlipped) host=\(root.contentHost.frame) root=\(root.bounds)")
         #expect(line.minY >= root.contentHost.frame.maxY - 0.01)
     }
 

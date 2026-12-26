@@ -9,6 +9,7 @@ import CmuxNextIcons
 
     /// The image side the row measures its pin at (`SidebarStyle.pinGlyphSide`): its title's icon size.
     static func side(tokens: DensityTokens, isActive: Bool) -> CGFloat {
+        if ProcessInfo.processInfo.environment["PROBE_OLD"] == "1" { return 32 }
         guard isActive else {
             return .iconRowSize(forLabelPointSize: tokens.tokens["sidebarTitleSize"].map { CGFloat($0) } ?? CGFloat(tokens.bodySize))
         }
