@@ -52,7 +52,7 @@ fn a_forward_binds_127_0_0_1_only_and_carries_bytes_through_the_link() {
     assert_ne!(addr.port(), 3000, "a random local port, not the machine's");
     assert_eq!(echo(addr, b"ping"), b"ping");
     let opened = rig.tunnel.log().opened.clone();
-    assert_eq!(opened.len(), 1);
+    assert_eq!(opened.len(), 2, "the try when the forward was made, then this connection");
     assert_eq!((opened[0].host.as_str(), opened[0].port), ("localhost", 3000));
     assert_eq!(opened[0].carrier, "cloud-vm/vm_alpha01#1");
     // Not on any other address of this machine.
@@ -180,8 +180,23 @@ fn a_dead_tunnel_closes_the_connection_and_queues_nothing() {
     let mut buf = Vec::new();
     let _ = tcp.read_to_end(&mut buf);
     assert!(buf.is_empty());
+    let list = || Request::new("cloud.port.list", json!({}));
+    let broken = rig.server.handle(&list()).unwrap()["forwards"][0].clone();
+    assert_eq!(
+        broken["state"], "down",
+        "a forward whose last connection failed is not up: {broken}"
+    );
+    assert!(broken["reason"].as_str().unwrap().contains("fake link down"), "{broken}");
+    assert_eq!(
+        rig.server.handle(&forward(3000, "f-2")).unwrap_err().code,
+        "cmux.cloud.port_refused"
+    );
     rig.tunnel.log().down = false;
     assert_eq!(echo(local(&answer), b"next"), b"next");
+    let again = rig.server.handle(&list()).unwrap()["forwards"][0].clone();
+    assert_eq!((&again["state"], &again["reason"]), (&json!("up"), &Value::Null), "{again}");
+    let same = rig.server.handle(&forward(3000, "f-3")).unwrap();
+    assert_eq!(same["localPort"], answer["localPort"], "the same address after it works again");
     assert_eq!(rig.tunnel.all_received(), b"next", "the refused bytes went nowhere");
 }
 

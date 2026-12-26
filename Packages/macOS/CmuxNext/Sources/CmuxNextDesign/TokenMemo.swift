@@ -37,6 +37,9 @@ package final class TokenMemo<Value: Equatable> {
     private var storedActive = false
     /// The scoped density `stored` was computed in (nil: the app's own).
     private var storedScope: DensityTokens?
+    /// The scoped density the armed registration was made in: a scoped compute never reads the app's density, so its
+    /// registration does not watch it, and a read in another scope arms again (``tracked(_:active:scope:)``).
+    private var armedScope: DensityTokens?
     /// `stored` was computed while a change was landing: kept for this turn, confirmed by ``settle()``.
     private var provisional = false
     /// The compute the memo was last read with: ``settle()`` reruns it.
@@ -48,6 +51,8 @@ package final class TokenMemo<Value: Equatable> {
     nonisolated private let signal = TokenMemoSignal()
     /// Times ``value(_:)`` ran its `compute` (a miss, a change of scope or a settling change): tests read it.
     package private(set) var computes = 0
+    /// Observation registrations armed since init: tests read it.
+    package var armings: Int { tracking.armings }
 
     package init() {}
     nonisolated deinit {}
@@ -62,8 +67,7 @@ package final class TokenMemo<Value: Equatable> {
         // Keyed on the store's activation: a registration armed while it was inert holds no tunable (`override` returns
         // before it registers), so activation arms a fresh one that does. Tracked in the settling window too, so a
         // second write in the same turn drops the kept value again.
-        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], { counted(compute) },
-                                   onChange: { [weak self] in self?.drop() })
+        let fresh = tracked(compute, active: active, scope: scope)
         if epoch.load(ordering: .acquiring) == now {
             stored = fresh
             storedEpoch = now
@@ -87,11 +91,20 @@ package final class TokenMemo<Value: Equatable> {
         guard now == storedEpoch, active == storedActive else { stored = nil; return }
         // Kept in a scoped density, which is not bound here: dropped, and its readers read again.
         guard storedScope == nil else { stored = nil; signal.changed(); return }
-        let fresh = tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], { counted(compute) },
-                                   onChange: { [weak self] in self?.drop() })
+        let fresh = tracked(compute, active: active, scope: nil)
         guard epoch.load(ordering: .acquiring) == now else { stored = nil; return }
         stored = fresh
         if fresh != kept { signal.changed() }
+    }
+
+    /// `compute`, tracked by a registration made in the same scope: one made in another scope is replaced.
+    private func tracked(_ compute: () -> Value, active: Bool, scope: DensityTokens?) -> Value {
+        if scope != armedScope {
+            armedScope = scope
+            tracking.rearm()
+        }
+        return tracking.track(shape: active ? [ObjectIdentifier(TunableStore.shared)] : [], { counted(compute) },
+                              onChange: { [weak self] in self?.drop() })
     }
 
     private func counted(_ compute: () -> Value) -> Value {

@@ -133,12 +133,35 @@ export function forkToTarget(snapshot: AcpmuxSnapshot): { live: true } | { throu
 export function forksAnyTurn(snapshot: Pick<AcpmuxSnapshot, "summary" | "sessions" | "sessionId">): boolean {
   const id = snapshot.summary?.sessionId ?? snapshot.sessionId;
   const listed = id ? findSession(snapshot.sessions ?? [], id)?.forksAnyTurn : undefined;
-  if (id && listed !== undefined) knownForksAnyTurn.set(id, listed);
-  return listed ?? (id ? knownForksAnyTurn.get(id) : undefined) ?? familyForksAnyTurn(snapshot.summary?.family);
+  if (id && listed !== undefined) rememberKnownForksAnyTurn(id, listed);
+  if (listed !== undefined) return listed;
+  const cached = id ? readKnownForksAnyTurn(id) : undefined;
+  return cached ?? familyForksAnyTurn(snapshot.summary?.family);
 }
 
-/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; one boolean per chat opened in this page.
+export const MAX_KNOWN_FORKS_ANY_TURN = 512;
+
+/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; bounded in LRU order.
 const knownForksAnyTurn = new Map<string, boolean>();
+
+function rememberKnownForksAnyTurn(id: string, value: boolean): void {
+  knownForksAnyTurn.delete(id);
+  knownForksAnyTurn.set(id, value);
+  while (knownForksAnyTurn.size > MAX_KNOWN_FORKS_ANY_TURN) {
+    const oldest = knownForksAnyTurn.keys().next().value;
+    if (oldest === undefined) break;
+    knownForksAnyTurn.delete(oldest);
+  }
+}
+
+function readKnownForksAnyTurn(id: string): boolean | undefined {
+  const value = knownForksAnyTurn.get(id);
+  if (value !== undefined) {
+    knownForksAnyTurn.delete(id);
+    knownForksAnyTurn.set(id, value);
+  }
+  return value;
+}
 
 /// Tests: forget every remembered answer.
 export function resetKnownForksAnyTurnForTests(): void {

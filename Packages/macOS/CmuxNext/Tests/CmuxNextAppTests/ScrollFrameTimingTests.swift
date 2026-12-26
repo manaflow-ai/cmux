@@ -77,7 +77,7 @@ struct ScrollFrameTimingTests {
         @discardableResult
         func scroll(at point: CGPoint, dx: Int32 = 0, phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none,
                     units: CGScrollEventUnit = .pixel, command: Bool = false) throws -> NSEvent {
-            let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
+            let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0)?.withoutHeldKeys())
             if units == .pixel { cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
             if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
             cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))

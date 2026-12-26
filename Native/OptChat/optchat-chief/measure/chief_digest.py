@@ -66,17 +66,25 @@ def after(msgs, n, count=6):
     return out
 
 
+_STEER_FAIL_RE = re.compile(
+    r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) optchat-chief: turn \S+: "
+    r"(the message could not reach the running turn|a new message cannot reach it)"
+)
+
+
 def steer_failures(host_log, tz):
     times = []
     try:
-        lines = open(host_log, errors="replace")
+        fh = open(host_log, errors="replace")
     except OSError:
         return times
-    for line in lines:
-        m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) optchat-chief: turn \S+: "
-                     r"(the message could not reach the running turn|a new message cannot reach it)", line)
-        if m:
-            times.append(dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=tz))
+    with fh as lines:
+        for line in lines:
+            if "reach " not in line or "optchat-chief: turn " not in line:
+                continue
+            m = _STEER_FAIL_RE.match(line)
+            if m:
+                times.append(dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=tz))
     return times
 
 
