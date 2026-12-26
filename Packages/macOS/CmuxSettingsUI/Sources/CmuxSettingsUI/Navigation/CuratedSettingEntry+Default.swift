@@ -233,7 +233,7 @@ extension Array where Element == CuratedSettingEntry {
                 section: .terminal,
                 id: "confirm-unsafe-paste",
                 title: String(localized: "settings.terminal.confirmUnsafePaste", defaultValue: "Confirm Unsafe Pastes"),
-                detailText: String(localized: "settings.terminal.confirmUnsafePaste.subtitleOff", defaultValue: "Pastes Ghostty flags as unsafe go through without asking."),
+                detailText: String(localized: "settings.terminal.confirmUnsafePaste.subtitleOn", defaultValue: "A paste Ghostty flags as unsafe, such as several lines into a program without bracketed paste, waits for you to confirm it in a sheet on the window."),
                 paths: ["terminal.confirmUnsafePaste"],
                 synonyms: "terminal.confirmUnsafePaste confirm unsafe paste protection warning multi-line newline clipboard sheet"
             ),
