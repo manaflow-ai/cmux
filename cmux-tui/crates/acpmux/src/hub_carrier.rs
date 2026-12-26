@@ -328,18 +328,6 @@ pub struct ServiceRefusal {
     pub message: String,
 }
 
-impl ServiceRefusal {
-    pub fn new(reason: &str, message: impl Into<String>) -> Self {
-        Self { reason: reason.to_owned(), message: message.into() }
-    }
-}
-
-impl std::fmt::Display for ServiceRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({})", self.message, self.reason)
-    }
-}
-
 /// Whether this machine lets a circuit reach its cmux-tui remote daemon, and where it listens.
 #[async_trait]
 pub trait CmuxTuiGate: Send + Sync + 'static {
