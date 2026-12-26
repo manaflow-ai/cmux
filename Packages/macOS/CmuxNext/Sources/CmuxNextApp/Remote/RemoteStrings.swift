@@ -78,6 +78,8 @@ enum RemoteStrings {
             return String(localized: "remote.install.checksum", defaultValue: "The download did not match its SHA-256 checksum. Nothing was replaced.", table: "Remote", bundle: .module.inAppLanguage)
         case .noChecksumTool:
             return String(localized: "remote.install.noChecksumTool", defaultValue: "The machine has no sha256sum or shasum, so the download cannot be checked.", table: "Remote", bundle: .module.inAppLanguage)
+        case .appRunsThere:
+            return String(localized: "remote.install.appRunsThere", defaultValue: "cmux runs on that Mac, so nothing there is replaced or restarted from here. Update cmux on that Mac.", table: "Remote", bundle: .module.inAppLanguage)
         case .downloadFailed(let detail):
             return String(format: String(localized: "remote.install.download", defaultValue: "The download failed: %@", table: "Remote", bundle: .module.inAppLanguage), detail)
         case .treeNotPublished(let key):

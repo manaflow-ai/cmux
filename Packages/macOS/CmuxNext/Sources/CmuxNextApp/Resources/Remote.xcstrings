@@ -3802,6 +3802,137 @@
         }
       }
     },
+    "remote.install.appRunsThere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux runs on that Mac, so nothing there is replaced or restarted from here. Update cmux on that Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يعمل cmux على جهاز Mac ذاك، لذا لا يُستبدل أي شيء هناك ولا يُعاد تشغيله من هنا. حدّث cmux على جهاز Mac ذاك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux radi na tom Macu, pa se odavde tamo ništa ne zamjenjuje niti ponovo pokreće. Ažurirajte cmux na tom Macu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kører på den Mac, så intet dér erstattes eller genstartes herfra. Opdater cmux på den Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Auf diesem Mac läuft cmux, daher wird dort von hier aus nichts ersetzt oder neu gestartet. Aktualisiere cmux auf jenem Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux se está ejecutando en ese Mac, así que desde aquí no se reemplaza ni se reinicia nada allí. Actualiza cmux en ese Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux est en cours d’exécution sur ce Mac distant ; rien n’y est donc remplacé ni redémarré d’ici. Mettez à jour cmux sur ce Mac distant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux è in esecuzione su quel Mac, quindi da qui non viene sostituito né riavviato nulla. Aggiorna cmux su quel Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "その Mac では cmux が動作しているため、ここから置き換えや再起動は行いません。その Mac で cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux កំពុងដំណើរការនៅលើ Mac នោះ ដូច្នេះគ្មានអ្វីនៅទីនោះត្រូវបានជំនួស ឬចាប់ផ្ដើមឡើងវិញពីទីនេះទេ។ ធ្វើបច្ចុប្បន្នភាព cmux នៅលើ Mac នោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "해당 Mac에서 cmux가 실행 중이므로 여기서는 아무것도 교체하거나 재시동하지 않습니다. 해당 Mac에서 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kjører på den Mac-en, så ingenting der erstattes eller startes på nytt herfra. Oppdater cmux på den Mac-en."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na tamtym Macu działa cmux, więc stąd nic tam nie jest zastępowane ani uruchamiane ponownie. Zaktualizuj cmux na tamtym Macu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux está em execução naquele Mac, então nada lá é substituído ou reiniciado daqui. Atualize o cmux naquele Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На том Mac работает cmux, поэтому отсюда там ничего не заменяется и не перезапускается. Обновите cmux на том Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux กำลังทำงานอยู่บน Mac เครื่องนั้น จึงไม่มีการแทนที่หรือเริ่มสิ่งใดใหม่จากที่นี่ อัปเดต cmux บน Mac เครื่องนั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Mac'te cmux çalışıyor, bu yüzden buradan orada hiçbir şey değiştirilmez veya yeniden başlatılmaz. O Mac'te cmux'u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На тому Mac працює cmux, тому звідси там нічого не замінюється й не перезапускається. Оновіть cmux на тому Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux đang chạy trên máy Mac đó, nên không có gì ở đó bị thay thế hay khởi động lại từ đây. Hãy cập nhật cmux trên máy Mac đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "那台 Mac 上正在运行 cmux，因此不会从此处替换或重新启动那里的任何内容。请在那台 Mac 上更新 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "那台 Mac 上正在執行 cmux，因此不會從這裡取代或重新啟動那裡的任何內容。請在那台 Mac 上更新 cmux。"
+          }
+        }
+      }
+    },
     "remote.install.checksum": {
       "extractionState": "manual",
       "localizations": {

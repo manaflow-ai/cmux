@@ -49,7 +49,9 @@ struct RemoteRestartScriptTests {
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
         shell.arguments = ["-c", script]
         // The remote's own PATH has the system tools (lsof is in /usr/sbin on a Mac).
-        shell.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let noApp = try RemoteNoAppTools.directory()
+        defer { try? FileManager.default.removeItem(atPath: noApp) }
+        shell.environment = ["PATH": noApp + ":/usr/bin:/bin:/usr/sbin:/sbin"]
         try shell.run()
         shell.waitUntilExit()
     }

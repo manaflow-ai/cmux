@@ -322,6 +322,15 @@ public struct RemoteAutoUpdateLedger: Sendable {
         guard let retry = entry else { return false }
         return now >= retry
     }
+    /// Notes the answer `update` for `key`; the `build_identity` to update from when the update runs by
+    /// itself. That is also while agents run (it never waits for idle), and never on a machine whose
+    /// agent daemon holds another client's person key (left to the person: Update available) or that
+    /// runs the cmux app (left to the person there). An unreadable machine is asked again.
+    public mutating func identityToInstall(_ update: RemoteAutomaticUpdate, for key: String) -> String? {
+        if update != .none, update != .unreadable { done(key) }
+        if case .install(let identity) = update { return identity }
+        return nil
+    }
     public mutating func done(_ key: String) { entries[key] = .some(nil) }
     public mutating func retry(_ key: String, after delay: Duration) { entries[key] = .some(ContinuousClock.now.advanced(by: delay)) }
 }

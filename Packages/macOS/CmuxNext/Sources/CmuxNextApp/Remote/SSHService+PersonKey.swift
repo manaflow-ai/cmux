@@ -96,6 +96,23 @@ extension SSHService {
         return handed
     }
 
+    /// cx-3r9mt: on connect, an older remote build (`cmux-tui remote update-need`) gets this app's
+    /// build, daemons handed over; any other answer or a failure leaves the machine as it was.
+    func updateIfOlder(_ session: SSHMachineSession) async {
+        guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
+              let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
+        let tried = session.machineID + "|" + commit
+        guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
+        let update = await automaticUpdate(session, binary: binary)
+        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
+        if update != .unreadable { session.updateOffered = update == .offer }
+        guard let identity = autoUpdated.identityToInstall(update, for: tried) else { return }
+        do { try await install(session, automatic: identity) } catch {
+            autoUpdated.retry(tried, after: .seconds(120))
+            logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
     func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
         await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
@@ -110,7 +127,7 @@ extension SSHService {
         // task-owner: one update check, turned away while this one planned: the link redials and may connect by itself
         defer { if session.linkStatus == .connected { Task { await updateIfOlder(session) } } }
         switch await automaticUpdate(session, binary: binary) {
-        case .none, .unreadable: return false
+        case .none, .unreadable, .leftToThatMac: return false
         case .offer: session.updateOffered = true; return false
         case .install(let identity):
             // A failed install shows its own reason; one refused before it began shows none.

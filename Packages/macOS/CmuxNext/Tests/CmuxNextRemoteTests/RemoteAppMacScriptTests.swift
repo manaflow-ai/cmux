@@ -2,9 +2,9 @@ import CmuxNextRemote
 import Foundation
 import Testing
 
-/// The terminals, chats and agents of a Mac that runs the cmux app live in that app's own
-/// daemons. The install and restart scripts another Mac sends there over ssh replace
-/// nothing it has, and stop or restart nothing. They run here with a stand-in `ps` and `uname`.
+/// The terminals, chats and agents of a Mac that runs the cmux app live in that app's own daemons.
+/// The install and restart scripts another Mac sends there over ssh replace nothing it has, and stop
+/// or restart nothing. They run here with a stand-in `ps` and `uname`.
 @Suite(.serialized)
 struct RemoteAppMacScriptTests {
     private nonisolated static let app = "/Applications/cmux.app/Contents/MacOS/cmux"
@@ -153,5 +153,18 @@ struct RemoteAppMacScriptTests {
         #expect(try !isOld(machine))
         let host = try SSHHost(destination: SSHDestination(parsing: "drill"), remoteBinary: machine.root.appendingPathComponent("absent").path)
         #expect(try machine.run(RemoteInstallPlan.restartScript(host: host, daemonPID: nil)).output.contains("cmux-restart-ok"))
+    }
+}
+
+/// For a script test that is about a machine without the app, on a Mac that may run it: a directory
+/// for the front of PATH whose `ps` lists no app (it answers for one process as the real one does).
+enum RemoteNoAppTools {
+    static func directory() throws -> String {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rna-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let ps = directory.appendingPathComponent("ps")
+        try "#!/bin/sh\ncase \" $* \" in *\" -U \"*) echo /sbin/launchd ;; *) exec /bin/ps \"$@\" ;; esac\n".write(to: ps, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ps.path)
+        return directory.path
     }
 }

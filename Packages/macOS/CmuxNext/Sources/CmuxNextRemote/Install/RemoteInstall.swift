@@ -17,6 +17,8 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
     case unrunnable(String)
     case notWritable(String)
     case noChecksumTool
+    /// The machine runs the cmux app, which the person there updates (``RemoteAppMac``).
+    case appRunsThere
     case remote(status: Int32, message: String)
 
     /// Exit codes of ``RemoteInstallPlan/fetchScript`` and ``RemoteInstallPlan/uploadScript``.
@@ -31,6 +33,8 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
         static let busy: Int32 = 18
         /// The machine's binary is no longer the build the update was decided for (cx-3r9mt).
         static let changed: Int32 = 19
+        /// The machine runs the cmux app and has a cmux-tui already (``RemoteAppMac``).
+        static let appRunsThere: Int32 = 20
     }
 
     /// The status of a refusal because another install holds the machine (cx-3r9mt).
@@ -50,6 +54,7 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
             return .checksumMismatch(expected: expected, actual: actual)
         case Code.unrunnable: return .unrunnable(last)
         case Code.notWritable: return .notWritable(last)
+        case Code.appRunsThere: return .appRunsThere
         default: return .remote(status: status, message: last)
         }
     }
@@ -158,6 +163,8 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         dir=$(dirname "$dest")
         stage="$dir/.cmux-tui-\(commit.prefix(12)).partial"
         want='\(sha256)'
+        \(RemoteAppMac.function)
+        if [ -e "$dest" ] && cmux_app_here; then echo "cmux-install-app the cmux app runs on this Mac" >&2; exit \(RemoteInstallError.Code.appRunsThere); fi
         mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] || { echo "cmux-install-notwritable cannot write $dir" >&2; exit \(RemoteInstallError.Code.notWritable); }
         lock="\(Self.lockPath(remoteBinary: remoteBinary))"
         token='\(lockToken)'
@@ -291,9 +298,11 @@ public struct RemoteInstallPlan: Hashable, Sendable {
     /// and the next link starts the new build, which adopts them. Terminal
     /// hosts are never signalled; `--end-terminals` is never used. The
     /// machine's acpmux is handed over by the app after this script
-    /// (`SSHService.handOffAgentDaemonAfterInstall`).
+    /// (`SSHService.handOffAgentDaemonAfterInstall`). On a Mac that runs the cmux app it stops
+    /// nothing and prints ``restartSkipped``.
     public static func restartScript(host: SSHHost, daemonPID: Int32?) -> String {
-        var script = """
+        var script = RemoteAppMac.function + """
+        if cmux_app_here; then echo \(restartSkipped); exit 0; fi
         B=\(RemotePath.shellWord(host.remoteBinary))
         "$B" remote stop --session \(RemotePath.quote(host.session))\(host.remoteStateDir.map { " --state-dir " + RemotePath.shellWord($0) } ?? "") >/dev/null 2>&1 || true
 
@@ -313,6 +322,8 @@ public struct RemoteInstallPlan: Hashable, Sendable {
         }
         return script + "echo cmux-restart-ok\n"
     }
+
+    static let restartSkipped = "cmux-restart-skipped"
 
     static func isHex(_ text: String, count: Int) -> Bool {
         text.count == count && text.allSatisfy { $0.isASCII && $0.isHexDigit }

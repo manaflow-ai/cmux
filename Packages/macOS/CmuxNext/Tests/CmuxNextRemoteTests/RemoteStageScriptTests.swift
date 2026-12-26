@@ -53,7 +53,9 @@ struct RemoteStageScriptTests {
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
         shell.arguments = ["-c", script]
-        shell.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        let noApp = try RemoteNoAppTools.directory()
+        defer { try? FileManager.default.removeItem(atPath: noApp) }
+        shell.environment = ["PATH": noApp + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
         let pipe = Pipe()
         shell.standardOutput = pipe
         try shell.run()
