@@ -1,4 +1,5 @@
 import CmuxNextSettings
+public import CmuxNextWakeups
 import Foundation
 
 /// The tabs an agent marked as needing the person (`tab-attention-v1`, `cmux attention request`),
@@ -8,7 +9,7 @@ import Foundation
 /// Go to (`chat.attention.open {tabId}`) shows the tab as Search Tabs does. Leo, 2026-10-22: "idk
 /// where things are man i dont see anything other than the current workspace".
 @MainActor
-public final class AgentPaneAttentionTabs {
+public final class AgentPaneAttentionTabs: AttentionTabsProviding {
     /// The composition root owns one list; a test may use an isolated list.
     public init() {}
 
@@ -35,30 +36,7 @@ public final class AgentPaneAttentionTabs {
     static let maximumTabID = 256
 
     /// One marked tab as the page draws it.
-    public nonisolated struct Item: Hashable, Sendable {
-        public var tabId: String
-        /// The agent's one line: what the person must do there.
-        public var reason: String
-        public var workspaceTitle: String
-        public var tabTitle: String
-        /// When the agent marked it (epoch ms, from the daemon).
-        public var atMs: UInt64
-
-        public init(tabId: String, reason: String, workspaceTitle: String, tabTitle: String, atMs: UInt64) {
-            self.tabId = tabId
-            self.reason = reason
-            self.workspaceTitle = workspaceTitle
-            self.tabTitle = tabTitle
-            self.atMs = atMs
-        }
-
-        var json: JSONValue {
-            [
-                "kind": "tab", "tabId": .string(tabId), "reason": .string(reason),
-                "workspaceTitle": .string(workspaceTitle), "tabTitle": .string(tabTitle), "atMs": .number(Double(atMs)),
-            ]
-        }
-    }
+    public typealias Item = AttentionTabItem
 
     /// The list, read now, as a page host event; `view` then also gets every change.
     func event(for view: AgentPaneView) -> AgentPageEvent {
@@ -90,5 +68,14 @@ extension AgentPageEvent {
     /// tabTitle, atMs}]`, newest first.
     static func attentionTabs(_ items: [AgentPaneAttentionTabs.Item]) -> AgentPageEvent {
         AgentPageEvent(kind: "attentionTabs", value: .array(items.map(\.json)))
+    }
+}
+
+private extension AttentionTabItem {
+    var json: JSONValue {
+        [
+            "kind": "tab", "tabId": .string(tabId), "reason": .string(reason),
+            "workspaceTitle": .string(workspaceTitle), "tabTitle": .string(tabTitle), "atMs": .number(Double(atMs)),
+        ]
     }
 }

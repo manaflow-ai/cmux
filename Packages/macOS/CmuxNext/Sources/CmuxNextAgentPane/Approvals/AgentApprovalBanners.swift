@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 public import UserNotifications
 
@@ -84,12 +85,12 @@ public final class AgentApprovalBanners {
         banners.removeValue(forKey: banner)
     }
 
-    public nonisolated static let category = "cmux.notification.approval"
+    public nonisolated static let category = NotificationBannerIdentifiers.approvalCategory
     /// The category of a banner whose prompt offers Always allow (``AgentApproval/alwaysOffered``).
-    public nonisolated static let alwaysCategory = "cmux.notification.approval.always"
-    public nonisolated static let allowAction = "cmux.notification.approval.allow-once"
-    public nonisolated static let alwaysAction = "cmux.notification.approval.allow-always"
-    public nonisolated static let denyAction = "cmux.notification.approval.deny"
+    public nonisolated static let alwaysCategory = NotificationBannerIdentifiers.approvalAlwaysCategory
+    public nonisolated static let allowAction = NotificationBannerIdentifiers.approvalAllowAction
+    public nonisolated static let alwaysAction = NotificationBannerIdentifiers.approvalAlwaysAction
+    public nonisolated static let denyAction = NotificationBannerIdentifiers.approvalDenyAction
 
     /// The banners' categories: Allow once (the Mac must be unlocked: an allow runs what the agent
     /// asked for), Always allow where the prompt offers it (unlocked too), and Deny (destructive).
@@ -111,11 +112,11 @@ public final class AgentApprovalBanners {
     /// A banner action's answer: true for Allow once, false for Deny, nil for any other action
     /// (Always allow is ``isAlways(_:)``).
     public nonisolated static func decision(_ action: String) -> Bool? {
-        action == allowAction ? true : action == denyAction ? false : nil
+        NotificationBannerIdentifiers.approvalDecision(action)
     }
 
     /// Whether a banner action is Always allow.
     public nonisolated static func isAlways(_ action: String) -> Bool {
-        action == alwaysAction
+        NotificationBannerIdentifiers.isApprovalAlways(action)
     }
 }
