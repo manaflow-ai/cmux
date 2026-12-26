@@ -49,12 +49,12 @@ env:
 
 jobs:
   report:
-    # Native-timer cutover switch: set repo variable CI_HEALTH_REPORT_GHA_OFF=true once host timer owns this schedule.
-    if: ${{ (github.event_name != 'schedule' || vars.CI_HEALTH_REPORT_GHA_OFF != 'true') }}
     permissions:
       actions: read
       issues: write
       contents: read
+    # Native-timer cutover switch: set repo variable CI_HEALTH_REPORT_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.CI_HEALTH_REPORT_GHA_OFF != 'true') }}
     name: Report CI health
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # Measured against this repo: a window's run listings plus ~160 job

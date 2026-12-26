@@ -79,13 +79,17 @@ class WrapperTest(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("FAILED tests/test_b.sh (exit", out)
 
-    def test_a_file_the_base_fails_is_not_new_for_another_exit_status(self):
+    def test_a_file_the_base_fails_is_not_new_when_a_run_was_cut_short(self):
         # cmux#81354 and cmux#81601 (12-12): test_ci_self_hosted_guard.sh ran past its time on the head (exit 124) and
         # failed the same guard on the base (exit 1); the exit status alone read as a new red.
         rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n", "FAILED tests/test_a.sh (exit 124)\n")
         self.assertEqual(rc, 0, out)
-        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n", "FAILED: tests/test_a.py (exit 2)\n")
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 137)\n", "FAILED: tests/test_a.py (exit 1)\n")
         self.assertEqual(rc, 0, out)
+        # Only 124 and 137 say the run was cut short; a file that ended by itself with another status can be another fault.
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n", "FAILED: tests/test_a.py (exit 2)\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("tests/test_a.py (exit 2)", out)
 
     def test_green_base_red_head_fails(self):
         self.assertNotEqual(self.run_pair("", "FAIL: test_a (m.C)\n")[0], 0)

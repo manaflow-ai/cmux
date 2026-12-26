@@ -1998,8 +1998,16 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
     owner_wait = workflow_job(artifacts, "tree-owner-wait")
     assert "deferred: ${{ steps.deferred-marker.outcome == 'success' && steps.recheck.outputs.takeover != 'true' }}" in owner_wait
     assert "- id: deferred-marker" in owner_wait
-    # One look, no waiting: the adopt step polls nothing.
-    assert "sleep" not in adopt_job
+    # One look, no waiting: the adopt step polls nothing. The one exception is #86663's: a lookup that timed out is
+    # read once more after 2 s, before any signing or publication. Any other sleep is red.
+    retry = """            if [[ "$rc" == 28 && "$try" == 1 ]]; then
+              echo "::warning::Commit manifest lookup timed out. Retrying the read once."
+              sleep 2
+              continue
+            fi
+"""
+    assert adopt_job.count(retry) == 1
+    assert "sleep" not in adopt_job.replace(retry, "")
 
 
 def cdn_gate_script() -> str:

@@ -659,8 +659,9 @@ class PullRequestTiers(unittest.TestCase):
 
     def test_ui_pr_runs_its_own_tests_without_the_daemon(self):
         result = tiers(PR_17470)
-        # CmuxNextDesignTests (#39966) scans every app Swift source for SF Symbol names, so any .swift change runs it.
-        self.assertEqual(result["swift_targets"], "CmuxNextAppTests CmuxNextDesignTests")
+        # CmuxNextDesignTests (#39966) scans every app Swift source for SF Symbol names, so any .swift change runs it;
+        # CmuxNextAgentPaneTests' AgentChatPerfControlTests reads CmuxNextApp's sources too (#89307 moved it there).
+        self.assertEqual(result["swift_targets"], "CmuxNextAgentPaneTests CmuxNextAppTests CmuxNextDesignTests")
         self.assertEqual(result["daemon"], "false")
         self.assertEqual(result["scheme"], "false")
         # No action or settings export input changed: the generated files job would repeat the base's verdict.
@@ -1505,8 +1506,8 @@ class BundleInputs(unittest.TestCase):
             # The Swift half of the page bridge: its own target and every test target above it.
             f"{PACKAGE}/Sources/CmuxNextPages/PageSchemeHandler.swift": "CmuxNextPagesTests",
             f"{PACKAGE}/Sources/CmuxNextAgentPane/AgentPaneView.swift": "CmuxNextAgentPaneTests",
-            # A webviews fixture an app suite reads (NewTabIntentTableTests).
-            "webviews/test/fixtures/new-tab-intents.json": "CmuxNextAppTests",
+            # A webviews fixture a suite reads (NewTabIntentTableTests, in CmuxNextBrowserTests since #89540).
+            "webviews/test/fixtures/new-tab-intents.json": "CmuxNextBrowserTests",
             # The dev server's entries (PageDevServerTests): a page's main.tsx.
             "webviews/src/pages/settings/main.tsx": "CmuxNextPagesTests",
             "webviews/src/pages/onboarding/main.tsx": "CmuxNextPagesTests",
