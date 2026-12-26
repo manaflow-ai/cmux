@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { observeElementsResize } from "./sharedResizeObserver";
 
 /** The gap used by every anchored menu and popover. Keep this in one place. */
 export const UI_ANCHOR_GAP = 6;
@@ -370,16 +371,14 @@ export function useUiAnchor(
       }
       schedule(true);
     };
-    window.addEventListener("resize", relayout);
+    window.addEventListener("resize", relayout, { passive: true });
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(relayout);
-    observer?.observe(anchor.current!);
-    observer?.observe(overlay.current!);
+    const stopResize = observeElementsResize([anchor.current, overlay.current], relayout);
     return () => {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", onScroll, true);
-      observer?.disconnect();
+      stopResize();
     };
   }, [align, anchor, boundary, gap, margin, minHeight, open, overlay, requestedDirection, side]);
   return style;

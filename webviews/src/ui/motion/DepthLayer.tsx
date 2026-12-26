@@ -22,6 +22,7 @@
 // `prefers-reduced-motion` also still it in CSS, as they change.
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { cx } from "../cx";
+import { observeElementResize } from "../sharedResizeObserver";
 import { type MotionMode, motionMode } from "./motionMode";
 import "./motion.css";
 
@@ -63,29 +64,87 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
     return () => doc.removeEventListener("visibilitychange", sync);
   }, [look]);
 
-  // Lean toward the pointer, on its events only.
+  // Lean toward the pointer, on its events only. Coalesced to at most one rAF write per frame
+  // with a cached target rect (invalidated on resize / ancestor scroll) so 120-1000Hz pointer
+  // sweeps avoid forced synchronous layout reads and redundant style mutations.
   useEffect(() => {
     const element = layer.current;
     const target = surface?.current ?? element?.parentElement;
     if (!element || !target || (look !== "parallax" && look !== "drift-parallax")) return;
     if (mode !== "full") return;
+    const view = element.ownerDocument.defaultView;
+    const framed =
+      typeof view?.requestAnimationFrame === "function" && typeof view?.cancelAnimationFrame === "function";
+    const NodeCtor = view?.Node ?? (typeof Node === "function" ? Node : undefined);
+    let cachedRect: DOMRect | null = null;
+    let raf = 0;
+    let pendingX = 0;
+    let pendingY = 0;
+    let hasPending = false;
+    let lastX = "";
+    let lastY = "";
+
+    const invalidateRect = () => {
+      cachedRect = null;
+    };
+    const onScroll = (event: Event) => {
+      const source = event.target;
+      if (NodeCtor && source instanceof NodeCtor && !source.contains(target)) return;
+      cachedRect = null;
+    };
+    const writeProp = (name: string, next: string, prev: string): string => {
+      if (next === prev) return prev;
+      element.style.setProperty(name, next);
+      return next;
+    };
+    const apply = (clientX: number, clientY: number) => {
+      let box = cachedRect;
+      if (!box) {
+        const measured = target.getBoundingClientRect();
+        if (measured.width <= 0 || measured.height <= 0) return;
+        cachedRect = box = measured;
+      }
+      const x = ((clientX - box.left) / box.width) * 2 - 1;
+      const y = ((clientY - box.top) / box.height) * 2 - 1;
+      lastX = writeProp("--ui-depth-x", Math.max(-1, Math.min(1, x)).toFixed(3), lastX);
+      lastY = writeProp("--ui-depth-y", Math.max(-1, Math.min(1, y)).toFixed(3), lastY);
+    };
+    const flush = () => {
+      raf = 0;
+      if (!hasPending) return;
+      hasPending = false;
+      apply(pendingX, pendingY);
+    };
     const lean = (event: PointerEvent) => {
-      const box = target.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return;
-      const x = ((event.clientX - box.left) / box.width) * 2 - 1;
-      const y = ((event.clientY - box.top) / box.height) * 2 - 1;
-      element.style.setProperty("--ui-depth-x", Math.max(-1, Math.min(1, x)).toFixed(3));
-      element.style.setProperty("--ui-depth-y", Math.max(-1, Math.min(1, y)).toFixed(3));
+      if (!framed) {
+        apply(event.clientX, event.clientY);
+        return;
+      }
+      pendingX = event.clientX;
+      pendingY = event.clientY;
+      hasPending = true;
+      if (!raf) raf = view.requestAnimationFrame(flush);
     };
     const rest = () => {
-      element.style.setProperty("--ui-depth-x", "0");
-      element.style.setProperty("--ui-depth-y", "0");
+      hasPending = false;
+      if (raf && framed) {
+        view.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      lastX = writeProp("--ui-depth-x", "0", lastX);
+      lastY = writeProp("--ui-depth-y", "0", lastY);
     };
+    const stopResize = observeElementResize(target, invalidateRect);
     target.addEventListener("pointermove", lean, { passive: true });
     target.addEventListener("pointerleave", rest, { passive: true });
+    view?.addEventListener("resize", invalidateRect, { passive: true });
+    view?.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
+      stopResize();
       target.removeEventListener("pointermove", lean);
       target.removeEventListener("pointerleave", rest);
+      view?.removeEventListener("resize", invalidateRect);
+      view?.removeEventListener("scroll", onScroll, true);
       rest();
     };
   }, [look, surface, mode]);
