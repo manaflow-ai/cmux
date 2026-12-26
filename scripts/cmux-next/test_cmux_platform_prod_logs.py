@@ -1595,11 +1595,12 @@ class QueryTests(unittest.TestCase):
             self.assertEqual(logs.query("fixture-token", PROD, 1, 2), {"result": {}})
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [7, 30, 300])
         # Not forever.
-        with patch.object(logs.urllib.request, "urlopen", side_effect=[limited()] * 9), patch.object(logs.time, "sleep") as sleep:
+        with patch.object(logs.urllib.request, "urlopen", side_effect=[limited()] * 30), patch.object(logs.time, "sleep") as sleep:
             with self.assertRaises(SystemExit) as raised:
                 logs.query("fixture-token", PROD, 1, 2)
         self.assertEqual(str(raised.exception), "telemetry query refused: HTTP 429")
-        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 225)
+        self.assertEqual(sum(c.args[0] for c in sleep.call_args_list), 45 + 60 * logs.RATE_LIMIT_MINUTES)
+        self.assertLess(logs.RATE_LIMIT_MINUTES, 45)
 
     def test_a_count_reads_a_period_cloudflare_gave_up_on_in_halves(self):
         # Four reads of one day in a row ended at the first HTTP 504 (2026-12-26).
