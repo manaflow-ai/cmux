@@ -21,6 +21,8 @@ pub mod engine;
 pub mod link;
 pub mod merge;
 #[cfg(all(test, acpmux_tests_rest))]
+mod pause_tests;
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::path::{Path, PathBuf};

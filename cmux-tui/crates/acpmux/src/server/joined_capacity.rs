@@ -18,6 +18,9 @@ use std::time::Duration;
 /// report never drops the machine from placement.
 pub(crate) const EVERY: Duration = Duration::from_secs(40);
 
+// The hub gives a machine up after 120 s: a report held for a pause that never comes is in time.
+const _: () = assert!(EVERY.as_secs() + crate::pause_quiet::REPORT_HELD.as_secs() < 120);
+
 /// The wait after the hub refused a report (an older hub with no such route, a registry that is
 /// off, a credential it does not take): a refusal repeats, so it is asked again rarely.
 pub(crate) const REFUSED_RETRY: Duration = Duration::from_secs(10 * 60);

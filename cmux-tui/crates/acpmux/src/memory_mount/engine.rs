@@ -958,6 +958,10 @@ impl Engine {
         let mut next: Option<BTreeSet<String>> = None; // None: a full pass
         let mut last_full = tokio::time::Instant::now();
         loop {
+            // No pass starts across a VM pause: its connection would be left open (`pause_quiet.rs`).
+            if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+                return;
+            }
             let full = next.is_none();
             let result = match next.take() {
                 None => self.pass().await,
@@ -995,13 +999,7 @@ impl Engine {
                     if wait.is_some() {
                         std::future::pending::<bool>().await
                     } else {
-                        match self.client.watch(self.scope, self.state.last_seq).await {
-                            Ok(tree) => !tree.entries.is_empty() || tree.seq > self.state.last_seq,
-                            Err(_) => {
-                                tokio::time::sleep(Duration::from_secs(15)).await;
-                                false
-                            }
-                        }
+                        self.client.changed_after(self.scope, self.state.last_seq).await
                     }
                 };
                 tokio::select! {

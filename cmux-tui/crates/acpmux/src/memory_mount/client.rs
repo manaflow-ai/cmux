@@ -2,6 +2,7 @@
 //! join credential as the bearer (the same one the dependency cache sends, `deps/remote.rs`).
 //! The credential is never printed: errors name the route and status only.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -103,7 +104,8 @@ impl std::error::Error for NotDeployed {}
 pub struct Client {
     origin: String,
     bearer: String,
-    http: reqwest::Client,
+    /// Its connections close for a VM pause (`pause_quiet.rs`).
+    http: Arc<crate::mesh_http::QuietClient>,
 }
 
 impl std::fmt::Debug for Client {
@@ -137,13 +139,17 @@ impl Client {
 
     pub fn new(origin: String, bearer: String) -> Result<Client> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers()?)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .context("build the memory store client")?;
+        let headers = cmux_build_space::headers()?;
+        let http = crate::mesh_http::QuietClient::new(move || {
+            crate::happy_dial::http_client()
+                .default_headers(headers.clone())
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .map_err(|e| anyhow::anyhow!("build the memory store client: {e}"))?;
         Ok(Client { origin: origin.trim_end_matches('/').to_owned(), bearer, http })
     }
 
@@ -164,7 +170,7 @@ impl Client {
     }
 
     fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {
-        self.http.request(method, url).bearer_auth(&self.bearer)
+        self.http.now().request(method, url).bearer_auth(&self.bearer)
     }
 
     /// Everything that changed after `since` (0: the whole tree, tombstones included).
@@ -195,6 +201,19 @@ impl Client {
             return Ok(Tree { seq: since, entries: Vec::new() });
         }
         read_tree(response, "watch").await
+    }
+
+    /// Waits for a change after `since`: one [`Self::watch`], false when it saw none (after 15 s
+    /// when it failed). None is open across a VM pause: the store's answer, 25 s after the ask,
+    /// reached the frozen machine and woke it (`pause_quiet.rs`).
+    pub async fn changed_after(&self, scope: Scope, since: u64) -> bool {
+        match crate::pause_quiet::while_awake(|| self.watch(scope, since)).await {
+            Ok(tree) => !tree.entries.is_empty() || tree.seq > since,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                false
+            }
+        }
     }
 
     /// A file's bytes, or `None` when the store has none (or only a tombstone).
