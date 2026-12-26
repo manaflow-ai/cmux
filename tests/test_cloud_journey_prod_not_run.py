@@ -53,7 +53,9 @@ class NotRunTests(unittest.TestCase):
 
     def test_scheduled_probe_checks_for_a_published_binary_before_any_build_work(self):
         published = step(self.job, "id: published-tui\n")
-        self.assertIn("if: env.SELECTED == 'true' && github.event_name == 'schedule'", published)
+        self.assertIn(
+            "if: env.SELECTED == 'true' && (github.event_name == 'schedule' || inputs.v2_wakes)", published
+        )
         self.assertIn("continue-on-error: true", published)
         self.assertIn("timeout-minutes:", published)
         self.assertIn('cloud-journey-prebuilt-tui.py --commit "$COMMIT"', published)

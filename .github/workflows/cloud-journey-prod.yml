@@ -242,7 +242,8 @@ jobs:
       # each against its manifest's SHA-256. Manual runs still build the requested checkout first.
       - name: Try a published cmux-tui before restoring build caches
         id: published-tui
-        if: env.SELECTED == 'true' && github.event_name == 'schedule'
+        # The wakes measure Cloud, not this binary: a cold build ends at its 20 minutes with no journey (run 51905767001).
+        if: env.SELECTED == 'true' && (github.event_name == 'schedule' || inputs.v2_wakes)
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -638,28 +639,48 @@ jobs:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
           submodules: recursive
+      - name: Try a published cmux-tui for the wakes
+        id: published-tui
+        if: ${{ inputs.v2_wakes }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
+        run: |
+          if python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/published-tui.out"; then
+            cat "$RUNNER_TEMP/published-tui.out" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified published cmux-tui available; building the checkout's"
+          fi
       - name: Install Linux cmux-tui build dependencies
+        if: steps.published-tui.outputs.path == ''
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
+        if: steps.published-tui.outputs.path == ''
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
+        if: steps.published-tui.outputs.path == ''
         id: ghostty-zig-version
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        if: steps.published-tui.outputs.path == ''
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache
+        if: steps.published-tui.outputs.path == ''
         uses: ./.github/actions/zig-global-cache
       # feat-cmux-next, which this job checks out, has no such script: as in the journey job, the build goes on without it.
       - name: Free cmux-tui target disk before build
+        if: steps.published-tui.outputs.path == ''
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
         run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
+        if: steps.published-tui.outputs.path == ''
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
@@ -700,7 +721,7 @@ jobs:
         env:
           CMUX_STAGING_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_STAGING_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+          CMUX_TUI: ${{ steps.published-tui.outputs.path || steps.build-cmux-tui.outputs.path }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cloud-preclaim"
