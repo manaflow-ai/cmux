@@ -341,7 +341,7 @@ final class WindowManager {
                 }
                 // Migration owns its ledger, retry and failure notice. It must run
                 // once after restore even if setup is skipped or never opened.
-                await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+                let restoredClassic = await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
                 if showSetup {
                     if services.environment.showsClassicWelcome {
                         // The Classic welcome is normally mounted while its launch
@@ -360,8 +360,8 @@ final class WindowManager {
                     return
                 }
                 // Keep the sidebar offer non-blocking. The separate settings
-                // import and CLI dialogs can wait for a launch without setup.
-                guard !services.environment.offersWorkStyle else { return }
+                // import and CLI dialogs can wait for a launch without setup, or one that finishes the update from Classic.
+                guard !services.environment.offersWorkStyle, !restoredClassic else { return }
                 await onboarding.offerInstallImportAtLaunch()
                 await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
                 // The first workspace already contains the selected work style.

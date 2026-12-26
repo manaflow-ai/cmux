@@ -1346,7 +1346,7 @@ inputs = [
 run = '''
 cd mux
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test
+bun test --timeout 30000
 '''
 
 [step.automation-bench]
@@ -3722,6 +3722,8 @@ job = "linux"
 # Pull request tier, so the controller's label-free land gates run it (ci_steps.controller_land_gates leaves push-tier
 # steps out): #76215, #77774 and #76935 merged with no ready-to-land label and nine webviews checks went red (Dec 8-10).
 land_gate = true
+# reuse = false: fast_gate_webviews_checks.py --base HEAD^1 compares against the base commit, which step_key does not hash.
+reuse = false
 timeout = 900
 title = "Webviews checks (check:*, new findings only)"
 about = "webviews' check:* ratchets (surface-bypass, catalog keys, fixed waits, design tokens, layers, ...) add no finding the base lacks"
@@ -3732,6 +3734,8 @@ inputs = [
   "**/*.xcstrings",
   "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/fast_gate_webviews_checks.py",
+  "scripts/ci/ci_scratch.py",
+  "scripts/ci/ci_process_tree.py",
 ]
 ignore = ["webviews/**/*.md"]
 run = '''

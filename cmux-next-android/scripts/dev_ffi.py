@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import tomllib
@@ -74,22 +75,30 @@ def local(root: Path, path: Path) -> Path:
 
 
 def walk(directory: Path, exclude=()):
-    for child in directory.iterdir():
-        if child in exclude:
-            continue
-        if child.is_symlink():
-            raise ValueError("Unexpected symlink in source or generated files")
-        if child.is_dir():
-            yield from walk(child, exclude)
-        elif child.is_file():
-            yield child
-        else:
-            raise ValueError("Expected regular files")
+    excluded = {str(p) for p in exclude} if exclude else set()
+    stack = [str(directory)]
+    while stack:
+        current = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                entry_path = entry.path
+                if excluded and entry_path in excluded:
+                    continue
+                mode = entry.stat(follow_symlinks=False).st_mode
+                if stat.S_ISLNK(mode):
+                    raise ValueError("Unexpected symlink in source or generated files")
+                if stat.S_ISDIR(mode):
+                    stack.append(entry_path)
+                elif stat.S_ISREG(mode):
+                    yield Path(entry_path)
+                else:
+                    raise ValueError("Expected regular files")
 
 
 def source_key(root: Path) -> str:
     """Hash the working tree, including uncommitted changes. No cargo metadata, Git IDs or mtimes."""
     files = {root / name for name in EXTRA}
+    walked_files: set[Path] = set()
     pending = [root / ws / "crates" / package for ws, package in WORKSPACES.items()]
 
     @functools.cache
@@ -136,13 +145,20 @@ def source_key(root: Path) -> str:
             pending.extend(workspace / spec["path"] for spec in table.values()
                            if isinstance(spec, dict) and "path" in spec)
         # Cargo's output directory is at the package root. src/target/ may contain source.
-        files.update(walk(crate, {crate / name for name in (
+        walked_files.update(walk(crate, {crate / name for name in (
             "target", ".git", "android/.gradle", "android/build", "swift/.build", "swift/build",
         )}))
 
-    return digest({"schema": SCHEMA, "inputs": {
+    inputs = {
         path.relative_to(root).as_posix(): file_hash(local(root, path)) for path in files
-    }})
+    }
+    for path in walked_files:
+        if path in files:
+            continue
+        # `crate` was verified by `local(root, crate)` and `walk()` rejects every symlink
+        # along its descent; `file_hash()` still opens with O_NOFOLLOW.
+        inputs[path.relative_to(root).as_posix()] = file_hash(path)
+    return digest({"schema": SCHEMA, "inputs": inputs})
 
 
 def check_layout(folder: Path, cached: bool = False):

@@ -30,6 +30,7 @@ import {
   uploadTranscript,
   writeJson,
 } from "../../../../packages/client/src/move-git.ts";
+import { LoadReport } from "./move-load.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of Move to Cloud / Bring Back. `restore` puts a chat's working tree and
@@ -58,7 +59,25 @@ export function controlBlobs(): BlobIO {
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+/, "") || "repo";
 
-const pendingLoads = new Map<string, { cwd: string; agentSessionId: string; skipUserTurns: number }>();
+const pendingLoads = new Map<string, { cwd: string; agentSessionId: string; skipUserTurns: number; watch?: LoadReport }>();
+/** The loads somebody waits for now, each told about until it ends (move-load.ts). */
+const reports = new Map<string, LoadReport>();
+
+/** Says where this load is at the moments its asker named; none, and nothing is said. */
+export function reportLoad(sessionId: string, reportAt: unknown, api: Pick<MachineApi, "sendNow">): LoadReport | undefined {
+  reports.get(sessionId)?.end();
+  if (!Array.isArray(reportAt)) return undefined;
+  const r: LoadReport = new LoadReport(
+    sessionId,
+    reportAt.filter((n) => typeof n === "number"),
+    (body) => api.sendNow({ op: "ext", ns: MOVE_NS, type: "load", body }),
+    () => {
+      if (reports.get(sessionId) === r) reports.delete(sessionId);
+    },
+  );
+  if (!r.ended) reports.set(sessionId, r);
+  return r;
+}
 
 /** Where the harness keeps its files. On a machine that is the machine user's home. */
 const harnessHome = (api: MachineApi) => process.env.CLOUD_TS_HARNESS_HOME ?? api.home;
@@ -74,6 +93,7 @@ async function restore(b: MachineRestoreRequest, api: MachineApi): Promise<Machi
   const root = join(api.chatsDir, "moved", safe(b.chatId), safe(m.repoName));
   const cwd = m.subdir ? join(root, ...m.subdir.split("/").filter((p) => p && p !== "..")) : root;
   api.endSession(b.sessionId); // a copy still running here would write over the restore
+  const watch = reportLoad(b.sessionId, b.reportAt, api);
   const io = controlBlobs();
   const tmp = scratchDir();
   try {
@@ -84,8 +104,12 @@ async function restore(b: MachineRestoreRequest, api: MachineApi): Promise<Machi
     mkdirSync(cwd, { recursive: true });
     await restoreTranscript(io, m.agent, harnessHome(api), cwd, m.transcript);
     writeJson(statePath(api, b.chatId), { root, cwd, agent: m.agent, agentSessionId: m.agentSessionId } satisfies ChatState);
-    pendingLoads.set(b.sessionId, { cwd, agentSessionId: m.agentSessionId, skipUserTurns: b.skipUserTurns });
+    pendingLoads.set(b.sessionId, { cwd, agentSessionId: m.agentSessionId, skipUserTurns: b.skipUserTurns, watch });
+    watch?.step("files_unpacked");
     return { cwd, backupRef: r.backupRef };
+  } catch (e) {
+    watch?.end();
+    throw e;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -166,6 +190,10 @@ export const move: MachineExt = {
     const p = pendingLoads.get(opts.sessionId);
     if (!p) return;
     pendingLoads.delete(opts.sessionId);
-    return { cwd: p.cwd, load: { agentSessionId: p.agentSessionId, skipUserTurns: p.skipUserTurns } };
+    return { cwd: p.cwd, load: { agentSessionId: p.agentSessionId, skipUserTurns: p.skipUserTurns, watch: p.watch } };
+  },
+  /** The machine is about to pause: not one more word about any load, also not after it wakes. */
+  park() {
+    for (const r of [...reports.values()]) r.end();
   },
 };

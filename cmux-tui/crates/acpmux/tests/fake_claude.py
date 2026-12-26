@@ -208,15 +208,15 @@ def command_text(content):
                     if isinstance(b, dict) and not is_cmux_guidance(b)))
 
 
+# The openings of the product's delivery envelopes. Kept in the file, the same in each fake: a fake
+# runs from a lone copy (`the_fakes_read_no_sibling_file`).
+PROMPT_WRAPPERS = ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                   "[notice from ", "From another agent (")
+
+
 def unwrap_product_wrappers(text):
     """Return fixture words after removing the product's delivery envelopes."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
-    try:
-        with open(path) as f:
-            markers = tuple(json.load(f))
-    except (OSError, ValueError):
-        markers = ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
-                   "[notice from ", "From another agent (")
+    markers = PROMPT_WRAPPERS
     starts = lambda marker: any(stripped.startswith(marker) for marker in markers)
     for _ in range(8):
         stripped = text.strip()

@@ -21,7 +21,7 @@ async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Pro
 const NOW = "b".repeat(64);
 
 /** An agent process on the machine: what it was told, and its link. Ended, it hears nothing more. */
-function agent(c: Control, machineId: string, build?: string) {
+function agent(c: Control, machineId: string, build?: string, more: { makesRoom?: boolean; version?: number } = {}) {
   const prompts: string[] = [];
   const link = c.onMachineOpen(machineId, (m: ToMachine) => {
     if (m.op === "ping") return queueMicrotask(() => say({ op: "pong", at: m.at }));
@@ -29,7 +29,7 @@ function agent(c: Control, machineId: string, build?: string) {
     if (m.op === "session.prompt") prompts.push(m.text);
   });
   const say = (m: FromMachine) => c.onMachineMessage(machineId, link, m);
-  say({ op: "hello", machineId, version: 1, warm: {}, takesOnce: true, ...(build ? { build } : {}) });
+  say({ op: "hello", machineId, version: 1, warm: {}, takesOnce: true, ...(build ? { build } : {}), ...more });
   return { prompts, end: () => c.onMachineClose(machineId, link) };
 }
 
@@ -51,7 +51,7 @@ class Clock {
 }
 
 /** A chat on a paused machine, whose wake runs `onWake`. */
-async function asleep(build: string | undefined, onWake: (c: Control, machineId: string) => Promise<void>, olderClock?: Clock) {
+async function asleep(build: string | undefined, onWake: (c: Control, machineId: string) => Promise<void>, olderClock?: Clock, agentBeside = false) {
   const dataDir = tempDir("older-agent");
   let wake = async () => {};
   const driver = (): MachineDriver => ({
@@ -64,7 +64,7 @@ async function asleep(build: string | undefined, onWake: (c: Control, machineId:
     snapshot: async () => ({ snapshotId: "" }),
     destroy: async () => {},
   });
-  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver, agentBuild: NOW, olderClock });
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver, agentBuild: NOW, agentBeside, olderClock });
   const c = app.control;
   const t = c.createThread({ agent: "echo", prompt: "hi" });
   const machineId = await until(() => c.getThread(t.id)!.machineId);
@@ -193,5 +193,52 @@ test("an install that never ends: the older agent gets the message after 45 s, a
     expect(old!.prompts).toEqual(["hello", "and on"]);
   } finally {
     stop();
+  }
+});
+
+for (const [what, version, waits] of [["is used at once, whatever the install takes", 1, false], ["that speaks another protocol is waited out", 0, true]] as const)
+  test(`with an install that leaves a running agent alone, an older one ${what}`, async () => {
+    const clock = new Clock();
+    let old: ReturnType<typeof agent> | undefined;
+    const { say, stop } = await asleep(
+      "a".repeat(64),
+      (c, machineId) => {
+        old = agent(c, machineId, "a".repeat(64), { makesRoom: true, version });
+        return new Promise<void>(() => {});
+      },
+      clock,
+      true,
+    );
+    try {
+      const said = say("hello");
+      await until(() => old);
+      await Bun.sleep(200);
+      expect(old!.prompts).toEqual(waits ? [] : ["hello"]);
+      await clock.forward(45_100);
+      expect((await said).ok).toBe(true);
+    } finally {
+      stop();
+    }
+  });
+
+test("a boot written again to a running machine leaves the link of an agent that makes room, and takes that of one that does not", async () => {
+  for (const makesRoom of [true, false]) {
+    let old: ReturnType<typeof agent> | undefined;
+    let plane: Control | undefined;
+    let id = "";
+    const { say, stop } = await asleep(NOW, async (c, machineId) => {
+      [plane, id] = [c, machineId];
+      old = agent(c, machineId, "a".repeat(64), { makesRoom });
+    }, new Clock(), true);
+    try {
+      if (makesRoom) expect((await say("hello")).ok).toBe(true);
+      else void say("hello").catch(() => {}); // it waits; the plane is stopped under it
+      await until(() => old);
+      const again = (plane as unknown as { driverResume(m: unknown, boot: unknown): Promise<void> }).driverResume(plane!.getMachine(id), {});
+      expect(plane!.isLinked(id)).toBe(makesRoom);
+      await again;
+    } finally {
+      stop();
+    }
   }
 });

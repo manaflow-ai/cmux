@@ -1,6 +1,5 @@
 import CMUXAuthCore
 import Foundation
-import CmuxNextCloud
 @testable import CmuxNextServer
 import Testing
 
@@ -21,7 +20,7 @@ import Testing
         var runs: [(arguments: [String], stdin: Data, environment: [String: String]?)] = []
         let output: [String]
         init(output: [String]) { self.output = output }
-        var lines: CloudCLICall.Lines {
+        var lines: PairInviteService.CloudWatchLines {
             { [self] arguments, stdin, environment, line in
                 lock.withLock { runs.append((arguments, stdin, environment)) }
                 for text in output { line(Data(text.utf8)) }

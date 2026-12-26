@@ -1127,12 +1127,11 @@ pub fn adopt(paths: &Paths) -> Outcome {
     flip_and_restart(paths, *plan, "adopt")
 }
 
-/// `cmux host update install --file PATH --commit C --committed-at T`: stores
-/// `file` (a client's pinned cmux-tui, e.g. `cmux link machine update
-/// --to-bundled`) and flips to it as [`adopt`] does. Run as root from the new
-/// build. Only cmux-tui changes ([`super::decide_pinned`]); a build not newer
-/// than the last applied, or rolled back here, is skipped so nothing moves a
-/// machine back. Honors no hold: the caller waits.
+/// `cmux host update install --file PATH --commit C --committed-at T`: stores `file` (a client's
+/// pinned cmux-tui, e.g. `cmux link machine update --to-bundled`) and flips to it as [`adopt`]
+/// does. Run as root from the new build. Only cmux-tui changes ([`super::decide_pinned`]); a build
+/// not newer than the last applied, or rolled back here, is skipped so nothing moves a machine
+/// back. Honors no hold, but waits for a running answer ([`super::install_wait`]).
 pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u64) -> Outcome {
     let Some(_lock) = Lock::take(paths, false) else {
         return Outcome::Failed("another update check runs".to_owned());
@@ -1171,6 +1170,7 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         state.installed.push(pinned.sha256);
     }
     let _ = save_state(paths, &state);
+    wait_for_answers(); // Last: an answer may start while the profile is built.
     flip_and_restart(paths, *plan, "install")
 }
 

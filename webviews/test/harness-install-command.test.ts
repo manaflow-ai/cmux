@@ -3,7 +3,7 @@
 // wherever it is, so an existing npm setup keeps its channel. Each command runs here under `sh`
 // with stub programs that record what ran.
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALL_COMMANDS } from "../src/agent-session/acpmux/harnesses/harnessRows";
@@ -343,4 +343,51 @@ test("DeepSeek on a Node that meets dsh's range installs with that npm", () => {
   const result = deepseekOnNode(true);
   expect(result.code).toBe(0);
   expect(result.log).toEqual(["system npm install -g --engine-strict @deepseek-ai/dsh@latest"]);
+});
+
+// The agent on Ollama's models ships in cmux, so Install adds only Ollama.
+// Ollama's own install.sh ends a running Ollama and deletes the app it finds, so a Mac never runs it.
+test("Ollama installs only Ollama, and never over an Ollama that is here", () => {
+  const install = (present: readonly string[], unzips = true) => {
+    const dir = mkdtempSync(join(tmpdir(), "harness-install-ollama-"));
+    dirs.push(dir);
+    const log = join(dir, "log");
+    writeFileSync(log, "");
+    const bin = join(dir, "stubs");
+    mkdirSync(bin);
+    mkdirSync(join(dir, "bin"));
+    const stub = (path: string, body: string) => {
+      writeFileSync(path, `#!/bin/sh\n${body}\n`);
+      chmodSync(path, 0o755);
+    };
+    stub(join(bin, "uname"), "echo Darwin");
+    stub(join(bin, "npm"), `if [ "$1" = prefix ]; then echo "${dir}"; else echo "npm $*" >> "${log}"; fi`);
+    stub(join(dir, "bin/opencode"), "exit 0");
+    stub(join(bin, "curl"), `echo "curl $2" >> "${log}"`);
+    // The archive holds the app: unzip -q FILE -d DIR.
+    stub(
+      join(bin, "unzip"),
+      `mkdir -p "$4/Ollama.app/Contents/Resources" && echo cli > "$4/Ollama.app/Contents/Resources/ollama"`,
+    );
+    if (!unzips) stub(join(bin, "unzip"), "exit 9");
+    for (const name of present) stub(join(bin, name), "exit 0");
+    const app = join(dir, "Ollama.app");
+    const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.ollama!], {
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: dir, OLLAMA_APP: app },
+    });
+    expect(result.exitCode === 0).toBe(unzips);
+    // Done or failed, the download is gone.
+    expect(readdirSync(dir).filter((name) => name.startsWith("cmux-ollama."))).toEqual([]);
+    return {
+      app,
+      link: join(dir, ".local/bin/ollama"),
+      log: readFileSync(log, "utf8").trim().split("\n").filter(Boolean),
+    };
+  };
+  const fresh = install([]);
+  expect(fresh.log).toEqual(["curl https://ollama.com/download/Ollama-darwin.zip"]);
+  // The link reaches the app's own CLI, which opens the app when it is not running.
+  expect(readFileSync(fresh.link, "utf8")).toBe("cli\n");
+  expect(install(["ollama"]).log).toEqual([]);
+  install([], false);
 });

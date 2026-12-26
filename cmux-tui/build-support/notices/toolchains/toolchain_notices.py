@@ -55,6 +55,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -255,20 +256,21 @@ def _prune_unexpected(dest: Path, expected_rel: set) -> None:
         while str(parent) not in ("", "."):
             expected_dirs.add(parent.as_posix())
             parent = parent.parent
-    for root, dirs, files in os.walk(dest, topdown=False, followlinks=False):
-        root_path = Path(root)
-        for name in files:
-            p = root_path / name
-            rel = p.relative_to(dest).as_posix()
-            if rel not in expected_rel or p.is_symlink():
-                p.unlink()
-        for name in dirs:
-            p = root_path / name
-            rel = p.relative_to(dest).as_posix()
-            if p.is_symlink():
-                p.unlink()
-            elif rel not in expected_dirs:
-                shutil.rmtree(p)
+    stack = [(str(dest), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                if entry.is_symlink():
+                    os.unlink(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    if rel not in expected_dirs:
+                        shutil.rmtree(entry.path)
+                    else:
+                        stack.append((entry.path, rel))
+                elif rel not in expected_rel:
+                    os.unlink(entry.path)
 
 
 def install(manifest: Manifest, resources: Path) -> Path:
@@ -317,7 +319,12 @@ def _bundled_problem(manifest: Manifest, app: Path, text: Text) -> Optional[str]
 
 def rustc_commits(path: Path) -> List[str]:
     """The rustc commits whose std paths (`/rustc/<commit>/...`) a binary names."""
-    return sorted({m.decode() for m in RUSTC_PATH.findall(path.read_bytes())})
+    with path.open("rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size == 0:
+            return []
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            return sorted({m.decode() for m in RUSTC_PATH.findall(mm)})
 
 
 def rust_std_problems(manifest: Manifest, app: Path, binary: str) -> List[str]:

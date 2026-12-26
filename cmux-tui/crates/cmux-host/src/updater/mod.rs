@@ -51,6 +51,7 @@ pub mod credential_wake;
 pub mod first_ready;
 #[cfg(unix)]
 pub mod gate;
+pub mod install_wait;
 pub mod look;
 #[cfg(all(test, unix))]
 #[path = "requests_in_flight_tests.rs"]

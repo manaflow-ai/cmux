@@ -163,6 +163,32 @@ def read_manifest(path: Path, target: dict, workspace: dict | None) -> Manifest:
 # Sources ---------------------------------------------------------------------
 
 
+_SKIP_DIRS = frozenset({"target", ".git", "node_modules"})
+
+
+def _iter_cargo_tomls(root: Path) -> list[Path]:
+    found: list[Path] = []
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_DIRS:
+                                stack.append(entry.path)
+                        elif name == "Cargo.toml" and entry.is_file(follow_symlinks=True):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
 class Sources:
     def __init__(self, dirs: list[Path], workspaces: list[Path]):
         self.dirs = list(dirs)
@@ -171,13 +197,12 @@ class Sources:
         self.git_dirs = sorted((cargo_home / "git" / "checkouts").glob("*/*"))
         self.path_packages: dict[str, list[tuple[Path, Path]]] = {}
         self.workspace_tables: dict[Path, dict] = {}
+        self._git_dir_packages: dict[Path, dict[str, Path]] = {}
         for root in workspaces:
             root_manifest = root / "Cargo.toml"
             ws = tomllib.loads(root_manifest.read_text(encoding="utf-8")).get("workspace")
             self.workspace_tables[root.resolve()] = ws or {}
-            for manifest in sorted(root.rglob("Cargo.toml")):
-                if any(part in ("target", ".git", "node_modules") for part in manifest.relative_to(root).parts):
-                    continue
+            for manifest in _iter_cargo_tomls(root):
                 try:
                     name = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {}).get("name")
                 except tomllib.TOMLDecodeError:
@@ -304,13 +329,21 @@ class Sources:
             for base in self.git_dirs:
                 if not rev.startswith(base.name):
                     continue
-                for manifest in sorted(base.rglob("Cargo.toml")):
-                    try:
-                        pkg = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {})
-                    except tomllib.TOMLDecodeError:
-                        continue
-                    if pkg.get("name") == key.name:
-                        return manifest.parent, None
+                pkg_map = self._git_dir_packages.get(base)
+                if pkg_map is None:
+                    pkg_map = {}
+                    for manifest in _iter_cargo_tomls(base):
+                        try:
+                            pkg = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package", {})
+                        except tomllib.TOMLDecodeError:
+                            continue
+                        pkg_name = pkg.get("name")
+                        if isinstance(pkg_name, str) and pkg_name not in pkg_map:
+                            pkg_map[pkg_name] = manifest.parent
+                    self._git_dir_packages[base] = pkg_map
+                hit = pkg_map.get(key.name)
+                if hit is not None:
+                    return hit, None
             for base in self.dirs:
                 for candidate in (base / f"{key.name}-{key.version}", base / key.name):
                     if (candidate / "Cargo.toml").is_file():

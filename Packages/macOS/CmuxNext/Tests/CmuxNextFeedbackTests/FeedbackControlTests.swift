@@ -1,4 +1,3 @@
-import CmuxNextSettings
 import Foundation
 import Testing
 @testable import CmuxNextFeedback
@@ -25,7 +24,7 @@ import Testing
         let log = FeedbackRequestLog()
         let answer = try await control(log).submit(email: " you@example.com ", body: "The sidebar flickers.",
                                                    imagePaths: [image.path], metadata: metadata)
-        #expect(answer == ["submitted": true, "attachment_count": 1])
+        #expect(answer == 1)
         let request = try #require(await log.requests.first)
         let body = try #require(request.httpBody).lossyText
         #expect(multipartField("email", in: body) == "you@example.com")
@@ -54,7 +53,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let log = FeedbackRequestLog()
         await #expect(throws: FeedbackControlError(code: "invalid_params", message: "One of the selected files could not be attached.",
-                                           data: ["path": .string(folder.path)])) {
+                                           invalidPath: folder.path)) {
             try await control(log).submit(email: "you@example.com", body: "Hi", imagePaths: [folder.path], metadata: metadata)
         }
         #expect(await log.requests.isEmpty)

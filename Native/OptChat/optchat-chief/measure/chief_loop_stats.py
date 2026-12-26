@@ -61,15 +61,31 @@ def trigger(start):
         return "watch"
     if any(t.startswith("[no reply]") for t in texts):
         return "no_reply"
-    if any(re.match(r"\[a\d+\]", t) for t in texts):
+    if any(_AGENT_TAG_RE.match(t) for t in texts):
         return "report"
     return "other"
 
 
-def load(paths):
+_AGENT_TAG_RE = re.compile(r"\[a\d+\]")
+_WANTED_EV_TOKENS = (
+    '"turn.start"',
+    '"turn.end"',
+    '"tool"',
+    '"subagent.done"',
+    '"chief.reply_too_long"',
+    '"subagent.resume"',
+    '"subagent.land_followup"',
+    '"subagent.stuck"',
+    '"usage.message"',
+)
+
+
+def load(paths, wanted_tokens=None):
     for p in paths:
         with open(p, errors="replace") as f:
             for line in f:
+                if wanted_tokens is not None and not any(tok in line for tok in wanted_tokens):
+                    continue
                 try:
                     yield json.loads(line)
                 except ValueError:
@@ -89,10 +105,14 @@ def main():
     a = ap.parse_args()
     since = a.since or (dt.date.today() - dt.timedelta(days=7)).isoformat()
     until = a.until or dt.date.today().isoformat()
-    files = sorted(
-        p for p in glob.glob(os.path.join(a.traces, "*.jsonl"))
-        if since <= os.path.basename(p)[:10] <= until
-    )
+    try:
+        with os.scandir(a.traces) as it:
+            files = sorted(
+                e.path for e in it
+                if e.name.endswith(".jsonl") and since <= e.name[:10] <= until
+            )
+    except OSError:
+        files = []
 
     starts = {}
     ends = {}
@@ -103,7 +123,7 @@ def main():
     refused = collections.Counter()
     nudges = collections.Counter()
     humans = collections.Counter()
-    for d in load(files):
+    for d in load(files, _WANTED_EV_TOKENS):
         ev = d.get("ev")
         ts = d.get("ts") or 0
         if ev == "turn.start":

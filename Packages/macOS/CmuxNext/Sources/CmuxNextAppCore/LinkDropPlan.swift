@@ -1,4 +1,3 @@
-public import CmuxNextBridge
 public import CmuxNextDaemon
 public import CmuxNextLayout
 
@@ -8,17 +7,17 @@ public import CmuxNextLayout
 /// center of a pane that takes no tabs, the pinned Home column), and the preview hides.
 public enum LinkDropPlan: Equatable {
     /// A new tab in the pane, selected.
-    case tab(in: LayoutPaneID)
+    case tab(in: CmuxNextLayout.PaneID)
     /// A new split of the pane on `edge` holding the link.
-    case split(LayoutPaneID, edge: PaneEdge)
+    case split(CmuxNextLayout.PaneID, edge: PaneEdge)
     /// A new column after `after` (nil: before the first) on `screen`.
-    case column(screen: LayoutScreenID, after: LayoutColumnID?)
+    case column(screen: CmuxNextLayout.ScreenID, after: CmuxNextLayout.ColumnID?)
     /// A new dock band on `edge` of `screen`.
-    case dock(screen: LayoutScreenID, edge: CmuxNextLayout.DockEdge)
+    case dock(screen: CmuxNextLayout.ScreenID, edge: CmuxNextLayout.DockEdge)
 
     /// The plan for a drop on `target`; `takesTabs` says whether a pane can hold a new tab
     /// (its strip shows the New Tab button).
-    public init?(_ target: LayoutDropTarget, takesTabs: (LayoutPaneID) -> Bool) {
+    public init?(_ target: CmuxNextLayout.DropTarget, takesTabs: (CmuxNextLayout.PaneID) -> Bool) {
         switch target {
         case .pane(let pane, .center):
             guard takesTabs(pane) else { return nil }

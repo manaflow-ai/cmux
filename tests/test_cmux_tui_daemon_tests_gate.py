@@ -367,6 +367,23 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         self.assertIn("cmux-tui-test-target.sh floor", step(jobs()["cmux-next-daemon-tests"], names[floor])["run"])
 
     @_fork_case("DaemonTestsDiskFloorTests")
+    def test_failed_restore_cannot_feed_or_publish_a_target(self) -> None:
+        daemon = jobs()["cmux-next-daemon-tests"]
+        restore = step(daemon, "Restore the cargo build from the CI cache bucket")
+        self.assertEqual(restore.get("id"), "r2-restore")
+        self.assertNotIn("continue-on-error", restore)
+        # The implicit success() guard must stop consumption after a failed restore.
+        for name in ("Whether the bucket's target landed", "Cache cargo build", "cargo test cmux_next_"):
+            condition = step(daemon, name)["if"]
+            for status in ("always()", "failure()", "cancelled()", "success()"):
+                self.assertNotIn(status, condition, name)
+        # A red test may still save a completed compile; a failed/skipped restore may not.
+        condition = step(daemon, "Save the cargo build to the CI cache bucket")["if"]
+        self.assertIn("steps.r2-restore.outcome == 'success'", condition)
+        self.assertIn("!cancelled()", condition)
+        self.assertNotIn("success()", condition)
+
+    @_fork_case("DaemonTestsDiskFloorTests")
     def test_rust_cache_is_only_the_fallback_for_a_bucket_miss(self) -> None:
         # It ran first on every run, failed its own unpack and was set aside by the bucket's hit: 1.5 min a run.
         daemon = jobs()["cmux-next-daemon-tests"]
@@ -376,11 +393,19 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         cache = names.index("Cache cargo build")
         self.assertLess(r2, probe)
         self.assertLess(probe, cache)
-        # Any fingerprint, not only a workspace crate's: a partial bucket save already holds the third-party
-        # crates rust-cache would bring (job 151104840387).
-        self.assertIn('compgen -G "cmux-tui/target/debug/.fingerprint/*"', daemon["steps"][probe]["run"])
-        self.assertNotIn("acpmux-*", daemon["steps"][probe]["run"])
+        # The stable overlay builds the daemon gate with --profile fast-test. Any fingerprint in that profile
+        # counts, including third-party-only output; an unrelated debug build cannot satisfy this job.
         self.assertIn("steps.r2-target.outputs.hit != 'true'", daemon["steps"][cache]["if"])
+        for profiles, expected in (((), False), (("debug",), False), (("fast-test",), True),
+                                   (("debug", "fast-test"), True)):
+            with self.subTest(profiles=profiles), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for profile in profiles:
+                    (root / "cmux-tui" / "target" / profile / ".fingerprint" / "serde-fixture").mkdir(parents=True)
+                output = root / "out"
+                subprocess.run(["bash", "-e", "-c", daemon["steps"][probe]["run"]], cwd=root,
+                               env=dict(os.environ, GITHUB_OUTPUT=str(output)), check=True, capture_output=True)
+                self.assertEqual(output.read_text(encoding="utf-8").strip(), f"hit={str(expected).lower()}")
 
 
 
