@@ -1,0 +1,32 @@
+name: one allocator proof (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/daemon-one-allocator-proof"]
+permissions:
+  contents: read
+concurrency:
+  group: one-allocator-proof
+  cancel-in-progress: true
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [fixed, today]
+    name: smoke ${{ matrix.arm }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: |
+          export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=0
+          [ "${{ matrix.arm }}" = today ] && sed -i 's/, features = \["override"\]//' cmux-tui/crates/cmux-tui/Cargo.toml cmux-tui/crates/cmux-tui-lib/Cargo.toml
+          git diff --stat
+          scripts/measure/infinite-items-linux.sh build-only musl=1 > "$RUNNER_TEMP/b.log" 2>&1 || { tail -80 "$RUNNER_TEMP/b.log"; exit 1; }
+          b="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$RUNNER_TEMP/b.log" | tail -1)"; ls -l "$b/cmux-tui" "$b/cmux-tui-host" "$b/acpmux"
+          mkdir "$RUNNER_TEMP/out"; cp "$b/cmux-tui" "$b/cmux-tui-host" "$b/acpmux" "$RUNNER_TEMP/out"; strip "$RUNNER_TEMP"/out/*; ls -l "$RUNNER_TEMP/out"
+          echo "host with mimalloc: $(MIMALLOC_SHOW_STATS=1 "$b/cmux-tui-host" --version 2>&1 | grep -c mimalloc || true)"
+          t=$SECONDS; r=0; cmux-tui/scripts/smoke-remote-release.sh "$b/cmux-tui" || r=$?; echo "SMOKE ${{ matrix.arm }} exit=$r seconds=$((SECONDS-t))"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "one-${{ matrix.arm }}", path: "${{ runner.temp }}/out", retention-days: 3 }
