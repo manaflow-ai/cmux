@@ -493,6 +493,9 @@ export class Bridge {
     return env.CMUX_CLOUD_V2_SIZE ? this.o.size : ((defaultMachineSize(env) as MachineSize | undefined) ?? this.o.size);
   }
 
+  /** The sessions whose past cmux was told to load (`hasPast`), until it asks. */
+  private pastAsked = new Set<string>();
+
   private async newSession(p: Json) {
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -523,6 +526,7 @@ export class Bridge {
       if (!loadsPastOf(p)) setTimeout(() => void this.replay(s, 0).catch((e) => this.log(`replay: ${(e as Error).message}`)), 0);
     }
     const past = moved && loadsPastOf(p) ? { acpmux: { hasPast: true } } : {};
+    if ("acpmux" in past) this.pastAsked.add(id);
     const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: { ...this.meta(s), ...past } };
     // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.
     if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
@@ -1260,8 +1264,9 @@ export class Bridge {
     const id = String(p.sessionId ?? "");
     const explicitChat = explicitChatOf(p);
     // cmux reopens its chats as it starts, before its own sign-in can be read: a chat opened in those seconds
-    // failed here, and cmux went on in a new session (see `rejoin`).
-    await this.auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
+    // failed here, and cmux went on in a new session (see `rejoin`). One this process just opened on a moved
+    // chat's thread has asked Cloud already, and somebody watches the move: it waits for nothing.
+    if (!this.pastAsked.delete(id)) await this.auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
     let s = this.sessions.get(id);
     if (!s) {
       let rec = this.store.get(id);

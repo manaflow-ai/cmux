@@ -215,6 +215,8 @@ test.skipIf(!BIN)(
 
     const up = await cli("move", "--session", local, "--on", "cloud");
     expect(up).toMatchObject({ code: 0, status: "moved", place: "cloud" });
+    // Nobody is signed in here: the chat's past must not wait for a sign-in (25 s) that a load at cmux's start waits for.
+    expect(up.steps.find((s: { step: string }) => s.step === "show_in_cloud_chat").ms).toBeLessThan(15_000);
     const cloud = up.cloudSession as string;
     page.events.length = 0;
     const attached = await page.request<{ events: Event[] }>("_acpmux/attach", { sessionId: cloud, eventStream: true });
