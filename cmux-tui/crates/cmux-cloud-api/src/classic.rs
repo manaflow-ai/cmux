@@ -20,6 +20,12 @@
 //! - `snapshot`: `POST /api/vm/{id}/snapshot` (300 s) with `{name?}`, keyed. Answers `{snapshotId}`.
 //! - `restart`: `POST /api/vm/{id}/restart` (180 s). Answers `{}`.
 //! - `stats`: `GET /api/vm/{id}/stats` (20 s). Answers the VM's gauges as classic does.
+//! - `usage`: `GET /api/coderouter/vm-usage/team` (15 s). Answers `{periodDays, machines: [{id,
+//!   totalTokens, apiEquivalentUsd}]}`: what each VM's agents used in the last days ([`usage`]).
+//! - `invite`: `POST /api/teams/{team_id}/invitations` (30 s) with `{emails, role}` (`member` or
+//!   `admin`). Answers `{failed: [email]}`, the addresses it could not ask.
+//! - `invite_link`: `POST /api/teams/{team_id}/links` (30 s): a link that joins as a member for 7
+//!   days. Answers `{url}`.
 //! - `resize`: `POST /api/vm/{id}/resize` (300 s) with the one or more of `{cpu, memoryMb, storageMb}`
 //!   the caller names (`args.cpu`, `memory_mb`, `storage_mb`). Answers the gauges after it.
 //! - `network`: `GET /api/vm/{id}/network` (20 s), or `PUT` (60 s) when `args.policy` is an object.
@@ -69,9 +75,12 @@ pub(crate) const DAEMON_INCOMPATIBLE: &str = "cloud.classic.daemon_incompatible"
 const CAPABILITIES: [&str; 1] = ["wireguard-hub"];
 
 /// What a listed VM carries beyond its row, passed on as classic answers it: the address to copy, the
-/// image's kind, the verbs its provider honors, its agents' update setting and its size.
-const DETAILS: [&str; 7] = [
+/// image and its kind, who made it, the verbs its provider honors, its agents' update setting and
+/// its size.
+const DETAILS: [&str; 9] = [
     "address",
+    "image",
+    "createdBy",
     "kind",
     "capabilities",
     "agentUpdates",
@@ -95,7 +104,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
         }
         "rename" => {
             let segments = ["api", "vm", vm_id(args)?];
-            let body = json!({ "displayName": text(args, "name")?.trim() });
+            let body = json!({ "displayName": args.get("name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()) });
             send(http, Method::PATCH, &segments, Some(body), 20).await?;
             Ok(json!({}))
         }
@@ -131,6 +140,26 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             let segments = ["api", "vm", vm_id(args)?, "restart"];
             send(http, Method::POST, &segments, Some(json!({})), 180).await?;
             Ok(json!({}))
+        }
+        "usage" => {
+            let segments = ["api", "coderouter", "vm-usage", "team"];
+            let answer = send(http, Method::GET, &segments, None, 15).await?;
+            Ok(usage(&answer))
+        }
+        "invite" => {
+            let role = if text(args, "role")? == "admin" { "admin" } else { "member" };
+            let body = json!({ "emails": args.get("emails"), "role": role });
+            let segments = ["api", "teams", team_id(args)?, "invitations"];
+            let answer = send(http, Method::POST, &segments, Some(body), 30).await?;
+            let failed = answer.get("failed").and_then(Value::as_array);
+            let emails = failed.into_iter().flatten().filter_map(|row| row.get("email"));
+            Ok(json!({ "failed": emails.collect::<Vec<_>>() }))
+        }
+        "invite_link" => {
+            let body = json!({ "expiresInDays": 7, "maxUses": null });
+            let segments = ["api", "teams", team_id(args)?, "links"];
+            let answer = send(http, Method::POST, &segments, Some(body), 30).await?;
+            Ok(json!({ "url": answer.get("url") }))
         }
         "stats" => send(http, Method::GET, &["api", "vm", vm_id(args)?, "stats"], None, 20).await,
         "resize" => {
@@ -195,7 +224,7 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
 }
 
 async fn list(http: &Http) -> Result<Value, Failure> {
-    let answer = send(http, Method::GET, &["api", "vm"], None, 15).await?;
+    let answer = send(http, Method::GET, &["api", "vm"], None, 25).await?;
     let vms = answer
         .get("vms")
         .and_then(Value::as_array)
@@ -290,6 +319,21 @@ pub(crate) fn row(vm: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// What each listed VM's agents used, by the id `list` answers for it; none while classic has no
+/// reading, which is not the same as a reading of zero.
+pub(crate) fn usage(answer: &Value) -> Value {
+    let ready = answer.get("kind").and_then(Value::as_str) == Some("ready");
+    let machines = answer.get("machines").and_then(Value::as_array).filter(|_| ready);
+    let rows = machines.into_iter().flatten().filter_map(|machine| {
+        let id = machine.get("providerVmId")?.as_str().filter(|id| !id.is_empty())?;
+        let field = |name: &str| machine.pointer(&format!("/totals/{name}")).cloned();
+        Some(json!({ "id": id, "totalTokens": field("totalTokens")?,
+            "apiEquivalentUsd": field("apiEquivalentUsd")? }))
+    });
+    json!({ "periodDays": answer.get("periodDays").cloned().unwrap_or(json!(30)),
+        "machines": rows.collect::<Vec<_>>() })
+}
+
 /// The composer's stage (`CloudMachineStage` in webviews cloudMachines.ts) for classic's status
 /// word; none for a VM that is gone or going.
 pub(crate) fn stage(status: &str) -> Option<&'static str> {
@@ -381,12 +425,21 @@ async fn enroll(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure
 
 /// A VM id as classic makes them: letters, digits, `_` and `-`, so it is one path segment.
 fn vm_id(args: &Map<String, Value>) -> Result<&str, Failure> {
-    let id = text(args, "id")?.trim();
+    id(args, "id", "the call needs a classic VM id")
+}
+
+fn team_id(args: &Map<String, Value>) -> Result<&str, Failure> {
+    id(args, "team_id", "the call needs a team id")
+}
+
+/// The id at `key`, safe as one path segment.
+fn id<'a>(args: &'a Map<String, Value>, key: &str, missing: &str) -> Result<&'a str, Failure> {
+    let id = text(args, key)?.trim();
     let ok = !id.is_empty()
         && id.len() <= 128
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     if !ok {
-        return Err(Failure::Transport("the call needs a classic VM id".into()));
+        return Err(Failure::Transport(missing.into()));
     }
     Ok(id)
 }
