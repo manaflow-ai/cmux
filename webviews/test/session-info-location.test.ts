@@ -70,9 +70,11 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
       expect(await add.count()).toBe(0);
       await search.waitFor({ state: "hidden", timeout: 5000 });
       const editor = page.locator(COMPOSER_EDITOR);
+      const settleEditor = () =>
+        page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await editor.click();
+      await settleEditor();
       await page.keyboard.type("unsent draft");
-      await page.keyboard.press("Shift+ArrowLeft");
       const field = await editor.elementHandle();
       const reply = await page.locator(TRANSCRIPT_ROW).filter({ hasText: "Answer 1:" }).elementHandle();
       const checkDraft = async (draft: string) => {
@@ -81,14 +83,80 @@ await requireBrowserLane("session-info-location.test.ts", async () => {
         expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(draft.at(-1));
         expect(await reply.evaluate((node) => node.isConnected)).toBe(true);
       };
+      const selectLast = async (draft: string) => {
+        await page.keyboard.press("Shift+ArrowLeft");
+        await settleEditor();
+        await checkDraft(draft);
+      };
+      await selectLast("unsent draft");
       await observe("cloud");
       await checkDraft("unsent draft");
       expect(await add.getAttribute("aria-expanded")).toBe("false");
       await page.keyboard.type("!");
       expect(await field.evaluate((node) => node.textContent)).toBe("unsent draf!");
-      await page.keyboard.press("Shift+ArrowLeft");
+      await selectLast("unsent draf!");
       for (const place of ["local", "cloud"] as const) {
         await observe(place);
+        await checkDraft("unsent draf!");
+      }
+      // Hold a wake across the panel's list refresh. The other machine has the same name.
+      const report = await page.evaluateHandle(async () => {
+        const url = "/cloudMachines.ts";
+        const machines = (await import(
+          /* @vite-ignore */ url
+        )) as typeof import("../src/agent-session/acpmux/cloudMachines");
+        let stage = "paused";
+        let wake: ReturnType<typeof Promise.withResolvers<void>>;
+        machines.routeCloudMachines(async (method) => {
+          if (method === "cloudMachine.resume") {
+            wake = Promise.withResolvers<void>();
+            return wake.promise;
+          }
+          return {
+            signedIn: true,
+            loaded: true,
+            machines: [
+              { id: "m2", name: "Studio", stage: "ready" },
+              { id: "m1", name: "Studio", stage },
+            ],
+          };
+        });
+        return async (next: string) => {
+          if (next === "success") {
+            stage = "ready";
+            return wake.resolve();
+          }
+          if (next === "refusal") return wake.reject(new Error("wake refused"));
+          stage = next;
+          await machines.refreshCloudMachines();
+          if (stage === "ready") wake.reject(new Error("late wake refusal"));
+        };
+      });
+      const listed = async (stage: string, word: string) => {
+        await report.evaluate((refresh, next) => refresh(next), stage);
+        await card.getByText(word, { exact: true }).waitFor({ timeout: 3000 });
+      };
+      await listed("paused", "Asleep");
+      const wake = card.getByRole("button", { name: "Wake machine" });
+      const startWake = async () => {
+        await wake.click();
+        await editor.click();
+        await settleEditor();
+        await page.keyboard.press("End");
+        await selectLast("unsent draf!");
+      };
+      await startWake();
+      await listed("paused", "Waking");
+      expect(await wake.count()).toBe(0);
+      await listed("booting", "Waking");
+      await listed("failed", "Failed");
+      await listed("ready", "Awake");
+      await checkDraft("unsent draf!");
+      for (const outcome of ["success", "refusal"]) {
+        await listed("paused", "Asleep");
+        await startWake();
+        await listed("requesting", "Waking");
+        await listed(outcome, outcome === "success" ? "Awake" : "Failed");
         await checkDraft("unsent draf!");
       }
       expect(pane.prompts).toHaveLength(0);

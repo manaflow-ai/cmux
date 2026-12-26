@@ -7,6 +7,7 @@
 // or any kind of connectivity."
 import { useSyncExternalStore } from "react";
 import { environmentReady, type Environment } from "./environments";
+import { machineWakePending } from "./machineCardModel";
 import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
@@ -219,6 +220,9 @@ const listeners = new Set<() => void>();
 let inFlight: Promise<void> | undefined;
 /// Bumped by a reset: a reply to a read asked before it is dropped.
 let generation = 0;
+// Keep the page's wake separate from the host's list. A cached pause can be returned
+// several times before the host answers the click.
+const waking = new Map<string, { afterRead: number; done: Promise<void> }>();
 
 function sameCloudMachineSize(a: CloudMachineSize | undefined, b: CloudMachineSize | undefined): boolean {
   return a === b || (!!a && !!b && a.cpu === b.cpu && a.memoryMb === b.memoryMb && a.diskMb === b.diskMb);
@@ -375,6 +379,11 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
           : answered;
       if (current()) {
         const list = cloudMachinesFromReply(reply);
+        for (const [id, wake] of waking) {
+          const row = list.find((machine) => machine.id === id);
+          if (turn > wake.afterRead && !machineWakePending(row?.stage)) waking.delete(id);
+          else if (row?.stage === "paused") row.stage = "requesting";
+        }
         publishAccount(signedIn);
         const answer = reply as { team?: unknown; teams?: unknown } | null | undefined;
         publishTeam(signedIn ? activeTeamFromReply(answer?.team, answer?.teams) : undefined);
@@ -391,6 +400,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
     (error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === "native.not_connected") return UNKNOWN_PLAN;
       if (current()) {
+        waking.clear();
         rereadUnknownPlan(call, false);
         publishAccount(undefined);
         publishTeam(undefined);
@@ -466,6 +476,7 @@ export const CLOUD_TEAM_CHANGE_EVENT = "cmux-cloud-team-change";
 export function followCloudTeamChange(call: Call = cloudMachinesHost, target: EventTarget = window): () => void {
   const changed = () => {
     generation += 1;
+    waking.clear();
     inFlight = undefined;
     cancelPlanReread();
     planRereads = 0;
@@ -487,24 +498,34 @@ if (typeof window !== "undefined") followCloudTeamChange();
 /// reads the list again so its new stage shows; a resume shows as starting at once.
 export function runCloudMachine(machine: CloudMachine, call: Call = cloudMachinesHost): Promise<void> {
   const method = cloudMachineAction(machine) === "resume" ? "cloudMachine.resume" : "cloudMachine.open";
-  // A resume shows at once: the paused row reads Starting… while the app wakes the machine, not
-  // Paused · Resume until the next read (a second pick would ask again).
-  if (method === "cloudMachine.resume")
-    publish(machines.map((other) => (other.id === machine.id ? { ...other, stage: "requesting" } : other)));
+  const resume = method === "cloudMachine.resume";
+  const pending = waking.get(machine.id);
+  if (resume && pending) return pending.done;
+  const asked = generation;
   // A list read already in flight was asked before the action: wait it out, then read again. A
   // refused action shows as Couldn't start (the list would only say Paused again), so a pick that
   // waits on the machine stops waiting instead of reading Starting… for ever.
   let refused = false;
-  return call(method, { id: machine.id })
+  const done: Promise<void> = call(method, { id: machine.id })
     .catch(() => {
       refused = true;
     })
     .then(() => inFlight)
-    .then(() =>
-      refused
+    .then(() => {
+      if (asked !== generation) return;
+      if (resume) {
+        if (waking.get(machine.id)?.done !== done) return;
+        waking.delete(machine.id);
+      }
+      return refused
         ? publish(machines.map((other) => (other.id === machine.id ? { ...other, stage: "failed" } : other)))
-        : refreshCloudMachines(call),
-    );
+        : refreshCloudMachines(call);
+    });
+  if (resume) {
+    waking.set(machine.id, { afterRead: readTurn, done });
+    publish(machines.map((other) => (other.id === machine.id ? { ...other, stage: "requesting" } : other)));
+  }
+  return done;
 }
 
 /// What a fresh read said of a kept row's machine (freshCloudMachine): listed (act on it as listed), the
@@ -589,6 +610,7 @@ const snapshot = () => machines;
 /// Tests: the list as if the app answered `next`; a read still in flight changes nothing after.
 export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
+  waking.clear();
   inFlight = undefined;
   resetPlanRereadForTest();
   publishAccount(undefined);
@@ -658,6 +680,7 @@ export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
 /// Tests: a new page starts with no account verdict, regardless of persisted data from older versions.
 export function reloadCloudAccountForTest(): void {
   generation += 1;
+  waking.clear();
   inFlight = undefined;
   resetPlanRereadForTest();
   publishAccount(undefined);

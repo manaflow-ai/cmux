@@ -397,7 +397,7 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
 // https://github.com/manaflow-ai/cmux/issues/76198: Session Info read Waking for a chat whose machine ran. The control
 // plane's thread statuses are starting, ready, working, idle and error (protocol ThreadInfo); ready and working were
 // unknown here, and a start's stage outlived the start.
-test("a v2 machine's state follows the thread's real statuses: ready, working and idle are awake, never Waking", () => {
+test("a v2 machine's state ignores a leftover start stage once the thread is ready", () => {
   expect(cloudV2Stage({ status: "ready" })).toBe("ready");
   expect(cloudV2Stage({ status: "working" })).toBe("ready");
   expect(cloudV2Stage({ status: "idle" })).toBe("ready");
@@ -415,6 +415,15 @@ test("a v2 machine's state follows the thread's real statuses: ready, working an
   expect(cloudV2Stage({ status: "idle" }, "paused")).toBe("paused");
   expect(cloudV2Stage({ status: "working" }, "paused")).toBe("ready");
   expect(cloudV2Stage(undefined, "paused")).toBe("paused");
+});
+
+test("a listed machine can be waking or failed while its chat has no new activity", () => {
+  for (const stage of ["requesting", "resuming", "creating", "booting", "connecting", "failed"]) {
+    expect(cloudV2Stage({ status: "idle" }, stage)).toBe(stage);
+    expect(cloudV2Stage({ status: "ready" }, stage)).toBe(stage);
+    expect(cloudV2Stage({ status: "working" }, stage)).toBe("ready");
+  }
+  expect(cloudV2Stage({ status: "idle" }, "unknown")).toBe("ready");
 });
 
 test("a v2 chat's machine is named by the account's list: its real name and state, its size from the bridge", () => {
