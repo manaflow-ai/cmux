@@ -1,3 +1,4 @@
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
@@ -33,6 +34,8 @@ final class SSHMachineSession {
     let daemon: DaemonService
     @ObservationIgnored let link: SSHMachineLink
     @ObservationIgnored let emptyWorkspaces: EmptyWorkspaceRepair
+    /// Its app's own sidebar arrangement, nil for a machine whose session no app owns (``SSHHost/attachesToAnApp``).
+    @ObservationIgnored let arrangement: SidebarDocMirror?
     /// The link's gate status (`SSHConnectionMachine`), mirrored from the actor.
     var linkStatus: SSHConnectionMachine.Status = .offline
     /// The install step in progress, for the header's detail.
@@ -82,11 +85,13 @@ final class SSHMachineSession {
          machineID: String? = nil, mainWork: MainWorkScheduler) {
         self.host = host
         self.machineID = machineID ?? host.machineID
-        daemon = DaemonService(machineID: self.machineID, echoesPlacementShift: true, mainWork: mainWork)
+        daemon = DaemonService(machineID: self.machineID, servesAnotherApp: host.attachesToAnApp, echoesPlacementShift: true, mainWork: mainWork)
         // The actor reports each status change; only the latest matters.
         let (statuses, continuation) = AsyncStream.makeStream(of: SSHConnectionMachine.Status.self, bufferingPolicy: .bufferingNewest(8))
         link = SSHMachineLink(host: host, binary: binary, paths: paths, environment: environment) { continuation.yield($0) }
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
+        if host.attachesToAnApp { emptyWorkspaces.keepsEmpty = { _ in true } }
+        arrangement = host.attachesToAnApp ? SidebarDocMirror(of: daemon.store, connection: { [weak daemon] in daemon?.connection }) : nil
         statusTask = Task { [weak self] in
             for await status in statuses { self?.linkStatusChanged(status) }
         }
@@ -131,6 +136,7 @@ final class SSHMachineSession {
         disconnect(keepAutoConnect: true)
         statusTask?.cancel()
         startupTask?.cancel()
+        arrangement?.close()
     }
 
     private func linkStatusChanged(_ status: SSHConnectionMachine.Status) {

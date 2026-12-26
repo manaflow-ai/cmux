@@ -26,6 +26,9 @@ public typealias DaemonCommandBody = @Sendable (isolated DaemonConnection) async
 public final class DaemonService {
     /// `local`, or the Cloud machine id (`vm-…`).
     public let machineID: String
+    /// Whether a cmux app on that machine owns this session (an SSH machine's `cmux-app`): the app there repairs,
+    /// sizes and arranges its workspaces, so this app leaves them as they are until the person acts on one.
+    public let servesAnotherApp: Bool
     /// Its connections echo `placement-shift-v1` (this build orders sidebar rows from the
     /// sidebar document; ``DaemonConnectionConfiguration/echoesPlacementShift``).
     let echoesPlacementShift: Bool
@@ -123,12 +126,14 @@ public final class DaemonService {
 
     /// - Parameters:
     ///   - machineID: `local`, or the remote machine's id.
+    ///   - servesAnotherApp: A cmux app on that machine owns the session.
     ///   - echoesPlacementShift: The App passes true (it orders sidebar rows from the document); tests leave it off.
     ///   - mainWork: The app's main-thread scheduler (``MainWorkScheduler``), built at its composition
     ///     root and passed by init; a remote machine's service gets the same one (one main thread, one
     ///     budget). The service keeps only the batcher it builds on it (a test passes one it ticks by hand).
-    public init(machineID: String = "local", echoesPlacementShift: Bool = false, mainWork: MainWorkScheduler) {
+    public init(machineID: String = "local", servesAnotherApp: Bool = false, echoesPlacementShift: Bool = false, mainWork: MainWorkScheduler) {
         self.machineID = machineID
+        self.servesAnotherApp = servesAnotherApp
         self.echoesPlacementShift = echoesPlacementShift
         // Each batch is a recorded frame task of `daemon.store.drain` (main-thread-scheduling.md G4).
         drainScheduler = FrameBatcher(owner: "daemon.store.drain", frameOn: mainWork)

@@ -43,6 +43,8 @@ struct SSHAppMachineTests {
         #expect(machines.daemons(for: .show).map(\.machineID) == both)
         #expect(machines.daemon(machine: ssh.machineID) === ssh.daemon)
         #expect(ssh.daemon.takesAutomaticChanges == !session.another)
+        #expect(ssh.daemon.isAnotherMac == session.another, "its terminals keep the size they have there")
+        #expect((machines.arrangement(ssh.machineID) != nil) == session.another, "its rows list as they do there")
         #expect(ssh.emptyWorkspaces.keepsEmpty(WorkspaceKey(rawValue: "there")) == session.another)
         #expect(DaemonClosedHistory.reopenMachines(machines, shown: here).map(\.machineID) == (session.another ? own : both))
         #expect(DaemonClosedHistory.reopenMachines(machines, shown: there).map(\.machineID) == both)

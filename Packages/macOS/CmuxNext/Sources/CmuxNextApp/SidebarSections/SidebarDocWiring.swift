@@ -18,7 +18,7 @@ extension SidebarDocument {
         guard let shown = store?.shown, let session = daemon.store.registryID else { return nil }
         let listed = WindowProfiles.workspaces(of: daemon, in: room, machines: machines)
         // Another of the person's Macs lists as it does there.
-        if let own = machines.server(daemon.machineID)?.arrangement?.sections(listed) { return own }
+        if let own = machines.arrangement(daemon.machineID)?.sections(listed) { return own }
         return docSections.sections(shown, session: session, workspaces: listed,
                                     room: self.room(room.rawValue), spaces: spaces, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
@@ -88,7 +88,7 @@ extension SidebarDocument {
 
     /// Every workspace of `daemon` in the document's order (window membership order), whatever its room; nil off the document path.
     func orderedIDs(of daemon: DaemonService, machines: MachineRegistry) -> [String]? {
-        if isActive, let own = machines.server(daemon.machineID)?.arrangement?.sections(daemon.store.workspaces) {
+        if isActive, let own = machines.arrangement(daemon.machineID)?.sections(daemon.store.workspaces) {
             return own.flatMap(\.workspaces).map(\.id)
         }
         return docSections.orderedIDs(of: daemon.store, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
@@ -107,7 +107,7 @@ extension SidebarDocument {
     /// A fold, or a change of another Mac's own arrangement: whether `intent` was one of these; it is then done.
     func handleFold(_ intent: SidebarIntent, bridge: SidebarBridge) -> Bool {
         let services = bridge.services
-        switch SidebarDocMirror.decide(intent, macs: services.machines.servers(for: .show).compactMap { mac in mac.arrangement.map { (mac.machineID, mac.daemon.store, $0) } }) {
+        switch SidebarDocMirror.decide(intent, macs: services.machines.remoteDaemons(for: .show).compactMap { mac in services.machines.arrangement(mac.machineID).map { (mac.machineID, mac.store, $0) } }) {
         case .none: break
         case .fold(let group):
             bridge.rows.edits.foldShown(group, collapsed: bridge.model.group(group)?.isCollapsed != true)

@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -67,7 +68,7 @@ final class MachineRegistry {
     var allWorkspaces: [(WorkspaceModel, DaemonService)] { allWorkspaces(for: .act) }
 
     func daemons(for use: MachineUse) -> [DaemonService] { [local] + remoteDaemons(for: use) }
-    func remoteDaemons(for use: MachineUse) -> [DaemonService] { ssh.map(\.daemon) + servers(for: use).map(\.daemon) }
+    func remoteDaemons(for use: MachineUse) -> [DaemonService] { ssh.map(\.daemon).filter { use.reachesJoinedMac || !$0.isAnotherMac } + servers(for: use).map(\.daemon) }
     func servers(for use: MachineUse) -> [ServerMachineSession] { serverList.filter { use.reaches(machineID: $0.machineID) } }
     /// Every workspace, local first; another machine's private ones stay that machine's.
     func allWorkspaces(for use: MachineUse) -> [(WorkspaceModel, DaemonService)] {
@@ -78,9 +79,10 @@ final class MachineRegistry {
         ssh[key: machineID]
     }
 
-    func server(_ machineID: String) -> ServerMachineSession? {
-        serverList[key: machineID]
-    }
+    func server(_ machineID: String) -> ServerMachineSession? { serverList[key: machineID] }
+
+    /// Another Mac's own sidebar arrangement, nil for a machine this app arranges.
+    func arrangement(_ machineID: String) -> SidebarDocMirror? { sshSession(machineID)?.arrangement ?? server(machineID)?.arrangement }
 
     /// The machine's daemon even while its feature is turned off (its
     /// endpoint refuses); for routing that must not fall back to this Mac.
@@ -227,14 +229,7 @@ final class MachineRegistry {
 
 extension DaemonService {
     /// Whether this app may change something there that nobody asked for now (``MachineUse/act``).
-    var takesAutomaticChanges: Bool { MachineUse.act.reaches(machineID: machineID) }
-}
-
-/// An agent tab whose record names a machine other than the daemon whose tree lists it: its chat
-/// is not run, read or shown through that daemon (``MachineRegistry/agentDaemon(forTab:)``).
-nonisolated struct MachineRoutingRefusal: Error, Equatable {
-    /// The tab record's host.
-    let host: String
-    /// The machine whose tree lists the tab.
-    let machineID: String
+    var takesAutomaticChanges: Bool { !isAnotherMac }
+    /// Whether it is another of the person's Macs: joined to the account, or an SSH machine whose session its cmux app owns.
+    var isAnotherMac: Bool { servesAnotherApp || ServerReach.isJoinedMac(machineID: machineID) }
 }

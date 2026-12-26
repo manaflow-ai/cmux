@@ -63,13 +63,9 @@ final class ServerMachineSession {
             daemon = DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork)
         }
         emptyWorkspaces = link?.emptyWorkspaces ?? EmptyWorkspaceRepair(daemon: daemon)
-        guard reach.joinedMac != nil else {
-            arrangement = nil
-            return
-        }
         // Another Mac's own app shows these workspaces: it repairs or closes its emptied ones.
-        emptyWorkspaces.keepsEmpty = { _ in true }
-        arrangement = SidebarDocMirror(of: daemon.store, connection: { [weak daemon] in daemon?.connection })
+        if reach.joinedMac != nil { emptyWorkspaces.keepsEmpty = { _ in true } }
+        arrangement = reach.joinedMac == nil ? nil : SidebarDocMirror(of: daemon.store, connection: { [weak daemon] in daemon?.connection })
     }
 
     /// Starts connecting; never blocks: an offline server shows its state in
