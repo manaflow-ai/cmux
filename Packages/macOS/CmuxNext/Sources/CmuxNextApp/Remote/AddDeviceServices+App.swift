@@ -77,6 +77,16 @@ extension DeviceDirectory {
     }
 }
 
+extension PairingTicketsModel {
+    static func app(_ services: AppServices) -> PairingTicketsModel {
+        let session = AcpmuxPersonSession()
+        return PairingTicketsModel(services: PairingTicketsServices(call: { [weak services] method, params in
+            guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
+            return await session.call(environment, method: method, params: params, enrolling: true)
+        }, copyConcealed: AddDeviceServices.app(services).copyConcealed, revoked: { [weak services] in await services?.devices.refresh() }))
+    }
+}
+
 /// The one-line join in the app (Add Device's default way): each call is one short run of the bundled
 /// `cmux` CLI (`machine add|list|doctor`), handed the signed-in account's cmux access token on stdin
 /// (`--cloud-token-stdin`), never in argv, the environment or a log. The card shows the app's own
