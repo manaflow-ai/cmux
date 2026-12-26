@@ -44,6 +44,7 @@ jobs:
             /.github/scripts/public_release_prepare.py
             /.github/scripts/public_release_tag.py
             /.github/scripts/sync_reviewed_release_producers.py
+            /scripts/ci/gh_budget_wait.sh
 
       - name: Checkout main for allowlist update
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -76,6 +77,10 @@ jobs:
           SYNC_BRANCH: chore/sync-reviewed-release-producers
         run: |
           set -euo pipefail
+          # The shared installation token can be exhausted by concurrent release jobs. Keep this
+          # publish step from turning a successful branch push into a red workflow while GitHub
+          # waits for the hourly budget reset.
+          bash scripts/ci/gh_budget_wait.sh --install --job-minutes 10
           title=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))['title'])" "$META_FILE")
           body_file="${RUNNER_TEMP}/reviewed-producer-pr-body.md"
           python3 -c "import json, sys; open(sys.argv[2], 'w', encoding='utf-8').write(json.load(open(sys.argv[1]))['body'])" "$META_FILE" "$body_file"
