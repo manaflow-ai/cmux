@@ -12,6 +12,7 @@ they are.
 from __future__ import annotations
 
 import importlib.util
+import io
 from pathlib import Path
 import sys
 import unittest
@@ -345,6 +346,91 @@ class CompileErrorTests(unittest.TestCase):
                 killed = f"2026-12-01T17:23:23.2679000Z {message}\n"
                 self.assertEqual(self._main(COMPILE_LOG + interrupted_header + killed),
                                  ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+
+def gate(job_id, conclusion, step=None, status="completed"):
+    """The daemon gate's job; STEP is what its test step ended with."""
+    return {"id": job_id, "name": "cmux_next_ daemon tests", "status": status, "conclusion": conclusion,
+            "steps": [{"name": "cargo test cmux_next_", "conclusion": step}] if step else []}
+
+
+class GateWithoutResultTests(unittest.TestCase):
+    """2026-12-24: runs 51525616646, 51577525231 and 51691423636 were refused for low disk before any test and 51598997100
+    was cancelled. Each was skipped as superseded, and nothing looked whether the newer push had tested anything."""
+
+    PUBLISHED = {"id": 7, "name": "publish tree-addressed cmux-tui", "conclusion": "success"}
+    BASE = "https://api.github.com/repos/o/r/actions"
+
+    def main(self, gate_job, newer=(), code=0, preflight="success", **overrides):
+        """Run main() on run 100 with GATE_JOB; NEWER is the gate job of each newer push. Returns what it posted."""
+        jobs = [{**PREFLIGHT, "conclusion": preflight}, self.PUBLISHED, gate_job]
+        this = run(**{"id": 100, "workflow_id": 3, "head_sha": "a" * 40, **overrides})
+        runs = [{"id": 101 + i, "head_sha": f"{i:040x}"} for i in range(len(newer))][::-1]
+        posts = []
+
+        def api(method, url, token):
+            if method == "POST":
+                posts.append(url.removeprefix(self.BASE))
+                return None
+            if "/annotations" in url:
+                return []
+            if "/workflows/3/runs" in url:
+                return {"workflow_runs": [*runs, this]}
+            if "/attempts/" in url or "/runs/100/jobs" in url:
+                return {"jobs": jobs}
+            for i, other in enumerate(newer):
+                if f"/runs/{101 + i}/jobs" in url:
+                    return {"jobs": [PREFLIGHT] + ([other] if other else [])}
+            return this
+
+        self.out = io.StringIO()
+        with patch.dict("os.environ", GH_TOKEN="test"), patch.object(retry, "_api", side_effect=api), \
+                patch.object(retry, "_log_text", lambda url, token: ""), patch("sys.stdout", self.out):
+            self.assertEqual(retry.main(["--repo", "o/r", "--run-id", "100"]), code, self.out.getvalue())
+        return posts
+
+    REFUSED = gate(9, "failure", "skipped")
+    CANCELLED = gate(9, "cancelled")
+    CUT = gate(9, "cancelled", "cancelled")
+
+    def test_a_gate_without_a_result_is_repeated_once(self):
+        for job in (self.REFUSED, self.CANCELLED, self.CUT):
+            for conclusion in ("failure", "cancelled"):
+                # A run cancelled before any runner took it is rerun whole already, at the newest commit.
+                whole = job is self.CANCELLED and conclusion == "cancelled"
+                with self.subTest(job=job, conclusion=conclusion):
+                    self.assertEqual(self.main(job, conclusion=conclusion),
+                                     ["/runs/100/rerun-failed-jobs" if whole else "/jobs/9/rerun"])
+
+    def test_a_second_run_without_a_result_is_red(self):
+        for attempt in (2, 3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.main(self.REFUSED, code=1, run_attempt=attempt), [])
+                self.assertIn("::error title=daemon gate without a result::", self.out.getvalue())
+
+    def test_a_newer_push_covers_it_only_with_a_result(self):
+        tested, red = gate(9, "success", "success"), gate(9, "failure", "failure")
+        marked, running = gate(9, "success", "skipped"), gate(9, None, status="in_progress")
+        for newer in ([tested], [red], [marked], [running], [self.REFUSED, None, tested]):
+            with self.subTest(covered_by=newer):
+                self.assertEqual(self.main(self.REFUSED, newer), [])
+        for newer in ([self.REFUSED], [self.CANCELLED, self.CUT], [gate(9, "skipped")], [None]):
+            with self.subTest(not_covered_by=newer):
+                self.assertEqual(self.main(self.REFUSED, newer), ["/jobs/9/rerun"])
+
+    def test_a_gate_with_a_result_is_left_alone(self):
+        for job in (gate(9, "failure", "failure"), gate(9, "success", "success"), gate(9, "skipped")):
+            with self.subTest(job=job):
+                self.assertEqual(self.main(job), [])
+
+    def test_a_gate_skipped_by_a_failed_preflight_is_repeated_with_it(self):
+        newer = [self.REFUSED]  # with no newer push the retry of failed jobs already covers it
+        self.assertEqual(self.main(gate(9, "skipped"), newer, preflight="failure"), ["/runs/100/rerun-failed-jobs"])
+
+    def test_only_feat_cmux_next_pushes(self):
+        for overrides in ({"head_branch": "lane/x"}, {"event": "workflow_dispatch"}):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(self.main(self.CANCELLED, conclusion="cancelled", **overrides), [])
 
 
 class RateLimitTests(unittest.TestCase):

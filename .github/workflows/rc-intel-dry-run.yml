@@ -15,8 +15,10 @@ name: RC Intel dry run
 # (cmux-rc-prepared-app-<variant>-<sha> artifacts). Nothing is signed, tagged, released, put on a feed or promoted.
 #
 # Two steps, chained by workflow_run (no runner waits on another build):
-#   dispatch: dispatch cmux-tui artifacts on feat-cmux-next with rc_dry=intel, which publishes the tip's universal
-#             cmux-tui tree (rc_dry builds its x86_64 slice, as rc-dry/** does).
+#   dispatch: dispatch cmux-tui artifacts on feat-cmux-next with rc_dry=intel and no_publish=true, which builds the
+#             tip's universal cmux-tui client (its x86_64 slice too, as rc-dry/** does) and publishes nothing. rc_dry
+#             alone publishes: a release prepare uses it. Until 2026-12-25 this workflow did too, and run 51724684039
+#             wrote files beside two real publishers of the same commit.
 #   build:    when that finishes green, dispatch nightly.yml with rc_dry=intel on the same ref. workflow_run carries
 #             no inputs, so build and verdict know the dry run's feat-cmux-next runs by the title rc_dry gives them
 #             ("... RC Intel dry run ..."); other feat-cmux-next runs are ignored, in a concurrency group of their own.
@@ -25,8 +27,8 @@ name: RC Intel dry run
 # dispatched cmux-tui runs only.
 #
 # dispatch refuses unless the overlay's decide.cjs (ci-infra/stable, or vars.CI_INFRA_PIN) reads RC_DRY and the
-# tip's nightly.yml and cmux-tui-artifacts.yml take rc_dry: an older decide would build the tip as a lane branch
-# (arm64 only), and an older cmux-tui-artifacts.yml would build no x86_64 slice.
+# tip's nightly.yml and cmux-tui-artifacts.yml take rc_dry and no_publish: an older decide would build the tip as a
+# lane branch (arm64 only), and an older cmux-tui-artifacts.yml would build no x86_64 slice, or publish.
 #
 # verdict: when either dry-run build finishes red, this workflow goes red with the failed jobs named, so a
 # broken Intel compile shows here every day.
@@ -153,6 +155,10 @@ jobs:
             echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha takes no rc_dry input. Nothing dispatched."
             exit 1
           fi
+          if ! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "!inputs.no_publish"; then
+            echo "::error title=RC dry run refused::cmux-tui-artifacts.yml at $sha takes no no_publish input, so the dry run would publish. Nothing dispatched."
+            exit 1
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Dispatch the commit's cmux-tui tree (cmux-tui artifacts on feat-cmux-next, rc_dry=intel)
         env:
@@ -160,8 +166,8 @@ jobs:
           GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           SHA: ${{ steps.move.outputs.sha }}
         run: |
-          gh workflow run cmux-tui-artifacts.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f daemon_tests=false -f rc_dry=intel
-          echo "RC dry run of $SHA: cmux-tui artifacts dispatched on $BRANCH (rc_dry=intel); nightly.yml follows when it passes" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run cmux-tui-artifacts.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f daemon_tests=false -f rc_dry=intel -f no_publish=true
+          echo "RC dry run of $SHA: cmux-tui artifacts dispatched on $BRANCH (rc_dry=intel, no_publish=true); nightly.yml follows when it passes" >> "$GITHUB_STEP_SUMMARY"
       - name: Read the cmux-bot budget after the dispatch
         if: always()
         continue-on-error: true
@@ -170,7 +176,7 @@ jobs:
           APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
         run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end rc-intel-dry-run/dispatch
 
-  # Holds only the cmux-bot App key to dispatch nightly.yml on the ref whose dry-run cmux-tui tree just published.
+  # Holds only the cmux-bot App key to dispatch nightly.yml on the ref whose dry-run cmux-tui client was just built.
   # By path, not name: a run's workflow_run.name is its run-name, so the RC dry run's cmux-tui build arrives as
   # 'cmux-tui artifacts (RC Intel dry run)' and a name match skipped this job (run 49114865697).
   build:
@@ -231,8 +237,8 @@ jobs:
         run: |
           set -euo pipefail
           # A dispatch builds the branch's tip, which can be past $SHA by now. That is fine: nightly.yml's
-          # resolve-tree-pending.sh takes the tip's cmux-tui tree by content key (the tree $SHA just published when
-          # the client paths did not change), else builds the tip's client set itself with its x86_64 slice. Skipping
+          # resolve-tree-pending.sh takes the tip's cmux-tui tree by content key when a real run has published it,
+          # else its bundle step builds both slices in the run; the dry run publishes no tree. Skipping
           # here when the tip was past $SHA meant a busy feat-cmux-next never reached the Intel nightly: no push run
           # builds an rc_dry tree, so no later cmux-tui build dispatched it either.
           now="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" -q .object.sha)"
@@ -241,7 +247,7 @@ jobs:
           else
             gh workflow run nightly.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f rc_dry=intel
           fi
-          echo "RC dry run dispatched on $BRANCH (nightly.yml) at its tip $now; cmux-tui tree published at $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "RC dry run dispatched on $BRANCH (nightly.yml) at its tip $now; cmux-tui client built, not published, at $SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Read the cmux-bot budget after the dispatch
         if: always()
         continue-on-error: true
