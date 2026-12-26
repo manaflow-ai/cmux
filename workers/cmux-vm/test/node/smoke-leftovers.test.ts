@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { clearLeftovers, LEFTOVER_MAX_DELETES, leftovers, madeBySmoke, type Machine } from "../../scripts/smoke-leftovers.ts";
 
@@ -50,6 +51,20 @@ describe("service smoke leftovers", () => {
     ]);
     expect(seen.filter((line) => line.startsWith("delete "))).toEqual([`delete ${id(1)}`, `delete ${id(2)}`]);
     expect(seen.join()).not.toContain("Someone");
+  });
+
+  it("goes on when a delete gets no answer", async () => {
+    const lines: Array<string> = [];
+    const deleted = await clearLeftovers([machine(1, 3), machine(2, 2)], async (vm) => { if (vm === id(1)) throw new Error("timed out"); return { status: 404, body: null }; }, { now, log: (line) => { lines.push(line); } });
+    expect(deleted).toBe(1);
+    expect(lines.join()).toContain("no answer");
+  });
+
+  it("runs in the smoke before the service create, which a full team refuses", () => {
+    const smoke = readFileSync(new URL("../../scripts/smoke.ts", import.meta.url), "utf8");
+    const cleared = smoke.indexOf("await clearLeftovers(");
+    expect(cleared).toBeGreaterThan(0);
+    expect(cleared).toBeLessThan(smoke.indexOf("displayName: `smoke chief ${runId}`"));
   });
 
   it("deletes nothing in an empty team", async () => {

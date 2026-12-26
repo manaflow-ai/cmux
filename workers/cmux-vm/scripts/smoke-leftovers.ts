@@ -45,9 +45,9 @@ export const clearLeftovers = async (
   log(`    leftovers to delete: ${old.length} (the smoke's own, older than ${hours(LEFTOVER_MIN_AGE_MS)}, at most ${LEFTOVER_MAX_DELETES} a run)`);
   let deleted = 0;
   for (const vm of old) {
-    const answer = await remove(vm.id);
+    const answer = await remove(vm.id).catch((error: unknown): Answer => ({ status: 0, body: String(error) }));
     if (answer.status === 204 || answer.status === 404) deleted += 1;
-    log(`    leftover ${vm.id}, ${hours(ageMs(vm, now))} old: ${answer.status}`);
+    log(`    leftover ${vm.id}, ${hours(ageMs(vm, now))} old: ${answer.status === 0 ? "no answer" : answer.status}`);
   }
   return deleted;
 };
