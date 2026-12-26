@@ -37,8 +37,9 @@ export interface LocalChats {
   /** Stops the chat's harness and keeps the chat. `interrupt`: end a running turn first. `cloud`: where it goes, so
    * nothing wakes it here meanwhile. */
   stop(sessionId: string, o?: { interrupt?: boolean; cloud?: CloudMark }): Promise<void>;
-  /** Says the stopped chat runs in this thread: nothing wakes it here until `resume`. False: the daemon is too old to know. */
-  inCloud?(sessionId: string, at: { chatId: string; threadId: string }): Promise<boolean>;
+  /** Says the stopped chat runs in this thread: nothing wakes it here until `resume`. False: the daemon is too old to
+   * know. `shownIn`: the chat here that shows the thread; a tab open on the stopped one goes on in it. */
+  inCloud?(sessionId: string, at: { chatId: string; threadId: string; shownIn?: string }): Promise<boolean>;
   /** What the daemon holds of a chat this computer's list does not name; undefined when it is not in Cloud. */
   whereInCloud?(sessionId: string): Promise<{ chatId?: string; threadId?: string } | undefined>;
   /** Starts the chat's harness again; it loads its own session, with what Cloud added. `force`: also while another
@@ -266,7 +267,7 @@ export class AcpmuxSocket implements LocalChats {
     return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
   }
 
-  async inCloud(sessionId: string, at: { chatId: string; threadId: string }) {
+  async inCloud(sessionId: string, at: { chatId: string; threadId: string; shownIn?: string }) {
     await this.dial();
     // An older daemon would only stop the chat, and it wakes there as before.
     if (!this.features.includes(IN_CLOUD_FEATURE)) return false;

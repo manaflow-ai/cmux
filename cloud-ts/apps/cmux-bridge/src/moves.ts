@@ -245,6 +245,7 @@ async function takeToCloud(d: MoveDeps, sessionId: string, o: MoveOpts): Promise
       cwd: chat.cwd,
       local: sessionId,
       session: before?.session,
+      ...(before?.shown ? { shown: before.shown } : {}),
       threadId: r.thread.id,
       policy,
       place: "cloud",
@@ -281,10 +282,10 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
 }
 
 /** Tells the agent daemon the moved chat runs in its thread now. One it does not hear is told at the next `holdMoved`. */
-async function hold(d: MoveDeps, entry: MoveEntry): Promise<void> {
+async function hold(d: MoveDeps, entry: MoveEntry, shownIn?: string): Promise<void> {
   if (!entry.local || !entry.threadId || !d.local.inCloud) return;
   try {
-    if (!(await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId }))) return;
+    if (!(await d.local.inCloud(entry.local, { chatId: entry.chatId, threadId: entry.threadId, ...(shownIn ? { shownIn } : {}) }))) return;
     const now = d.registry.find(entry.chatId) ?? entry;
     // Another process brought it home meanwhile: the hold came too late, so it is taken back.
     if (now.place === "local") await d.local.resume(entry.local);
@@ -409,6 +410,10 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
     if (entry?.place === "cloud") return out("already", entry);
     const moved = await toCloud(d, entry?.local ?? target, { interrupt: o.interrupt, policy: entry?.policy === "auto" ? undefined : "cloud" });
     const cloudSession = await show(d, moved.entry);
+    // A tab open on the chat goes on in its Cloud chat, as after the button. Only here: a move because this computer
+    // sleeps (AutoCloud) changes no tab.
+    const shownIn = cloudSession ?? moved.entry.shown;
+    if (shownIn) await hold(d, d.registry.find(moved.entry.chatId) ?? moved.entry, shownIn);
     return out("moved", moved.entry, { skipped: moved.skipped, ...(cloudSession ? { cloudSession } : {}) });
   }
   if (on === "local") {
