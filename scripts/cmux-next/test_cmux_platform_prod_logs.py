@@ -252,6 +252,24 @@ class GuardTests(unittest.TestCase):
         sweep = "machines.sweep.intent_refused"
         self.assertEqual(left(sweep, code="idempotency.conflict", refusals=3), {"code": "idempotency.conflict", "refusals": 3})
         self.assertEqual(left(sweep, code="Jane's", refusals=True), {"code": "other"})
+        tag = "t0123456789"
+        self.assertEqual(left(sweep, code="read.failed", left="unknown", refusals=1, team_tag=tag),
+                         {"code": "read.failed", "left": "unknown", "refusals": 1, "team_tag": tag})
+        ended = "machines.sweep.intent_ended"
+        self.assertTrue(logs.count_needle_ok(ended))
+        self.assertEqual(left(ended, code="none", left="deleted", refusals=0, team_tag=TEAM),
+                         {"code": "none", "left": "deleted"})
+        self.assertEqual(left(ended, code="none", left=VM), {"code": "none", "left": "other"})
+
+    def test_a_create_made_ahead_of_a_chat_reads_as_one_with_its_reason_and_team_tag(self):
+        msg, tag = "cloud.create.trace", "t0123456789"
+        rows = [event({"msg": msg, "kind": "chat_spare", "outcome": "failed", "why": "no_tenant", "team_tag": t})
+                for t in (tag, TEAM, "t0123456789ab", 7)]
+        for i, e in enumerate(rows):
+            e["$metadata"]["id"] = f"n{i}"
+        want = {"msg": msg, "kind": "chat_spare", "outcome": "failed", "why": "no_tenant"}
+        got = sorted(((r["log"], r["n"]) for r in logs.window_totals(rows, [msg])[1]), key=lambda r: r[1])
+        self.assertEqual(got, [({**want, "team_tag": tag}, 1), (want, 3)])
 
     def test_a_refused_create_leaves_as_fixed_words(self):
         def refused(**row):
@@ -887,6 +905,30 @@ class ProjectionTests(unittest.TestCase):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
 
+    def test_a_failed_alarm_and_a_large_lease_store_keep_their_code_and_counts_only(self):
+        counts = {"leases": 4986, "released": 3100, "failed": 6, "bound": 1880, "kib": 2047}
+        for line, kept in (
+            ({"msg": "machines.alarm.failed", "code": "value_too_big", "error": "Error: secret text", **counts},
+             {"code": "value_too_big", "error": True, **counts}),
+            ({"msg": "machines.lease.store_large", **counts}, counts),
+            ({"msg": "machines.lease.pruned", "leases": 2600}, {"leases": 2600}),
+            ({"msg": "machines.lease.store_large", "leases": "many", "kib": "x"}, {}),
+            ({"msg": "machines.lease.machine_deleted", "leases": 48, "unknown": 2, "left": 2508},
+             {"leases": 48, "unknown": 2, "left": 2508}),
+            ({"msg": "machines.lease.machine_deleted", "outcome": "failed", "error": "Error: secret text"},
+             {"outcome": "failed", "error": True}),
+            ({"msg": "machines.lease.rows", "outcome": "copying", "bound": 2558, "copied": 200, "left": 2358,
+              "differs": 1, "row_only": 0, "where": "alarm", "marked": True},
+             {"outcome": "copying", "bound": 2558, "copied": 200, "left": 2358, "differs": 1, "row_only": 0,
+              "where": "alarm", "marked": True}),
+            ({"msg": "machines.lease.rows_failed", "error": "Error: secret text"}, {"error": True}),
+            ({"msg": "machines.lease.machine_deleted", "unknown": "secret", "left": "secret"}, {}),
+        ):
+            with self.subTest(line=line):
+                row = logs.line(event({**line, "team": TEAM}))
+                self.assertEqual(row["log"], {"msg": line["msg"], "team": logs.base.tag(TEAM), **kept})
+                self.assertNotIn("secret", json.dumps(row))
+
     def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
         # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
         # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
@@ -1169,6 +1211,11 @@ class NeverBoundTests(unittest.TestCase):
         odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
         self.assertEqual(odd["log"]["op"], "other")
 
+    def test_a_refused_send_keeps_its_operation(self):
+        for op in ("read", "start", "resume", "stop"):
+            fields = {"msg": "mesh.send.refused", "code": "mesh.cloud_machine_scope", "op": op}
+            self.assertEqual(logs.line(event(fields))["log"], fields)
+
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
         cmux-platform#2507's create trace `kind` says who filled it. Only its fixed words are kept."""
@@ -1324,6 +1371,16 @@ class NeverBoundTests(unittest.TestCase):
                   "VM API: HTTP 503: ServiceUnavailable (database.ownership.record)"),
                  ("VM API: HTTP 503: ServiceUnavailable (secret tenant words)", "VM API: HTTP 503"),
                  ("VM API: HTTP 429: QuotaExceeded (rate) " + VM, "VM API: HTTP 429"),
+                 # vmapi/CloudProvider.ts vmApiError: a 409 keeps the platform's own fixed name for it, nothing else.
+                 ("VM API: HTTP 409: Conflict (a create under this key is still running)",
+                  "VM API: HTTP 409: Conflict (a create under this key is still running)"),
+                 ("VM API: HTTP 409: Conflict (no capacity for a new VM right now) " + VM,
+                  "VM API: HTTP 409: Conflict (no capacity for a new VM right now)"),
+                 ("VM API: HTTP 409: Conflict (this create's key was used elsewhere) (boot image img_secret still listed)",
+                  "VM API: HTTP 409: Conflict (this create's key was used elsewhere)"),
+                 ("VM API: HTTP 409: Conflict", "VM API: HTTP 409: Conflict"),
+                 ("VM API: HTTP 409: Conflict (secret tenant words)", "VM API: HTTP 409: Conflict"),
+                 ("VM API: HTTP 503: Conflict (this create was cancelled)", "VM API: HTTP 503"),
                  ("VM API: boot image img_secret-tenant-words is not listed yet",
                   "VM API: boot image is not listed yet"),
                  ("VM API network: unconfirmed mesh ACL apply", "VM API network: unconfirmed mesh ACL apply"),
@@ -1730,6 +1787,14 @@ class CountTests(unittest.TestCase):
                          [(False, 2, 139), (True, 1, 61)])
         self.assertNotIn(VM, json.dumps(rows))
 
+    def test_a_hub_call_that_is_tried_again_is_told_from_one_that_failed(self):
+        failed = {"msg": "mesh.hub.unavailable", "kind": "code_updated", "type": "error"}
+        lines = [event({**failed, "retried": True}), event({**failed, "retried": True}), event(failed)]
+        for i, e in enumerate(lines):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"mesh.hub.unavailable": (lines, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("retried", False), r["n"]) for r in rows), [(False, 1), (True, 2)])
+
     def test_a_wake_a_restart_cut_off_is_read_by_state_and_age(self):
         self.assertEqual(logs.window_needle(["cv2.wake.left"]), "cv2.wake.left")
         self.assertTrue(logs.count_needle_ok("cv2.wake.left"))
@@ -1740,6 +1805,18 @@ class CountTests(unittest.TestCase):
         _, rows = logs.count_totals({"cv2.wake.left": (left, 1, 0)}, 1)
         self.assertEqual(sorted((r.get("state", ""), r["n"], r["sums"]["age_s"]) for r in rows),
                          [("", 1, 1), ("pausing", 1, 7), ("resuming", 2, 172_804)])
+
+    def test_what_went_to_a_machine_again_is_counted_by_kind(self):
+        self.assertEqual(logs.window_needle(["cv2.chat.sent_again"]), "cv2.chat.sent_again")
+        self.assertTrue(logs.count_needle_ok("cv2.chat.sent_again"))
+        again = [event({"event": "cv2.chat.sent_again", "op": op, "sends": sends})
+                 for op, sends in (("session.prompt", 2), ("session.prompt", 3), ("session.start", 2), ("a person's words", 2))]
+        for i, e in enumerate(again):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"cv2.chat.sent_again": (again, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("op", ""), r["n"], r["sums"]["sends"]) for r in rows),
+                         [("", 1, 2), ("session.prompt", 2, 5), ("session.start", 1, 2)])
+        self.assertNotIn("words", json.dumps(rows))
 
     def test_a_failed_agent_install_says_where_and_never_the_machines_words(self):
         head = "cloud v2 bind: install exec exit"
@@ -1761,6 +1838,45 @@ class CountTests(unittest.TestCase):
         secret = row(f"{head} 7, trying again: anna@example.com token=abc\ncv2-install failed (exit 7) at line 3: hunter2 anna")
         self.assertEqual(secret, {"msg": head, "exit": 7, "at_line": 3, "step": "other", "why": "other"})
         self.assertIsNone(row(f"x {head} 1, trying again: no output"))
+
+    def test_a_refused_create_names_its_cause_by_code_only(self):
+        base = {"msg": "cloud.v2.create_refused", "for": "chat", "code": "cloud.capacity.unavailable", "retryable": True}
+        self.assertEqual(logs.create_refused(base), base)
+        for cause in ("cloud.provider.unavailable", "owner.unreachable", "unsaid", "TypeError"):
+            self.assertEqual(logs.create_refused({**base, "cause": cause}), {**base, "cause": cause})
+        for cause in ("host-7.example.net: down", "cloud.provider.unavailable: anna", 7, None):
+            self.assertEqual(logs.create_refused({**base, "cause": cause}), {**base, "cause": "other"})
+        self.assertEqual(logs.create_refused({**base, "code": "cloud_v2.boot_failed"})["code"], "cloud_v2.boot_failed")
+
+    def test_a_finished_agent_install_gives_its_times_and_a_slow_one_stands_alone(self):
+        head = "cloud v2 bind: wait"
+        def event(i, text):
+            return {"timestamp": 1_000 + i, "$metadata": {"id": str(i), "message": text}, "source": {"message": text}}
+        quick = head + "=40ms tries=1 exec=700ms running files=0ms agent=0ms unit=9ms"
+        slow = head + "=2100ms tries=3 exec=121300ms installed files=30ms agent=900ms unit=250ms"
+        self.assertEqual(logs.window_needle([head]), head)
+        self.assertTrue(logs.count_needle_ok(head))
+        self.assertEqual(logs.line(event(1, slow)).get("log"),
+                         {"msg": head, "did": "installed", "slow": True, "wait_ms": 2100, "tries": 3, "exec_ms": 121300,
+                          "files_ms": 30, "agent_ms": 900, "unit_ms": 250})
+        self.assertEqual(logs.line(event(2, head + "=5ms tries=1 exec=20ms unread")).get("log"),
+                         {"msg": head, "did": "unread", "slow": False, "wait_ms": 5, "tries": 1, "exec_ms": 20})
+        for other in (quick + " anna", "x " + quick, head + "=5ms tries=1 exec=20ms anna@example.com"):
+            self.assertIsNone(logs.line(event(3, other)).get("log"))
+        _, rows = logs.count_totals({head: ([event(4, quick), event(5, quick), event(6, slow)], 1, 0)}, 1)
+        self.assertEqual(sorted((r["slow"], r["n"], r["sums"]["exec_ms"]) for r in rows),
+                         [(False, 2, 1400), (True, 1, 121300)])
+
+    def test_every_word_a_count_takes_can_be_typed_as_a_needle(self):
+        # "cloud v2 bind: wait=" was listed, but the needle rule refuses "=", so every read of it stopped at once.
+        words = [*logs.COUNT_ROUTES, *logs.PLATFORM_MSGS, *logs.VM_EVENTS, *logs.SNAPSHOT_EVENTS, *logs.MACHINE_EVENTS,
+                 *logs.CENSUS_EVENTS, *logs.CV2_EVENTS, *logs.VM_MSGS, *logs.FORUM_ROWS,
+                 logs.INCLUDED_PAID, logs.TERM_BACK, logs.BIND_EXIT, logs.BIND_DONE]
+        self.assertTrue(all(logs.count_needle_ok(w) for w in words))
+        # Two older sentences hold a comma or a semicolon, which the input cannot carry; no new one may join them.
+        self.assertEqual({w for w in words if not logs.base.NEEDLE_OK.match(w)},
+                         {"machine create refused, falling back",
+                          "environment encryption configuration is invalid; secrets are refused"})
 
     def test_count_says_whose_plan_paid_included_calls_by_word_only(self):
         paid = "model route: included call paid by"
@@ -1786,6 +1902,40 @@ class CountTests(unittest.TestCase):
         self.assertEqual({r["paid_by"]: r["n"] for r in rows}, {"own": 2, "owner's": 1, "unknown": 1})
         self.assertEqual(head["per_needle"][paid], {"events": 4, "other_text": 2, "reads": 1, "chunks_cut": 0})
         self.assertEqual({k for r in rows for k in r}, {"day", "needle", "msg", "paid_by", "n"})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
+    def test_count_says_how_many_machines_used_up_their_unasked_hour(self):
+        used = "cloud.meter.unused_wake_limit"
+        self.assertEqual(logs.window_needle([used]), used)
+        self.assertTrue(logs.count_needle_ok(used))
+        evs = [event({"msg": used, "team": TEAM, "machine": VM, "limit_minutes": 60}) for _ in range(2)]
+        for i, e in enumerate(evs):
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + i, f"u{i}"
+        head, rows = logs.count_totals({used: (evs, 1, 0)}, 1)
+        self.assertEqual([(r["msg"], r["n"]) for r in rows], [(used, 2)])
+        self.assertEqual(head["distinct_teams"], {used: 1})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
+    def test_count_says_how_often_a_terminal_came_back_lacking_output(self):
+        # cloud-ts/test/term-again.test.ts holds the control plane to these sentences.
+        back = "terminal client back"
+        self.assertEqual(logs.window_needle([back]), back)
+        self.assertTrue(logs.count_needle_ok(back))
+
+        def said(behind, lost, word, eid, more=""):
+            e = {"timestamp": self.T0 + 5, "$metadata": {"id": eid}}
+            e["$metadata"]["message"] = f"{back}: {behind} bytes behind, {lost} lost in its dead connection, {word} sent again{more}"
+            return e
+        evs = [said(6, 6, "all", "a"), said(10, 4, "all", "b"), said(3, 0, "all", "c"),
+               said(2_097_153, 2_097_153, "not all", "d"),
+               # Any other word, or anything after it, is not our line: nothing of it leaves.
+               said(6, 6, TEAM, "e"), said(6, 6, "all", "f", f" {VM}"), said(6, 6, "all", "g", "\n")]
+        head, rows = logs.count_totals({back: (evs, 1, 0)}, 1)
+        self.assertEqual(sorted((r["dead"], r["whole"], r["n"], r["sums"]["behind"], r["sums"]["lost"]) for r in rows),
+                         [(False, True, 1, 3, 0), (True, False, 1, 2_097_153, 2_097_153), (True, True, 2, 16, 10)])
+        self.assertEqual(head["per_needle"][back], {"events": 4, "other_text": 3, "reads": 1, "chunks_cut": 0})
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
@@ -1835,6 +1985,95 @@ class CountTests(unittest.TestCase):
         self.assertEqual([r["e"] for r in rows], ["0p 19F 30i 14F 1f", "0p"])
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
+
+    def unasked(self, lines, without=""):
+        """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
+        told, woke = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger"
+        evs = []
+        for i, (minute, msg, team, machine, *kind) in enumerate(lines):
+            e = event({"msg": {"p": told, "i": woke}.get(msg, msg), "machine": machine, **({"team": team} if team else {}),
+                       **({"kind": kind[0]} if kind else {})}, status=200)
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"n{i}"
+            evs.append(e)
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "gaps", "needles": "gaps", "days": "2", "without_teams": without,
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.object(logs.time, "time", return_value=self.T0 / 1000 + 2 * 86_400), \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                self.assertEqual(logs.main(), 0)
+        finally:
+            os.unlink(path)
+        _, header, rows = up.call_args.args
+        return header, rows
+
+    def test_gaps_says_what_ran_beyond_the_free_hour_and_leaves_our_own_teams_out(self):
+        ours, theirs = "team_0000000000000000ours", "team_00000000000000theirs"
+        a, b, c, d = ("vm_0000000000000000000a", "vm_0000000000000000000b", "vm_0000000000000000000c",
+                      "vm_0000000000000000000d")
+        lines = [
+            # 50 and 40 minutes on one day: 30 beyond the hour.
+            (0, "p", theirs, a), (10, "i", theirs, a), (60, "p", theirs, a), (100, "i", theirs, a), (140, "p", theirs, a),
+            # A person's wake or reply ends it: 20 minutes, however long it then runs.
+            (0, "i", theirs, b), (20, "cloud.start.first_reply", theirs, b), (500, "i", theirs, b), (600, "p", theirs, b),
+            # Over midnight: the free hour ends at half past, so all beyond it is the next day's.
+            (1410, "i", theirs, c), (1530, "p", theirs, c),
+            # Ours; one line of it does not say whose it is.
+            (0, "i", ours, d), (300, "p", None, d)]
+        header, rows = self.unasked(lines, without=f"{ours}, {TEAM}")
+        self.assertEqual(header["unasked"], [
+            {"day": "2026-11-23", "whose": "unclear", "machines": 3, "awake_min": 140, "over_machines": 1, "over_teams": 1,
+             "over_min": 30},
+            {"day": "2026-11-24", "whose": "unclear", "machines": 1, "awake_min": 90, "over_machines": 1, "over_teams": 1,
+             "over_min": 60}])
+        self.assertEqual((header["without_teams"], header["events_left_out"], header["machines"], len(rows)), (2, 2, 3, 3))
+        whole, _ = self.unasked(lines)
+        self.assertEqual((whole["unasked"][0]["over_teams"], whole["unasked"][0]["over_min"]), (2, 270))
+        self.assertNotIn("without_teams", whole)
+        for leak in (ours, theirs, TEAM, a, d, *(logs.base.tag(x) for x in (ours, theirs, TEAM, a, d))):
+            self.assertNotIn(leak, json.dumps([header, rows, whole]))
+
+    def test_gaps_tells_a_persons_machine_from_a_spare_nobody_has(self):
+        team, made, took = "team_00000000000000theirs", "cloud.create.trace", "cloud.spare.claimed"
+        spare, taken, own, late = (f"vm_0000000000000000000{x}" for x in "abcd")
+        lines = [
+            (-600, made, team, spare, "spare"), (0, "i", team, spare), (90, "p", team, spare),
+            # 50 minutes as a spare. Taken at 100: the hour it used stays with it, so its person pays after 10 minutes.
+            (-600, made, team, taken, "spare"), (0, "i", team, taken), (50, "p", team, taken), (100, took, team, taken),
+            (130, "p", team, taken), (200, "i", team, taken), (230, "p", team, taken),
+            # Made for a person. A day after its first wake a new hour begins.
+            (-600, made, team, own, "person"), (0, "i", team, own), (70, "p", team, own),
+            (1445, "i", team, own), (1495, "p", team, own),
+            # Taken while it ran: from then on it is in use.
+            (-600, made, team, late, "spare"), (0, "i", team, late), (65, took, team, late), (300, "p", team, late)]
+        header, _ = self.unasked(lines)
+        by = {(r["day"][-2:], r["whose"]): (r["machines"], r["awake_min"], r["over_machines"], r["over_teams"], r["over_min"])
+              for r in header["unasked"]}
+        self.assertEqual(by, {("23", "spare"): (3, 205, 2, 1, 35), ("23", "person"): (2, 100, 2, 1, 30),
+                              ("24", "person"): (1, 50, 0, 0, 0)})
+
+    def test_a_count_leaves_our_own_teams_out_and_a_bad_team_is_never_echoed(self):
+        used = "cloud.meter.unused_wake_limit"
+        ours, theirs = "team_0000000000000000ours", "team_00000000000000theirs"
+        evs = [event({"msg": used, "team": t, "machine": m, "limit_minutes": 60})
+               for t, m in ((ours, VM), (theirs, "vm_other"), (theirs, "vm_third"))]
+        for i, e in enumerate(evs):
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + i, f"w{i}"
+        kept, left = logs.leave_out({used: (evs, 1, 0)}, logs.without_teams(ours))
+        head, rows = logs.count_totals(kept, 1)
+        self.assertEqual((left, rows[0]["n"], head["distinct_teams"]), (1, 2, {used: 1}))
+        for bad in ("team_x y", VM, "anna@example.com", ",".join(f"team_{i:020d}" for i in range(21))):
+            with self.assertRaises(SystemExit) as refused:
+                logs.without_teams(bad)
+            self.assertNotIn(bad, str(refused.exception))
 
     def test_gaps_fail_closed_on_identity_aliases_conflicts_and_bad_timestamps(self):
         def one(body, timestamp=self.T0):
@@ -1910,10 +2149,73 @@ class CountTests(unittest.TestCase):
         }, self.T0)
         self.assertEqual(hours, [
             {"hour": 0, "machines": 3, "pauses": 23, "inbound": 12, "rewoken": 10, "failed": 0,
+             "pause_failed": 0, "inbound_awake_s": 3240, "inbound_awake_p50_s": 30, "rewoken_awake_s": 270,
              "loop": 1, "loop_pauses": 12, "person_loop": 1, "person_loop_pauses": 10},
             {"hour": 1, "machines": 2, "pauses": 9, "inbound": 9, "rewoken": 0, "failed": 1,
+             "pause_failed": 0, "inbound_awake_s": 240, "inbound_awake_p50_s": 30, "rewoken_awake_s": 0,
              "loop": 0, "loop_pauses": 0, "person_loop": 0, "person_loop_pauses": 0}])
         self.assertEqual([r.get("told") for r in rows], [{"mac": 12, "other": 12}, {"none": 10}, {"none": 1}])
+
+    def test_gaps_counts_the_time_a_packet_kept_machines_awake_and_what_the_loop_was_before(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, refused = ("cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger",
+                               "cloud provider call failed")
+
+        def run(machines):
+            # Hour 0: one packet at 3000 s keeps each machine awake until 3900 s. Hour 1: paused every 60 s from then
+            # on, and each pause but the last is over after 10 s.
+            pauses = [ev(s, told, m, sockets=0) for m in machines for s in [2990, *(3900 + 60 * n for n in range(12))]]
+            wakes = [ev(s, woke, m, paused_for_ms=10_000) for m in machines
+                     for s in [3000, *(3910 + 60 * n for n in range(11))]]
+            failed = [ev(4000, refused, machines[0], op="pause", code="cloud.provider.unavailable"),
+                      ev(4001, refused, machines[0], op="create", code="cloud.provider.unavailable")]
+            return logs.gap_rows({told: (pauses, 1, 0), woke: (wakes, 1, 0), refused: (failed, 1, 0)}, self.T0)
+
+        _, rows, hours = run([f"vm_{n}" for n in range(5)])
+        got = [{k: h[k] for k in ("pauses", "pause_failed", "inbound_awake_s", "inbound_awake_p50_s", "loop", "crest")}
+               for h in hours]
+        self.assertEqual(got, [
+            {"pauses": 5, "pause_failed": 0, "inbound_awake_s": 5 * 600, "inbound_awake_p50_s": 900, "loop": 0,
+             "crest": {"machines": 5, "pauses": 5, "inbound": 5, "inbound_awake_s": 5 * 600, "loop": 0}},
+            {"pauses": 60, "pause_failed": 1, "inbound_awake_s": 5 * (300 + 11 * 50), "inbound_awake_p50_s": 50, "loop": 5,
+             "crest": {"machines": 5, "pauses": 60, "inbound": 55, "inbound_awake_s": 5 * (300 + 11 * 50), "loop": 5}}])
+        # Workers Logs leaves out an empty `by`; the count of sockets says nobody heard it.
+        self.assertEqual({json.dumps(r["told"]) for r in rows}, {'{"none": 13}'})
+        self.assertNotIn("f", rows[0]["e"])
+        # Four machines are too few to follow without telling the hours of one.
+        self.assertNotIn("crest", run([f"vm_{n}" for n in range(4)])[2][0])
+
+    def test_gaps_say_what_made_a_machine_and_why_it_was_paused_before_a_packet(self):
+        ids = iter(range(10_000))
+
+        def ev(s, msg, machine, **extra):
+            e = event({"msg": msg, "machine": machine, **extra}, status=200)
+            e["timestamp"] = self.T0 + s * 1000
+            e["$metadata"]["id"] = f"e{next(ids)}"
+            return e
+
+        told, woke, trace = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger", "cloud.create.trace"
+        per, rows, _ = logs.gap_rows({
+            told: ([ev(n, told, m) for n, m in enumerate(("vm_spare", "vm_person", "vm_older"))], 1, 0),
+            woke: ([ev(50, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(60, woke, "vm_spare", paused_for_ms=45_000, pause_reason="no_report"),
+                    ev(70, woke, "vm_spare", paused_for_ms=45_000, pause_reason="someone's words"),
+                    ev(80, woke, "vm_older", paused_for_ms=45_000, pause_reason="idle")], 1, 0),
+            # The spare's create ran twice, the second time after a claim (the log answers newest first); a machine
+            # that never paused is no row.
+            trace: ([ev(-8, trace, "vm_spare", kind="person"), ev(-9, trace, "vm_spare", kind="spare"),
+                     ev(-7, trace, "vm_person", kind="hello"), ev(-6, trace, "vm_quiet", kind="spare")], 1, 0),
+        }, self.T0)
+        self.assertEqual([(r.get("made"), r.get("why")) for r in rows],
+                         [("spare", {"no_report": 2, "other": 1}), ("other", None), (None, {"idle": 1})])
+        self.assertEqual(per[trace]["events"], 4)
 
     def test_gaps_requires_its_fixed_needle(self):
         for needles in ("", "cloud.machine.pausing_told", "gaps,other"):

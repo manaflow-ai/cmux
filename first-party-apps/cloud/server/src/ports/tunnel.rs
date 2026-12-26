@@ -16,6 +16,8 @@ use std::io::{Read, Write};
 pub enum TunnelError {
     /// The carrier is not reachable (link down, socket gone).
     Down(String),
+    /// The machine sent no answer in time.
+    Silent,
     /// The machine's cmux-tui lacks `loopback-forward-v1`.
     Unsupported(String),
     /// The machine refused the stream (`loopback.*` error code and message).
@@ -26,6 +28,7 @@ impl fmt::Display for TunnelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Down(why) => write!(f, "the link to the machine is down: {why}"),
+            Self::Silent => write!(f, "the machine did not answer in time"),
             Self::Unsupported(why) => write!(f, "{why}"),
             Self::Refused { code, message } => write!(f, "{message} ({code})"),
         }
@@ -33,6 +36,14 @@ impl fmt::Display for TunnelError {
 }
 
 impl std::error::Error for TunnelError {}
+
+impl TunnelError {
+    /// The machine took the request and connected, or tried to: only the program on that port is
+    /// missing or slow. It may start later, so a forward to it is still a good one.
+    pub fn is_the_port_itself(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "loopback.refused" || code == "loopback.timeout")
+    }
+}
 
 /// The write half: bytes to the machine's port.
 pub trait TunnelWrite: Write + Send {
@@ -58,4 +69,10 @@ pub struct TunnelConn {
 /// daemon checks it again).
 pub trait PortTunnel: Send + Sync {
     fn open(&self, carrier: &Carrier, host: &str, port: u16) -> Result<TunnelConn, TunnelError>;
+
+    /// Asks the machine for one stream to `host:port` and ends it at once: whether this machine
+    /// carries such streams now is its own answer, never a rule kept here.
+    fn try_open(&self, carrier: &Carrier, host: &str, port: u16) -> Result<(), TunnelError> {
+        self.open(carrier, host, port).map(|conn| conn.abort.abort())
+    }
 }
