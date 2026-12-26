@@ -106,6 +106,22 @@ class BaseAutofixFinishes(unittest.TestCase):
                     self.assertEqual(done.returncode, red_code, done.stderr)
                     self.assertEqual("cargo fmt in cmux-tui: broke" in done.stdout, status == 3)
 
+    def test_the_batch_window_counts_only_a_finished_main_push(self):
+        # base-autofix-window.sh reads the step by name. The CI target graph's own commit held the next runs for 120
+        # minutes after a main push that landed nothing (run 51885991602, 2026-12-26).
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [s.get("name") for s in steps]
+        self.assertIn("The main push finished", names)
+        push, finished = names.index("Push the repairs"), names.index("The main push finished")
+        self.assertEqual(finished, push + 1)
+        self.assertEqual(steps[push]["id"], "push")
+        self.assertEqual(steps[finished]["if"], "steps.push.outcome == 'success' && steps.push.outputs.left != 'true'"
+                                                " && vars.CMUX_NEXT_BASE_AUTOFIX == '1'")
+        window = (ROOT / "scripts/cmux-next/base-autofix-window.sh").read_text()
+        self.assertIn('finished_step="The main push finished"\n', window)
+        others = [s.get("name") for name, job in DOC["jobs"].items() if name != "autofix" for s in job.get("steps", [])]
+        self.assertNotIn("The main push finished", others)
+
     def test_a_refused_settings_schema_leaves_the_other_repairs(self):
         steps = DOC["jobs"]["autofix"]["steps"]
         gate = next(s for s in steps if s.get("name") == "The daemon parses the regenerated settings schema")
