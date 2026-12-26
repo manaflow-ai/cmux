@@ -154,16 +154,14 @@ fn the_picker_respects_presets_and_the_task_cap() {
     assert!(code.contains("Routed to codex"), "{code}");
     assert_eq!(sub_harnesses(&h), vec!["codex"], "{code}");
 
-    // #31212: one task over the cap, of mixed kinds, start nothing, though each
+    // One task over the cap, of mixed kinds, starts nothing, though each
     // per-harness group alone would fit under the cap.
     let mut h = Harness::new(default_script());
     h.agents.hold(true);
     let sp = spawner(&h, &engine_file, "claude");
     h.brain.set_sub_starter(Some(sp.queue_starter()));
-    // Leo, 2026-11-02: eight was too few for one fan-out ("spawn takes at
-    // most 8 tasks; split the work" cost a second call); the cap is 24.
     let cap = optchat_chief::subagents::MAX_TASKS;
-    assert!(cap >= 24, "one spawn takes at least 24 tasks: {cap}");
+    assert_eq!(cap, 8, "one spawn stays bounded to the Cloud Chief's cap");
     let tasks: Vec<String> = (0..cap + 1)
         .map(|k| {
             if k % 2 == 0 {

@@ -50,11 +50,32 @@ use crate::workspaces::Workspaces;
 /// subagent (`a<N>`).
 pub const SPAWN_TAG: &str = "optchat.spawn";
 pub const SUBAGENT_TAG: &str = "optchat.subagent";
-/// Most tasks one spawn starts (Leo, 2026-11-02: eight made a fan-out take
-/// a second call).
-pub const MAX_TASKS: usize = 24;
+/// Most tasks one spawn starts. Keep this in sync with the Cloud Chief so a
+/// model cannot fan out a much larger paid batch on the native path.
+pub const MAX_TASKS: usize = 8;
+/// The default number of native subagents allowed to run at once. A small,
+/// explicit default bounds subscription use while still allowing useful
+/// parallel work. `OPTCHAT_MAX_LIVE_SUBAGENTS=0` remains the explicit escape
+/// hatch for operators who need an uncapped host.
+pub const DEFAULT_LIVE_LIMIT: usize = 4;
+/// Maximum subagents a single Chief turn may create across all spawn calls.
+/// This closes the repeated-call hole in the per-call [`MAX_TASKS`] limit.
+pub const MAX_TURN_TASKS: usize = 8;
 /// How many of one spawn's subagents start at once (`in_order`).
 pub const START_WORKERS: usize = 4;
+
+/// Checks the cumulative task budget for one Chief turn before registering a
+/// spawn. Keeping this as a pure boundary makes the repeated-call guard easy
+/// to exercise without creating sessions in a test.
+pub fn check_turn_task_budget(used: usize, requested: usize) -> Result<(), String> {
+    let remaining = MAX_TURN_TASKS.saturating_sub(used);
+    if requested > remaining {
+        return Err(format!(
+            "this Chief turn may start at most {MAX_TURN_TASKS} subagents; {used} already started, so start at most {remaining} more"
+        ));
+    }
+    Ok(())
+}
 
 /// `f` for each of `0..n` on up to `workers` threads, its results in index
 /// order; one at a time when there is one.
@@ -89,28 +110,39 @@ pub fn in_order<T: Send>(n: usize, workers: usize, f: impl Fn(usize) -> T + Sync
 }
 
 /// The environment variable that caps how many subagents work at once
-/// (`live_limit`). Unset, empty or `0`: no cap.
+/// (`live_limit`). Unset, empty or `0`: no explicit cap. The host applies
+/// [`DEFAULT_LIVE_LIMIT`] separately when no valid override is present.
 pub const MAX_LIVE_ENV: &str = "OPTCHAT_MAX_LIVE_SUBAGENTS";
 
-/// How many subagents may work at once: the value of [`MAX_LIVE_ENV`], or
-/// None (no cap, the default; 2026-10-18 the user: a fixed cap of 16 left
-/// subagents queued while the Mac had room for them). Over the cap a spawn
-/// queues the rest, which start as others finish.
+/// How many subagents may work at once from [`MAX_LIVE_ENV`]. Over the cap a
+/// spawn queues the rest, which start as others finish.
 pub fn live_limit(value: Option<&str>) -> Option<usize> {
     value
         .map(str::trim)
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| *n > 0)
 }
-/// A cap on subagents at work at once, with where it came from. There is
-/// none by default: a cap is opt-in, from [`MAX_LIVE_ENV`] or `control cap`
-/// (2026-10-20 the user: "we need to remove 40 agent limit by default").
+
+/// Whether the host should install the safe default because the environment
+/// did not provide a valid positive override. `0` is an explicit request to
+/// lift the default.
+pub fn default_live_limit(value: Option<&str>) -> Option<usize> {
+    match value.map(str::trim) {
+        Some("0") => None,
+        Some(v) if live_limit(Some(v)).is_some() => None,
+        _ => Some(DEFAULT_LIVE_LIMIT),
+    }
+}
+/// A cap on subagents at work at once, with where it came from. The default
+/// is [`DEFAULT_LIVE_LIMIT`], overridden by [`MAX_LIVE_ENV`] or `control cap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveCap {
     /// Set at run time with `control cap N` (saved as `live_cap`).
     Control(usize),
     /// Set by [`MAX_LIVE_ENV`] when the host started.
     Env(usize),
+    /// The safe default when [`MAX_LIVE_ENV`] is absent or invalid.
+    Default(usize),
     /// The machine's ceiling (machine_limits.rs: `max(2, min(2 x cores,
     /// RAM GiB / 2))`, or `OPTCHAT_MACHINE_HELPERS=N`).
     Machine(usize),
@@ -123,7 +155,11 @@ impl LiveCap {
     /// How many subagents may work at once.
     pub fn n(self) -> usize {
         match self {
-            LiveCap::Control(n) | LiveCap::Env(n) | LiveCap::Machine(n) | LiveCap::Busy(n) => n,
+            LiveCap::Control(n)
+            | LiveCap::Env(n)
+            | LiveCap::Default(n)
+            | LiveCap::Machine(n)
+            | LiveCap::Busy(n) => n,
         }
     }
 
@@ -134,6 +170,7 @@ impl LiveCap {
         match self {
             LiveCap::Control(n) => format!("set with `control cap {n}`"),
             LiveCap::Env(n) => format!("set by {MAX_LIVE_ENV}={n}"),
+            LiveCap::Default(n) => format!("the default limit of {n}; set {MAX_LIVE_ENV}=N to change it"),
             LiveCap::Machine(n) => format!(
                 "this machine's limit of {n} from its cores and memory; {}=N sets it, 0 lifts it",
                 crate::machine_limits::ENV
@@ -2177,9 +2214,7 @@ impl Spawner {
                         Some(LiveCap::Machine(_) | LiveCap::Busy(_)) => {
                             "it starts when one finishes or the machine has room; `control cap 0` removes this limit"
                         }
-                        _ => {
-                            "it starts when one finishes; there is no cap by default, `control cap 0` removes this one"
-                        }
+                        _ => "it starts when one finishes; `control cap 0` removes this limit",
                     };
                     lines.push(format!(
                         "- {id}: queued, #{line_no} in line ({cap}; {how}){place_note}{login_note}"
@@ -3084,12 +3119,26 @@ mod tests {
     }
 
     #[test]
-    fn no_cap_unless_one_is_set() {
+    fn default_cap_unless_zero_is_set() {
         assert_eq!(live_limit(None), None);
         assert_eq!(live_limit(Some("")), None);
         assert_eq!(live_limit(Some("0")), None);
         assert_eq!(live_limit(Some("many")), None);
         assert_eq!(live_limit(Some(" 32 ")), Some(32));
+        assert_eq!(default_live_limit(None), Some(DEFAULT_LIVE_LIMIT));
+        assert_eq!(default_live_limit(Some("")), Some(DEFAULT_LIVE_LIMIT));
+        assert_eq!(default_live_limit(Some("many")), Some(DEFAULT_LIVE_LIMIT));
+        assert_eq!(default_live_limit(Some("0")), None);
+        assert_eq!(default_live_limit(Some("32")), None);
+    }
+
+    #[test]
+    fn one_turn_budget_rejects_a_second_full_batch() {
+        assert!(check_turn_task_budget(0, MAX_TURN_TASKS).is_ok());
+        assert!(check_turn_task_budget(MAX_TURN_TASKS, 0).is_ok());
+        let error = check_turn_task_budget(MAX_TURN_TASKS, 1).unwrap_err();
+        assert!(error.contains("8 already started"), "{error}");
+        assert!(error.contains("start at most 0 more"), "{error}");
     }
 
     #[test]

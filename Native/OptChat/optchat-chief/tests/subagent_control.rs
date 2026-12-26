@@ -160,30 +160,47 @@ fn a_queued_subagent_gets_its_messages_with_its_task_when_the_cap_rises() {
     assert!(again.starts_with("outcome: noop."), "{again}");
 }
 
-/// 2026-10-20 the user: "we need to remove 40 agent limit by default".
-/// With no env cap and no `control cap`, 48 subagents (more than the old
-/// 40) all start at once: none waits.
+/// The native Chief has a safe default concurrency cap. The explicit
+/// environment override remains available for hosts that need more slots.
 #[test]
-fn with_no_cap_set_every_spawn_starts_at_once() {
+fn the_default_cap_queues_after_four_subagents() {
+    let mut h = Harness::new(default_script());
+    h.brain
+        .set_default_max_live(Some(optchat_chief::subagents::DEFAULT_LIVE_LIMIT));
+    h.agents.hold(true);
+    let sp = spawner(&h);
+    h.brain.set_sub_starter(Some(sp.queue_starter()));
+    let a = sp.clone();
+    let spawned = run(&mut h, move || {
+        a.spawn((0..6).map(|i| format!("task {i}")).collect(), None)
+    })
+    .unwrap();
+    assert!(spawned.contains("a5: queued"), "{spawned}");
+    assert!(spawned.contains("a6: queued"), "{spawned}");
+    assert!(spawned.contains("4 subagents are at work"), "{spawned}");
+}
+
+#[test]
+fn an_explicit_zero_lifts_the_default_cap() {
     let mut h = Harness::new(default_script());
     h.agents.hold(true);
     let sp = spawner(&h);
     h.brain.set_sub_starter(Some(sp.queue_starter()));
-    for batch in 0..6 {
-        let a = sp.clone();
-        let tasks: Vec<String> = (0..8).map(|i| format!("task {batch}-{i}")).collect();
-        let spawned = run(&mut h, move || a.spawn(tasks, None)).unwrap();
-        assert!(!spawned.contains("queued"), "{spawned}");
-    }
     let a = sp.clone();
-    let status = run(&mut h, move || {
+    run(&mut h, move || {
         a.control(ControlCall {
-            action: "status".into(),
+            action: "cap".into(),
+            n: Some(0),
             ..ControlCall::default()
         })
     })
     .unwrap();
-    assert!(status.contains("(no cap)"), "{status}");
+    let a = sp.clone();
+    let spawned = run(&mut h, move || {
+        a.spawn((0..6).map(|i| format!("task {i}")).collect(), None)
+    })
+    .unwrap();
+    assert!(!spawned.contains("queued"), "{spawned}");
 }
 
 /// A cap set with `control cap` (2026-10-20: the Chief set 40 and the
