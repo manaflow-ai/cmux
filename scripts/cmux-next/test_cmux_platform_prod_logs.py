@@ -654,14 +654,30 @@ class GuardTests(unittest.TestCase):
              "oldest_unnamed_h": 7, "age_h": 24, "complete": True, "mode": "on"},
             {"event": "cloud.snapshot.reaped", "has_machine": True},
             {"event": "cloud.snapshot.reap_failed", "has_machine": False},
-            {"event": "cloud.orphan.sweep_failed", "code": "cloud.provider.unavailable"},
-            {"event": "cloud.orphan.sweep_failed"},
+            {"event": "cloud.orphan.sweep_failed", "code": "cloud.provider.unavailable", "team": logs.base.tag(TEAM),
+             "why": "other"},
+            {"event": "cloud.orphan.sweep_failed", "team": logs.base.tag(TEAM), "why": "other"},
         ])
         self.assertEqual(head["unlisted_msgs"], {"cloud.snapshot.someday": 1})
         text = json.dumps(rows) + json.dumps(head)
         for leak in (TEAM, VM, snap, "snp_hunter2", "hunter2", "1795721451000"):
             self.assertNotIn(leak, text)
         self.assertEqual(logs.window_needle(["cloud.snapshot.census"]), "cloud.snapshot.census")
+
+    def test_an_orphan_search_says_why_it_failed_and_what_it_found_with_no_name(self):
+        def said(kind, **more):
+            return logs.snapshot_event({"event": "cloud.orphan." + kind, "stream": "cloud:" + TEAM, "team": TEAM, **more})
+        team = {"team": logs.base.tag(TEAM)}
+        for error, why in (("an orphan-report transport is unavailable",) * 2,
+                           ("TeamDO's tenant read did not answer; retry",) * 2,
+                           ("VM API: HTTP 503 hunter2", "VM API: HTTP 503"), ("hunter2 " + VM, "other"), (None, "other")):
+            self.assertEqual(said("sweep_failed", code="cloud.provider.unavailable", error=error),
+                             {"event": "cloud.orphan.sweep_failed", "code": "cloud.provider.unavailable", **team, "why": why})
+        self.assertEqual(said("suspect", name="hunter2", provider_id="x", reason="deleted"),
+                         {"event": "cloud.orphan.suspect", **team, "reason": "deleted"})
+        self.assertEqual(said("would_reap", name="hunter2", machine=VM, reason="hunter2"),
+                         {"event": "cloud.orphan.would_reap", **team, "has_machine": True})
+        self.assertEqual(said("sweep_unfinished", tried_at=5), {"event": "cloud.orphan.sweep_unfinished", **team})
 
     def test_team_read_keeps_a_machines_cleanup_events_with_tagged_ids_only(self):
         # cmux-platform CloudCore.ts: test reap, retention and purge write `{"event": ...}` lines; staging run
