@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "build": "5191306465301",
+  "notes": "notes/5191306465301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89540,
+      "title": "perf(swift): evict 162 non-App tests (21.3k LOC) from CmuxNextAppTests into 41 module/integration test targets (wave 8)",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89567,
+      "title": "build(rust): fold 19 cfg/allow-gated standalone tests into it harnesses in cmux-tui-core, cmux-remote, and optchat-chief (wave 54)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89544,
+      "title": "base autofix: the exports wait goes on when its token expires",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89578,
+      "title": "perf(android-scripts): single-pass Kotlin/FFI scans and media hashing",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89399,
+      "title": "sidebar doc: a machine's list can hold other machines' loose workspaces",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89282,
+      "title": "fix(acpmux): fix plan band Escape/reset, plan build card state scoping, diagram viewer reset/IME, and memory offer hotkeys",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89282/hv-c7869116f074-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89565,
+      "title": "perf(notices): fix TCP delayed-ACK stall, batch git blobs, and cut walks",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
