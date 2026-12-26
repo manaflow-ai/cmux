@@ -74,6 +74,7 @@ fn the_tables_are_sorted_with_one_line_a_kind() {
             "bookmarks",
             "config_option_update",
             "current_mode_update",
+            "in_cloud",
             "race",
             "session_info_update",
             "status",

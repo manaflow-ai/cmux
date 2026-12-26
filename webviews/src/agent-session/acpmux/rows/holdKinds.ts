@@ -11,6 +11,7 @@ export const HOLD_KINDS: readonly string[] = [
   "bookmarks",
   "config_option_update",
   "current_mode_update",
+  "in_cloud",
   "race",
   "session_info_update",
   "status",

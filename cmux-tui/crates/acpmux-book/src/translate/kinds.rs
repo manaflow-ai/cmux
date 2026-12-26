@@ -177,6 +177,7 @@ pub(super) const MUX: &[Kind] = &[
     not("host_unanswered", UNREAD),
     not("host_unreachable_ended", UNREAD),
     not("imported", UNREAD),
+    page("in_cloud"),
     not("inbox", UNREAD),
     not("inbox_answered", UNREAD),
     not("inbox_noticed", UNREAD),
