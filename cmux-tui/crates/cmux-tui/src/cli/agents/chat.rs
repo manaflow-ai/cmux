@@ -676,6 +676,10 @@ fn send(
     // and the tool report it as an error (`delivery_failed`).
     if sent.failed {
         result.set("state", json!("failed"));
+        // The chat's own words, which a caller may act on (`chat_send/cloud_v2.rs`).
+        if let Some(error) = delivery.and_then(|delivery| delivery["error"].as_str()) {
+            result.set("error", json!(error));
+        }
     }
     // acpmux took it, but took is not in: a chat still starting its agent, running a turn or
     // holding its queue after a failed turn keeps it in its queue, out of the transcript. The

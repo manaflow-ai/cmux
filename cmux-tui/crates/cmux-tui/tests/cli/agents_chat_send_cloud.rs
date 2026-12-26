@@ -3,6 +3,7 @@
 //! in.
 
 use std::ffi::{OsStr, OsString};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
@@ -15,11 +16,58 @@ print(json.dumps({"thread_id": "th_1", "session_id": "cv2_1", "sent": True, "sta
                   "reply": "from Cloud", "timed_out": False, "exit": 0}))
 "#;
 
+/// A bridge that knows no such chat.
+const NO_SUCH_CHAT: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs"), "a") as runs:
+    runs.write(json.dumps(sys.argv[1:]) + "\n")
+print(json.dumps({"error": "no chat", "code": "chat.not_found", "sent": False}))
+sys.exit(5)
+"#;
+
+/// The app that owns `daemon`, signed in: names its sockets, who the bridge signs in as, and one VM.
+/// Each action it is asked to run goes to `ran`.
+fn signed_in_app(socket: &std::path::Path, daemon: &Daemon, ran: &Arc<Mutex<Vec<String>>>) {
+    let ran = Arc::clone(ran);
+    let listener = UnixListener::bind(socket).unwrap();
+    let own = json!({"socket_path": daemon.dir.join("acpmux/acpmux.sock"),
+                     "daemon_socket_path": daemon.socket});
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (own, ran) = (own.clone(), Arc::clone(&ran));
+            std::thread::spawn(move || {
+                let mut writer = stream.try_clone().unwrap();
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    let result = match request["method"].as_str() {
+                        Some("agent.acpmux") => own.clone(),
+                        Some("auth.token") => json!({"team": "owner", "access_token": "owner",
+                            "api_origin": "https://owner.invalid", "expires_in": 3600}),
+                        Some("action.run") => {
+                            ran.lock().unwrap().push(request["params"].to_string());
+                            json!({"action": request["params"]["action"], "ran": true, "waited": true,
+                                   "result": {"account": {"signed_in": true},
+                                              "machines": [{"machine_id": "vm-1", "title": "dev"}]}})
+                        }
+                        _ => Value::Null,
+                    };
+                    let response = json!({"id": request["id"], "ok": true, "result": result});
+                    if writeln!(writer, "{response}").is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// A daemon with one chat that ran a turn, and a `cmux` with a bridge beside it.
 struct Beside {
     daemon: Daemon,
     chat: String,
     root: tempfile::TempDir,
+    /// What the app was asked to run.
+    ran: Arc<Mutex<Vec<String>>>,
 }
 
 impl Beside {
@@ -30,16 +78,14 @@ impl Beside {
         let ran = Acp::connect(&daemon).call("session/prompt", hello);
         assert!(ran["error"].is_null(), "{ran}");
         let root = tempfile::tempdir().unwrap();
-        // The app names its chats' acpmux: `/{target}.sock`.
-        let acpmux = daemon.dir.join("acpmux/acpmux");
-        let target = acpmux.to_str().unwrap().trim_start_matches('/').to_owned();
-        fake_app(&root.path().join("app.sock"), Box::leak(target.into_boxed_str()));
+        let ran = Arc::default();
+        signed_in_app(&root.path().join("app.sock"), &daemon, &ran);
         fs::copy(bin(), root.path().join("cmux")).unwrap();
         let bridge = root.path().join("cmux-cloud-v2-bridge");
         fs::write(&bridge, BRIDGE).unwrap();
         let runs = <fs::Permissions as PermissionsExt>::from_mode(0o755);
         fs::set_permissions(&bridge, runs).unwrap();
-        Self { daemon, chat, root }
+        Self { daemon, chat, root, ran }
     }
 
     /// `_acpmux/pause` with what the bridge says of the chat, on a connection of its own.
@@ -103,6 +149,26 @@ fn a_prompt_to_a_chat_in_cloud_goes_there_and_says_so() {
     assert!(!read.contains("go on") && !read.contains("and then"), "{read}");
 }
 
+/// `--on vm:NAME` for a chat Cloud v2 does not know: the VM's own route, as before the bridge.
+#[test]
+fn a_prompt_to_a_chat_on_a_vm_cloud_v2_does_not_know_goes_the_old_way() {
+    let at = Beside::new("send-old-vm");
+    let send = || at.send(&["--on", "vm:dev", "go on"]);
+    let asked = || {
+        let mut ran = at.ran.lock().unwrap();
+        std::mem::take(&mut *ran).into_iter().filter(|run| run.contains("vm-1")).count()
+    };
+    // Cloud v2 has the chat: nothing is run on the VM itself.
+    let (code, answer, said) = send();
+    assert_eq!(code, Some(0), "{answer} {said}");
+    assert_eq!((at.bridge_runs().len(), asked()), (1, 0));
+    fs::write(at.root.path().join("cmux-cloud-v2-bridge"), NO_SUCH_CHAT).unwrap();
+    let (_, answer, said) = send();
+    assert!(!format!("{answer}{said}").contains("chat.not_found"), "{answer} {said}");
+    assert_eq!(at.bridge_runs().len(), 2);
+    assert!(asked() > 0, "the VM was not asked: {answer} {said}");
+}
+
 #[test]
 fn a_prompt_to_a_chat_on_its_way_to_cloud_is_refused_and_goes_nowhere() {
     let at = Beside::new("send-moving");
@@ -131,24 +197,17 @@ fn bench_a_send_to_a_chat_here() {
         times.sort();
         times[times.len() / 2].as_secs_f64() * 1000.0
     };
-    for round in 1..=3 {
-        let (mut sends, mut starts) = (Vec::new(), Vec::new());
-        for _ in 0..50 {
-            let start = Instant::now();
-            let sent = at.send(&["go on"]);
-            sends.push(start.elapsed());
-            assert_eq!(sent.0, Some(0), "{sent:?}");
-            let start = Instant::now();
-            assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
-            starts.push(start.elapsed());
-            // The chat is idle again before the next one.
-            let sent = at.send(&["-w", "and then"]);
-            assert_eq!(sent.0, Some(0), "{sent:?}");
-        }
-        eprintln!(
-            "BENCH round {round}: send {:.1} ms, --version {:.1} ms",
-            median(sends),
-            median(starts)
-        );
+    let (mut sends, mut starts) = (Vec::new(), Vec::new());
+    for run in 0..50 {
+        // Each its own words, and under the daemon's 20 messages a minute to one chat.
+        std::thread::sleep(Duration::from_millis(3_100));
+        let start = Instant::now();
+        let sent = at.send(&[&format!("go on {run}")]);
+        sends.push(start.elapsed());
+        assert_eq!(sent.0, Some(0), "{sent:?}");
+        let start = Instant::now();
+        assert!(Command::new(bin()).arg("--version").output().unwrap().status.success());
+        starts.push(start.elapsed());
     }
+    eprintln!("BENCH 50 runs: send {:.1} ms, --version {:.1} ms", median(sends), median(starts));
 }

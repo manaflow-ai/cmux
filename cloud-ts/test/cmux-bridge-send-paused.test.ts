@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cloudCommand } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { MoveRegistry, movePaths } from "../apps/cmux-bridge/src/moves.ts";
+import { CloudClient } from "../packages/client/src/index.ts";
+import { type OpError, Ops } from "../packages/client/src/ops.ts";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
@@ -83,4 +85,26 @@ test("a message to a moved chat wakes its paused machine once, also when two com
   expect(both.map((r) => r.code)).toEqual([0, 0]);
   expect(driver.wakes).toBe(before + 1);
   expect([heard("first of two"), heard("second of two")]).toEqual([1, 1]);
+}, 120_000);
+
+test("a refused send says whether Cloud has the prompt", async () => {
+  expect(await cloud(["send", "--no-model-login", "--json", "--", "th_none", "hi"])).toMatchObject({ code: 5, json: { code: "chat.not_found", sent: false } });
+  const thread = (await cloud(["start-chat", "--prompt", "hello", "--wait", "--timeout", "60", "--json"])).json.thread_id as string;
+  // The prompt's own request, answered as `answer` does; every other one goes to Cloud.
+  const asked = async (answer: (real: () => Promise<Response>) => Promise<Response>, wait = false) => {
+    const fetching = async (url: string | URL | Request, init?: RequestInit) =>
+      String(url).endsWith("/prompt") ? answer(() => fetch(url, init)) : fetch(url, init);
+    const ops = new Ops(new CloudClient({ baseUrl: app.url, token: TOKEN, fetch: fetching as typeof fetch }));
+    if (wait) Object.assign(ops, { turn: () => Promise.reject(new TypeError("fetch failed")) });
+    return ops.chatSend({ thread, text: "hi", wait, timeout_s: 5 }).then(
+      () => "sent",
+      (e: OpError) => (e.details as { sent?: unknown }).sent,
+    );
+  };
+  const says = (status: number) => async () => Response.json({ error: "no" }, { status });
+  expect(await asked(says(409))).toBe(false);
+  expect(await asked(says(502))).toBe(null);
+  expect(await asked(async (real) => (await real(), Promise.reject(new TypeError("fetch failed"))))).toBe(null);
+  // Cloud took it, and then could not be asked for the reply.
+  expect(await asked((real) => real(), true)).toBe(true);
 }, 120_000);
