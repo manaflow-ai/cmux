@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { CloudClient } from "../packages/client/src/index.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -185,6 +186,14 @@ function replies(b: B) {
   return () => text;
 }
 
+async function waitForQueuedPrompt(threadId: string) {
+  const deadline = Date.now() + 5000;
+  while (!app.control.events(threadId).some(({ ev }) => ev.t === "queue" && ev.items.some((q) => q.text === "two"))) {
+    if (Date.now() >= deadline) throw new Error("second prompt did not queue");
+    await Bun.sleep(5);
+  }
+}
+
 function expectTwoTurns(threadId: string) {
   const events = app.control.events(threadId).map((e) => e.ev);
   const ids = events.flatMap((e) => (e.t === "user" ? [e.id] : []));
@@ -279,11 +288,7 @@ for (const method of ["session/load", "session/resume"]) {
     const thread = app.control.listThreads().find((t) => t.clientRef === sessionId)!;
     const reply = replies(b);
     const second = prompt(b, sessionId, [{ type: "text", text: "two" }]);
-    const deadline = Date.now() + 5000;
-    while (!app.control.events(thread.id).some(({ ev }) => ev.t === "queue" && ev.items.some((q) => q.text === "two"))) {
-      if (Date.now() >= deadline) throw new Error("second prompt did not queue");
-      await Bun.sleep(5);
-    }
+    await waitForQueuedPrompt(thread.id);
     release.resolve();
     const answer = await second;
     expect(answer.stopReason).toBe("end_turn");
@@ -302,4 +307,57 @@ for (const method of ["session/load", "session/resume"]) {
     a.stop();
     b.stop();
   }, 30_000);
+
+  for (const queued of [false, true]) {
+    test(`${method}: another client stops the running turn ${queued ? "after" : "before"} the next prompt queues`, async () => {
+      const a = bridge();
+      const b = bridge();
+      await a.peer.request("initialize", { protocolVersion: 1, clientCapabilities: { elicitation: {} } });
+      await init(b);
+      const args = { cwd: "/tmp", mcpServers: [] };
+      const { sessionId } = await a.peer.request<{ sessionId: string }>("session/new", args);
+      // Keep the first turn active across the second bridge's subscription, without a timing race.
+      const asked = Promise.withResolvers<void>();
+      a.peer.onRequest = (name) => {
+        if (name !== "elicitation/create") throw new Error(name);
+        asked.resolve();
+        return new Promise(() => {});
+      };
+      const first = prompt(a, sessionId, [{ type: "text", text: "Ask question: first" }]);
+      await asked.promise;
+      const thread = app.control.listThreads().find((t) => t.clientRef === sessionId)!;
+      const { id, machineId } = thread;
+      const threads = app.control.listThreads().length;
+      await b.peer.request(method, { ...args, sessionId });
+      const other = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+      const send = (text: string) => prompt(b, sessionId, [{ type: "text", text }]);
+      const reply = replies(b);
+      if (!queued) {
+        await other.cancel(id);
+        await first;
+      }
+      const second = send("two");
+      if (queued) {
+        await waitForQueuedPrompt(id);
+        await other.cancel(id);
+      }
+      expect((await first).stopReason).toBe("cancelled");
+      const result = await Promise.race([second, Bun.sleep(3000).then(() => "still waiting")]);
+      expect(result).toMatchObject({ stopReason: queued ? "cancelled" : "end_turn", _meta: { "cmux.cloud": { threadId: id } } });
+      expect(reply()).toBe(queued ? "" : "echo: two");
+      const third = await send("three");
+      expect(third.stopReason).toBe("end_turn");
+      expect(threadOf(third)).toBe(id);
+      expect(reply()).toBe(queued ? "echo: three" : "echo: twoecho: three");
+      expect(said(id)).toEqual(["Ask question: first", "two", "three"]);
+      const events = app.control.events(id).map((e) => e.ev);
+      const ids = events.flatMap((e) => (e.t === "user" ? [e.id] : []));
+      expect(events.flatMap((e) => (e.t === "queue" ? [e.items.map((item) => item.id)] : []))).toEqual(queued ? [[ids[1]], []] : []);
+      expect(events.flatMap((e) => (e.t === "turn_start" ? [e.id] : []))).toEqual(queued ? [ids[0], ids[2]] : ids);
+      expect(app.control.getThread(id)!.machineId).toBe(machineId);
+      expect(app.control.listThreads()).toHaveLength(threads);
+      a.stop();
+      b.stop();
+    }, 30_000);
+  }
 }

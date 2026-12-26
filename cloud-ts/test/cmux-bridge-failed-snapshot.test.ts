@@ -207,3 +207,26 @@ test("an earlier cancellation seen after resume cannot finish a queued prompt", 
   expect(await within(ended)).toBe("end_turn");
   expect(c.said.join("")).toBe("second");
 }, 20_000);
+
+for (const id of ["p1", "other"]) {
+  test(`an empty queue before cancellation only stops the removed prompt (removed ${id}, sent p1)`, async () => {
+    const c = await chat(`removed-${id}`, 2, "working", () => c.snapshot("working", []));
+    await c.open("resume");
+    const release = Promise.withResolvers<void>();
+    c.held.until = release.promise;
+    const ended = c.ask();
+    await until(() => c.prompts.length === 1);
+    c.event(3, { t: "user", text: "again", id: "p1" });
+    c.event(4, { t: "queue", items: [{ id, text: "again" }] });
+    c.event(5, { t: "queue", items: [] });
+    c.event(6, { t: "turn_end", stop: "cancelled" });
+    c.event(7, { t: "status", status: "idle" });
+    if (id !== "p1") {
+      c.event(8, { t: "turn_start", id: "p1" });
+      c.event(9, { t: "text", text: "mine" });
+      c.event(10, { t: "turn_end", stop: "end_turn" });
+    }
+    release.resolve();
+    expect(await within(ended)).toBe(id === "p1" ? "cancelled" : "end_turn");
+  }, 20_000);
+}
