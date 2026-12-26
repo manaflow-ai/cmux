@@ -299,10 +299,9 @@ public struct RemoteInstallPlan: Hashable, Sendable {
     /// hosts are never signalled; `--end-terminals` is never used. The
     /// machine's acpmux is handed over by the app after this script
     /// (`SSHService.handOffAgentDaemonAfterInstall`). On a Mac that runs the cmux app it stops
-    /// nothing and prints ``restartSkipped``.
+    /// nothing (``RemoteAppMac/unlessAppRuns(_:)``).
     public static func restartScript(host: SSHHost, daemonPID: Int32?) -> String {
-        var script = RemoteAppMac.function + """
-        if cmux_app_here; then echo \(restartSkipped); exit 0; fi
+        var script = """
         B=\(RemotePath.shellWord(host.remoteBinary))
         "$B" remote stop --session \(RemotePath.quote(host.session))\(host.remoteStateDir.map { " --state-dir " + RemotePath.shellWord($0) } ?? "") >/dev/null 2>&1 || true
 
@@ -320,10 +319,8 @@ public struct RemoteInstallPlan: Hashable, Sendable {
 
             """
         }
-        return script + "echo cmux-restart-ok\n"
+        return RemoteAppMac.unlessAppRuns(script + "echo cmux-restart-ok\n")
     }
-
-    static let restartSkipped = "cmux-restart-skipped"
 
     static func isHex(_ text: String, count: Int) -> Bool {
         text.count == count && text.allSatisfy { $0.isASCII && $0.isHexDigit }

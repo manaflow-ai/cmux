@@ -129,6 +129,19 @@ struct RemoteAppMacScriptTests {
         #expect(daemon.isRunning, "the daemon was signalled")
     }
 
+    /// The restart of the agent daemon before a new chat, or after an install.
+    @Test(arguments: appRuns)
+    func anAgentDaemonRestartWithNoClickStopsNothing(_ processes: Processes) throws {
+        let machine = try machine(processes)
+        defer { machine.remove() }
+        let shutdown = RemoteAgentDaemonStatus.shutdownKeepingAgents(binary: machine.binary.path)
+        #expect(try machine.run(RemoteAppMac.unlessAppRuns(shutdown)).status == 0)
+        #expect(machine.calls.isEmpty, "the agent daemon was asked to stop: \(machine.calls)")
+        // The person's own click on Restart asks no more.
+        #expect(try machine.run(shutdown).status == 0)
+        #expect(machine.calls.contains("acp daemon shutdown --keep-agents --restart"))
+    }
+
     /// The first cmux-tui there replaces nothing.
     @Test func aMacWithTheAppAndNoCmuxTUIGetsOne() throws {
         let machine = try machine(Self.appRuns[0], installed: false)

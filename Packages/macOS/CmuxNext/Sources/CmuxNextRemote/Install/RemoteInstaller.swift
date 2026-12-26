@@ -87,7 +87,7 @@ public struct RemoteInstaller: Sendable {
         progress(.restart)
         let restart = try await ssh(host, script: RemoteInstallPlan.restartScript(host: host, daemonPID: daemonPID), environment: environment,
                                     label: "restart cmux-tui", deadline: .seconds(60))
-        return !restart.stdout.contains(RemoteInstallPlan.restartSkipped)
+        return !restart.stdout.contains(RemoteAppMac.skipped)
     }
 
     /// Stages `plan` (``RemoteInstallPlan/stageOnly``) on `host` without a restart: no session

@@ -22,6 +22,14 @@ public enum RemoteAppMac {
 
         """
 
+    /// What ``unlessAppRuns(_:)``'s script prints when it did nothing.
+    static let skipped = "cmux-restart-skipped"
+
+    /// `script` for such a machine: on one that runs the app it does nothing and says ``skipped``.
+    public static func unlessAppRuns(_ script: String) -> String {
+        function + "if cmux_app_here; then echo \(skipped); exit 0; fi\n" + script
+    }
+
     /// Whether `host` is one; nil when it did not answer.
     @concurrent public static func answers(_ host: SSHHost, environment: [String: String]) async -> Bool? {
         let script = function + "if cmux_app_here; then echo cmux-app-yes; else echo cmux-app-no; fi\n"

@@ -9,16 +9,15 @@ import Foundation
 /// goes only to the stdin of `acp daemon start --person-key-fd 0` (never argv, env, a file or a
 /// log); the remote cmux-tui session daemon never holds it.
 extension SSHService {
-    /// Restarts `session`'s acpmux with a new key; nil on success, else what failed.
-    func restartWithApprovals(_ session: SSHMachineSession) async -> AgentPaneRemoteApprovals.Failure? {
+    /// Restarts `session`'s acpmux with a new key; nil on success, else what failed. Without a click (`byPerson`), never on a Mac that runs the cmux app.
+    func restartWithApprovals(_ session: SSHMachineSession, byPerson: Bool = false) async -> AgentPaneRemoteApprovals.Failure? {
         let host = session.host, machine = session.machineID
         let environment = await Self.environment()
-        AcpmuxRemotePersonKeys.shared.drop(machine: machine)
         guard let key = AcpmuxSecretKey() else { return .noRandomness }
         do {
-            // A running daemon holds another key or none: hand its agents off and stop it first, as an
-            // update restart (agents and pending retries carry over; their prompts get new nonces).
-            let started = try await host.restartAgentDaemonKeyed(environment: environment) { descriptor in key.writeLine(to: descriptor) }
+            // A running daemon holds another key or none: hand its agents off and stop it first, as an update restart (they and pending retries carry over; prompts get new nonces).
+            let started = try await host.restartAgentDaemonKeyed(byPerson: byPerson, environment: environment) { descriptor in key.writeLine(to: descriptor) }
+            AcpmuxRemotePersonKeys.shared.drop(machine: machine)
             guard let instance = started.instance else { return .daemonTookNoKey(started.error) }
             // The answer only a run that holds this key can give; whatever else answers on the
             // socket path cannot (a `person_prove` reply alone would prove nothing). A dropped ssh
@@ -40,6 +39,7 @@ extension SSHService {
             logger.info("remote approvals on for \(host.destination.description, privacy: .public)")
             return nil
         } catch {
+            if error as? RemoteInstallError != .appRunsThere { AcpmuxRemotePersonKeys.shared.drop(machine: machine) } // else the run and its key stay
             return .failed(error.localizedDescription)
         }
     }
