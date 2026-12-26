@@ -25,6 +25,8 @@ const ON: &str = "thinking";
 // timeout: silence, not length: a large model loads from disk for minutes before its first word.
 const SILENCE: Duration = Duration::from_secs(15 * 60);
 
+const UNREADABLE: &str = "Ollama sent an answer that cannot be read. Try again.";
+
 /// Where a model runs, and its name there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Route {
@@ -54,7 +56,8 @@ impl Route {
     }
 
     fn post(&self, path: &str, body: &Value, bound: Option<Duration>) -> Result<Post, Failure> {
-        let failed = |e: reqwest::Error| (INTERNAL, e.to_string());
+        let failed =
+            |_: reqwest::Error| (INTERNAL, "The request to Ollama could not be made.".into());
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut client = crate::happy_dial::http_client()
             .read_timeout(SILENCE)
@@ -70,7 +73,7 @@ impl Route {
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }
-        Ok(Post { request, base: self.base.clone() })
+        Ok(Post { request, route: self.clone() })
     }
 
     /// The model's thinking levels and context, as the server tells them now.
@@ -116,9 +119,10 @@ impl Route {
         let mut ended = None;
         let mut held = Vec::new();
         loop {
-            let chunk = response.chunk().await.map_err(|e| {
-                (INTERNAL, format!("Ollama stopped answering: {}", e.without_url()))
-            })?;
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|_| (INTERNAL, "Ollama stopped answering. Try again.".to_owned()))?;
             let last = chunk.is_none();
             held.extend_from_slice(&chunk.unwrap_or_default());
             let whole = if last {
@@ -128,10 +132,10 @@ impl Route {
             };
             let lines: Vec<u8> = held.drain(..whole).collect();
             for line in lines.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
-                let event: Value = serde_json::from_slice(line)
-                    .map_err(|_| (INTERNAL, "Ollama sent an answer that does not read".into()))?;
+                let event: Value =
+                    serde_json::from_slice(line).map_err(|_| (INTERNAL, UNREADABLE.to_owned()))?;
                 if let Some(error) = event["error"].as_str() {
-                    return Err((INTERNAL, format!("Ollama: {error}")));
+                    return Err(self.refused(None, error));
                 }
                 hear(&event, answer, &mut heard);
                 if event["done"] == true {
@@ -153,38 +157,77 @@ impl Route {
     pub async fn whole(&self, ask: &Ask<'_>, bound: Duration) -> Result<Message, Failure> {
         let post = self.post("/api/chat", &ask.body(&self.model, false), Some(bound))?;
         let answer: Value =
-            post.send().await?.json().await.map_err(|e| (INTERNAL, e.without_url().to_string()))?;
+            post.send().await?.json().await.map_err(|_| (INTERNAL, UNREADABLE.to_owned()))?;
         let mut message = Message::new("assistant", "");
         hear(&answer, &mut message, &mut |_| {});
         Ok(message)
+    }
+
+    /// What the person is told when the server refuses: what they can do about it, never the
+    /// server's own words. `status` is `None` for an error in a stream that had begun.
+    fn refused(&self, status: Option<u16>, said: &str) -> Failure {
+        let said = said.to_lowercase();
+        let model = &self.model;
+        // Its words are in Ollama's own log.
+        eprintln!("Ollama refused {model}: status {}", status.unwrap_or(200));
+        let tell = match status {
+            Some(401) => {
+                let fix = if self.base == CLOUD {
+                    "ollama.com refused OLLAMA_API_KEY.".to_owned()
+                } else {
+                    format!("Run `{}` to sign in.", super::LOGIN)
+                };
+                return (AUTH_REQUIRED, format!("Authentication required: {fix}"));
+            }
+            // An older Ollama says 403 for a model outside the plan.
+            _ if status == Some(402) || said.contains("subscription") => format!(
+                "Your Ollama account's plan or credit does not cover {model}. Pick another model; \
+                 the ones on your own machine are free."
+            ),
+            Some(403) => format!(
+                "Your Ollama account or its settings do not allow {model}. Pick another model."
+            ),
+            Some(404) => {
+                format!(
+                    "Ollama does not have {model}. Pull it with `ollama pull`, or pick another."
+                )
+            }
+            Some(413) => "This message is too large for Ollama. Send less at once.".into(),
+            Some(429) => "Ollama's usage limit is reached. Try again later, or pick a model on \
+                          your own machine."
+                .into(),
+            Some(502 | 503) => "Ollama is busy or cannot be reached. Try again.".into(),
+            _ if said.contains("memory") => format!(
+                "{model} needs more memory than the machine it runs on has free. Pick a smaller \
+                 model."
+            ),
+            _ if said.contains("not support tools") => {
+                format!("{model} cannot use tools, which this agent needs. Pick another model.")
+            }
+            _ => format!("Ollama could not run {model}. Try again, or pick another model."),
+        };
+        (INTERNAL, tell)
     }
 }
 
 struct Post {
     request: reqwest::RequestBuilder,
-    base: String,
+    route: Route,
 }
 
 impl Post {
     async fn send(self) -> Result<reqwest::Response, Failure> {
-        let response = self.request.send().await.map_err(|e| {
-            (INTERNAL, format!("No Ollama answers at {}: {}", self.base, e.without_url()))
-        })?;
+        let response = self
+            .request
+            .send()
+            .await
+            .map_err(|_| (INTERNAL, format!("No Ollama answers at {}.", self.route.base)))?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
         }
         let said = response.json::<Value>().await.unwrap_or_default();
-        let said = said["error"].as_str().unwrap_or("it refused the request");
-        if status.as_u16() == 401 {
-            let fix = if self.base == CLOUD {
-                "ollama.com refused OLLAMA_API_KEY.".to_owned()
-            } else {
-                format!("Run `{}` to sign in.", super::LOGIN)
-            };
-            return Err((AUTH_REQUIRED, format!("Authentication required: {said}. {fix}")));
-        }
-        Err((INTERNAL, format!("Ollama: {said}")))
+        Err(self.route.refused(Some(status.as_u16()), said["error"].as_str().unwrap_or_default()))
     }
 }
 

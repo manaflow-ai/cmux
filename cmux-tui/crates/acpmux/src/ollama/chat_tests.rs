@@ -51,3 +51,31 @@ fn a_models_levels_and_context_are_what_its_server_names() {
     let set = Ability::read(&json!({"serving_context_length": 64_000}), None, false);
     assert_eq!((set.window, set.num_ctx), (64_000, None));
 }
+
+/// A refusal says what the person can do, and never repeats the server's own words.
+#[test]
+fn a_refusal_is_told_in_plain_words() {
+    let route = Route::new(&survey(true), None, "big:cloud");
+    for (status, said, told) in [
+        (Some(402), "x9", "plan or credit"),
+        (Some(403), "this model requires a subscription x9", "plan or credit"),
+        (Some(403), "x9", "do not allow"),
+        (Some(404), "model 'x9' not found", "ollama pull"),
+        (Some(429), "x9", "usage limit"),
+        (Some(503), "x9", "busy"),
+        (Some(500), "model requires more system memory (x9)", "smaller model"),
+        (Some(400), "x9 does not support tools", "cannot use tools"),
+        (None, "llama runner at /tmp/x9 ended", "could not run"),
+    ] {
+        let (code, message) = route.refused(status, said);
+        assert_eq!(code, INTERNAL);
+        assert!(message.contains(told), "{status:?}: {message}");
+        assert!(!message.contains("x9"), "{message}");
+    }
+    let (code, message) = route.refused(Some(401), "x9");
+    assert_eq!(code, AUTH_REQUIRED);
+    assert!(
+        message.starts_with("Authentication required: Run `cmux acp ollama-agent login`"),
+        "{message}"
+    );
+}
