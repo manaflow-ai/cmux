@@ -115,6 +115,9 @@ function HatQuestionsView({
   const [draft, setDraft] = useState("");
   const [replying, setReplying] = useState(false);
   const [whole, setWhole] = useState(false);
+  // In-flight answer/reply token: switching questions or unmounting invalidates earlier promises so
+  // a late settlement from an old question cannot clear the current question's sending lock or error.
+  const sendSeq = useRef(0);
   // A new question shown is a new chance to answer: the last one's state goes.
   useEffect(() => {
     setSending(undefined);
@@ -122,6 +125,9 @@ function HatQuestionsView({
     setDraft("");
     setReplying(false);
     setWhole(false);
+    return () => {
+      sendSeq.current += 1;
+    };
   }, [shown?.id, setSending]);
   // Revealed by a click (the `reveal` look), the field takes the cursor; drawn from the start, it
   // waits for one.
@@ -198,17 +204,21 @@ function HatQuestionsView({
   };
   const send = (answer: HatAnswer) => {
     if (sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(answer.id);
     setFailed(undefined);
     actions.answer(shown, answer).then(
       // Answered: the question leaves when its source says so; until then its buttons stay quiet.
       // Opened in its chat instead: the band takes a click again.
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -216,15 +226,19 @@ function HatQuestionsView({
     event?.preventDefault();
     const text = draft.trim();
     if (!text || sending !== undefined) return;
+    const run = ++sendSeq.current;
+    const targetId = shown.id;
     setSending(REPLY);
     setFailed(undefined);
     actions.reply(shown, text).then(
       (outcome) => {
+        if (run !== sendSeq.current) return;
         if (outcome === "opened") setSending(undefined);
       },
       () => {
+        if (run !== sendSeq.current) return;
         setSending(undefined);
-        setFailed(shown.id);
+        setFailed(targetId);
       },
     );
   };
@@ -233,9 +247,17 @@ function HatQuestionsView({
   // Escape while the focus is in the band puts the shown question away; a control that used it
   // first (a menu, a field) keeps it, and so does a started chat's reply field holding a typed answer.
   const escapeKey = (event: React.KeyboardEvent<HTMLFieldSetElement>) => {
-    if (folded || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (
+      folded ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
     if (event.target === fieldRef.current && draft.trim()) return;
     event.preventDefault();
+    event.stopPropagation();
     dismiss();
   };
   const close = !folded && (

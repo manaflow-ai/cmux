@@ -161,7 +161,7 @@ export function setPolicy(client: CloudClient, id: string, policy: MovePolicy) {
 
 /** Probe the target Cloud machine and harness before the local harness is stopped. */
 export async function readyForMove(client: CloudClient, target: LocalSession | string, o: { size?: MachineSize; machineId?: string } = {}): Promise<ReadyResponse> {
-  const { chat, s } = await resolveLocal(client, target, o);
+  const { chat, s } = await resolveLocal(client, target, {});
   const body: ReadyRequest = { agent: s.agent, size: o.size, machineId: o.machineId };
   return client.call<ReadyResponse>("POST", `/v1/move/chats/${chat.id}/ready`, body);
 }

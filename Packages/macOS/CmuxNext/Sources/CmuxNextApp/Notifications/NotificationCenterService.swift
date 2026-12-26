@@ -68,7 +68,7 @@ final class NotificationCenterService {
     @ObservationIgnored private var lastAgentPulse: ContinuousClock.Instant?
     /// Agent chats whose ring arrives at rest, with no pulse: a later finish in a burst.
     @ObservationIgnored var quietAgentFinishes: Set<String> = []
-    @ObservationIgnored let desktop = DesktopNotifier()
+    @ObservationIgnored let desktop = DesktopNotifier(extraCategories: { [IPhonePairNotices.notificationCategory()] + AgentApprovalBanners.notificationCategories() })
     /// A passkey request's banner was clicked (its request id): the passkey hand-off answers it
     /// (plans/cmux-next/agent-browser-passkey-DESIGN.md 3.2).
     @ObservationIgnored var onPasskeyBanner: ((String) -> Void)?
@@ -702,7 +702,7 @@ final class NotificationCenterService {
 
 /// The app's half of the Needs you banners (``AttentionBanners``): its machines, windows and marked-tab list.
 extension NotificationCenterService: AttentionBannerHost {
-    var attentionTabs: AgentPaneAttentionTabs? { services?.attentionTabs }
+    var attentionTabs: (any AttentionTabsProviding)? { services?.attentionTabs }
     var attentionDaemons: [AttentionDaemonRef] { (services?.machines.daemons ?? []).map { AttentionDaemonRef(machineID: $0.machineID, store: $0.store) } }
     func isIncognito(_ workspace: WorkspaceModel) -> Bool { services?.windows.isIncognito(workspace: workspace) == true }
 

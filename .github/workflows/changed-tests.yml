@@ -185,6 +185,7 @@ jobs:
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /cloud-ts/test/not-required.txt
             ${{ steps.candidates.outputs.route_paths }}
 
       - name: Verify the full checkout for changed tests
