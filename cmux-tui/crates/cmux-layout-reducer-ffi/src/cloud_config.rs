@@ -194,6 +194,17 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({ "place": auth::sign_in_place(request.window, request.default_browser.as_deref(), request.in_app) })
         }
+        // Whether a browser page is cmux's own hosted sign-in: no browser import card offers itself there.
+        b"cloud_auth_own_page" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                url: String,
+                auth_web_origin: String,
+            }
+            let request: Request = read(request)?;
+            json!({ "own": auth::is_own_auth_page(&request.url, &request.auth_web_origin) })
+        }
         b"cloud_auth_creation_scope" => {
             #[derive(Deserialize)]
             struct Request {
