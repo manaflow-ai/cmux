@@ -204,13 +204,13 @@ on:
         description: tail-production and tail-staging only, minutes to stream the Worker's events (at most 25)
         type: string
         default: "10"
-      # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
-      # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
       older_reason:
-        description: deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
+        description: deploy-staging and deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
         required: false
         type: string
         default: ""
+      # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
+      # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
       image_rollback:
         description: deploy-production only, set by image-roll-settle; the auto-rolled image a rollback took out
         type: string
@@ -722,6 +722,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-staging --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version"
+      # As in deploy-production: an older run can reach this point after a newer one has deployed.
+      - name: Stop if staging serves a newer commit
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          URL: ${{ vars.CMUX_VM_STAGING_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          base="${URL:-https://vm-staging.cmux.dev}"
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-staging --serving-url "${base%/}/healthz" \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON"
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'
@@ -921,7 +932,9 @@ jobs:
         working-directory: .
         env:
           ENABLED: ${{ vars.CMUX_VM_DEPLOY_ENABLED }}
+          JOURNEY: ${{ secrets.CMUX_JOURNEY_PROD_STACK_EMAIL != '' && secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD != '' }}
         run: |
+          echo "journey=$JOURNEY" >> "$GITHUB_OUTPUT"
           if [ "$ENABLED" = 1 ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
@@ -985,7 +998,7 @@ jobs:
       # changes, and smoke-production's product create boots the new image.
       - name: Cloud journey baseline (before the deploy)
         if: >-
-          steps.gate.outputs.enabled == 'true' &&
+          steps.gate.outputs.enabled == 'true' && steps.gate.outputs.journey == 'true' &&
           !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == ''
         continue-on-error: true
         working-directory: .
@@ -1070,8 +1083,15 @@ jobs:
           --wrangler node_modules/.bin/wrangler
       # A step green before the deploy and red after it (exit 3) rolls the Worker back to the recorded
       # version; a red that was already red before is reported in the summary and does not.
+      # With no test account the journey step ended green on "not run" (every deploy to 2026-12-26). It is skipped now, and
+      # this step says so. journey-production still judges the deploy, but rolls nothing back.
+      - name: "NOT TESTED: no Cloud journey in this job, so no rollback on its red"
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey != 'true' }}
+        run: |
+          echo "::warning title=Cloud journey not run in deploy-production::this environment has no journey test account, so a deploy that breaks the journey is not rolled back"
+          echo "**Not tested here:** the Cloud journey, and the rollback on its red. This environment has no test account." >> "$GITHUB_STEP_SUMMARY"
       - name: Cloud journey after the deploy; roll back on a new red
-        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' }}
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey == 'true' }}
         env:
           JOURNEY_PHASE: after
           JOURNEY_MODEL: stub

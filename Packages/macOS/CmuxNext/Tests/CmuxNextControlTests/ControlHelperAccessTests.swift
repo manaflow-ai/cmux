@@ -201,25 +201,79 @@ import Testing
     }
 
     /// Every method the app registers has a class: a new one is a decision, not a default. The names are read from
-    /// the sources (`.async("name")`, `.mainActor("name")`, `.snapshot("name")`), as the App is what registers them.
+    /// the sources (`RegisteredMethods`), as the App is what registers them.
     @Test func everyRegisteredMethodHasAClass() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
-        let pattern = try NSRegularExpression(pattern: #"\.(?:async|mainActor|snapshot)\("([A-Za-z_][A-Za-z0-9_.]*)""#)
-        var names: Set<String> = []
+        var texts: [String] = []
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
         while let file = files?.nextObject() as? URL {
             guard file.pathExtension == "swift", let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let range = NSRange(text.startIndex..., in: text)
-            for match in pattern.matches(in: text, range: range) {
-                if let name = Range(match.range(at: 1), in: text) { names.insert(String(text[name])) }
-            }
+            texts.append(text)
         }
+        let registered = try RegisteredMethods(sources: texts), names = registered.names
+        #expect(registered.unread.isEmpty, "no source gives these constants a name: \(registered.unread)")
         #expect(names.count > 100, "the scan found the app's methods")
         let unclassified = names.filter { ControlHelperPolicy.classification($0) == nil }.sorted()
         #expect(unclassified.isEmpty, "give each a class in ControlHelperPolicy.methods (see, control or never): \(unclassified)")
         // And the table names no method that is gone, so it stays a list of what exists.
         let stale = ControlHelperPolicy.methods.keys.filter { !names.contains($0) && $0 != "auth.login" && $0 != "events.stream" }.sorted()
         #expect(stale.isEmpty, "remove from ControlHelperPolicy.methods: \(stale)")
+    }
+
+    /// A method registered through a constant counts under the constant's value, wherever its type declares it.
+    @Test func aMethodRegisteredThroughAConstantIsRead() throws {
+        let registered = try RegisteredMethods(sources: [
+            #"router.register([.async("a.one") { _ in }, .mainActor(Feedback.methodName) { _ in }, .snapshot(Lost.methodName) { _ in }])"#,
+            #"struct Feedback { static let methodName = "a.two" }"#,
+            #"extension Hangs { static func method() -> ControlMethod { .async(Self.name) { _ in } } }"#,
+            #"enum Hangs { static let name: String = "a.three" }"#,
+            #"enum Other { static let name = "a.four" }"#,
+        ])
+        #expect(registered.names == ["a.one", "a.two", "a.three"])
+        #expect(registered.unread == ["Lost.methodName"])
+    }
+}
+
+/// The control methods the sources register: `.async("name")`, `.mainActor("name")`, `.snapshot("name")`, and the same
+/// through a constant (`.async(Self.methodName)`, `.mainActor(Feedback.methodName)`), read from its `static let`.
+/// A name passed in as a parameter is not a constant and is not read here.
+private struct RegisteredMethods {
+    private(set) var names: Set<String> = []
+    /// Constants of a type whose value no source gives.
+    private(set) var unread: [String] = []
+
+    private static let declares = #"(?:struct|enum|class|actor|extension) "#
+
+    init(sources: [String]) throws {
+        for text in sources {
+            for match in try Self.matches(#"\.(?:async|mainActor|snapshot)\("([A-Za-z_][A-Za-z0-9_.]*)""#, in: text) { names.insert(match[0]) }
+            for match in try Self.matches(#"\.(?:async|mainActor|snapshot)\(((?:[A-Z]\w*\.)?)([a-z]\w*)\)\s*\{"#, in: text) {
+                let owner = String(match[0].dropLast()), own = owner.isEmpty || owner == "Self"
+                var values = own ? try Self.values(of: match[1], in: text) : []
+                if values.isEmpty {
+                    let types = own ? try Self.matches(Self.declares + #"(\w+)"#, in: text).map { $0[0] } : [owner]
+                    for type in Set(types) {
+                        for other in sources {
+                            guard try !Self.matches(Self.declares + "(\(type))\\b", in: other).isEmpty else { continue }
+                            values += try Self.values(of: match[1], in: other)
+                        }
+                    }
+                }
+                names.formUnion(values)
+                if values.isEmpty, !owner.isEmpty { unread.append(match[0] + match[1]) }
+            }
+        }
+    }
+
+    private static func values(of constant: String, in text: String) throws -> [String] {
+        try matches(#"static (?:let|var) "# + constant + #"(?:: String)? (?:=|\{) "([A-Za-z_][A-Za-z0-9_.]*)""#, in: text).map { $0[0] }
+    }
+
+    /// The capture groups of each match of `pattern` in `text`.
+    private static func matches(_ pattern: String, in text: String) throws -> [[String]] {
+        try NSRegularExpression(pattern: pattern).matches(in: text, range: NSRange(text.startIndex..., in: text)).map { match in
+            (1 ..< match.numberOfRanges).map { group in Range(match.range(at: group), in: text).map { String(text[$0]) } ?? "" }
+        }
     }
 }

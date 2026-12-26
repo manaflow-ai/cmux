@@ -123,3 +123,61 @@ test("a settled offer folds to its one-line note", async () => {
   await act(async () => root!.render(<MemoryOfferCard offer={dismissed} onResolve={() => {}} />));
   expect(container.querySelector(".cv-memory__note")?.textContent).toBe("Dismissed");
 });
+
+test("uppercase A and D work with Caps Lock or Shift, and IME keyCode 229 is ignored", async () => {
+  const calls: [string[], string[]][] = [];
+  const container = await render(
+    <MemoryOfferCard offer={OFFER} onResolve={(accept, dismiss) => calls.push([accept, dismiss])} />,
+  );
+  const [first, second] = [...container.querySelectorAll<HTMLElement>("[data-fact-line]")];
+  first!.focus();
+  await press(first!, "A");
+  second!.focus();
+  await press(second!, "D");
+  const composing = new dom!.window.KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+  Object.defineProperty(composing, "keyCode", { value: 229 });
+  await act(async () => void first!.dispatchEvent(composing));
+  expect(calls).toEqual([
+    [[FACTS[0]], []],
+    [[], [FACTS[1]]],
+  ]);
+});
+
+test("checklist mode ignores single-fact hotkeys and resets unticked checkboxes across offers", async () => {
+  const calls: [string[], string[]][] = [];
+  const container = await render(
+    <MemoryOfferCard offer={OFFER} look="checklist" onResolve={(accept, dismiss) => calls.push([accept, dismiss])} />,
+  );
+  const [first] = [...container.querySelectorAll<HTMLElement>("[data-fact-line]")];
+  first!.focus();
+  await press(first!, "a");
+  await press(first!, "d");
+  await press(first!, "Delete");
+  expect(calls).toEqual([]);
+
+  // Uncheck the first fact on offer o1, then switch to a new offer o2 with the same fact text.
+  const firstBox = container.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  await act(async () => firstBox.click());
+  expect(firstBox.checked).toBe(false);
+
+  const nextOffer = memoryOfferFromRecord({
+    offerId: "o2",
+    file: "CLAUDE.md",
+    facts: FACTS,
+    heading: "## Learned in chats",
+    created: false,
+  })!;
+  await act(async () =>
+    root!.render(
+      <MemoryOfferCard
+        offer={nextOffer}
+        look="checklist"
+        onResolve={(accept, dismiss) => calls.push([accept, dismiss])}
+      />,
+    ),
+  );
+  const resetBox = container.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  expect(resetBox.checked).toBe(true);
+  await act(async () => container.querySelector<HTMLButtonElement>(".cv-memory__foot button")!.click());
+  expect(calls).toEqual([[FACTS, []]]);
+});

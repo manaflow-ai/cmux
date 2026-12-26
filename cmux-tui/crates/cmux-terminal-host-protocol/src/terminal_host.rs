@@ -44,35 +44,42 @@ impl TerminalId {
     /// without dashes. Keeping this strict prevents one terminal from being
     /// addressable by multiple spellings across process boundaries.
     pub fn from_hex(value: &str) -> Option<Self> {
-        if value.len() != TERMINAL_ID_LEN * 2
-            || !value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-            || value.as_bytes().get(12) != Some(&b'4')
-            || !matches!(value.as_bytes().get(16), Some(b'8'..=b'b'))
+        let raw = value.as_bytes();
+        if raw.len() != TERMINAL_ID_LEN * 2
+            || raw.get(12) != Some(&b'4')
+            || !matches!(raw.get(16), Some(b'8'..=b'b'))
         {
             return None;
         }
         let mut bytes = [0u8; TERMINAL_ID_LEN];
-        for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-            let [high, low] = pair else {
+        for (slot, pair) in bytes.iter_mut().zip(raw.chunks_exact(2)) {
+            let [high, low] = *pair else {
                 return None;
             };
-            *slot = (hex_nibble(*high)? << 4) | hex_nibble(*low)?;
+            *slot = (hex_nibble(high)? << 4) | hex_nibble(low)?;
         }
         Some(Self(bytes))
     }
 
     pub fn to_hex(self) -> String {
-        let mut output = String::with_capacity(TERMINAL_ID_LEN * 2);
-        for byte in self.0 {
-            for nibble in [byte >> 4, byte & 0x0f] {
-                output.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
+        let mut out = [0u8; TERMINAL_ID_LEN * 2];
+        for (&byte, pair) in self.0.iter().zip(out.chunks_exact_mut(2)) {
+            if let [hi, lo] = pair {
+                *hi = encode_hex_nibble(byte >> 4);
+                *lo = encode_hex_nibble(byte & 0x0f);
             }
         }
-        output
+        String::from_utf8(out.to_vec()).unwrap_or_default()
     }
 }
 
-fn hex_nibble(byte: u8) -> Option<u8> {
+#[inline]
+const fn encode_hex_nibble(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'a' + (nibble - 10) }
+}
+
+#[inline]
+const fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -82,11 +89,8 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 
 impl fmt::Debug for TerminalId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "TerminalId({:02x}{:02x}{:02x}{:02x}-...)",
-            self.0[0], self.0[1], self.0[2], self.0[3]
-        )
+        let [b0, b1, b2, b3, ..] = self.0;
+        write!(f, "TerminalId({b0:02x}{b1:02x}{b2:02x}{b3:02x}-...)")
     }
 }
 
@@ -121,11 +125,8 @@ impl HostIncarnation {
 
 impl fmt::Debug for HostIncarnation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "HostIncarnation({:02x}{:02x}{:02x}{:02x}-...)",
-            self.0[0], self.0[1], self.0[2], self.0[3]
-        )
+        let [b0, b1, b2, b3, ..] = self.0;
+        write!(f, "HostIncarnation({b0:02x}{b1:02x}{b2:02x}{b3:02x}-...)")
     }
 }
 
@@ -217,7 +218,8 @@ impl BitOr for CapabilityRights {
 
 impl fmt::Debug for CapabilityRights {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut names = Vec::new();
+        f.write_str("CapabilityRights(\"")?;
+        let mut first = true;
         for (right, name) in [
             (Self::READ, "read"),
             (Self::INPUT, "input"),
@@ -227,10 +229,14 @@ impl fmt::Debug for CapabilityRights {
             (Self::CLIPBOARD_READ, "clipboard-read"),
         ] {
             if self.contains(right) {
-                names.push(name);
+                if !first {
+                    f.write_str("|")?;
+                }
+                f.write_str(name)?;
+                first = false;
             }
         }
-        f.debug_tuple("CapabilityRights").field(&names.join("|")).finish()
+        f.write_str("\")")
     }
 }
 
@@ -436,7 +442,7 @@ impl CapabilityStore {
             else {
                 return Err(HostHandshakeError::CapabilityDenied);
             };
-            grants.remove(index)
+            grants.swap_remove(index)
         };
         if hello.requested_rights.is_empty()
             || !hello.role.allowed_rights().contains(hello.requested_rights)
@@ -636,8 +642,12 @@ pub fn negotiate_version(
 fn random_uuid_v4() -> Result<[u8; TERMINAL_ID_LEN], HostHandshakeError> {
     let mut bytes = [0u8; TERMINAL_ID_LEN];
     getrandom::fill(&mut bytes).map_err(|_| HostHandshakeError::RandomnessUnavailable)?;
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    if let Some(byte) = bytes.get_mut(6) {
+        *byte = (*byte & 0x0f) | 0x40;
+    }
+    if let Some(byte) = bytes.get_mut(8) {
+        *byte = (*byte & 0x3f) | 0x80;
+    }
     Ok(bytes)
 }
 
