@@ -8,8 +8,8 @@ async fn durable_dispatch_keeps_one_destination_and_never_loses_a_finished_reply
     let params = json!({"brief":"effect","durable":true,"briefId":"placement"});
     let identity = identity(&params, "placement");
     let (one, two) = tokio::join!(
-        reserve_remote(&hub, None, &params, "placement", &identity, "one"),
-        reserve_remote(&hub, None, &params, "placement", &identity, "two"),
+        reserve_remote(&hub, None, &params, "placement", &identity, "one", None),
+        reserve_remote(&hub, None, &params, "placement", &identity, "two", None),
     );
     assert_ne!(one.is_ok(), two.is_ok(), "two destinations admitted one effect");
     let pending = hub.briefs.get("placement").unwrap();
@@ -18,9 +18,9 @@ async fn durable_dispatch_keeps_one_destination_and_never_loses_a_finished_reply
     finished.set("outcome", json!({"Ok":{"finalReply":"exact reply"}}));
     let mut remote = finished.clone();
     remote.set("dispatchLocal", json!(true));
-    let cached = cache_remote(&hub, "placement", &identity, remote).await.unwrap();
+    let cached = cache_remote(&hub, "placement", &identity, &identity, remote).await.unwrap();
     assert!(cached.get("dispatchLocal").is_none(), "a peer's reservation was marked local here");
-    let late = cache_remote(&hub, "placement", &identity, pending).await.unwrap();
+    let late = cache_remote(&hub, "placement", &identity, &identity, pending).await.unwrap();
     assert_eq!(late, finished, "a late pending response erased the final reply");
     assert_eq!(hub.briefs.get("placement"), Some(finished));
     hub.shutdown_all().await;
@@ -40,7 +40,7 @@ async fn cache_remote_rejects_peer_key_or_durability_changes_and_keeps_local_rou
         "title":"local title"
     });
     let identity = identity(&params, "local-id");
-    reserve_remote(&hub, Some("caller"), &params, "local-id", &identity, "paired-target")
+    reserve_remote(&hub, Some("caller"), &params, "local-id", &identity, "paired-target", None)
         .await
         .unwrap();
     let reserved = hub.briefs.get("local-id").unwrap();
@@ -56,13 +56,13 @@ async fn cache_remote_rejects_peer_key_or_durability_changes_and_keeps_local_rou
 
     let mut wrong_id = reserved.clone();
     wrong_id.set("briefId", json!("other-id"));
-    assert!(cache_remote(&hub, "local-id", &identity, wrong_id).await.is_err());
+    assert!(cache_remote(&hub, "local-id", &identity, &identity, wrong_id).await.is_err());
     assert_eq!(hub.briefs.get("other-id"), Some(victim), "peer key overwrote another receipt");
     assert_eq!(hub.briefs.get("local-id"), Some(reserved.clone()));
 
     let mut advisory = reserved.clone();
     advisory.set("durable", json!(false));
-    assert!(cache_remote(&hub, "local-id", &identity, advisory).await.is_err());
+    assert!(cache_remote(&hub, "local-id", &identity, &identity, advisory).await.is_err());
     assert_eq!(hub.briefs.get("local-id"), Some(reserved.clone()));
 
     let mut finished = reserved.clone();
@@ -71,7 +71,7 @@ async fn cache_remote_rejects_peer_key_or_durability_changes_and_keeps_local_rou
     finished.set("dispatchLocal", json!(true));
     finished.set("status", json!("reported"));
     finished.set("outcome", json!({"Ok":{"finalReply":"done"}}));
-    let cached = cache_remote(&hub, "local-id", &identity, finished).await.unwrap();
+    let cached = cache_remote(&hub, "local-id", &identity, &identity, finished).await.unwrap();
     assert_eq!(cached["host"], reserved["host"]);
     assert_eq!(cached["fromSession"], reserved["fromSession"]);
     assert!(cached.get("dispatchLocal").is_none());

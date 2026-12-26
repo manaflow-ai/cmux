@@ -27,8 +27,8 @@
 //!   (hq#11835 row 4: `cmux chat --on gcp-agent-lane-6` sat on its first shell command). The
 //!   proof is the link itself, as for a full-access starter: a peer takes approve-all only from
 //!   a peer daemon it authenticated (peer token, the Cloud carrier's owner, the mesh relay). A
-//!   person at `standard` or `ask` still starts asking; a start that names a policy, a mode or a
-//!   preset keeps its own. An ssh peer that refuses the person's level (as above) gets the start
+//!   start below that level carries the policy that applies here (`carried_policy.rs`); one that
+//!   names a policy, a mode or a preset keeps its own. An ssh peer that refuses the person's level (as above) gets the start
 //!   again with no policy, so it starts asking there as before ([`Carried::Person`]).
 //! - A starter below full access that names a policy wider than its own effective one is refused
 //!   ([`Hub::named_policy_check`]). Before this a `session/new` policy was open to any unix
@@ -55,7 +55,7 @@ impl Hub {
     /// effective one (its own, else the daemon default), while the caller is not in full
     /// access, needs the person (module docs). A start with no proven caller, or that names no
     /// policy, passes.
-    pub(super) async fn named_policy_check(
+    pub(crate) async fn named_policy_check(
         &self,
         caller: Option<&str>,
         params: &Value,
@@ -126,7 +126,7 @@ pub(crate) enum Carried {
     None,
     /// The proven caller runs in full access: a peer's refusal stands.
     Starter,
-    /// The person's own start level: a peer that refuses it gets the start again with no policy
+    /// The person's own start level or policy: a peer that refuses it gets the start again with no policy
     /// ([`without_carried_policy`]), so it starts asking there as before.
     Person,
 }

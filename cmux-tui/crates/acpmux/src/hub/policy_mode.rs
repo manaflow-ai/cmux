@@ -69,7 +69,12 @@ pub(super) fn narrow_policy(
     meta: &SessionMeta,
     default: PermissionPolicy,
 ) -> Option<PermissionPolicy> {
-    narrower(meta.permission_policy.as_deref().and_then(|p| p.parse().ok()), default)
+    let own = meta.permission_policy.as_deref().and_then(|p| p.parse().ok());
+    // The default of the machine that started it (`carried_policy.rs`).
+    if meta.carried_standard {
+        return narrower(None, own.unwrap_or(default));
+    }
+    narrower(own, default)
 }
 
 /// A chat's policy (`own`, else `default`) when it is narrower than approve-all (module docs).

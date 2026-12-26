@@ -15,6 +15,9 @@ mod conditional;
 mod context;
 mod create_marks;
 pub(in crate::server) mod events;
+mod forwarded_start;
+use forwarded_start::created_by_stamp;
+pub(super) use forwarded_start::person_start;
 mod handoff_start;
 mod info;
 mod initialize;
@@ -515,6 +518,14 @@ async fn dispatch_brief(
         } else {
             None
         };
+        // The chat there keeps the permission setting that applies here (`hub/carried_policy.rs`).
+        let mut carried = None;
+        if !cancelling {
+            let (person, served) = (person_start(conn, &params), peer.served_as());
+            carried = hub
+                .dispatch_start_policy(person, conn.caller(), served.as_deref(), &params)
+                .await?;
+        }
         if !durable && let Some(existing) = hub.briefs.claim(&id, idempotency) {
             let existing = brief_for(hub, conn, existing, None)?;
             return Ok(
@@ -522,16 +533,19 @@ async fn dispatch_brief(
             );
         }
         if let Some(identity) = &identity {
-            workflow_dispatch::reserve_remote(
+            carried = workflow_dispatch::reserve_remote(
                 hub,
                 conn.caller(),
                 &params,
                 &id,
                 identity,
                 &peer_name,
+                carried,
             )
             .await?;
         }
+        crate::hub::carried_policy::set_carried(&mut params, carried);
+        let sent_identity = workflow_dispatch::identity(&params, &id);
         let original = params.clone();
         params.set("forwarded", json!(true));
         params.set("host", json!(peer_name));
@@ -563,7 +577,8 @@ async fn dispatch_brief(
         };
         if let Some(row) = result.get("brief").cloned() {
             if let Some(identity) = &identity {
-                let row = workflow_dispatch::cache_remote(hub, &id, identity, row).await?;
+                let row = workflow_dispatch::cache_remote(hub, &id, identity, &sent_identity, row)
+                    .await?;
                 result.set("brief", row);
             } else {
                 hub.briefs.put(row);
@@ -607,15 +622,7 @@ async fn dispatch_brief(
         );
     }
     let pick = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
-    let (harness, model) = match (pick("harness"), pick("model")) {
-        (Some(harness), model) => (Some(harness), model),
-        (None, Some(model)) => {
-            model.split_once('/').map_or((Some(model.clone()), None), |(harness, model)| {
-                (Some(harness.to_owned()), Some(model.to_owned()))
-            })
-        }
-        (None, None) => (None, None),
-    };
+    let (harness, model) = crate::hub::carried_policy::dispatch_harness(&params);
     let mut new_params = json!({"mcpServers": [], "_meta": {"acpmux": {"name": name}}});
     // A taken name is kept with a `-N` suffix, never the agent's; a replay with an identity
     // keeps its exact name, so the same child is found again.
@@ -638,6 +645,9 @@ async fn dispatch_brief(
         }
         if let Some(via) = params.pointer("/_meta/acpmux/via") {
             obj.insert("via".into(), via.clone());
+        }
+        if crate::hub::carried_policy::at_standard(&params) {
+            obj.insert(crate::hub::carried_policy::LEVEL.into(), json!("standard"));
         }
         // A forwarding peer's own answer of who creates it; `creator_of` takes it from a
         // proven peer only (`hub/created_by.rs`).
@@ -860,14 +870,16 @@ async fn new_on_peer(
     super::remote_guard::mark_forwarded(conn.origin, conn.auth, params, &mut p);
     // An approved no-prompt preset's chat runs unattended there (`unattended_presets.rs`).
     let unattended = hub.forward_unattended_preset(conn.caller(), &peer.name, &mut p).await?;
-    // A full-access starter's chat runs in full access there too, and the person's
-    // own start at the person's start level (`hub/full_access_children.rs`).
-    let carried = hub.forward_start_policy(person_start(conn, params), conn.caller(), &mut p).await;
     // This caller's own opt-out for its remote chains there (`hub/vm_boundary.rs`),
     // for the person's own clients here only (`vm_boundary::owner`): a saved
     // `vmBoundary`, or a dedicated agent VM of this caller's own fleet registry
     // (`hub/agent_vm.rs`).
     super::lane_parent::mark_forwarded_boundary(hub, conn, params, &peer, &mut p);
+    // The chat there keeps the permission setting that applies here (`hub/carried_policy.rs`,
+    // `hub/full_access_children.rs`), read with the boundary mark above.
+    let person = person_start(conn, params);
+    let served = peer.served_as();
+    let carried = hub.carry_start_policy(person, conn.caller(), served.as_deref(), &mut p).await;
     crate::hub::merge_mux_meta(&mut p, created_by_stamp(hub, conn, params));
     if let Some((name, digest)) = &unattended {
         hub.unattended_preset_holds(name, digest).await?;
@@ -909,31 +921,6 @@ async fn new_on_peer(
         obj.insert("peer".into(), Value::String(peer.name.clone()));
     }
     Ok(result)
-}
-
-/// Whether a start on `conn` is the person's own here, which carries the person's start level to
-/// another machine (`hub/full_access_children.rs`): the unix socket or the app, by the proof
-/// the connection presented, and not held to the Web's rules (`remote_guard::control_of`).
-/// A proven caller session is told apart by `Hub::forward_start_policy` itself.
-pub(super) fn person_start(conn: &Conn, params: &Value) -> bool {
-    matches!(conn.auth, ConnAuth::LocalSocket | ConnAuth::LocalApp)
-        && super::remote_guard::control_of(conn.origin, conn.auth, params)
-            == crate::hub::Control::Local
-}
-
-/// `_meta.acpmux` for a start this daemon forwards to a peer: who creates it, as this daemon
-/// decides it (`hub/created_by.rs`); the peer takes it from this link only.
-fn created_by_stamp(hub: &Hub, conn: &Conn, params: &Value) -> Value {
-    let by = hub.creator_of(crate::hub::created_by::Creator {
-        person: person_asks(conn),
-        caller: conn.caller(),
-        control: super::remote_guard::proven_control(conn.origin, conn.auth),
-        meta: mux_meta(params),
-        workspace: crate::session_env::workspace_id(mux_meta(params), &Default::default())
-            .ok()
-            .flatten(),
-    });
-    json!({crate::hub::created_by::FIELD: serde_json::to_value(by).unwrap_or_default()})
 }
 
 pub(super) async fn handle_request(

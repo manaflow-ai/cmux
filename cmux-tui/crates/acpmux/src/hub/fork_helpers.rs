@@ -10,6 +10,11 @@
 use super::*;
 use crate::context_inventory::ContextPart;
 
+/// What the agent answered `session/fork` with under `key`, or none.
+pub(super) fn answered(res: &Value, key: &str) -> Option<crate::store::SharedValue> {
+    res.get(key).cloned().filter(|v| !v.is_null()).map(Into::into)
+}
+
 /// The context part's source.
 pub(super) const SOURCE: &str = "fork-helpers";
 
