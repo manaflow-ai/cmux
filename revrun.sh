@@ -1,0 +1,4 @@
+set -o pipefail; R=$PWD; T=$(mktemp -d /tmp/acrev.XXXXXX); export TMPDIR=$T
+for v in 2.0.0 2.1.100 2.1.358; do npm install --silent --prefix $T/c$v @anthropic-ai/claude-code@$v || { echo "RV $v not installable"; continue; }; mkdir -p $T/h$v $T/w; (cd $T/w; echo "a brief" | env -i HOME=$T/h$v PATH=$PATH DISABLE_AUTOUPDATER=1 timeout 60 $T/c$v/node_modules/.bin/claude -p --output-format text --restricted --tools Read,Grep,Glob --strict-mcp-config --mcp-config '{"mcpServers":{}}' >$T/o 2>$T/e; echo "RV $v rc=$? out=$(head -c 160 $T/o | tr '\n' ' ') err=$(head -c 160 $T/e | tr '\n' ' ')"); done
+cd cmux-tui && cargo fmt -p acpmux --check | head -20; cargo test -p acpmux --lib fresh_review 2>&1 | grep -E '^test |test result|^error|panicked|warning: unused' ; rc=${PIPESTATUS[0]}
+cargo clippy -p acpmux --lib --tests -- -D warnings 2>&1 | grep -E '^(error|warning)|fresh_review' | head; echo "RV exit $rc"; exit $rc
