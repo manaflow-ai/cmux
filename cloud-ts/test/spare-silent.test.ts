@@ -98,6 +98,38 @@ test("a new chat whose spare never connects gets a machine of its own, and the s
   expect(p.said).toEqual([{ for: "chat", waited_ms: SPARE_LINK_MS }]);
 });
 
+test("a chat's own machine after a silent spare has the whole time of a start: none is claimed until it is made, and that once", async () => {
+  const p = plane();
+  const silent = await p.spare();
+  const good = await p.spare();
+  const t = await p.chat();
+  const first = p.now(t).marks.machine_claimed;
+  expect(first).toBeDefined();
+  // Another spare is no new start: the time goes on.
+  p.dial([silent, good].find((m) => m.id !== p.now(t).machineId)!.id);
+  await p.clock.forward(SPARE_LINK_MS);
+  expect(p.now(t)).toMatchObject({ marks: { path: "pool", machine_claimed: first } });
+
+  const q = plane();
+  await q.spare();
+  const u = await q.chat();
+  let answer!: () => void;
+  q.hold = new Promise<void>((r) => (answer = r));
+  await q.clock.forward(SPARE_LINK_MS);
+  // Minutes of making, as a start without a spare may take.
+  await q.clock.forward(5 * 60_000);
+  expect(q.now(u).machineId).toBeNull();
+  expect(q.now(u).marks.machine_claimed).toBeUndefined();
+  answer();
+  await settled();
+  const claimed = q.now(u).marks.machine_claimed;
+  expect(claimed).toBeDefined();
+  // That one is the last: however long it is silent, no other is made and the time does not start again.
+  await q.clock.forward(5 * 60_000);
+  expect(q.now(u).marks.machine_claimed).toBe(claimed!);
+  expect(q.made.length).toBe(2);
+});
+
 test("a new chat whose spare never connects takes another spare that is connected", async () => {
   const p = plane();
   const silent = await p.spare();
@@ -110,7 +142,7 @@ test("a new chat whose spare never connects takes another spare that is connecte
   expect(p.c.getMachine(silent.id)).toBeUndefined();
 });
 
-test("a spare whose making hangs is waited for 20 s, and deleted when the provider answers after all", async () => {
+test("a spare whose making hangs is waited for until 40 s after it was begun, and deleted when the provider answers after all", async () => {
   const p = plane();
   let answer!: () => void;
   p.hold = new Promise<void>((r) => (answer = r));
@@ -129,6 +161,40 @@ test("a spare whose making hangs is waited for 20 s, and deleted when the provid
   expect(p.destroyed).toEqual(["vm-1"]);
   expect(p.c.getMachine(spare)).toBeUndefined();
   expect(p.said).toEqual([{ for: "chat", waited_ms: SPARE_MAKE_MS }]);
+});
+
+test("a spare begun 5 s before the ask and made 30 s after it is the chat's: no second machine", async () => {
+  const p = plane();
+  let answer!: () => void;
+  p.hold = new Promise<void>((r) => (answer = r));
+  const asked = p.spare();
+  await p.clock.forward(5_000);
+  const t = await p.chat();
+  const spare = p.now(t).machineId!;
+  await p.clock.forward(30_000);
+  expect(p.now(t).machineId).toBe(spare);
+  answer();
+  expect((await asked).id).toBe(spare);
+  p.dial(spare);
+  await settled();
+  expect(p.now(t)).toMatchObject({ machineId: spare, marks: { path: "pool" } });
+  expect(p.now(t).marks.session_sent).toBeDefined();
+  expect(p.said).toEqual([]);
+  expect(p.destroyed).toEqual([]);
+  expect(p.made.length).toBe(1);
+});
+
+test("a spare whose making is past its time at the ask is not waited for", async () => {
+  const p = plane();
+  p.hold = new Promise<void>(() => {});
+  p.spare().catch(() => {});
+  await p.clock.forward(SPARE_MAKE_MS + 1);
+  p.hold = undefined;
+  const t = await p.chat();
+  await p.clock.forward(0);
+  expect(p.now(t).marks.path).toBe("cold");
+  expect(p.made.length).toBe(2);
+  expect(p.said).toEqual([{ for: "chat", waited_ms: 0 }]);
 });
 
 test("a move whose spare never connects gets another machine, and the next person is not given that spare", async () => {

@@ -932,7 +932,9 @@ jobs:
         working-directory: .
         env:
           ENABLED: ${{ vars.CMUX_VM_DEPLOY_ENABLED }}
+          JOURNEY: ${{ secrets.CMUX_JOURNEY_PROD_STACK_EMAIL != '' && secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD != '' }}
         run: |
+          echo "journey=$JOURNEY" >> "$GITHUB_OUTPUT"
           if [ "$ENABLED" = 1 ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
@@ -996,7 +998,7 @@ jobs:
       # changes, and smoke-production's product create boots the new image.
       - name: Cloud journey baseline (before the deploy)
         if: >-
-          steps.gate.outputs.enabled == 'true' &&
+          steps.gate.outputs.enabled == 'true' && steps.gate.outputs.journey == 'true' &&
           !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == ''
         continue-on-error: true
         working-directory: .
@@ -1081,8 +1083,15 @@ jobs:
           --wrangler node_modules/.bin/wrangler
       # A step green before the deploy and red after it (exit 3) rolls the Worker back to the recorded
       # version; a red that was already red before is reported in the summary and does not.
+      # With no test account the journey step ended green on "not run" (every deploy to 2026-12-26). It is skipped now, and
+      # this step says so. journey-production still judges the deploy, but rolls nothing back.
+      - name: "NOT TESTED: no Cloud journey in this job, so no rollback on its red"
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey != 'true' }}
+        run: |
+          echo "::warning title=Cloud journey not run in deploy-production::this environment has no journey test account, so a deploy that breaks the journey is not rolled back"
+          echo "**Not tested here:** the Cloud journey, and the rollback on its red. This environment has no test account." >> "$GITHUB_STEP_SUMMARY"
       - name: Cloud journey after the deploy; roll back on a new red
-        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' }}
+        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' && steps.gate.outputs.journey == 'true' }}
         env:
           JOURNEY_PHASE: after
           JOURNEY_MODEL: stub
