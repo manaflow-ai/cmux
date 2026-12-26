@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatEvent, CreateThreadRequest } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
-import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/accounts";
+import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/auth";
 import type { LocalChat, LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { CLOUD } from "../apps/cmux-bridge/src/extras.ts";

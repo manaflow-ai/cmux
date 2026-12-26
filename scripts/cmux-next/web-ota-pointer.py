@@ -96,7 +96,7 @@ LINUX_RELEASE_SIGNING_FIELDS = ("sequence", "version")
 TREE_COMMIT_FIELDS = ("commit", "committed_at")
 # `newer`: a Cloud machine build that has not reached every customer keeps the channel until its share has stood
 # still this long (waits_for).
-FINISH_FIRST_SECONDS = 3 * 3600
+FINISH_FIRST_SECONDS = 12 * 3600
 # `newer --tree-key`: a published file of the same source tree is kept only while it has this long
 # to live (the Cloud machine file lives 30 days, cmux-machine-channel.py LIFETIME).
 TREE_KEEP_MIN_SECONDS = 7 * 24 * 3600

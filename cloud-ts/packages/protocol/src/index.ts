@@ -3,6 +3,10 @@
 // picked up by every side on the next hot reload.
 
 export const PROTOCOL_VERSION = 1;
+/** The oldest version this build still speaks. */
+export const PROTOCOL_MIN_VERSION = 1;
+/** Whether this build speaks a peer's `hello.version`. A range: a peer one version off keeps what both know. */
+export const speaksProtocol = (version: number) => version >= PROTOCOL_MIN_VERSION && version <= PROTOCOL_VERSION;
 
 import type {
   HarnessInfo,
@@ -191,7 +195,8 @@ export type ToMachine =
   | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
   // `sessionId`: the chat the terminal belongs to. It opens where that chat's agent works (the session's own
   // folder on this machine), else in `cwd`, else at home: a chat's terminal and its agent are in one place.
-  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string; typed?: TypedFrom }
+  // `as`: this ask's own name. The shell's exit gives the last one back.
+  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string; typed?: TypedFrom; as?: string }
   | { op: "term.input"; termId: string; data: string; typed?: TypedAt }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
@@ -232,7 +237,8 @@ export type FromMachine =
   // `seq`: where `data` begins in what its shell printed. `again`: sent again unasked, on a link whose `link.seq` has not
   // come; only for a control plane that knows how far it has this terminal.
   | { op: "term.data"; termId: string; data: string; seq?: TermSeq; again?: true }
-  | { op: "term.exit"; termId: string; code: number | null }
+  // `as`: the ask it answers. A termId can be closed and asked for again before its first shell is gone.
+  | { op: "term.exit"; termId: string; code: number | null; as?: string }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
   | { op: "term.typed"; termId: string; w: string; at: number | null }
   // The terminals still running a while after a link came up: the control plane closes those nobody holds.
