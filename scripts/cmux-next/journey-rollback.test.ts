@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { brokenByDeploy, configChanges, decide, main, record, results, type Facts, type Result } from "./journey-rollback.ts"
+import { age, before, brokenByDeploy, configChanges, decide, main, record, results, type Facts, type Result } from "./journey-rollback.ts"
 import { stripJsonc } from "./release/worker-release.ts"
 
 const old = "a".repeat(40)
@@ -108,12 +108,11 @@ describe("record", () => {
     const put = (name: string, steps: unknown[]) => { mkdirSync(join(dir, name)); writeFileSync(join(dir, name, "journey.json"), JSON.stringify({ steps })) }
     put("test-team.first", [{ step: "reply", status: "fail", ms: 1, detail: "timeout on vm_secret" }, { step: "create machine", status: "fail", ms: 1, detail: "HTTP 429" }])
     put("test-team", [{ step: "reply", status: "pass", ms: 1, detail: "ok" }, { step: "reply", status: "fail", ms: 1, detail: "x" }])
-    put("baseline-test-team", [{ step: "reply", status: "pass", ms: 1, detail: "ok" }])
-    const got = record(dir, "", now)
+    const got = record(dir, now)
     expect(got).toEqual({ commit: now, teams: { "test-team": [{ reply: "fail", "create machine": "capacity" }, { reply: "fail" }] } })
     expect(JSON.stringify(got)).not.toContain("vm_secret")
-    expect(record(dir, "baseline", "not a sha")).toEqual({ commit: "", teams: { "test-team": [{ reply: "pass" }] } })
-    expect(record(join(dir, "missing"), "", now).teams).toEqual({})
+    expect(record(dir, "not a sha").commit).toBe("")
+    expect(record(join(dir, "missing"), now).teams).toEqual({})
   })
   it("decide reads the two job outputs and writes its action", () => {
     const out = join(mkdtempSync(join(tmpdir(), "journey-decide-")), "out")
@@ -136,6 +135,54 @@ describe("record", () => {
     expect(said.join()).toStartWith("::warning title=Production journey rollback::measured only, nothing is rolled back: would be rolling back to aaaaaaaaaa")
     expect(readFileSync(out, "utf8")).toBe("action=report\n")
   })
+})
+
+describe("the journey before", () => {
+  const older = "c".repeat(40)
+  it("is the newest one recorded on the replaced version, and none when there is none", () => {
+    const on = (commit: string, at: string, reply: Result) => ({ commit, at, run: 1, teams: { "test-team": [run({ reply })] } })
+    const recorded = [on(old, "2026-12-26T08:10:00Z", "pass"), on(old, "2026-12-26T08:40:00Z", "fail"), on(older, "2026-12-26T09:00:00Z", "pass")]
+    expect(before(recorded, old)?.at).toBe("2026-12-26T08:40:00Z")
+    expect(before(recorded, now)).toBeNull()
+    for (const unread of [null, {}, [null], [{ commit: old }]]) expect(before(unread, old)).toBeNull()
+    expect(before(recorded, "")).toBeNull()
+  })
+  it("its age stands in the line", () => {
+    const at = Date.parse("2026-12-26T09:00:00Z")
+    expect(age("2026-12-26T08:37:20Z", at)).toBe(" (the journey before is 23 min old)")
+    for (const unknown of [undefined, "", "x", "2026-12-26T09:00:01Z"]) expect(age(unknown, at)).toBe("")
+    const said: string[] = []
+    const log = console.log
+    console.log = (line: string) => { said.push(line) }
+    try { main(["decide", "--measure"], { BASELINE: JSON.stringify({ ...journeys(old, run()), at: "2026-12-26T08:37:20Z" }) }, at) } finally { console.log = log }
+    expect(said.join()).toContain("(the journey before is 23 min old)")
+  })
+  it("the record keeps names and results only, on the deployed version, and the comparison reads them back", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "journey-proof-"))
+    const sh = (cmd: string[], env: Record<string, string> = {}, stdin = "") => {
+      const p = Bun.spawnSync(cmd, { cwd: dir, env: { ...process.env, ...env }, stdin: Buffer.from(stdin) })
+      return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }
+    }
+    expect(sh(["git", "init", "-q", "--bare", "remote.git"]).code).toBe(0)
+    const put = (sha: string, at: string, steps: string) => sh(["bash", join(import.meta.dir, "cloud-journey-proof-record.sh"), "production", "pass", at],
+      { TOKEN: "unused", GITHUB_REPOSITORY: "remote", GITHUB_SERVER_URL: `file://${dir}`, GITHUB_SHA: sha, GITHUB_RUN_ID: "7", STEPS: steps, CMUX_JOURNEY_PROOF_KEEP: "2" })
+    const show = (file: string) => sh(["git", "-C", "remote.git", "show", `cloud-journey-proofs:proofs/${file}`])
+    expect(put(old, "2026-12-26T08:10:00Z", JSON.stringify(journeys(old, run()))).code).toBe(0)
+    // Another version's steps, an unknown result or a detail: the verdict is recorded, the steps are not.
+    const bads = [JSON.stringify(journeys(older, run())), JSON.stringify(journeys(now, { reply: "secret" as Result })), "{", ""]
+    for (const [i, bad] of bads.entries()) {
+      expect(put(now, `2026-12-26T08:2${i}:00Z`, bad).code).toBe(0)
+      expect(JSON.parse(show("production-steps.json").out)).toEqual([{ ...journeys(old, run()), at: "2026-12-26T08:10:00Z", run: 7 }])
+    }
+    expect(JSON.parse(show("production.json").out).map((e: any) => e.commit)).toEqual([now, now])
+    put(now, "2026-12-26T08:30:00Z", JSON.stringify(journeys(now, run())))
+    put(older, "2026-12-26T08:40:00Z", JSON.stringify(journeys(older, run())))
+    const kept = show("production-steps.json").out
+    expect(JSON.parse(kept).map((e: any) => e.commit)).toEqual([now, older]) // KEEP newest
+    const read = sh(["bun", join(import.meta.dir, "journey-rollback.ts"), "before", "--commit", now], {}, kept)
+    expect(JSON.parse(read.out)).toMatchObject({ commit: now, at: "2026-12-26T08:30:00Z", teams: { "test-team": [run()] } })
+    expect(sh(["bun", join(import.meta.dir, "journey-rollback.ts"), "before", "--commit", old], {}, kept).out).toBe("")
+  }, 60_000)
 })
 
 describe("configChanges", () => {
@@ -172,17 +219,18 @@ describe("cmux-vm.yml", () => {
   const environment = (job: any) => (typeof job.environment === "string" ? job.environment : job.environment?.name)
 
   it("reads the test account only where it already lives, and nowhere near the deploy's credentials", () => {
-    for (const name of ["journey-baseline-production", "journey-production"]) {
+    for (const name of ["journey-production"]) {
       expect(environment(jobs[name])).toBe("cmux-next-cloud-journey")
       expect(text(jobs[name])).not.toContain("CLOUDFLARE")
     }
     expect(environment(jobs["journey-compare-production"])).toBeUndefined()
     expect(text(jobs["journey-compare-production"])).not.toContain("secrets.")
   })
-  it("the journey before the deploy finishes first, and its failure never holds the deploy", () => {
-    expect(jobs["deploy-production"].needs).toContain("journey-baseline-production")
-    expect(jobs["deploy-production"].if).toContain("!cancelled()")
-    expect(jobs["deploy-production"].if).not.toContain("journey-baseline-production")
+  it("the deploy waits for no journey, and the one before comes from the record", () => {
+    expect(jobs["deploy-production"].needs).toEqual(["check", "migrate-production"])
+    expect(Object.keys(jobs)).not.toContain("journey-baseline-production")
+    expect(jobs["journey-compare-production"].steps.at(-1).run).toContain("proofs/production-steps.json")
+    expect(jobs["journey-proof-production"].steps.at(-1).env.STEPS).toBe("${{ needs.journey-production.outputs.journeys }}")
   })
   it("only measures: no job reads the comparison, and the comparison can change nothing", () => {
     const job = jobs["journey-compare-production"]

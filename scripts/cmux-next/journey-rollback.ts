@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 /**
  * Whether production goes back to the version it served before a deploy, from the Cloud journeys before and after it
- * (cmux-vm.yml: journey-baseline-production, journey-production, journey-compare-production). Nothing rolls back on it.
+ * (cmux-vm.yml: journey-production, journey-compare-production). Nothing rolls back on it.
  *
- *   journey-rollback.ts record --dir RUNNER_TEMP/cloud-journey [--phase baseline] [--commit SHA]
+ *   journey-rollback.ts record --dir RUNNER_TEMP/cloud-journey [--commit SHA]
  *       one line of JSON for a job output: each run's steps by name and result, never their details
+ *   journey-rollback.ts before --commit SHA < proofs/production-steps.json
+ *       the newest journey recorded on that version (cloud-journey-proof-record.sh), as record printed it, with its time
  *   journey-rollback.ts decide [--measure]
  *       reads BASELINE, AFTER, REPLACED_COMMIT, PREVIOUS_VERSION, DEPLOYED_COMMIT, SERVING_COMMIT, MIGRATIONS and
  *       CONFIG from the environment, says why, and writes action=rollback|report to GITHUB_OUTPUT;
@@ -23,7 +25,7 @@ import { stripJsonc } from "./release/worker-release.ts"
 export type Result = "pass" | "fail" | "skip" | "capacity"
 /** A team's runs of the journey in order: the first, and the second when the first one failed. */
 export type Runs = Record<string, Result>[]
-export type Journeys = { commit: string; teams: Record<string, Runs> }
+export type Journeys = { commit: string; teams: Record<string, Runs>; at?: string }
 
 const SHA = /^[0-9a-f]{40}$/
 const VERSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -52,12 +54,11 @@ export function results(steps: Step[]): Record<string, Result> {
 }
 
 /** The runs under cloud-journey-ci.sh's output folder: LABEL.first is the failed first run, LABEL the last one. */
-export function record(dir: string, phase: string, commit: string): Journeys {
+export function record(dir: string, commit: string): Journeys {
   const teams: Record<string, Runs> = {}
-  const prefix = phase ? `${phase}-` : ""
   for (const label of ["test-team", "product-team"]) {
     const runs: Runs = []
-    for (const name of [`${prefix}${label}.first`, `${prefix}${label}`]) {
+    for (const name of [`${label}.first`, label]) {
       const file = join(dir, name, "journey.json")
       if (!existsSync(file)) continue
       try {
@@ -68,6 +69,19 @@ export function record(dir: string, phase: string, commit: string): Journeys {
     if (runs.length) teams[label] = runs
   }
   return { commit: SHA.test(commit) ? commit : "", teams }
+}
+
+/** The newest recorded journey on `commit`, or null: every deploy's journey is recorded with the version it ran on. */
+export function before(recorded: unknown, commit: string): Journeys | null {
+  if (!SHA.test(commit) || !Array.isArray(recorded)) return null
+  const on = recorded.filter((r) => r?.commit === commit && typeof r.at === "string" && r.teams && typeof r.teams === "object")
+  return on.sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1) ?? null
+}
+
+/** How old the journey before is, for the one line a person reads; "" when its time is unknown. */
+export function age(at: string | undefined, now: number): string {
+  const ms = now - Date.parse(at ?? "")
+  return Number.isFinite(ms) && ms >= 0 ? ` (the journey before is ${Math.round(ms / 60_000)} min old)` : ""
 }
 
 /** Steps green in every run before the deploy and red in both runs after it. */
@@ -158,25 +172,33 @@ const parse = (text: string | undefined): Journeys | null => {
   }
 }
 
-export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
+export function main(argv: string[], env: Record<string, string | undefined> = process.env, now = Date.now()): number {
   const value = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] ?? "" : "")
   if (argv[0] === "record") {
     const dir = value("--dir")
-    console.log(JSON.stringify(record(dir, value("--phase"), value("--commit"))))
+    console.log(JSON.stringify(record(dir, value("--commit"))))
     if (!existsSync(dir) || !readdirSync(dir).length) console.error(`journey-rollback: no journey under ${dir}`)
+    return 0
+  }
+  if (argv[0] === "before") {
+    let recorded: unknown = null
+    try { recorded = JSON.parse(readFileSync(0, "utf8")) } catch {} // unread is no journey
+    const found = before(recorded, value("--commit"))
+    if (found) console.log(JSON.stringify(found))
     return 0
   }
   if (argv[0] === "decide") {
     const lines = (text: string | undefined) => (text === undefined || text === "unread" ? null : text.split("\n").filter(Boolean))
+    const baseline = parse(env.BASELINE)
     const decision = decide({
-      before: parse(env.BASELINE), after: parse(env.AFTER), replacedCommit: env.REPLACED_COMMIT ?? "", previousVersion: env.PREVIOUS_VERSION ?? "",
+      before: baseline, after: parse(env.AFTER), replacedCommit: env.REPLACED_COMMIT ?? "", previousVersion: env.PREVIOUS_VERSION ?? "",
       deployedCommit: env.DEPLOYED_COMMIT ?? "", servingCommit: env.SERVING_COMMIT ?? "",
       migrations: lines(env.MIGRATIONS), config: lines(env.CONFIG),
     })
     const measure = argv.includes("--measure")
     const said = measure ? `measured only, nothing is rolled back: ${decision.action === "rollback" ? `would be ${decision.reason}` : decision.reason}` : decision.reason
     const level = decision.action === "rollback" || decision.reason.includes("red twice") ? (measure ? "warning" : "error") : "notice"
-    console.log(`::${level} title=Production journey rollback::${said.replace(/%/g, "%25").replace(/\r?\n/g, " ")}`)
+    console.log(`::${level} title=Production journey rollback::${(said + age(baseline?.at, now)).replace(/%/g, "%25").replace(/\r?\n/g, " ")}`)
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `action=${measure ? "report" : decision.action}\n`)
     return 0
   }
@@ -185,7 +207,7 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
     for (const key of new Set(newer.flatMap((text) => configChanges(older!, text)))) console.log(key)
     return 0
   }
-  console.error("journey-rollback.ts record --dir DIR [--phase baseline] [--commit SHA] | decide | config OLD NEW...")
+  console.error("journey-rollback.ts record --dir DIR [--commit SHA] | before --commit SHA | decide | config OLD NEW...")
   return 2
 }
 
