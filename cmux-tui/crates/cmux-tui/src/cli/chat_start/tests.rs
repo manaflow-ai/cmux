@@ -1233,8 +1233,8 @@ fn a_joined_machine_named_in_another_case_starts_under_its_own_name() {
 /// every `cmux` child is started without), whatever this process has; other variables pass.
 #[test]
 fn cmux_acp_starts_without_the_cmux_credentials() {
-    assert!(crate::devices::CREDENTIAL_ENV.contains(&"CMUX_JOIN"));
-    assert!(crate::devices::CREDENTIAL_ENV.contains(&"CMUX_CLOUD_ACCESS_TOKEN"));
+    assert!(crate::devices::credential_env().any(|name| name == "CMUX_JOIN"));
+    assert!(crate::devices::credential_env().any(|name| name == "CMUX_CLOUD_ACCESS_TOKEN"));
     let mut shell = cmux_process::Command::new("/bin/sh");
     shell
         .args([

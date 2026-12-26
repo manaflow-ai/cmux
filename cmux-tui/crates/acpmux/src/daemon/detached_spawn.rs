@@ -192,6 +192,10 @@ pub(super) fn spawn_detached(
     for k in STARTER_SESSION_MARKS {
         cmd.env_remove(k);
     }
+    // The variables a daemon is started without (`cmux_process::agent_env`).
+    for name in crate::config::not_for_daemon() {
+        cmd.env_remove(name);
+    }
     // Nor its starter's lane: a lane's HOME and LANE_* env would pin the lane's volume for as long as the daemon lives.
     let (lane_keys, real_home) = crate::config::lane_env_reset(|k| std::env::var(k).ok());
     if let Some(home) = real_home {

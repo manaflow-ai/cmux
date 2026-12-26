@@ -10,6 +10,8 @@ mod adopted_overload;
 mod adopted_shell_reads;
 #[path = "durable_agents/adoption_unlogged_tail.rs"]
 mod adoption_unlogged_tail;
+#[path = "durable_agents/agent_env.rs"]
+mod agent_env;
 #[path = "durable_agents/ancestor_answer.rs"]
 mod ancestor_answer;
 #[path = "durable_agents/answer_link_down.rs"]

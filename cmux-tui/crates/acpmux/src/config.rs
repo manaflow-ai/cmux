@@ -1888,6 +1888,7 @@ mod lane_env_reset_tests {
 }
 
 mod nested_env;
+pub use cmux_process::agent_env::{NOT_FOR_AGENTS, not_for_daemon};
 pub(crate) use nested_env::inherited_caller_scoped_keys;
 #[cfg(windows)]
 pub(crate) use nested_env::nested_claude_keys;
