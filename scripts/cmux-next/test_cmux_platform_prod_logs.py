@@ -1976,6 +1976,73 @@ class CountTests(unittest.TestCase):
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
 
+    def unasked(self, lines, without=""):
+        """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
+        told, woke = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger"
+        evs = []
+        for i, (minute, msg, team, machine) in enumerate(lines):
+            e = event({"msg": {"p": told, "i": woke}.get(msg, msg), "machine": machine, **({"team": team} if team else {})},
+                      status=200)
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"n{i}"
+            evs.append(e)
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "gaps", "needles": "gaps", "days": "2", "without_teams": without,
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                self.assertEqual(logs.main(), 0)
+        finally:
+            os.unlink(path)
+        _, header, rows = up.call_args.args
+        return header, rows
+
+    def test_gaps_says_what_ran_beyond_the_free_hour_and_leaves_our_own_teams_out(self):
+        ours, theirs = "team_0000000000000000ours", "team_00000000000000theirs"
+        a, b, c, d = ("vm_0000000000000000000a", "vm_0000000000000000000b", "vm_0000000000000000000c",
+                      "vm_0000000000000000000d")
+        lines = [
+            # 50 and 40 minutes on one day: 30 beyond the hour.
+            (0, "p", theirs, a), (10, "i", theirs, a), (60, "p", theirs, a), (100, "i", theirs, a), (140, "p", theirs, a),
+            # A person's wake or reply ends it: 20 minutes, however long it then runs.
+            (0, "i", theirs, b), (20, "cloud.start.first_reply", theirs, b), (500, "i", theirs, b), (600, "p", theirs, b),
+            # Over midnight: 30 minutes on one day, 90 on the next.
+            (1410, "i", theirs, c), (1530, "p", theirs, c),
+            # Ours; one line of it does not say whose it is.
+            (0, "i", ours, d), (300, "p", None, d)]
+        header, rows = self.unasked(lines, without=f"{ours}, {TEAM}")
+        self.assertEqual(header["unasked"], [
+            {"day": "2026-11-23", "machines": 3, "awake_min": 140, "over_machines": 1, "over_teams": 1, "over_min": 30},
+            {"day": "2026-11-24", "machines": 1, "awake_min": 90, "over_machines": 1, "over_teams": 1, "over_min": 30}])
+        self.assertEqual((header["without_teams"], header["events_left_out"], header["machines"], len(rows)), (2, 2, 3, 3))
+        whole, _ = self.unasked(lines)
+        self.assertEqual((whole["unasked"][0]["over_teams"], whole["unasked"][0]["over_min"]), (2, 270))
+        self.assertNotIn("without_teams", whole)
+        for leak in (ours, theirs, TEAM, a, d, *(logs.base.tag(x) for x in (ours, theirs, TEAM, a, d))):
+            self.assertNotIn(leak, json.dumps([header, rows, whole]))
+
+    def test_a_count_leaves_our_own_teams_out_and_a_bad_team_is_never_echoed(self):
+        used = "cloud.meter.unused_wake_limit"
+        ours, theirs = "team_0000000000000000ours", "team_00000000000000theirs"
+        evs = [event({"msg": used, "team": t, "machine": m, "limit_minutes": 60})
+               for t, m in ((ours, VM), (theirs, "vm_other"), (theirs, "vm_third"))]
+        for i, e in enumerate(evs):
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + i, f"w{i}"
+        kept, left = logs.leave_out({used: (evs, 1, 0)}, logs.without_teams(ours))
+        head, rows = logs.count_totals(kept, 1)
+        self.assertEqual((left, rows[0]["n"], head["distinct_teams"]), (1, 2, {used: 1}))
+        for bad in ("team_x y", VM, "anna@example.com", ",".join(f"team_{i:020d}" for i in range(21))):
+            with self.assertRaises(SystemExit) as refused:
+                logs.without_teams(bad)
+            self.assertNotIn(bad, str(refused.exception))
+
     def test_gaps_fail_closed_on_identity_aliases_conflicts_and_bad_timestamps(self):
         def one(body, timestamp=self.T0):
             e = event(body, status=200)
