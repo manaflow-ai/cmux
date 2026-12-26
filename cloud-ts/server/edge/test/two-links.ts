@@ -33,6 +33,9 @@ export const nextModes = (next: Mode[]) => void (modes = next);
 /** How every connection past the list behaves from now on; `reset` counts the links anew, this does not. */
 export const passAs = (rest: Mode) => void (always = rest);
 
+/** The machine's connection. For a moment there is none, when a second dial ended the first and is given up itself. */
+export const openLink = () => until(() => links.findLast((l) => l.open));
+
 const proxyTo = (port: number): Server =>
   createServer((c) => {
     const up = connect(port, "127.0.0.1");

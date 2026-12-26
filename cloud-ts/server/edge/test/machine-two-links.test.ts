@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { textOf, until } from "../../../test/control-suite.ts";
-import { api, count, links, nextModes, reset, settled, stack, words } from "./two-links.ts";
+import { api, count, links, nextModes, openLink, reset, settled, stack, words } from "./two-links.ts";
 
 // Two links of one machine (two-links.ts): each message of the chat, and what a person did in it, arrives once.
 
@@ -27,7 +27,7 @@ for (const lost of ["toAgent", "toPlane"] as const)
   test(`a message sent on a link that is then replaced is answered, once (lost: ${lost})`, async () => {
     reset([]);
     const t = await api.startThread({ prompt: "Reply with exactly: one" });
-    const link = links.findLast((l) => l.open)!;
+    const link = await openLink();
     link.lost = lost;
     await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
     await Bun.sleep(200); // it is on the link
@@ -39,8 +39,8 @@ for (const lost of ["toAgent", "toPlane"] as const)
 // Stop, an answer and a steer are lost the same way, and are sent again the same way.
 const told = async (id: string) => (await api.events(id)).map((e) => e.ev);
 /** What is sent from here on reaches nobody; `replace` ends that link, and the agent dials the next. */
-const losing = (lost: "toAgent" | "toPlane" = "toAgent") => {
-  const link = links.findLast((l) => l.open)!;
+const losing = async (lost: "toAgent" | "toPlane" = "toAgent") => {
+  const link = await openLink();
   link.lost = lost;
   return { replace: async () => (await Bun.sleep(200), link.socket.destroy()) };
 };
@@ -48,7 +48,7 @@ const losing = (lost: "toAgent" | "toPlane" = "toAgent") => {
 test("a lost message that was then stopped does not start on the next link, and the next message does", async () => {
   reset([]);
   const t = await api.startThread({ prompt: "Reply with exactly: one" });
-  const l = losing();
+  const l = await losing();
   await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
   await api.call("POST", `/v1/threads/${t.id}/cancel`);
   await l.replace();
@@ -62,7 +62,7 @@ test("a message stopped while its machine has no link does not start once it lin
   reset([]);
   const t = await api.startThread({ prompt: "Reply with exactly: one" });
   nextModes(["dead"]); // the next connection opens and carries nothing: no link until the one after it
-  links.findLast((l) => l.open)!.socket.destroy();
+  (await openLink()).socket.destroy();
   await until(() => links.length >= 2, 10_000);
   const sent = api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
   await Bun.sleep(200);
@@ -77,7 +77,7 @@ test("a lost Stop still ends the turn", async () => {
   reset([]);
   const t = await api.createThread({ prompt: `Reply with exactly: ${words(400)}` });
   await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
-  const l = losing();
+  const l = await losing();
   await api.call("POST", `/v1/threads/${t.id}/cancel`);
   await l.replace();
   await until(async () => (await count(t.id, "turn_end")) === 1, 30_000);
@@ -89,7 +89,7 @@ test("a lost answer to a permission card still reaches the agent", async () => {
   const t = await api.createThread({ prompt: "Ask permission: write a file" });
   const card = await until(async () => (await told(t.id)).find((e) => e.t === "permission") as { id: string } | undefined, 30_000);
   const live = await api.live();
-  const l = losing();
+  const l = await losing();
   live.send({ op: "permission", threadId: t.id, requestId: card.id, optionId: "allow" });
   await l.replace();
   await until(async () => (await count(t.id, "turn_end")) === 1, 15_000);
@@ -101,7 +101,7 @@ test("a lost steer still goes into the running turn, once", async () => {
   reset([]);
   const t = await api.createThread({ prompt: `Reply with exactly: ${words(400)}` });
   await until(async () => textOf(await api.events(t.id)).length > 40, 30_000);
-  const l = losing();
+  const l = await losing();
   await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: steered", steer: true });
   await l.replace();
   await until(async () => (await count(t.id, "turn_end")) === 2, 30_000);
@@ -118,7 +118,7 @@ for (const lost of ["toAgent", "toPlane"] as const) {
     reset([]);
     const t = await api.createThread({ prompt: "Ask question: which color" });
     const card = await until(async () => (await told(t.id)).find((e) => e.t === "question") as { id: string } | undefined, 30_000);
-    const l = losing(lost);
+    const l = await losing(lost);
     await api.call("POST", `/v1/threads/${t.id}/answer`, { requestId: card.id, action: "accept", content: { text: "blue" } });
     await l.replace();
     await until(async () => (await count(t.id, "turn_end")) === 1, 15_000);
@@ -129,7 +129,7 @@ for (const lost of ["toAgent", "toPlane"] as const) {
   test(`a changed setting arrives, once (lost: ${lost})`, async () => {
     reset([]);
     const t = await api.startThread({ prompt: "Reply with exactly: one" });
-    const l = losing(lost);
+    const l = await losing(lost);
     await api.call("POST", `/v1/threads/${t.id}/config`, { model: "other" });
     await l.replace();
     await until(async () => (await count(t.id, "config")) >= 1, 15_000);
@@ -145,7 +145,7 @@ for (const lost of ["toAgent", "toPlane"] as const) {
     await api.call("POST", `/v1/threads/${t.id}/prompt`, { text: "Reply with exactly: two" });
     const queues = async () => (await told(t.id)).filter((e) => e.t === "queue") as { items: { id: string }[] }[];
     const waiting = await until(async () => (await queues()).at(-1)?.items[0], 10_000);
-    const l = losing(lost);
+    const l = await losing(lost);
     await api.call("POST", `/v1/threads/${t.id}/unqueue`, { promptId: waiting.id });
     await l.replace();
     await until(async () => (await count(t.id, "turn_end")) >= 1, 30_000);

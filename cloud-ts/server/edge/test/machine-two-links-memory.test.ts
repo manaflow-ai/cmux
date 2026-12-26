@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../../../test/control-suite.ts";
-import { api, count, holder, instance, lastLink, links, passAs, printsOnLost, reset, settled, stack, times } from "./two-links.ts";
+import { api, count, holder, instance, lastLink, links, openLink, passAs, printsOnLost, reset, settled, stack, times } from "./two-links.ts";
 
 // Two links of one machine (two-links.ts), when the control plane's memory was dropped or its answer comes late.
 
@@ -10,7 +10,7 @@ stack();
 test("a message on a link lost after the control plane's memory was dropped is answered, once", async () => {
   reset([]);
   const t = await api.startThread({ prompt: "Reply with exactly: one" });
-  const link = links.findLast((l) => l.open)!;
+  const link = await openLink();
   const before = await instance();
   await Bun.sleep(13_000); // the platform drops an idle object's memory after 10 s
   link.lost = "toAgent";
