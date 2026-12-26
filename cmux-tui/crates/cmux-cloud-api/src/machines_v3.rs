@@ -106,8 +106,9 @@ async fn changed(http: &Http, args: &Map<String, Value>) -> Result<Value, Failur
             let rest = [machine_id(args)?, action];
             let mut answer =
                 one_machine(asked(http, Method::POST, &rest, None, CHANGE_TIMEOUT).await?)?;
-            if action == "stop" && answer["machine"]["status"] == "paused" {
-                answer["message"] = PAUSED_NOT_STOPPED.into();
+            let paused = answer.pointer("/machine/status").is_some_and(|s| s == "paused");
+            if let Some(answer) = answer.as_object_mut().filter(|_| action == "stop" && paused) {
+                answer.insert("message".into(), PAUSED_NOT_STOPPED.into());
             }
             Ok(answer)
         }
