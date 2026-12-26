@@ -47,10 +47,12 @@ public nonisolated enum ChiefAppLinks {
     /// control link, or one nothing answers through. An app takes such links at launch, before Home
     /// opens: NIGHTLY's relaunch (2026-12-03 22:25) removed them with the quitting instance, and the
     /// new one published them only when Home opened, so the Chief's agents had no app for two hours.
-    public static func unclaimed(home: ChiefHome) -> Bool {
-        struct Request: Encodable { let root: String }
-        struct Reply: Decodable { let unclaimed: Bool }
-        if let reply: Reply = try? ChiefHomeRules().call("app_links_unclaimed", Request(root: home.root.path)) {
+    /// The rule stats the links and connects to the control socket (a `blocking` op), so this runs off
+    /// the caller's actor.
+    @concurrent public static func unclaimed(home: ChiefHome) async -> Bool {
+        struct Request: Encodable, Sendable { let root: String }
+        struct Reply: Decodable, Sendable { let unclaimed: Bool }
+        if let reply: Reply = try? await ChiefHomeRules().callBlocking("app_links_unclaimed", Request(root: home.root.path)) {
             return reply.unclaimed
         }
         // The rules not running, or a pinned rules build without this op yet: only a missing link is

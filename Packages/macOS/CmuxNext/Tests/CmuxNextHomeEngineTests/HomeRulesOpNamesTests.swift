@@ -162,7 +162,8 @@ import Testing
 
     /// RFD 0226 piece 2: each op's cost class is declared once, in the Rust op table, and `ops.classes`
     /// answers it. Every caller here is synchronous, so none may name a `blocking` op (that op's wrapper is
-    /// `async` and `nonisolated`, and calling it from main does not compile).
+    /// `async` and `nonisolated`, and calling it from main does not compile): a blocking op goes through
+    /// `ChiefHomeRules().callBlocking`, and every op named there is a known `blocking` op.
     @Test func noSynchronousCallerNamesABlockingOp() throws {
         let classes = try HomeRules.call("ops.classes", HomeRules.Empty()) as [String: String]
         let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
@@ -170,6 +171,16 @@ import Testing
         #expect(Set(classes.values).isSubset(of: ["constant", "derived", "blocking"]), "\(Set(classes.values))")
         let blocking = try Self.namedOps().keys.filter { classes[$0] == "blocking" }.sorted()
         #expect(blocking.isEmpty, "blocking ops called synchronously (give each an async, nonisolated wrapper): \(blocking)")
+
+        var offActor: [String: Set<String>] = [:]
+        for file in try Self.swiftFiles() {
+            for groups in try Self.matches(#"\bChiefHomeRules\(\)\.callBlocking\("# + Self.literal, in: file.text) {
+                offActor["chief_home." + groups[1], default: []].insert(file.path)
+            }
+        }
+        #expect(!offActor.isEmpty, "the scan found no ChiefHomeRules().callBlocking call (update its pattern)")
+        let notBlocking = offActor.keys.filter { classes[$0] != "blocking" }.sorted()
+        #expect(notBlocking.isEmpty, "ops called through callBlocking that ops.classes does not class as blocking: \(notBlocking)")
     }
 
     @Test func everyWrapperIsChecked() throws {

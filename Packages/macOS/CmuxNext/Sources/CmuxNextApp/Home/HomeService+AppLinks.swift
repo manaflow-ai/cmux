@@ -24,7 +24,7 @@ extension HomeService {
         let home = chief.home
         // task-owner: one link read and connect probe off the main actor; ends at once
         Task.detached { [weak self] in
-            guard ChiefAppLinks.unclaimed(home: home) else { return }
+            guard await ChiefAppLinks.unclaimed(home: home) else { return }
             await self?.publishAppLinks()
         }
     }
