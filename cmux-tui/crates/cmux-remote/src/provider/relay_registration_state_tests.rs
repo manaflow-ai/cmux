@@ -4,8 +4,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 
-use super::tests::{accept_with_authorization, receive_test_control, send_test_control};
+use super::tests::{
+    accept_with_authorization, receive_test_control, refuse_standbys, send_test_control,
+};
 use super::*;
 
 /// A signed Register ticket (`v2.<claims>.signature`) issued at `issued` (unix seconds) that
@@ -193,6 +196,337 @@ async fn a_stalled_mint_is_credential_unavailable_after_its_bound() {
     registration.shutdown().await;
 }
 
+/// A relay that takes a registration, refuses its Standbys and reports each Register, and each
+/// registration's end: whether the daemon asked for it with a Close.
+fn closing_relay(listener: TcpListener) -> (mpsc::UnboundedReceiver<Option<bool>>, JoinHandle<()>) {
+    let (seen, events) = mpsc::unbounded_channel();
+    let relay = tokio::spawn(async move {
+        loop {
+            let (mut socket, _, control) = tests::accept_skipping_standbys(&listener).await;
+            assert!(matches!(control, RelayControl::Register { .. }), "{control:?}");
+            send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+            let _ = seen.send(None);
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut asked = false;
+                while let Some(Ok(message)) = socket.next().await {
+                    asked |= matches!(message, Message::Close(_));
+                    if let Message::Text(text) = message
+                        && let Ok(RelayControl::Ping { nonce, .. }) = serde_json::from_str(&text)
+                    {
+                        send_test_control(&mut socket, &RelayControl::Pong { nonce }).await;
+                    }
+                }
+                let _ = seen.send(Some(asked));
+            });
+        }
+    });
+    (events, relay)
+}
+
+/// Just before a VM pauses the registration closes its own connection too, and the pause is told
+/// once the relay has closed it. It stays away while the VM pauses, and registers again as soon as
+/// the VM runs again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_told_its_vm_pauses_closes_and_returns_when_the_vm_runs_again() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (mut events, relay) = closing_relay(listener);
+    let directory = tempfile::tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-pausing", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config =
+        RelayDaemonConfig { slot: "closes-itself-slot".into(), ..test_daemon_config(address) };
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
+    assert_eq!(events.recv().await, Some(None));
+
+    let own = |slot: &str| slot == "closes-itself-slot";
+    assert_eq!(announce_closing_where(Duration::from_secs(2), own).await, 1);
+    let ended = tokio::time::timeout(Duration::from_millis(200), events.recv()).await;
+    assert_eq!(ended, Ok(Some(Some(true))), "the registration's connection was left open");
+    let early = tokio::time::timeout(Duration::from_secs(3), events.recv()).await;
+    assert!(early.is_err(), "it connected again before the VM paused: {early:?}");
+
+    test_wall::jump(Duration::from_secs(600));
+    let again = tokio::time::timeout(Duration::from_secs(3), events.recv()).await;
+    assert_eq!(again, Ok(Some(None)), "it did not register again after the pause");
+    registration.shutdown().await;
+    relay.abort();
+}
+
+/// A start that arrives before the pause's power call cancels it and the platform takes its mark
+/// away: the registration is back at once, not after [`pause_close::PARKED_HOLD`].
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_whose_pause_is_cancelled_returns_at_once() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (mut events, relay) = closing_relay(listener);
+    let directory = tempfile::tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-lifted", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config = RelayDaemonConfig { slot: "lifted-slot".into(), ..test_daemon_config(address) };
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
+    assert_eq!(events.recv().await, Some(None));
+    let own = |slot: &str| slot == "lifted-slot";
+    assert_eq!(announce_closing_where(Duration::from_secs(2), own).await, 1);
+    assert_eq!(events.recv().await, Some(Some(true)));
+
+    announce_lifted_where(own);
+    let again = tokio::time::timeout(Duration::from_secs(1), events.recv()).await;
+    assert_eq!(again, Ok(Some(None)), "it did not register again when its pause was cancelled");
+    registration.shutdown().await;
+    relay.abort();
+}
+
+/// Someone whose Connect the relay handed over while the registration closes is served: the daemon
+/// joins their circuit.
+#[tokio::test(flavor = "current_thread")]
+async fn a_connect_handed_over_while_the_registration_closes_is_joined() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (closing_tx, closing) = oneshot::channel::<()>();
+    let relay = tokio::spawn(async move {
+        let (mut socket, _, _) = tests::accept_skipping_standbys(&listener).await;
+        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        refuse_standbys(&listener).await;
+        // Not reading: the daemon's Close is on its way when the relay hands the Connect over.
+        closing.await.unwrap();
+        let incoming = RelayControl::Incoming {
+            circuit: CircuitId("late".into()),
+            lane: LaneToken("late-lane".into()),
+            generation: 0,
+            join_ticket: "join-ticket".into(),
+        };
+        send_test_control(&mut socket, &incoming).await;
+        while let Some(Ok(_)) = socket.next().await {}
+        drop(socket);
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut joined, _) = accept_with_authorization(stream).await;
+        receive_test_control(&mut joined).await
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-late", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config = RelayDaemonConfig { slot: "late-slot".into(), ..test_daemon_config(address) };
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let own = |slot: &str| slot == "late-slot";
+    let announced = announce_closing_where(Duration::from_secs(2), own);
+    let (told, ()) = tokio::join!(announced, async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = closing_tx.send(());
+    });
+    assert_eq!(told, 1);
+    let first = tokio::time::timeout(Duration::from_secs(3), relay).await;
+    let first = first.expect("the daemon never joined the circuit").unwrap();
+    assert!(
+        matches!(&first, RelayControl::Join { circuit, .. } if circuit.0 == "late"),
+        "{first:?}"
+    );
+    registration.shutdown().await;
+}
+
+/// Runs [`pause_close::parked`] with nothing left to close; how it ended.
+async fn park() -> pause_close::Parked {
+    let (_told, mut pausing) = mpsc::unbounded_channel();
+    let (_stop, mut shutdown) = watch::channel(false);
+    let mut circuits = IncomingCircuitTasks::new(1);
+    let mut wake = relay_wake::ResumeWake::start();
+    pause_close::parked(&mut wake, &mut pausing, &mut circuits, &mut shutdown).await
+}
+
+/// A mark no pause follows and nobody takes away (the provider refused the pause): the
+/// registration is back after [`pause_close::PARKED_HOLD`].
+#[tokio::test(start_paused = true)]
+async fn a_registration_no_pause_follows_returns_after_its_hold() {
+    let began = Instant::now();
+    assert_eq!(park().await, pause_close::Parked::Again);
+    let took = began.elapsed();
+    assert!(took >= pause_close::PARKED_HOLD, "{took:?}");
+    assert!(took <= pause_close::PARKED_HOLD + Duration::from_millis(500), "{took:?}");
+}
+
+/// Someone who connects right after the pause wakes the VM after a second or two: that short a
+/// freeze already brings the registration back at once, and a long one also ends the old circuits.
+#[tokio::test(flavor = "current_thread")]
+async fn a_short_freeze_brings_the_registration_back_at_once() {
+    for (frozen, ended) in [
+        (Duration::from_millis(1_500), pause_close::Parked::Again),
+        (Duration::from_secs(600), pause_close::Parked::Outlived),
+    ] {
+        let began = Instant::now();
+        let (got, ()) = tokio::join!(park(), async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            test_wall::jump(frozen);
+        });
+        assert_eq!(got, ended);
+        assert!(began.elapsed() < Duration::from_millis(1_500), "{:?}", began.elapsed());
+    }
+}
+
+/// Just before a VM pauses, the registration also closes its open Standby sockets so the relay
+/// cannot idle-close them mid-freeze and wake the VM (cmux#77188). The pause is told only once the
+/// relay has closed them too: its answer to a socket just dropped would reach the frozen VM.
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, ready_rx) = oneshot::channel::<()>();
+    let (closed_tx, mut closed_rx) = mpsc::unbounded_channel::<bool>();
+    let (extra_tx, mut extra_rx) = mpsc::unbounded_channel::<()>();
+    let relay = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut control, _) = accept_with_authorization(stream).await;
+        let RelayControl::Register { .. } = receive_test_control(&mut control).await else {
+            panic!("the daemon's first control was not a Register");
+        };
+        send_test_control(&mut control, &RelayControl::Registered { lease_seconds: 30 }).await;
+        let control_task = tokio::spawn(async move {
+            while let Some(Ok(message)) = control.next().await {
+                if let Message::Text(text) = message
+                    && let Ok(RelayControl::Ping { nonce, .. }) = serde_json::from_str(&text)
+                {
+                    send_test_control(&mut control, &RelayControl::Pong { nonce }).await;
+                }
+            }
+        });
+        let mut standby_tasks = Vec::new();
+        for _ in 0..standby::STANDBY_SOCKETS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut ws, _) = accept_with_authorization(stream).await;
+            let RelayControl::Standby { .. } = receive_test_control(&mut ws).await else {
+                panic!("expected Standby after Register");
+            };
+            send_test_control(&mut ws, &RelayControl::Registered { lease_seconds: 30 }).await;
+            let closed_tx = closed_tx.clone();
+            standby_tasks.push(tokio::spawn(async move {
+                let mut asked = false;
+                while let Some(Ok(msg)) = ws.next().await {
+                    if matches!(msg, Message::Close(_)) {
+                        asked = true;
+                        // A relay some way off: its own Close takes this long to arrive.
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+                let _ = closed_tx.send(asked);
+            }));
+        }
+        let _ = ready_tx.send(());
+        // Any further connection during the pause hold would mean a Standby reopened.
+        if listener.accept().await.is_ok() {
+            let _ = extra_tx.send(());
+        }
+        control_task.abort();
+        for task in standby_tasks {
+            task.abort();
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let auth =
+        AuthDatabase::load_or_create(directory.path(), "relay-standby-pausing", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config =
+        RelayDaemonConfig { slot: "closes-standbys-slot".into(), ..test_daemon_config(address) };
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), ready_rx)
+        .await
+        .expect("all Standby sockets registered")
+        .unwrap();
+
+    let own = |slot: &str| slot == "closes-standbys-slot";
+    assert_eq!(announce_closing_where(Duration::from_secs(2), own).await, 1);
+    for _ in 0..standby::STANDBY_SOCKETS {
+        let closed = closed_rx.try_recv();
+        assert_eq!(closed, Ok(true), "the pause was told before the relay closed every Standby");
+    }
+    let reopened = tokio::time::timeout(Duration::from_millis(400), extra_rx.recv()).await;
+    assert!(reopened.is_err(), "Standby socket reopened during pause hold");
+
+    registration.shutdown().await;
+    relay.abort();
+}
+
+/// A relay that never answers the Close holds the pause up for [`pause_close::PAUSE_CLOSE_WAIT`]
+/// in all.
+#[tokio::test(flavor = "current_thread")]
+async fn standbys_a_silent_relay_never_closes_end_after_the_bound() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (ready_tx, mut ready_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        for _ in 0..standby::STANDBY_SOCKETS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (mut ws, _) = accept_with_authorization(stream).await;
+            let RelayControl::Standby { .. } = receive_test_control(&mut ws).await else {
+                panic!("expected Standby");
+            };
+            send_test_control(&mut ws, &RelayControl::Registered { lease_seconds: 30 }).await;
+            open.push(ws);
+        }
+        // Held open, never read again.
+        let _ = ready_tx.send(open);
+    });
+    let config = tests::standby_config(address);
+    let tls = RelayTls::default();
+    let ticket = standby::StandbyTicket {
+        credential: RelayCredential::parse("registration-ticket".to_owned()).unwrap(),
+        expires: None,
+    };
+    let mut standbys = standby::Standbys::new(&config, RelayCircuitFraming::Single, &tls, &ticket);
+    let _open = tokio::select! {
+        open = &mut ready_rx => open.unwrap(),
+        _ = standbys.next() => panic!("a Standby ended before the pause"),
+    };
+
+    tokio::time::pause();
+    let told = Instant::now();
+    assert!(standbys.close().await.is_empty());
+    let took = told.elapsed();
+    let bound = pause_close::PAUSE_CLOSE_WAIT;
+    assert!(took >= bound && took < bound + Duration::from_millis(50), "took {took:?}");
+    assert!(standbys.is_empty());
+}
+
+/// The daemon config these tests register with.
+fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+    RelayDaemonConfig {
+        endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
+        slot: "clock-jump-slot".into(),
+        ticket: String::new(),
+        ..tests::standby_config(address)
+    }
+}
+
 /// Just before a VM pauses (`_acpmux/watchdog_hold`), the registration sends one Ping that says
 /// so, waits for its Pong, then sends nothing: a Ping or Pong after the freeze resumes the VM.
 /// Before, it kept probing every second (young) or 10 s (the 30 s lease's heartbeat).
@@ -251,7 +585,7 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
 /// Just before a VM pauses, the registration also drops its open Standby sockets so the relay
 /// cannot idle-close them mid-freeze and wake the VM (cmux#77188).
 #[tokio::test(flavor = "current_thread")]
-async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
+async fn a_registration_told_its_vm_pauses_keeps_its_registration_and_drops_its_standbys() {
     use crate::identity::AuthDatabase;
     use crate::session::SessionLimits;
 
@@ -305,11 +639,10 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
         }
     });
     let directory = tempfile::tempdir().unwrap();
-    let auth =
-        AuthDatabase::load_or_create(directory.path(), "relay-standby-pausing", true).unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-standby-quiet", true).unwrap();
     let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
     let config =
-        RelayDaemonConfig { slot: "closes-standbys-slot".into(), ..test_daemon_config(address) };
+        RelayDaemonConfig { slot: "drops-standbys-slot".into(), ..test_daemon_config(address) };
     let credentials = RelayCredentialSource::callback(|| async {
         Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
     });
@@ -321,7 +654,7 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
         .expect("all Standby sockets registered")
         .unwrap();
 
-    let own = |slot: &str| slot == "closes-standbys-slot";
+    let own = |slot: &str| slot == "drops-standbys-slot";
     assert_eq!(registration_loop::announce_pausing_where(Duration::from_secs(2), own).await, 1);
     for _ in 0..standby::STANDBY_SOCKETS {
         tokio::time::timeout(Duration::from_secs(2), closed_rx.recv())
@@ -334,14 +667,4 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
 
     registration.shutdown().await;
     relay.abort();
-}
-
-/// The daemon config these tests register with.
-fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
-    RelayDaemonConfig {
-        endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
-        slot: "clock-jump-slot".into(),
-        ticket: String::new(),
-        ..tests::standby_config(address)
-    }
 }

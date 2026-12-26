@@ -110,7 +110,7 @@ async fn run_registration_attempts(
         if *shutdown.borrow() {
             return;
         }
-        let ended = if attempt.resumed {
+        let ended = if attempt.resumed || attempt.parked {
             Ended::Resumed
         } else if credential_failure {
             Ended::Credential
@@ -147,6 +147,8 @@ struct Attempt {
     registered: bool,
     /// It ended because the machine resumed from a pause it did not survive.
     resumed: bool,
+    /// It closed for a pause, which is over or never came: register again at once.
+    parked: bool,
 }
 
 /// How [`wait_unless_resumed`] ended.
@@ -269,8 +271,18 @@ impl RegisterLog {
 pub(super) const PAUSE_HOLD: Duration = Duration::from_secs(120);
 
 type PausingAck = oneshot::Sender<()>;
+
+/// What a registration hears about its VM's pause.
+pub(super) enum PauseWord {
+    /// The VM is about to pause: stay registered and send nothing.
+    Quiet(PausingAck),
+    /// The VM is about to pause and nobody has claimed it: close every connection to the relay.
+    Close(PausingAck),
+    /// The pause it closed for is not coming.
+    Lifted,
+}
 /// A live registration loop: its slot, and where it hears that its VM pauses.
-type PausingListener = (String, mpsc::UnboundedSender<PausingAck>);
+type PausingListener = (String, mpsc::UnboundedSender<PauseWord>);
 
 /// The live registration loops, for [`announce_registrations_pausing`].
 fn pausing_listeners() -> &'static std::sync::Mutex<Vec<PausingListener>> {
@@ -280,7 +292,7 @@ fn pausing_listeners() -> &'static std::sync::Mutex<Vec<PausingListener>> {
     LISTENERS.get_or_init(Default::default)
 }
 
-fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PausingAck> {
+fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PauseWord> {
     // A process other than acpmux hears the pause from the platform's mark (relay_pausing_mark.rs).
     relay_pausing_mark::watch_once();
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -296,9 +308,29 @@ fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PausingAck> {
 /// registration open past its 45 s idle close. Before, the registration pinged every 10-15 s, and
 /// the relay closed it 45 s after the last ping; a Pong or that close resumed the paused VM
 /// (census `resume_to_echo.wake_sockets`, `established:443:cmux:relay`,
-/// `close_wait:443:cmux:relay`). Returns how many registrations the relay answered within `bound`.
+/// `close_wait:443:cmux:relay`).
+///
+/// On a machine nobody has claimed yet each closes its connections to the relay instead and
+/// registers again once the VM runs again (`relay_pause_close.rs`): an open one brought a packet
+/// about 45 s into every pause that woke the VM, and no client can be waiting for such a machine.
+/// Returns how many registrations did so within `bound`.
 pub async fn announce_registrations_pausing(bound: Duration) -> usize {
+    if relay_pausing_mark::machine_is_unclaimed() {
+        return announce_closing_where(bound, |_| true).await;
+    }
     announce_pausing_where(bound, |_| true).await
+}
+
+/// Tell every relay registration this process runs that the pause it closed for is not coming.
+pub(super) fn announce_pause_lifted() {
+    announce_lifted_where(|_| true);
+}
+
+pub(super) fn announce_lifted_where(wanted: impl Fn(&str) -> bool) {
+    let listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
+    for (_, listener) in listeners.iter().filter(|(slot, _)| wanted(slot)) {
+        let _ = listener.send(PauseWord::Lifted);
+    }
 }
 
 /// [`announce_registrations_pausing`] for the slots `wanted` picks, so a test pauses its own
@@ -306,6 +338,22 @@ pub async fn announce_registrations_pausing(bound: Duration) -> usize {
 pub(super) async fn announce_pausing_where(
     bound: Duration,
     wanted: impl Fn(&str) -> bool,
+) -> usize {
+    announce_where(bound, wanted, PauseWord::Quiet).await
+}
+
+/// [`announce_pausing_where`] on a machine nobody has claimed: the registrations close.
+pub(super) async fn announce_closing_where(
+    bound: Duration,
+    wanted: impl Fn(&str) -> bool,
+) -> usize {
+    announce_where(bound, wanted, PauseWord::Close).await
+}
+
+async fn announce_where(
+    bound: Duration,
+    wanted: impl Fn(&str) -> bool,
+    word: fn(PausingAck) -> PauseWord,
 ) -> usize {
     let listeners: Vec<_> = {
         let mut listeners = pausing_listeners().lock().unwrap_or_else(|e| e.into_inner());
@@ -318,7 +366,7 @@ pub(super) async fn announce_pausing_where(
     };
     let answered = futures_util::future::join_all(listeners.iter().map(|listener| async move {
         let (ack, answered) = oneshot::channel();
-        if listener.send(ack).is_err() {
+        if listener.send(word(ack)).is_err() {
             return false;
         }
         tokio::time::timeout(bound, answered).await.is_ok_and(|answered| answered.is_ok())
@@ -341,6 +389,8 @@ async fn run_registration_once(
     log: &RegisterLog,
     state: &watch::Sender<RegistrationState>,
 ) -> Result<(), ProviderError> {
+    // From before the sign-in: a pause announced during it closes this registration as soon as it stands.
+    let mut pausing = listen_for_pausing(&config.slot);
     let authentication = authenticate_daemon_control(config, credentials, tls);
     tokio::pin!(authentication);
     let control = tokio::select! {
@@ -383,7 +433,6 @@ async fn run_registration_once(
     let mut check_armed = true;
     let mut nonce = 0_u64;
     let far = || Instant::now() + Duration::from_secs(86_400);
-    let mut pausing = listen_for_pausing(&config.slot);
     // The pausing Ping's nonce and who waits for its Pong.
     let mut pausing_ack: Option<(u64, PausingAck)> = None;
     loop {
@@ -394,14 +443,57 @@ async fn run_registration_once(
             check_armed = true;
         }
         let message = tokio::select! {
-            Some(ack) = pausing.recv() => {
-                nonce = nonce.wrapping_add(1);
-                liveness.hold(Instant::now(), wall_now(), PAUSE_HOLD);
-                standbys.pause();
-                pausing_ack = Some((nonce, ack));
-                match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
-                    Ok(()) => continue,
-                    Err(error) => Err(error),
+            Some(word) = pausing.recv() => {
+                // Nobody waits for it any more: an announcement from before the VM paused and ran again.
+                let (ack, close) = match word {
+                    PauseWord::Quiet(ack) => (ack, false),
+                    PauseWord::Close(ack) => (ack, true),
+                    PauseWord::Lifted => continue,
+                };
+                if ack.is_closed() {
+                    continue;
+                }
+                if !close {
+                    nonce = nonce.wrapping_add(1);
+                    liveness.hold(Instant::now(), wall_now(), PAUSE_HOLD);
+                    standbys.pause();
+                    pausing_ack = Some((nonce, ack));
+                    match send_control(&mut socket, &RelayControl::Ping { nonce, pausing: true }).await {
+                        Ok(()) => continue,
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    state.send_replace(RegistrationState::Registering);
+                    drop(renewal.take());
+                    let retired = async {
+                        match retiring.take() {
+                            Some(retiring) => pause_close::close_confirmed(retiring).await,
+                            None => Vec::new(),
+                        }
+                    };
+                    let (heard, retired, paired) =
+                        tokio::join!(pause_close::close_confirmed(socket), retired, standbys.close());
+                    // Whoever connected at this very moment is served: the circuit's own socket opens
+                    // before the VM freezes, or its next packet wakes it.
+                    for (circuit, link) in paired {
+                        let daemon = daemon.clone();
+                        circuits.try_spawn(circuit, async move { daemon.incoming(link).await });
+                    }
+                    for control in retired.into_iter().chain(heard) {
+                        if let RelayControl::Incoming { circuit, lane, generation, join_ticket } = control {
+                            spawn_incoming(
+                                circuits, &daemon, config, framing, tls, circuit, lane, generation,
+                                join_ticket, log,
+                            );
+                        }
+                    }
+                    let _ = ack.send(());
+                    let ended =
+                        pause_close::parked(&mut wake, &mut pausing, circuits, shutdown)
+                            .await;
+                    attempt.parked = true;
+                    attempt.resumed = ended == pause_close::Parked::Outlived;
+                    return Ok(());
                 }
             }
             _ = circuits.join_next(), if !circuits.is_empty() => continue,
