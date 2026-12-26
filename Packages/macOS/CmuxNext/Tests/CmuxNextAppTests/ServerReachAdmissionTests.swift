@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemonService
@@ -14,6 +15,18 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ServerReachAdmissionTests {
+    /// A joined Mac whose person said no.
+    @MainActor final class Refusing: JoinedDialLine {
+        var probes = 0
+        let lastErrorReason: String? = "consent_declined"
+        func call(_ method: String, _ params: [String: Any]) async -> [String: Any]? {
+            if method == "_acpmux/machine_routes" { return ["machines": [["daemonId": "peer-studio", "socket": "/x"]]] }
+            probes += 1
+            return nil
+        }
+        func close() {}
+    }
+
     @MainActor final class Harness {
         let root = URL(fileURLWithPath: "/private/tmp/cn-server-admit-" + String(UUID().uuidString.prefix(8)))
         let home = DaemonService()
@@ -41,7 +54,10 @@ struct ServerReachAdmissionTests {
             }
         }, signedInUser: { [unowned self] in user }, paths: .init(root: root.appendingPathComponent("links")),
             binary: nil, local: { [unowned self] in .init(hostNames: ["fixture-server"], brainSocket: socket) },
-            joinedRoute: { JoinedMacRoute(peer: $0) { nil } }) // no way in: that Mac is off
+            joinedRoute: { [unowned self] in JoinedMacRoute(peer: $0) { [weak self] in self?.line } }, presence: AppPresence(app: NotificationCenter(), workspace: workspaceEvents))
+        /// The way in to a joined Mac; nil: that Mac is off.
+        var line: Refusing?
+        let workspaceEvents = NotificationCenter()
 
         init() {
             machines = MachineRegistry(local: home)
@@ -169,6 +185,26 @@ struct ServerReachAdmissionTests {
         h.listed = false
         await h.service.read()
         #expect(h.machines.servers(for: .connect).first === mac)
+    }
+
+    /// This Mac slept: the retry timing of an opened Mac starts again, and one that said no is still not asked.
+    @Test func thisMacsWakeAsksAnOpenedMacAgainButNotOneThatRefused() async throws {
+        let h = Harness(); defer { h.stop() }
+        let refusing = Refusing()
+        h.line = refusing
+        h.service.start()
+        h.service.restore([h.record(try joined()), h.record(try h.reach())])
+        let mac = try #require(h.machines.servers(for: .connect).first { $0.joinedRoute != nil })
+        let paired = try #require(h.machines.servers.first)
+        for await refused in ObservationStream({ mac.joinedRoute?.refusal?.waitsForPerson == true }) where refused { break }
+        // The home daemon's identity wakes both once.
+        while mac.daemon.retryWake.eventMark == 0 || paired.daemon.retryWake.eventMark == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        let before = (mac: mac.daemon.retryWake.eventMark, paired: paired.daemon.retryWake.eventMark)
+        h.workspaceEvents.post(name: NSWorkspace.didWakeNotification, object: nil)
+        while mac.daemon.retryWake.eventMark == before.mac { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(paired.daemon.retryWake.eventMark == before.paired, "only the Macs the person opened")
+        await #expect(throws: JoinedRouteRefused.self) { try await mac.joinedRoute?.socket() }
+        #expect(refusing.probes == 1, "a Mac that said no was asked again after a sleep")
     }
 
     @Test func anotherAccountsMacIsNotRestored() throws {
