@@ -9,10 +9,11 @@
  *       commit or a newer one (monotonic; the serving commit is read from its version tag, needs
  *       CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; unknown deploys). A newer push queued
  *       behind it never skips it. A checkout that is not an ancestor of BRANCH refuses.
- *   bun worker-release.ts guard --worker NAME --serving-url URL --candidate SHA --branch BRANCH
+ *   bun worker-release.ts guard --worker NAME (--serving-url URL | --serving-tag) --candidate SHA --branch BRANCH
  *       [--allow-first-deploy] [--older-reason TEXT]
  *       Run right BEFORE the upload, inside the deployment lock. Refuses (exit 1) unless SHA is on BRANCH and is
- *       the commit URL serves (its x-cmux-commit header) or a descendant of it, by history (GitHub's compare).
+ *       the commit that serves or a descendant of it, by history (GitHub's compare). The serving commit is URL's
+ *       x-cmux-commit header, or the version's tag (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
  *       An older commit, an unrelated one, an unreadable URL and an unreadable history all refuse: unlike
  *       `advance`, unknown never deploys. A person's --older-reason deploys anyway and is written to the log.
  *       Reads GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_API_URL.
@@ -125,6 +126,21 @@ export const servingSourceTag = async (worker: string | undefined): Promise<stri
     if (!code || code.versions.length !== 1) return undefined
     const tag = (await cf(`/versions/${code.versions[0].version_id}`))?.annotations?.["workers/tag"]
     return typeof tag === "string" && /^[0-9a-f]{12}$/.test(tag) ? tag : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The id of the version NAME serves, for a person to find in the deploy history when it carries no source tag. */
+const servingVersionId = async (worker: string): Promise<string | undefined> => {
+  const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env
+  if (!token || !account) return undefined
+  try {
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${worker}/deployments`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) })
+    const all: Array<any> = r.ok ? ((await r.json()) as any).result.deployments : []
+    const newest = [...all].sort((a, b) => Date.parse(b.created_on) - Date.parse(a.created_on))[0]
+    const id = newest?.versions?.map((v: any) => v.version_id).join(", ")
+    return id && /^[0-9a-f, -]+$/.test(id) ? id : undefined
   } catch {
     return undefined
   }
@@ -411,8 +427,8 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
     const url = value("--serving-url")
     const candidate = value("--candidate") ?? ""
     const branch = value("--branch")
-    if (!url || !branch || !SHA.test(candidate)) {
-      io.error("guard needs --serving-url, --branch and --candidate with a full commit id")
+    if (!url === !rest.includes("--serving-tag") || !branch || !SHA.test(candidate)) {
+      io.error("guard needs --serving-url or --serving-tag, --branch and --candidate with a full commit id")
       return 2
     }
     if (rest.includes("--allow-first-deploy")) {
@@ -421,10 +437,14 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
     }
     const wait = Number(value("--interval-ms") ?? 5000)
     const toBranch = await compareCommits(candidate, branch, wait)
-    const serving = await servingCommit(url, wait)
+    const serving = url ? await servingCommit(url, wait) : await servingTag(worker)
     const relation = serving ? await compareCommits(serving, candidate, wait) : undefined
     const onBranch = toBranch === undefined ? undefined : toBranch === "ahead" || toBranch === "identical"
     const decision = guardDecision({ candidate, branch, onBranch, serving, relation })
+    if (!serving && !url) {
+      const version = await servingVersionId(worker)
+      if (version) decision.reason += ` (version ${version} has no commit tag)`
+    }
     if (decision.deploy) {
       io.log(`deploy guard: ${decision.reason}`)
       return 0
