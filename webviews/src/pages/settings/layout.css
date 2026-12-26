@@ -1246,6 +1246,68 @@
 
 /* Settings > Customize (components/CustomizeChecklist.tsx): one search over dense groups, each a
    header with its count and one switch per row. */
+.customize-overview {
+  display: grid;
+  gap: var(--ds-space-2);
+  margin: 0 0 var(--ds-space-3);
+  padding: var(--ds-space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  background: var(--input-bg);
+}
+
+.customize-overview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+}
+
+.customize-overview-title {
+  font-size: var(--text-detail);
+  font-weight: 600;
+}
+
+.customize-overview-count {
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.customize-active-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.customize-active-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 8px 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-caption);
+}
+
+.customize-active-item svg {
+  width: 12px;
+  height: 12px;
+}
+
+.customize-active-item:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.customize-active-item:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .checklist-search {
   display: flex;
   align-items: center;

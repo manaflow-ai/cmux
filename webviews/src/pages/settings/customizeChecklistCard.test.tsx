@@ -36,6 +36,10 @@ const ids = (id: string) =>
     (row) => row.dataset.checklistItem,
   );
 const count = (id: string) => group(id)!.querySelector("[data-checklist-count]")!.textContent;
+const active = () =>
+  [...card().querySelectorAll<HTMLElement>("[data-customize-active-item]")].map(
+    (each) => each.dataset.customizeActiveItem,
+  );
 
 async function open(mock?: MockOptions) {
   page = await renderCard(
@@ -62,12 +66,24 @@ test("Settings > Customize lists the schema's experiments and Labs, each with a 
 
 test("one click turns a Labs switch on through settings.set, and the count follows", async () => {
   await open();
+  const overview = card().querySelector("[data-customize-active-count]")?.textContent;
+  expect(overview).toMatch(/^(\d+) of \d+ on$/);
+  const initialActiveCount = Number(overview!.match(/^(\d+)/)![1]);
   expect(toggle("labs.liveTree").getAttribute("aria-checked")).toBe("false");
   await click(toggle("labs.liveTree"));
   await settle();
   expect(toggle("labs.liveTree").getAttribute("aria-checked")).toBe("true");
   expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(true);
   expect(count("labs")).toBe(`1 of ${ids("labs").length} on`);
+  expect(active()).toContain("labs.liveTree");
+  expect(card().querySelector("[data-customize-active-count]")?.textContent).toMatch(
+    new RegExp(`^${initialActiveCount + 1} of \\d+ on$`),
+  );
+  await click(card().querySelector('[data-customize-active-item="labs.liveTree"]')!);
+  await settle();
+  expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(false);
+  expect(active()).not.toContain("labs.liveTree");
+  expect(card().querySelector("[data-customize-active-count]")?.textContent).toBe(overview);
 });
 
 test("a sidebar look is one switch: on picks it, off puts back the default look (ask-b9d8846cc2)", async () => {
@@ -93,6 +109,25 @@ test("a library entry's switch runs `customize library off`", async () => {
   await settle();
   expect(page!.provider.libraryRuns).toEqual([{ verb: "off", name: "night" }]);
   expect(toggle("library:night").getAttribute("aria-checked")).toBe("false");
+});
+
+test("active library and code overview chips turn their layers off", async () => {
+  const { mockLibraryWithExperiments } = await import("./mockLibrary");
+  await open({ library: mockLibraryWithExperiments() });
+  expect(active()).toContain("library:night");
+  expect(active()).toContain("library:pr-43543");
+
+  await click(card().querySelector('[data-customize-active-item="library:night"]')!);
+  await settle();
+  await click(card().querySelector('[data-customize-active-item="library:pr-43543"]')!);
+  await settle();
+
+  expect(page!.provider.libraryRuns).toEqual([
+    { verb: "off", name: "night" },
+    { verb: "off", name: "pr-43543" },
+  ]);
+  expect(active()).not.toContain("library:night");
+  expect(active()).not.toContain("library:pr-43543");
 });
 
 test("every other switch is collapsed under All Switches; opening it shows the managed key locked", async () => {
