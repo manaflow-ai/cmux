@@ -50,7 +50,7 @@ mod quiet_watch;
 
 #[cfg(test)]
 use super::git_head_probe;
-use super::{GitHead, decoration_walks::surface_directories_in_state, read_git_head_at};
+use super::{GitHead, decoration_walks::placed_directories, read_git_head_at};
 use crate::SurfaceId;
 use crate::mux::Mux;
 use crate::panic_free::RecoverPoison;
@@ -619,7 +619,7 @@ impl Mux {
     fn emit_git_head_changes(&self, directories: &HashSet<String>) {
         self.tree_revision.bump();
         let surfaces: Vec<SurfaceId> = self.with_state(|state| {
-            surface_directories_in_state(state)
+            placed_directories(self, state)
                 .into_iter()
                 .filter(|(_, cwd)| directories.contains(cwd))
                 .map(|(surface, _)| surface)

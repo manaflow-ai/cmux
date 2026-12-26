@@ -5,6 +5,8 @@
 //! replayed commits do not produce it, and turn end, session end and terminal
 //! close clear it. Clients fade a record that stops updating.
 
+mod checkout;
+
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -61,6 +63,9 @@ impl AgentPresence {
 pub(super) struct PresenceSlot {
     sequence: u64,
     presence: Option<AgentPresence>,
+    /// Unlike the tool target, a checkout lasts until the session ends.
+    checkout: Option<String>,
+    checkout_sequence: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -262,6 +267,9 @@ impl Mux {
         let mut table = self.agent_presence.lock().unwrap();
         let slot = table.entry(terminal_id.clone()).or_default();
         if let Some(sequence) = sequence {
+            if sequence > slot.checkout_sequence && checkout::report(ingress).is_some() {
+                slot.checkout_sequence = sequence;
+            }
             if slot.sequence >= sequence && slot.sequence != 0 {
                 return;
             }
@@ -311,11 +319,20 @@ impl Mux {
     /// Clear a terminal's presence when its agent record goes idle or done
     /// by any path, including a screen-detected exit or a socket report that
     /// sends no hook event (a Ctrl-C'd or crashed agent).
-    pub(super) fn clear_agent_presence(&self, terminal_id: &TerminalPublicId, surface: SurfaceId) {
+    pub(super) fn clear_agent_presence(
+        &self,
+        terminal_id: &TerminalPublicId,
+        surface: SurfaceId,
+        ended: bool,
+    ) {
         let mut table = self.agent_presence.lock().unwrap();
         let Some(slot) = table.get_mut(terminal_id) else { return };
         if slot.presence.take().is_some() {
             self.emit(MuxEvent::AgentPresenceChanged { surface, presence: None });
+        }
+        if ended && slot.checkout.take().is_some() {
+            drop(table);
+            self.emit_terminal_tabs_changed(terminal_id);
         }
     }
 }
