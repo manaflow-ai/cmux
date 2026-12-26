@@ -8884,56 +8884,541 @@
     "class": "brand",
     "source": "Cloud v1"
   },
-  "cloud.classic.size": {
-    "source": "%1$d GB, %2$d vCPU",
+  "cloud.classic.agents": {
+    "source": "Agents",
     "identityLocales": {
-      "ar": {
+      "fr": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "Agents"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
-      },
-      "de": {
-        "values": [
-          "%1$d GB, %2$d vCPU"
-        ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
-      },
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.base": {
+    "source": "Base",
+    "identityLocales": {
       "es": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "Base"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
       },
       "fr": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "Base"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "it": {
+        "values": [
+          "Base"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pt-BR": {
+        "values": [
+          "Base"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.checkpoint": {
+    "source": "Checkpoint",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Checkpoint"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.cpu": {
+    "source": "CPU",
+    "identityLocales": {
+      "bs": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "da": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "de": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "es": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "fr": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "it": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
       },
       "ja": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "CPU"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "CPU is an invariant technical term."
+      },
+      "km": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
       },
       "ko": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "CPU"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "CPU is an invariant technical term."
+      },
+      "nb": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "pl": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "pt-BR": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "th": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "tr": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
+      },
+      "vi": {
+        "values": [
+          "CPU"
+        ],
+        "reason": "CPU is an invariant technical term."
       },
       "zh-Hans": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "CPU"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "CPU is an invariant technical term."
       },
       "zh-Hant": {
         "values": [
-          "%1$d GB, %2$d vCPU"
+          "CPU"
         ],
-        "reason": "GB and vCPU are invariant unit symbols; the placeholders and the comma are the same in this locale."
+        "reason": "CPU is an invariant technical term."
+      }
+    }
+  },
+  "cloud.classic.domains": {
+    "source": "Domains (HTTPS)",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Domains (HTTPS)"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.fork": {
+    "source": "Fork",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Fork"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.port": {
+    "source": "Port",
+    "identityLocales": {
+      "bs": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "da": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "fr": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "nb": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pl": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "tr": {
+        "values": [
+          "Port"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.status": {
+    "source": "Status",
+    "identityLocales": {
+      "bs": {
+        "values": [
+          "Status"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "da": {
+        "values": [
+          "Status"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "de": {
+        "values": [
+          "Status"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "nb": {
+        "values": [
+          "Status"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "pt-BR": {
+        "values": [
+          "Status"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.upgrade": {
+    "source": "Upgrade",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Upgrade"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.tabPorts": {
+    "source": "Ports",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Ports"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "fr": {
+        "values": [
+          "Ports"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.tabTerminals": {
+    "source": "Terminals",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Terminals"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.gigabytes": {
+    "source": "%@ GB",
+    "identityLocales": {
+      "ar": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "bs": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "da": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "de": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "es": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "it": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "ja": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "km": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "ko": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "nb": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "pl": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "pt-BR": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "th": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "tr": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "vi": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "zh-Hans": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      },
+      "zh-Hant": {
+        "values": [
+          "%@ GB"
+        ],
+        "reason": "GB is an invariant unit symbol after the number."
+      }
+    }
+  },
+  "cloud.classic.sizeTitle": {
+    "source": "%1$d GB RAM · %2$d vCPU · %3$d GB disk",
+    "identityLocales": {
+      "tr": {
+        "values": [
+          "%1$d GB RAM · %2$d vCPU · %3$d GB disk"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.vcpus": {
+    "source": "%d vCPU",
+    "identityLocales": {
+      "ar": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "bs": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "da": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "de": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "es": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "fr": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "it": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "ja": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "km": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "ko": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "nb": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "pl": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "pt-BR": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "ru": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "th": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "tr": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "uk": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "vi": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "zh-Hans": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
+      },
+      "zh-Hant": {
+        "values": [
+          "%d vCPU"
+        ],
+        "reason": "vCPU is an invariant unit symbol after the number."
       }
     }
   },

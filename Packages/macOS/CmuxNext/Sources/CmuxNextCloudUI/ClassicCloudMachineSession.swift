@@ -19,9 +19,15 @@ public final class ClassicCloudMachineSession {
     @ObservationIgnored private let link: ClassicCloudMachineLink
     @ObservationIgnored private let deviceFingerprint: @Sendable () async throws -> String
     @ObservationIgnored private let deviceName: String
+    /// This app's cmux-tui, which holds the link.
+    @ObservationIgnored let binary: URL
     public private(set) var status: String = "offline"
     /// The composer's stage of Classic's own status word at the last list read (`ready`, `paused`, `creating`…).
     public private(set) var stage: String
+    /// The machine as Classic last listed it: its menu's verbs, address and size.
+    public private(set) var details: ClassicCloudMachineDetails
+    /// Its ports and gauges, for the pane's tabs.
+    public let inspection: ClassicCloudMachineInspection
     @ObservationIgnored private var opening: Task<DaemonService, any Error>?
     @ObservationIgnored private var closed = false
 
@@ -30,16 +36,20 @@ public final class ClassicCloudMachineSession {
         machineID = vm.id
         name = vm.name
         stage = vm.stage
-        self.vms = vms
+        details = vm.details
+        (self.vms, self.binary) = (vms, binary)
         self.deviceFingerprint = deviceFingerprint
         self.deviceName = deviceName
         self.daemon = daemon
         link = ClassicCloudMachineLink.make(machineID: vm.id, binary: binary, pathsRoot: pathsRoot)
+        inspection = ClassicCloudMachineInspection(machineID: vm.id, vms: vms, daemon: daemon, link: link)
     }
 
     public func update(_ vm: CloudClassicVMs.VM) {
         if name != vm.name { name = vm.name }
         if stage != vm.stage { stage = vm.stage }
+        // The answer of a create or a rename carries no details: those stay as listed.
+        if vm.details != details, vm.details != .init() { details = vm.details }
     }
 
     /// What the pane's row says: this Mac's link first, else Classic's own word.
@@ -62,6 +72,7 @@ public final class ClassicCloudMachineSession {
         opening?.cancel()
         status = "offline"
         self.stage = stage
+        inspection.forget()
         daemon.shutdownConnection()
         let link = link
         // task-owner: one short link teardown after a pause.

@@ -1,0 +1,148 @@
+import AppKit
+import CmuxNextDesign
+
+/// A dialog of the Cloud v1 pane: a title, rows of a label and its control, a line of notes and its buttons, centered over
+/// the window. It keeps one size while it shows. A subclass fills ``stack`` and ``finish(accept:extra:)`` closes it.
+class ClassicCloudCard: NSView {
+    static let width: CGFloat = 480
+    static let labelWidth: CGFloat = 76
+    static var inner: CGFloat { width - Metrics.space5 * 2 }
+
+    let stack = NSStackView()
+    private(set) var acceptButton: CmuxDialogButtonView?
+    private var end: ((Bool) -> Void)?
+
+    init(title: String, identifier: String) {
+        super.init(frame: .zero)
+        let padding = Metrics.space5
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = Metrics.space4
+        stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
+        stack.addArrangedSubview(Self.label(title, font: Typography.title))
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilitySubrole(.dialog)
+        setAccessibilityLabel(title)
+        setAccessibilityModal(true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    // MARK: Parts
+
+    static func label(_ text: String, font: NSFont = Typography.body, ink: ThemeInk = .primary, lines: Int = 1) -> ThemedLabel {
+        let label = lines == 1 ? ThemedLabel(labelWithString: text) : ThemedLabel(wrappingLabelWithString: text)
+        label.font = font
+        label.ink = ink
+        label.maximumNumberOfLines = lines
+        label.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+        label.preferredMaxLayoutWidth = inner
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    static func popup(_ label: String, identifier: String, target: AnyObject? = nil, action: Selector? = nil) -> ThemedPopUpButton {
+        let popup = ThemedPopUpButton(frame: .zero, pullsDown: false)
+        popup.autoenablesItems = false
+        popup.target = target
+        popup.action = action
+        popup.setAccessibilityLabel(label)
+        popup.identifier = NSUserInterfaceItemIdentifier(identifier)
+        popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return popup
+    }
+
+    static func field(_ placeholder: String, label: String, identifier: String) -> ThemedTextField {
+        let field = ThemedTextField(string: "")
+        field.font = Typography.body
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(label)
+        field.identifier = NSUserInterfaceItemIdentifier(identifier)
+        return field
+    }
+
+    static func box(_ field: NSTextField, width: CGFloat? = nil) -> ThemedFieldBox {
+        let box = ThemedFieldBox(field: field, height: 24 * Typography.userScale)
+        box.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        if let width { box.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        return box
+    }
+
+    /// A row: its label, right-aligned in the labels' column, then its controls. `fills`: the first control takes the rest.
+    func addRow(_ label: String, _ controls: [NSView], fills: Bool = false) {
+        let name = Self.label(label, ink: .secondary)
+        name.alignment = .right
+        name.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+        let row = NSStackView(views: [name] + controls + (fills ? [] : [NSView()]))
+        row.spacing = Metrics.space3
+        row.alignment = .centerY
+        add(row)
+    }
+
+    /// Adds `view` across the card.
+    func add(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalToConstant: Self.inner).isActive = true
+    }
+
+    /// The last row, and the glass around it all: `leading`, then Cancel and the button that accepts.
+    func finish(accept: String, leading: [NSView] = []) {
+        let cancel = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "cancel", title: CloudStrings.cancel, role: .cancel), target: self, action: #selector(cancelPressed))
+        let accept = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "accept", title: accept, role: .default), target: self, action: #selector(acceptPressed))
+        acceptButton = accept
+        for button in [cancel, accept] {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        let row = NSStackView(views: leading + [NSView(), cancel, accept])
+        row.spacing = Metrics.space3
+        row.alignment = .centerY
+        add(row)
+
+        let size = stack.fittingSize
+        let holder = NSView(frame: NSRect(origin: .zero, size: size))
+        holder.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: holder.leadingAnchor), stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: holder.topAnchor), stack.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        ])
+        let surface = Glass.makeSurface(.sheet, content: holder, cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius)
+        surface.translatesAutoresizingMaskIntoConstraints = true
+        surface.frame = NSRect(origin: .zero, size: size)
+        surface.autoresizingMask = [.width, .height]
+        addSubview(surface)
+        setFrameSize(size)
+    }
+
+    // MARK: Showing
+
+    /// The field that takes the keyboard.
+    var firstField: NSView? { nil }
+
+    /// Shows the card over `window` until it is accepted (true) or closed any other way.
+    func ask(over window: NSWindow) async -> Bool {
+        let handle = WindowOverlayHost.host(for: window).present(self, options: .dialog())
+        if let firstField { self.window?.makeFirstResponder(firstField) }
+        return await withCheckedContinuation { answer in
+            var accepted = false
+            end = { [weak handle] accepts in
+                accepted = accepts
+                handle?.dismiss()
+            }
+            handle.onDismiss = { answer.resume(returning: accepted) }
+        }
+    }
+
+    /// Whether the card closes on its accepting button; one with a problem to show answers false.
+    func accepts() -> Bool { true }
+
+    @objc private func acceptPressed() { if accepts() { end?(true) } }
+    @objc private func cancelPressed() { end?(false) }
+    override func cancelOperation(_ sender: Any?) { end?(false) }
+}

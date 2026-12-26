@@ -159,6 +159,9 @@ public actor ClassicCloudMachineLink {
         socket = nil
     }
 
+    /// The running link's own requests (its port forwards); nil while no link runs.
+    public func linkAdmin() -> SSHLinkAdmin? { client?.isRunning == true ? socket.map { SSHLinkAdmin(localSocket: $0) } : nil }
+
     public func output() -> String? {
         let text = client?.stderrText ?? hub?.stderrText ?? ""
         return text.isEmpty ? nil : text

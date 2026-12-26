@@ -1,0 +1,175 @@
+import AppKit
+import CmuxNextAgentPane
+import CmuxNextDaemonService
+import CmuxNextDesign
+import Foundation
+
+/// What a machine's row, menu and tabs do in the Cloud v1 pane.
+extension ClassicCloudController {
+    /// Runs one press on machine `id`. A failure is a toast named after the machine.
+    func run(_ action: ClassicCloudMachineRow.Action, on id: String) async {
+        guard let session = inventory.sessions[key: id] else { return }
+        switch action {
+        case .fold, .tab: break // the pane's own
+        case .open: await openReporting(id)
+        case .newWorkspace: await openReporting(id, create: true)
+        case .show(let workspace): show(workspace: workspace, on: id)
+        case .showTab(let tab): host.showTab(tab, id)
+        case .pause: await pause(session)
+        case .rename: await rename(session)
+        case .delete: await delete(session)
+        case .refresh: await refresh(session)
+        case .pin(let pins): inventory.reorder { order, _ in if pins { order.pinned.insert(id) } else { order.pinned.remove(id) } }
+        case .move(let step): inventory.reorder { $0.move(id, by: step, in: $1) }
+        case .copy(let text): copy(text)
+        case .openPort(let port): await reporting(id) { host.openURL(try await session.inspection.forward(port)) }
+        case .copyPortLink(let port): await reporting(id) { copy(try await session.inspection.forward(port).absoluteString) }
+        case .desktop: await reporting(id) { try await openDesktop(session) }
+        case .fullClient: await reporting(id) { try await openFullClient(session) }
+        case .network: await reporting(id) { try await editNetwork(session) }
+        case .status: await reporting(id) { try await showStatus(session) }
+        case .fork: await make(.init(source: .init(id: id, name: session.name)))
+        case .restart:
+            await reporting(id) { vms in
+                toast(session.name, ClassicCloudStrings.restarting)
+                try await vms.restart(id)
+                session.disconnect(stage: "ready")
+            }
+        case .checkpoint:
+            await reporting(id) { vms in
+                toast(session.name, ClassicCloudStrings.checkpointing)
+                let saved = try await vms.checkpoint(id, key: UUID().uuidString)
+                CloudPresenter.show(ClassicCloudStrings.checkpointSaved, saved ?? "", copyable: saved != nil, in: host.window())
+            }
+        case .resize(let step):
+            await reporting(id) { vms in
+                toast(session.name, ClassicCloudStrings.resizing)
+                try await vms.resize(id, step)
+                toast(session.name, ClassicCloudStrings.resized)
+                await inventory.reload()?.value
+            }
+        case .keepAgentsUpdated(let keeps):
+            await reporting(id) { vms in
+                try await vms.keepAgentsUpdated(id, keeps)
+                await inventory.reload()?.value
+            }
+        }
+    }
+
+    /// ``reporting(_:_:)`` with the account's calls; a machine whose account is gone is refused.
+    private func reporting(_ id: String, _ work: (CloudClassicVMs) async throws -> Void) async {
+        await reporting(id) {
+            guard let vms = inventory.vms else { throw Self.gone }
+            try await work(vms)
+        }
+    }
+
+    private func refresh(_ session: ClassicCloudMachineSession) async {
+        await inventory.reload()?.value
+        guard session.state == .connected else { return }
+        await session.inspection.readPorts()
+        await session.inspection.readStats()
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: Desktop and full client
+
+    /// The machine's desktop in a browser tab. Classic starts the desktop and answers its page on the private network; this
+    /// Mac reaches it through the machine's link.
+    private func openDesktop(_ session: ClassicCloudMachineSession) async throws {
+        guard let vms = inventory.vms else { throw Self.gone }
+        _ = try await session.open()
+        let port = ClassicCloudMachineInspection.desktopPort
+        let page = try await vms.openPort(session.machineID, port), local = try await session.inspection.forward(port)
+        host.openURL(Self.desktop(page: page, through: local))
+    }
+
+    /// `page`'s path and query at `local`'s address. The page's own host and port, when its query names them, follow it.
+    static func desktop(page: URL?, through local: URL) -> URL {
+        guard let page, let from = URLComponents(url: page, resolvingAgainstBaseURL: false),
+              var to = URLComponents(url: local, resolvingAgainstBaseURL: false) else { return local }
+        (to.path, to.fragment) = (from.path, from.fragment)
+        to.queryItems = from.queryItems?.map { item in
+            switch item.name {
+            case "host": URLQueryItem(name: item.name, value: to.host)
+            case "port": URLQueryItem(name: item.name, value: to.port.map { String($0) })
+            default: item
+            }
+        }
+        return to.url ?? local
+    }
+
+    /// The machine's whole cmux session in one terminal of this Mac.
+    private func openFullClient(_ session: ClassicCloudMachineSession) async throws {
+        _ = try await session.open()
+        let socket = try await session.inspection.clientSocket()
+        let command = [session.binary.path, "--socket", socket, "attach"].map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        try await host.runLocally(command, session.name)
+    }
+
+    // MARK: Network and status
+
+    private func editNetwork(_ session: ClassicCloudMachineSession) async throws {
+        guard let vms = inventory.vms else { throw Self.gone }
+        let state = try await vms.network(session.machineID)
+        guard let window = host.window() else { return }
+        let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.networkFor(session.name), policy: state.policy, catalog: state.catalog, applied: state.applied)
+        guard await card.ask(over: window), card.policy != state.policy else { return }
+        let saved = try await vms.network(session.machineID, replacing: card.policy)
+        if saved.applied?.state == "failed" {
+            CloudPresenter.show(session.name, saved.applied?.error ?? ClassicCloudStrings.networkNotApplied, copyable: true, failed: true, in: host.window())
+        } else {
+            toast(session.name, ClassicCloudStrings.networkSaved)
+        }
+    }
+
+    private func showStatus(_ session: ClassicCloudMachineSession) async throws {
+        await session.inspection.readStats()
+        guard let window = host.window() else { return }
+        var lines = [ClassicCloudStrings.state(session.state)]
+        lines += Self.gauges(session.inspection.stats, size: session.details.size).map { "\($0.title): \($0.value)" }
+        if session.inspection.statsPhase == .failed { lines.append(ClassicCloudStrings.gaugesFailed) }
+        if let address = session.details.privateAddress { lines.append(address) }
+        let spec = CmuxDialogSpec(title: session.name, lines: lines, buttons: [CmuxDialogButton(id: "done", title: ClassicCloudStrings.done, role: .default)],
+                                  leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.status")
+        _ = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+    }
+
+    /// CPU, memory and disk: what is used of what the machine has, or its size alone while nothing is measured.
+    static func gauges(_ stats: ClassicCloudStats?, size: ClassicCloudMachineDetails.Shape?) -> [ClassicCloudDetailsView.Content.Gauge] {
+        func used(_ used: Double?, of total: Double?) -> String? {
+            guard let total else { return nil }
+            let whole = (total / 1024).formatted(.number.precision(.fractionLength(0)))
+            return used.map { ClassicCloudStrings.used(($0 / 1024).formatted(.number.precision(.fractionLength(1))), of: whole) } ?? ClassicCloudStrings.gigabytes(whole)
+        }
+        let cpus = stats?.cpus.map { Int($0) } ?? size?.vcpus
+        let cpu = cpus.map { count in
+            [stats?.cpuPercent.map { ($0 / 100).formatted(.percent.precision(.fractionLength(0))) }, ClassicCloudStrings.vcpus(count)].compactMap(\.self).joined(separator: " · ")
+        }
+        return [(ClassicCloudStrings.cpu, cpu),
+                (ClassicCloudStrings.memoryGauge, used(stats?.memoryUsedMb, of: stats?.memoryTotalMb ?? size?.memoryMb.map(Double.init))),
+                (ClassicCloudStrings.disk, used(stats?.diskUsedMb, of: stats?.diskTotalMb ?? size?.diskMb.map(Double.init)))]
+            .compactMap { title, value in value.map { .init(title: title, value: $0) } }
+    }
+
+    // MARK: Machines on their way
+
+    func run(_ action: ClassicCloudCreateRow.Action, onCreate id: String) async {
+        guard let create = inventory.creates.first(where: { $0.id == id }) else { return }
+        switch action {
+        case .cancel: inventory.cancel(create)
+        case .dismiss: inventory.drop(create)
+        case .copyError: copy(create.failure ?? "")
+        case .retry: do { _ = try await inventory.finish(create, errorText: host.errorText) } catch {} // the row says why
+        }
+    }
+
+    /// Makes a machine in the background: its pending row shows it, and a failure stays there with Retry.
+    private func make(_ request: ClassicCloudCreateRequest) async {
+        do { _ = try await inventory.finish(inventory.begin(request), errorText: host.errorText) } catch {} // the row says why
+    }
+}

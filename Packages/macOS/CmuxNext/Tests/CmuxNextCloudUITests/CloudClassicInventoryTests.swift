@@ -43,14 +43,6 @@ import Testing
         #expect(C.resolve(current: nil, last: nil, machines: [("broken", .failed)]) == nil)
     }
 
-    @Test func theNewMachineDialogOffersOnlyThePlansSizes() {
-        #expect(ClassicCloudController.newMachineSpec(name: "", memoryMb: nil, options: []).fields.count == 1)
-        let spec = ClassicCloudController.newMachineSpec(name: "box", memoryMb: 8192, options: [8192, 4096])
-        #expect(spec.fields.count == 2)
-        #expect(spec.buttons.map(\.id).contains("create"))
-        #expect(ClassicCloudStrings.size(memoryMb: 4096).contains("4"))
-    }
-
     /// Without a paid Classic plan the keys stay NEXT Cloud's: this controller takes no run.
     @Test func anAccountWithoutClassicTakesNoRun() {
         let controller = ClassicCloudController(inventory: CloudClassicAppWiring(), host: .init(

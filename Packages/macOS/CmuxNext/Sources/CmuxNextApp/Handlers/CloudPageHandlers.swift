@@ -45,16 +45,16 @@ extension ClassicCloudController {
     /// The Classic machines' actions for the window of `state` (the active one when nil).
     init(services: AppServices, in state: WindowState?) {
         let shown: () -> WindowState? = { [weak services, weak state] in state ?? services?.windows.active?.state }
+        let make: @MainActor (WorkspaceSpawn, DaemonService?) async throws -> String = { [weak services] in try await Self.live(services).windows.createWorkspace($0, on: $1, into: shown()?.id) }
+        let frame: () -> WindowController? = { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id) } }
         self.init(inventory: services.machines.classicInventory, host: .init(
-            window: { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id)?.window } },
-            currentMachine: { shown()?.machineID },
+            window: { frame()?.window }, currentMachine: { shown()?.machineID },
             show: { [weak services] id in shown().map { services?.windows.show(workspaceID: id, in: $0, from: .thisWindow) } },
-            createWorkspace: { [weak services] daemon in
-                guard let services else { throw CancellationError() }
-                return try await services.windows.createWorkspace(WorkspaceSpawn(), on: daemon, into: shown()?.id)
-            },
-            errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
-            nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }))
+            createWorkspace: { try await make(WorkspaceSpawn(), $0) }, errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
+            nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in _ = services?.revealTab($0, onMachine: $1) },
+            runLocally: { [weak services] in _ = try await make(WorkspaceSpawn(name: $1, command: $0), services?.daemon) },
+            workspaceMenu: { id, machine in frame().flatMap { SidebarContextMenus.menu(for: .workspaces([WorkspaceID(id)]), model: $0.sidebar.model, services: $0.services, scope: $0.sidebar.container.themeScope.fullStrength, workspaceMachineID: machine) } },
+            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }))
     }
 }
 

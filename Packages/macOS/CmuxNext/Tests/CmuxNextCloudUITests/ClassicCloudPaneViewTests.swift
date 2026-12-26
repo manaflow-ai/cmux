@@ -45,7 +45,47 @@ import Testing
         sent = []
         let menu = row.contextMenu()
         for index in menu.items.indices where !menu.items[index].isSeparatorItem { menu.performActionForItem(at: index) }
-        #expect(sent == [.newWorkspace, .pause, .rename, .delete])
+        #expect(sent == [.pin(true), .open, .newWorkspace, .fullClient, .network, .refresh, .rename, .pause, .status, .delete])
+    }
+
+    /// What Classic says the machine can do decides the rest of the menu.
+    @Test func aCapableDesktopHasClassicsWholeMenu() throws {
+        var machine = machines[0]
+        machine.details = .init(kind: "desktop", address: .init(ipv4: "10.40.0.10"), capabilities: .init(snapshot: true, fork: true, restart: true, sizing: true),
+                                agentUpdates: "latest", resources: .init(vcpus: 4, memoryMb: 8192, diskMb: 32 * 1024))
+        machine.limits.maxVcpus = 8
+        machine.moves = (up: false, down: true)
+        var sent: [ClassicCloudMachineRow.Action] = []
+        let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
+        let menu = row.contextMenu()
+        for index in menu.items.indices where !menu.items[index].isSeparatorItem && menu.items[index].submenu == nil { menu.performActionForItem(at: index) }
+        #expect(sent == [.pin(true), .move(1), .open, .newWorkspace, .desktop, .fullClient, .network, .keepAgentsUpdated(false), .refresh, .rename, .pause,
+                         .restart, .copy("10.40.0.10"), .status, .checkpoint, .fork, .delete])
+        let sizes = try #require(menu.items.first { $0.title == ClassicCloudStrings.resize }?.submenu)
+        let cpus = try #require(sizes.items.first { $0.title == ClassicCloudStrings.increaseCPU }?.submenu)
+        #expect(cpus.items.filter(\.isEnabled).map(\.title) == [ClassicCloudStrings.increaseToCPUs(8)])
+    }
+
+    @Test func aConnectedMachineListsItsPortsAndTerminals() {
+        var machine = machines[0], sent: [ClassicCloudMachineRow.Action] = []
+        machine.tabs = .init(open: .ports, ports: [3000, 5173], portsPhase: .read, terminals: [.init(id: "t1", name: "zsh", workspace: "main")])
+        let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
+        #expect(shown("cmux.classicCloud.port.", in: row) == ["cmux.classicCloud.port.3000", "cmux.classicCloud.port.5173"])
+        for view in views(in: row) where view.accessibilityIdentifier() == "cmux.classicCloud.port.3000" { (view as? NSButton)?.performClick(nil) }
+        machine.tabs.open = .terminals
+        row.update(machine, isFolded: false)
+        #expect(shown("cmux.classicCloud.port.", in: row).isEmpty)
+        for view in views(in: row) where view.accessibilityIdentifier() == "cmux.classicCloud.terminal.t1" { (view as? NSButton)?.performClick(nil) }
+        #expect(sent == [.openPort(3000), .showTab("t1")])
+    }
+
+    @Test func aMachineOnItsWayIsListedAboveTheOthers() {
+        let pane = pane()
+        pane.render(.init(machines: machines, creates: [.init(id: "c", name: "new box", failure: nil)], usage: "2 machines"))
+        #expect(views(in: pane).contains { ($0 as? ClassicCloudCreateRow) != nil })
+        #expect(views(in: pane).contains { ($0 as? NSTextField)?.stringValue == "2 machines" })
+        pane.render(.init(machines: machines))
+        #expect(!views(in: pane).contains { ($0 as? ClassicCloudCreateRow) != nil })
     }
 
     @Test func aPausedMachineOffersResumeAndAFoldedOneHidesItsWorkspaces() {

@@ -17,8 +17,12 @@ public final class CloudClassicAppWiring {
     /// Whether the signed-in account has a paid Classic plan: it decides every Classic surface, machines or not.
     public private(set) var isClassicEntitled = false
     public private(set) var load = Load.idle
-    /// The memory sizes (MB) the plan may create, as Classic lists them.
-    public private(set) var memoryOptionsMb: [Int] = []
+    /// The plan's sizes, ceilings and use, as Classic lists them.
+    public private(set) var limits: ClassicCloudLimits?
+    /// Machines on their way, and those that failed, until retried or dismissed.
+    var creates: [ClassicCloudCreate] = []
+    /// The person's pins and order of the machines.
+    private(set) var order = ClassicCloudMachineOrder()
     /// The machine opened last, New Cloud Workspace's first choice.
     @ObservationIgnored public var lastOpened: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -76,7 +80,7 @@ public final class CloudClassicAppWiring {
     func apply(_ plan: ClassicPlan, account scope: String) {
         logger.info("classic plan: \(plan.subscriptionPlanId ?? "none", privacy: .public) team=\(plan.teamPlanId ?? "none", privacy: .public)")
         guard plan.includesCloud else { return clear() }
-        if scope != account { clear(); account = scope }
+        if scope != account { clear(); account = scope; order = .read(account: scope) }
         isClassicEntitled = true
         reload()
     }
@@ -94,7 +98,7 @@ public final class CloudClassicAppWiring {
                 guard let self, !Task.isCancelled, auth.accountKey == scope else { return }
                 // Classic stays usable after a NEXT migration: every VM it lists is shown.
                 replace(with: listing.machines)
-                memoryOptionsMb = listing.memoryOptionsMb ?? []
+                limits = listing.limits
                 load = .loaded
             } catch {
                 guard let self, !Task.isCancelled, account == scope else { return }
@@ -126,9 +130,26 @@ public final class CloudClassicAppWiring {
         account = nil
         lastOpened = nil
         load = .idle
-        memoryOptionsMb = []
+        limits = nil
+        creates = []
+        order = .init()
         if isClassicEntitled { isClassicEntitled = false }
         replace(with: [])
+    }
+
+    /// Pins, unpins or moves a machine; the sidebar's sections follow the same order.
+    func reorder(_ edit: (inout ClassicCloudMachineOrder, _ shown: [String]) -> Void) {
+        guard let account else { return }
+        edit(&order, sessions.map(\.machineID))
+        order.save(account: account)
+        arrange(sessions.map { $0 })
+    }
+
+    private func arrange(_ listed: [ClassicCloudMachineSession]) {
+        let byID = Dictionary(listed.map { ($0.machineID, $0) }, uniquingKeysWith: { first, _ in first })
+        var next = KeyedList<ClassicCloudMachineSession>()
+        for id in order.sorted(listed.map(\.machineID)) { if let session = byID[id] { next.append(session, key: id) } }
+        sessions = next
     }
 
     private func replace(with listed: [CloudClassicVMs.VM]) {
@@ -139,7 +160,7 @@ public final class CloudClassicAppWiring {
             next.append(session, key: vm.id)
         }
         let expired = sessions.filter { !next.contains(key: $0.machineID) }
-        sessions = next
+        arrange(next.map { $0 })
         for session in expired {
             session.close()
             removed?(session.daemon)

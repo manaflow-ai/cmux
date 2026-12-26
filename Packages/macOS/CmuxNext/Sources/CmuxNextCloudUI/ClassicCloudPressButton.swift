@@ -5,6 +5,10 @@ import CmuxNextDesign
 /// pointer; its labels are its subviews, so the whole of it takes the click.
 final class ClassicCloudPressButton: ClickableButton {
     var onPress: (() -> Void)?
+    /// The right-click's menu; nil shows none.
+    var menuOnRightClick: (() -> NSMenu?)?
+    /// Filled like a selected row (the open tab under a machine).
+    var isSelected = false { didSet { if isSelected != oldValue { paint() } } }
     private var hovered = false { didSet { if hovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
 
@@ -35,6 +39,8 @@ final class ClassicCloudPressButton: ClickableButton {
         keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? { menuOnRightClick?() ?? super.menu(for: event) }
+
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
 
@@ -44,7 +50,7 @@ final class ClassicCloudPressButton: ClickableButton {
     }
 
     private func paint() {
-        performWithTheme { layer?.backgroundColor = hovered && isEnabled ? Palette.hoverFill.cgColor : nil }
+        performWithTheme { layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : hovered && isEnabled ? Palette.hoverFill.cgColor : nil }
     }
 
     @objc private func pressed() { onPress?() }

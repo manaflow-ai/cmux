@@ -11,9 +11,28 @@ final class ClassicCloudMachineRow: NSView {
         let id, name: String
         let state: ClassicCloudMachineSession.State
         let workspaces: [Workspace]
+        var details = ClassicCloudMachineDetails()
+        var limits = ClassicCloudLimits()
+        var isPinned = false
+        /// Whether it may move up and down the list.
+        var moves = (up: false, down: false)
+        var tabs = ClassicCloudDetailsView.Content()
+
+        static func == (a: Self, b: Self) -> Bool {
+            a.id == b.id && a.name == b.name && a.state == b.state && a.workspaces == b.workspaces && a.details == b.details
+                && a.limits == b.limits && a.isPinned == b.isPinned && a.moves == b.moves && a.tabs == b.tabs
+        }
     }
 
-    enum Action: Equatable { case fold, open, newWorkspace, show(String), pause, rename, delete }
+    enum Action: Equatable {
+        case fold, open, newWorkspace, show(String), showTab(String), tab(ClassicCloudDetailsView.Tab)
+        case pause, restart, rename, delete, refresh, status, checkpoint, fork
+        case pin(Bool), move(Int), resize(ClassicCloudResize), network, keepAgentsUpdated(Bool)
+        case desktop, fullClient, openPort(Int), copyPortLink(Int), copy(String)
+    }
+
+    /// The rows under a machine whose menu is the app's own.
+    enum Target: Equatable { case workspace(String), tab(String) }
 
     private(set) var machine: Machine
     private var isFolded = false
@@ -25,7 +44,10 @@ final class ClassicCloudMachineRow: NSView {
     private lazy var openButton = ClassicCloudPressButton(label: machine.name)
     private let moreButton = OverflowButton(label: ClassicCloudStrings.more)
     private let rows = NSStackView()
-    private var workspaceRows: [String: (button: ClassicCloudPressButton, label: NSTextField)] = [:]
+    private let workspaces = ClassicCloudRowList()
+    private let tabs = ClassicCloudDetailsView()
+    /// The app's menu for a workspace or a terminal.
+    var menuFor: ((Target) -> NSMenu?)?
 
     init(machine: Machine, act: @escaping (Action, String) -> Void) {
         (self.machine, self.act) = (machine, act)
@@ -61,6 +83,15 @@ final class ClassicCloudMachineRow: NSView {
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 0
+        for view in [workspaces, tabs] {
+            rows.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        }
+        workspaces.onPress = { [weak self] in self?.send(.show($0)) }
+        workspaces.menuFor = { [weak self] in self?.menuFor?(.workspace($0)) }
+        tabs.onTab = { [weak self] in self?.send(.tab($0)) }
+        tabs.list.onPress = { [weak self] in self?.pressDetail($0) }
+        tabs.list.menuFor = { [weak self] in self?.detailMenu($0) }
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         rows.translatesAutoresizingMaskIntoConstraints = false
         for view in [foldButton, openButton, moreButton, rows] { addSubview(view) }
@@ -93,11 +124,10 @@ final class ClassicCloudMachineRow: NSView {
     }
 
     func update(_ next: Machine, isFolded: Bool) {
-        let workspacesChanged = next.workspaces != machine.workspaces || isFolded != self.isFolded
-        guard next != machine || workspacesChanged else { return }
+        guard next != machine || isFolded != self.isFolded else { return }
         (machine, self.isFolded) = (next, isFolded)
         showMachine()
-        if workspacesChanged { showWorkspaces() }
+        showWorkspaces()
         applyColors()
     }
 
@@ -110,41 +140,31 @@ final class ClassicCloudMachineRow: NSView {
     }
 
     private func showWorkspaces() {
-        foldButton.isHidden = machine.workspaces.isEmpty
+        let isConnected = machine.state == .connected
+        foldButton.isHidden = !isConnected
         foldButton.image = .icon(symbol: isFolded ? "chevron.right" : "chevron.down", size: 11)
-        let shown = isFolded ? [] : machine.workspaces
-        for (id, row) in workspaceRows where !shown.contains(where: { $0.id == id }) {
-            row.button.removeFromSuperview()
-            workspaceRows[id] = nil
-        }
-        for (index, workspace) in shown.enumerated() {
-            let row = workspaceRows[workspace.id] ?? makeWorkspaceRow(workspace.id)
-            row.label.stringValue = workspace.name
-            row.button.setAccessibilityLabel(workspace.name)
-            guard rows.arrangedSubviews.firstIndex(of: row.button) != index else { continue }
-            rows.insertArrangedSubview(row.button, at: index)
-            row.button.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        // Under the machine's name: past the dot and its gaps.
+        workspaces.show(isFolded ? [] : machine.workspaces.map {
+            .init(id: $0.id, title: $0.name, indent: ClassicCloudDetailsView.indent, identifier: "cmux.classicCloud.workspace.\($0.id)")
+        })
+        tabs.isHidden = isFolded || !isConnected
+        tabs.show(machine.tabs)
+    }
+
+    private func pressDetail(_ id: String) {
+        switch machine.tabs.open {
+        case .ports: if let port = Int(id) { send(.openPort(port)) }
+        case .terminals: send(.showTab(id))
+        case .resources, nil: break
         }
     }
 
-    private func makeWorkspaceRow(_ id: String) -> (button: ClassicCloudPressButton, label: NSTextField) {
-        let button = ClassicCloudPressButton(label: "")
-        button.onPress = { [weak self] in self?.send(.show(id)) }
-        button.setAccessibilityIdentifier("cmux.classicCloud.workspace.\(id)")
-        let label = NSTextField(labelWithString: "")
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(label)
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: 26),
-            // Under the machine's name: past the dot and its gaps.
-            label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: Metrics.space2 + 7 + Metrics.space3),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -Metrics.space2),
-            label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-        ])
-        workspaceRows[id] = (button, label)
-        return (button, label)
+    private func detailMenu(_ id: String) -> NSMenu? {
+        switch machine.tabs.open {
+        case .ports: Int(id).map(portMenu)
+        case .terminals: menuFor?(.tab(id))
+        case .resources, nil: nil
+        }
     }
 
     /// Colors and fonts in this view's theme; the pane calls it when either changes.
@@ -156,11 +176,9 @@ final class ClassicCloudMachineRow: NSView {
             stateLabel.textColor = Palette.textTertiary
             foldButton.contentTintColor = Palette.textTertiary
             dot.layer?.backgroundColor = dotColor.cgColor
-            for row in workspaceRows.values {
-                row.label.font = Typography.body
-                row.label.textColor = Palette.textSecondary
-            }
         }
+        workspaces.applyColors()
+        tabs.applyColors()
     }
 
     private var dotColor: NSColor {
@@ -172,30 +190,7 @@ final class ClassicCloudMachineRow: NSView {
         }
     }
 
-    // MARK: Menu
-
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
 
-    func contextMenu() -> NSMenu {
-        let menu = NSMenu()
-        func add(_ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
-        add(ClassicCloudStrings.newWorkspace, #selector(menuNewWorkspace))
-        if machine.state == .paused {
-            add(ClassicCloudStrings.resume, #selector(menuResume))
-        } else {
-            add(ClassicCloudStrings.pause, #selector(menuPause))
-        }
-        add(ClassicCloudStrings.rename, #selector(menuRename))
-        menu.addItem(.separator())
-        add(ClassicCloudStrings.delete, #selector(menuDelete))
-        return menu
-    }
-
-    @objc private func menuNewWorkspace() { send(.newWorkspace) }
-    @objc private func menuResume() { send(.open) }
-    @objc private func menuPause() { send(.pause) }
-    @objc private func menuRename() { send(.rename) }
-    @objc private func menuDelete() { send(.delete) }
-
-    private func send(_ action: Action) { act(action, machine.id) }
+    func send(_ action: Action) { act(action, machine.id) }
 }

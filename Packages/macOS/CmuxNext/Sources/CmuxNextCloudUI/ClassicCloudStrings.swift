@@ -22,11 +22,6 @@ nonisolated enum ClassicCloudStrings {
     static var unreachableDetail: String { String(localized: "cloud.classic.state.unreachable", defaultValue: "Couldn't connect", table: "Cloud", bundle: .localizedModule) }
     static func deleteTitle(_ name: String) -> String { String(format: String(localized: "cloud.classic.deleteTitle", defaultValue: "Delete %@?", table: "Cloud", bundle: .localizedModule), name) }
 
-    /// A size as Classic sells it: its memory and the vCPUs that come with it.
-    static func size(memoryMb: Int) -> String {
-        String(format: String(localized: "cloud.classic.size", defaultValue: "%1$d GB, %2$d vCPU", table: "Cloud", bundle: .localizedModule), memoryMb / 1024, max(2, memoryMb / 2048))
-    }
-
     static func state(_ state: ClassicCloudMachineSession.State) -> String {
         switch state {
         case .connected: String(localized: "cloud.classic.state.connected", defaultValue: "Connected", table: "Cloud", bundle: .localizedModule)

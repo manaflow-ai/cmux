@@ -5,6 +5,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 public import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextSettings
 import Foundation
 
 /// What a person does with their Classic Cloud machines: the Cloud v1 pane, the sidebar's machine headers and ⌘Y/⇧⌘Y all
@@ -23,12 +24,24 @@ public struct ClassicCloudController {
         public var errorText: (any Error) -> String
         /// Whether NEXT Cloud's own release gate is open.
         public var nextCloudOpen: () -> Bool
+        /// Shows a tab of a machine in its workspace.
+        public var showTab: (_ tab: String, _ machine: String) -> Void
+        /// Opens a page in the window's browser.
+        public var openURL: (URL) -> Void
+        /// Runs a command in a new terminal workspace of this Mac.
+        public var runLocally: (_ command: String, _ name: String) async throws -> Void
+        /// The app's own menu of a workspace, and of a tab.
+        public var workspaceMenu: (_ id: String, _ machine: String) -> NSMenu?
+        public var tabMenu: (_ id: String, _ machine: String) -> NSMenu?
 
         public init(window: @escaping () -> NSWindow?, currentMachine: @escaping () -> String?, show: @escaping (String) -> Void,
                     createWorkspace: @escaping (DaemonService) async throws -> String, errorText: @escaping (any Error) -> String,
-                    nextCloudOpen: @escaping () -> Bool) {
+                    nextCloudOpen: @escaping () -> Bool, showTab: @escaping (String, String) -> Void = { _, _ in },
+                    openURL: @escaping (URL) -> Void = { _ = LinkRouter.shared.open($0) }, runLocally: @escaping (String, String) async throws -> Void = { _, _ in },
+                    workspaceMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }, tabMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }) {
             (self.window, self.currentMachine, self.show) = (window, currentMachine, show)
             (self.createWorkspace, self.errorText, self.nextCloudOpen) = (createWorkspace, errorText, nextCloudOpen)
+            (self.showTab, self.openURL, self.runLocally, self.workspaceMenu, self.tabMenu) = (showTab, openURL, runLocally, workspaceMenu, tabMenu)
         }
     }
 
@@ -73,14 +86,13 @@ public struct ClassicCloudController {
 
     // MARK: Create
 
-    /// The New Machine dialog, then the machine, then its first workspace. Nil when the person cancelled.
+    /// The New Machine dialog, then the machine (the pane lists it on its way), then its first workspace. Nil when the
+    /// person cancelled.
     public func newMachine(name: String = "", memoryMb: Int? = nil) async throws -> (machine: String, workspace: String)? {
-        guard let vms = inventory.vms else { throw Self.gone }
-        guard let asked = await askNewMachine(name: name, memoryMb: memoryMb) else { return nil }
+        guard inventory.vms != nil else { throw Self.gone }
+        guard let request = await askNewMachine(name: name, memoryMb: memoryMb) else { return nil }
         toast(CloudV2MachineFlow.creating, "")
-        let vm = try await vms.create(name: asked.name, memoryMb: asked.memoryMb, key: UUID().uuidString)
-        // The account may have changed while Classic made it: it is that account's machine, not this list's.
-        guard inventory.vms != nil, inventory.adopt(vm) != nil else { throw CancellationError() }
+        let vm = try await inventory.finish(inventory.begin(request), errorText: host.errorText)
         return (vm.id, try await open(vm.id))
     }
 
@@ -89,28 +101,31 @@ public struct ClassicCloudController {
         do { _ = try await newMachine() } catch { report(ClassicCloudStrings.newMachine, error) }
     }
 
-    private func askNewMachine(name: String, memoryMb: Int?) async -> (name: String?, memoryMb: Int?)? {
+    private static let keepsAgentsUpdatedKey = "cloud.classic.keepsAgentsUpdated"
+
+    private func askNewMachine(name: String, memoryMb: Int?) async -> ClassicCloudCreateRequest? {
         guard let window = host.window() else { return nil }
-        let spec = Self.newMachineSpec(name: name, memoryMb: memoryMb, options: inventory.memoryOptionsMb)
-        let answer = await CmuxDialogCenter.shared.present(spec, in: .window(window))
-        guard answer.button == "create" else { return nil }
-        let name = answer.values["name"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (name?.isEmpty == false ? name : nil, answer.values["size"]?.text.flatMap(Int.init))
+        let sources = { inventory.sessions.map { ClassicCloudCreateRequest.Source(id: $0.machineID, name: $0.name) } }
+        let keepsUpdated = UserDefaults.standard.object(forKey: Self.keepsAgentsUpdatedKey) as? Bool ?? true
+        let form = ClassicCloudMachineForm(name: name, memoryMb: memoryMb, keepsAgentsUpdated: keepsUpdated, limits: inventory.limits, machines: sources())
+        let sheet = ClassicCloudMachineSheet(form: form, actions: .init(
+            load: {
+                let vms = inventory.vms
+                async let catalog = try? await vms?.networkCatalog()
+                await inventory.reload()?.value
+                return (inventory.limits, sources(), await catalog)
+            },
+            editNetwork: { policy, catalog in
+                let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog)
+                return await card.ask(over: window) ? card.policy : nil
+            },
+            upgrade: { host.openURL(Self.plans) }))
+        guard await sheet.ask(over: window) else { return nil }
+        if !sheet.form.isFork { UserDefaults.standard.set(sheet.form.keepsAgentsUpdated, forKey: Self.keepsAgentsUpdatedKey) }
+        return sheet.form.request
     }
 
-    /// The dialog: a name, and a size when Classic says which the plan allows (its own default first).
-    static func newMachineSpec(name: String, memoryMb: Int?, options: [Int]) -> CmuxDialogSpec {
-        var fields: [CmuxDialogField] = [.text("name", initial: name, label: ClassicCloudStrings.name, placeholder: ClassicCloudStrings.optional)]
-        if !options.isEmpty {
-            let sizes = options.sorted().map { CmuxDialogOption(label: ClassicCloudStrings.size(memoryMb: $0), value: String($0)) }
-            let picked = memoryMb.flatMap { options.contains($0) ? String($0) : nil } ?? ""
-            fields.append(.choice(id: "size", label: ClassicCloudStrings.memory,
-                                  options: [CmuxDialogOption(label: ClassicCloudStrings.defaultSize, value: "")] + sizes, selected: picked))
-        }
-        return CmuxDialogSpec(title: ClassicCloudStrings.newMachine, fields: fields,
-                              buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "create", title: CloudStrings.createConfirmButton, role: .default)],
-                              leadsWithIcon: false, identifier: "cmux.dialog.cloud.classic.newMachine")
-    }
+    private static let plans = URL(string: "https://cmux.com/pricing")! // force-allow: a literal URL
 
     // MARK: Pause, rename, delete
 
@@ -196,9 +211,15 @@ public struct ClassicCloudController {
 
     // MARK: Results
 
+    /// `value`, or the refusal a person reads when the app part it came from is gone.
+    public static func live<Value>(_ value: Value?) throws -> Value {
+        guard let value else { throw gone }
+        return value
+    }
+
     static var gone: AgentPaneCloudMachines.ClassicRefusal { .init(code: "cloud.classic.gone", message: ClassicCloudStrings.gone) }
 
-    private func reporting(_ id: String, _ work: () async throws -> Void) async {
+    func reporting(_ id: String, _ work: () async throws -> Void) async {
         let name = inventory.sessions[key: id]?.name ?? ClassicCloudStrings.title
         do { try await work() } catch { report(name, error) }
     }
@@ -208,7 +229,7 @@ public struct ClassicCloudController {
         CloudPresenter.show(title, host.errorText(error), copyable: true, failed: true, in: host.window())
     }
 
-    private func toast(_ title: String, _ body: String) { CloudPresenter.show(title, body, in: host.window()) }
+    func toast(_ title: String, _ body: String) { CloudPresenter.show(title, body, in: host.window()) }
 }
 
 extension CloudClassicAppWiring {
