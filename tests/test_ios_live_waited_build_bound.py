@@ -7,7 +7,9 @@ ones go first; a real one ran at the same priority. A fake `reach` records the b
 """
 from __future__ import annotations
 
+import fcntl
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -56,6 +58,35 @@ class WaitedBuildBound(unittest.TestCase):
         for args in (("up",), ("swap",)):
             with self.subTest(args=args):
                 self.assertEqual(self.bound(*args), "0 14400")
+
+    def test_every_command_that_builds_inside_the_call_has_the_bound(self) -> None:
+        client = (ROOT / "scripts/ios-live/ios-live").read_text()
+        body = re.search(r"^host_bound\(\) \{\n.*?^\}\n", client, re.S | re.M).group(0)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(DROP)}
+        for command, bound in (("up", True), ("swap", True), ("pair-up", True), ("phone-build", True), ("slots", False)):
+            with self.subTest(command):
+                got = subprocess.run(["bash", "-c", body + f"host_bound {command}"], env=env, capture_output=True, text=True).stdout
+                self.assertEqual("REACH_REMOTE_TIMEOUT=14400" in got, bound, got)
+
+    def test_a_slot_whose_build_outlived_its_lease_is_not_handed_out(self) -> None:
+        root = self.tmp / "ios-live"
+        env = dict(self.env, IOS_LIVE_ROOT=str(root), IOS_LIVE_SLOTS="2", IOS_LIVE_MIN_FREE_GIB="0", IOS_LIVE_SUPERVISE="0")
+        env.pop("IOS_LIVE_HOST")
+
+        def take(owner: str) -> str:
+            p = subprocess.run(["bash", str(ROOT / "scripts/ios-live/host.sh"), "slot-take", owner, "20"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip().splitlines()[-1]
+
+        lease = root / "slots/1/lease"
+        lease.mkdir(parents=True)
+        (lease / "owner.json").write_text('{"owner": "alice", "since": 1, "until": 2}')
+        build = os.open(lease / "drive.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(build, fcntl.LOCK_EX)
+        self.assertEqual(take("bob"), "2")
+        os.close(build)
+        self.assertEqual(take("carol"), "1")
 
     def test_a_read_keeps_reachs_time_bound(self) -> None:
         self.assertEqual(self.bound("status"), "0 unset")

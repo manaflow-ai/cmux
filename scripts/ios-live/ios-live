@@ -344,13 +344,13 @@ pull_parts() {
 }
 
 # host_bound ARGS...: reach's bound for a host.sh call somebody waits for. reach runs a command at nice 10, ends it after
-# 1800 s and ends it when it prints nothing for 600 s, unless the caller says otherwise. An `up` or `swap` builds inside
-# the call and prints nothing while it does, so a slot's first build ran at the warm keeper's own priority (its builds
+# 1800 s and ends it when it prints nothing for 600 s, unless the caller says otherwise. `up`, `swap`, `pair-up` and
+# `phone-build` build inside the call and print nothing while they do, so a slot's first build ran at the warm keeper's own priority (its builds
 # are nice 10 to give way to real ones, host.sh build_slot_py) and could be ended unfinished. So: normal priority for
-# every call, and IOS_LIVE_BUILD_S (4 h) for the two that build; a bound the caller set itself stays.
+# every call, and IOS_LIVE_BUILD_S (4 h) for the four that build; a bound the caller set itself stays.
 host_bound() {
   echo "REACH_REMOTE_NICE=${REACH_REMOTE_NICE:-0}"
-  case "$1" in up|swap) echo "REACH_REMOTE_TIMEOUT=${REACH_REMOTE_TIMEOUT:-${IOS_LIVE_BUILD_S:-14400}}" ;; esac
+  case "$1" in up|swap|pair-up|phone-build) echo "REACH_REMOTE_TIMEOUT=${REACH_REMOTE_TIMEOUT:-${IOS_LIVE_BUILD_S:-14400}}" ;; esac
 }
 
 # host_sh [--patch FILE] ARGS...: one round trip, a command of at most $cmd_max bytes. The host runs host.sh at
