@@ -29,11 +29,15 @@ export type Combo = { harness: string; model: string; effort?: string; effortNam
 export const RECENT_SETTLE_MS = 1500;
 const RECENTS_KEY = "cmux.acpmux.recentModels";
 
+let cachedRecents: { raw: string | null; list: readonly Combo[] } | undefined;
+
 /// The viewer's recent combos, newest first. Storage can be missing or blocked; then there are none.
 export function loadRecents(): Combo[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]");
-    return Array.isArray(value)
+    const raw = localStorage.getItem(RECENTS_KEY);
+    if (cachedRecents && cachedRecents.raw === raw) return cachedRecents.list.slice();
+    const value: unknown = JSON.parse(raw ?? "[]");
+    const list = Array.isArray(value)
       ? value.filter(
           (combo): combo is Combo =>
             typeof combo?.harness === "string" &&
@@ -42,6 +46,8 @@ export function loadRecents(): Combo[] {
             (combo.effortName === undefined || typeof combo.effortName === "string"),
         )
       : [];
+    cachedRecents = { raw, list };
+    return list.slice();
   } catch {
     return [];
   }
@@ -56,6 +62,7 @@ export function rememberCombo(recents: Combo[], combo: Combo): Combo[] {
   const merged = [...loadRecents(), ...recents].filter((other) => !known.has(key(other)) && known.add(key(other)));
   if (merged[0] && same(merged[0])) return merged;
   const next = [combo, ...merged.filter((other) => !same(other))].slice(0, 12);
+  cachedRecents = undefined;
   try {
     localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
   } catch {

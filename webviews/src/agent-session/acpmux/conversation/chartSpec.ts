@@ -1,3 +1,4 @@
+import { createStringLru } from "./jsonParseCache";
 // A ```chart fence: a small JSON chart an agent can write without learning Vega-Lite, compiled here
 // to a Vega-Lite spec and drawn by the same no-eval Vega path as a ```vega-lite fence (DiagramBlock.tsx).
 // hq docs/design/next-rich-output.md, Leo 2026-11-14: "with graphs, charts, bars, whatever, like just
@@ -43,8 +44,14 @@ function chartRows(chart: Row): Row[] | undefined {
   });
 }
 
+const chartSpecCache = createStringLru<string | undefined>(128);
+
 /// The Vega-Lite spec (JSON text) a ```chart fence's source draws as, or undefined when it is no chart.
 export function chartSpec(source: string): string | undefined {
+  return chartSpecCache.getOrCompute(source, computeChartSpec);
+}
+
+function computeChartSpec(source: string): string | undefined {
   let chart: unknown;
   try {
     chart = JSON.parse(source);
