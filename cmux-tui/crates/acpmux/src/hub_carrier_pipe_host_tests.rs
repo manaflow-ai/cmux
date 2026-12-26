@@ -1,6 +1,7 @@
 use super::*;
 use cmux_remote::resume_hold::{HANDSHAKE_LEN, Held, hold};
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::AtomicBool;
 use tokio::io::DuplexStream;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -793,4 +794,75 @@ async fn a_known_yes_is_not_asked_again_and_a_no_is() {
     std::fs::remove_file(&socket).unwrap();
     listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
     circuits.next().await.unwrap();
+}
+
+/// Many dialed pipes sharing the pipe host's cache against the same daemon socket send only one
+/// `initialize` handshake (both sequentially and concurrently), eliminating per-pipe `initialize`
+/// storms.
+#[tokio::test]
+async fn shared_circuit_cache_coalesces_and_reuses_initialize_across_pipes() {
+    const CIRCUIT: &str = "_acpmux/remote.circuit";
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("shared.sock");
+    let asked = listing_daemon(&socket, Some(&["acpmux-v1", "remote-circuit-v1"]), true);
+    let cache = Arc::new(CircuitSupportCache::default());
+
+    // Burst of concurrent pipes learning at startup coalesces to one `initialize`.
+    let mut joins = Vec::new();
+    for _ in 0..8 {
+        let c =
+            Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+        joins.push(tokio::spawn(async move { c.learn().await }));
+    }
+    for j in joins {
+        assert_eq!(j.await.unwrap(), Some(true));
+    }
+    // Subsequent pipes reuse the cached yes with zero additional `initialize` RPCs.
+    for _ in 0..10 {
+        let c =
+            Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+        assert!(c.is_known_yes());
+        assert_eq!(c.learn().await, Some(true));
+        c.next().await.unwrap();
+    }
+    let init_count = asked.lock().unwrap().iter().filter(|m| *m == "initialize").count();
+    let circuit_count = asked.lock().unwrap().iter().filter(|m| *m == CIRCUIT).count();
+    assert_eq!(init_count, 1, "expected 1 initialize across 18 pipes, got {init_count}");
+    assert_eq!(circuit_count, 10);
+}
+
+/// When the daemon socket is replaced on disk (or a circuit dial fails), the shared cache re-probes
+/// `initialize` on the new daemon instead of serving a stale positive entry.
+#[tokio::test]
+async fn shared_circuit_cache_reprobes_after_socket_replace_or_circuit_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("swap.sock");
+    let asked_old = listing_daemon(&socket, Some(&["remote-circuit-v1"]), true);
+    let cache = Arc::new(CircuitSupportCache::default());
+    let first =
+        Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+    assert_eq!(first.learn().await, Some(true));
+    assert_eq!(*asked_old.lock().unwrap(), ["initialize"]);
+
+    // Invalidate on circuit refusal (e.g., exec-handover to a build without remote.circuit).
+    let refusal_dir = tempfile::tempdir().unwrap();
+    let refusal_sock = refusal_dir.path().join("refuse.sock");
+    let asked_refuse = listing_daemon(&refusal_sock, Some(&["remote-pipe-v1"]), false);
+    let refusing =
+        Circuits::with_cache(Dial::new(refusal_sock.clone(), serde_json::json!({})), cache.clone());
+    assert_eq!(refusing.learn().await, Some(true));
+    assert!(refusing.is_known_yes());
+    assert!(refusing.next().await.is_err());
+    assert!(!refusing.is_known_yes(), "a refused circuit must invalidate the cached yes");
+    assert_eq!(*asked_refuse.lock().unwrap(), ["initialize", "_acpmux/remote.circuit"]);
+
+    // Replacing the socket file on disk invalidates the cached SocketId automatically.
+    std::fs::remove_file(&socket).unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let asked_new = listing_daemon(&socket, Some(&["acpmux-v1"]), false);
+    let after_swap =
+        Circuits::with_cache(Dial::new(socket.clone(), serde_json::json!({})), cache.clone());
+    let err = after_swap.next().await.err().expect("new daemon without carrier must be refused");
+    assert_eq!(err, "the daemon does not serve circuits");
+    assert_eq!(*asked_new.lock().unwrap(), ["initialize"]);
 }
