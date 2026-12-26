@@ -16,6 +16,44 @@ typealias PageJSON = CmuxNextSettings.JSONValue
 /// the page call's error (`scope.missing`, `rate.limited`, ...).
 @MainActor
 public final class AppWebPaneProvider: PageProvider {
+    /// The SDK's web helper uses the low range starting at 1. Keep the host convenience global in
+    /// a disjoint JSON-safe range so mixed calls remain independently cancellable.
+    nonisolated static let globalCallFirstID = 1 << 52
+
+    /// Installs the documented `cmux.call(op, params)` global before an extension page's own
+    /// scripts run. The page bridge still stamps the app namespace at the provider boundary, so
+    /// this convenience does not widen the app's grant or bypass the page router.
+    nonisolated static let globalCallScript = """
+    (() => {
+      const bridge = globalThis.webkit?.messageHandlers?.cmuxPage;
+      if (!bridge || typeof bridge.postMessage !== "function") return;
+      // The extension SDK's web helper starts at 1 too. Keep this convenience global in a
+      // disjoint JSON-safe range so a page may mix both APIs without making PageRouter overwrite
+      // one in-flight call when their local counters happen to match.
+      let nextID = \(globalCallFirstID);
+      const call = async (op, params) => {
+        const id = ++nextID;
+        const reply = await bridge.postMessage({
+          t: "call",
+          id,
+          op: `${location.host}.${String(op)}`,
+          params: params === undefined ? {} : params,
+        });
+        if (reply?.t === "ok") return reply.value;
+        const error = new Error(reply?.message || "cmux call failed");
+        error.code = reply?.code || "operation.failed";
+        error.retryable = !!reply?.retryable;
+        throw error;
+      };
+      Object.defineProperty(globalThis, "cmux", {
+        value: Object.freeze({ call }),
+        enumerable: true,
+        configurable: false,
+        writable: false,
+      });
+    })();
+    """
+
     public let appID: String
     /// This open page's key on the daemon (its own call budget).
     public let pageKey: String
