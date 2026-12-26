@@ -88,7 +88,8 @@ ab_heartbeat() {
   ( trap '' PIPE; while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
   beat=$!
   wait "$pid"; status=$?
-  kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null
+  # KILL: a TERM that lands before the subshell has dropped this shell's EXIT trap runs it there, and the caller's folder is gone.
+  kill -KILL "$beat" 2>/dev/null; wait "$beat" 2>/dev/null || true
   return "$status"
 }
 
