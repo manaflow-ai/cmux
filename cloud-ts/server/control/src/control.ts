@@ -30,6 +30,7 @@ import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
 
 export type Subscriber = LiveClient;
+type LinkWaiter = { res: (l: Link) => void; rej: (e: Error) => void };
 type Link = {
   send(m: ToMachine): void;
   sendBin?(frame: Uint8Array): void;
@@ -321,7 +322,7 @@ export class Control {
   private links = new Map<string, Link>();
   /** Each machine's harnesses as it last reported them, kept while it sleeps (its link gone) until it is deleted. */
   private lastHarnesses = new Map<string, HarnessInfo[]>();
-  private linkWaiters = new Map<string, { res: (l: Link) => void; rej: (e: Error) => void }[]>();
+  private linkWaiters = new Map<string, LinkWaiter[]>();
   /**
    * The last numbered session message taken from each machine (see LinkSeq). Also in SQL (`link_seq`): a plane
    * that restarted while a machine's link was down still knows what it has, so the agent sends the rest again
@@ -938,7 +939,7 @@ export class Control {
    * A failed resume before any hello rejects; one after it is the caller's to handle.
    */
   private async helloOrResume(machineId: string, resuming: Promise<void>): Promise<"linked" | "resumed"> {
-    let waiter!: { res: (l: Link) => void; rej: (e: Error) => void };
+    let waiter!: LinkWaiter;
     const hello = new Promise<"linked">((res) => (waiter = { res: () => res("linked"), rej: () => {} }));
     const arr = this.linkWaiters.get(machineId) ?? [];
     arr.push(waiter);
@@ -946,9 +947,7 @@ export class Control {
     try {
       return await Promise.race([resuming.then(() => "resumed" as const), hello]);
     } finally {
-      const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
-      if (left?.length) this.linkWaiters.set(machineId, left);
-      else if (left) this.linkWaiters.delete(machineId);
+      this.removeLinkWaiter(machineId, waiter);
     }
   }
 
@@ -1214,7 +1213,7 @@ export class Control {
         timer = setTimeout(() => reject(new Error("the machine did not connect")), this.o.linkWaitMs ?? 60_000);
       });
       try {
-        await Promise.race([this.startLink(spare.id), late]);
+        await this.startLink(spare.id, late);
         return { machine: spare, spare: true };
       } catch (e) {
         this.releaseSpare(spare.id, o.by);
@@ -1386,19 +1385,30 @@ export class Control {
     this.waking.set(machineId, wake);
   }
 
-  waitLink(machineId: string): Promise<Link> {
+  private removeLinkWaiter(machineId: string, waiter: LinkWaiter) {
+    const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
+    if (left?.length) this.linkWaiters.set(machineId, left);
+    else if (left) this.linkWaiters.delete(machineId);
+  }
+
+  waitLink(machineId: string, deadline?: Promise<never>): Promise<Link> {
     const l = this.links.get(machineId);
-    if (l) return this.linkQuiet(machineId, l) ? this.probed(machineId, l) : Promise.resolve(l);
+    if (l) {
+      const link = this.linkQuiet(machineId, l) ? this.probed(machineId, l) : Promise.resolve(l);
+      return deadline ? Promise.race([link, deadline]) : link;
+    }
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
     if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
     // A machine its provider paused closed its link before it froze: nothing on the machine will dial in until
     // it is woken, so whoever needs it wakes it.
     this.wakeUnlinked(machineId);
-    return new Promise((res, rej) => {
-      const arr = this.linkWaiters.get(machineId) ?? [];
-      arr.push({ res, rej });
-      this.linkWaiters.set(machineId, arr);
-    });
+    let waiter!: LinkWaiter;
+    const link = new Promise<Link>((res, rej) => (waiter = { res, rej }));
+    const arr = this.linkWaiters.get(machineId) ?? [];
+    arr.push(waiter);
+    this.linkWaiters.set(machineId, arr);
+    // A move can give up its spare before hello. Stop counting just that move as waiting for a wake.
+    return deadline ? Promise.race([link, deadline]).finally(() => this.removeLinkWaiter(machineId, waiter)) : link;
   }
 
   /** A link to ask before it is used: its provider may have paused the machine unasked, and it has said nothing lately. */
@@ -2069,10 +2079,10 @@ export class Control {
   }
 
   /** `waitLink` for a new thread's start: a wake it asks for is the start's own time, not a resume sample. */
-  private async startLink(machineId: string): Promise<Link> {
+  private async startLink(machineId: string, deadline?: Promise<never>): Promise<Link> {
     this.placing.add(machineId);
     try {
-      return await this.waitLink(machineId);
+      return await this.waitLink(machineId, deadline);
     } finally {
       this.placing.delete(machineId);
     }
