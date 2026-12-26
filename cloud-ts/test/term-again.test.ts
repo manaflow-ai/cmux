@@ -294,6 +294,29 @@ test("the plane lost its memory and the machine kept its connection: its next ou
   expect(heard.map((x) => (x.op === "term.data" ? Buffer.from(x.data, "base64").toString() : x.op)).join("")).toBe("bcd");
 });
 
+test("a hundred pieces of output while the machine is asked: one question, and all of it once", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("b");
+  a.gone();
+  let screen = "";
+  const sub: Subscriber = { principal: ANN, send: (x) => void (x.op === "term.data" && (screen += Buffer.from(x.data, "base64").toString())) };
+  w.c.adoptSubscriber(sub, { terms: [{ termId: "t1", machineId: w.id, out: ["s1", 1], ask: { cols: 80, rows: 24 }, counts: true }] });
+  // The question is on its way all the while.
+  const arrive = w.late();
+  for (let i = 0; i < 100; i++) {
+    w.print("x");
+    await settled();
+  }
+  expect(w.waits().map((x) => x.op)).toEqual(["link.seq", "ping"]);
+  expect(screen).toBe("");
+  await arrive();
+  for (let i = 0; i < 100; i++) w.print("y");
+  await settled();
+  expect(screen).toBe(`b${"x".repeat(100)}${"y".repeat(100)}`);
+  expect(w.got.filter((x) => x.op === "link.seq" && x.terms?.t1)).toHaveLength(1);
+});
+
 test("a pause that failed: a terminal asked for meanwhile gets its output again", async () => {
   const { w, a } = await running();
   a.dies();
