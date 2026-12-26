@@ -235,3 +235,20 @@ async fn close_and_purge_forget_bridge_delivered_ids() {
     bridge::forget_delivered_ids(&other_id);
     assert!(!bridge::delivered_ids().contains_key(&other_id));
 }
+
+/// What a chat's agents left running ends with the chat (`turns/chat_end.rs`), and a chat that goes
+/// on elsewhere did not end.
+#[tokio::test]
+async fn a_chat_that_moved_or_was_replaced_did_not_end() {
+    use super::close::chat_end::ends_chat;
+    let (_hub, chat) = hub_with_chat().await;
+    let closed = CloseWhy::by("app", "closed");
+    assert!(ends_chat(&chat, &closed));
+    assert!(ends_chat(&chat, &CloseWhy::by("daemon", "deleted; its grace ended")));
+
+    let moved = crate::hub::transfer_out::moved_close_why(&json!({"host": "studio"}), "chat");
+    assert!(!ends_chat(&chat, &moved), "it runs on at the other machine");
+
+    chat.replaced.store(true, Ordering::SeqCst);
+    assert!(!ends_chat(&chat, &closed), "an import took its place");
+}
