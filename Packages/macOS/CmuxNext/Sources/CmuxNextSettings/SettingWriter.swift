@@ -29,6 +29,14 @@ public nonisolated enum SettingWriter: Sendable, Hashable {
     }
 }
 
+extension SettingsSchema {
+    /// Whether the `--confirm` sheet of a write to `path` counts only the person's own click or key at
+    /// this Mac, never one a process posted: a security setting, or an object that holds one.
+    public nonisolated static func needsPersonHere(_ path: [String]) -> Bool {
+        ComputerUseSettings.isPersonOnly(path)
+    }
+}
+
 /// A write by a non-user caller to a key only the user may change.
 public nonisolated struct SettingUserOnly: Error, Sendable, CustomStringConvertible, Equatable {
     public let key: String

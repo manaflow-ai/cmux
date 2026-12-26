@@ -14,8 +14,8 @@ enum UserOnlySettingConfirmation {
             let prompt = DestructiveConfirmation.Prompt(
                 title: ConfirmationStrings.userOnlySettingTitle(key), body: Self.body(key: key, value: value),
                 button: ConfirmationStrings.userOnlySettingButton)
-            // SECURITY: a computerUse.* confirm counts only from the person's own input (``ComputerUseSettings/isPersonOnly(_:)``).
-            let personOnly = ComputerUseSettings.isPersonOnly(CmuxConfigFile.keyPath(from: key))
+            // SECURITY: a security setting's confirm counts only from the person's own input (``SettingsSchema/needsPersonHere(_:)``).
+            let personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
             return await ask(prompt, services: services) && (!personOnly || services.personInput.backsNow)
         }
     }
