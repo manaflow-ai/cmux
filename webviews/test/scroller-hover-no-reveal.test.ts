@@ -28,6 +28,7 @@ import {
   SCROLLING_HIDE_MS,
   SHOWN_SCROLLER_ATTRIBUTE,
   SIDEWAYS_SCROLLER_CSS,
+  TOOL_SCROLLER_CSS,
   type ScrollTimers,
 } from "../src/scrollers";
 
@@ -299,7 +300,12 @@ test("no stylesheet rule shows a thumb on hover", () => {
   // The @pierre rules keep `:hover` only to override the libraries' own hover reveal; they are not
   // installed here, and set the thumb to its resting value.
   const css =
-    SCROLLER_ROOT_CSS + CARD_SCROLLER_CSS + MINIMAL_SCROLLER_CSS + MONACO_SCROLLER_CSS + SIDEWAYS_SCROLLER_CSS;
+    SCROLLER_ROOT_CSS +
+    CARD_SCROLLER_CSS +
+    MINIMAL_SCROLLER_CSS +
+    MONACO_SCROLLER_CSS +
+    SIDEWAYS_SCROLLER_CSS +
+    TOOL_SCROLLER_CSS;
   expect(css.match(/[^\n]*:hover[^\n]*/g) ?? []).toEqual([]);
 });
 
