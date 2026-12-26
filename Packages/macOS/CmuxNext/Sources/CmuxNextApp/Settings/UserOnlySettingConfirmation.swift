@@ -18,7 +18,7 @@ enum UserOnlySettingConfirmation {
             let confirmed = await ask(prompt, services: services), personOnly = SettingsSchema.needsPersonHere(CmuxConfigFile.keyPath(from: key))
             return confirmed && personOnly ? await personHere(SettingsSchema.protectedChangeReason([key]), services) : confirmed
         }
-        settings.personHere = { [weak services] reason in if let services { await personHere(reason, services) } else { false } }
+        settings.personGate.ask = { [weak services] reason in if let services { await personHere(reason, services) } else { false } }
     }
 
     /// SECURITY: the person's own click or key makes this choice, else Touch ID or the login password (assistive technology).

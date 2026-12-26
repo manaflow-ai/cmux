@@ -12,6 +12,18 @@ enum ControlSettingsPolicy {
         return origin == "user" ? .user : .caller(origin)
     }
 
+    /// Refuses a write to a removed setting, and one to a second spelling of a setting: a setting has one
+    /// name and one place in the file, so another spelling is never a raw file write.
+    static func requireLiveName(_ path: [String], sets: Bool) throws {
+        let written = path.joined(separator: ".")
+        if sets, SettingsSchema.isRetired(path) {
+            throw ControlError(code: "removed", message: String(describing: SettingRetired(key: written)))
+        }
+        if let named = SettingsSchema.otherSpelling(path) {
+            throw ControlError.invalidParams(String(describing: SettingMisspelled(written: written, key: named.id)))
+        }
+    }
+
     /// The refusal of a user-only key, with the two ways a person can change it.
     static func userOnly(_ key: String) -> ControlError {
         ControlError(code: "setting_user_only", message: ControlStrings.format(

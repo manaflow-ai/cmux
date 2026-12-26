@@ -82,7 +82,7 @@ extension SettingsController {
     /// applies the same value from the file.
     public func commitPreview(_ descriptor: SettingDescriptor, _ value: JSONValue?) async throws {
         do {
-            try await setSettingHere(descriptor, to: value, by: .currentRun())
+            try await personGate.set(descriptor, to: value, by: .currentRun(), in: self)
         } catch {
             endPreview()
             throw error

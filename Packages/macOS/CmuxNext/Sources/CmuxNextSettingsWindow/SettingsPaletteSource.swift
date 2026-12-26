@@ -118,7 +118,7 @@ package final class SettingsPaletteSource: PaletteSettingsSource {
             settings.endPreview()
             return
         }
-        // SECURITY: a security setting never applies before the person's own choice writes it (``SettingsController/requirePersonHere(_:by:)``).
+        // SECURITY: a security setting never applies before the person's own choice writes it (``SettingsPersonGate``).
         guard !descriptor.isProtected else { return }
         settings.preview(descriptor, SettingOption.value(option))
     }

@@ -135,7 +135,7 @@ import Testing
         let badges = try #require(SettingsSchema.descriptor(for: CmuxConfigSnapshot.agentBadgesPath))
         var asked: [String] = []
         var answer = false
-        h.settings.personHere = { asked.append($0); return answer }
+        h.settings.personGate.ask = { asked.append($0); return answer }
         await #expect(throws: SettingUserOnly.self) { try await h.settings.commitPreview(join, .bool(true)) }
         await #expect(throws: SettingUserOnly.self) { try await h.settings.flip(join) }
         #expect(!h.settings.isOn(join))

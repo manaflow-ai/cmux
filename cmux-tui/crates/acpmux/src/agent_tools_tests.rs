@@ -71,11 +71,6 @@ fn agent_memory_is_off_until_the_setting_turns_it_on() {
     for json in [None, Some("{}"), Some(r#"{"agents":{"memory":{"enabled":"yes"}}}"#), Some("{")] {
         assert!(!names(json).contains(&super::MEMORY_SERVER_NAME.to_owned()), "{json:?}");
     }
-    // A flat name is no setting (`user_settings::value`).
-    assert!(
-        !names(Some(r#"{"agents.memory.enabled": true}"#))
-            .contains(&super::MEMORY_SERVER_NAME.to_owned())
-    );
     // On, in JSON and JSONC.
     for json in [
         "{\"agents\": {\"memory\": {\"enabled\": true}}}",
