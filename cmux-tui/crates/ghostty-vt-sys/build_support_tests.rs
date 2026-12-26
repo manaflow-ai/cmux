@@ -1,24 +1,24 @@
 use super::*;
 
 #[test]
-fn invalid_exe_names_the_cache_entry_to_drop() {
-    let log = "install\n  error: failed to spawn and capture stdio from ./.zig-cache/o/8d719d58a49b543ace71646317b09a2e/translate-c: InvalidExe\n  failed command: ./.zig-cache/o/8d719d58a49b543ace71646317b09a2e/translate-c -o=x\n";
-    assert_eq!(
-        invalid_exe_cache_entries(log),
-        vec![".zig-cache/o/8d719d58a49b543ace71646317b09a2e".to_string()]
-    );
-    assert!(
-        invalid_exe_cache_entries(
-            "error: failed to spawn and capture stdio from ./.zig-cache/o/ab/x: FileNotFound"
-        )
-        .is_empty()
-    );
-    assert!(
-        invalid_exe_cache_entries(
-            "error: failed to spawn and capture stdio from ./../o/ab/x: InvalidExe"
-        )
-        .is_empty()
-    );
+fn only_zigs_own_cache_failures_count_as_a_broken_cache() {
+    let entry = ".zig-cache/o/9f3bdce6d7056f11022d00250afbd477";
+    for broken in [
+        format!("error: checking cache failed: file_open FileNotFound {entry}/uucode_generate"),
+        format!("error: failed to spawn and capture stdio from ./{entry}/translate-c: InvalidExe"),
+        format!("error: failed to spawn and capture stdio from ./../../{entry}/x: InvalidExe"),
+    ] {
+        assert!(zig_cache_broken(&format!("install\n  {broken}\n\nBuild Summary")), "{broken}");
+    }
+    for other in [
+        "error: checking cache failed: file_open FileNotFound src/main.zig",
+        "error: checking cache failed: file_open FileNotFound /home/u/.cache/zig/o/ab/x",
+        "error: failed to spawn and capture stdio from ./.zig-cache/o/ab/x: FileNotFound",
+        "error: failed to spawn and capture stdio from ./../o/ab/x: InvalidExe",
+        "",
+    ] {
+        assert!(!zig_cache_broken(other), "{other}");
+    }
 }
 
 fn scratch_tree(name: &str, files: &[&str]) -> PathBuf {

@@ -1,4 +1,4 @@
-import type { FromControl, MachineState, ToControl } from "@cloud-ts/protocol";
+import type { FromControl, MachineState, TermSeq, ToControl } from "@cloud-ts/protocol";
 
 // A Cloud machine's terminal in this terminal (cli.ts `term`): what it shows before the machine's shell
 // answers, what it does with keys typed meanwhile, and how it ends. Apart from cli.ts so a test drives it
@@ -117,20 +117,40 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let openedAt: { cols: number; rows: number } | undefined;
   const resized = () => {
     const size = io.size();
-    send({ op: "term.resize", termId, ...size });
+    send({ op: "term.resize", termId, ...size, wake: false });
     openedAt = size;
-    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW));
+    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW), false);
   };
-  const keys = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") });
+  // `wake`: a person typed them. What this program sends by itself leaves a paused machine asleep.
+  const keys = (d: Uint8Array, wake = true) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), ...(wake ? {} : { wake: false }) });
   const joined = () => {
     rejoin = undefined;
-    send({ op: "term.resize", termId, ...io.size() });
+    send({ op: "term.resize", termId, ...io.size(), wake: false });
     for (const d of ahead.splice(0)) keys(d);
   };
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
+  let asleep = false;
+  // How far this screen has the shell's output, for a control plane that says so. Back on a new connection it asks for
+  // what came after that, and hears when that was all.
+  let has: TermSeq = ["", 0];
+  /** What of a piece is new here. Undefined: some before it is gone for good. */
+  const fresh = (d: Buffer, seq: TermSeq | undefined): Buffer | undefined => {
+    if (!seq) return d;
+    const at = seq[0] === has[0] ? has[1] : seq[1];
+    if (seq[1] + d.length >= at) has = [seq[0], seq[1] + d.length];
+    return seq[1] > at ? undefined : d.subarray(at - seq[1]);
+  };
+  // One row less, then the real size: the program in front repaints.
+  const repaint = () => {
+    const { cols, rows } = io.size();
+    send({ op: "term.resize", termId, cols, rows: Math.max(1, rows - 1), wake: false });
+    send({ op: "term.resize", termId, cols, rows, wake: false });
+  };
   const open = () => {
     openedAt = io.size();
-    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}) });
+    // Back after a lost connection with nothing typed meanwhile: that is nobody asking, and a paused machine sleeps on.
+    asleep = rejoin !== undefined && !ahead.length;
+    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}), ...(asleep ? { wake: false } : {}), has });
   };
   let wipe = o.wipe === true;
   const ahead: Uint8Array[] = [];
@@ -145,6 +165,13 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     message(m) {
       if (failed) return;
       if (m.op === "term.data" && m.termId === termId) {
+        const data = Buffer.from(m.data, "base64");
+        const rest = fresh(data, m.seq);
+        // A hole in the middle would leave half a screen: a clean one, and the program draws itself anew.
+        if (!rest) {
+          io.out(STATUS_WIPE);
+          repaint();
+        }
         if (!answered) {
           answered = true;
           if (wipe) io.out(TERM_WIPE);
@@ -161,12 +188,13 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
           for (const d of ahead.splice(0)) keys(d);
           if (o.run) keys(Buffer.from(`${o.run}\n`));
         } else if (rejoin !== undefined) joined();
-        io.out(Buffer.from(m.data, "base64"));
+        io.out(rest ?? data);
       } else if (m.op === "term.exit" && m.termId === termId) io.exit(m.code ?? 0);
       else if (m.op === "error") {
         // The socket that went still holds the id for the control plane: a new id, a new shell.
         if (rejoin !== undefined && m.message === ID_TAKEN) {
           termId = o.newTermId();
+          has = ["", 0];
           return open();
         }
         run.fail(m.message);
@@ -190,12 +218,18 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       if (!dropped || answered) return;
       dropped = false;
       termId = o.newTermId();
+      has = ["", 0];
       open();
     },
     input(d) {
       if (failed) return io.exit(1);
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
-      if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
+      if (lost !== undefined || rejoin !== undefined) {
+        ahead.push(d);
+        // Asked for as nobody's until now: it is somebody's, and its machine may have to wake.
+        if (rejoin !== undefined && asleep) open();
+        return;
+      }
       if (answered) {
         pristine = false;
         return keys(d);
@@ -217,13 +251,9 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       if (failed) return;
       if (lost !== undefined && waitedMs - lost >= TERM_REJOIN_MS) return run.fail("the connection to the Cloud machine was lost");
       if (rejoin !== undefined) {
-        // One row less, then the real size: the program in front repaints, which also says the terminal is back.
+        // A repaint also says that the terminal is back. Where the control plane says so itself, nothing is drawn twice.
         if (waitedMs - rejoin >= TERM_REJOIN_QUIET_MS) joined();
-        else if (waitedMs > rejoin) {
-          const { cols, rows } = io.size();
-          send({ op: "term.resize", termId, cols, rows: Math.max(1, rows - 1) });
-          send({ op: "term.resize", termId, cols, rows });
-        }
+        else if (waitedMs > rejoin && !has[0]) repaint();
       }
       if (answered) return;
       if (waitedMs >= TERM_GIVE_UP_MS) return run.fail("the Cloud machine did not answer");

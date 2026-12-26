@@ -609,6 +609,10 @@ async fn the_feature_table_is_what_initialize_lists() {
     let table: BTreeSet<&str> = acpmux::peer::PEER_FEATURES.iter().map(|f| f.id).collect();
     assert_eq!(table.len(), acpmux::peer::PEER_FEATURES.len(), "a feature twice in the table");
     let unlisted: Vec<_> = listed.difference(&table).collect();
+    // Named one a line for the landing check (`scripts/ci/new_red_only.sh`).
+    for feature in &unlisted {
+        eprintln!("red: PEER_FEATURES: no row for {feature}");
+    }
     assert!(
         unlisted.is_empty(),
         "initialize lists features with no PEER_FEATURES row: {unlisted:?}"
@@ -618,5 +622,8 @@ async fn the_feature_table_is_what_initialize_lists() {
         ["listStream", "listPages", "linkControls", "listHubRows"].into();
     let missing: Vec<_> =
         table.difference(&listed).filter(|f| !conditional.contains(**f)).collect();
+    for feature in &missing {
+        eprintln!("red: PEER_FEATURES: {feature} is never listed");
+    }
     assert!(missing.is_empty(), "PEER_FEATURES rows initialize never lists: {missing:?}");
 }

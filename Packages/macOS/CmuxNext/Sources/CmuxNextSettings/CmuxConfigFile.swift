@@ -178,8 +178,12 @@ public actor CmuxConfigFile {
         }
     }
 
-    /// Reads and compares both documents on the file actor during a confirmed import.
-    func missingClassicSettings(from classic: URL) throws -> [(path: [String], value: JSONValue)] {
+    /// The keys Classic's settings hold (``ClassicImportRecord/leaves(_:at:)``).
+    func classicSettingKeys(from classic: URL) throws -> Set<String> {
+        ClassicImportRecord.leaves(try classicSettings(from: classic))
+    }
+
+    private func classicSettings(from classic: URL) throws -> JSONValue {
         // The Classic settings file lives under ~/.config even when acpmux's inline
         // harness profiles came from XDG_CONFIG_HOME. The daemon snapshots those
         // profiles (including their icons) before calling this consented merge.
@@ -193,6 +197,14 @@ public actor CmuxConfigFile {
             let existing = classicRoot.value(at: path)?.objectValue ?? [:]
             classicRoot = classicRoot.setting(.object(existing.merging(profiles) { _, copied in copied }), at: path)
         }
+        return classicRoot
+    }
+
+    /// Reads and compares both documents on the file actor during a confirmed import. A key an
+    /// earlier import brought into this file (``ClassicImportRecord``) is not missing: the person removed it.
+    func missingClassicSettings(from classic: URL) throws -> [(path: [String], value: JSONValue)] {
+        let classicRoot = try classicSettings(from: classic)
+        let record = classicImportRecord() ?? ClassicImportRecord()
         let nextRoot = try document()
         var edits: [(path: [String], value: JSONValue)] = []
         func missing(_ classic: JSONValue, _ next: JSONValue, at path: [String]) {
@@ -204,7 +216,7 @@ public actor CmuxConfigFile {
             for (key, value) in classicObject {
                 let childPath = path + [key]
                 guard let existing = nextObject[key] else {
-                    edits.append((childPath, value))
+                    edits += record.pending(value, at: childPath, in: .config)
                     continue
                 }
                 if case .object = value, case .object = existing {
