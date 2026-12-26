@@ -41,6 +41,7 @@ use cmux_layout_reducer::sidebar_doc::{
 };
 
 use super::sidebar_doc_legacy::mint_item_id;
+use super::sidebar_doc_order::{in_machine_section, loose_section};
 use super::sidebar_doc_store as store;
 use super::values::local_registry_id;
 
@@ -456,7 +457,7 @@ fn sync_row(
     let group = row.group.as_deref().and_then(|group| group_item(doc, group)).cloned();
     let (section, parent) = match &group {
         Some(group) => (group.section.clone(), Some(group.id.clone())),
-        None => (machine_section_id(&workspace.session_id), None),
+        None => (loose_section(doc, placed.as_ref(), &workspace.session_id), None),
     };
     if let Some(item) = &placed {
         let in_machine =
@@ -863,10 +864,6 @@ fn position_of(connection: &Connection, session: &str, key: &str) -> anyhow::Res
             |r| r.get(0),
         )
         .optional()?)
-}
-
-fn in_machine_section(doc: &Doc, item: &Item) -> bool {
-    doc.section(&item.section).is_some_and(|section| section.kind.machine().is_some())
 }
 
 /// The personal row of the nearest workspace before item `id` in document

@@ -1722,17 +1722,22 @@ if [[ -f "$_cmux_helper_caches" ]]; then
   cmux_export_shared_helper_caches
 fi
 
+# The build reads each helper from a copy of its own: the caches are shared by every build on this
+# Mac, and a disk cleanup may empty them while xcodebuild still runs. One folder per tag (the tag lock
+# lets one reload of a tag run at a time); reload_finalize removes it.
+reload_helper_copies="$PWD/.build/reload-helpers/${TAG_SLUG:-untagged}"
 prepare_reload_helper() {
-  local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached=""
-  if cached="$("$script" --cached-only --print-path 2>/dev/null)" && [[ -n "$cached" ]]; then
-    printf '%s' "$cached" > "$out_bin"
+  local script="$1" out_bin="$2" out_req="$3" out_log="$4" own=""
+  own="$reload_helper_copies/$(basename "$script" .sh)"
+  # Not the path the script prints: two of the three name the shared cache there, copy or not.
+  if "$script" --cached-only --output "$own" >/dev/null 2>&1 && [[ -x "$own" ]]; then
+    printf '%s' "$own" > "$out_bin"
     printf '0' > "$out_req"
     return 0
   fi
   if "$script" --check-build-allowed >/dev/null 2>&1; then
-    "$script" >"$out_log" 2>&1 || return $?
-    cached="$("$script" --cached-only --print-path)" || return $?
-    printf '%s' "$cached" > "$out_bin"
+    "$script" --output "$own" >"$out_log" 2>&1 || return $?
+    printf '%s' "$own" > "$out_bin"
     printf '1' > "$out_req"
   fi
   return 0
@@ -1922,6 +1927,7 @@ RELOAD_LOG_WATCHER_PID=$!
 reload_finalize() {
   local rc=$?
   trap - EXIT
+  rm -rf "${reload_helper_copies:?}"
   exec 1>&3 2>&4
   [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]] && kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null
   local elapsed=$(( $(date +%s) - RELOAD_START_TIME ))

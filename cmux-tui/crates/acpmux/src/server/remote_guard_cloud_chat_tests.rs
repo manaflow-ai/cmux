@@ -41,6 +41,26 @@ fn cloud_peer_uses_a_durable_chat_folder() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// The first chats of a machine, started at the same moment, all find `~/chats` missing: one makes
+/// it, and the others go on in the folder it made.
+#[test]
+fn first_chats_at_the_same_moment_all_get_their_folder() {
+    for _ in 0..50 {
+        let home = tempfile::tempdir().unwrap();
+        let (home, start) = (home.path(), std::sync::Barrier::new(8));
+        std::thread::scope(|scope| {
+            for chat in 0..8 {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    let made = cloud_chat_folder_under(home, &format!("chat-{chat}"));
+                    assert!(made.as_ref().is_ok_and(|dir| dir.is_dir()), "{made:?}");
+                });
+            }
+        });
+    }
+}
+
 /// A lane host, 2026-11-28: `~/chats` was this user's folder at mode 775, and every start
 /// with no folder was refused as "/home/cmux/chats is not a directory". acpmux makes its own
 /// folder private and goes on; a fault it does not repair says what it is, as the host's fault.

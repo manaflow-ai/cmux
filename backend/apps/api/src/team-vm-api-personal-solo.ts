@@ -26,6 +26,27 @@ export const personalTenantStep = async <T>(team: string, step: PersonalTenantSt
   }
 }
 
+/** How often one object says the same refusal again: a caller may ask every few seconds. */
+const REFUSED_AGAIN_MS = 600_000
+
+/**
+ * Says why a personal team that already has its tenant gets no answer now, on the line `ensurePersonalTenant` writes
+ * for one that has none yet. These refusals were silent. The sentences are fixed (cmux-platform-prod-logs.py
+ * CAUSE_WORDS), with no id but the team's.
+ */
+export class PersonalTenantRefusals {
+  private readonly said = new Map<string, number>()
+
+  say(team: string, reason: string, now = Date.now()): void {
+    const last = this.said.get(reason)
+    if (last !== undefined && now - last < REFUSED_AGAIN_MS) return
+    this.said.set(reason, now)
+    console.warn(JSON.stringify({ msg: "personal vm api tenant not ready", team, status: "unavailable", reason, had: true }))
+  }
+}
+
+export type SoloAnswer = { readonly solo: true } | { readonly solo: false; readonly why: string }
+
 /**
  * Whether a personal tenant's Stack team still has the owner as its only member. Solo membership is re-read (briefly
  * cached), not trusted from provisioning: anyone added to the tenant's Stack team could otherwise reach the owner's
@@ -34,11 +55,11 @@ export const personalTenantStep = async <T>(team: string, step: PersonalTenantSt
 export class PersonalTenantSolo {
   constructor(private readonly stackOf: () => PersonalTenantStack | undefined) {}
   checked: { readonly key: string; readonly at: number } | undefined
-  private reading: { readonly key: string; readonly answer: Promise<boolean> } | undefined
+  private reading: { readonly key: string; readonly answer: Promise<SoloAnswer> } | undefined
 
-  async solo(tenant: string, stackUser: string): Promise<boolean> {
+  async solo(tenant: string, stackUser: string): Promise<SoloAnswer> {
     const key = `${tenant}\n${stackUser}`, now = Date.now()
-    if (this.checked?.key === key && now - this.checked.at < PERSONAL_SOLO_CACHE_MS) return true
+    if (this.checked?.key === key && now - this.checked.at < PERSONAL_SOLO_CACHE_MS) return { solo: true }
     this.checked = undefined
     if (this.reading?.key === key) return this.reading.answer
     const answer = this.read(key, tenant, stackUser, now)
@@ -46,12 +67,12 @@ export class PersonalTenantSolo {
     try { return await answer } finally { if (this.reading?.answer === answer) this.reading = undefined }
   }
 
-  private async read(key: string, tenant: string, stackUser: string, now: number): Promise<boolean> {
+  private async read(key: string, tenant: string, stackUser: string, now: number): Promise<SoloAnswer> {
     const stack = this.stackOf()
-    if (!stack) return false
+    if (!stack) return { solo: false, why: "no Stack server key" }
     const members = await stack.members(tenant)
-    if (members.length !== 1 || members[0] !== stackUser) return false
+    if (members.length !== 1 || members[0] !== stackUser) return { solo: false, why: `Stack team has ${members.length} members, not only the owner` }
     this.checked = { key, at: now }
-    return true
+    return { solo: true }
   }
 }

@@ -1031,7 +1031,7 @@ async fn stream_prompt_once(
                         println!("\n{text}");
                     }
                 }
-                let stop = v.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
+                let stop = crate::steer_reply::stop_shown(&v);
                 if stop != "end_turn" {
                     eprintln!("\n\x1b[2m[{stop}]\x1b[0m");
                 } else {

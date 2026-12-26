@@ -200,7 +200,7 @@ if [[ ! -f "$binary" ]]; then
     # -e _NSExtensionMain: Foundation's extension entry point loads the principal class.
     xcrun --sdk macosx swiftc -target "$arch-apple-macos$minimum" -O -swift-version 5 -parse-as-library \
       -application-extension -module-name CmuxShare \
-      -Xlinker -e -Xlinker _NSExtensionMain -framework AppKit -framework UniformTypeIdentifiers \
+      -Xlinker -dead_strip -Xlinker -e -Xlinker _NSExtensionMain -framework AppKit -framework UniformTypeIdentifiers \
       "$SOURCE" -o "$out"
     slices+=("$out")
   done
