@@ -48,6 +48,11 @@ public struct TerminalOutputQueue: Sendable {
     /// Offset into the first chunk of the first `.bytes` item already taken.
     private var headOffset = 0
     public private(set) var pendingBytes = 0
+    /// An erase of the scrollback (`ESC[3J`: a Clear made here or on the Mac, or the program's
+    /// own; `ESC c`: `reset`) came since the queue was last empty.
+    public private(set) var clearsScrollback = false
+    /// The last bytes appended, for an erase split over two chunks.
+    private var lastBytes = Data()
 
     public init() {}
 
@@ -56,6 +61,11 @@ public struct TerminalOutputQueue: Sendable {
     /// A switch off the alternate screen is queued (a replay that leaves it).
     public var leavesAlternateScreen: Bool {
         items.contains { if case .alternateScreen(false) = $0 { true } else { false } }
+    }
+
+    /// A switch to or from the alternate screen is queued.
+    public var switchesScreen: Bool {
+        items.contains { if case .alternateScreen = $0 { true } else { false } }
     }
 
     /// The Mac's grid change at the front, when that is the next step.
@@ -69,12 +79,22 @@ public struct TerminalOutputQueue: Sendable {
     public mutating func append(_ data: Data) {
         guard !data.isEmpty else { return }
         pendingBytes += data.count
+        if !clearsScrollback { clearsScrollback = Self.erasesScrollback(lastBytes + data.prefix(3)) || Self.erasesScrollback(data) }
+        lastBytes = data.count >= 3 ? Data(data.suffix(3)) : Data((lastBytes + data).suffix(3))
         if case .bytes(var chunks)? = items.last {
             items.removeLast()
             chunks.append(data)
             items.append(.bytes(chunks))
         } else {
             items.append(.bytes([data]))
+        }
+    }
+
+    private static func erasesScrollback(_ data: Data) -> Bool {
+        let erase: [UInt8] = [0x1B, 0x5B, 0x33, 0x4A], reset: [UInt8] = [0x1B, 0x63]
+        return data.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress else { return false }
+            return memmem(start, bytes.count, erase, erase.count) != nil || memmem(start, bytes.count, reset, reset.count) != nil
         }
     }
 
@@ -95,9 +115,19 @@ public struct TerminalOutputQueue: Sendable {
     }
 
     /// The next step for this frame: up to `budget` bytes joined into one
-    /// piece, or the alternate screen switch at the front.
-    public mutating func next(budget: Int = frameBudget) -> Step? {
+    /// piece, or the alternate screen switch at the front. `lineFeeds` ends the
+    /// piece after that many line feeds too (a piece that appends a bounded
+    /// number of rows, for a mirror that drops its oldest rows as it takes new ones),
+    /// but not before `least` bytes. `wholeChunks` ends it with the last chunk that fits, when one
+    /// does (such a piece can be under `least`): a program's write mostly comes as one chunk, and a
+    /// piece cut inside one shows a frame of a screen half drawn.
+    public mutating func next(budget: Int = frameBudget, lineFeeds: Int? = nil, least: Int = 0, wholeChunks: Bool = false) -> Step? {
         guard let first = items.first else { return nil }
+        defer { if items.isEmpty { clearsScrollback = false } }
+        var budget = budget
+        if let lineFeeds, least < budget, case .bytes(let chunks) = first {
+            budget = max(least, Self.bytes(in: chunks, from: headOffset, through: max(1, lineFeeds), limit: max(1, budget)))
+        }
         switch first {
         case .alternateScreen(let on):
             items.removeFirst()
@@ -121,6 +151,8 @@ public struct TerminalOutputQueue: Sendable {
                     room -= available
                     headOffset = 0
                     taken += 1
+                } else if wholeChunks, taken > 0 {
+                    break
                 } else {
                     out.append(chunk[start..<start + room])
                     headOffset += room
@@ -136,6 +168,24 @@ public struct TerminalOutputQueue: Sendable {
             pendingBytes -= out.count
             return .bytes(out)
         }
+    }
+
+    /// The bytes from `offset` into the first chunk through the `count`th line feed, at most `limit`.
+    private static func bytes(in chunks: [Data], from offset: Int, through count: Int, limit: Int) -> Int {
+        var taken = 0, left = count, skip = offset
+        for chunk in chunks {
+            let start = chunk.startIndex + skip
+            skip = 0
+            for index in start..<chunk.endIndex {
+                taken += 1
+                if chunk[index] == 0x0A {
+                    left -= 1
+                    if left == 0 { return taken }
+                }
+                if taken >= limit { return limit }
+            }
+        }
+        return max(1, taken)
     }
 
     /// The grid change at the front answers a resize older than the
@@ -207,5 +257,7 @@ public struct TerminalOutputQueue: Sendable {
         items.removeAll()
         headOffset = 0
         pendingBytes = 0
+        clearsScrollback = false
+        lastBytes = Data()
     }
 }

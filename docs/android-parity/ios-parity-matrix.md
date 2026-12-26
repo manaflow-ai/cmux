@@ -382,13 +382,16 @@ Several comparisons still need more than the linked tests cover.
 | `terminal-knob-light-theme` | TE-06 | Missing |
 | `terminal-loading-cover-above-composer` | TE-01 | `TerminalDeviceTest#loadingCoverEndsAboveComposer` |
 | `terminal-new-tab-attaches` | TE-01 | `TerminalProtocolTest#newTabBecomesAttachableOnlyWhenListed` |
+| `terminal-oldest-rows-stay` | TE-02 | Missing |
 | `terminal-open-no-false-shell-ended` | TE-01 | `TerminalProtocolTest#aParkedShellCanStartWhenShown` |
 | `terminal-parses-at-its-size` | TE-02 | `TerminalDeviceTest#rendererParsesReplayAtItsDeclaredGrid` |
 | `terminal-scroll-while-streaming` | TE-02 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
 | `terminal-size-claim-release` | TE-07 | `TerminalProtocolTest#backgroundAndLockReleaseTheClaimAndResumeReclaims` |
 | `terminal-size-steady-under-output` | TE-07 | `TerminalSizeDeviceTest#gridIsSteadyWhileOutputAdvances` |
 | `terminal-size-yields-every-leave` | TE-07 | `TerminalProtocolTest#onlyTheVisibleFocusedTerminalFaceCanClaim` |
+| `terminal-status-bar-tap` | TE-02 | Missing |
 | `terminal-third-party-keyboard` | TE-03 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty TerminalControlsTest#committedTextArrivesExactlyOnceEvenWhenImeFinishesImmediatelyAfterCommit` |
+| `terminal-top-bounce` | TE-02 | Missing |
 | `terminal-tui-keyboard-resize` | TE-07 | `TerminalSizeDeviceTest#tuiResizesOncePerKeyboardToggle` |
 | `terminal-tui-line-scroll-and-input` | TE-06 | `TerminalKeysDeviceTest#joystickAndTypingUseGhostty` |
 | `terminals-after-mac-reregisters` | TE-01 | `TerminalProtocolTest#aReregisteredMacCannotUseAnOfflineMacsSlot` |
