@@ -1,6 +1,6 @@
 name: memory per item nightly
 
-# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: today's build against
+# What a hibernated item costs acpmux and cmux-tui (infinite_items.n200.mb_per_item), once a day: today's build against
 # the one of the last good run, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo, 2026-11-22
 # (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and s*** without
 # getting starved of cpu/ram".
@@ -37,7 +37,7 @@ permissions:
   actions: read # the last good run's artifact
 
 concurrency:
-  group: memory-per-item-nightly
+  group: memory-per-item-proof
   cancel-in-progress: false
 
 env:
@@ -55,6 +55,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Perf cron tests (proof only)
+        run: python3 scripts/cmux-next/tests/test_perf_cron.py 2>&1 | tail -n 15
       # As the step built it: no LTO, 16 codegen units. Both sides are built this way.
       - name: Build today's side
         timeout-minutes: 40

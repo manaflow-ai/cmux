@@ -8,9 +8,11 @@ post-merge batch, which built both sides each time and gave one verdict in 97 ru
 memory-per-item-nightly.yml builds today's side once (infinite-items-linux.sh build-only, a glibc build), keeps it as
 its artifact, and takes yesterday's from the last good run's. Both run in turn on this one machine, REPEAT times each,
 through infinite-items.py, and memory_gate.py judges. The published (musl) binaries are no use here: one of them
-against itself spread 0.29 to 1.09 MB an item, the glibc build 0.04, and the limit is 0.05.
+against itself spread 0.29 to 1.09 MB an item, the glibc build 0.06. 200 items, not the step's 100: most of the number
+at 100 is what the daemons take once, whatever the count (2.09 MB an item at 50, 1.19 at 100, 0.71 at 200), and one
+build against itself spread 0.07 there and 0.02 at 200, in the same time.
 
-    memory_item_nightly.py --after DIR [--before DIR] [--repeat 3] [--counts 100] [--enforce]
+    memory_item_nightly.py --after DIR [--before DIR] [--repeat 3] [--counts 200] [--enforce]
 
 DIR holds acpmux, cmux-tui, cmux-tui-host and `commit`. With no whole build in --before (the first run, an artifact
 that is gone) today's runs against itself: the spread a verdict has to beat, and no verdict on growth.
@@ -83,7 +85,7 @@ def main(argv=None) -> int:
     p.add_argument("--after", type=Path, required=True, help="today's build")
     p.add_argument("--before", type=Path, help="the build to compare with")
     p.add_argument("--repeat", type=int, default=3)
-    p.add_argument("--counts", default="100")
+    p.add_argument("--counts", default="200")
     p.add_argument("--days", type=int, default=1)
     p.add_argument("--tolerance", type=float, default=0.10)
     p.add_argument("--floor-mb", type=float, default=0.05)
