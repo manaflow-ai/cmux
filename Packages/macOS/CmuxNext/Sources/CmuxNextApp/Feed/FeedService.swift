@@ -5,6 +5,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import Foundation
 import CmuxNextFeedClient
+import CmuxNextSettings
 
 /// The app's side of the feed (plans/cmux-next/feed-page.md): the daemon's feed client owns the
 /// mirror of the person's `FeedDO` (on the cloud lease the app gives it with `cloud-session-set`,
@@ -24,6 +25,7 @@ final class FeedService {
     /// The app's one set of active and sleep observers: the feed's presence, and helper apps' lifecycle.
     let presence = AppPresence()
     private var tasks: [Task<Void, Never>] = []
+    private let githubSettingsObservation = FeedGitHubSettingsObservation()
     private let approvalHolds: CloudApprovalHolds?
 
     /// The API Worker for this build: `CMUX_NEXT_FEED_API_URL`, else staging
@@ -104,6 +106,13 @@ final class FeedService {
         daemon.keepPosting(item: card.item, key: card.dedupeKey)
     }
 
+    /// Starts the settings observation after the first frame; replacing it retires the previous task.
+    func followGitHubSettings(_ settings: SettingsController) {
+        githubSettingsObservation.follow(settings) { [weak self] github in
+            self?.configureGitHub(enabled: github.enabled, pollIntervalSeconds: github.pollIntervalSeconds)
+        }
+    }
+
     /// Applies the user-owned GitHub connection setting to the daemon's poller.
     func configureGitHub(enabled: Bool, pollIntervalSeconds: Double) {
         daemon.configureGitHub(enabled: enabled, intervalSeconds: pollIntervalSeconds)
@@ -116,6 +125,7 @@ final class FeedService {
     }
 
     func stop() {
+        githubSettingsObservation.stop()
         tasks.forEach { $0.cancel() }
         tasks = []
         presence.unsubscribe(self)
