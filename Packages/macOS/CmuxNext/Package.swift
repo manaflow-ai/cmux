@@ -3740,6 +3740,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextStash",
                 "CmuxNextTabs",
                 "CmuxNextTaskManagerPage",
+                "CmuxNextTerminalComments",
                 "CmuxNextTerminalGeometry",
                 "CmuxNextTerminalSharing",
                 "CmuxNextTestExitTrace",

@@ -177,7 +177,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
     }
 
     /// `byKeyboard`: Return, Escape or Tab ended it (not a click elsewhere).
-    func end(commit: Bool, byKeyboard: Bool = false) {
+    func end(commit: Bool, byKeyboard: Bool = false, restoreFocus: Bool = true) {
         groupMember = nil
         guard let session else { return }
         self.session = nil
@@ -200,12 +200,12 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         previousRow?.setTitleHidden(false)
         list?.rowViews[session.key]?.setTitleHidden(false)
         session.pinnedRow?.setTitleHidden(false)
-        list?.window?.makeFirstResponder(list)
+        if restoreFocus { list?.window?.makeFirstResponder(list) }
         onEnded?(byKeyboard)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard session?.field === control else { return false }
+        guard session?.field === control, !textView.hasMarkedText() else { return false }
         if selector == #selector(NSResponder.cancelOperation(_:)) {
             session?.cancelled = true
             end(commit: false, byKeyboard: true)
@@ -222,6 +222,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         guard let field = notification.object as? NSTextField, session?.field === field else { return }
         // Tab and Backtab end editing from the keyboard; `other` is focus loss.
         let movement = (notification.userInfo?["NSTextMovement"] as? Int).flatMap(NSTextMovement.init(rawValue:))
-        end(commit: true, byKeyboard: movement == .tab || movement == .backtab || movement == .return)
+        let byKeyboard = movement == .tab || movement == .backtab || movement == .return
+        end(commit: true, byKeyboard: byKeyboard, restoreFocus: byKeyboard)
     }
 }
