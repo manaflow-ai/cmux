@@ -34,6 +34,7 @@ fn book() -> AddressBook {
         ..BookSession::default()
     };
     AddressBook {
+        asleep: None,
         daemons: vec![daemon("d_me", ME), daemon("d_peer", PEER)],
         sessions: vec![
             session(OWN, "d_me", "reader", "working"),

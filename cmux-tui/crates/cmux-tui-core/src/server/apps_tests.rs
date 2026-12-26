@@ -411,3 +411,43 @@ fn the_app_supervisor_starts_off_the_daemon_startup_path() {
     let mux = Mux::new_for_test("apps-start-off-path", SurfaceOptions::default());
     start_apps_when_ready(&mux);
 }
+
+/// A Cloud machine deleted through `apps-run` leaves the machine list now: this machine's acpmux
+/// is told, once the delete is answered as done. A failed delete and any other op tell it nothing,
+/// and an acpmux that is not running is no error.
+#[test]
+fn a_deleted_cloud_machine_is_told_to_acpmux() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = cmux_unix_socket::short_test_dir("clouddel");
+    let socket = dir.path().join("acpmux.sock");
+    assert!(!tell_cloud_deleted(&socket), "nothing listens");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (heard, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut writer = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                if request["method"] != "initialize" {
+                    heard.send((request["method"].clone(), request["params"].clone())).unwrap();
+                }
+                let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": {}});
+                let _ = writeln!(writer, "{reply}");
+            }
+        }
+    });
+    let run = |op: &str, result: Result<Value, crate::apps::ApiError>| {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let done = move |result: Result<Value, _>| answer.send(result.is_ok()).unwrap();
+        cloud_delete_told(op, Some(socket.clone()), done)(result);
+        answered.try_recv().expect("answered before acpmux is told")
+    };
+    let failed = crate::apps::ApiError::new("operation.failed", "no".to_owned());
+    assert!(!run("cloud.machine.delete", Err(failed)));
+    assert!(run("cloud.machine.pause", Ok(json!({}))));
+    assert!(run("cloud.machine.delete", Ok(json!({"deleted": true}))));
+    let told = asked.recv_timeout(std::time::Duration::from_secs(10)).expect("told");
+    assert_eq!(told, (json!("_acpmux/peer_remove"), json!({"cloudDeleted": true})));
+    let more = asked.recv_timeout(std::time::Duration::from_millis(300));
+    assert!(more.is_err(), "only the delete that was done: {more:?}");
+}

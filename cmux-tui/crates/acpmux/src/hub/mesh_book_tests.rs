@@ -2,6 +2,9 @@ use super::*;
 use crate::config::{Config, StoreMode};
 use crate::mesh::{BookDaemon, Heartbeat, SessionRow};
 
+#[path = "mesh_away_tests.rs"]
+mod mesh_away_tests;
+
 fn hub() -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({})).expect("config");
     config.store.mode = StoreMode::Memory;
@@ -38,6 +41,7 @@ const B_ID: &str = "0198f2a4-0000-7000-8000-00000000000b";
 
 fn book() -> AddressBook {
     AddressBook {
+        asleep: None,
         daemons: vec![
             daemon("d-a", "machine-a", "person-1"),
             daemon("d-b", "machine-b", "person-1"),

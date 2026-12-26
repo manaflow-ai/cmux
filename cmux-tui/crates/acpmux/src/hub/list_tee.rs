@@ -593,9 +593,9 @@ async fn reconcile_remote(v1: &Hub, v2: &V2, state: &TeeState) {
     // The machines the mesh hub lists are origins as ssh peers are, connected while listed; the
     // book never lists an ssh peer's host (`mesh_book::mine`).
     let (book_hosts, book_keys) = v1.mesh_book_keys();
-    for host in book_hosts {
+    for (host, origin_state) in book_hosts {
         if peer_names.insert(host.clone()) {
-            state.origin(&host, OriginState::Connected, crate::store::now_ms());
+            state.origin(&host, origin_state, crate::store::now_ms());
         }
     }
     let remote_rows = v1.remote_sessions.snapshot();

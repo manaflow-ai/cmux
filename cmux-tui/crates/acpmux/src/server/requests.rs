@@ -2720,6 +2720,11 @@ async fn dispatch_method(
             Ok(with_wait(json!({"peers": hub.peers()}), waited))
         }
         "_acpmux/peer_remove" => {
+            // The caller deleted a Cloud machine and knows no peer name for it: the hub does.
+            if params.get("cloudDeleted").and_then(Value::as_bool) == Some(true) {
+                hub.cloud_machine_deleted();
+                return Ok(json!({}));
+            }
             let name = str_param(&params, "name")
                 .ok_or_else(|| RpcError::invalid_params("name is required"))?;
             hub.remove_peer(name).await?;

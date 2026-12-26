@@ -6296,7 +6296,7 @@
         },
         {
           "const": "paused",
-          "description": "A Cloud machine that is paused; it resumes on use. Not sent by acpmux yet (the Cloud\ncarrier does not carry acpmux until carrier slice 3); a renderer draws it when sent.",
+          "description": "A Cloud machine that is paused; it resumes on use. Sent for one only the mesh hub reaches,\nonce its heartbeats stop (`hub/mesh_away.rs`).",
           "type": "string"
         },
         {
