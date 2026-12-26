@@ -47,6 +47,43 @@ struct KeyRouterRepeatAndChordTests {
         harness.router.dispatchingSynthetic(event) { harness.router.interceptKeyDown(event, in: harness.shell) }
     }
 
+    @Test func optionDigitsRunOnlyTheConfiguredTabFamily() throws {
+        let harness = try Self.harness()
+        defer { harness.close() }
+        let registry = harness.services.registry
+        let action: ActionID = "selectSurfaceByNumber"
+        var indices: [Int] = []
+        registry.unbind(action)
+        registry.bind(action, invoke: { invocation in
+            if let index = invocation["index"]?.intValue { indices.append(index) }
+        })
+        // AppKit supplies the Option character as well as the unmodified digit.
+        func option(_ key: String, _ character: String, _ code: UInt16) throws -> NSEvent {
+            Self.timestamp += 1
+            return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option, timestamp: Self.timestamp,
+                                                 windowNumber: harness.shell.windowNumber, context: nil, characters: character,
+                                                 charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+        }
+
+        #expect(!Self.dispatch(try option("1", "¡", 18), in: harness))
+        registry.setShortcutOverride(Shortcut("1", modifiers: .option), for: action)
+        let first = try option("1", "¡", 18)
+        let focus = try #require(harness.services.windows.controllers.first).focus.state
+        var composing = KeyRouter.Facts()
+        composing.hasMarkedText = true
+        #expect(harness.router.decide(first, focus: focus, keyWindow: .content, facts: composing) == .deliver)
+        #expect(harness.router.decide(first, focus: focus, keyWindow: .textPanel) == .panel)
+        #expect(Self.dispatch(first, in: harness))
+        #expect(!Self.dispatch(first, in: harness))
+        #expect(Self.dispatch(try option("2", "™", 19), in: harness))
+        #expect(Self.dispatch(try option("9", "ª", 25), in: harness))
+        #expect(!Self.dispatch(try option("0", "º", 29), in: harness))
+        #expect(!Self.dispatch(try option("e", "", 14), in: harness))
+        registry.setShortcutOverride(nil, for: action)
+        #expect(!Self.dispatch(try option("2", "™", 19), in: harness))
+        #expect(indices == [1, 2, 9])
+    }
+
     @Test func aWindowShortcutAfterTheLeaderRunsAsItself() throws {
         let harness = try Self.harness()
         defer { harness.close() }
