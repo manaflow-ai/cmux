@@ -23,7 +23,7 @@ import type {
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
 import { visibleTo } from "../control.ts";
-import { refusalFields } from "../refusal.ts";
+import { Refused, refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
@@ -41,9 +41,8 @@ const json = (v: unknown, status = 200) => Response.json(v, { status });
 const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
   json({ error: message, code, ...(details ? { details } : {}) }, status);
 
-/** An awake machine keeps its agent until it wakes the next time; one from before `ready` does not know the question. */
-const OLDER_AGENT = "Your Cloud machine needs an update, which it gets the next time it wakes up. Until then this chat stays on your computer.";
 const NO_ANSWER = "Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.";
+const NOT_STARTED = "This chat could not start on your Cloud machine. It stays on your computer.";
 
 type Row = {
   id: string;
@@ -289,6 +288,9 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
       // restores the copy, and the machine loads the session instead of creating one.
       creating = { chatId: chat.id, manifest };
+      // A machine that could not say whether the chat's agent starts there: the chat is Cloud's only once it did.
+      const unsaid = !!ctx.sql.get("SELECT chat_id FROM move_unsaid WHERE chat_id = ?", chat.id);
+      pipelined = !!req.prompt && !unsaid;
       try {
         // The person's model login rides with the thread's start, as any start's does (model-route.ts).
         const start = {
@@ -297,7 +299,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           model: req.model,
           size: req.size,
           machineId: startMachine(chat, req.machineId),
-          ...(req.prompt ? { prompt: req.prompt } : {}),
+          ...(pipelined ? { prompt: req.prompt } : {}),
           ...(req.credentials ? { credentials: req.credentials } : {}),
         };
         t = ctx.control.createThread(start, principal, chat.id);
@@ -309,8 +311,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       save(chat);
       // The first prompt rides with session.start. Returning while that start loads keeps the
       // move request bounded by transfer time instead of the cold machine and harness startup.
-      pipelined = !!req.prompt;
-      if (!pipelined) await waitStarted(t.id);
+      if (!pipelined)
+        await waitStarted(t.id).catch((e: Error) => {
+          throw unsaid ? new Refused("restore_failed", NOT_STARTED, { cause: e.message }, 502) : e;
+        });
     } else {
       const machineId = await machineFor(t, req.size, chat);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
@@ -469,11 +473,18 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         try {
           probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, 15_000);
         } catch (e) {
+          const cause = (e as Error).message;
+          // An awake machine keeps its agent until it wakes the next time, and one from before `ready` does not know the
+          // question. It takes a move all the same, as every machine did before the question: only a "no" stops one.
+          if (cause.startsWith("unknown move request")) {
+            ctx.sql.run("INSERT OR REPLACE INTO move_unsaid (chat_id) VALUES (?)", r.id); // `activate` finds out instead
+            return json({ machineId, agent: r.agent } satisfies ReadyResponse);
+          }
           ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
           // The person reads this sentence: what the machine said goes in the details.
-          const cause = (e as Error).message;
-          return fail(502, "ready_failed", cause.startsWith("unknown move request") ? OLDER_AGENT : NO_ANSWER, { cause });
+          return fail(502, "ready_failed", NO_ANSWER, { cause });
         }
+        ctx.sql.run("DELETE FROM move_unsaid WHERE chat_id = ?", r.id);
         if (!probe.ok) ctx.control.releaseSpare(machineId, r.id);
         if (!probe.ok) return fail(422, probe.code, probe.message, probe.details);
         return json({ machineId, agent: probe.agent } satisfies ReadyResponse);
@@ -638,6 +649,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           title TEXT NOT NULL, policy TEXT NOT NULL, place TEXT NOT NULL, epoch INTEGER NOT NULL, owner_id TEXT, team_id TEXT,
           local_cwd TEXT, host_id TEXT, checkpoint TEXT, working INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS move_chats_thread ON move_chats (thread_id);
+        CREATE TABLE IF NOT EXISTS move_unsaid (chat_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS move_ready (chat_id TEXT PRIMARY KEY, machine_id TEXT NOT NULL, own INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_blobs (sha TEXT PRIMARY KEY, data BLOB NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS move_transfers (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, direction TEXT NOT NULL, state TEXT NOT NULL,
