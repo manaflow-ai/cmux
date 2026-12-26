@@ -1979,6 +1979,23 @@ export function ComposerPickers({
   // A Cloud provider tab is a view of a machine agent. The local tab keeps its endpoint ID. Every path,
   // including the first row, a same-harness change and a held fork, asks before changing the current pick.
   const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
+  const inferenceTarget = (() => {
+    const targetModel = shown ?? predictedModel;
+    if (!targetModel) return undefined;
+    const local =
+      onThisMac &&
+      !onCloud &&
+      !v2Chat &&
+      isLocalCmuxId(harness) &&
+      pickerEntries.some((row) => row.id === harness && row.requiresInferenceMode !== false);
+    const offer = isCloudV2Chat(summary)
+      ? includedOfferFor(includedAll, cloudV2Agent(targetModel), cloudV2ModelId(targetModel))
+      : local
+        ? localInferenceOffer(includedAll, targetModel)
+        : includedPick(includedAll, pickerHarness ?? harness ?? "", targetModel).offer ??
+          includedOfferFor(includedAll, harness, targetModel);
+    return offer ? { place: local ? ("local" as const) : ("cloud" as const), agent: offer.agent, model: offer.model } : undefined;
+  })();
   const applyPick = (
     entry: string | undefined,
     model: string | undefined,
@@ -2064,6 +2081,7 @@ export function ComposerPickers({
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
+          {...(inferenceTarget ? { inferenceTarget, inferenceEntry: pickerHarness } : {})}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
           model={shown}

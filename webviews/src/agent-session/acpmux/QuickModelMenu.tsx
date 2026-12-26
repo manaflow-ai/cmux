@@ -364,6 +364,11 @@ export function QuickModelMenu({
     ? (families ? shown?.models : models)?.find((model) => runsOffers(model, current))
     : undefined;
   const runningProvider = runningRow?.offers?.find((offer) => offer.id === current)?.provider;
+  const draftPaidCurrent =
+    menu.draftMode === "zdr" &&
+    menu.draftModel === current &&
+    (!families || menu.draftFamily === families.current) &&
+    !!(currentModel?.prepaidZdr || currentModel?.creditsRequired);
   const valueOf = (model: Pick<QuickModel, "family" | "id">) => (families ? rowValue(model) : model.id);
   const providerRow = (offer: QuickModel & { provider: string }, className = "acpmux-quick-item") => (
     <MenuRadioItem
@@ -397,7 +402,7 @@ export function QuickModelMenu({
       !picked.fast
         ? { ...picked, fast: true }
         : picked;
-    const running = (!families || withFast.family === families.current) && withFast.id === current;
+    const running = !draftPaidCurrent && (!families || withFast.family === families.current) && withFast.id === current;
     // Switching to another model carries the chat's thinking level (clamped to the nearest level
     // the new model offers, or its default), matching the columns and list pickers.
     const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
@@ -558,6 +563,11 @@ export function QuickModelMenu({
         <MenuItem
           className="acpmux-quick-item acpmux-quick-credits"
           disabled={model.disabled}
+          aria-pressed={
+            menu.draftMode === "zdr" &&
+            menu.draftModel === model.id &&
+            (!families || menu.draftFamily === model.family)
+          }
           onSelect={() => pickRow(model, true)}
         >
           {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
@@ -803,11 +813,12 @@ export function QuickModelMenu({
     }
   };
   // The checked row is what the next message runs: a held other-harness pick, else the chat's model.
-  const currentValue = families
+  const selectedValue = families
     ? families.held
       ? rowValue({ family: families.held.family, id: families.held.id ?? "" })
       : rowValue({ family: families.current ?? "", id: current ?? "" })
     : (current ?? "");
+  const currentValue = draftPaidCurrent ? "" : selectedValue;
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>

@@ -855,6 +855,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   text-align: center;
 }
 .acpmux-cols-credits:is(:hover, :focus-visible) { text-decoration: underline; }
+.acpmux-cols-credits[aria-pressed="true"] { color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text))); font-weight: 600; }
 .acpmux-cols-check {
   display: grid;
   place-items: center;

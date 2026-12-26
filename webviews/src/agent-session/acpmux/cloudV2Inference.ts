@@ -589,6 +589,12 @@ export type ConsentAsk = {
 
 type PinnedInference = Pick<IncludedOffer, "agent" | "model" | "inferenceMode"> & { handed?: true };
 
+export type InferenceDraftTarget = {
+  place: "local" | "cloud";
+  agent: string;
+  model: string;
+};
+
 export class CloudInferenceStore {
   private tiers: InferenceTiers | undefined;
   // The press fixes the chosen privacy and billing mode until the launcher receives it. Another pane
@@ -596,6 +602,7 @@ export class CloudInferenceStore {
   private picks: Partial<Record<"local" | "cloud", PinnedInference>> = {};
   pin(offer: IncludedOffer, place: "local" | "cloud") {
     this.picks[place] = offer;
+    this.changed();
   }
   // Transfer only the choice just pinned for this exact model. Looking up the catalog here could
   // substitute a dual-route model's shared-data default for an explicit prepaid ZDR action.
@@ -603,19 +610,33 @@ export class CloudInferenceStore {
     const pick = this.picks.cloud;
     if (!pick || pick.handed || pick.agent !== agent || pick.model !== model) return;
     delete this.picks.cloud;
+    this.changed();
     return pick.inferenceMode;
   }
   pinHandedCloudMode(agent: string, model: string, inferenceMode: NonNullable<IncludedOffer["inferenceMode"]>) {
     this.picks.cloud = { agent, model, inferenceMode, handed: true };
+    this.changed();
   }
   clearHandedCloudMode() {
-    if (this.picks.cloud?.handed) delete this.picks.cloud;
+    if (this.picks.cloud?.handed) {
+      delete this.picks.cloud;
+      this.changed();
+    }
   }
   /** A pooled webview can be adopted by a different tab without being reloaded. A remembered
    * model id may match the old tab's pick, but that tab's billing choice is never a default. */
   clearDraftModes(keepHandoff = false) {
     const cloud = this.picks.cloud;
     this.picks = keepHandoff && cloud?.handed ? { cloud } : {};
+    this.changed();
+  }
+  /** The exact unsent route selected for a picker target. Catalog metadata is never consulted here. */
+  draftModeFor(target: InferenceDraftTarget | undefined): IncludedOffer["inferenceMode"] {
+    if (!releaseFlagOn("particleInferenceRelease") || !target) return;
+    const pick = this.picks[target.place];
+    return pick && !pick.handed && pick.agent === target.agent && pick.model === target.model
+      ? pick.inferenceMode
+      : undefined;
   }
   modeFor(place: "local" | "cloud", model: string | undefined): IncludedOffer["inferenceMode"] {
     if (!releaseFlagOn("particleInferenceRelease")) return;
@@ -984,4 +1005,15 @@ export function useCloudInference(store: CloudInferenceStore = cloudInference): 
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);
+}
+
+export function useCloudInferenceDraft(
+  target: InferenceDraftTarget | undefined,
+  store: CloudInferenceStore = cloudInference,
+): IncludedOffer["inferenceMode"] {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.draftModeFor(target),
+    () => store.draftModeFor(target),
+  );
 }

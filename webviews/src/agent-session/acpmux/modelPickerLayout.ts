@@ -9,6 +9,7 @@ import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 import type { SearchWords } from "./modelQuery";
+import type { InferenceDraftTarget } from "./cloudV2Inference";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {
@@ -53,6 +54,10 @@ export type ModelPickerProps = {
   /** Both the compact menu and the full picker may open from a shortcut. */
   onPickerOpen?(): void;
   onLand(model: string, effort?: string, inferenceMode?: "free" | "free_zdr" | "zdr", useCredits?: true): void;
+  /** Exact unsent inference route for this picker. Paid ZDR is selected only for this route. */
+  inferenceTarget?: InferenceDraftTarget;
+  /** Picker entry that owns the target route, used to avoid model-id collisions across families. */
+  inferenceEntry?: string;
   onEffort(value: string): void;
   fastMode?: {
     name: string;

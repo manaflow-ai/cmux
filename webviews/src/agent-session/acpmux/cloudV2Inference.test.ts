@@ -863,6 +863,28 @@ test("a prepaid-only row is never inferred or chosen by an unqualified provider 
   expect(store.modeFor("cloud", "claude/particle-ai/particle-1")).toBe("zdr");
 });
 
+test("the exact paid draft is reactive and cannot cross places or agents", () => {
+  const store = new CloudInferenceStore();
+  const offer = includedOffer(tiers("retained"))!;
+  let changes = 0;
+  const stop = store.subscribe(() => {
+    changes += 1;
+  });
+  try {
+    store.pin({ ...offer, inferenceMode: "zdr" }, "cloud");
+    const target = { place: "cloud" as const, agent: offer.agent, model: offer.model };
+    expect(store.draftModeFor(target)).toBe("zdr");
+    expect(store.draftModeFor({ ...target, place: "local" })).toBeUndefined();
+    expect(store.draftModeFor({ ...target, agent: "other" })).toBeUndefined();
+    expect(changes).toBe(1);
+    store.clearDraftModes();
+    expect(store.draftModeFor(target)).toBeUndefined();
+    expect(changes).toBe(2);
+  } finally {
+    stop();
+  }
+});
+
 test("the selected local and Cloud route stays pinned across status changes, including paid ZDR", () => {
   const store = new CloudInferenceStore();
   const selected = includedOffer(four())!;

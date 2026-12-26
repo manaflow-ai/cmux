@@ -1220,11 +1220,16 @@ function Columns({
   const focusOff = !!focus?.disabled;
   /// The row with the check: the pick made here, else another harness's held model, else the running one.
   const isChosen = (model: QuickModel) =>
-    pending
-      ? keyOf(model) === keyOf(pending.model) || !!model.offers?.some((o) => keyOf(o) === keyOf(pending.model))
-      : heldFor
-        ? isHeld(model)
-        : isRunning(model);
+    menu.draftMode === "zdr" &&
+    menu.draftModel === model.id &&
+    (!families || menu.draftFamily === model.family) &&
+    !!(model.prepaidZdr || model.creditsRequired)
+      ? false
+      : pending
+        ? keyOf(model) === keyOf(pending.model) || !!model.offers?.some((o) => keyOf(o) === keyOf(pending.model))
+        : heldFor
+          ? isHeld(model)
+          : isRunning(model);
   const tuneRows: TuneRow[] = [
     ...ladder.map((choice) => ({ kind: "level" as const, choice })),
     ...offers.map((offer) => ({ kind: "offer" as const, offer })),
@@ -2703,6 +2708,11 @@ function Columns({
                     type="button"
                     className="acpmux-cols-credits"
                     disabled={focusOff}
+                    aria-pressed={
+                      menu.draftMode === "zdr" &&
+                      menu.draftModel === focus.id &&
+                      (!families || menu.draftFamily === focus.family)
+                    }
                     onClick={() => {
                       // Payment is a single explicit pick, never part of the pending row or effort.
                       const model = { ...focus, effort: setting.effort, fast: fastNamed(focus, setting.fast) };

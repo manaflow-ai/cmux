@@ -100,7 +100,7 @@ import { CLAUDE_STDIO_KIND, type HarnessChoice, uniqueHarnesses, withoutVendor }
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 import { CloudServedContext, cloudPickerState, cloudPickerFamily, cloudPickerReason } from "./cloudServed";
-import { includedFirst } from "./cloudV2Inference";
+import { includedFirst, useCloudInferenceDraft } from "./cloudV2Inference";
 import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from "./modelPickerLayout";
 import { focusRoute } from "../../ui/focusRoute";
 import { columnStatusNote, harnessStatus, railStatusNote } from "./harnessStatus";
@@ -503,7 +503,7 @@ type ModelRowProps = {
   /** The plan's included model: what it costs and its data tier, beside the name. */
   note?: string;
   /** Explicit action for a dual-route model. It must never be the row's default pick. */
-  paidAction?: { label: string; run(): void };
+  paidAction?: { label: string; run(): void; selected?: boolean };
   unavailable?: string;
   /** Why the row is disabled, its tooltip. */
   reason?: string;
@@ -581,13 +581,14 @@ const ModelRow = memo(function ModelRow({
         <Button
           bare
           type="button"
-          className={`h-6 max-w-[50%] flex-none truncate rounded-control border-0 bg-transparent px-1.5 text-detail text-muted hover:bg-hover hover:text-fg ${checked ? "mr-14" : "mr-8"}`}
+          className={`h-6 max-w-[50%] flex-none truncate rounded-control border-0 bg-transparent px-1.5 text-detail text-muted hover:bg-hover hover:text-fg ${paidAction.selected ? "text-fg font-medium" : ""} ${checked ? "mr-14" : "mr-8"}`}
           disabled={disabled}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") event.stopPropagation();
           }}
           title={paidAction.label}
           aria-label={paidAction.label}
+          aria-pressed={paidAction.selected}
           onClick={(event) => {
             event.stopPropagation();
             paidAction.run();
@@ -742,6 +743,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const sameCatalog = useSameRows(given.catalog);
   const { catalog: _given, ...rest } = given;
   const props: ModelPickerProps = { ...useStableProps(rest), catalog: sameCatalog as ModelPickerProps["catalog"] };
+  const draftMode = useCloudInferenceDraft(props.inferenceTarget);
   const {
     catalog,
     harness,
@@ -2453,6 +2455,9 @@ export function ModelPicker(given: ModelPickerProps) {
               }}
               menu={{
                 ...quick,
+                ...(props.inferenceTarget
+                  ? { draftModel: props.inferenceTarget.model, draftMode, draftFamily: props.inferenceEntry }
+                  : {}),
                 // The running session's Fast and levels are the harness being left's, not the switch's.
                 ...(currentCloudUnavailable || switchingTo ? { fast: undefined } : {}),
                 ...(quickEffort && !currentCloudUnavailable && !switchingTo
@@ -3034,7 +3039,12 @@ export function ModelPicker(given: ModelPickerProps) {
                         );
                       const ran = model.id === props.model && !!owner?.ids.includes(harness ?? "");
                       // The checked row is what the next message runs: a held pick, else the chat's model.
-                      const checked = held ? model.id === held.model && !!owner?.ids.includes(held.harness) : ran;
+                      const paidDraft =
+                        draftMode === "zdr" &&
+                        model.id === props.inferenceTarget?.model &&
+                        owner?.id === props.inferenceEntry &&
+                        !!(model.prepaidZdr || model.creditsRequired);
+                      const checked = paidDraft ? false : held ? model.id === held.model && !!owner?.ids.includes(held.harness) : ran;
                       const favorite = favorites.has(model.id);
                       return (
                         <ModelRow
@@ -3068,6 +3078,7 @@ export function ModelPicker(given: ModelPickerProps) {
                             ? {
                                 paidAction: {
                                   label: `${t("cloudLimit.useCredits")} · ${t("cloudIncluded.settings.billingTagZdr")}`,
+                                  selected: draftMode === "zdr" && model.id === props.inferenceTarget?.model,
                                   run: () => selectModel(model, true),
                                 },
                               }

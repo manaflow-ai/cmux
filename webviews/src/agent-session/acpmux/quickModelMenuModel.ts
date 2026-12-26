@@ -21,6 +21,10 @@ export type QuickMenu = {
   onModel(id: string): void;
   /** Hosted rows need their route even when there's no harness rail. Only the credits action sets the second argument. */
   onInferencePick?(model: QuickModel, useCredits?: true): void;
+  /** Exact unsent inference route selected in the parent picker. */
+  draftModel?: string;
+  draftMode?: "free" | "free_zdr" | "zdr";
+  draftFamily?: string;
   onModelEffort?(id: string, effort: string): void;
   /** Opt in to inline model/effort segments; omitted or false keeps the Effort submenu. */
   inlineEffort?: boolean;
