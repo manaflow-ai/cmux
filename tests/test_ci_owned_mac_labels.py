@@ -24,7 +24,8 @@ GUI = "needs a GUI session"
 _ROWS: dict[str, list[tuple[str, str]]] = {
     XCODE: [
         ('agent-brands.yml', 'swift-test'), ('cmux-next-base-autofix.yml', 'action-exports'), ('cmux-next-batch.yml', 'regen'),
-        ('cmux-next-car-guards.yml', 'mac'), ('cmux-next-perf-budgets.yml', 'blacksmith-mac'),
+        ('cmux-next-car-guards.yml', 'mac'), ('cmux-next-ios-kit-compile.yml', 'kit-compile'),
+        ('cmux-next-perf-budgets.yml', 'blacksmith-mac'),
         ('cmux-next-pr-autofix.yml', 'action-exports'), ('cmux-next-pr-pipeline-mac-batch.yml', 'mac'),
         ('cmux-next-shell-integration.yml', 'zsh-head-watch'), ('cmux-next-terminal.yml', 'rust-terminal'),
         ('cmux-next.yml', 'swift-test'), ('cmux-next.yml', 'daemon-test'), ('cmux-next.yml', 'generated-files'),
