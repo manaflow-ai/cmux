@@ -1,0 +1,148 @@
+{
+  "envs": [
+    [
+      "light",
+      "none"
+    ],
+    [
+      "dark",
+      "none"
+    ]
+  ],
+  "shots": [
+    {
+      "name": "unanswered-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-unanswered",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "unanswered-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-unanswered",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "option-selected-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-option-selected",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "hover": ".acpmux-question-row[data-row=\"1\"]"
+    },
+    {
+      "name": "option-selected-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-option-selected",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "hover": ".acpmux-question-row[data-row=\"1\"]"
+    },
+    {
+      "name": "custom-answer-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-custom-answer",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "custom-answer-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-custom-answer",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "answered-option-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-answered-option",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "answered-option-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-answered-option",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "answered-custom-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-answered-custom",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "answered-custom-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-answered-custom",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "expired-narrow",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-expired",
+      "width": 420,
+      "height": 440,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "expired-wide",
+      "entry": "agent-pane.question-card",
+      "variant": "codex-async-expired",
+      "width": 820,
+      "height": 400,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    }
+  ]
+}

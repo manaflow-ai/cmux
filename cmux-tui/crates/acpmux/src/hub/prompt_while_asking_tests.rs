@@ -114,3 +114,28 @@ async fn the_persons_prompt_answers_a_pending_question() {
     assert!(outcome.to_string().contains("go"), "{outcome}");
     assert!(!s.has_pending_permissions());
 }
+
+/// Codex's async question (cmux-codex-acp `async_questions.rs`): the agent never waits on it, so a
+/// new turn's prompt is not held behind it (cmux#86578). Two questions, so the person's words do
+/// not answer it; the agent expires it when the turn starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_turn_is_not_held_behind_an_async_question() {
+    let (hub, s) = chat().await;
+    let ask = json!({
+        "toolCall": {"toolCallId": "call_season", "kind": "other", "status": "pending",
+                     "title": "Questions: Which season? / Why?",
+                     "rawInput": {"questions": [
+                         {"id": "q0", "question": "Which season?", "isOther": true, "options": [{"label": "Summer"}]},
+                         {"id": "q1", "question": "Why?", "isOther": true, "options": null}]},
+                     "_meta": {"codexAppServer": {"question": true, "delivery": "async", "itemId": "call_season"}}},
+        "options": [
+            {"optionId": "answer", "name": "Answer", "kind": "allow_once"},
+            {"optionId": "skip", "name": "Skip", "kind": "reject_once"},
+        ],
+    });
+    let (_id, _rx) = pending(&s, ask);
+    assert!(s.has_pending_permissions() && !s.has_blocking_permissions());
+    let answer =
+        tokio::time::timeout(WAIT, send(&hub, &s, "hi", false)).await.unwrap().unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "end_turn", "{answer}");
+}

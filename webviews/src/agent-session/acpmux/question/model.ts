@@ -25,6 +25,9 @@ export type Source = {
   answerOption?: string;
   /// The permission option that declines the ask (`reject_once`).
   rejectOption?: string;
+  /// The agent goes on working while the ask waits (Codex's `request_user_input_async`, acpmux
+  /// hub/questions.rs `delivery: "async"`): it ends unanswered when a new message moves on.
+  async?: boolean;
 };
 
 /// Content shown beside the options while one is highlighted (a code sample, a layout sketch).
@@ -91,8 +94,10 @@ export type Answer = {
 /// or the chat closed or restarted) on an ask whose Skip would have sent the reject option instead.
 /// Absent when the record can't tell the two apart. `answeredInChat`: the person replied in their own
 /// words instead of picking (a typed prompt while it waited, or right after it was declined for one;
-/// direct.ts `answeredInChat`), so it was answered, only not on the card.
-export type CancelReason = "skipped" | "stopped" | "answeredInChat";
+/// direct.ts `answeredInChat`), so it was answered, only not on the card. `expired`: an async ask
+/// (`Source.async`) that ended with no answer and no Skip: a new message of the person's moved on
+/// (the agent withdrew it), the turn stopped, or the chat closed.
+export type CancelReason = "skipped" | "stopped" | "answeredInChat" | "expired";
 
 /// Where the ask stands. Only the owner moves it out of `pending`; clients render it.
 export type State =
@@ -212,7 +217,7 @@ export const questionSummary = (question: AgentQuestion): string => question.ite
 /// outcome (`question.outcome.*`) under the question.
 export const cancelledKey = (
   question: AgentQuestion,
-): "question.skipped" | "question.stopped" | "question.answeredInChat" | "question.cancelled" => {
+): "question.skipped" | "question.stopped" | "question.answeredInChat" | "question.expired" | "question.cancelled" => {
   const reason = question.state.kind === "cancelled" ? question.state.reason : undefined;
   return reason === "skipped"
     ? "question.skipped"
@@ -220,7 +225,9 @@ export const cancelledKey = (
       ? "question.stopped"
       : reason === "answeredInChat"
         ? "question.answeredInChat"
-        : "question.cancelled";
+        : reason === "expired"
+          ? "question.expired"
+          : "question.cancelled";
 };
 
 // MARK: Mapping a permission request (AgentQuestion+Permission.swift)
@@ -381,14 +388,18 @@ export function questionFromPermission(record: PermissionRecord): AgentQuestion 
     answerOption: options.find((option) => option.kind === "allow_once")?.id,
     rejectOption: options.find((option) => option.kind === "reject_once")?.id,
   };
+  const normalized = at(toolCall, "_meta/acpmux/question");
+  const isAsync =
+    string(field(normalized, "delivery")) === "async" ||
+    string(at(toolCall, "_meta/codexAppServer/delivery")) === "async" ||
+    undefined;
   const question = (harness: Harness, agentName: string | undefined, items: Item[]): AgentQuestion => ({
     id: permissionId,
-    source: compact({ harness, ...base, agentName }),
+    source: compact({ harness, ...base, agentName, async: isAsync }),
     items,
     state: { kind: "pending" },
   });
 
-  const normalized = at(toolCall, "_meta/acpmux/question");
   if (normalized !== undefined) {
     const items = normalizedItems(normalized);
     if (items && items.length > 0) {

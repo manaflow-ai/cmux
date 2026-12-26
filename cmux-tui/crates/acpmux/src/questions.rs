@@ -24,6 +24,12 @@ use crate::rpc::RpcError;
 use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
+/// Whether `request` is a question the agent does not wait on (Codex's
+/// `request_user_input_async`): a new prompt is not held behind it.
+pub(crate) fn is_async(request: &Value) -> bool {
+    question(request).is_some_and(|q| q["delivery"] == "async")
+}
+
 /// The normalized question of a request, when it carries one.
 pub(crate) fn question(request: &Value) -> Option<&Value> {
     request.pointer("/toolCall/_meta/acpmux/question").filter(|q| q["items"].is_array())
@@ -191,7 +197,12 @@ pub(crate) fn normalize(request: &mut Value, previews: PreviewFormat) {
         return;
     }
     let (harness, agent) = if codex { ("codex", "Codex") } else { ("claude", "Claude Code") };
-    let normalized = json!({"harness": harness, "agent": agent, "items": items});
+    let mut normalized = json!({"harness": harness, "agent": agent, "items": items});
+    // Codex's `request_user_input_async` (cmux-codex-acp `async_questions.rs`): the agent goes
+    // on working while it waits, and its answer goes to the agent as the person's message.
+    if tool.pointer("/_meta/codexAppServer/delivery").and_then(Value::as_str) == Some("async") {
+        normalized.set("delivery", json!("async"));
+    }
     let Some(tool) = request.get_mut("toolCall").and_then(Value::as_object_mut) else { return };
     let meta = tool.entry("_meta").or_insert_with(|| json!({}));
     if !meta.is_object() {
