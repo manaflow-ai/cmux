@@ -35,6 +35,7 @@ const base = `http://127.0.0.1:${server.address().port}/record.html`;
 const env = { ...process.env };
 delete env.DISPLAY;
 const browser = await chromium.launch({
+  channel: "chrome",
   env,
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--ozone-platform=headless"],
 });

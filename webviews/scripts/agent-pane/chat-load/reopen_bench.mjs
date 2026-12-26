@@ -326,7 +326,7 @@ function shim(config) {
   };
 }
 
-const browser = await pw.chromium.launch({ channel: "chrome" }).catch(() => pw.chromium.launch());
+const browser = await pw.chromium.launch({ channel: "chrome" });
 const consoleLines = [];
 const open = async (sessionId, extra = {}) => {
   const context = await browser.newContext({ bypassCSP: true, viewport: { width: 1100, height: 900 } });

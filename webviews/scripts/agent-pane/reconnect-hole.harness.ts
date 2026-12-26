@@ -178,7 +178,7 @@ const vite = await createServer({
   server: { port: 0, host: "127.0.0.1", strictPort: false },
   logLevel: "error",
 });
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, channel: "chrome" });
 const context = await browser.newContext({
   viewport: { width: 1200, height: 860 },
   ...(capture ? { recordVideo: { dir: capture, size: { width: 1200, height: 860 } } } : {}),

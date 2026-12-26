@@ -138,7 +138,7 @@ type Report = { entry: string; variant: string; type: string; text: string; find
 const reports: Report[] = [];
 let states = 0;
 let rowsSeen = 0;
-const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+const browser = await chromium.launch({ channel: "chrome" });
 try {
   const context = await browser.newContext({ viewport: { width: 760, height: 900 }, colorScheme: "dark" });
   const page = await context.newPage();

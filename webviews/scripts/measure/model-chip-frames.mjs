@@ -11,7 +11,7 @@ const vite = await createServer({
 });
 await vite.listen();
 const { port } = vite.httpServer.address();
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, channel: "chrome" });
 const sampler = () => {
   const frames = [];
   window.__mpoFrames = frames;

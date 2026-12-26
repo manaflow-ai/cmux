@@ -232,7 +232,7 @@ const percent = (value: number) => (Number.isNaN(value) ? "n/a" : `${(value * 10
 
 const started = performance.now();
 const results: StateResult[] = [];
-const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const state of states) {
     const name = `${state.id}:${state.variant}`;

@@ -120,20 +120,16 @@ function playwright(): any {
       // the next place
     }
   }
-  throw new Error("Playwright is not installed: (cd scripts/gallery-matrix && bun install --frozen-lockfile && bunx playwright install chromium)");
+  throw new Error("Playwright is not installed: (cd scripts/gallery-matrix && bun install --frozen-lockfile), and Chrome: scripts/ci/ensure-system-chrome.sh");
 }
 
 async function page(ctx: Ctx): Promise<any> {
   if (ctx.page) return ctx.page;
   const { chromium } = playwright();
-  const launch = async () => {
-    try {
-      return await chromium.launch({ headless: true });
-    } catch {
-      return await chromium.launch({ headless: true, channel: "chrome" });
-    }
-  };
-  const browser = await launch();
+  // The system Chrome (or the patched headless shell scripts/ci/ensure-system-chrome.sh fetched), never Playwright's
+  // bundled Chromium, which lags Chrome's security fixes (tests/test_playwright_system_chrome.py).
+  const shell = process.env.CMUX_CHROME_HEADLESS_SHELL;
+  const browser = await chromium.launch(shell ? { headless: true, executablePath: shell } : { headless: true, channel: "chrome" });
   const viewport = { width: 1280, height: 800 };
   let context = await browser.newContext({ viewport, recordVideo: { dir: path.join(ctx.out, "video"), size: viewport } });
   try {

@@ -21,7 +21,7 @@ import { settle } from "./ui-preview-settle.mjs";
 
 const require = createRequire(path.join(process.cwd(), "package.json"));
 const { chromium } = require("playwright");
-const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+const browser = await chromium.launch({ channel: "chrome" });
 
 // The frame at URL until it marks itself ready ("1"), within BOUND ms. A frame that marks "error" fails at once (its
 // message is the error). A page that has not marked anything after TRY ms is reloaded and waited on again: one loaded

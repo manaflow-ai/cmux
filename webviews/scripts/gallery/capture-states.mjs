@@ -56,7 +56,7 @@ const settle = (page) =>
   );
 
 let failures = 0;
-const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const shot of spec.shots) {
     const arms = Object.entries(shot.arms ?? { now: "" });

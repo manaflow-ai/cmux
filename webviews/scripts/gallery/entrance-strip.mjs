@@ -39,7 +39,7 @@ const record = () => {
     return animation;
   };
 };
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const variant of variants) {
     const query = new URLSearchParams({ entry, variant, colorScheme: "dark", width: "normal", frame: "component" });

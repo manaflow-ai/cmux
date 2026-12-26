@@ -285,7 +285,7 @@ async function main() {
   const address = server.httpServer.address();
   if (!address || typeof address === "string") throw new Error("gallery preview did not bind a TCP port");
   const baseUrl = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "chrome" });
   const walks = [];
   const started = Date.now();
   try {

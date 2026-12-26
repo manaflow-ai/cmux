@@ -83,7 +83,7 @@ const vite = await createServer({
 });
 await vite.listen();
 const port = (vite.httpServer!.address() as { port: number }).port;
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, channel: "chrome" });
 
 /** The pane's stage: drawn, its fonts loaded and the permission's diff painted (Pierre, in a shadow root). */
 async function settled(page: Page): Promise<void> {
