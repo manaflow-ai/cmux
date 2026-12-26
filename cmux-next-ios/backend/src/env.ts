@@ -85,6 +85,11 @@ export interface Env {
   readonly APNS_SANDBOX_KEY_ID?: string
   /** Comma-separated bundle ids a phone may register a push token for. */
   readonly APNS_TOPICS?: string
+  /**
+   * `1` turns on ringing a phone with a VoIP push (PROTOCOL.md "Ringing the phone"). Absent or anything else: off
+   * (the default), and nothing reads `mobile_voip_push_tokens`. Apply 0008_mobile_voip_push_tokens before setting it.
+   */
+  readonly VOIP_PUSH_ENABLED?: string
   /** FCM HTTP v1 Android sender. All three are required before FCM is enabled. */
   readonly FCM_PROJECT_ID?: string
   readonly FCM_CLIENT_EMAIL?: string

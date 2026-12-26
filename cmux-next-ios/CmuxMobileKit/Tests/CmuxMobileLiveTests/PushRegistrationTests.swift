@@ -51,6 +51,43 @@ struct PushRegistrationTests {
         #expect(server.preferences == changed)
     }
 
+    /// Calls from Chief off, then on again: the row goes, and the new token waits for that and registers.
+    @Test func aWithdrawnTokenIsDeletedAndANewOneRegisters() async {
+        let server = RegistrationServer()
+        let registration = makeRegistration(server)
+        registration.setPreferences(original)
+        registration.withdrawToken()
+        await registration.cleanup?.value
+        #expect(server.events == ["delete"], "an earlier launch may have registered")
+        registration.didRegister(deviceToken: Data([1, 2]))
+        await registration.task?.value
+        registration.withdrawToken()
+        registration.didRegister(deviceToken: Data([3, 4]))
+        await registration.task?.value
+        #expect(server.events == ["delete", "put", "delete", "put"])
+    }
+
+    /// Turned off while offline or before sign-in: the next launch's registration removes the row.
+    @Test func aWithdrawalTheServiceNeverHeardIsFinishedLater() async throws {
+        let suite = "push-withdrawal-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var deletes = 0
+        func launch() -> PushRegistration {
+            PushRegistration(topic: "test", register: { _ in }, delete: { _, _ in deletes += 1 },
+                             owedWithdrawalKey: "owed", defaults: defaults)
+        }
+        launch().withdrawToken()
+        #expect(deletes == 0)
+        let api = LiveAPI(baseURL: URL(fileURLWithPath: "/unused"), accessToken: { _ in "unused" })
+        for _ in 0 ..< 2 {
+            let registration = launch()
+            registration.attach(api: api, deviceID: "phone")
+            await registration.cleanup?.value
+        }
+        #expect(deletes == 1, "once, then settled")
+    }
+
     /// Chief's local alerts stand down only once the service has accepted a
     /// registration that includes `chief` (duplicate Chief notifications, 2026-10-30).
     @Test func receivesChiefPushesOnlyAfterAcceptedChiefRegistration() async {

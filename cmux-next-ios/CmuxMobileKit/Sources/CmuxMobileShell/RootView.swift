@@ -234,7 +234,13 @@ public struct RootView: View {
         }
         .task(id: auth.isResolved) {
             guard auth.isResolved, !launchFinished else { return }
-            if !auth.isSignedIn, !auth.isMock { AccountSignOut().settleLaunchSignedOut() }
+            if !auth.isSignedIn, !auth.isMock {
+                AccountSignOut().settleLaunchSignedOut()
+                #if DEBUG
+                // The session ended while the app was closed: calls are the next person's to turn on.
+                ChiefIncomingCalls.shared.signedOut()
+                #endif
+            }
             syncTeams()
             if destination == .welcome {
                 // Welcome draws the launch mark itself on its first frame and
@@ -612,6 +618,9 @@ public struct RootView: View {
         if !auth.isMock { PushActiveAccountMirror.shared.update(userID: nil) }
         // A live Chief call (even minimized) ends with the account; a call asked for while signed out is dropped.
         ChiefLiveCall.shared.signedOut()
+        #if DEBUG
+        ChiefIncomingCalls.shared.signedOut()
+        #endif
         ChiefCallLauncher.shared.cancelPending()
         AgentChatLauncher.shared.cancelPending()
         AgentSessionDirectory.shared.newChatDraft = nil
@@ -729,7 +738,9 @@ public struct RootView: View {
             // Withhold content before network sign-out can leave this device.
             // The marker lives independently of the pairing keys we retain.
             await PushActiveAccountMirror.shared.clearBeforeSignOut()
+            async let calls: Void = PushRegistration.voip.unregister()
             await PushRegistration.shared.unregister()
+            await calls
             // Screen Sharing: end the session on screen and sign this phone out of the device hub
             // while the account can still reach it (docs/device-hub/PROTOCOL.md, sign-out).
             await ScreenSharingService.current?.signOutBeforeSessionEnds()

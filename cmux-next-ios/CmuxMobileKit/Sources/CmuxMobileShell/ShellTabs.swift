@@ -343,6 +343,7 @@ private struct SettingsTabContent: View {
             directory: shell.deviceDirectory,
             sizing: shell.sizingService,
             callChief: { shell.callChief() },
+            incomingCalls: ChiefLiveCall.incomingSettings,
             screenSharing: shell.screenSharing,
             cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
                 machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })) },

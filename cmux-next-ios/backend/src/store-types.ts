@@ -96,6 +96,21 @@ export interface FcmRegistration {
   updatedAt: string
 }
 
+/** A phone that rings: its PushKit token, apart from its alert registration. */
+export interface VoipRegistration {
+  deviceId: string
+  /** The phone's build space, as its device row. */
+  space: string
+  ownerUserId: string
+  token: string
+  environment: PushEnvironment
+  /** The app's bundle id; the send adds `.voip`. */
+  topic: string
+  /** Mac device ids that never ring this phone. */
+  mutedMacs: Array<string>
+  updatedAt: string
+}
+
 /**
  * Every read and write names the caller's build space (PROTOCOL.md "Build spaces"): a row of another space is
  * never found, listed, changed or deleted. Device ids stay unique across spaces. The one exception is
@@ -131,14 +146,19 @@ export interface Store {
   deleteOwner(ownerUserId: string, scope: { space: string } | "all"): Promise<Array<Device>>
   setPush(p: Omit<PushRegistration, "updatedAt">): Promise<PushRegistration>
   setFcm(p: Omit<FcmRegistration, "updatedAt">): Promise<FcmRegistration>
+  setVoip(p: Omit<VoipRegistration, "updatedAt">): Promise<VoipRegistration>
   deletePush(space: string, deviceId: string): Promise<void>
   deleteFcm(space: string, deviceId: string): Promise<void>
+  deleteVoip(space: string, deviceId: string): Promise<void>
   /** Push registrations of the owner's phones in `space`. */
   listOwnerPush(space: string, ownerUserId: string): Promise<Array<PushRegistration>>
   listOwnerFcm(space: string, ownerUserId: string): Promise<Array<FcmRegistration>>
+  /** VoIP registrations of the owner's phones in `space`; none while ringing is off. */
+  listOwnerVoip(space: string, ownerUserId: string): Promise<Array<VoipRegistration>>
   /** Forget tokens of `space` that APNs reported as gone. */
   dropPushTokens(space: string, tokens: ReadonlyArray<string>): Promise<void>
   dropFcmTokens(space: string, tokens: ReadonlyArray<string>): Promise<void>
+  dropVoipTokens(space: string, tokens: ReadonlyArray<string>): Promise<void>
   getPrefs(space: string, userId: string, teamId: string): Promise<Prefs>
   /** Only the given fields change; `undefined` keeps the stored value. */
   putPrefs(space: string, userId: string, teamId: string, patch: Partial<Prefs>): Promise<Prefs>

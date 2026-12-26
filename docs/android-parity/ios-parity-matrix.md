@@ -263,6 +263,7 @@ Several comparisons still need more than the linked tests cover.
 | `chat-send-scrolled-up-no-abort` | AC-06 | `AgentComposerDeviceTest#sendFromHistoryReturnsToBottom` |
 | `chat-slow-history-loading` | AC-09 | `AgentKeptTest#firstFrameShowsCachedRowsWhileAttachIsSlowAndNeverClaimsOfflineWithCache AgentHistoryTest#attachStatusAndAnOlderPendingRequestAreAppliedBeforeItsDecision` |
 | `chief-bench-open-response-ends-with-the-commit` | RU-07 | `ChiefBenchDeviceTest#openResponseEndsAfterTheFrameContainingTheKeptTranscript` |
+| `chief-callkit` | CH-10 | Missing |
 | `chief-caption-before-video` | CH-07 | `ChiefMediaDeviceTest#captionPrecedesAttachment` |
 | `chief-composer-keyboard-relayout` | GE-09 | `ChiefComposerDeviceTest#chiefComposerKeyboardRelayoutKeepsControlsAndTranscript` |
 | `chief-composer-second-line` | CH-02 | `ChiefComposerDeviceTest#chiefComposerSecondLineKeepsFieldAndSendAction` |

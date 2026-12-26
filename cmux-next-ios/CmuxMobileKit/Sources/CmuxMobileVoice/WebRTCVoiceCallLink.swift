@@ -22,6 +22,8 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
     private let safetyIdentifier: String?
     private var peer: Peer?
     private var interruptionObserver: (any NSObjectProtocol)?
+    /// The phone's call system runs the audio session (``ChiefCallAudio``); this link only uses it.
+    private let systemCall: Bool
     private var speaker = true
     private var microphoneEnabled = true
     private var isClosed = false
@@ -29,10 +31,12 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
     /// - Parameters:
     ///   - apiKey: The user's key, read from the Keychain for this call only.
     ///   - safetyIdentifier: A hash of the cmux account.
-    public init(apiKey: String, safetyIdentifier: String?, api: RealtimeCallsAPI = RealtimeCallsAPI()) {
+    ///   - systemCall: The call runs in the phone's call system, which owns the audio session.
+    public init(apiKey: String, safetyIdentifier: String?, systemCall: Bool = false, api: RealtimeCallsAPI = RealtimeCallsAPI()) {
         (events, sink) = AsyncStream.makeStream(of: VoiceCallLinkEvent.self)
         self.apiKey = apiKey
         self.safetyIdentifier = safetyIdentifier
+        self.systemCall = systemCall
         self.api = api
     }
 
@@ -40,7 +44,7 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
         peer?.close()
         peer = nil
         guard !isClosed else { throw CancellationError() }
-        try configureAudioSession()
+        if !systemCall { try configureAudioSession() }
         let peer = try Peer(sink: sink)
         peer.setMicrophoneEnabled(microphoneEnabled)
         self.peer = peer
@@ -50,7 +54,8 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
         try await peer.waitUntilOpen()
         // Hung up while connecting: close() already ran; leave nothing behind.
         guard !isClosed else { throw CancellationError() }
-        observeInterruptions()
+        // In the phone's call system another call puts this one on hold (CXSetHeldCallAction).
+        if !systemCall { observeInterruptions() }
         log.info("chief call connected")
     }
 
@@ -65,6 +70,10 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
 
     public func setSpeakerOutput(_ speaker: Bool) {
         self.speaker = speaker
+        guard !systemCall else {
+            ChiefCallAudio.shared.choose(speaker: speaker)
+            return
+        }
         let session = RTCAudioSession.sharedInstance()
         session.lockForConfiguration()
         defer { session.unlockForConfiguration() }
@@ -79,6 +88,10 @@ public final class WebRTCVoiceCallLink: VoiceCallLink {
         peer = nil
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         interruptionObserver = nil
+        guard !systemCall else {
+            sink.finish()
+            return
+        }
         let session = RTCAudioSession.sharedInstance()
         session.lockForConfiguration()
         try? session.setActive(false)

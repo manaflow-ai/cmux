@@ -1,19 +1,19 @@
 import CmuxConversationCore
 public import CmuxMobileChief
-import CmuxMobileModel
+public import CmuxMobileModel
 public import CmuxMobileRealtime
 import Foundation
 
 /// Chief's tools on a live call, over what the app already holds: the
 /// called Chief's conversation, the workspaces and the Feed (``AppStore``).
-/// Nothing here reaches past what the user can see and do in the app; the
-/// one action, send_to_chief, is the composer's send.
+/// It reads, and it opens things on the phone; nothing here sends, answers,
+/// approves, closes, deletes or merges (``VoiceCallTool``).
 ///
 /// Scoped to the Chief the user called, and only it (Aziz 2026-11-05: a call
 /// to one Chief read and wrote the Cloud Chief, ``ChiefSources/primary``).
 /// The Cloud session is shared by every Cloud Chief of the account (Home
 /// switches it to the one opened), so the call also pins the called Chief's
-/// id: once the session shows another Chief, the call reads and sends nothing.
+/// id: once the session shows another Chief, the call reads nothing.
 @MainActor
 public final class ChiefCallToolbox: VoiceCallToolbox {
     private let chief: ChiefSession
@@ -26,14 +26,22 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
     private let store: AppStore
     private let userName: String?
 
-    public init(chief: ChiefSession, store: AppStore, userName: String?) {
+    private let navigator: ChiefCallNavigator?
+
+    public init(chief: ChiefSession, store: AppStore, userName: String?, navigator: ChiefCallNavigator? = nil) {
         self.chief = chief
         chiefID = chief.identity.chiefID
         macID = chief.runsInCloud ? nil : chief.macID
-        let name = chief.title ?? chief.identity.title
-        chiefName = name.isEmpty ? "Chief" : name
+        chiefName = Self.name(of: chief)
         self.store = store
         self.userName = userName
+        self.navigator = navigator
+    }
+
+    /// The name a call to `chief` shows.
+    static func name(of chief: ChiefSession) -> String {
+        let name = chief.title ?? chief.identity.title
+        return name.isEmpty ? "Chief" : name
     }
 
     /// The called Chief is still the one its session holds: the same Chief, and for a
@@ -52,7 +60,7 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
     private var outOfScope: VoiceCallToolResult {
         VoiceCallToolResult(object: [
             "error": "chief_closed",
-            "note": "This call is to \(chiefName), which is no longer open on this phone. Nothing was read or sent; tell the user to call \(chiefName) again.",
+            "note": "This call is to \(chiefName), which is no longer open on this phone. Nothing was read; tell the user to call \(chiefName) again.",
         ])
     }
 
@@ -66,31 +74,14 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
     /// Where Chief runs and whether a message reaches it now.
     private var status: String {
         if chief.runsInCloud {
-            return chief.isConnected ? "Runs in cmux Cloud and is connected." : "Runs in cmux Cloud; not connected right now, messages wait and send when it is."
+            return chief.isConnected ? "Runs in cmux Cloud and is connected." : "Runs in cmux Cloud; not connected right now, it answers when it is."
         }
         guard chief.isConnected else {
             let reason = chief.unavailableReason ?? "not connected"
-            return "Runs on the user's Mac; \(reason). Messages send when Chief connects."
+            return "Runs on the user's Mac; \(reason)."
         }
         let mac = chief.macName.map { "on \($0)" } ?? "on the user's Mac"
         return "Runs \(mac) and is connected\(chief.isWorking ? "; it is working on something now" : "")."
-    }
-
-    public func sendToChief(_ message: String) async -> VoiceCallToolResult {
-        guard isScoped else { return outOfScope }
-        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return VoiceCallToolResult(object: ["error": "empty message"]) }
-        let connected = chief.acceptsSendsNow && chief.isConnected
-        guard chief.send(ConversationComposeMessage(text: text), asksForAlerts: false) else {
-            return VoiceCallToolResult(
-                object: ["status": "not_sent", "note": "Chief isn't connected, so nothing was sent. Tell the user and offer to try again later."],
-                activity: String(localized: "Not sent to Chief: “\(text)”"))
-        }
-        return VoiceCallToolResult(
-            object: ["status": connected ? "sent" : "sending",
-                     "note": connected ? "Chief got the message; its reply will arrive as a system message."
-                         : "Chief is connecting; the message sends once it does."],
-            activity: String(localized: "Sent to Chief: “\(text)”"))
     }
 
     public func readChiefMessages(count: Int) -> VoiceCallToolResult {
@@ -109,6 +100,32 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
         let lines = attentionLines
         return VoiceCallToolResult(object: ["items": Array(lines.prefix(20)), "total": lines.count],
                                    activity: String(localized: "Checked what needs you"))
+    }
+
+    public func openWorkspace(named name: String) -> VoiceCallToolResult {
+        let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let navigator, !wanted.isEmpty else { return VoiceCallToolResult(object: ["error": "not_opened"]) }
+        let exact = store.workspaces.filter { $0.title.localizedCaseInsensitiveCompare(wanted) == .orderedSame }
+        let found = exact.isEmpty ? store.workspaces.filter { $0.title.localizedCaseInsensitiveContains(wanted) } : exact
+        guard found.count == 1, let workspace = found.first else {
+            return VoiceCallToolResult(object: found.isEmpty
+                ? ["error": "no such workspace", "note": "Use a name from list_workspaces."]
+                : ["error": "several match", "names": found.prefix(5).map(\.title), "note": "Ask which one."])
+        }
+        let waiting = workspace.tabs.first { $0.agentStatus == .waiting }
+        navigator.openWorkspace(workspace, waiting?.id)
+        return opened(workspace.title)
+    }
+
+    public func openScreen(_ screen: VoiceCallScreen) -> VoiceCallToolResult {
+        guard let navigator else { return VoiceCallToolResult(object: ["error": "not_opened"]) }
+        navigator.openScreen(screen)
+        return opened(LiveCallText.screen(screen))
+    }
+
+    private func opened(_ what: String) -> VoiceCallToolResult {
+        VoiceCallToolResult(object: ["status": "open on the phone; a locked phone shows it once unlocked"],
+                            activity: LiveCallText.opened(what))
     }
 
     // MARK: Lines
@@ -173,5 +190,18 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
                 return nil
             }
         }
+    }
+}
+
+/// How a call shows something on the phone; the signed-in shell's own navigation.
+public struct ChiefCallNavigator {
+    /// A workspace, at a tab when one is named.
+    public let openWorkspace: @MainActor (Workspace, String?) -> Void
+    public let openScreen: @MainActor (VoiceCallScreen) -> Void
+
+    public init(openWorkspace: @escaping @MainActor (Workspace, String?) -> Void,
+                openScreen: @escaping @MainActor (VoiceCallScreen) -> Void) {
+        self.openWorkspace = openWorkspace
+        self.openScreen = openScreen
     }
 }

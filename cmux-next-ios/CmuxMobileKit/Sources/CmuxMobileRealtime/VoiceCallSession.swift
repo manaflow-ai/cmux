@@ -80,6 +80,8 @@ public final class VoiceCallSession: Identifiable {
     @ObservationIgnored private let now: @Sendable () -> Date
     /// Called once when the call ends (the controller brings a minimized call's failure back).
     @ObservationIgnored public var onEnd: (@MainActor (VoiceCallFailure?) -> Void)?
+    /// Called once when the call connects.
+    @ObservationIgnored public var onLive: (@MainActor () -> Void)?
     @ObservationIgnored private var listener: Task<Void, Never>?
     /// A response is being generated (between `response.created` and `response.done`).
     @ObservationIgnored private var activeResponse = false
@@ -88,6 +90,9 @@ public final class VoiceCallSession: Identifiable {
     @ObservationIgnored private var requestedResponses = 0
     /// A response.create was refused because one was already running: ask again when it ends.
     @ObservationIgnored private var needsFollowUp = false
+    /// Chief has something to say once the call is off hold (the opening, a tool's result, an answer
+    /// the hold cut off).
+    @ObservationIgnored private var owesResponse = false
     private var responding: Bool { activeResponse || requestedResponses > 0 }
     /// Chief messages that arrived while the model was busy, spoken next.
     @ObservationIgnored private var pendingNotes: [String] = []
@@ -151,6 +156,11 @@ public final class VoiceCallSession: Identifiable {
         link.setMicrophoneEnabled(!isMuted && !onHold)
         phase = .live
         connectedAt = now()
+        onLive?()
+        if let opening = config.opening {
+            link.send(RealtimeClientEvent.systemNote(opening).data)
+            requestResponse()
+        }
     }
 
     /// The user hung up.
@@ -168,9 +178,35 @@ public final class VoiceCallSession: Identifiable {
         link.setMicrophoneEnabled(!muted && !onHold)
     }
 
+    /// The call is on hold (another call took over) or back. On hold the microphone is off and
+    /// Chief is quiet; what arrives meanwhile is said when the call comes back.
+    public func setHeld(_ held: Bool) {
+        guard held != onHold else { return }
+        if held {
+            // Cut off mid-answer: Chief says it when the call is back.
+            if isLive, chiefSpeaking || responding, !hangUpAfterSpeech { owesResponse = true }
+            interrupt()
+            // The microphone is off: nobody is heard, and nothing waits for them to finish.
+            userSpeaking = false
+        }
+        onHold = held
+        link.setMicrophoneEnabled(!isMuted && !held)
+        guard !held, isLive else { return }
+        let owed = owesResponse
+        let asked = requestedResponses
+        owesResponse = false
+        flushNotes()
+        if owed, requestedResponses == asked { requestResponse() }
+    }
+
     public func setSpeaker(_ speaker: Bool) {
         usesSpeaker = speaker
         link.setSpeakerOutput(speaker)
+    }
+
+    /// The sound moved to the speaker or off it on its own (AirPods, the system's Audio button).
+    public func speakerMoved(_ speaker: Bool) {
+        usesSpeaker = speaker
     }
 
     /// Stops Chief mid-sentence (a tap on Chief's avatar).
@@ -210,8 +246,7 @@ public final class VoiceCallSession: Identifiable {
             guard let event = RealtimeServerEvent(data: data) else { return }
             handle(event)
         case let .audioInterrupted(began):
-            onHold = began
-            link.setMicrophoneEnabled(!isMuted && !began)
+            setHeld(began)
         case .closed:
             if !hasEnded { finish(isLive ? .dropped : .network(String(localized: "The connection closed."))) }
         }
@@ -220,7 +255,7 @@ public final class VoiceCallSession: Identifiable {
     func handle(_ event: RealtimeServerEvent) {
         switch event {
         case let .speechStarted(itemID):
-            userSpeaking = true
+            userSpeaking = !onHold
             if let itemID { upsert(itemID, role: .you, append: "", final: false) }
         case .speechStopped:
             userSpeaking = false
@@ -235,6 +270,13 @@ public final class VoiceCallSession: Identifiable {
             requestedResponses = max(0, requestedResponses - 1)
             activeResponse = true
             chiefThinking = true
+            if onHold, isLive {
+                // The server answered what the person said just before the hold.
+                owesResponse = true
+                chiefThinking = false
+                link.send(RealtimeClientEvent.responseCancel.data)
+                link.send(RealtimeClientEvent.outputAudioClear.data)
+            }
         case let .assistantTranscriptDelta(itemID, delta):
             chiefThinking = false
             upsert(itemID, role: .chief, append: delta, final: false)
@@ -298,10 +340,6 @@ public final class VoiceCallSession: Identifiable {
             guard isLive else { return }
             let result: VoiceCallToolResult
             switch VoiceCallTool.Name(rawValue: call.name) {
-            case .sendToChief:
-                let message = call.argumentObject["message"] as? String ?? ""
-                result = await toolbox.sendToChief(message)
-                needsResponse = true
             case .readChiefMessages:
                 let count = (call.argumentObject["count"] as? Int).map { min(max($0, 1), 20) } ?? 6
                 result = toolbox.readChiefMessages(count: count)
@@ -311,6 +349,13 @@ public final class VoiceCallSession: Identifiable {
                 needsResponse = true
             case .listNeedsAttention:
                 result = toolbox.listNeedsAttention()
+                needsResponse = true
+            case .openWorkspace:
+                result = toolbox.openWorkspace(named: call.argumentObject["name"] as? String ?? "")
+                needsResponse = true
+            case .openScreen:
+                let screen = (call.argumentObject["screen"] as? String).flatMap(VoiceCallScreen.init(rawValue:))
+                result = screen.map(toolbox.openScreen) ?? VoiceCallToolResult(object: ["error": "no such screen"])
                 needsResponse = true
             case .endCall:
                 hangUpAfterSpeech = true
@@ -335,13 +380,19 @@ public final class VoiceCallSession: Identifiable {
     }
 
     private func requestResponse() {
+        // Nobody would hear it: Chief answers when the call comes back.
+        guard !onHold else {
+            owesResponse = true
+            chiefThinking = false
+            return
+        }
         link.send(RealtimeClientEvent.responseCreate.data)
         requestedResponses += 1
         chiefThinking = true
     }
 
     private func flushNotes() {
-        guard isLive, !responding, !userSpeaking, !pendingNotes.isEmpty else { return }
+        guard isLive, !onHold, !responding, !userSpeaking, !pendingNotes.isEmpty else { return }
         let notes = pendingNotes
         pendingNotes.removeAll()
         for note in notes {
