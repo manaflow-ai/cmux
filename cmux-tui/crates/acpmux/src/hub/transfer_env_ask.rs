@@ -65,8 +65,15 @@ impl Hub {
             ));
         }
         let row = exact.or_else(|| {
+            // Removed aliases lose their family before the health cache refreshes.
+            let antigravity = agent == "antigravity"
+                || cfg
+                    .harnesses
+                    .get(harness)
+                    .is_some_and(|p| crate::config::base_agent(harness, p) == "antigravity");
             rows.iter().find(|r| {
                 crate::config::name_agent(&r.id) == agent
+                    && (!antigravity || cfg.harnesses.contains_key(&r.id))
                     && configured_numbered_profile(cfg, &r.id).is_none()
             })
         });

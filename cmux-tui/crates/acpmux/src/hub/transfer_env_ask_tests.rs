@@ -195,6 +195,10 @@ async fn check_numbered_move(mine: &str) -> Result<(), Box<dyn std::error::Error
     assert!(hub.receive_admission(&manifest, None, None, false).await.is_err());
     hub.config.write().await.unavailable.remove(mine);
     hub.config.write().await.harnesses.remove(mine);
+    // The health snapshot still contains the removed profile until the next check.
+    let answer =
+        hub.transfer_preflight(&json!({"manifest": default})).await.map_err(|e| e.message)?;
+    assert!(answer.get("auth").is_none(), "borrowed health from removed {mine}");
     let err = hub.transfer_preflight(&params).await.unwrap_err();
     assert!(err.message.starts_with("transfer.harness:"), "{}", err.message);
     assert!(err.message.contains(mine));
