@@ -199,10 +199,10 @@ test("both turns end before Cloud's answer to the prompt is there", async () => 
     async () => {
       expect((await c.send("two")).stopReason).toBe("end_turn");
       expect(said).toBe("oneothertwo");
-      expect((await c.send("three")).stopReason).toBe("end_turn");
-      expect(said).toBe("oneothertwothree");
     },
   );
+  expect((await c.send("three")).stopReason).toBe("end_turn");
+  expect(said).toBe("oneothertwothree");
 }, 60_000);
 
 /** A steer sent while the prompt's turn runs, and Cloud's answer to the prompt held back until `held` says so. */
