@@ -52,11 +52,11 @@ def resolve(workers, targets="rd,webrtc"):
 GRANTED = ["measure", "gui-session-v1", "cores-12", "screen-eval-granted"]
 
 
-def run_until_submit(workers, targets):
-    """The eval step's shell from the empty-worker resolver to its submit, against a client that lists `workers`
+def run_until_submit(workers, targets, *, fail_filtered=False, status=0, worker=""):
+    """The eval step's shell from checking the named worker to its submit, against a client that lists `workers`
     (None: the list cannot be read). Returns (exit code, output, whether it went on to a Mac)."""
     text = WORKFLOW.read_text()
-    start = text.index('          if [ -z "$WORKER" ]; then\n            WORKER=$(')
+    start = text.index('          if [ -n "$WORKER" ]; then\n')
     end = text.index("          target=()\n", start)
     # GitHub strips the block scalar's own 10 spaces; the python bodies inside rely on it.
     body = "\n".join(line[10:] if line.startswith(" " * 10) else line for line in text[start:end].splitlines())
@@ -67,12 +67,20 @@ def run_until_submit(workers, targets):
             client.write_text("#!/bin/bash\nexit 3\n")
         else:
             listing.write_text(json.dumps(workers))
-            client.write_text(f'#!/bin/bash\ncat "{listing}"\n')
+            filtered = Path(tmp) / "gui.json"
+            gui = workers
+            if isinstance(workers, dict):
+                gui = {k: w for k, w in workers.items() if isinstance(w, dict)
+                       and isinstance(w.get("labels"), (str, list)) and "gui-session-v1" in w["labels"]}
+            filtered.write_text(json.dumps(gui))
+            lookup = "exit 3" if fail_filtered else f'cat "{filtered}"'
+            client.write_text(f'#!/bin/bash\nif [[ "$*" == *"--label"* ]]; then {lookup}; '
+                              f'else cat "{listing}"; fi\nexit {status}\n')
         client.chmod(0o755)
         summary = Path(tmp) / "summary"
-        script = f'set -uo pipefail\nclient="{client}"; WORKER=""; TARGETS="{targets}"\n{body}\necho "GOES ON"\n'
+        script = f'set -uo pipefail\nclient="{client}"; TARGETS="{targets}"\n{body}\necho "GOES ON"\n'
         done = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                              env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)})
+                              env={**os.environ, "WORKER": worker, "GITHUB_STEP_SUMMARY": str(summary)})
         said = summary.read_text() if summary.exists() else ""
         return done.returncode, done.stdout + said, "GOES ON" in done.stdout
 
@@ -95,6 +103,58 @@ class NoMacForTheIPhoneViewer(unittest.TestCase):
     def test_an_unreadable_worker_list_is_no_proof_of_no_mac(self):
         for workers in (None, {}):
             self.assertTrue(run_until_submit(workers, "iphone-sim")[2], workers)
+
+    def test_filtered_lookup_failure_cannot_hide_an_eligible_mac(self):
+        code, said, went_on = run_until_submit(self.PHONE_MAC, "iphone-sim", fail_filtered=True)
+        self.assertEqual((code, went_on), (0, True), said)
+        self.assertIn("mac-b", said)
+
+    def test_only_a_successful_worker_map_can_establish_no_mac(self):
+        for workers, status in ((self.MAC, 3), (["invalid"], 0)):
+            with self.subTest(workers=workers, status=status):
+                self.assertTrue(run_until_submit(workers, "iphone-sim", status=status)[2])
+
+    def assert_submit_fallback(self, workers, worker=""):
+        code, said, went_on = run_until_submit(workers, "iphone-sim", worker=worker)
+        self.assertEqual((code, went_on), (0, True), said)
+        self.assertNotIn("no verdict", said)
+        self.assertEqual(said, run_until_submit(None, "iphone-sim", worker=worker)[1])
+
+    def test_an_error_object_is_not_a_worker_list(self):
+        self.assert_submit_fallback({"error": {"code": "unavailable"}})
+
+    def test_malformed_online_records_keep_the_submit_fallback(self):
+        self.assert_submit_fallback({"": {"labels": GRANTED}})
+        self.assert_submit_fallback({"mac-a": {"state": None, "labels": GRANTED}})
+        self.assert_submit_fallback({"mac-a": {"pool": ["invalid"], "labels": GRANTED}})
+
+    def test_every_worker_needs_a_list_of_string_labels(self):
+        for row in ({"state": "online"}, {"labels": None}, {"labels": 1}, {"labels": ["measure", 12]}, None):
+            with self.subTest(row=row):
+                self.assert_submit_fallback({"mac-a": row})
+                self.assert_submit_fallback({**self.MAC, "mac-b": row})
+
+    def test_a_string_cannot_supply_labels_by_substring(self):
+        workers = {"mac-a": {"labels": " ".join(GRANTED + ["simulator"])}}
+        for worker in ("", "mac-a"):
+            with self.subTest(worker=worker):
+                self.assert_submit_fallback(workers, worker=worker)
+
+    def test_offline_and_reserved_workers_do_not_hide_an_eligible_mac(self):
+        labels = GRANTED + ["simulator"]
+        workers = {"mac-1": {"state": "offline", "labels": labels},
+                   "mac-2": {"pool": "reserved", "labels": labels}, **self.PHONE_MAC}
+        self.assertEqual(resolve(workers, "iphone-sim"), "mac-b")
+
+    def test_a_valid_named_worker_keeps_its_pin(self):
+        code, said, went_on = run_until_submit(self.PHONE_MAC, "iphone-sim", worker="mac-b")
+        self.assertEqual((code, went_on), (0, True), said)
+        self.assertNotIn("resolving a granted worker", said)
+        self.assertNotIn("resolved the granted worker", said)
+
+    def test_a_simulator_without_a_gui_session_is_ineligible(self):
+        workers = {"mac-c": {"labels": ["simulator", "measure", "cores-12", "screen-eval-granted"]}}
+        self.assertFalse(run_until_submit(workers, "iphone-sim")[2])
 
     def test_a_run_with_rd_keeps_its_budget_gate(self):
         self.assertTrue(run_until_submit(self.MAC, "rd,iphone-sim")[2])

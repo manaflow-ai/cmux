@@ -210,28 +210,43 @@ jobs:
           except ValueError:
               sys.exit(0)
           iphone = ",iphone-sim," in "," + sys.argv[2] + ","
-          w = rows.get(sys.argv[1])
-          if (w and w.get("state", "online") == "online" and not w.get("pool")
+          w = rows.get(sys.argv[1]) if isinstance(rows, dict) else None
+          if (isinstance(w, dict) and w.get("state", "online") == "online" and not w.get("pool")
                   and not w.get("claim_paused")):
-              labels = w.get("labels", [])
-              if ("measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
+              labels = w.get("labels")
+              if (isinstance(labels, list) and all(isinstance(label, str) for label in labels)
+                      and "measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels)):
                   print(sys.argv[1])
           ' "$named" "$TARGETS" || true)
             [ -n "$WORKER" ] || echo "::warning title=screen stream eval::named worker $named is offline, paused or lacks the labels for targets $TARGETS; resolving a granted worker instead"
           fi
           if [ -z "$WORKER" ]; then
-            WORKER=$("$client" workers --online --label gui-session-v1 2>/dev/null | python3 -I -c '
+            if WORKER=$("$client" workers --online 2>/dev/null | python3 -I -c '
           import json, sys
           try:
               rows, _ = json.JSONDecoder().raw_decode(sys.stdin.read())
           except ValueError:
-              sys.exit(0)
-          iphone = ",iphone-sim," in "," + sys.argv[1] + ","
+              sys.exit(1)
+          # An error envelope or one incomplete worker makes the whole snapshot inconclusive.
+          if not isinstance(rows, dict) or not rows:
+              sys.exit(1)
+          for name, w in rows.items():
+              if not name.strip() or not isinstance(w, dict):
+                  sys.exit(1)
+              if not isinstance(w.get("state", "online"), str):
+                  sys.exit(1)
+              if w.get("pool") is not None and not isinstance(w["pool"], str):
+                  sys.exit(1)
+              labels = w.get("labels")
+              if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
+                  sys.exit(1)
+          iphone = "iphone-sim" in sys.argv[1].replace(" ", "").split(",")
           def ok(w):
-              labels = w.get("labels", [])
+              labels = w["labels"]
               return (w.get("state", "online") == "online" and not w.get("pool")
-                      and "measure" in labels and "screen-eval-granted" in labels and "cores-12" in labels
+                      and "gui-session-v1" in labels and "measure" in labels
+                      and "screen-eval-granted" in labels and "cores-12" in labels
                       and (not iphone or "simulator" in labels))
           def load(w):
               t = w.get("telemetry") or {}
@@ -246,15 +261,16 @@ jobs:
           names = sorted((n for n, w in rows.items() if ok(w)),
                          key=lambda n: ("bench" in rows[n].get("labels", []), bool(rows[n].get("claim_paused")), load(rows[n]), n))
           print(names[0] if names else "")
-          ' "$TARGETS" || true)
-            # The iPhone viewer run with no online Mac that has every label it needs: there is nothing to measure it
-            # on, so say it and end with no verdict (red every day from 2026-12-12 to 2026-12-26). Only when the worker
-            # list was read: no answer is no proof of no Mac. A run with rd keeps its fail-by-default budget gate.
-            if [ -z "$WORKER" ] && [[ ",${TARGETS// /}," == *",iphone-sim,"* && ",${TARGETS// /}," != *",rd,"* ]] \
-              && "$client" workers --online 2>/dev/null | python3 -I -c 'import json, sys; sys.exit(0 if json.JSONDecoder().raw_decode(sys.stdin.read())[0] else 1)' 2>/dev/null; then
-              echo "::warning title=screen stream eval::not measured: no online Mac has every label for targets $TARGETS"
-              echo "Not measured, no verdict: no online Mac has every label for targets $TARGETS." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+          ' "$TARGETS"); then
+              # Decide from the same online list that selected the worker. A failed lookup keeps the
+              # normal submit path, and a run with rd keeps its fail-by-default budget gate.
+              if [ -z "$WORKER" ] && [[ ",${TARGETS// /}," == *",iphone-sim,"* && ",${TARGETS// /}," != *",rd,"* ]]; then
+                echo "::warning title=screen stream eval::not measured: no online Mac has every label for targets $TARGETS"
+                echo "Not measured, no verdict: no online Mac has every label for targets $TARGETS." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              WORKER=""
             fi
             [ -n "$WORKER" ] || WORKER=cmux20-bench
             echo "screen-stream-eval: no worker named; resolved the granted worker $WORKER"
