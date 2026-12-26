@@ -59,6 +59,8 @@ class SidebarItemRowView: NSView {
     var isPinned: (() -> Bool?)?
     var onUnpin: (() -> Void)?
     var hoverUnpin: SidebarIconButton?
+    /// A pinned workspace's filled pin at rest, in its Unpin's slot (`layoutRestingPin`).
+    let restingPin = DecorativeImageView()
     var pinToggle: SidebarPinToggle? // the leading pin's own Unpin (`SidebarItemRowView+PinToggle`)
     /// A double-click on a pinned workspace's row renames it in place (`SidebarItemRowView+Rename`).
     var onRename: (() -> Void)?

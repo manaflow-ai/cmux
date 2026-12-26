@@ -113,6 +113,20 @@ import Testing
         }
     }
 
+    /// A pinned tile at rest shows its filled pin on the trailing side, in its Unpin's slot (Lawrence 2026-11-28: "i dont
+    /// see pinned icon for pinned workspaces anymore"; Leo: "put it in the same spot as the unpin button").
+    @Test func aPinnedTileShowsItsPinWhereUnpinGoes() throws {
+        let harness = SidebarHomePinnedDragHarness()
+        defer { harness.close() }
+        for pin in SidebarHomePinnedDragHarness.pins {
+            let row = try harness.item(pin.id)
+            guard row.isPinned?() == true else { continue }
+            row.layoutSubtreeIfNeeded()
+            #expect(!row.restingPin.isHidden, "\(row.titleText): a pinned tile at rest shows no pin")
+            #expect(row.restingPin.frame.midX > row.bounds.midX, "\(row.titleText): the pin is not on the trailing side")
+        }
+    }
+
     /// A pinned group's header draws its pin before its name (#63247), and its name starts after it.
     @Test func aPinnedGroupHeaderLeadsWithItsPin() throws {
         _ = NSApplication.shared
