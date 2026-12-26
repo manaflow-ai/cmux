@@ -22,6 +22,12 @@ before installation. Its `state` is one of:
 | `paired` | `host`, `team`, `user`, `install` | A pushed approval was saved locally |
 | `network_pending` | The paired IDs and public `network` locator | Approval reserved a network identity; registration needs confirmation |
 
+The result of `cmux server pair` also has `machine`: whether this computer joined the
+team's machines, which is what lets other devices reach it. `{"state":"joined", ...}`, or
+`{"state":"failed","code":"server.pair.machine_join_*"}` when the approval stands but the
+join did not work. Only a joined machine is called paired in the text a person reads;
+otherwise it says why and what to do next.
+
 These states describe enrollment. Transport reachability and serving roles have
 their own health. An enrollment record is not an execution grant.
 

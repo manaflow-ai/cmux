@@ -39,6 +39,12 @@ fn acpmux() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("acpmux"))
 }
 
+/// No acpmux beside this binary or on PATH.
+pub(crate) const NO_ACPMUX: &str = "server.pair.machine_join_no_acpmux";
+pub(crate) const TIMEOUT: &str = "server.pair.machine_join_timeout";
+/// The approval pushed no join token, and this machine holds no credential from an earlier join.
+pub(crate) const MISSING: &str = "server.pair.machine_join_missing";
+
 /// What the result's `machine` field says when nothing could be joined.
 pub fn failed(code: &str) -> Value {
     json!({"state":"failed","code":code})
@@ -107,7 +113,7 @@ fn run(args: &[&str], stdin: Option<&str>) -> Result<Answer, &'static str> {
         .stdout(Stdio::piped())
         .stderr(stderr.as_ref().map_or_else(Stdio::null, StderrFile::stdio))
         .spawn()
-        .map_err(|_| "server.pair.machine_join_no_acpmux")?;
+        .map_err(|_| NO_ACPMUX)?;
     if let Some(text) = stdin {
         let mut pipe = child.stdin.take().ok_or("server.pair.machine_join_failed")?;
         let written = pipe.write_all(text.as_bytes()).and_then(|()| pipe.write_all(b"\n"));
@@ -129,7 +135,7 @@ fn run(args: &[&str], stdin: Option<&str>) -> Result<Answer, &'static str> {
                 // Our own child only.
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("server.pair.machine_join_timeout");
+                return Err(TIMEOUT);
             }
         }
     };
@@ -202,6 +208,33 @@ pub fn redeem(join: &MachineJoin, api: &str, name: &str) -> Value {
         }
         Err(code) => failed(code),
     }
+}
+
+/// The `machine` field when the result carried no join token (this machine was paired before, or the
+/// backend sent none): what acpmux's own record says, so nobody reads "paired" about a machine that
+/// nothing can reach.
+pub fn recorded(api: &str) -> Value {
+    let Some(hub) = platform_for(api) else {
+        return failed("server.pair.machine_join_unknown_api");
+    };
+    match run(&["host", "join", "--status", "--hub", hub, "--json"], None) {
+        Ok(answer) => from_status(&answer.value, hub),
+        Err(NO_ACPMUX) => failed(NO_ACPMUX),
+        Err(_) => failed(MISSING),
+    }
+}
+
+/// Joined means a live credential for `hub` that is this machine's own.
+fn from_status(status: &Value, hub: &str) -> Value {
+    let is = |key: &str| status.get(key).and_then(Value::as_bool) == Some(true);
+    let same_hub = status
+        .get("hubOrigin")
+        .and_then(Value::as_str)
+        .is_some_and(|origin| origin.trim_end_matches('/') == hub.trim_end_matches('/'));
+    if !is("credentialPresent") || is("revoked") || is("cloned") || !same_hub {
+        return failed(MISSING);
+    }
+    json!({"state":"joined","already_joined":true,"machine_id":status.get("machineId"),"team":status.get("teamId")})
 }
 
 #[cfg(test)]
