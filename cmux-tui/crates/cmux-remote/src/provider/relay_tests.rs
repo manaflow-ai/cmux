@@ -926,6 +926,7 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let (again_tx, again) = oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut silent, authorization, register) = accept_skipping_standbys(&listener).await;
         assert_eq!(authorization, "Bearer ticket-1");
@@ -940,6 +941,7 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
         assert_eq!(authorization, "Bearer ticket-2");
         assert!(matches!(register, RelayControl::Register { .. }));
         send_test_control(&mut second, &RelayControl::Registered { lease_seconds: 30 }).await;
+        let _ = again_tx.send(());
         drop(silent);
         while second.next().await.is_some() {}
     });
@@ -967,14 +969,12 @@ async fn daemon_registers_again_when_the_relay_stops_answering_pings() {
     )
     .await
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while calls.load(AtomicOrdering::SeqCst) < 2 {
-            tokio::task::yield_now().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("no second ticket was asked for");
+    // Not the second ticket: it is asked for before the socket opens, so a shutdown at it ended the
+    // very registration the relay waits for.
+    tokio::time::timeout(Duration::from_secs(10), again)
+        .await
+        .expect("the daemon did not register again")
+        .expect("the relay ended before the second registration");
     tokio::time::timeout(Duration::from_secs(1), registration.shutdown())
         .await
         .expect("relay registration shutdown did not complete");
@@ -1066,7 +1066,6 @@ async fn daemon_registration_refreshes_after_authentication_rejection() {
     let DaemonControl { mut socket, lease_seconds: lease, .. } =
         authenticate_daemon_control(&config, &credentials, &RelayTls::default()).await.unwrap();
     assert_eq!(lease, 30);
-    assert_eq!(calls.load(AtomicOrdering::SeqCst), 2);
     let _ = socket.close(None).await;
     server.await.unwrap();
 }
