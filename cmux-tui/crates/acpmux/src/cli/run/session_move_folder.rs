@@ -478,3 +478,7 @@ async fn in_git(dir: &Path) -> bool {
         // No git here, or no folder: nothing to pack as a plain folder.
         .map_or(true, |s| s.success())
 }
+
+#[cfg(all(test, unix))]
+#[path = "session_move_folder_tests.rs"]
+mod tests;

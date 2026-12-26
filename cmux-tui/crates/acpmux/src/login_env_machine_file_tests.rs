@@ -352,7 +352,27 @@ fn stamp_changes_for_delivery_rotation_and_revocation() {
 fn every_provider_key_is_an_ai_credential_to_the_policy() {
     let logins = crate::agent::foreign_login::LOGIN_ENV_OWNERS.iter().map(|login| login.key);
     let keys = super::PROVIDER_KEYS.into_iter().chain(logins);
-    for key in keys.filter(|key| key.ends_with("_KEY") || key.ends_with("_TOKEN")) {
-        assert!(cmux_config::managed::credentials::is_ai_credential(key), "{key}");
-    }
+    // Sign-ins read by one harness's own code (`harness_health/agent_files.rs`,
+    // `cli/machine_auth.rs`, `agent_credentials.rs`, `byo_endpoint.rs`), in no shared list.
+    let own = [
+        "ANTHROPIC_OAUTH_TOKEN",
+        "ANTHROPIC_TOKEN",
+        "CHATGPT_ACCESS_TOKEN",
+        "CMUX_CLAUDE_TEAM_API_KEY",
+        "CODEX_ACCESS_TOKEN",
+        "CURSOR_API_KEY",
+        "CURSOR_AUTH_TOKEN",
+        "GROK_API_KEY",
+        "GROK_BUILD_API_KEY",
+        "KIRO_API_KEY",
+        "MUSE_API_KEY",
+        "PRIME_API_KEY",
+        crate::agent_credentials::COPILOT_TOKEN,
+        crate::agent_credentials::GROK_PLAN_TOKEN,
+        crate::byo_endpoint::OPENAI_KEY_ENV,
+    ];
+    let keys = keys.filter(|key| key.ends_with("_KEY") || key.ends_with("_TOKEN")).chain(own);
+    let missing: Vec<_> =
+        keys.filter(|key| !cmux_config::managed::credentials::is_ai_credential(key)).collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }
