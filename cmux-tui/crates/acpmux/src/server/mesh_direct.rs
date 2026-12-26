@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::hub::Hub;
-use crate::mesh::OutMessage;
+use crate::mesh::{OutMessage, TARGET_ONLY};
 use crate::rpc::RpcError;
 
 /// The method B's machine call service answers for a direct copy (`machine_call_service::METHODS`).
@@ -147,6 +147,13 @@ pub(crate) async fn run_from(
     if hub.mesh_book_machine_settled(from).await.is_none() {
         return Err(refused(UNLISTED, "that machine's hub book does not list the sending machine"));
     }
+    if hub.mesh_target_only(from) {
+        // Its text through the hub arrives as information; here nothing would say so.
+        return Err(refused(
+            TARGET_ONLY,
+            "the sending machine is target only; send through the hub",
+        ));
+    }
     let post = params
         .get("message")
         .cloned()
@@ -190,7 +197,7 @@ pub(crate) fn outcome(
             let why = format!("{host}: {}", error.message);
             match code {
                 Some(REFUSED) => Direct::Refused(why),
-                Some(OFF | UNLISTED | BAD_REQUEST) => Direct::NotRun(why),
+                Some(OFF | UNLISTED | BAD_REQUEST | TARGET_ONLY) => Direct::NotRun(why),
                 // A build there with no direct send: nothing ran.
                 _ if error.code == RpcError::method_not_found(METHOD).code => Direct::NotRun(why),
                 _ => Direct::Maybe(why),

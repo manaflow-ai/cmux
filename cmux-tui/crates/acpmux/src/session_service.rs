@@ -9,7 +9,8 @@
 //! grants it. The first circuit refused for it records an ask (`refusal.json`, with the asking
 //! machine's host), which the app on this machine shows as its one consent card; Allow grants it
 //! (`_acpmux/machine_consent_set`, the person's connection only), Not now answers it, and either
-//! answer means no new ask. A later Off revokes it; a circuit already open stays until it ends.
+//! answer means no new ask. A later Off revokes it, and within about a second ends the circuits
+//! already open (`hub_carrier_live.rs`).
 //! The grant names the account it was given for: once this machine is joined as another account,
 //! nothing is granted and the person is asked again.
 //!
@@ -257,6 +258,17 @@ impl SessionGate for ConfiguredSessionGate {
         })
         .await
         .unwrap_or_else(|_| Err(ServiceRefusal::new(CONSENT_REQUIRED, "consent unreadable")))
+    }
+
+    async fn still_admits(&self) -> bool {
+        tokio::task::spawn_blocking(|| {
+            let consent = crate::cloud_join::consent_status_for(&json!({}));
+            let account = crate::cloud_join::machine_user_id();
+            let joined_elsewhere = crate::machine_record::joined_from_another_device();
+            decide(&consent, account.as_deref(), joined_elsewhere) == Decision::Admit
+        })
+        .await
+        .unwrap_or(false)
     }
 }
 

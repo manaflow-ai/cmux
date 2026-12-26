@@ -220,7 +220,7 @@ export const mockDevicesJoin: DevicesJoinState = {
     {
       surface: "signedInMachines",
       title: "Your other Macs",
-      help: "Your other Macs signed in to this account can open workspaces and terminals here",
+      help: "Your other Macs signed in to this account can open workspaces and terminals here. When you turn this off, their connections end. Programs they started in a terminal continue to run.",
       keywords: ["other macs", "open workspaces", "remote workspaces", "same account"],
       on: false,
     },

@@ -41,6 +41,7 @@ async fn a_handle_the_hub_lists_is_sent_to_by_id() {
             handle: Some("Mango".into()),
             ..Default::default()
         }],
+        asleep: None,
     };
     hub.apply_mesh_book(book, "person-1", Some("d-a"));
     for key in ["machine-b/Mango", "Mango"] {
@@ -226,6 +227,7 @@ async fn a_bare_id_live_here_is_prompted_here_though_the_hub_still_lists_it_away
             handle: Some("Quince".into()),
             ..Default::default()
         }],
+        asleep: None,
     };
     hub.apply_mesh_book(book, "person-1", Some("d-a"));
     let read = |key: &str| super::super::mesh_relay::read::hub_prompt_target(&hub, key);
@@ -270,6 +272,7 @@ async fn a_bare_session_id_goes_to_the_hub_as_that_id() {
             state: "running".into(),
             ..Default::default()
         }],
+        asleep: None,
     };
     hub.apply_mesh_book(book, "person-1", Some("d-a"));
     let to = recipient_in(&hub, id);

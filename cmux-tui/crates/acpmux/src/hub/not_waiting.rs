@@ -1,6 +1,8 @@
 //! [`NotWaiting`]: the statuses [`super::Hub::set_status`] writes (all but Waiting).
 
-use crate::store::SessionStatus;
+use super::is_question;
+use crate::store::{SessionStatus, WaitReason};
+use serde_json::Value;
 
 /// A status [`super::Hub::set_status`] writes: every [`SessionStatus`] but Waiting, which only
 /// [`super::Hub::set_waiting`] writes, with its [`crate::store::WaitReason`]. A type of its
@@ -37,5 +39,13 @@ impl NotWaiting {
             SessionStatus::Closed => Self::Closed,
             SessionStatus::Waiting => return None,
         })
+    }
+}
+
+impl WaitReason {
+    /// What a chat asked `request` (a permission request) waits for: a question when it carries
+    /// one, else a permission.
+    pub(crate) fn of_request(request: &Value) -> Self {
+        if is_question(request) { Self::Question } else { Self::Permission }
     }
 }

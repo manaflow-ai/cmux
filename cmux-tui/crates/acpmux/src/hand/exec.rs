@@ -33,6 +33,20 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(mut r: R) -> (String, bool) {
     (String::from_utf8_lossy(&buf).into_owned(), cut)
 }
 
+/// The process group of a command that runs: killed as this drops, so also when the request is
+/// dropped before the command ended.
+struct Group(Option<u32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.0.take().and_then(|pid| i32::try_from(pid).ok()) {
+            // SAFETY: kill only sends a signal; the group is the command's own.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+    }
+}
+
 pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result<Value, HandError> {
     let (program, args) =
         argv.split_first().ok_or_else(|| HandError::new("exec.bad_argv", "argv is empty"))?;
@@ -50,13 +64,13 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
     let started = std::time::Instant::now();
     let mut child =
         cmd.spawn().map_err(|e| HandError::new("exec.spawn", format!("{program}: {e}")))?;
+    let group = Group(child.id());
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill().await;
         return Err(HandError::new("exec.spawn", format!("{program}: no output pipes")));
     };
     let out = tokio::spawn(drain(stdout));
     let err = tokio::spawn(drain(stderr));
-    let pgid = child.id();
     let (status, timed_out) = match tokio::time::timeout(timeout, child.wait()).await {
         Ok(s) => (s.ok(), false),
         Err(_) => {
@@ -66,11 +80,7 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
     };
     // The whole process group, also after a normal exit: a background child
     // (`sh -c 'x &'`) would hold the pipes open and outlive the request.
-    #[cfg(unix)]
-    if let Some(pid) = pgid {
-        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
-    }
-    let _ = pgid;
+    drop(group);
     let collect = |h: tokio::task::JoinHandle<(String, bool)>| async move {
         tokio::time::timeout(DRAIN_GRACE, h).await.ok().and_then(Result::ok).unwrap_or_default()
     };

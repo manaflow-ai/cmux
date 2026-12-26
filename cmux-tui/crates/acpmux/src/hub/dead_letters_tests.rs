@@ -107,6 +107,7 @@ fn a_bounced_target_reads_as_the_hub_row_it_names() {
             state: "running".into(),
             ..Default::default()
         }],
+        asleep: None,
     };
     hub.apply_mesh_book(book, "person-1", Some("d-a"));
     let listed = Some(format!("lane-host-b/{id}"));

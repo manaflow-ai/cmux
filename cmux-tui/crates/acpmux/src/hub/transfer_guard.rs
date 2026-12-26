@@ -757,6 +757,9 @@ impl Hub {
             }
         }
         meta.additional_directories = super::additional_dirs::without_cwd(dirs, &meta.cwd);
+        if from["daemonId"].as_str().is_some_and(|key| self.mesh_target_only(key)) {
+            super::mesh_target_only::settle_move(&mut meta);
+        }
         // The person's own move keeps the chat's origin: one they started is still theirs here,
         // so its local prompts are owner prompts (the super-highway goal: a chat moves between
         // the same person's machines and keeps working). Any other guarded move lands remote.

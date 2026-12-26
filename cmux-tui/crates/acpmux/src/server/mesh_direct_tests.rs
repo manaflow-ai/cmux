@@ -127,7 +127,7 @@ fn the_sender_reads_each_answer_as_taken_not_run_or_maybe() {
     assert!(matches!(outcome(&p, "far-host", Err(None)), Direct::Maybe(_)), "no answer: maybe");
     let far = |c: &str| Err(Some(refused(c, "why")));
     assert!(matches!(outcome(&p, "far-host", far(REFUSED)), Direct::Refused(_)));
-    for c in [OFF, UNLISTED, BAD_REQUEST] {
+    for c in [OFF, UNLISTED, BAD_REQUEST, "machine.target_only"] {
         assert!(matches!(outcome(&p, "far-host", far(c)), Direct::NotRun(_)), "{c}");
     }
     // A build there with no direct send ran nothing.

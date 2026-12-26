@@ -44,6 +44,9 @@ use std::sync::atomic::Ordering;
 /// The tag on a held chat: [`HELD`], or [`RELEASED`] for one let go under a fleet hold.
 pub const TAG: &str = "acpmux.sessionHold";
 const HELD: &str = "on";
+/// Held as [`HELD`] since a target-only machine moved the chat here (`mesh_target_only.rs`): reading
+/// it does not let it go, only the person's prompt or a release.
+pub(super) const HELD_MOVED: &str = "moved";
 const RELEASED: &str = "released";
 /// The fleet hold, in the acpmux home.
 pub const FILE: &str = "fleet-hold.json";
@@ -309,7 +312,7 @@ impl Hub {
     /// name it and it was not released under it.
     pub(crate) fn session_held(&self, session: &Session) -> bool {
         match tag_of(session).as_deref() {
-            Some(HELD) => true,
+            Some(HELD | HELD_MOVED) => true,
             Some(RELEASED) => false,
             _ => {
                 let fleet = self.fleet_hold();
@@ -332,7 +335,12 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let was = self.session_held(session);
         let mut set = serde_json::Map::new();
-        set.insert(TAG.to_owned(), json!(if held { HELD } else { RELEASED }));
+        let value = match (held, tag_of(session).as_deref()) {
+            (true, Some(HELD_MOVED)) => HELD_MOVED,
+            (true, _) => HELD,
+            (false, _) => RELEASED,
+        };
+        set.insert(TAG.to_owned(), json!(value));
         self.set_tags_answered(session, Some(&set), &[], None)?;
         if was != held {
             self.append(session, "mux", "session_hold", json!({"held": held}));
@@ -387,9 +395,12 @@ impl Hub {
 
     /// The person opened `session` in the app (an attach or view): an open chat's hold lifts, as
     /// with their prompt. A stopped one keeps it: reading a stopped chat is no ask to run it, and
-    /// lifting it let the next notice reopen the chat. Their prompt still lifts it.
+    /// lifting it let the next notice reopen the chat. Their prompt still lifts it. So does one a
+    /// target-only machine moved here ([`HELD_MOVED`]).
     pub(crate) fn release_for_view(self: &Arc<Self>, session: &Arc<Session>) {
-        if session.status() == SessionStatus::Closed {
+        if session.status() == SessionStatus::Closed
+            || tag_of(session).as_deref() == Some(HELD_MOVED)
+        {
             return;
         }
         self.release_session_hold_for_person(session);
