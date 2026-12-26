@@ -66,7 +66,25 @@ type TermOwner = {
   queued?: number;
   dropped?: number;
   closed?: boolean;
+  /** Its client's connection was lost and may come back: until when it waits, and what the client is told then. */
+  waits?: TermWait;
 };
+
+/**
+ * A terminal whose client's connection is gone. A client that ends its terminal says so (`term.close`). Its socket's end
+ * says nothing about that, whatever the close code: a proxy or a deploy in between closes in the ordinary way as well,
+ * and must not take the person's running program with it.
+ * `sub` of its `TermOwner` keeps what is said meanwhile here. In memory only: it is what the terminal shows.
+ */
+type TermWait = { until: number; kept: FromControl[]; bytes: number; left: number; exited: boolean; over(): void };
+/** How long such a terminal waits: as long as its client looks for a new connection (cmux-bridge term.ts TERM_REJOIN_MS). */
+const TERM_HOLD_MS = 30_000;
+/** What one may print meanwhile (base64). Past it the oldest goes: the newest is what the screen ends as. */
+const TERM_HOLD_BYTES = 256 * 1024;
+/** Terminals of one machine that may wait at a time; one more ends the one that has waited longest. */
+const TERM_HOLD_MAX = 8;
+/** How often it is looked whether one has waited long enough. */
+const TERM_HOLD_SWEEP_MS = 5_000;
 
 /** What of `data` (base64), which begins at `seq`, its client does not have yet: output sent again after a lost link overlaps. */
 function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
@@ -75,6 +93,28 @@ function unheardOf(o: TermOwner, data: string, [shell, at]: TermSeq): string {
   if (end <= have) return "";
   o.out = [shell, end];
   return have > at ? Buffer.from(data, "base64").subarray(have - at).toString("base64") : data;
+}
+
+/** Kept for a client that is away, at most `TERM_HOLD_BYTES` of output: the oldest goes first. */
+function keep(w: TermWait, m: FromControl) {
+  // An error of the time it was away says nothing to a client that opens the terminal again.
+  if (m.op === "error") return;
+  w.kept.push(m);
+  if (m.op !== "term.data") return;
+  w.bytes += m.data.length;
+  for (let i = 0; w.bytes > TERM_HOLD_BYTES && i < w.kept.length; ) {
+    const old = w.kept[i]!;
+    if (old.op !== "term.data") {
+      i++;
+      continue;
+    }
+    // The newest alone may be too much: its end stays.
+    const rest = old === m ? Buffer.from(old.data, "base64").subarray(-((TERM_HOLD_BYTES / 4) * 3)).toString("base64") : "";
+    w.left += old.data.length - rest.length;
+    w.bytes -= old.data.length - rest.length;
+    if (rest) w.kept[i++] = { ...old, data: rest };
+    else w.kept.splice(i, 1);
+  }
 }
 
 /** `typed`: when a person typed it, by this side's clock; only for input its viewer numbered. */
@@ -132,6 +172,8 @@ export type ControlOpts = {
   linkProbeMs?: number;
   /** What one terminal may hold of typed input while its machine wakes (default 256 KiB); the rest is dropped. */
   termQueueBytes?: number;
+  /** How long a terminal waits for a client whose connection is gone (default 30 s; 0: not at all). */
+  termHoldMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
   /** Something for a chat went out again on its machine's next link: what it was, and how often it has been sent now. */
@@ -246,6 +288,7 @@ export class Control {
   /** Machines a new thread's start is waiting for: their wake is that start's (`marks.path`), not a resume sample. */
   private placing = new Set<string>();
   private termOwners = new Map<string, TermOwner>();
+  private holdSweep: (() => void) | null = null;
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: (() => void) | null = null;
   private pingTimer: (() => void) | null = null;
@@ -315,6 +358,7 @@ export class Control {
         await this.republish();
         await this.nudgeUnlinked();
       });
+    this.holdSweep = this.rt.timers.every(TERM_HOLD_SWEEP_MS, () => this.endWaited(), { when: () => this.waitingTerms().length > 0 });
     // A start whose session was sent by an earlier life of this plane has nothing here that could send it again.
     this.startSweep = this.rt.timers.every(15_000, () => this.endLostStarts(), { when: () => this.lostStarts().length > 0 });
     if (o.idlePauseMs)
@@ -908,6 +952,7 @@ export class Control {
     this.links.delete(id);
     this.linkSeq.delete(id);
     this.whenLinked.delete(id);
+    for (const [termId, o] of this.waitingTerms(id)) this.termForget(termId, o);
     this.lastHarnesses.delete(id);
     this.o.store.sql.run("DELETE FROM link_seq WHERE machine_id = ?", id);
     for (const [tid, p] of this.pendingStart) if (p.machineId === id) this.pendingStart.delete(tid);
@@ -1361,7 +1406,9 @@ export class Control {
           return;
         }
         owner?.sub.send(msg);
-        if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
+        // Ended while its client was away: kept, so that the client hears it and does not get a new shell instead.
+        if (msg.op === "term.exit" && owner?.waits) owner.waits.exited = true;
+        else if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
       }
       case "term.typed": {
@@ -2185,15 +2232,63 @@ export class Control {
     for (const f of this.features) f.onClientExt?.(sub, msg, this.ctx);
   }
 
+  /** A client's socket is gone. Its terminals wait for the client a while. */
   dropSubscriber(sub: Subscriber) {
     if (sub.id && this.clients.get(sub.id) === sub) this.clients.delete(sub.id);
     this.globalSubs.delete(sub);
     for (const set of this.subs.values()) set.delete(sub);
-    for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termClose(termId);
+    for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termWait(termId, o);
     for (const f of this.features) f.onClientClose?.(sub, this.ctx);
   }
 
   // ---------- terminals ----------
+
+  private waitingTerms(machineId?: string): [string, TermOwner & { waits: TermWait }][] {
+    return [...this.termOwners].filter((e): e is [string, TermOwner & { waits: TermWait }] => !!e[1].waits && (machineId === undefined || e[1].machineId === machineId));
+  }
+
+  /**
+   * The terminal's client may come back: until then its shell goes on, unseen. Nothing here counts as use of the
+   * machine, so it is paused when it would have been. A client that cannot be told from another gets no such wait.
+   */
+  private termWait(termId: string, o: TermOwner) {
+    const hold = this.o.termHoldMs ?? TERM_HOLD_MS;
+    const principal = o.sub.principal;
+    if (!hold || !principal) return this.termClose(termId);
+    const others = this.waitingTerms(o.machineId);
+    if (others.length >= TERM_HOLD_MAX) this.termClose(others.sort((a, b) => a[1].waits.until - b[1].waits.until)[0]![0]);
+    const w: TermWait = { until: Date.now() + hold, kept: [], bytes: 0, left: 0, exited: false, over: () => {} };
+    o.waits = w;
+    o.sub = { principal, send: (m) => keep(w, m) };
+    // What it prints is in memory here: stay for it (a no-op on a long-lived process).
+    this.rt.waitUntil(new Promise<void>((res) => (w.over = res)));
+  }
+
+  /** Those whose client did not come back end as they do when it closes them. */
+  private endWaited() {
+    for (const [termId, o] of this.waitingTerms()) if (o.waits.until <= Date.now()) this.termClose(termId);
+  }
+
+  /** `teamId`'s person `userId` has no access any more: what waits for them ends now. */
+  endTermsOf(teamId: string, userId: string) {
+    for (const [termId, o] of this.waitingTerms()) if (o.sub.principal?.teamId === teamId && o.sub.principal.userId === userId) this.termClose(termId);
+  }
+
+  private termForget(termId: string, o: TermOwner) {
+    if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
+    o.waits?.over();
+  }
+
+  /**
+   * Whether `sub` may have a terminal that is known already: the same person, with the same role in the same team.
+   * (That they may see its machine is asked before, on every open.)
+   */
+  mayTakeTerm(termId: string, sub: Subscriber): boolean {
+    const o = this.termOwners.get(termId);
+    if (!o || o.sub === sub) return true;
+    const [a, b] = [o.sub.principal, sub.principal];
+    return !!a && !!b && a.kind === b.kind && a.userId === b.userId && a.teamId === b.teamId && a.role === b.role;
+  }
 
   /** How far this side has a terminal's output, for a runtime that keeps it over a loss of memory. */
   termOut(termId: string): TermSeq | undefined {
@@ -2209,7 +2304,25 @@ export class Control {
    */
   async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber, threadId?: string, typed?: TypedFrom) {
     // Known from now on: what is typed before the machine is there (it may be waking) waits for the open.
-    const o: TermOwner = { machineId, sub, queue: [], queued: 0, out: this.termOwners.get(termId)?.out };
+    let was = this.termOwners.get(termId);
+    // The same id on another machine is another terminal: the one that had it ends.
+    if (was && was.machineId !== machineId) {
+      this.termClose(termId);
+      was = undefined;
+    }
+    if (was?.waits) {
+      if (was.waits.left) this.log(`terminal ${termId}: ${was.waits.left} bytes of its output were not kept while its client was away`);
+      for (const m of was.waits.kept) sub.send(m);
+      this.termForget(termId, was);
+      // Its shell ended meanwhile, and the client has heard so.
+      if (was.waits.exited) return;
+    } else if (was && was.sub !== sub) {
+      // One connection has it: the one before ends, and neither its keys nor any output go its way again.
+      was.sub.send({ op: "term.exit", termId, code: null });
+    }
+    // What was typed and still waits for the machine goes with it, once.
+    const o: TermOwner = { machineId, sub, queue: was?.queue ?? [], queued: was?.queued ?? 0, dropped: was?.dropped, out: was?.out };
+    if (was) was.queue = [];
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
     const opening = (async () => {
@@ -2273,7 +2386,8 @@ export class Control {
   termClose(termId: string) {
     const o = this.termOwners.get(termId);
     if (!o) return;
-    this.termOwners.delete(termId);
+    this.termForget(termId, o);
+    if (o.waits?.exited) return;
     // While its machine is asked for, the link in hand may be a paused machine's: the close goes when it answers.
     if (o.queue) o.closed = true;
     else this.links.get(o.machineId)?.send({ op: "term.close", termId });
@@ -2365,6 +2479,7 @@ export class Control {
   shutdown() {
     this.idleTimer?.();
     this.pingTimer?.();
+    this.holdSweep?.();
     this.startSweep?.();
     this.wakeSweep?.();
     this.poolRetry.stop();
