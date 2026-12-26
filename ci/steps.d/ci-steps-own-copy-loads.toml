@@ -1,0 +1,15 @@
+# scripts/ci/ci_steps.py in this repo is what a job runs when no ci-stable copy is laid, and what the fleet takes for a
+# named step. cmux#88740 gave steps a tier this copy did not know, and every such job stopped at the table. The test for
+# that ran in no check of the pull request: its guard job was skipped, and no landing step named it.
+[step.ci-steps-own-copy-loads]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 120
+# reads_diff = false: it loads the commit's own table with the commit's own copy, never the diff (shadow key only).
+reads_diff = false
+title = "This repo's ci_steps.py loads this repo's step table"
+about = "tests/test_ci_steps_own_copy_loads.py: the commit's own scripts/ci/ci_steps.py loads the commit's own ci/steps.toml and ci/steps.d"
+inputs = ["ci/steps.toml", "ci/steps.d/**", "scripts/ci/ci_steps.py", "scripts/ci/new_red_only.sh", "tests/test_ci_steps_own_copy_loads.py"]
+# Through new_red_only.sh: a base that is already red warns, and only a new red fails the landing head.
+run = 'scripts/ci/new_red_only.sh "Own copy loads the step table" -- python3 tests/test_ci_steps_own_copy_loads.py'
