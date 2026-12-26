@@ -1932,21 +1932,11 @@ function Columns({
   // leaves that tab alone.
   const shownOwner = useRef(owner?.id);
   shownOwner.current = owner?.id;
-  const pickAccount = async (routeId: string | null, name?: string) => {
+  const pickAccount = async (routeId: string | null) => {
     const pickedOn = owner?.id;
     returnToModels();
-    // A started chat asks first (accountSwitch.ts): the menu closes under the alert, and opens
-    // again only to show a switch that failed.
-    let asked = false;
-    const ok = await accounts.pick(routeId, name, () => {
-      asked = true;
-      onOpenChange(false);
-    });
-    if (ok || shownOwner.current !== pickedOn) return;
-    if (asked) {
-      pendingOpenAccounts.current = true;
-      onOpenChange(true);
-    } else setAccountView("accounts");
+    const ok = await accounts.pick(routeId);
+    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -2010,7 +2000,7 @@ function Columns({
               ...(detail ? { detail } : {}),
               ...(info.apiKey ? { apiKey: true } : {}),
               ...(disabled ? { disabled: true } : {}),
-              pick: () => void pickAccount(pickMember.routeId, info.name),
+              pick: () => void pickAccount(pickMember.routeId),
             };
           })
       : [];

@@ -168,15 +168,11 @@ import Testing
         store.setAccount("expired")
         store.setAccount("other")
         store.setAccount("work")
-        #expect(store.pendingAccountSwitch == nil, "a chat with no message switches at once")
         store.send(prompt: "Check the results.")
         try await waitUntil("work selected and prompt sent") {
             store.accounts.first?.active == true && mac.log.contains("prompt s1 work")
         }
         store.setAccount(nil)
-        #expect(store.pendingAccountSwitch?.name == "Mac default", "a started chat asks first")
-        store.confirmAccountSwitch()
-        #expect(store.pendingAccountSwitch == nil)
         try await waitUntil("Mac default restored") { store.accounts.last?.active == true }
         #expect(mac.log.filter { !$0.hasPrefix("list") } == [
             "pick s1 work after-turn", "prompt s1 work", "pick s1 default now stop",
@@ -186,21 +182,6 @@ import Testing
         try await waitUntil("account data cleared") { store.accounts.isEmpty }
     }
 
-    @Test func cancelKeepsAStartedChatOnItsAccount() async throws {
-        let mac = Mac()
-        let (hub, store) = try await open(mac)
-        defer { withExtendedLifetime(hub) {} }
-        try await waitUntil("account choices") { !store.accounts.isEmpty }
-        store.send(prompt: "Start.")
-        try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 default") }
-        store.setAccount("work")
-        #expect(store.pendingAccountSwitch?.id == "work")
-        store.cancelAccountSwitch()
-        store.send(prompt: "Go on.")
-        try await waitUntil("second message") { mac.log.filter { $0 == "prompt s1 default" }.count == 2 }
-        #expect(!mac.log.contains { $0.hasPrefix("pick") })
-        #expect(store.accounts.last?.active == true)
-    }
 
     @Test func anAccountWithItsOwnHomeContinuesInAFork() async throws {
         let mac = Mac()
@@ -210,7 +191,6 @@ import Testing
         store.send(prompt: "Start.")
         try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 default") }
         store.setAccount("apart")
-        store.confirmAccountSwitch()
         try await waitUntil("the fork") { store.accountFork != nil }
         #expect(store.takeAccountFork() == "s2")
         #expect(store.accountFork == nil, "opened once")
@@ -228,7 +208,6 @@ import Testing
         store.send(prompt: "Start.")
         try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 default") }
         store.setAccount("apart")
-        store.confirmAccountSwitch()
         try await waitUntil("the refusal") { store.clientError?.contains("Fork refused") == true }
         #expect(store.accountFork == nil)
         #expect(!mac.log.contains("cancel s1"))
@@ -278,7 +257,6 @@ import Testing
         store.send(prompt: "Start.")
         try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 apart") }
         store.setAccount(nil)
-        store.confirmAccountSwitch()
         try await waitUntil("forked onto work") { store.accountFork != nil }
         #expect(store.takeAccountFork() == "s2")
         #expect(mac.log.contains("fork s1 work live"))
@@ -292,7 +270,6 @@ import Testing
         store.send(prompt: "Start.")
         try await waitUntil("first message") { store.hasTurns && mac.log.contains("prompt s1 apart") }
         store.setAccount(nil)
-        store.confirmAccountSwitch()
         try await waitUntil("forked onto family default") { store.accountFork != nil }
         #expect(store.takeAccountFork() == "s2")
         #expect(mac.log.contains("fork s1 work live"))

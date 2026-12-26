@@ -150,7 +150,7 @@ struct ChatPickerMenu: View, Equatable {
     }
 
     /// The accounts this chat may run on, last in the menu: a pick moves the chat's next message to
-    /// it (`AgentChatStore.setAccount`, which asks first in a started chat). One turned off or signed
+    /// it (`AgentChatStore.setAccount`, switching immediately). One turned off or signed
     /// out is disabled and says why.
     private var accountMenu: some View {
         Menu {

@@ -51,8 +51,6 @@ final class ProviderAccountUITests: XCTestCase {
                 open("personal")
                 if size == "default" { XCTAssertFalse(item("Archive").isEnabled) }
                 work.tap()
-                // The chat has a turn: the switch asks first.
-                confirmSwitch(app) { capture("ask") }
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("work@example.test") == true, app.debugDescription)
                 open("work")
@@ -61,7 +59,6 @@ final class ProviderAccountUITests: XCTestCase {
                 XCTAssertTrue(reset.waitForExistence(timeout: 5), app.debugDescription)
                 capture("reset")
                 reset.tap()
-                confirmSwitch(app) {}
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("Mac default") == true)
                 open("default")
@@ -72,69 +69,6 @@ final class ProviderAccountUITests: XCTestCase {
         }
     }
 
-    @MainActor
-    private func confirmSwitch(_ app: XCUIApplication, _ shown: () -> Void) {
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 5), app.debugDescription)
-        shown()
-        alert.buttons["Switch Account"].tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-    }
-
-    /// Mid-session only: an idle chat with a turn and a running one ask, Cancel keeps the account,
-    /// and a chat with no message switches with no alert.
-    @MainActor
-    func testSwitchAsksOnlyMidSession() {
-        for look in ["light", "dark"] {
-            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
-            for scenario in ["provider-routing-ask", "provider-routing-ask-running", "provider-routing-new"] {
-                let app = XCUIApplication()
-                app.launchArguments = ["-cmux-mobile-agent-chat-gallery", scenario,
-                                       "-cmux-mobile-gallery-appearance", look]
-                app.launch()
-                defer { app.terminate() }
-                let all = app.descendants(matching: .any)
-                func capture(_ suffix: String) {
-                    let attachment = XCTAttachment(screenshot: app.screenshot())
-                    attachment.name = "routing__\(look)__default__\(suffix)"
-                    attachment.lifetime = .keepAlways
-                    add(attachment)
-                }
-                let model = all["agentChat.composer.model"]
-                let alert = app.alerts.firstMatch
-                if scenario == "provider-routing-new" {
-                    XCTAssertTrue(model.waitForExistence(timeout: 20))
-                    model.tap()
-                    let account = all.matching(NSPredicate(format: "label BEGINSWITH 'Account'")).firstMatch
-                    XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
-                    account.tap()
-                    let work = all.matching(NSPredicate(format: "label BEGINSWITH 'Work'")).firstMatch
-                    XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
-                    capture("new-accounts")
-                    work.tap()
-                    XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
-                    XCTAssertFalse(alert.exists)
-                    XCTAssertTrue((model.value as? String)?.contains("work@example.test") == true, app.debugDescription)
-                    capture("new-switched")
-                } else {
-                    XCTAssertTrue(alert.waitForExistence(timeout: 20), app.debugDescription)
-                    XCTAssertTrue(alert.label.contains("work@example.test"))
-                    let running = scenario == "provider-routing-ask-running"
-                    let turnLine = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS 'The current turn stops now.'")).firstMatch
-                    XCTAssertEqual(turnLine.exists, running)
-                    capture(running ? "alert-running" : "alert-idle")
-                    alert.buttons["Cancel"].tap()
-                    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-                    // At rest the composer is collapsed, its model pill inside.
-                    let collapsed = app.buttons["agentChat.composer.collapsed"]
-                    if collapsed.waitForExistence(timeout: 2) { collapsed.tap() }
-                    XCTAssertTrue(model.waitForExistence(timeout: 5), app.debugDescription)
-                    XCTAssertTrue((model.value as? String)?.contains("me@example.test") == true, app.debugDescription)
-                    capture(running ? "cancelled-running" : "cancelled-idle")
-                }
-            }
-        }
-    }
 
     @MainActor
     func testRefusalAndNoAlternatives() {
