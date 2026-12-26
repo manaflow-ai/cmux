@@ -26,7 +26,7 @@ use tokio::time::Instant;
 
 use super::{
     RelayCircuitFraming, RelayCircuitLink, RelayCredential, RelayDaemonConfig, RelayLinkGroup,
-    RelaySocket, RelayTls, connect_relay_socket_once, pause_close, read_control,
+    RelaySocket, RelayTls, connect_relay_socket_once, note_kind, pause_close, read_control,
     relay_authentication_error, sanitized_route, send_control,
 };
 use crate::link::FrameLink;
@@ -240,6 +240,7 @@ async fn hold_standby(
             None => return StandbyEnd::Failed,
         },
     };
+    note_kind(&socket, "standby");
     let held = tokio::select! {
         biased;
         held = register_and_wait(config, &mut socket, &ticket, lapse) => held,
@@ -249,15 +250,15 @@ async fn hold_standby(
         }
     };
     match held {
-        Held::Paired(circuit) => StandbyEnd::Paired(
-            circuit,
+        Held::Paired(circuit) => StandbyEnd::Paired(circuit, {
+            note_kind(&socket, "served");
             Box::new(RelayCircuitLink::new_with_framing(
                 sanitized_route(&config.endpoint),
                 config.maximum_frame_bytes,
                 framing,
                 socket,
-            )),
-        ),
+            ))
+        }),
         Held::Ended(end) => end,
     }
 }

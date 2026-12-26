@@ -1495,6 +1495,7 @@ async fn join_circuit(
     let mut socket =
         connect_relay_socket(&circuit_endpoint, Some(&ticket), websocket_message_limit, tls)
             .await?;
+    note_kind(&socket, if role == RelayRole::Daemon { "served" } else { "dialed" });
     send_control(
         &mut socket,
         &RelayControl::Join {
@@ -2049,6 +2050,7 @@ async fn authenticate_daemon_control(
             RelayControl::Registered { lease_seconds } => {
                 let expires = credential.lifetime().map(|lifetime| fetched_at + lifetime);
                 let ticket = standby::StandbyTicket { credential, expires };
+                note_kind(&socket, "registration");
                 return Ok(DaemonControl { socket, lease_seconds, ticket, renew_at });
             }
             RelayControl::Error { code, .. }
@@ -2087,7 +2089,10 @@ async fn connect_provider_control(
         match connect_relay_socket_once(endpoint, Some(&credential), maximum_message_bytes, tls)
             .await
         {
-            Ok(socket) => return Ok(socket),
+            Ok(socket) => {
+                note_kind(&socket, "dialed");
+                return Ok(socket);
+            }
             Err(RelaySocketConnectError::Authentication) if !retried_authentication => {
                 retried_authentication = true;
             }
@@ -2132,6 +2137,22 @@ async fn connect_relay_socket(
 }
 
 /// One relay WebSocket, opened through the relay's braid carrier ([`carrier::RelaySocketRung`]).
+/// Test build only: which local port carries which kind of relay connection.
+pub(super) fn note_kind(socket: &RelaySocket, kind: &str) {
+    use std::io::Write as _;
+    let address = match socket.get_ref() {
+        MaybeTlsStream::Plain(stream) => stream.local_addr(),
+        MaybeTlsStream::Rustls(stream) => stream.get_ref().0.local_addr(),
+        _ => return,
+    };
+    let path = format!("/tmp/cmux-relay-kinds.{}", std::process::id());
+    if let (Ok(address), Ok(mut file)) =
+        (address, std::fs::OpenOptions::new().create(true).append(true).open(path))
+    {
+        let _ = writeln!(file, "{} {kind}", address.port());
+    }
+}
+
 async fn connect_relay_socket_once(
     endpoint: &Url,
     authorization: Option<&RelayCredential>,
