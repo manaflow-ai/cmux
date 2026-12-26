@@ -65,13 +65,19 @@ import UIKit
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         controller.update(model: model(title: "before", version: 1), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
-        #expect(list.drawWithCommit())
+        list.setNeedsRedraw()
+        _ = list.drawWithCommit()
         let id = WorkspacesListModel.rowID("b")
+        #expect(list.engine.lastFrame.rows.contains { $0.id == id && $0.index != nil }, "the row is drawn")
         let interaction = UIContextMenuInteraction(delegate: list)
         let configuration = UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil, actionProvider: nil)
         let targeted = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                                 dismissalPreviewForItemWithIdentifier: id as NSString))
         let preview = try #require(targeted.view as? UIImageView)
+        // The fill is the preview's own; the system's platter is clear, so nothing opaque stays over the row when the
+        // system takes the preview away a commit before its platter.
+        #expect(targeted.parameters.backgroundColor == .clear)
+        #expect(preview.backgroundColor == .systemBackground)
         // The system shows it: in a window, the row under it clear.
         window.addSubview(preview)
         defer { preview.removeFromSuperview() }

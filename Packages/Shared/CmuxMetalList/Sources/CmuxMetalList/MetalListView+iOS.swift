@@ -493,7 +493,12 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         if let highlight {
             parameters.visiblePath = UIBezierPath(roundedRect: highlight.frame, cornerRadius: highlight.radius)
         }
-        parameters.backgroundColor = .systemBackground
+        // The fill is the preview's own, and the system's platter is clear: the system takes the preview view away
+        // a commit before its platter, and an opaque platter stood over the row for one refresh as the dismissal
+        // ended (the pin clip at 68255119 and in the probe run 20261226T015133Z-57445: the slot empty for 23 ms after
+        // the list had drawn the row).
+        view.backgroundColor = .systemBackground
+        parameters.backgroundColor = .clear
         let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
         return UITargetedPreview(view: view, parameters: parameters,
                                  target: UIPreviewTarget(container: self, center: center))
