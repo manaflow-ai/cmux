@@ -1895,6 +1895,19 @@ class CountTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
             self.assertNotIn(leak, json.dumps([head, rows]))
 
+    def test_count_says_how_many_machines_used_up_their_unasked_hour(self):
+        used = "cloud.meter.unused_wake_limit"
+        self.assertEqual(logs.window_needle([used]), used)
+        self.assertTrue(logs.count_needle_ok(used))
+        evs = [event({"msg": used, "team": TEAM, "machine": VM, "limit_minutes": 60}) for _ in range(2)]
+        for i, e in enumerate(evs):
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + i, f"u{i}"
+        head, rows = logs.count_totals({used: (evs, 1, 0)}, 1)
+        self.assertEqual([(r["msg"], r["n"]) for r in rows], [(used, 2)])
+        self.assertEqual(head["distinct_teams"], {used: 1})
+        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
+            self.assertNotIn(leak, json.dumps([head, rows]))
+
     def test_count_says_how_often_a_terminal_came_back_lacking_output(self):
         # cloud-ts/test/term-again.test.ts holds the control plane to these sentences.
         back = "terminal client back"

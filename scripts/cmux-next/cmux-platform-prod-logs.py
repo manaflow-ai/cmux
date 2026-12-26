@@ -214,6 +214,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine_request",
     "cloud.machine_request.consent_failed",
     "cloud.member_removed.paused",
+    # A machine's hour of awake time nobody asked for is used up for the day: from here its minutes count again.
+    "cloud.meter.unused_wake_limit",
     "cloud.migration.classic_admitted",
     "cloud.mutations.orphan_resolved",
     "cloud.mutations.pre_fence",
