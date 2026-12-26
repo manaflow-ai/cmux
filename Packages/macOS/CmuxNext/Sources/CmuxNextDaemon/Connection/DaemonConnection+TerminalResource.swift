@@ -16,17 +16,6 @@ extension DaemonConnection {
         }, as: ResourceMutationResult<Empty>.self)
     }
 
-    /// Whether any input reached the terminal since its daemon has it (`terminal.get`, `extra.typed`); nil when the
-    /// daemon does not say.
-    public func terminalWasTyped(_ terminal: ResourceID) async throws -> Bool? {
-        struct Reply: Decodable, Sendable { var extra: [String: JSONValue]? }
-        let params: [String: JSONValue] = ["terminal": .string(terminal.rawValue)]
-        let extra = try await resourceRequest({ id in
-            ResourceRequestEnvelope(id: id, operation: "terminal.get", params: params, idempotencyKey: nil)
-        }, as: Reply.self).extra
-        return extra?["typed"]?.boolValue
-    }
-
     /// Cmd-K (`terminal.history.clear`): the terminal's own daemon clears the
     /// screen and scrollback and every view follows.
     public func clearTerminalHistory(_ terminal: ResourceID) async throws {

@@ -56,17 +56,21 @@ public struct HalfMadeWorkspace {
         guard windows.contains(where: { $0.contains(id) && $0.count > 1 }) else { return "alone in its window, or in none" }
         guard let (workspace, key, connection) = await idle() else { return "in use, gone, or the store is behind" }
         guard let maker, maker == daemon.identity.map({ String($0.pid) }) else { return "another daemon process made it" }
+        guard let terminal = onlyTerminal(of: workspace) else { return "not one terminal" }
+        guard let typed = try? await TerminalInputFact(terminal, on: connection).typed() else { return "the daemon does not say whether anyone typed" }
+        guard !typed else { return "typed in" }
+        // Read after that reply, right before the close: a name, a tab or a command that came meanwhile keeps it.
         guard (workspace.kind ?? "normal") == "normal", workspace.nameSource == .auto, workspace.color == nil, workspace.icon == nil,
               !workspace.pinned, !workspace.keepAwake, workspace.workspaceDescription == nil, workspace.taskStatus == nil,
               workspace.checklist.isEmpty else { return "named or marked" }
-        let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
-        guard tabs.count == 1, let tab = tabs.first, tab.kind == .pty, let terminal = tab.terminalResourceID else {
-            return "not one terminal"
-        }
-        guard let typed = try? await connection.terminalWasTyped(terminal) else { return "the daemon does not say whether anyone typed" }
-        guard !typed else { return "typed in" }
+        guard onlyTerminal(of: workspace) == terminal, !workspace.runsCommandOrAgent else { return "used meanwhile" }
         do { _ = try await connection.closeWorkspace(key, endTerminals: true) } catch { return "close failed: \(error)" }
         return nil
+    }
+
+    private func onlyTerminal(of workspace: WorkspaceModel) -> ResourceID? {
+        let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
+        return tabs.count == 1 && tabs[0].kind == .pty ? tabs[0].terminalResourceID : nil
     }
 
     /// The workspace by the daemon's state now; nil when something runs in it, it is gone, or the store cannot catch up.
