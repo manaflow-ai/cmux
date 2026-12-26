@@ -219,6 +219,8 @@ jobs:
       - name: Record the verdict
         id: verdict
         if: always()
+        env:
+          SMOKE_JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/launch-smoke"
@@ -227,7 +229,14 @@ jobs:
           # before it does), there is nothing to judge with: no verdict, so nothing
           # rolls back and nothing is cached, and the build is smoked once it lands.
           if [ ! -f scripts/ci/nightly_next_launch_smoke.py ]; then
-            echo "::notice title=nightly-next launch smoke::$TOOLING_REF has no scripts/ci/nightly_next_launch_smoke.py yet; build $BUILD is not judged"
+            if [ "$SMOKE_JOB_STATUS" = failure ]; then
+              reason="Runner setup or checkout failed before the launch smoke could run. See the failed step for details."
+              echo "::warning title=nightly-next launch smoke::build $BUILD: $reason"
+              printf '%s\n' "$reason" > "$dir/evidence.md"
+              printf '### cmux NEXT build %s: launch smoke unavailable\n\n%s\n' "$BUILD" "$reason" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::notice title=nightly-next launch smoke::$TOOLING_REF has no scripts/ci/nightly_next_launch_smoke.py yet; build $BUILD is not judged"
+            fi
             exit 0
           fi
           verdict="$(python3 scripts/ci/nightly_next_launch_smoke.py verdict --dir "$dir")"

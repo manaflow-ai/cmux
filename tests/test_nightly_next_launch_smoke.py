@@ -468,15 +468,6 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
             checkout = self.jobs[name]["steps"][0]
             self.assertEqual(checkout["with"]["ref"], "${{ env.TOOLING_REF }}", name)
 
-    def test_a_tooling_ref_without_the_tooling_judges_nothing(self) -> None:
-        # A pull request into main runs before feat-cmux-next has the tooling: no verdict, so
-        # nothing rolls back, nothing is cached, and the step does not fail.
-        record = next(s for s in self.jobs["smoke"]["steps"] if s.get("name") == "Record the verdict")
-        run = record["run"]
-        guard = run.index("if [ ! -f scripts/ci/nightly_next_launch_smoke.py ]; then")
-        self.assertLess(guard, run.index("nightly_next_launch_smoke.py verdict"))
-        self.assertIn("exit 0", run[guard:run.index("fi", guard)])
-
     def test_a_cannot_run_is_retried_within_the_hour(self) -> None:
         # A pass is cached per build; a cannot-run only under a key for the pick's UTC hour, so
         # one transient infrastructure failure never stops a build from being smoked again.
@@ -1162,8 +1153,9 @@ class PostPublishSeededHomeTests(unittest.TestCase):
 class RecordTheVerdictStepTests(unittest.TestCase):
     """The smoke job's step 'Record the verdict', run as the runner runs it, on attempts that a harness left."""
 
-    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
-        """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
+    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None, *,
+                 checkout: bool = True, job_status: str = "success") -> tuple[int, str, str, str]:
+        """(exit, output, GITHUB_OUTPUT, summary). JUDGE overrides the checked-out tooling."""
         step = next(s for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["smoke"]["steps"]
                     if s.get("name") == "Record the verdict")
         self.assertNotIn("${{", step["run"])  # nothing for the runner to expand: the text below is what runs
@@ -1171,7 +1163,8 @@ class RecordTheVerdictStepTests(unittest.TestCase):
             root = Path(tmp)
             (root / "scripts" / "ci").mkdir(parents=True)
             source = ROOT / "scripts" / "ci" / "nightly_next_launch_smoke.py"
-            (root / "scripts" / "ci" / source.name).write_text(judge if judge is not None else source.read_text())
+            if checkout:
+                (root / "scripts" / "ci" / source.name).write_text(judge if judge is not None else source.read_text())
             for n, (status, report) in enumerate(attempts, 1):
                 out = root / "temp" / "launch-smoke" / f"attempt-{n}"
                 out.mkdir(parents=True)
@@ -1179,7 +1172,8 @@ class RecordTheVerdictStepTests(unittest.TestCase):
                 (root / "temp" / "launch-smoke" / f"status-{n}").write_text(f"{status}\n")
             (root / "temp").mkdir(exist_ok=True)
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "temp"), "BUILD": "77",
-                   "TOOLING_REF": "feat-cmux-next", "GITHUB_OUTPUT": str(root / "output"),
+                   "TOOLING_REF": "feat-cmux-next", "SMOKE_JOB_STATUS": job_status,
+                   "GITHUB_OUTPUT": str(root / "output"),
                    "GITHUB_STEP_SUMMARY": str(root / "summary")}
             for name in ("output", "summary"):
                 (root / name).write_text("")
@@ -1187,6 +1181,20 @@ class RecordTheVerdictStepTests(unittest.TestCase):
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
             return (result.returncode, result.stdout + result.stderr, (root / "output").read_text(),
                     (root / "summary").read_text())
+
+    def test_setup_failure_without_checkout_is_reported_without_a_verdict(self) -> None:
+        status, output, outputs, summary = self.run_step([], checkout=False, job_status="failure")
+        self.assertEqual((status, outputs), (0, ""), output)
+        self.assertIn("runner setup or checkout failed", output.lower())
+        self.assertIn("build 77", summary)
+        self.assertIn("runner setup or checkout failed", summary.lower())
+        self.assertNotIn("has no scripts/", output)
+
+    def test_missing_tooling_after_successful_setup_does_not_produce_a_verdict(self) -> None:
+        status, output, outputs, _ = self.run_step([], checkout=False)
+        self.assertEqual((status, outputs), (0, ""), output)
+        self.assertIn("has no scripts/ci/nightly_next_launch_smoke.py", output)
+        self.assertNotIn("setup or checkout failed", output)
 
     def test_a_pass_of_both_homes_says_nothing_more(self) -> None:
         status, output, outputs, summary = self.run_step([(0, BOTH_HOMES)])
