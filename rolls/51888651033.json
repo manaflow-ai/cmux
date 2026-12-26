@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51888651033",
+  "recorded_at": "2026-12-26T03:31:04Z",
+  "reason": "cmux-tui a4e4f4f78e2d changes the image's cmux-tui (pinned 83db0ec280c8)",
+  "dry_run": false,
+  "cmux_tui": "a4e4f4f78e2d2666386a1956dd9385483e5eda30",
+  "fixes": [
+    {
+      "sha": "8091651c905b2c2a45ebee9128cabcf2fe22e444",
+      "mergedAt": "2026-12-26T02:46:32Z",
+      "subject": "cmux chat move: the app's token goes to the API it is for (#89412)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T03:31:04Z",
+    "snapshot_id": "sh-e43f37faa902434dbb1c4ecdb49705e0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51888651033): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cc1f8fc7e7e20f85a74dc8e33e54420b6e7c9ff7",
+    "image": "cloud-native-auto-a4e4f4f7-51888651033-1",
+    "revision": "ci-51888651033-1",
+    "at": "2026-12-26T03:31:04Z"
+  },
+  "rolled_back": false
+}
