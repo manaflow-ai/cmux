@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51904849288",
+  "recorded_at": "2026-12-26T06:01:01Z",
+  "reason": "cmux-tui 218df9c3a602 changes the image's cmux-tui (pinned 4db3fa3f2d32)",
+  "dry_run": false,
+  "cmux_tui": "218df9c3a60270497ab08d0701d15f913840037b",
+  "fixes": [
+    {
+      "sha": "218df9c3a60270497ab08d0701d15f913840037b",
+      "mergedAt": "2026-12-26T05:30:32Z",
+      "subject": "acpmux: the tests of a real bwrap wait for its process, not for 20 seconds (#89512)"
+    },
+    {
+      "sha": "f02a4079f623a282ef8ba0c0678014c1ce414171",
+      "mergedAt": "2026-12-26T05:26:50Z",
+      "subject": "perf(cmux-redact): 4-way ILP u16 CompactDfa prefilter, zero-regex cmux/label/allowlist matchers, LUT entropy, and zero-copy stream (Wave 19B) (#89536)"
+    },
+    {
+      "sha": "f5453dc37a916b371f4bf561cf616b5624dd5c21",
+      "mergedAt": "2026-12-26T05:20:42Z",
+      "subject": "perf(cmux-terminal-host-protocol): zero-drain FrameDecoder, stack-backed frame_batch, zero-format color_overrides, fast colors/snapshot wire, and zero panic-ratchet (#89522)"
+    },
+    {
+      "sha": "992dc8bfef724bb79fedc5c2c9d7beccbdb4ad51",
+      "mergedAt": "2026-12-26T05:14:58Z",
+      "subject": "test: a test that starts another test requires that it ran (#89088)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T06:01:01Z",
+    "snapshot_id": "sh-ccd9939b023b485d9eea9b113ea8af68",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51904849288): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "036c13cb14db312338d85ae4fcfcf18f9d3593fc",
+    "image": "cloud-native-auto-218df9c3-51904849288-1",
+    "revision": "ci-51904849288-1",
+    "at": "2026-12-26T06:01:01Z"
+  },
+  "rolled_back": false
+}
