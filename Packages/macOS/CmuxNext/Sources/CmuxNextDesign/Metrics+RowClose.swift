@@ -43,7 +43,7 @@ public extension Metrics {
         let row = rowHeight ?? (isActive ? chromeRowHeight : (tokens.tokens["browserRowHeight"].map { CGFloat($0) } ?? chromeRowHeight))
         let controlSide = rowControlSize(rowHeight: row)
         let optical = isActive ? activeRowGlyphOpticalSide(tokens: tokens) : presetRowGlyphOpticalSide(tokens: tokens)
-        let ratio = rowPinInkRatio
+        let ratio = rowPinInkRatio(at: rowPinSide(tokens: tokens, isActive: isActive))
         let side = ratio > 0 ? optical / ratio : optical
         return min(controlSide, max(.iconFloor, (side * 2).rounded() / 2))
     }
@@ -78,10 +78,29 @@ public extension Metrics {
         return (ink * 2).rounded() / 2
     }
 
-    /// Ink extent of `.statePinned` (`.solid`) as a share of its image box, measured once with the same alpha
-    /// threshold (64/255) and aspect fit (`max(height, width / 1.25)`) as `SidebarGlyphInk` / `SidebarOpticalGlyph`.
-    @MainActor private static let rowPinInkRatio: CGFloat = {
-        let probe: CGFloat = 32
+    /// The image side a sidebar row's leading pin is measured at (`SidebarStyle.pinGlyphSide`): its title's icon size.
+    private static func rowPinSide(tokens: DensityTokens, isActive: Bool) -> CGFloat {
+        guard isActive else {
+            return .iconRowSize(forLabelPointSize: tokens.tokens["sidebarTitleSize"].map { CGFloat($0) } ?? CGFloat(tokens.bodySize))
+        }
+        let title = tokens.tokens["sidebarTitleSize"] != nil ? Typography.sidebarTitle.pointSize : Typography.body.pointSize
+        return .iconRowSize(forLabelPointSize: title + DesignSettings.shared.sidebarSections.textSize.textStep)
+    }
+
+    /// ``rowPinInkRatio(at:)`` by side: a look has one or two.
+    @MainActor private static var rowPinInkRatios: [CGFloat: CGFloat] = [:]
+
+    /// Ink extent of `.statePinned` (`.solid`) as a share of its `probe` pt image box, with the same alpha threshold
+    /// (64/255) and aspect fit (`max(height, width / 1.25)`) as `SidebarGlyphInk` / `SidebarOpticalGlyph`. Measured at
+    /// the side the row measures it: at one fixed side the tab's x came out up to 2 pt larger than the row's.
+    @MainActor private static func rowPinInkRatio(at probe: CGFloat) -> CGFloat {
+        if let kept = rowPinInkRatios[probe] { return kept }
+        let measured = measuredRowPinInkRatio(at: probe)
+        rowPinInkRatios[probe] = measured
+        return measured
+    }
+
+    @MainActor private static func measuredRowPinInkRatio(at probe: CGFloat) -> CGFloat {
         let scale: CGFloat = 4
         let pixels = Int((probe * scale).rounded(.up))
         let image = NSImage.icon(.statePinned, size: probe, style: .solid)
@@ -107,5 +126,5 @@ public extension Metrics {
         let inkH = CGFloat(maxY - minY + 1) / scale
         let fitted = max(inkH, inkW / 1.25)
         return fitted > 0 ? fitted / probe : 1
-    }()
+    }
 }
