@@ -395,11 +395,12 @@ def _json_object(path: Path, diagnostics: list[Diagnostic]) -> Mapping[str, obje
     return value
 
 
-def _blank_rust_comments(text: str, *, blank_chars: bool = False) -> str:
+def _blank_rust_comments(text: str, *, blank_chars: bool = False, blank_literals: bool = False) -> str:
     """`text` with Rust `//` and (nested) `/* */` comments replaced by spaces,
     newlines kept, so offsets and lines still match `text`. String, raw string,
     byte and char literals are copied as they are. With `blank_chars`, character
-    literals are also blanked so their quotes cannot open a string region."""
+    literals are also blanked so their quotes cannot open a string region.
+    `blank_literals` blanks both strings and characters for declaration searches."""
     out = list(text)
     i, n = 0, len(text)
 
@@ -432,16 +433,21 @@ def _blank_rust_comments(text: str, *, blank_chars: bool = False) -> str:
                 continue
             close = '"' + raw.group(1)
             j = text.find(close, i + raw.end())
-            i = n if j < 0 else j + len(close)
+            end = n if j < 0 else j + len(close)
+            if blank_literals:
+                blank(i, end)
+            i = end
         elif c == '"':
             j = i + 1
             while j < n and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1
+            if blank_literals:
+                blank(i, min(j + 1, n))
             i = j + 1
         elif c == "'":
             # A char literal ('a', '\n', '\u{1F600}'); otherwise a lifetime.
             char = re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'", text[i : i + 16])
-            if char and blank_chars:
+            if char and (blank_chars or blank_literals):
                 blank(i, i + char.end())
             i += char.end() if char else 1
         else:
@@ -671,16 +677,28 @@ def _rust_prefixes(path: Path, diagnostics: list[Diagnostic]) -> set[str]:
             )
         )
 
-    # Comments blanked to spaces (same offsets): a commented-out row or a
-    # `];` in a comment is not code.
-    code = _blank_rust_comments(text)
-    # Public ID declarations stay in resource.rs even when the selector has its own module.
-    if re.search(r"(?m)^\s*mod\s+selector\s*;", code):
+    # Only a plain top-level declaration selects the conventional file. An attribute
+    # such as #[path] can point elsewhere even when the old selector.rs still exists.
+    masked = _blank_rust_comments(text, blank_literals=True)
+    modules = list(re.finditer(r"\bmod\s+(?:r#)?selector\s*;", masked))
+    if modules:
+        offset = modules[0].start()
+        before = masked[:offset].rstrip()
+        if (
+            len(modules) != 1
+            or before.count("{") != before.count("}")
+            or (before and not before.endswith((";", "}")))
+        ):
+            diagnostics.append(
+                _diagnostic_at(path, text, offset, "boundary.prefix", "unsupported selector module declaration")
+            )
+            return set(actual.values())
         path = path.with_suffix("") / "selector.rs"
         text = _read(path, diagnostics)
         if text is None:
             return set(actual.values())
-        code = _blank_rust_comments(text)
+    # Keep the selector's literals, excluding commented-out rows and table terminators.
+    code = _blank_rust_comments(text)
     selector = _balanced_body(
         code,
         re.compile(r"\bfn\s+is_registered_public_id\s*\([^)]*\)[^{]*\{"),

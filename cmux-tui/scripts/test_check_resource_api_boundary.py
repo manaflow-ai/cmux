@@ -1109,17 +1109,21 @@ class ContractRegistryTests(unittest.TestCase):
 
             self.assertEqual(CHECKER.check_contracts(tui), [])
 
+    def selector_module_contract(self, tui: Path) -> tuple[Path, Path, str]:
+        resource = self.selector_table_contract(tui, CHECKER.EXPECTED_PREFIXES)
+        module = resource.with_suffix("") / "selector.rs"
+        text = resource.read_text(encoding="utf-8")
+        start = text.index("const PUBLIC_ID_PREFIXES")
+        end = text.index("}", start) + 1
+        selector = text[start:end].replace('    ("unscoped", None),\n', "")
+        write(resource, text[:start] + "mod selector;" + text[end:])
+        write(module, selector)
+        return resource, module, selector
+
     def test_selector_module_reports_prefix_drift_at_its_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            resource = self.selector_table_contract(tui, CHECKER.EXPECTED_PREFIXES)
-            module = resource.with_suffix("") / "selector.rs"
-            text = resource.read_text(encoding="utf-8")
-            start = text.index("const PUBLIC_ID_PREFIXES")
-            end = text.index("}", start) + 1
-            selector = text[start:end].replace('    ("unscoped", None),\n', "")
-            write(resource, text[:start] + "mod selector;" + text[end:])
-            write(module, selector)
+            _, module, selector = self.selector_module_contract(tui)
             self.assertEqual(CHECKER.check_contracts(tui), [])
 
             write(module, selector.replace('"machine"', '"machinex"'))
@@ -1129,6 +1133,50 @@ class ContractRegistryTests(unittest.TestCase):
                     (module, "selector ID registry has unregistered prefix 'machinex'"),
                     (module, "selector ID registry is missing 'machine'"),
                 ],
+            )
+
+    def test_redirected_selector_cannot_pass_using_the_default_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            resource, module, selector = self.selector_module_contract(tui)
+            write(module.with_name("active.rs"), selector.replace('"machine"', '"machinex"'))
+            text = resource.read_text(encoding="utf-8")
+            write(resource, text.replace("mod selector;", '#[path = "resource/active.rs"]\nmod selector;'))
+            self.assertEqual(
+                [(item.path, item.message) for item in CHECKER.check_contracts(tui)],
+                [(resource, "unsupported selector module declaration")],
+            )
+
+    def test_selector_declarations_in_literals_and_comments_do_not_redirect_inline_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            resource, _, selector = self.selector_module_contract(tui)
+            text = resource.read_text(encoding="utf-8")
+            for example in ('r##"\nmod selector;\n"##', '"\nmod selector;\n"', '"" /*\nmod selector;\n*/'):
+                with self.subTest(example=example):
+                    inline = f'const EXAMPLE: &str = {example};\n{selector}'
+                    write(resource, text.replace("mod selector;", inline.replace('"machine"', '"machinex"')))
+                    self.assertEqual(
+                        sorted((item.path, item.message) for item in CHECKER.check_contracts(tui)),
+                        [
+                            (resource, "selector ID registry has unregistered prefix 'machinex'"),
+                            (resource, "selector ID registry is missing 'machine'"),
+                        ],
+                    )
+
+    def test_missing_selector_module_or_table_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            _, module, selector = self.selector_module_contract(tui)
+            write(module, selector[selector.index("fn is_registered_public_id"):])
+            self.assertEqual(
+                [(item.path, item.message) for item in CHECKER.check_contracts(tui)],
+                [(module, "missing PUBLIC_ID_PREFIXES table")],
+            )
+            module.unlink()
+            self.assertEqual(
+                [(item.path, item.code) for item in CHECKER.check_contracts(tui)],
+                [(module, "boundary.read")],
             )
 
     def test_selector_prefix_table_drift_is_rejected(self) -> None:
