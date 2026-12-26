@@ -21,22 +21,17 @@ extension SidebarLayout {
     ) -> SidebarRow? {
         if let row = row(at: point.y) {
             guard row.key.hasHoverPill else { return row }
-            let fill = Self.trimmed(frame(row), trailing: trailingInset)
+            let fill = frame(row).trimmed(trailing: trailingInset)
             if Self.pill(fill, inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
             // A pointer moving off the hovered row onto another row's fill: that row, at once.
             if let current, current != row.key, fill.contains(point) { return row }
         }
         guard let current, let held = row(for: current), held.key.hasHoverPill else { return nil }
-        let band = Self.trimmed(frame(held), trailing: trailingInset)
+        let band = frame(held).trimmed(trailing: trailingInset)
         let reach = rowSpacing + inset
         guard point.x >= band.minX, point.x < band.maxX,
               point.y >= band.minY - reach, point.y < band.maxY + reach else { return nil }
         return held
-    }
-
-    /// `rect` without its last `trailing` points.
-    private static func trimmed(_ rect: CGRect, trailing: CGFloat) -> CGRect {
-        CGRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - max(0, trailing)), height: rect.height)
     }
 
     /// `rect` inset by `inset` top and bottom, with corners rounded by `cornerRadius`, contains `point`.
@@ -49,6 +44,13 @@ extension SidebarLayout {
         let cy = min(max(point.y, pill.minY + r), pill.maxY - r)
         let dx = point.x - cx, dy = point.y - cy
         return dx * dx + dy * dy <= r * r
+    }
+}
+
+private extension CGRect {
+    /// The rect without its last `trailing` points.
+    func trimmed(trailing: CGFloat) -> CGRect {
+        CGRect(x: minX, y: minY, width: max(0, width - max(0, trailing)), height: height)
     }
 }
 
