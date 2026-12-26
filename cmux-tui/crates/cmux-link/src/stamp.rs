@@ -57,19 +57,15 @@ pub struct Stamp {
     pub check: Option<StampCheck>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StampLine {
     link_peer: LinkPeer,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     check: Option<CheckKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     check_issued_at_ms: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_vm_kind"
-    )]
+    #[serde(default, deserialize_with = "present_vm_kind")]
     native_vm_kind: Option<VmKind>,
 }
 
@@ -79,7 +75,7 @@ fn present_vm_kind<'de, D: serde::Deserializer<'de>>(
     VmKind::deserialize(deserializer).map(Some)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CheckKind {
     LinkToken,
@@ -115,7 +111,9 @@ impl std::error::Error for StampError {}
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_BYTES
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.:".contains(&byte))
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
 }
 
 impl LinkPeer {
@@ -128,26 +126,53 @@ impl LinkPeer {
 /// The stamp line for `peer`, without the trailing newline. `check` only
 /// after that check passed for this stream.
 pub fn encode(peer: &LinkPeer, check: Option<StampCheck>) -> Result<String, StampError> {
+    use std::fmt::Write as _;
     if !peer.is_valid() {
         return Err(StampError::InvalidId);
     }
-    let (check, check_issued_at_ms, native_vm_kind) = match check {
+    let (check_str, check_issued_at_ms, native_vm_kind) = match check {
         None => (None, None, None),
         Some(StampCheck::LinkToken { issued_at_ms }) if issued_at_ms > 0 => {
-            (Some(CheckKind::LinkToken), Some(issued_at_ms), None)
+            (Some("link_token"), Some(issued_at_ms), None)
         }
         Some(StampCheck::NativeLinkToken { issued_at_ms, vm_kind }) if issued_at_ms > 0 => {
-            (Some(CheckKind::NativeLinkToken), Some(issued_at_ms), vm_kind)
+            (Some("native_link_token"), Some(issued_at_ms), vm_kind)
         }
         Some(_) => return Err(StampError::Malformed),
     };
-    serde_json::to_string(&StampLine {
-        link_peer: peer.clone(),
-        check,
-        check_issued_at_ms,
-        native_vm_kind,
-    })
-    .map_err(|_| StampError::Malformed)
+    // `peer.is_valid()` guarantees `[A-Za-z0-9_.-:]` only, so no JSON escaping is ever needed.
+    let cap = 64
+        + peer.install.len()
+        + peer.user.len()
+        + peer.team.len()
+        + if check_str.is_some() { 96 } else { 0 };
+    let mut out = String::with_capacity(cap);
+    out.push_str("{\"link_peer\":{\"install\":\"");
+    out.push_str(&peer.install);
+    out.push_str("\",\"user\":\"");
+    out.push_str(&peer.user);
+    out.push_str("\",\"team\":\"");
+    out.push_str(&peer.team);
+    out.push_str("\"}");
+    if let Some(kind) = check_str {
+        out.push_str(",\"check\":\"");
+        out.push_str(kind);
+        out.push('"');
+    }
+    if let Some(ms) = check_issued_at_ms {
+        out.push_str(",\"check_issued_at_ms\":");
+        let _ = write!(&mut out, "{ms}");
+    }
+    if let Some(vm) = native_vm_kind {
+        out.push_str(",\"native_vm_kind\":\"");
+        out.push_str(match vm {
+            VmKind::Owner => "owner",
+            VmKind::Team => "team",
+        });
+        out.push('"');
+    }
+    out.push('}');
+    Ok(out)
 }
 
 /// Parse one stamp line (a trailing newline is allowed).

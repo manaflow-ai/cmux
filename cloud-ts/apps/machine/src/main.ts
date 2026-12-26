@@ -3,6 +3,7 @@
 // agent harnesses with a warm pool, PTYs and exec, and streams everything back on that socket.
 
 import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
@@ -23,6 +24,14 @@ import { Ring } from "./ext/term.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
 import { TypedOnce } from "./typed.ts";
 
+/** This agent's own file, named by its bytes, read once at the start: an install may put another in its place. */
+const BUILD = (() => {
+  try {
+    return createHash("sha256").update(readFileSync(Bun.main)).digest("hex");
+  } catch {
+    return undefined;
+  }
+})();
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
 // from a boot file that arrives later when the agent starts from an image (see boot.ts).
@@ -469,6 +478,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           bootMs: Math.round(Date.now() - bootT0),
           takesOnce: true,
           typesOnce: true,
+          build: BUILD,
         } satisfies FromMachine),
       );
       helloAt = performance.now();

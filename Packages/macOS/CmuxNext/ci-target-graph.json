@@ -1798,7 +1798,8 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextFocus",
-        "CmuxNextFocusUI"
+        "CmuxNextFocusUI",
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": []

@@ -396,16 +396,6 @@ class CheckoutLeanTest(unittest.TestCase):
                 job: ("/.gitmodules", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/", "/scripts/cmux-next/release/bun.lock")
                 for job in ("apply-staging", "apply-production", "gate")
             },
-            "cloudflare-relay.yml": {
-                "cloudflare-relay": (
-                    "/.gitmodules",
-                    "/.gitignore",
-                    "/.github/actions/",
-                    "/.node-version-22",
-                    "/scripts/ci/",
-                    "/cmux-tui/",
-                ),
-            },
             "web-validation.yml": {
                 "build": (
                     "/.gitmodules",

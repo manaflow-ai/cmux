@@ -3260,6 +3260,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
 
+      - name: ios-live runs a waited-for build at normal priority, unbounded by reach's defaults
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_waited_build_bound.py
+
       - name: Validate the iOS live keeper builds nothing when its inputs are unchanged
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_warm_same_app.py
