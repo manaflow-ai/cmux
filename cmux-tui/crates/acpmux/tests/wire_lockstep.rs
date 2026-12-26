@@ -660,9 +660,18 @@ async fn the_feature_table_is_what_initialize_lists() {
         unlisted.is_empty(),
         "initialize lists features with no PEER_FEATURES row: {unlisted:?}"
     );
-    // Listed only on some connections (a peer link's list stream, controls, the hub rows).
-    let conditional: BTreeSet<&str> =
-        ["listStream", "listPages", "linkControls", "listHubRows"].into();
+    // Listed only on some connections. The three local-only cancel/steer rows are covered by
+    // `requests::initialize_tests::a_text_interrupt_is_negotiated_only_on_local_links`.
+    let conditional: BTreeSet<&str> = [
+        "listStream",
+        "listPages",
+        "linkControls",
+        "listHubRows",
+        "cancelTextAtRevision",
+        "cancelRunningPrompt",
+        "steerRunningPrompt",
+    ]
+    .into();
     let missing: Vec<_> =
         table.difference(&listed).filter(|f| !conditional.contains(**f)).collect();
     for feature in &missing {
