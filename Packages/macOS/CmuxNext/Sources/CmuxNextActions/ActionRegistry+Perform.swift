@@ -30,13 +30,7 @@ extension ActionRegistry {
     /// inside its timing (`ActionRegistry+Preview`).
     private func performNow(_ id: ActionID, invocation: ActionInvocation, settle: () -> Void) -> Bool {
         if disabledFeature(for: id) != nil { return false }
-        if let allowed = onboardingActionAllowed {
-            let canonical = canonicalID(for: id)
-            if !allowed(canonical, invocation) {
-                onOnboardingActionRejected?(canonical, invocation)
-                return false
-            }
-        }
+        if ActionLock.reason(in: self, for: id, invocation) != nil { return false }
         if let route = keyWindowRoute?(canonicalID(for: id), invocation) {
             guard case .run = route else { return route.perform { refuse($0) } }
             // A route run of an id nothing bound (rare) interns it here, once.
