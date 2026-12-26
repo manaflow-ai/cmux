@@ -93,10 +93,10 @@ fn force(path: &Path, on: bool) {
 
 #[tokio::test]
 async fn a_file_for_another_machines_chat_is_refused_while_file_transfer_is_off() {
-    let home = daemon_env::process_home();
-    let dir = std::env::temp_dir().join(format!("managed-transfer-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::create_dir_all(&home).unwrap();
+    // The state is in the temp directory: Cargo's target folder may sit in one others can write,
+    // where every upload is refused.
+    let dir = daemon_env::Scratch::new("managed-transfer");
+    acpmux::config::set_home_override(dir.join("home"));
     let managed = dir.join("managed");
     // SAFETY: this binary's only test, before it starts a daemon.
     unsafe { std::env::set_var("CMUX_NEXT_MANAGED_PREFS_FILE", &managed) };
@@ -122,7 +122,7 @@ async fn a_file_for_another_machines_chat_is_refused_while_file_transfer_is_off(
     assert_eq!(sent["result"]["peer"], "b", "{sent}");
 
     // Neither does anything stop a file of that chat from being shown here.
-    let shot = std::env::temp_dir().join(format!("managed-transfer-{}.png", std::process::id()));
+    let shot = dir.join("shot.png");
     std::fs::write(&shot, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR and the rest of it").unwrap();
     let open = |chat: &str| json!({"sessionId": chat, "path": shot});
     let opened = app.call(method::MUX_MEDIA_OPEN, open(&far)).await;
@@ -138,6 +138,4 @@ async fn a_file_for_another_machines_chat_is_refused_while_file_transfer_is_off(
     assert_eq!(refused["error"]["data"]["reason"], "policy.fileTransfer", "{refused}");
     let near = app.put(&here).await;
     assert!(near["result"]["path"].is_string(), "a chat on this machine takes it: {near}");
-    let _ = std::fs::remove_file(&shot);
-    let _ = std::fs::remove_dir_all(&dir);
 }
