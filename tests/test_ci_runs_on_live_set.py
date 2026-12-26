@@ -60,6 +60,15 @@ ROOT_VM: dict[tuple[str, str], str] = {}  # empty since cmux#81086 moved machine
 # them before the grant. cmux#79794 dropped cmux-sim-1 from the iOS stress job because this lint read it dead, which
 # also dropped the job's simulator request. A size word is live by its form; any other label still needs the live set.
 GRANT_SIZE_RE = re.compile(r"^cmux-(?:size-[0-9]{1,3}c|mem-[0-9]{1,4}g|sim-[0-9]{1,2}|disk-[0-9]{1,5}g)$")
+# One job, one label that no other job may take: (label, source) -> why. main's copy of each workflow runs the job on
+# this label (scripts/ci/workflow_twins.py), and the label stays out of live-runner-labels.txt.
+ONE_JOB: dict[tuple[str, str], str] = {
+    ("blacksmith-32vcpu-ubuntu-2404", "cmux-tui-testbox-warmup.yml cmux-tui-rust runs-on"):
+        "it warms a Blacksmith Testbox, which exists only there; its environment holds no secret and only main may use it",
+    ("cmux-need-build-highmem", "rfd0135-gates.yml gates runs-on"):
+        "one rustc outgrows a shared slot; the runner is ours and is made per job, so no idle one is ever listed; main's "
+        "nightly gates ran on it every night from 2026-12-19 to 2026-12-25",
+}
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
@@ -97,7 +106,7 @@ def dead_labels(labels: dict[str, set[str]], live: set[str]) -> dict[str, list[s
     out = {}
     for l, srcs in labels.items():
         if (l not in live and not GRANT_SIZE_RE.match(l)) or l in RETIRED_LABELS or l.startswith("blacksmith-") or "probe" in l:
-            left = sorted(x for x in srcs if (l, x) not in BASELINE and not ((l, x) in ROOT_VM and root_vm_holds(l, x)))
+            left = sorted(x for x in srcs if (l, x) not in BASELINE and (l, x) not in ONE_JOB and not ((l, x) in ROOT_VM and root_vm_holds(l, x)))
             if left:
                 out[l] = left
     return out
@@ -166,6 +175,15 @@ class RunsOnLiveSet(unittest.TestCase):
                          "cmux-dead-trait", "cmux-linux-simsdk-x64"):
             self.assertIn(expected, found, f"missed {expected} in {found}")
         self.assertNotIn("cmux-linux", found)
+
+    def test_a_one_job_label_is_that_jobs_alone(self):
+        live = live_set()
+        for (label, source), why in ONE_JOB.items():
+            with self.subTest(label=label):
+                self.assertTrue(why)
+                self.assertNotIn(label, live)
+                other = f"{source.split(' ', 1)[0]} other runs-on"
+                self.assertEqual(dead_labels({label: {source, other}}, live), {label: [other]})
 
     def test_the_root_vm_entry_is_held_to_its_reason(self):
         for (label, source) in ROOT_VM:
