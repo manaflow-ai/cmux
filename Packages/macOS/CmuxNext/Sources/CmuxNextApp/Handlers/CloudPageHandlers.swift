@@ -68,7 +68,10 @@ extension ClassicCloudController {
         host.shortcut = { registry.effectiveShortcut(for: $0)?.displayString }
         host.currentWorkspace = { shown()?.workspaceID }
         host.openPage = { url, place in
-            guard let pane = frame()?.focusedPane else { return LinkRouter.shared.open(url) }
+            guard let pane = frame()?.focusedPane else {
+                LinkRouter.shared.open(url)
+                return
+            }
             let splits = place == .pane && PaneBrowserTabOpener(controller: pane).opensInSplit
             _ = pane.newBrowserTab(url: url, split: splits ? BrowserTabSplitRequest(direction: .right) { _ in } : nil)
         }

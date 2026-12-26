@@ -31,7 +31,7 @@ import Testing
         pane.render(.init(machines: [machine], count: "1/10"))
         #expect(try !view("machine.a", in: pane).isHiddenOrHasHiddenAncestor)
         try press("section", in: pane)
-        #expect(throws: (any Error).self) { try view("machine.a", in: pane) }
+        #expect(!views(in: pane).contains { $0.accessibilityIdentifier() == "cmux.classicCloud.machine.a" })
         try press("section", in: pane)
         #expect(try !view("machine.a", in: pane).isHiddenOrHasHiddenAncestor)
     }
