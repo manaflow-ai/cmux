@@ -1050,8 +1050,8 @@ check_no_github_hosted_runners() {
     "ci-pr-superseded-cancel.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-need-secret' }} # github-hosted-required: a 17 s PR housekeeping job must not wait behind the one-job VM queue; only a non-pull_request caller keeps cmux-need-secret"
     # Deliberately hosted, PR-event-only housekeeping that holds no secret and must not queue behind the shared pool
     # (same reason as pr-router.yml above, #84176): the agent-preflight verdict and the opt-in formatter answer in seconds.
-    "agent-preflight.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback"
-    "pr-format-autofix.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || 'cmux-linux' }} # github-hosted-required: opt-in formatter runs hosted on PR label for fast response"
+    "agent-preflight.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # github-hosted-required: fast preflight verdict runs hosted on PRs for sub-15s feedback"
+    "pr-format-autofix.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # github-hosted-required: opt-in formatter runs hosted on PR label for fast response"
     # The perf cron request jobs only print one controller request line (permissions: {}, no secrets, 5 min cap) and must
     # not wait behind build work on the owned pool (#84302, #84750). The line is identical in all three jobs.
     "cmux-next-perf-budgets.yml:    runs-on: ubuntu-24.04"
