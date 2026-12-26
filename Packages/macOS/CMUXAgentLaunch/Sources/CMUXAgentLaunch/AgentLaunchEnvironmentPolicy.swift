@@ -62,6 +62,17 @@ public struct AgentLaunchEnvironmentPolicy: Sendable {
         "HERMES_CODEX_BASE_URL",
     ]
 
+    private static let perplexityEnvironmentKeys: Set<String> = [
+        "PPLX_ENV",
+        "PPLX_HOME",
+        "PPLX_PROFILE_DIR",
+    ]
+
+    private static let perplexityLocationEnvironmentKeys: Set<String> = [
+        "PPLX_HOME",
+        "PPLX_PROFILE_DIR",
+    ]
+
     /// Keys campfire manages itself and must not inherit from a captured Pi
     /// environment. Replaying a captured PI_PACKAGE_DIR would pin a resumed
     /// campfire to the previous binary's extracted asset cache
@@ -164,6 +175,9 @@ public struct AgentLaunchEnvironmentPolicy: Sendable {
         "PI_OFFLINE",
         "PI_PACKAGE_DIR",
         "PI_SKIP_VERSION_CHECK",
+        "PPLX_ENV",
+        "PPLX_HOME",
+        "PPLX_PROFILE_DIR",
         "QODER_CONFIG_DIR",
         "USE_BUILTIN_RIPGREP",
         "XDG_CONFIG_HOME",
@@ -202,6 +216,11 @@ public struct AgentLaunchEnvironmentPolicy: Sendable {
         }
         if normalizedKind != "hermes-agent" {
             for key in Self.hermesAgentEnvironmentKeys {
+                result.removeValue(forKey: key)
+            }
+        }
+        if normalizedKind != "perplexity" {
+            for key in Self.perplexityEnvironmentKeys {
                 result.removeValue(forKey: key)
             }
         }
@@ -330,6 +349,8 @@ public struct AgentLaunchEnvironmentPolicy: Sendable {
         case "NODE_OPTIONS":
             return sanitizedNodeOptions(value)
         case _ where Self.openCodeLocationEnvironmentKeys.contains(key):
+            return value.flatMap { $0.hasPrefix("/") ? $0 : nil }
+        case _ where Self.perplexityLocationEnvironmentKeys.contains(key):
             return value.flatMap { $0.hasPrefix("/") ? $0 : nil }
         default:
             return value
