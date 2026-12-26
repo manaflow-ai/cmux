@@ -192,7 +192,9 @@ extension AppSceneNodeNSView {
             let delta = CATransform3DConcat(start, CATransform3DInvert(model))
             animateAdditive(layer, "transform", from: NSValue(caTransform3D: delta), zero: identity)
         }
-        let turn = from.degrees - to.degrees
+        // More than 100 turns at once is no motion anyone follows: only the last part of a turn is played.
+        let change = from.degrees - to.degrees
+        let turn = abs(change) > 36_000 ? change.truncatingRemainder(dividingBy: 360) : change
         guard turn != 0 else { return }
         let pieces = Int((abs(turn) / 90).rounded(.up))
         let piece = space.transform(degrees: turn / CGFloat(pieces))
