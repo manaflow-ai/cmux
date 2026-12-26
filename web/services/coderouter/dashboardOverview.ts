@@ -19,6 +19,7 @@ import { teamMachineUsage } from "@/services/coderouter/vmUsageContract";
 import { hostedSubrouterCutoverReadyForTeam } from "@/services/subrouter/cutover";
 import { createHostedSubrouterClient, HostedSubrouterError, HostedSubrouterUnreachableError } from "@/services/subrouter/hostedClient";
 import type { SubrouterAccount } from "@/services/subrouter/types";
+import { hiddenTeamIds } from "@/services/teams/hiddenTeams";
 import { withPrioritySpan } from "@/services/telemetry";
 import {
   isSubrouterAuthorizationError,
@@ -114,8 +115,9 @@ async function resolveCoderouterAuthorization(
         listAllTeams: true,
       });
       if (!user) return null;
-      const [authorized, authJson] = await Promise.all([
+      const [authorized, hidden, authJson] = await Promise.all([
         authorizedCoderouterTeams(user, signal),
+        hiddenTeamIds(user.teams),
         withStackAuthSpan(
           "get_auth_json",
           () => getStackServerApp().getAuthJson({
@@ -126,7 +128,7 @@ async function resolveCoderouterAuthorization(
           throw new SubrouterAuthorizationUnavailableError("Stack session refresh unavailable");
         }),
       ]);
-      return { user, authorized, accessToken: authJson?.accessToken ?? null };
+      return { user, authorized: authorized.filter((team) => !hidden.has(team.teamId)), accessToken: authJson?.accessToken ?? null };
     });
     if (!authenticated) return { kind: "missing" };
 

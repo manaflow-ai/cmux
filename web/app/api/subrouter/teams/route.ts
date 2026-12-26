@@ -29,7 +29,7 @@ import {
   billingCatalogTeams,
   type TeamCatalogBilling,
 } from "../../../../services/billing/teamCatalog";
-import { personalCloudHasPlan } from "../../../../services/billing/personalCloudPlan";
+import { hiddenTeamIds } from "../../../../services/teams/hiddenTeams";
 import type { AuthorizedSubrouterTeam } from "../../../../services/subrouter/routeHelpers";
 
 type CatalogTeam = AuthorizedSubrouterTeam & Partial<TeamCatalogBilling>;
@@ -102,7 +102,7 @@ export async function PATCH(request: Request): Promise<Response> {
       });
       if (!user) return unauthorized();
 
-      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || (await hiddenTeamIds(user)).has(teamId)) {
+      if (!teamId || (!user.teamIds.includes(teamId) && teamId !== user.id) || (await hiddenTeamIds(user.teams)).has(teamId)) {
         return jsonResponse({ error: "team_not_found" }, 403);
       }
 
@@ -143,7 +143,7 @@ export async function organizationsGet(request: Request,
       });
       if (!user) return unauthorized();
 
-      const [hidden, listed] = await Promise.all([hiddenTeamIds(user), listTeams(user, signal)]);
+      const [hidden, listed] = await Promise.all([hiddenTeamIds(user.teams), listTeams(user, signal)]);
       const authorized = listed.filter((team) => !hidden.has(team.teamId));
       let selectedTeamId: string | null = null;
       let stackSelectedTeamId: string | null = null;
@@ -184,13 +184,6 @@ export async function organizationsGet(request: Request,
     }
     throw error;
   }
-}
-
-/** The teams behind personal Cloud accounts, except one with a running plan: not listed and not selectable. */
-async function hiddenTeamIds(user: AuthedUser): Promise<ReadonlySet<string>> {
-  const marked = user.teams.filter((team) => team.personalCloud);
-  const plans = await Promise.all(marked.map((team) => personalCloudHasPlan(team.id)));
-  return new Set(marked.filter((_team, index) => !plans[index]).map((team) => team.id));
 }
 
 /** Report a Stack authorization failure (deadline, outage, or misconfiguration)

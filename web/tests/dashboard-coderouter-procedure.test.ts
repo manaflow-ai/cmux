@@ -10,6 +10,8 @@ let cutoverReady = true;
 let hostedControlConfigured = true;
 let hostedExchangeCalls = 0;
 let selectedTeamId: string | null = "team-1";
+let memberTeams: { id: string; personalCloud?: true }[] = [];
+let personalCloudPlan = false;
 let authorizationCalls = 0;
 let machineMetricsKind: "ready" | "unavailable" = "ready";
 let authorizedTeams: Array<{
@@ -62,7 +64,7 @@ mock.module("../services/vms/auth", () => ({
   verifySubrouterRequest: async (_request: Request, _signal: AbortSignal, options: unknown) => {
     authorizationCalls += 1;
     verifyOptions.push(options);
-    return signedIn ? { id: "user-1", selectedTeamId } : null;
+    return signedIn ? { id: "user-1", selectedTeamId, teams: memberTeams } : null;
   },
   SubrouterAuthorizationUnavailableError: TestSubrouterAuthorizationUnavailableError,
   isSubrouterAuthorizationError: (error: unknown) =>
@@ -98,6 +100,8 @@ mock.module("../services/subrouter/hostedClient", () => ({
     }],
   }),
 }));
+
+mock.module("../services/billing/personalCloudPlan", () => ({ personalCloudHasPlan: async () => personalCloudPlan }));
 
 mock.module("../services/subrouter/cutover", () => ({
   hostedSubrouterCutoverReadyForTeam: async () => cutoverReady,
@@ -200,6 +204,8 @@ describe("dashboard.coderouter.overview", () => {
     hostedControlConfigured = true;
     hostedExchangeCalls = 0;
     selectedTeamId = "team-1";
+    memberTeams = [];
+    personalCloudPlan = false;
     authorizationCalls = 0;
     machineMetricsKind = "ready";
     metricsTeamIds.length = 0;
@@ -322,6 +328,23 @@ describe("dashboard.coderouter.overview", () => {
     selectedTeamId = "team-2";
     await get();
     expect(metricsTeamIds).toEqual(["team-2"]);
+  });
+
+  test("shows the person's own account when their personal Cloud account is the selected team", async () => {
+    authorizedTeams = [
+      { teamId: "team-cloud", teamName: "Personal", use: true, manageAccounts: true },
+      { teamId: "user-1", teamName: "User One", use: true, manageAccounts: true, personal: true },
+    ];
+    memberTeams = [{ id: "team-cloud", personalCloud: true }];
+    selectedTeamId = "team-cloud";
+    for (const requested of [undefined, "team-cloud"]) {
+      const { response, body } = await get(requested);
+      expect(response.status).toBe(200);
+      expect((body.selectedTeam as { id: string }).id).toBe("user-1");
+      expect(body.transferTeams).toEqual([]);
+    }
+    personalCloudPlan = true;
+    expect(((await get()).body.selectedTeam as { id: string }).id).toBe("team-cloud");
   });
 
   test("ignores a requested team the viewer cannot open", async () => {

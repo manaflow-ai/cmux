@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { permittedTeams, selectedTeam } from "../dashboard-app/shell/dashboard-team-scope";
 
 const modifiedEnvironment = [
   "SUBROUTER_STACK_AUTH_TIMEOUT_MS",
@@ -159,9 +160,13 @@ describe("CodeRouter organization catalog latency", () => {
     for (const list of [organizationsRoute.GET, teamsRoute.GET]) {
       const response = await list(request("/api/subrouter/teams"));
       expect(response.status).toBe(200);
-      const body = await response.json() as { selectedTeamId: string | null; teams: { id: string }[] };
+      const body = await response.json() as Parameters<typeof permittedTeams>[0];
       expect(body.teams.map((team) => team.id)).toEqual(["team-0", "user-1"]);
       expect(body.selectedTeamId).toBeNull();
+      // What the dashboard then opens, from an old link to the hidden team too: the person's own account.
+      for (const link of [null, "team-cloud"]) {
+        expect(selectedTeam(permittedTeams(body), body.selectedTeamId, link)).toMatchObject({ id: "user-1", personal: true });
+      }
     }
 
     const select = await teamsRoute.PATCH(
