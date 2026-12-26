@@ -1,28 +1,33 @@
-//! The built-in `ollama` harness: OpenCode on the models Ollama serves.
+//! The built-in `ollama` harness: cmux's own coding agent on the models Ollama serves.
 //!
-//! Ollama serves models and is no coding agent itself, so the harness runs the person's OpenCode
-//! (`opencode acp`), as OpenRouter's does, through this binary's `ollama-agent`: it asks the Ollama
-//! server what it can run now, gives OpenCode exactly those models (`OPENCODE_CONFIG_CONTENT`) and
-//! becomes that OpenCode process. Nothing is written to the person's OpenCode or Ollama config.
+//! Ollama serves models; its own agent (`ollama run -x`, 0.40.26) is a terminal program with no
+//! protocol, no session id and no resume. So the harness is this binary's `ollama-agent`
+//! (`ollama/agent.rs`): an ACP agent that calls Ollama's API itself. It needs only Ollama.
 //!
 //! Every way Ollama signs in works (docs.ollama.com/api/authentication, checked on 0.40.26):
 //! - none: a model pulled to this machine needs no account;
 //! - `ollama signin` ([`LOGIN`]): the local server then runs ollama.com's cloud models too, under
 //!   their `:cloud` names. `POST /api/me` says whether it is signed in;
-//! - `OLLAMA_API_KEY`: OpenCode's own `ollama-cloud` provider calls ollama.com with it, with no
-//!   Ollama on this machine.
+//! - `OLLAMA_API_KEY`: the agent calls ollama.com with it, with no Ollama on this machine.
 //!
 //! A chat and [`LOGIN`] start an Ollama that is not running; a background model probe
 //! ([`PROBE_ENV`]) and a sign-in check never do.
 
 use anyhow::{Result, anyhow, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use crate::harness_health::Auth;
+
+mod agent;
+mod chat;
+mod mcp;
+mod review;
+mod store;
+mod tools;
 
 /// The harness's profile name and family.
 pub const PROFILE: &str = "ollama";
@@ -40,8 +45,6 @@ const APP_CLI: &str = "/Applications/Ollama.app/Contents/Resources/ollama";
 /// (docs.ollama.com/context-length). `OLLAMA_CONTEXT_LENGTH` wins.
 #[cfg(unix)]
 const CONTEXT_LENGTH: &str = "64000";
-/// The most one model answer may hold.
-const MAX_OUTPUT: u64 = 32_000;
 
 // timeout: one read of the person's own Ollama server; past it the server counts as not answering.
 const SERVER_TIMEOUT: Duration = Duration::from_secs(4);
@@ -220,8 +223,8 @@ async fn running(base: &str) -> bool {
     json_of(client.get(format!("{base}/api/version")).send().await).await.is_some()
 }
 
-/// Asks the server at `OLLAMA_HOST` for its models and its sign-in, and with `cloud`, a signed-in
-/// one's cloud models from ollama.com's public list (no account data is sent).
+/// Asks the server at `OLLAMA_HOST` for its models and its sign-in, and with `cloud`, the
+/// cloud models a sign-in or a key reaches, from ollama.com's public list (no account data is sent).
 async fn survey(env: &BTreeMap<String, String>, cloud: bool) -> Survey {
     let host = value(env, "OLLAMA_HOST");
     let base = server_base(host);
@@ -243,14 +246,15 @@ async fn survey(env: &BTreeMap<String, String>, cloud: bool) -> Survey {
             }
         },
     );
-    let Some(tags) = tags else { return survey };
-    survey.running = true;
-    survey.signed_in = me;
-    survey.models = usable_models(&tags);
-    if me == Some(false) {
-        survey.models.retain(|model| !model.cloud);
+    if let Some(tags) = tags {
+        survey.running = true;
+        survey.signed_in = me;
+        survey.models = usable_models(&tags);
+        if me == Some(false) {
+            survey.models.retain(|model| !model.cloud);
+        }
     }
-    if cloud && me == Some(true) {
+    if cloud && (survey.signed_in == Some(true) || survey.key) {
         let list = match client(CLOUD_TIMEOUT, false) {
             Ok(client) => json_of(client.get(format!("{CLOUD}/api/tags")).send().await).await,
             Err(_) => None,
@@ -264,54 +268,6 @@ async fn survey(env: &BTreeMap<String, String>, cloud: bool) -> Survey {
         }
     }
     survey
-}
-
-/// `existing` (the config OpenCode would get otherwise, which carries the chat's approval rules)
-/// with Ollama as the only provider: its local server's models, and OpenCode's built-in
-/// `ollama-cloud`, which works only with a key.
-pub(crate) fn opencode_config(existing: Option<&str>, survey: &Survey) -> Option<String> {
-    let models: serde_json::Map<String, Value> = survey
-        .models
-        .iter()
-        .map(|model| {
-            let mut entry = json!({
-                "name": model.name,
-                "tool_call": true,
-                "reasoning": model.reasoning,
-                "attachment": model.vision,
-                "modalities": {
-                    "input": if model.vision { vec!["text", "image"] } else { vec!["text"] },
-                    "output": ["text"],
-                },
-            });
-            if let (Some(context), Some(fields)) = (model.context, entry.as_object_mut()) {
-                fields.insert(
-                    "limit".into(),
-                    json!({"context": context, "output": (context / 4).min(MAX_OUTPUT)}),
-                );
-            }
-            (model.name.clone(), entry)
-        })
-        .collect();
-    let mut entries = vec![("enabled_providers", json!([PROFILE, "ollama-cloud"]).to_string())];
-    if !models.is_empty() {
-        let provider = json!({PROFILE: {
-            "npm": "@ai-sdk/openai-compatible",
-            "name": "Ollama",
-            "options": {"baseURL": format!("{}/v1", survey.base)},
-            "models": models,
-        }});
-        entries.push(("provider", provider.to_string()));
-    }
-    if let Some(first) = survey.models.first() {
-        entries.push(("model", json!(format!("{PROFILE}/{}", first.name)).to_string()));
-    }
-    // OpenCode reads JSONC here, so a config with comments is the person's working one.
-    let existing = match existing {
-        Some(text) => Some(cmux_config::jsonc::strip(text).ok()?),
-        None => None,
-    };
-    crate::opencode_ask::with_entries(existing.as_deref(), &entries)
 }
 
 /// Whether a server started here gets `key`. It outlives the chat that started it and serves every
@@ -439,30 +395,21 @@ fn become_program(mut command: std::process::Command) -> Result<()> {
     }
 }
 
-/// `acpmux ollama-agent -- opencode acp`: the harness itself.
-pub(crate) async fn run(opencode: &[String]) -> Result<()> {
-    let Some((agent, args)) = opencode.split_first() else {
-        bail!("name the OpenCode command to run: `ollama-agent -- opencode acp`");
-    };
-    let env: BTreeMap<String, String> = std::env::vars().collect();
-    let probe = env.contains_key(PROBE_ENV);
-    let mut found = survey(&env, true).await;
-    if !probe && !found.running && !found.key && is_loopback(&found.base) {
-        let program = program().ok_or_else(|| anyhow!("Ollama is not installed"))?;
-        start(&program, &found.base).await?;
-        found = survey(&env, true).await;
+/// The survey a chat starts on: a stopped Ollama of this machine is started first, unless a
+/// `probe` asks or a key serves without it.
+async fn ready(env: &BTreeMap<String, String>, probe: bool) -> Result<Survey> {
+    let found = survey(env, true).await;
+    if probe || found.running || found.key || !is_loopback(&found.base) {
+        return Ok(found);
     }
-    // A probe reports an empty list, which the hub words (`no_provider_refusal`).
-    if !probe && !found.ready() {
-        bail!(found.refusal());
-    }
-    let key = crate::opencode_ask::CONFIG_ENV;
-    let existing = env.get(key).map(String::as_str);
-    let config =
-        opencode_config(existing, &found).ok_or_else(|| anyhow!("{key} is not a JSON object"))?;
-    let mut command = std::process::Command::new(agent);
-    command.args(args).env(key, config).env_remove(PROBE_ENV);
-    become_program(command)
+    let program = program().ok_or_else(|| anyhow!("Ollama is not installed"))?;
+    start(&program, &found.base).await?;
+    Ok(survey(env, true).await)
+}
+
+/// `acpmux ollama-agent`: the harness itself.
+pub(crate) async fn run() -> Result<()> {
+    agent::run().await
 }
 
 /// `acpmux ollama-agent login` ([`LOGIN`]).

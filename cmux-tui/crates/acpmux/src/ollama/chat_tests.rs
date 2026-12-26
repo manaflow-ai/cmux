@@ -1,0 +1,42 @@
+use super::*;
+
+fn survey(signed_in: bool) -> Survey {
+    Survey {
+        base: "http://127.0.0.1:11434".into(),
+        running: true,
+        signed_in: Some(signed_in),
+        ..Survey::default()
+    }
+}
+
+/// The server runs what it can; the key goes to ollama.com alone, and only for a cloud model.
+#[test]
+fn a_model_runs_where_it_can() {
+    let to = |signed_in, key, name| Route::new(&survey(signed_in), key, name);
+    let local = to(false, Some("k"), "qwen3:8b");
+    assert_eq!((local.base.as_str(), local.key), ("http://127.0.0.1:11434", None));
+    let signed = to(true, Some("k"), "glm-5.4:cloud");
+    assert_eq!((signed.base.as_str(), signed.key), ("http://127.0.0.1:11434", None));
+    let keyed = to(false, Some("k"), "gpt-oss:20b-cloud");
+    assert_eq!((keyed.base.as_str(), keyed.model.as_str()), (CLOUD, "gpt-oss:20b"));
+    assert_eq!(keyed.key.as_deref(), Some("k"));
+}
+
+#[test]
+fn a_models_levels_and_context_are_what_its_server_names() {
+    let shown = json!({
+        "thinking": {"values": [false, true, "high"], "default": true},
+        "model_info": {"qwen3.context_length": 262_144},
+    });
+    let local = Ability::read(&shown, None, false);
+    assert_eq!(local.levels, ["off", "thinking", "high"]);
+    assert_eq!(local.default_level.as_deref(), Some("thinking"));
+    assert_eq!((local.window, local.num_ctx), (LOCAL_CONTEXT, Some(LOCAL_CONTEXT)));
+    assert_eq!(local.think(Some("off")), Some(json!(false)));
+    assert_eq!(local.think(Some("high")), Some(json!("high")));
+    assert_eq!(local.think(Some("max")), None);
+    let cloud = Ability::read(&shown, None, true);
+    assert_eq!((cloud.window, cloud.num_ctx), (262_144, None));
+    let set = Ability::read(&json!({"serving_context_length": 64_000}), None, false);
+    assert_eq!((set.window, set.num_ctx), (64_000, None));
+}

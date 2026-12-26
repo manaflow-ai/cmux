@@ -57,6 +57,7 @@ mod peer_canonical_endpoint;
 mod peer_harness_catalog;
 mod peer_last_read;
 mod peer_origin;
+mod ollama_agent;
 mod peer_queue_approval;
 mod peer_restart;
 mod peer_state_events;

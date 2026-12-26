@@ -101,7 +101,7 @@ pub(super) fn is_opencode(meta: &SessionMeta, profile: &HarnessProfile) -> bool 
 /// Whether harnesses of `family` run OpenCode: its own, and the providers discovery routes through
 /// it (`config/discover.rs`). None has a mode that asks, so each asks through `opencode_ask.rs`.
 fn runs_opencode(family: &str) -> bool {
-    matches!(family, "opencode" | "github-copilot" | "openrouter" | "ollama")
+    matches!(family, "opencode" | "github-copilot" | "openrouter")
 }
 
 /// The mode a chat with `policy` (narrower than approve-all) runs in on a harness of `family`

@@ -114,8 +114,8 @@ function nodeAgent(
   });
 }
 
-/// Ollama serves the models and OpenCode is the agent on them (acpmux `ollama.rs`), so Install adds
-/// whichever is missing and never touches one that is here. On a Mac this is Ollama's own app from
+/// The agent on Ollama's models ships in cmux (acpmux `ollama.rs`), so Install adds only Ollama and
+/// never touches one that is here. On a Mac this is Ollama's own app from
 /// its own download, not its install.sh: that script ends a running Ollama, deletes the app it
 /// finds, and can stop at a sudo prompt Install cannot show.
 const ollamaApp = [
@@ -141,9 +141,6 @@ const ollamaInstall = withNetworkRetry(
   // l10n-allow: a shell command Install runs, never shown as text
   [
     "(",
-    "if ! command -v opencode >/dev/null 2>&1; then",
-    `  if command -v npm >/dev/null 2>&1; then ${npmInstall("opencode-ai", "opencode")}; else ${vendorScript("https://opencode.ai/install", "bash")}; fi || exit $?`,
-    "fi",
     ollamaApp,
     ")",
   ].join("\n"),

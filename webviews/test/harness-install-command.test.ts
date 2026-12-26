@@ -345,9 +345,9 @@ test("DeepSeek on a Node that meets dsh's range installs with that npm", () => {
   expect(result.log).toEqual(["system npm install -g --engine-strict @deepseek-ai/dsh@latest"]);
 });
 
-// Ollama serves the models and OpenCode is the agent on them, so Install adds whichever is missing.
+// The agent on Ollama's models ships in cmux, so Install adds only Ollama.
 // Ollama's own install.sh ends a running Ollama and deletes the app it finds, so a Mac never runs it.
-test("Ollama installs only what is missing, and never over an Ollama that is here", () => {
+test("Ollama installs only Ollama, and never over an Ollama that is here", () => {
   const install = (present: readonly string[], unzips = true) => {
     const dir = mkdtempSync(join(tmpdir(), "harness-install-ollama-"));
     dirs.push(dir);
@@ -385,11 +385,9 @@ test("Ollama installs only what is missing, and never over an Ollama that is her
     };
   };
   const fresh = install([]);
-  expect(fresh.log).toEqual(["npm install -g opencode-ai", "curl https://ollama.com/download/Ollama-darwin.zip"]);
+  expect(fresh.log).toEqual(["curl https://ollama.com/download/Ollama-darwin.zip"]);
   // The link reaches the app's own CLI, which opens the app when it is not running.
   expect(readFileSync(fresh.link, "utf8")).toBe("cli\n");
-  expect(install(["opencode"]).log).toEqual(["curl https://ollama.com/download/Ollama-darwin.zip"]);
-  expect(install(["ollama"]).log).toEqual(["npm install -g opencode-ai"]);
-  expect(install(["opencode", "ollama"]).log).toEqual([]);
+  expect(install(["ollama"]).log).toEqual([]);
   install([], false);
 });

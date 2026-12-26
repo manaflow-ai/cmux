@@ -241,10 +241,8 @@ pub fn add_uniichat(found: &mut BTreeMap<String, HarnessProfile>, self_argv: Opt
     );
 }
 
-/// Adds `ollama` when OpenCode is here and `available` (Ollama is installed, or the person named a
-/// server or a key): OpenCode on Ollama's models, through this binary's `ollama-agent`
-/// (`ollama.rs`). The OpenCode command stays in the argv, so every rule that reads what a profile
-/// runs still sees OpenCode. A profile file named `ollama` wins.
+/// Adds `ollama` when `available` (Ollama is installed, or the person named a server or a key):
+/// this binary's own agent on Ollama's models (`ollama.rs`). A profile file named `ollama` wins.
 pub fn add_ollama(
     found: &mut BTreeMap<String, HarnessProfile>,
     self_argv: Option<Vec<String>>,
@@ -253,20 +251,21 @@ pub fn add_ollama(
     if !available || found.contains_key(crate::ollama::PROFILE) {
         return;
     }
-    let Some(opencode) = found.get("opencode").filter(|p| p.kind == HarnessKind::Acp).cloned()
-    else {
-        return;
-    };
     let Some(mut argv) = self_argv else { return };
-    argv.extend(["ollama-agent".to_owned(), "--".to_owned()]);
-    argv.extend(opencode.argv.iter().cloned());
+    argv.push("ollama-agent".into());
     found.insert(
         crate::ollama::PROFILE.to_owned(),
         HarnessProfile {
+            kind: HarnessKind::Acp,
             argv,
-            description: Some("Ollama's local and cloud models, through OpenCode".into()),
+            env: BTreeMap::new(),
+            description: Some("Ollama's local and cloud models".into()),
+            fallback: None,
             family: Some(crate::ollama::PROFILE.into()),
-            ..opencode
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
         },
     );
 }

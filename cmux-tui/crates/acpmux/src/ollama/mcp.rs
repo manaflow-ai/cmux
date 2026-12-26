@@ -1,0 +1,210 @@
+//! The MCP servers a client gives the Ollama agent in `session/new` (cmux's own tools among them),
+//! over stdio: started with the chat, listed once, called by name.
+
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::oneshot;
+
+// timeout: a server that does not start in this long is left out of the chat.
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
+
+/// A running server. Dropped, its process ends.
+struct Server {
+    stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
+    /// `None` once the server's output ended: nothing answers any more.
+    waiting: Waiting,
+    next: AtomicU64,
+    _child: Child,
+}
+
+/// One tool of a server, under the name the model calls it by.
+pub(super) struct Tool {
+    pub name: String,
+    pub definition: Value,
+    its_name: String,
+    server: Arc<Server>,
+}
+
+/// A tool's result: its text, and its images in base64.
+pub(super) struct Said {
+    pub text: String,
+    pub images: Vec<String>,
+}
+
+impl Tool {
+    pub async fn call(&self, arguments: &Value) -> Result<Said> {
+        let params = json!({"name": self.its_name, "arguments": arguments});
+        let result = self.server.request("tools/call", params).await?;
+        let mut said = Said { text: String::new(), images: Vec::new() };
+        for part in result["content"].as_array().into_iter().flatten() {
+            if let Some(text) = part["text"].as_str().or_else(|| part["resource"]["text"].as_str())
+            {
+                if !said.text.is_empty() {
+                    said.text.push('\n');
+                }
+                said.text.push_str(text);
+            } else if part["type"] == "image"
+                && let Some(data) = part["data"].as_str()
+            {
+                said.images.push(data.to_owned());
+            }
+        }
+        if said.text.is_empty() && said.images.is_empty() {
+            said.text = match result.get("structuredContent") {
+                Some(content) => content.to_string(),
+                None => "Done.".into(),
+            };
+        }
+        if result["isError"] == true {
+            bail!(said.text);
+        }
+        Ok(said)
+    }
+}
+
+/// Starts every stdio server of `servers` (ACP's `mcpServers`) and lists its tools. One that does
+/// not start is left out, said on stderr.
+pub(super) async fn start(servers: &Value, cwd: &Path) -> Vec<Tool> {
+    let starts = servers.as_array().into_iter().flatten().map(|entry| async move {
+        let name = entry["name"].as_str().unwrap_or("mcp");
+        match tokio::time::timeout(START_TIMEOUT, open(name, entry, cwd)).await {
+            Ok(Ok(tools)) => tools,
+            Ok(Err(error)) => {
+                eprintln!("MCP server {name} did not start: {error}");
+                Vec::new()
+            }
+            Err(_) => {
+                eprintln!("MCP server {name} did not start in {} s", START_TIMEOUT.as_secs());
+                Vec::new()
+            }
+        }
+    });
+    futures_util::future::join_all(starts).await.into_iter().flatten().collect()
+}
+
+async fn open(name: &str, entry: &Value, cwd: &Path) -> Result<Vec<Tool>> {
+    let program = entry["command"].as_str().ok_or_else(|| anyhow!("it is no stdio server"))?;
+    let mut command = Command::new(program);
+    command
+        .args(entry["args"].as_array().into_iter().flatten().filter_map(Value::as_str))
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    for pair in entry["env"].as_array().into_iter().flatten() {
+        if let (Some(key), Some(value)) = (pair["name"].as_str(), pair["value"].as_str()) {
+            command.env(key, value);
+        }
+    }
+    let mut child = command.spawn()?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        bail!("it has no pipes");
+    };
+    let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+    let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
+    tokio::spawn({
+        let (stdin, waiting) = (Arc::downgrade(&stdin), waiting.clone());
+        async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+                if let Some(method) = message["method"].as_str() {
+                    // It asks something of its client, which offers it nothing but a ping.
+                    let Some(id) = message.get("id") else { continue };
+                    let mut answer = json!({"jsonrpc": "2.0", "id": id});
+                    if method == "ping" {
+                        answer["result"] = json!({});
+                    } else {
+                        answer["error"] = json!({"code": -32601, "message": "not supported"});
+                    }
+                    let Some(stdin) = stdin.upgrade() else { break };
+                    let _ = write(&stdin, &answer).await;
+                } else if let Some(id) = message["id"].as_u64() {
+                    let mut waiting = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(asker) = waiting.as_mut().and_then(|all| all.remove(&id)) {
+                        let _ = asker.send(message);
+                    }
+                }
+            }
+            waiting.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+    });
+    let server = Arc::new(Server { stdin, waiting, next: AtomicU64::new(1), _child: child });
+    let hello = json!({
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "cmux-ollama-agent", "version": env!("CARGO_PKG_VERSION")},
+    });
+    server.request("initialize", hello).await?;
+    write(&server.stdin, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+    let mut tools = Vec::new();
+    let mut cursor = Value::Null;
+    loop {
+        let params = if cursor.is_null() { json!({}) } else { json!({"cursor": cursor}) };
+        let page = server.request("tools/list", params).await?;
+        for tool in page["tools"].as_array().into_iter().flatten() {
+            let Some(its_name) = tool["name"].as_str() else { continue };
+            let called = called(name, its_name);
+            tools.push(Tool {
+                definition: json!({"type": "function", "function": {
+                    "name": called,
+                    "description": tool["description"],
+                    "parameters": tool["inputSchema"],
+                }}),
+                name: called,
+                its_name: its_name.to_owned(),
+                server: server.clone(),
+            });
+        }
+        cursor = page["nextCursor"].clone();
+        if !cursor.is_string() {
+            return Ok(tools);
+        }
+    }
+}
+
+/// The name a model calls `tool` of `server` by.
+fn called(server: &str, tool: &str) -> String {
+    let named = if tool.starts_with(server) { tool.to_owned() } else { format!("{server}_{tool}") };
+    named.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
+}
+
+async fn write(stdin: &tokio::sync::Mutex<ChildStdin>, message: &Value) -> Result<()> {
+    let mut stdin = stdin.lock().await;
+    stdin.write_all(format!("{message}\n").as_bytes()).await?;
+    Ok(stdin.flush().await?)
+}
+
+impl Server {
+    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (asker, answer) = oneshot::channel();
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .ok_or_else(|| anyhow!("the server ended"))?
+            .insert(id, asker);
+        write(
+            &self.stdin,
+            &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )
+        .await?;
+        let mut answer = answer.await.map_err(|_| anyhow!("the server ended"))?;
+        if let Some(error) = answer.get("error") {
+            bail!("{}", error["message"].as_str().unwrap_or("the server refused the call"));
+        }
+        Ok(answer["result"].take())
+    }
+}

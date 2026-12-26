@@ -684,15 +684,15 @@ test("Ollama is in the picker before it is installed, and lists what the Mac's O
       name: "Ollama",
       family: "ollama",
       models: [
-        { id: "ollama/qwen3:0.6b", name: "Ollama/qwen3:0.6b" },
-        { id: "ollama/glm-5.4:cloud", name: "Ollama/glm-5.4:cloud" },
+        { id: "qwen3:0.6b", name: "qwen3:0.6b" },
+        { id: "glm-5.4:cloud", name: "glm-5.4:cloud" },
       ],
     },
   ];
   const installed = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
   const ollama = installed.harnesses.find(({ id }) => id === "ollama")!;
   expect(ollama).toMatchObject({ installed: true, acpmuxHarness: "ollama" });
-  expect(ollama.models.map(({ id }) => id)).toEqual(["ollama/qwen3:0.6b", "ollama/glm-5.4:cloud"]);
+  expect(ollama.models.map(({ id }) => id)).toEqual(["qwen3:0.6b", "glm-5.4:cloud"]);
   // Local models with no account: ready, not signed out.
   const health = { ollama: { id: "ollama", verdict: "ready", auth: "unknown" } } as const;
   expect(harnessRows(installed, acpmux, health).find((row) => row.harness === "ollama")?.status).toBe("ready");

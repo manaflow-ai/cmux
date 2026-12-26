@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 /// `/api/tags` as Ollama 0.40.26 answers it: a tool-calling model, an embedding one, and a pulled
 /// cloud model.
@@ -163,42 +164,8 @@ fn a_started_server_gets_only_what_ollama_reads() {
     }
 }
 
-/// OpenCode reads its inline config as JSONC; read as JSON, a comment in it stopped every chat.
-#[test]
-fn a_commented_config_still_starts_a_chat() {
-    let theirs = "{ // mine\n  \"theme\": \"a // b\",\n}";
-    let config = opencode_config(Some(theirs), &Survey::default()).unwrap();
-    let config: Value = serde_json::from_str(&config).unwrap();
-    assert_eq!(config["theme"], "a // b");
-    assert_eq!(config["enabled_providers"], json!(["ollama", "ollama-cloud"]));
-}
-
 #[test]
 fn cloud_models_take_the_local_servers_names() {
     assert_eq!(cloud_name("glm-5.4"), "glm-5.4:cloud");
     assert_eq!(cloud_name("gpt-oss:20b"), "gpt-oss:20b-cloud");
-}
-
-/// OpenCode gets Ollama's models and keeps the chat's approval rules.
-#[test]
-fn the_config_names_only_ollama_and_keeps_the_approvals() {
-    let survey = Survey {
-        base: "http://127.0.0.1:11434".into(),
-        running: true,
-        models: usable_models(&tags()),
-        ..Survey::default()
-    };
-    let asking = crate::opencode_ask::asking_config(None);
-    let config: Value =
-        serde_json::from_str(&opencode_config(asking.as_deref(), &survey).unwrap()).unwrap();
-    assert_eq!(config["permission"], json!({"*": "ask"}));
-    assert_eq!(config["enabled_providers"], json!(["ollama", "ollama-cloud"]));
-    assert_eq!(config["model"], "ollama/qwen3:0.6b");
-    let provider = &config["provider"]["ollama"];
-    assert_eq!(provider["options"]["baseURL"], "http://127.0.0.1:11434/v1");
-    assert_eq!(
-        provider["models"]["qwen3:0.6b"]["limit"],
-        json!({"context": 40960, "output": 10240})
-    );
-    assert!(provider["models"].get("nomic-embed-text:latest").is_none());
 }

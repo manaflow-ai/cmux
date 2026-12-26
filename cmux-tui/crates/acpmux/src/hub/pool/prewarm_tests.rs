@@ -138,10 +138,8 @@ async fn ollama_is_never_prewarmed() {
     let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
     let hub = Hub::new(crate::config::Config::default(), Box::new(store));
     hub.enable_agent_hosts();
-    let spawn: HarnessProfile = serde_json::from_value(
-        json!({"argv": ["cmux-tui", "acp", "ollama-agent", "--", "opencode", "acp"]}),
-    )
-    .unwrap();
+    let spawn: HarnessProfile =
+        serde_json::from_value(json!({"argv": ["cmux-tui", "acp", "ollama-agent"]})).unwrap();
     let draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
         id: String::new(),
         agent: "ollama",

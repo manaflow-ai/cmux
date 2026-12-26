@@ -111,7 +111,7 @@ const ollamaPicker: ModelPickerProps = {
   ...base,
   quick: {},
   harness: "ollama",
-  model: "ollama/qwen3:8b",
+  model: "qwen3:8b",
   label: "qwen3:8b",
   catalog: [
     ...catalog,
@@ -120,7 +120,7 @@ const ollamaPicker: ModelPickerProps = {
       id: "ollama",
       name: "Ollama",
       models: ["qwen3:8b", "gpt-oss:20b", "glm-5.4:cloud", "gpt-oss:120b-cloud"].map((name) => ({
-        id: `ollama/${name}`,
+        id: name,
         name,
       })),
     },

@@ -538,7 +538,7 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "ollama-agent",
         &[
-            ("Run OpenCode on Ollama's models", "acpmux ollama-agent -- opencode acp"),
+            ("Be a coding agent on Ollama's models, over ACP", "acpmux ollama-agent"),
             ("Start Ollama and sign it in to ollama.com", "acpmux ollama-agent login"),
         ],
     ),

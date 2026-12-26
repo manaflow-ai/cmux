@@ -277,7 +277,7 @@ fn a_refused_chat_says_its_fix_and_is_not_started_again_until_it_changes() {
 /// approve-all starts it with the config that asks, whatever family its profile declares.
 #[test]
 fn provider_harnesses_on_opencode_ask_when_the_policy_is_narrow() {
-    for family in ["opencode", "github-copilot", "openrouter", "ollama"] {
+    for family in ["opencode", "github-copilot", "openrouter"] {
         let profile: HarnessProfile =
             serde_json::from_value(json!({"argv": ["opencode", "acp"], "family": family})).unwrap();
         let mut meta: SessionMeta = serde_json::from_value(json!({
