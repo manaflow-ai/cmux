@@ -86,4 +86,12 @@ wait "$lock_pid"
 diff_sdk=$(run env RUNNER_NAME=ultra1-glaeda-13 STUB_SDK=25D400)
 [[ ! -e "$diff_sdk/debug/deps/libdemo.rlib" ]] || fail "different SDK must not seed from incompatible sibling"
 
+# The job names its kept folder to the runner hook, and only a kept one (the default lies in the workspace).
+mkdir -p "$TMP/temp"
+named=$(run env RUNNER_NAME=ultra1-glaeda-4 RUNNER_TEMP="$TMP/temp")
+[[ "$(cat "$TMP/temp/glaeda-build-dirs")" == "$named" ]] || fail "the kept folder is named in RUNNER_TEMP"
+rm -f "$TMP/temp/glaeda-build-dirs"
+run env RUNNER_NAME=blacksmith-6vcpu-macos-15 RUNNER_TEMP="$TMP/temp" >/dev/null
+[[ ! -e "$TMP/temp/glaeda-build-dirs" ]] || fail "a hosted runner names nothing"
+
 echo "cmux-tui-warm-target: ok"

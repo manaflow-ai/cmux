@@ -167,4 +167,9 @@ PY
 
 seed_from_sibling
 mkdir -p "$target"
+# The runner hook counts what the job writes here in the job's disk size only when the job names the folder
+# (glaeda-cmux-runner-hook, JOB_BUILD_DIRS). After the seed: a clone is not something the build wrote.
+if [[ -n "${RUNNER_TEMP:-}" && -d "$RUNNER_TEMP" ]]; then
+  printf '%s\n' "$target" >> "$RUNNER_TEMP/glaeda-build-dirs" || true
+fi
 printf '%s\n' "$target"
