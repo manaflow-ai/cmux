@@ -27,6 +27,7 @@ mod backoff;
 mod error;
 mod handshake;
 mod heartbeat;
+mod in_use;
 mod redial;
 mod token_bucket;
 
@@ -234,10 +235,10 @@ pub trait ReconnectGroupSource: Send + Sync {
     /// here, rather than once per route attempt.
     async fn begin_resolution(&self) {}
 
-    /// Called before every redial of the link that carried `generation`. `in_use`: something was
-    /// sent on the session within its [`SleepGate::look`] ([`IN_USE_FOR`] without a gate) or since
-    /// the link dropped, or a caller waits on this redial. `false` is a link
-    /// that only rebuilds itself. The redial does not wait for this.
+    /// Called before every redial of the link that carried `generation`. `in_use`: a person acted
+    /// on the session shortly before the link dropped or since
+    /// ([`ClientConnection::person_acts`]). `false` is a link that only rebuilds itself, whatever
+    /// its programs send. The redial does not wait for this.
     fn redialing(&self, _generation: u64, _in_use: bool) {}
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError>;
@@ -269,9 +270,6 @@ pub struct StandbyGroup {
     /// (`None`: only after it failed).
     pub race_after: Option<Duration>,
 }
-
-/// How long after the last send a session without a [`SleepGate`] counts as in use.
-const IN_USE_FOR: Duration = Duration::from_secs(10);
 
 /// Whether the machine behind a link is asleep (a person paused it), read
 /// without waking it. A paused Cloud VM is woken by any byte that reaches it,
@@ -356,7 +354,9 @@ pub struct ClientConnection {
     /// Read before an idle link sends a heartbeat or redials ([`SleepGate`]).
     sleep_gate: StdMutex<Option<Arc<dyn SleepGate>>>,
     /// When the application last sent a frame (heartbeats are not sends).
-    last_action: StdMutex<tokio::time::Instant>,
+    last_action: StdMutex<Instant>,
+    /// When a person last acted on this session ([`ClientConnection::person_acts`]).
+    person_acted: in_use::LastAct,
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
@@ -554,7 +554,8 @@ impl ClientConnection {
             last_failure: StdMutex::new(None),
             last_handshake: StdMutex::new(None),
             sleep_gate: StdMutex::new(None),
-            last_action: StdMutex::new(tokio::time::Instant::now()),
+            last_action: StdMutex::new(Instant::now()),
+            person_acted: in_use::LastAct::default(),
             quiet: watch::channel(false).0,
         });
         Self::spawn_heartbeat(&connection);
@@ -588,7 +589,7 @@ impl ClientConnection {
     /// An application send: the link is in use, and a quiet hold ends.
     fn note_action(&self) {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-            tokio::time::Instant::now();
+            Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
     }
 
@@ -1327,10 +1328,7 @@ impl ClientConnection {
             source.begin_resolution().await;
         }
         let lost = *self.generation.borrow();
-        let recovery_started = tokio::time::Instant::now();
-        let mut in_use = caller_deadline.is_some()
-            || self.last_action_at().elapsed()
-                < self.sleep_gate().map_or(IN_USE_FOR, |gate| gate.look());
+        let dropped = tokio::time::Instant::now();
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
@@ -1343,9 +1341,8 @@ impl ClientConnection {
             self.spend_redial_token(effective_recovery_deadline(), attempt, close_state).await?;
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
-            in_use |= self.last_action_at() >= recovery_started;
             if let Some(source) = &self.reconnect_groups {
-                source.redialing(lost, in_use);
+                source.redialing(lost, self.person_acted.around(dropped));
             }
             self.set_diagnostics_state(ConnectionState::Reconnecting);
             // A warm standby goes first, on a short bound, with the source's pass started

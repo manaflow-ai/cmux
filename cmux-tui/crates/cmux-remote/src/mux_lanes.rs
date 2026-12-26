@@ -217,7 +217,15 @@ impl<'de> Deserialize<'de> for LenientId {
     }
 }
 
-struct LenientName<'a>(Option<MuxName<'a>>);
+/// A field read as text; any other type reads as absent.
+#[derive(Default)]
+pub(crate) struct LenientName<'a>(Option<MuxName<'a>>);
+
+impl LenientName<'_> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
+        self.0.as_ref().map(MuxName::as_str)
+    }
+}
 
 impl<'de: 'a, 'a> Deserialize<'de> for LenientName<'a> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
