@@ -274,17 +274,52 @@ pub fn encode_with_fds(kind: Kind, flags: u16, chan: u32, payload: &[u8], fds: u
     encode_frame(kind, flags, chan, &[payload], fds)
 }
 
-fn encode_frame(kind: Kind, flags: u16, chan: u32, parts: &[&[u8]], fds: usize) -> Vec<u8> {
+/// Borrowed view of a decoded wire frame pointing directly into a [`Reader`]'s buffer.
+pub struct FrameRef<'a> {
+    pub kind: u16,
+    pub flags: u16,
+    pub chan: u32,
+    pub payload: &'a [u8],
+    pub fds: Vec<OwnedFd>,
+}
+
+impl FrameRef<'_> {
+    pub fn into_owned(self) -> Frame {
+        Frame {
+            kind: self.kind,
+            flags: self.flags,
+            chan: self.chan,
+            payload: self.payload.to_vec(),
+            fds: self.fds,
+        }
+    }
+}
+
+pub(crate) fn encode_header(
+    kind: Kind,
+    flags: u16,
+    chan: u32,
+    len: usize,
+    fds: usize,
+) -> [u8; HEADER] {
     assert!(fds <= MAX_FRAME_FDS, "a frame passes at most {MAX_FRAME_FDS} descriptors");
     debug_assert_eq!(flags & (FLAG_FDS_STATED | FDS_FIELD), 0, "a kind flag in the count bits");
     let flags = flags | FLAG_FDS_STATED | ((fds as u16) << FDS_SHIFT);
+    let k = (kind as u16).to_le_bytes();
+    let f = flags.to_le_bytes();
+    let c = chan.to_le_bytes();
+    let l = (len as u32).to_le_bytes();
+    [
+        MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3], k[0], k[1], f[0], f[1], c[0], c[1], c[2], c[3],
+        l[0], l[1], l[2], l[3],
+    ]
+}
+
+fn encode_frame(kind: Kind, flags: u16, chan: u32, parts: &[&[u8]], fds: usize) -> Vec<u8> {
     let len: usize = parts.iter().map(|part| part.len()).sum();
+    let header = encode_header(kind, flags, chan, len, fds);
     let mut out = Vec::with_capacity(HEADER + len);
-    out.extend_from_slice(&MAGIC);
-    out.extend_from_slice(&(kind as u16).to_le_bytes());
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&chan.to_le_bytes());
-    out.extend_from_slice(&(len as u32).to_le_bytes());
+    out.extend_from_slice(&header);
     for part in parts {
         out.extend_from_slice(part);
     }
@@ -377,7 +412,10 @@ impl Reader {
     /// `fcntl` after the `recvmsg`; Linux: the kernel did it already). The
     /// seam for the test that spawns a child inside that window.
     pub fn fill_with(&mut self, fd: RawFd, between: impl FnOnce(&[OwnedFd])) -> io::Result<bool> {
-        if self.start > 0 {
+        if self.start == self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+        } else if self.start > 0 {
             self.buf.drain(..self.start);
             self.start = 0;
         }
@@ -407,6 +445,18 @@ impl Reader {
     /// no frame states are a [`Fault::Malformed`] error: the stream cannot be
     /// read on (never a frame that takes another frame's descriptor).
     pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
+        Ok(self.next_frame_ref()?.map(FrameRef::into_owned))
+    }
+
+    /// Zero-copy [`Self::next_frame`]: borrows the frame payload directly from
+    /// this reader's receive buffer without allocating or copying it.
+    pub fn next_frame_ref(&mut self) -> io::Result<Option<FrameRef<'_>>> {
+        if self.start == self.buf.len() {
+            // Everything from the previous frame was taken: reset in O(1).
+            self.buf.clear();
+            self.start = 0;
+            return Ok(None);
+        }
         let pending = self.buf.get(self.start..).unwrap_or_default();
         let Some(&[m0, m1, m2, m3, k0, k1, f0, f1, c0, c1, c2, c3, l0, l1, l2, l3]) =
             pending.first_chunk::<HEADER>()
@@ -423,18 +473,14 @@ impl Reader {
         if len > MAX_PAYLOAD {
             return Err(fault(Fault::Malformed, "holder frame too large"));
         }
-        let Some(payload) = pending.get(HEADER..HEADER + len) else {
+        if pending.len() < HEADER + len {
             return Ok(None);
-        };
-        let payload = payload.to_vec();
-        let frame_at = self.taken;
-        self.start += HEADER + len;
-        self.taken += (HEADER + len) as u64;
-        if self.start == self.buf.len() {
-            // Everything was taken: the next fill needs no compaction.
-            self.buf.clear();
-            self.start = 0;
         }
+        let payload_start = self.start + HEADER;
+        let payload_end = payload_start + len;
+        let frame_at = self.taken;
+        self.start = payload_end;
+        self.taken += (HEADER + len) as u64;
         let wanted = if flags & FLAG_FDS_STATED != 0 {
             usize::from((flags & FDS_FIELD) >> FDS_SHIFT)
         } else {
@@ -458,7 +504,8 @@ impl Reader {
             let message = "a link frame passed descriptors it does not state";
             return Err(fault(Fault::Malformed, message));
         }
-        Ok(Some(Frame { kind, flags, chan, payload, fds }))
+        let payload = self.buf.get(payload_start..payload_end).unwrap_or_default();
+        Ok(Some(FrameRef { kind, flags, chan, payload, fds }))
     }
 }
 
@@ -525,7 +572,88 @@ pub fn send_frame(
     payload: &[u8],
     fds: &[RawFd],
 ) -> io::Result<()> {
-    send_all(fd, &encode_with_fds(kind, flags, chan, payload, fds.len()), fds)
+    send_frame_parts(fd, kind, flags, chan, &[payload], fds)
+}
+
+/// Write one frame whose payload is `parts` in order using scatter-gather
+/// `sendmsg`, avoiding both intermediate buffer allocation and payload copies.
+pub fn send_frame_parts(
+    fd: RawFd,
+    kind: Kind,
+    flags: u16,
+    chan: u32,
+    parts: &[&[u8]],
+    fds: &[RawFd],
+) -> io::Result<()> {
+    if parts.len() > 7 {
+        return send_all(fd, &encode_frame(kind, flags, chan, parts, fds.len()), fds);
+    }
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    let header = encode_header(kind, flags, chan, len, fds.len());
+    const INLINE_MAX: usize = 128;
+    if fds.is_empty() && HEADER + len <= INLINE_MAX {
+        let mut buf = [0u8; INLINE_MAX];
+        let mut pos = 0usize;
+        if let Some(dst) = buf.get_mut(..HEADER) {
+            dst.copy_from_slice(&header);
+            pos = HEADER;
+        }
+        for part in parts {
+            if let Some(dst) = buf.get_mut(pos..pos + part.len()) {
+                dst.copy_from_slice(part);
+                pos += part.len();
+            }
+        }
+        let mut sent = 0usize;
+        while sent < pos {
+            let n = send_plain(fd, buf.get(sent..pos).unwrap_or_default())?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "holder link wrote zero bytes",
+                ));
+            }
+            sent += n;
+        }
+        return Ok(());
+    }
+    let mut iovs = [libc::iovec { iov_base: std::ptr::null_mut(), iov_len: 0 }; 8];
+    let mut count = 0usize;
+    if let Some(slot) = iovs.get_mut(count) {
+        *slot = libc::iovec { iov_base: header.as_ptr() as *mut libc::c_void, iov_len: HEADER };
+        count += 1;
+    }
+    for part in parts {
+        if !part.is_empty()
+            && let Some(slot) = iovs.get_mut(count)
+        {
+            *slot =
+                libc::iovec { iov_base: part.as_ptr() as *mut libc::c_void, iov_len: part.len() };
+            count += 1;
+        }
+    }
+    let mut cur = 0usize;
+    let mut cur_fds = fds;
+    while cur < count {
+        let mut n = send_iovecs_with_fds(fd, iovs.get(cur..count).unwrap_or_default(), cur_fds)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "holder link wrote zero bytes"));
+        }
+        cur_fds = &[];
+        while n > 0 && cur < count {
+            let Some(slot) = iovs.get_mut(cur) else { break };
+            if n >= slot.iov_len {
+                n -= slot.iov_len;
+                cur += 1;
+            } else {
+                // SAFETY: `n < slot.iov_len`, so advancing `iov_base` by `n` stays within the slice.
+                slot.iov_base = unsafe { slot.iov_base.cast::<u8>().add(n).cast() };
+                slot.iov_len -= n;
+                n = 0;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Write all of `bytes`, passing `fds` with the first byte. Blocking.
@@ -537,23 +665,65 @@ pub fn send_all(fd: RawFd, bytes: &[u8], fds: &[RawFd]) -> io::Result<()> {
     Ok(())
 }
 
-/// One `sendmsg` of `bytes` with `fds` as `SCM_RIGHTS`. Returns bytes sent.
+/// One `send`/`sendmsg` of `bytes` with `fds` as `SCM_RIGHTS`. Returns bytes sent.
 pub fn send_with_fds(fd: RawFd, bytes: &[u8], fds: &[RawFd]) -> io::Result<usize> {
-    let mut iov =
-        libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
-    let space = if fds.is_empty() {
-        0
-    } else {
-        // SAFETY: CMSG_SPACE computes a size from a length.
-        unsafe { libc::CMSG_SPACE(size_of_val(fds) as u32) as usize }
-    };
-    let mut control = vec![0u8; space];
+    if fds.is_empty() {
+        return send_plain(fd, bytes);
+    }
+    let iov = libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
+    send_iovecs_with_fds(fd, &[iov], fds)
+}
+
+fn send_plain(fd: RawFd, bytes: &[u8]) -> io::Result<usize> {
+    loop {
+        // SAFETY: `bytes` is a live buffer for the duration of the syscall.
+        let n = unsafe { libc::send(fd, bytes.as_ptr().cast(), bytes.len(), send_flags()) };
+        if n >= 0 {
+            return Ok(n as usize);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// One vectored `sendmsg` of `iovs` with `fds` as `SCM_RIGHTS`. Returns bytes sent.
+pub fn send_iovecs_with_fds(fd: RawFd, iovs: &[libc::iovec], fds: &[RawFd]) -> io::Result<usize> {
+    if fds.is_empty()
+        && let [only] = iovs
+    {
+        loop {
+            // SAFETY: caller guarantees `only` points to a live buffer of `only.iov_len` bytes.
+            let n = unsafe { libc::send(fd, only.iov_base, only.iov_len, send_flags()) };
+            if n >= 0 {
+                return Ok(n as usize);
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+    let mut stack_control = std::mem::MaybeUninit::<[u64; 16]>::uninit();
+    let mut heap_control = Vec::new();
     // SAFETY: zeroed msghdr is a valid empty header.
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    msg.msg_iov = &mut iov;
-    msg.msg_iovlen = 1;
+    msg.msg_iov = iovs.as_ptr() as *mut libc::iovec;
+    msg.msg_iovlen = iovs.len() as _;
     if !fds.is_empty() {
-        msg.msg_control = control.as_mut_ptr().cast();
+        // SAFETY: CMSG_SPACE computes a size from a length.
+        let space = unsafe { libc::CMSG_SPACE(size_of_val(fds) as u32) as usize };
+        let control_ptr = if space <= size_of::<[u64; 16]>() {
+            let ptr = stack_control.as_mut_ptr().cast::<u8>();
+            // SAFETY: `space <= size_of::<[u64; 16]>()`, so zeroing `space` bytes stays in bounds.
+            unsafe { std::ptr::write_bytes(ptr, 0, space) };
+            ptr.cast::<libc::c_void>()
+        } else {
+            heap_control.resize(space, 0u8);
+            heap_control.as_mut_ptr().cast::<libc::c_void>()
+        };
+        msg.msg_control = control_ptr;
         msg.msg_controllen = space as _;
         // SAFETY: the control buffer holds one cmsg of CMSG_SPACE(fds) bytes.
         unsafe {

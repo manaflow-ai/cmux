@@ -397,6 +397,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_chat_proof_failure_evidence.py
 
+      - name: Cloud chat proof moved-chat step
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_moved_chat.py
+
       - name: Validate the cmux login GitHub Action (OIDC exchange, RFD 0183)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
@@ -2076,6 +2080,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_pr_autofix_drift_scope.py
 
+      - name: Validate registered cmux next pr autofix live ci scripts
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cmux_next_pr_autofix_live_ci_scripts.py
+
       - name: Validate registered cmux next pr autofix repair on red
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_pr_autofix_repair_on_red.py
@@ -3251,6 +3259,10 @@ jobs:
       - name: Validate iOS live build slots and FFI cache folder
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_build_slots.py
+
+      - name: Validate the iOS live keeper builds nothing when its inputs are unchanged
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_warm_same_app.py
 
       - name: Validate iOS live supervise reads a running app from the host's process list
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
