@@ -291,6 +291,7 @@ async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() 
                 last_seen_at: now,
                 ..Default::default()
             }],
+            asleep: None,
         },
         "person-1",
         Some("d-a"),
@@ -331,6 +332,7 @@ async fn refresh_background_triggers_pull_for_live_hub_peer_with_stale_health() 
                 ..Default::default()
             }],
             sessions: Vec::new(),
+            asleep: None,
         },
         "person-1",
         Some("d-a"),

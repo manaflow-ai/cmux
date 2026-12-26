@@ -76,6 +76,7 @@ async fn a_chat_the_old_machine_no_longer_has_is_followed_to_where_the_book_list
             host: "far".into(),
             ..BookSession::default()
         }],
+        asleep: None,
     };
     let stub = Arc::new(BookHub { book, posts: Mutex::default() });
     hub.mesh.set(stub.clone());

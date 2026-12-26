@@ -194,6 +194,12 @@ impl HubCarrier {
     }
 }
 
+impl HubCarrier {
+    /// The machines of this person the hub's address book lists now, awake or asleep, by their
+    /// keys (standard base64): read after each heartbeat (`server/mesh_relay.rs`).
+    pub fn book_lists(&self, _machines: &[String]) {}
+}
+
 /// The keys a circuit may come from: this person's other live machines, per the platform
 /// ([`HubCarrier::admits`]), and the key the handshake proved once it is admitted, with the
 /// answer that listed it.
