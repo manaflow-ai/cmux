@@ -90,6 +90,9 @@ export function chatCloudMachine(
 /// The change the person asked for that has not been answered yet, by machine: a menu opened meanwhile says so
 /// instead of offering it again.
 const underway = new Map<string, { method: keyof typeof UNDERWAY }>();
+
+/// The machines whose delete question is open: a second Delete asks nothing until the first is answered.
+const asking = new Set<string>();
 const UNDERWAY = {
   "cloudMachine.pause": ["chatMenu.machinePausing", "action.pause"],
   "cloudMachine.resume": ["chatMenu.machineResuming", "action.resume"],
@@ -133,11 +136,13 @@ export function cloudMachineRows(
   }
   const run = (method: keyof typeof UNDERWAY) => () => {
     // A menu drawn before the last pick was answered asks nothing twice.
-    if (!current() || underway.has(machine.id)) return;
+    if (!current() || underway.has(machine.id) || asking.has(machine.id)) return;
+    const deleting = method === "cloudMachine.delete";
     const change = { method };
     let over = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const end = (refused: boolean) => {
+      if (deleting) asking.delete(machine.id);
       if (!over) {
         over = true;
         clearTimeout(timer);
@@ -149,6 +154,7 @@ export function cloudMachineRows(
     };
     const begin = () => {
       if (over || underway.has(machine.id)) return;
+      asking.delete(machine.id);
       underway.set(machine.id, change);
       timer = setTimeout(() => end(true), limit);
     };
@@ -171,7 +177,8 @@ export function cloudMachineRows(
       await call(method, { id: machine.id }, begin);
     };
     // A delete is under way only once the person said yes to its question (`begin`, from the call).
-    if (method !== "cloudMachine.delete") begin();
+    if (deleting) asking.add(machine.id);
+    else begin();
     // Refused: the list read in `end` shows the machine's stage.
     void work().then(
       () => end(false),

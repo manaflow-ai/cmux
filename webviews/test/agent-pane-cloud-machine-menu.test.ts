@@ -395,6 +395,31 @@ test("Delete says Deleting… only after the person's yes; Cancel leaves the row
   expect(menu.keys()).toEqual(["pauseMachine", "deleteMachine"]);
 });
 
+test("a second Delete while the question is open asks nothing and deletes nothing", async () => {
+  const answers: ((yes: boolean) => void)[] = [];
+  let deletes = 0;
+  const menu = slow("vm_twice", async (_method, _params, confirmed) => {
+    if (!(await new Promise<boolean>((resolve) => answers.push(resolve)))) return {};
+    confirmed!();
+    deletes += 1;
+    return {};
+  });
+  menu.pick("deleteMachine");
+  menu.pick("deleteMachine");
+  await settle();
+  expect(answers).toHaveLength(1);
+  // Cancel: Delete can be asked again.
+  answers[0]!(false);
+  await settle();
+  menu.pick("deleteMachine");
+  menu.pick("deleteMachine");
+  await settle();
+  expect(answers).toHaveLength(2);
+  answers[1]!(true);
+  await settle();
+  expect(deletes).toBe(1);
+});
+
 test("a running machine with a time to live says when it is deleted too", () => {
   const drawn = rows({ id: "vm_ttl", name: "ttl", stage: "ready", evictAt: Date.UTC(2026, 10, 20) }, false).items;
   expect(drawn.map((item) => item !== "separator" && item.key)).toEqual([
