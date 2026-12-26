@@ -85,8 +85,10 @@ async fn make(
     )
     .map_err(|e| anyhow!(e))?;
     // Refused before a branch is pushed for a move that cannot take its uncommitted work.
-    let dirty =
-        matches!(&folder, Folder::Bundle { dirty: true, .. } | Folder::Worktree { dirty: true, .. });
+    let dirty = matches!(
+        &folder,
+        Folder::Bundle { dirty: true, .. } | Folder::Worktree { dirty: true, .. }
+    );
     if dirty && args.carries_changes() {
         crate::hub::managed_transfer::check_copy()?;
     }
@@ -168,12 +170,17 @@ async fn make(
         // the chat's folder there as it is, so it goes under the freeze.
         let named = args.cwd.is_some();
         let outside_git = !named || (source.ssh().is_none() && !in_git(cwd).await);
+        let copies = cwd != home && outside_git && !(staging && named);
         // The chat can move to a folder that is there already; its files stay here.
-        let forbidden = if named { crate::hub::managed_transfer::check_copy().err() } else { None };
+        let forbidden = if copies && named {
+            crate::hub::managed_transfer::check_copy().err()
+        } else {
+            None
+        };
         if let Some(why) = &forbidden {
             eprintln!("move: {why}");
         }
-        if cwd != home && outside_git && !(staging && named) && forbidden.is_none() {
+        if copies && forbidden.is_none() {
             // Read before the pack: a file that changes after it is a print that no longer matches.
             let print = if prints && !named {
                 let dir = cwd.to_path_buf();
