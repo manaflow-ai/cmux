@@ -68,6 +68,8 @@ async function connect() {
     events.length = 0;
     const r = await request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text }], _meta: { acpmux: { promptId: crypto.randomUUID() } } });
     expect(r.stopReason).toBe("end_turn");
+    // The answer to the prompt and the text's event are written apart: the text can come a moment later.
+    await until(() => texts("agent_message_chunk").length > 0, 10_000);
     return texts("agent_message_chunk").join("");
   };
   return { request, events, texts, prompt, close: () => sock.end() };
