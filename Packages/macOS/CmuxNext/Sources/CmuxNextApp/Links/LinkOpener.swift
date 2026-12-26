@@ -323,19 +323,6 @@ final class LinkOpener {
         }
     }
 
-    /// Selects the tab of `window` that shows `url` already, in any pane; false when none does.
-    func reveal(_ url: URL, in window: WindowController?) -> Bool {
-        for pane in window?.content.map({ Array($0.panes.values) }) ?? [] {
-            let own = pane.state?.localBrowserTabs[pane.paneKey].first { tab in
-                services?.cache.existingBrowser(tab.id)?.tab.state.url.map { BrowserTabMatch.samePage($0, url) } ?? false
-            }
-            guard let id = own?.id ?? browserTab(showing: url, in: pane)?.id else { continue }
-            pane.select(StripTabID(id)); pane.focusContent()
-            return true
-        }
-        return false
-    }
-
     /// Records that closing `surface`'s tab gives the focus back to pane `pane` of `content`.
     func returnFocus(of surface: SurfaceID, to pane: LayoutPaneID, in content: WorkspaceContentController) {
         returns = returns.filter { $0.value.content != nil }
@@ -463,22 +450,14 @@ final class LinkOpener {
     /// move into the new split, column or dock. False when the target pane is gone or nothing opened.
     @discardableResult
     func drop(_ item: LinkDragItem, plan: LinkDropPlan, in content: WorkspaceContentController) -> Bool {
-        let anchor: LayoutPaneID?, destination: Destination?
-        switch plan {
-        case .tab(let pane):
-            anchor = pane; destination = nil
-        case .split(let pane, let edge):
-            anchor = pane; destination = .split(edge)
-        case .column(let screen, let after):
-            let columns = content.layoutModel.screens.first { $0.id == screen }?.layout.columns ?? []
-            let column = after.flatMap { id in columns.first { $0.id == id } } ?? columns.last { $0.dock == nil }
-            anchor = column?.root.panes.last
-            destination = .column(after: column.flatMap { content.handles.columns[$0.id] })
-        case .dock(let screen, let edge):
-            anchor = content.layoutModel.screens.first { $0.id == screen }?.layout.panes.first
-            destination = .dock(edge)
+        let anchor = plan.anchor(on: content.layoutModel.screens)
+        let destination: Destination? = switch plan {
+        case .tab: nil
+        case .split(_, let edge): .split(edge)
+        case .column: .column(after: anchor.column.flatMap { content.handles.columns[$0] })
+        case .dock(_, let edge): .dock(edge)
         }
-        guard let anchor, let pane = content.panes[anchor] else { return false }
+        guard let pane = anchor.pane.flatMap({ content.panes[$0] }) else { return false }
         let make: Make = { pane, placed in
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,

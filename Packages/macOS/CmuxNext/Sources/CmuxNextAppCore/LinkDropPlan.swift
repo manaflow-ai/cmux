@@ -31,4 +31,16 @@ public enum LinkDropPlan: Equatable {
         case .newDock(let screen, let edge): self = .dock(screen: screen, edge: edge)
         }
     }
+
+    /// The pane the dropped link's tab is made in (nil: it is gone), and the column a new column goes after.
+    public func anchor(on screens: [LayoutScreen]) -> (pane: LayoutPaneID?, column: LayoutColumnID?) {
+        switch self {
+        case .tab(let pane), .split(let pane, _): return (pane, nil)
+        case .column(let screen, let after):
+            let columns = screens.first { $0.id == screen }?.layout.columns ?? []
+            let column = after.flatMap { id in columns.first { $0.id == id } } ?? columns.last { $0.dock == nil }
+            return (column?.root.panes.last, column?.id)
+        case .dock(let screen, _): return (screens.first { $0.id == screen }?.layout.panes.first, nil)
+        }
+    }
 }
