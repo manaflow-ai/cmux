@@ -24,7 +24,7 @@ import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner, ProviderState, ResumeHooks } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
-import { type PoolClock, PoolRetry } from "./pool-retry.ts";
+import { type PoolClock, PoolRetry, processClock } from "./pool-retry.ts";
 import { refusalFields, Refused } from "./refusal.ts";
 import { type NamedMessage, Unheard } from "./unheard.ts";
 import { processRuntime, type Runtime } from "./runtime.ts";
@@ -138,9 +138,12 @@ const SPARE_HOLD_MS = 3 * 60_000;
 /** How long a wake may go without its agent's link or its provider's answer. Five times the
  * slowest wake seen in use, and as long as the link was waited for before. */
 const WAKE_LIMIT_MS = 60_000;
-/** How long an older agent's link is held back for its successor's: from its hello, and from the end of the install. */
-const OLDER_HELD_MS = 15_000;
+/**
+ * How long an older agent's link is held back for its successor's: until this long after the install ended, and while
+ * the install runs, this long from its start (below WAKE_LIMIT_MS, so what waits for the machine still gets a link).
+ */
 const OLDER_AFTER_INSTALL_MS = 5_000;
+const OLDER_HELD_MS = 45_000;
 /** A wake an earlier life of the plane left this long ago is started again without being asked: someone was waiting for it. */
 const WAKE_WANTED_MS = 2 * 60_000;
 /** How long the provider may take to say where a machine is (`takeUp`). */
@@ -188,6 +191,8 @@ export type ControlOpts = {
    * older one gets nothing on that agent's link while the install may still end it (`driverResume`).
    */
   agentBuild?: string;
+  /** The clock an older agent's link is held back by (the tests'). */
+  olderClock?: Pick<PoolClock, "after" | "now">;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
   routeTag?: () => string;
   /** Live sockets carry a `LiveClient.id` that outlives memory (edge): features may store state under it. */
@@ -311,6 +316,7 @@ export class Control {
     this.features = o.features ?? [];
     for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
     this.rt = o.runtime ?? processRuntime;
+    this.olderClock = o.olderClock ?? processClock;
     this.poolRetry = new PoolRetry(() => this.refillPool(), o.signIn, o.poolClock);
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
@@ -624,9 +630,11 @@ export class Control {
     this.setMachine(m, { state: "paused" });
   }
 
-  /** The driver's resumes under way, by machine, and the links of older agents held back meanwhile (`driverResume`). */
-  private installing = new Map<string, number>();
-  private older = new Map<string, { link: Link; hello?: Extract<FromMachine, { op: "hello" }>; timer: ReturnType<typeof setTimeout> }>();
+  private readonly olderClock: Pick<PoolClock, "after" | "now">;
+  /** The driver's resumes under way, by machine: how many, and when the last began. */
+  private installing = new Map<string, { n: number; since: number }>();
+  /** The links of older agents held back meanwhile (`driverResume`); `drop` ends the wait for a successor. */
+  private older = new Map<string, { link: Link; hello?: Extract<FromMachine, { op: "hello" }>; drop: () => void }>();
 
   /**
    * The driver's resume. With `agentBuild` it also puts this version's agent on the machine and ends an older one, but
@@ -636,7 +644,7 @@ export class Control {
    */
   private async driverResume(m: Machine, boot: MachineBoot, hooks?: ResumeHooks): Promise<void> {
     if (!this.o.agentBuild) return this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
-    this.installing.set(m.id, (this.installing.get(m.id) ?? 0) + 1);
+    this.installing.set(m.id, { n: (this.installing.get(m.id)?.n ?? 0) + 1, since: this.olderClock.now() });
     const l = this.links.get(m.id);
     if (l && l.build !== this.o.agentBuild) {
       this.links.delete(m.id);
@@ -645,13 +653,12 @@ export class Control {
     try {
       await this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
     } finally {
-      const left = (this.installing.get(m.id) ?? 1) - 1;
-      if (left > 0) this.installing.set(m.id, left);
-      else this.installing.delete(m.id);
+      const i = this.installing.get(m.id);
+      if (i && --i.n <= 0) this.installing.delete(m.id);
       const o = this.older.get(m.id);
-      if (o && left <= 0) {
-        clearTimeout(o.timer);
-        o.timer = setTimeout(() => this.useOlder(m.id, o.link), OLDER_AFTER_INSTALL_MS);
+      if (o && !this.installing.has(m.id)) {
+        o.drop();
+        o.drop = this.olderClock.after(OLDER_AFTER_INSTALL_MS, () => this.useOlder(m.id, o.link));
       }
     }
   }
@@ -659,15 +666,17 @@ export class Control {
   private holdOlder(machineId: string, link: Link, hello?: Extract<FromMachine, { op: "hello" }>) {
     this.dropOlder(machineId);
     this.log(`machine ${machineId} linked with an older agent while this version's is installed: waiting for that one`);
-    this.older.set(machineId, { link, hello, timer: setTimeout(() => this.useOlder(machineId, link), OLDER_HELD_MS) });
+    const ran = this.olderClock.now() - (this.installing.get(machineId)?.since ?? 0);
+    const drop = this.olderClock.after(Math.max(OLDER_HELD_MS - ran, OLDER_AFTER_INSTALL_MS), () => this.useOlder(machineId, link));
+    this.older.set(machineId, { link, hello, drop });
   }
 
   private dropOlder(machineId: string) {
-    clearTimeout(this.older.get(machineId)?.timer);
+    this.older.get(machineId)?.drop();
     this.older.delete(machineId);
   }
 
-  /** Its successor did not come (the install failed, or changed nothing): the older agent's link is the machine's. */
+  /** Its successor did not come (the install failed, changed nothing, or hangs): the older agent's link is the machine's. */
   private useOlder(machineId: string, link: Link) {
     const o = this.older.get(machineId);
     if (o?.link !== link) return;

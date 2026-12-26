@@ -33,8 +33,25 @@ function agent(c: Control, machineId: string, build?: string) {
   return { prompts, end: () => c.onMachineClose(machineId, link) };
 }
 
+/** A clock that moves only when a test moves it. */
+class Clock {
+  private at = 0;
+  private timers = new Set<{ at: number; fn: () => void }>();
+  now = () => this.at;
+  after = (ms: number, fn: () => void) => {
+    const t = { at: this.at + ms, fn };
+    this.timers.add(t);
+    return () => void this.timers.delete(t);
+  };
+  async forward(ms: number) {
+    this.at += ms;
+    for (const t of [...this.timers].filter((t) => t.at <= this.at).sort((a, b) => a.at - b.at)) if (this.timers.delete(t)) t.fn();
+    await Bun.sleep(30); // what that let go is on its way
+  }
+}
+
 /** A chat on a paused machine, whose wake runs `onWake`. */
-async function asleep(build: string | undefined, onWake: (c: Control, machineId: string) => Promise<void>) {
+async function asleep(build: string | undefined, onWake: (c: Control, machineId: string) => Promise<void>, olderClock?: Clock) {
   const dataDir = tempDir("older-agent");
   let wake = async () => {};
   const driver = (): MachineDriver => ({
@@ -47,7 +64,7 @@ async function asleep(build: string | undefined, onWake: (c: Control, machineId:
     snapshot: async () => ({ snapshotId: "" }),
     destroy: async () => {},
   });
-  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver, agentBuild: NOW });
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver, agentBuild: NOW, olderClock });
   const c = app.control;
   const t = c.createThread({ agent: "echo", prompt: "hi" });
   const machineId = await until(() => c.getThread(t.id)!.machineId);
@@ -101,15 +118,80 @@ test("a machine that already has this version's agent is not held up by the inst
 });
 
 test("an older agent that nothing replaces is used after all", async () => {
+  const clock = new Clock();
   let old: ReturnType<typeof agent> | undefined;
-  const { say, stop } = await asleep(undefined, async (c, machineId) => {
-    old = agent(c, machineId);
-  });
+  const { say, stop } = await asleep(
+    undefined,
+    async (c, machineId) => {
+      old = agent(c, machineId);
+    },
+    clock,
+  );
   try {
-    expect((await say("hello")).ok).toBe(true);
-    await until(() => old?.prompts.length, 12_000);
+    const said = say("hello");
+    await until(() => old);
+    await clock.forward(4_900);
+    expect(old!.prompts).toEqual([]);
+    await clock.forward(200);
+    expect((await said).ok).toBe(true);
     expect(old!.prompts).toEqual(["hello"]);
   } finally {
     stop();
   }
-}, 20_000);
+});
+
+test("an install of 25 s: the message waits for it and goes to the new agent only, once", async () => {
+  const clock = new Clock();
+  let old: ReturnType<typeof agent> | undefined;
+  let now: ReturnType<typeof agent> | undefined;
+  let installed!: () => void;
+  const { say, stop } = await asleep(
+    undefined,
+    async (c, machineId) => {
+      old = agent(c, machineId);
+      await new Promise<void>((r) => (installed = r));
+      old.end();
+      now = agent(c, machineId, NOW);
+    },
+    clock,
+  );
+  try {
+    const said = say("hello");
+    await until(() => old);
+    await clock.forward(25_000);
+    expect(old!.prompts).toEqual([]);
+    installed();
+    expect((await said).ok).toBe(true);
+    await until(() => now?.prompts.length);
+    await clock.forward(60_000);
+    expect({ old: old!.prompts, now: now!.prompts }).toEqual({ old: [], now: ["hello"] });
+  } finally {
+    stop();
+  }
+});
+
+test("an install that never ends: the older agent gets the message after 45 s, and the next one at once", async () => {
+  const clock = new Clock();
+  let old: ReturnType<typeof agent> | undefined;
+  const { say, stop } = await asleep(
+    undefined,
+    (c, machineId) => {
+      old = agent(c, machineId);
+      return new Promise<void>(() => {});
+    },
+    clock,
+  );
+  try {
+    const said = say("hello");
+    await until(() => old);
+    await clock.forward(44_900);
+    expect(old!.prompts).toEqual([]);
+    await clock.forward(200);
+    expect((await said).ok).toBe(true);
+    expect((await say("and on")).ok).toBe(true);
+    await until(() => old!.prompts.length === 2);
+    expect(old!.prompts).toEqual(["hello", "and on"]);
+  } finally {
+    stop();
+  }
+});
