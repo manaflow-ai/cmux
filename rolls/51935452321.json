@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51935452321",
+  "recorded_at": "2026-12-26T10:44:37Z",
+  "reason": "cmux-tui dfb3092d102c changes the image's cmux-tui (pinned 3df536b80a6f)",
+  "dry_run": false,
+  "cmux_tui": "dfb3092d102cf07902a1a10210e6b7717cf75f2c",
+  "fixes": [
+    {
+      "sha": "2e40572479f47b28e0445dd641754445b3f4a8d8",
+      "mergedAt": "2026-12-26T10:12:36Z",
+      "subject": "Closing a pane focuses the right one when the layout gains columns (#89585)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-26T10:44:37Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
