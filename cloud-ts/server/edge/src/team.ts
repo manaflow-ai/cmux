@@ -144,6 +144,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         // Read when a token is made, by which time the first request has named the team.
         routeTag: () => (this.team ? `${ROUTE_TAG}${this.team}` : ""),
         socketNames: true,
+        ...(env.CLOUD_TS_TERM_HOLD_MS ? { termHoldMs: Number(env.CLOUD_TS_TERM_HOLD_MS) } : {}),
         // A feature's call to this API (the MCP tools) is answered here: the front is never called back through.
         localFetch: (req) => this.fetch(req),
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
