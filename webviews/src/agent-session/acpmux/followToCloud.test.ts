@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { cloudChatOf, nothingTyped } from "./followToCloud";
+import { cloudChatOf, mayFollow } from "./followToCloud";
 import type { AcpmuxSnapshot } from "./model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -36,11 +36,13 @@ test("only a move that names the chat's Cloud chat is followed", () => {
   expect(of({ shownIn: "c-1" }, "user_message")).toBeUndefined();
 });
 
-test("text or a file in the composer keeps the tab where it is", () => {
-  expect(nothingTyped(undefined)).toBe(true);
-  expect(nothingTyped({ text: " \n", attachments: [] })).toBe(true);
-  expect(nothingTyped({ text: "and then", attachments: [] })).toBe(false);
-  expect(nothingTyped({ text: "", attachments: [{}] })).toBe(false);
+test("text or a file in the composer, or a place further up, keeps the tab where it is", () => {
+  const empty = { text: " \n", attachments: [] };
+  expect(mayFollow(undefined, undefined)).toBe(true);
+  expect(mayFollow(empty, null)).toBe(true);
+  expect(mayFollow({ text: "and then", attachments: [] }, null)).toBe(false);
+  expect(mayFollow({ text: "", attachments: [{}] }, null)).toBe(false);
+  expect(mayFollow(empty, { rowId: "user-9", offset: 0 })).toBe(false);
 });
 
 test("a move is told once, live, and not for a chat opened after it", async () => {

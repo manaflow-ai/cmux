@@ -16,7 +16,7 @@ import {
   type HarnessBlock,
   isTrustRefusal,
 } from "../direct";
-import { nothingTyped } from "../followToCloud";
+import { mayFollow } from "../followToCloud";
 import { observeHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
 import { postNative, hasNativeHost } from "../native";
@@ -1776,7 +1776,8 @@ export function paneSnapshotEffect({
       // A chat this client adopts later (live-chat choice, adopt retried after Trust).
       client.onAdopted = (sessionId) => void persistSession(sessionId);
       client.onMovedToCloud = (sessionId) => {
-        if (directClient.current !== client || !nothingTyped(composerHandle.current?.draft())) return;
+        if (directClient.current !== client) return;
+        if (!mayFollow(composerHandle.current?.draft(), transcriptAnchor.current?.())) return;
         void client.select(sessionId).then(persistSession, () => undefined);
       };
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
