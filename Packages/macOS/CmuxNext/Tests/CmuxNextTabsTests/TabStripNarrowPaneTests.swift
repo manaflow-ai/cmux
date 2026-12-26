@@ -12,13 +12,15 @@ import Testing
         let tabs = (0..<count).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") }
         let selected = TabID("tab\(count - 1)")
         let model = TabStripModel(tabs: tabs, selectedID: selected)
+        // Wide enough for every tab at its narrowest, whatever that is today, plus the strip's own controls.
+        let whole = (CGFloat(count) * TabStripMetrics.standard.minActiveTabWidth + 400).rounded(.up)
         // 2x whatever the display: a fleet runner's is 1x, where the strip's half-point geometry snaps to whole points.
-        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1600, height: 40), styleMask: [.borderless],
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: whole, height: 40), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         defer { window.closeAfterTest() }
         let strip = TabStripView(model: model)
         strip.dragsWindowFromEmptySpace = false
-        strip.frame = NSRect(x: 0, y: 0, width: 1600, height: TabStripView.preferredHeight)
+        strip.frame = NSRect(x: 0, y: 0, width: whole, height: TabStripView.preferredHeight)
         window.contentView = strip
         strip.layoutSubtreeIfNeeded()
         try #require(strip.result.contentWidth <= strip.viewportWidth, "the tabs already overflow before the split")

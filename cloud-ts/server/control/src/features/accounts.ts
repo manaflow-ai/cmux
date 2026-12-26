@@ -98,6 +98,8 @@ export function createAccounts(o: AccountsOpts = {}): Feature {
 
   // ---------- records ----------
 
+  /** Their terminals that wait for a lost connection to come back (control.ts). */
+  let endTerms: (teamId: string, userId: string) => void = () => {};
   const userById = (id: string) => sql.get<UserRow>("SELECT * FROM accounts_users WHERE id = ?", id);
   const teamById = (id: string) => sql.get<TeamRow>("SELECT * FROM accounts_teams WHERE id = ?", id);
   /** A team by our id, or by the id an identity provider knows it under. */
@@ -542,6 +544,7 @@ export function createAccounts(o: AccountsOpts = {}): Feature {
         sql.run("DELETE FROM accounts_members WHERE team_id = ? AND user_id = ?", a.team.id, target);
         sql.run("UPDATE accounts_tokens SET revoked_at = ? WHERE team_id = ? AND user_id = ? AND revoked_at IS NULL", now(), a.team.id, target);
       });
+      endTerms(a.team.id, target);
       return json({ ok: true });
     },
 
@@ -656,6 +659,7 @@ export function createAccounts(o: AccountsOpts = {}): Feature {
     init(ctx) {
       sql = ctx.sql;
       env = ctx.env;
+      endTerms = (teamId, userId) => ctx.control.endTermsOf(teamId, userId);
       const providers = o.providers ?? providersFromEnv(env);
       verifier = providers.length ? new JwtVerifier(providers, o.fetch ?? fetch, now) : null;
       allowedOrigins = new Set((env.CLOUD_TS_ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
