@@ -41,6 +41,36 @@ struct UnsentDraftTests {
         withExtendedLifetime(drafts) {}
     }
 
+    @Test func aQuickComposerDraftRestoresInTheQuickSurface() async throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: AgentUnsentDrafts.fileName)
+        let files = AgentPaneStateFiles()
+        let draft = "compare the two retry policies"
+        let host = MockAgentPaneHost()
+        let quick = AgentPaneSeed(surface: .quick)
+        let drafts = AgentUnsentDrafts(file: file, files: files)
+        let first = drafts.standaloneModel(host: host, session: nil, seed: quick)
+        _ = await first.respond(to: Self.request("chat.unsentDraft", ["text": draft]))
+
+        let relaunched = AgentUnsentDrafts(file: file, files: files)
+        let next = relaunched.standaloneModel(host: host, session: nil, seed: quick)
+        let restoredReply = await next.respond(to: Self.request("ready", [:]))
+        let restored = try #require(restoredReply["value"] as? [String: Any])
+        #expect(restored["draft"] as? String == draft)
+        #expect(restored["surface"] as? String == "quick")
+
+        let held = relaunched.standaloneModel(host: host, session: "held", seed: quick)
+        let existingReply = await held.respond(to: Self.request("ready", [:]))
+        let existing = try #require(existingReply["value"] as? [String: Any])
+        #expect(existing["draft"] == nil)
+        #expect(existing["surface"] as? String == "quick")
+
+        _ = await next.respond(to: Self.request("chat.persistSession", ["sessionId": "s-1"]))
+        let clean = AgentUnsentDrafts(file: file, files: files)
+        #expect(clean.count == 0)
+    }
+
     @Test func aMultiMegabyteDraftComesBackAfterARelaunch() throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
