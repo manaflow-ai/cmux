@@ -1,0 +1,559 @@
+#!/usr/bin/env python3
+"""closest-cache: start a build from the closest earlier build's output.
+
+    closest-cache pick  --kind K --dest DIR [--repo R] [--head SHA] [--json]
+    closest-cache store --kind K --src DIR  [--repo R] [--head SHA] [--keep N] [--max-gib G] [--json]
+    closest-cache gc    --kind K [--keep N] [--max-gib G] [--json]
+    closest-cache list  [--kind K] [--json]
+
+A snapshot is a copy-on-write clone of a build directory (Xcode DerivedData, a cargo target/) taken after a green
+build, keyed by the commit it built. `pick` puts the snapshot whose commit is the closest ancestor of the head
+(fewest commits between, `git rev-list --count SNAP..HEAD`) into DEST; when no snapshot is an ancestor it takes
+the one with the fewest commits on either side. The clone is APFS clonefile(2) on macOS and `cp --reflink=always`
+on Linux (btrfs, xfs), so it is near-instant and costs no bytes until the build rewrites a file. Filesystems
+without copy-on-write are skipped (a full copy of a DerivedData is slower than the build it saves). CLOSEST_CACHE_ALLOW_COPY=1 allows a plain copy (tests on ext4, small trees).
+
+Absolute paths inside a build directory must match, so a snapshot records the directory it was built in and the
+source checkout; `pick` only uses snapshots built at the same DEST and the same checkout path (callers build at a
+fixed path per slot). DEST keeps a marker naming the commit it last built; when DEST itself is at least as close
+as the best snapshot, `pick` leaves it alone.
+
+Write split (the Bazel remote-cache norm): a snapshot lives in a namespace. `trusted` holds builds of trusted
+refs (main, feat-cmux-next, nightly-next; `store --ns trusted` refuses a head no trusted ref contains); `pr-N`
+holds pull request N's own builds. `pick --ns trusted` reads only trusted snapshots; `pick --ns pr-N` reads trusted
+ones and its own. A build that ships (NIGHTLY, signed) picks trusted only. On a host where PR jobs and trusted jobs
+run as the same user, a PR job could still write into `trusted` by hand: the boundary is the directory owner, so
+hosts that sign keep trusted snapshots writable by the trusted user alone.
+
+Input times: Xcode and cargo decide what to rebuild by comparing each input's modification time with the time
+recorded at the last build, so a snapshot restored next to a checkout whose files were rewritten by `git checkout`
+rebuilds files that did not change (cmux scripts/ci/seed_derived_data.py measured the same). `store` records the
+blob id and mtime of every tracked file (`git ls-files -s --recurse-submodules`); `pick`, after a hit, puts the
+recorded mtime back on every file whose blob id is unchanged, and leaves changed files alone so they rebuild. Run
+`pick` after the checkout is at HEAD.
+
+Machine width: Swift Build passes the CPU count to the driver, so a DerivedData serves its own width only
+(seed_derived_data.py). Callers put it in KIND (e.g. dd-debug-j12).
+
+Snapshots live under ROOT/KIND/NS/SHA (ROOT: $CLOSEST_CACHE_ROOT, else /Users/Shared/cmux-warm/snapshots on macOS
+and $XDG_CACHE_HOME/cmux-closest-cache on Linux), must be on the same volume as DEST, and are held to --keep and
+--max-gib by `gc` (run after every store): superseded snapshots first (an ancestor of a newer snapshot that no
+pick used since that newer one was stored), then least recently used. Only greens are stored; a caller stores
+after its build passed. `pick` never fails a build: any error prints a miss and exits 0.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.util
+import errno
+import fcntl
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SCHEMA = "closest-cache/v1"
+MARKER = ".closest-cache.json"
+META = "meta.json"
+DATA = "data"
+DEFAULT_KEEP = 6
+DEFAULT_MAX_GIB = 150.0
+GIT_TIMEOUT = 30
+INPUTS = "inputs.tsv"
+TRUSTED = "trusted"
+TRUSTED_REFS = tuple(r for r in os.environ.get(
+    "CLOSEST_CACHE_TRUSTED_REFS", "origin/main origin/feat-cmux-next origin/nightly-next").split() if r)
+
+
+def default_root() -> Path:
+    env = os.environ.get("CLOSEST_CACHE_ROOT")
+    if env:
+        return Path(env)
+    if sys.platform == "darwin":
+        return Path("/Users/Shared/cmux-warm/snapshots")
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-closest-cache"
+
+
+def log(msg: str) -> None:
+    print(f"closest-cache: {msg}", file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------- git
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT)
+
+
+def rev(repo: Path, ref: str) -> str:
+    done = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def toplevel(repo: Path) -> str:
+    done = git(repo, "rev-parse", "--show-toplevel")
+    return os.path.realpath(done.stdout.strip()) if done.returncode == 0 else os.path.realpath(str(repo))
+
+
+def distance(repo: Path, snap: str, head: str) -> tuple[int, int] | None:
+    """(rank class, commits): class 0 when snap is an ancestor of head (commits = snap..head), 1 otherwise
+    (commits on both sides). None when the commit is unknown here."""
+    if snap == head:
+        return (0, 0)
+    done = git(repo, "rev-list", "--left-right", "--count", f"{snap}...{head}")
+    if done.returncode != 0:
+        return None
+    try:
+        left, right = (int(x) for x in done.stdout.split())
+    except ValueError:
+        return None
+    return (0, right) if left == 0 else (1, left + right)
+
+
+def check_ns(ns: str) -> str:
+    if ns == TRUSTED or re.fullmatch(r"pr-[0-9]+", ns or ""):
+        return ns
+    raise SystemExit(f"closest-cache: bad --ns {ns!r} (trusted or pr-N)")
+
+
+def trusted_ref_containing(repo: Path, head: str) -> str:
+    for ref in TRUSTED_REFS:
+        if git(repo, "merge-base", "--is-ancestor", head, ref).returncode == 0:
+            return ref
+    return ""
+
+
+def tracked_inputs(repo: Path) -> dict[str, str]:
+    """path (relative to the checkout top) -> blob id, for every tracked regular file and symlink."""
+    done = subprocess.run(["git", "-C", str(repo), "ls-files", "-s", "-z", "--recurse-submodules"],
+                          capture_output=True, timeout=120)
+    if done.returncode != 0:
+        raise RuntimeError(f"git ls-files: {done.stderr.decode(errors='replace').strip()[-200:]}")
+    out = {}
+    for rec in done.stdout.split(b"\0"):
+        if not rec:
+            continue
+        head, _, path = rec.partition(b"\t")
+        parts = head.split()
+        if len(parts) < 3 or parts[0] == b"160000" or parts[2] != b"0":
+            continue
+        out[path.decode(errors="surrogateescape")] = parts[1].decode()
+    return out
+
+
+def record_inputs(top: str, dest: Path) -> int:
+    rows = []
+    for path, blob in tracked_inputs(Path(top)).items():
+        try:
+            st = os.lstat(os.path.join(top, path))
+        except OSError:
+            continue
+        rows.append(f"{blob}\t{st.st_mtime_ns}\t{path}")
+    tmp = dest.with_name(dest.name + f".{os.getpid()}")
+    tmp.write_text("\n".join(rows) + "\n", encoding="utf-8", errors="surrogateescape")
+    tmp.replace(dest)
+    return len(rows)
+
+
+def replay_inputs(top: str, recorded: Path) -> dict:
+    """Put the recorded mtime back on each tracked file whose blob id did not change."""
+    now = tracked_inputs(Path(top))
+    restored = changed = same = 0
+    try:
+        lines = recorded.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return {"replayed": False}
+    for line in lines:
+        try:
+            blob, mtime_ns, path = line.split("\t", 2)
+        except ValueError:
+            continue
+        cur = now.get(path)
+        if cur is None:
+            continue
+        if cur != blob:
+            changed += 1
+            continue
+        full = os.path.join(top, path)
+        try:
+            st = os.lstat(full)
+            if st.st_mtime_ns == int(mtime_ns):
+                same += 1
+                continue
+            os.utime(full, ns=(st.st_atime_ns, int(mtime_ns)), follow_symlinks=False)
+            restored += 1
+        except (OSError, NotImplementedError, ValueError):
+            continue
+    return {"replayed": True, "restored": restored, "unchanged": same, "changed": changed}
+
+
+# ---------------------------------------------------------------------------------------------------------- clone
+
+_libc = None
+
+
+def _clonefile(src: str, dst: str) -> int:
+    global _libc
+    if _libc is None:
+        _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    rc = _libc.clonefile(src.encode(), dst.encode(), ctypes.c_uint32(0))
+    return 0 if rc == 0 else ctypes.get_errno()
+
+
+def cow_clone(src: Path, dst: Path) -> str:
+    """Clone a directory tree copy-on-write. Returns how, or raises OSError when the filesystem cannot."""
+    if sys.platform == "darwin":
+        err = _clonefile(str(src), str(dst))
+        if err == 0:
+            return "clonefile"
+        if err == errno.EXDEV:
+            raise OSError(err, "different volume: a clone needs the snapshot and DEST on one APFS volume")
+        # some trees (another owner's files) refuse a whole-tree clone; per-file clone is still copy-on-write
+        done = subprocess.run(["cp", "-cR", str(src), str(dst)], capture_output=True, text=True)
+        if done.returncode == 0:
+            return "cp -c"
+        shutil.rmtree(dst, ignore_errors=True)
+        raise OSError(errno.EIO, f"clone failed: {os.strerror(err)}; cp -c: {done.stderr.strip()[-200:]}")
+    done = subprocess.run(["cp", "-a", "--reflink=always", str(src), str(dst)], capture_output=True, text=True)
+    if done.returncode == 0:
+        return "reflink"
+    shutil.rmtree(dst, ignore_errors=True)
+    if os.environ.get("CLOSEST_CACHE_ALLOW_COPY") == "1":
+        # Opt-in only (tests on ext4, small trees): a full copy of a real DerivedData costs more than it saves.
+        shutil.copytree(src, dst, symlinks=True)
+        return "copy"
+    raise OSError(errno.EOPNOTSUPP, f"no reflink here ({done.stderr.strip()[-200:]}); a full copy is not worth it")
+
+
+def du_bytes(path: Path) -> int:
+    done = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True)
+    try:
+        return int(done.stdout.split()[0]) * 1024
+    except (IndexError, ValueError):
+        return 0
+
+
+def remove_tree(path: Path) -> None:
+    """Rename aside first so a reader never sees half a tree, then delete."""
+    if not path.exists():
+        return
+    aside = path.with_name(f".gone-{path.name}-{os.getpid()}-{time.time_ns()}")
+    try:
+        path.rename(aside)
+    except OSError:
+        aside = path
+    shutil.rmtree(aside, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------------------- store
+
+class Store:
+    """ROOT/KIND is locked as a whole; snapshots are ROOT/KIND/NS/SHA."""
+
+    def __init__(self, root: Path, kind: str):
+        if not kind or "/" in kind or kind.startswith("."):
+            raise SystemExit(f"closest-cache: bad --kind {kind!r}")
+        self.dir = root / kind
+        self.kind = kind
+
+    def lock(self, exclusive: bool):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.dir / ".lock", os.O_RDWR | os.O_CREAT, 0o666)
+        fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        return fd
+
+    def snapshots(self, namespaces: tuple[str, ...] | None = None) -> list[dict]:
+        out = []
+        if not self.dir.is_dir():
+            return out
+        spaces = [self.dir / ns for ns in namespaces] if namespaces is not None else \
+            [p for p in self.dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        for child in (c for sp in spaces if sp.is_dir() for c in sp.iterdir()):
+            if child.name.startswith(".") or not child.is_dir():
+                continue
+            try:
+                meta = json.loads((child / META).read_text())
+            except (OSError, ValueError):
+                continue
+            if meta.get("schema") != SCHEMA or not (child / DATA).is_dir():
+                continue
+            meta["_path"] = child
+            meta.setdefault("ns", child.parent.name)
+            out.append(meta)
+        return out
+
+    @staticmethod
+    def write_meta(path: Path, meta: dict) -> None:
+        clean = {k: v for k, v in meta.items() if not k.startswith("_")}
+        tmp = path / f".{META}.{os.getpid()}"
+        tmp.write_text(json.dumps(clean, indent=1, sort_keys=True))
+        tmp.replace(path / META)
+
+
+def read_marker(dest: Path) -> dict:
+    try:
+        return json.loads((dest / MARKER).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def write_marker(dest: Path, sha: str, src_path: str, origin: str) -> None:
+    try:
+        (dest / MARKER).write_text(json.dumps({"schema": SCHEMA, "sha": sha, "src_path": src_path, "origin": origin,
+                                                "at": int(time.time())}))
+    except OSError as exc:
+        log(f"cannot write marker in {dest}: {exc}")
+
+
+def resolve(args) -> tuple[Path, str, str]:
+    repo = Path(args.repo or ".")
+    head = rev(repo, args.head or "HEAD")
+    if not head:
+        raise RuntimeError(f"cannot resolve {args.head or 'HEAD'} in {repo}")
+    return repo, head, toplevel(repo)
+
+
+def cmd_pick(args) -> dict:
+    t0 = time.time()
+    dest = Path(os.path.abspath(args.dest))
+    result = {"op": "pick", "kind": args.kind, "dest": str(dest), "hit": False}
+    try:
+        repo, head, src_path = resolve(args)
+        result["head"] = head
+        ns = check_ns(args.ns)
+        readable = (TRUSTED,) if ns == TRUSTED else (TRUSTED, ns)
+        result["ns"] = ns
+        store = Store(args.root, args.kind)
+        fd = store.lock(exclusive=False)
+        try:
+            ranked = []
+            for snap in store.snapshots(readable):
+                if snap.get("built_path") != str(dest) and not args.any_path:
+                    continue
+                if snap.get("src_path") != src_path and not args.any_path:
+                    continue
+                d = distance(repo, snap["sha"], head)
+                if d is not None:
+                    ranked.append((d, -snap.get("created", 0), snap))
+            ranked.sort(key=lambda r: (r[0], r[1]))
+            result["candidates"] = len(ranked)
+            mine = read_marker(dest) if dest.is_dir() else {}
+            mine_d = distance(repo, mine["sha"], head) if mine.get("sha") and mine.get("src_path") == src_path else None
+            if not ranked:
+                result["reason"] = "no usable snapshot (none for this DEST and checkout, or commits unknown here)"
+                if mine_d is not None:
+                    result.update(kept_dest=True, dest_sha=mine["sha"], distance=mine_d[1])
+                return result
+            best_d, _, best = ranked[0]
+            result.update(snapshot=best["sha"], distance=best_d[1], ancestor=best_d[0] == 0)
+            if mine_d is not None and mine_d <= best_d:
+                result.update(kept_dest=True, dest_sha=mine["sha"], reason="DEST is already at least as close")
+                result["distance"] = mine_d[1]
+                return result
+            if args.dry_run:
+                result["reason"] = "dry run"
+                return result
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f".{dest.name}.closest-cache-{os.getpid()}")
+            remove_tree(tmp)
+            how = cow_clone(best["_path"] / DATA, tmp)
+            remove_tree(dest)
+            tmp.rename(dest)
+            write_marker(dest, best["sha"], src_path, "snapshot")
+            if not args.no_replay:
+                result["inputs"] = replay_inputs(src_path, best["_path"] / INPUTS)
+            best["last_used"] = int(time.time())
+            best["picks"] = int(best.get("picks", 0)) + 1
+            try:
+                Store.write_meta(best["_path"], best)
+            except OSError:
+                pass
+            result.update(hit=True, how=how, snapshot_ns=best["ns"])
+        finally:
+            os.close(fd)
+    except Exception as exc:  # pick never fails the build
+        result["reason"] = f"error: {exc}"
+    result["ms"] = int((time.time() - t0) * 1000)
+    return result
+
+
+def cmd_store(args) -> dict:
+    t0 = time.time()
+    src = Path(os.path.abspath(args.src))
+    result = {"op": "store", "kind": args.kind, "src": str(src), "stored": False}
+    repo, head, src_path = resolve(args)
+    result["head"] = head
+    if not src.is_dir():
+        raise RuntimeError(f"{src} is not a directory")
+    ns = check_ns(args.ns)
+    result["ns"] = ns
+    if ns == TRUSTED:
+        ref = trusted_ref_containing(repo, head)
+        if not ref:
+            raise RuntimeError(f"{head[:12]} is on no trusted ref ({' '.join(TRUSTED_REFS)}): store it as pr-N")
+        result["trusted_ref"] = ref
+    store = Store(args.root, args.kind)
+    fd = store.lock(exclusive=True)
+    try:
+        final = store.dir / ns / head
+        if (final / META).is_file() and not args.force:
+            result["reason"] = "already stored"
+        else:
+            tmp = store.dir / f".tmp-{ns}-{head}-{os.getpid()}"
+            remove_tree(tmp)
+            tmp.mkdir(parents=True)
+            write_marker(src, head, src_path, "build")  # in the snapshot too, so a pick leaves a true marker
+            how = cow_clone(src, tmp / DATA)
+            now = int(time.time())
+            inputs = record_inputs(src_path, tmp / INPUTS)
+            meta = {"schema": SCHEMA, "kind": args.kind, "ns": ns, "sha": head, "inputs": inputs, "built_path": str(src), "src_path": src_path,
+                    "created": now, "last_used": now, "picks": 0, "host": platform.node(), "how": how,
+                    "bytes": du_bytes(tmp / DATA)}
+            Store.write_meta(tmp, meta)
+            remove_tree(final)
+            final.parent.mkdir(parents=True, exist_ok=True)
+            tmp.rename(final)
+            result.update(stored=True, how=how, bytes=meta["bytes"])
+        result["gc"] = gc(store, repo, args.keep, args.max_gib)
+    finally:
+        os.close(fd)
+    result["ms"] = int((time.time() - t0) * 1000)
+    return result
+
+
+def gc(store: Store, repo: Path | None, keep: int, max_gib: float) -> dict:
+    snaps = store.snapshots()
+    cap = int(max_gib * (1 << 30))
+    evicted = []
+
+    def superseded(s: dict) -> bool:
+        if repo is None:
+            return False
+        for newer in snaps:
+            if newer is s or newer["created"] <= s["created"] or newer.get("built_path") != s.get("built_path"):
+                continue
+            if newer["ns"] != s["ns"] and newer["ns"] != TRUSTED:
+                continue  # a PR's snapshot does not supersede anyone else's
+            if s.get("last_used", 0) > newer["created"]:
+                continue  # a pick still chose it after the newer one existed: still useful
+            d = distance(repo, s["sha"], newer["sha"])
+            if d is not None and d[0] == 0:
+                return True
+        return False
+
+    # order: superseded first, then least recently used
+    order = sorted(snaps, key=lambda s: (0 if superseded(s) else 1, s.get("last_used", 0)))
+    total = sum(int(s.get("bytes", 0)) for s in snaps)
+    count = len(snaps)
+    for s in order:
+        if count <= keep and total <= cap:
+            break
+        remove_tree(s["_path"])
+        evicted.append(s["sha"])
+        count -= 1
+        total -= int(s.get("bytes", 0))
+    # leftovers of crashed stores
+    for child in store.dir.iterdir() if store.dir.is_dir() else []:
+        if (child.name.startswith(".tmp-") or child.name.startswith(".gone-")) and \
+                time.time() - child.stat().st_mtime > 3600:
+            shutil.rmtree(child, ignore_errors=True)
+    return {"evicted": evicted, "kept": count, "bytes": total}
+
+
+def cmd_gc(args) -> dict:
+    store = Store(args.root, args.kind)
+    repo = Path(args.repo) if args.repo else None
+    fd = store.lock(exclusive=True)
+    try:
+        return {"op": "gc", "kind": args.kind, **gc(store, repo, args.keep, args.max_gib)}
+    finally:
+        os.close(fd)
+
+
+def cmd_list(args) -> dict:
+    kinds = [args.kind] if args.kind else sorted(p.name for p in args.root.iterdir()
+                                                 if p.is_dir() and not p.name.startswith(".")) \
+        if args.root.is_dir() else []
+    rows = []
+    for kind in kinds:
+        for s in Store(args.root, kind).snapshots():
+            rows.append({k: v for k, v in s.items() if not k.startswith("_")})
+    rows.sort(key=lambda r: (r["kind"], -r.get("last_used", 0)))
+    return {"op": "list", "root": str(args.root), "snapshots": rows}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="closest-cache", description=__doc__.split("\n\n")[0])
+    p.add_argument("--root", type=Path, default=None, help="snapshot root (default: $CLOSEST_CACHE_ROOT or per OS)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp, kind_required=True):
+        sp.add_argument("--kind", required=kind_required, help="cache family, e.g. dd-debug, cargo-target-aarch64")
+        sp.add_argument("--json", action="store_true")
+
+    sp = sub.add_parser("pick", help="clone the closest snapshot into DEST")
+    common(sp)
+    sp.add_argument("--dest", required=True)
+    sp.add_argument("--repo")
+    sp.add_argument("--head")
+    sp.add_argument("--ns", required=True, help="trusted (reads trusted only) or pr-N (reads trusted and pr-N)")
+    sp.add_argument("--any-path", action="store_true", help="allow a snapshot built at another DEST or checkout")
+    sp.add_argument("--no-replay", action="store_true", help="do not restore input mtimes after a hit")
+    sp.add_argument("--dry-run", action="store_true")
+    sp = sub.add_parser("store", help="snapshot SRC after a green build")
+    common(sp)
+    sp.add_argument("--src", required=True)
+    sp.add_argument("--ns", required=True, help="trusted (head must be on a trusted ref) or pr-N")
+    sp.add_argument("--repo")
+    sp.add_argument("--head")
+    sp.add_argument("--force", action="store_true")
+    sp.add_argument("--keep", type=int, default=int(os.environ.get("CLOSEST_CACHE_KEEP", DEFAULT_KEEP)))
+    sp.add_argument("--max-gib", type=float, default=float(os.environ.get("CLOSEST_CACHE_MAX_GIB", DEFAULT_MAX_GIB)))
+    sp = sub.add_parser("gc", help="hold the snapshots to --keep and --max-gib")
+    common(sp)
+    sp.add_argument("--repo", help="a checkout, so superseded snapshots can go first")
+    sp.add_argument("--keep", type=int, default=int(os.environ.get("CLOSEST_CACHE_KEEP", DEFAULT_KEEP)))
+    sp.add_argument("--max-gib", type=float, default=float(os.environ.get("CLOSEST_CACHE_MAX_GIB", DEFAULT_MAX_GIB)))
+    sp = sub.add_parser("list", help="the snapshots held")
+    common(sp, kind_required=False)
+    args = p.parse_args(argv)
+    args.root = Path(args.root) if args.root else default_root()
+
+    try:
+        result = {"pick": cmd_pick, "store": cmd_store, "gc": cmd_gc, "list": cmd_list}[args.cmd](args)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        result = {"op": args.cmd, "error": str(exc)}
+        print(json.dumps(result) if args.json else f"closest-cache {args.cmd}: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    elif args.cmd == "pick":
+        if result.get("hit"):
+            print(f"closest-cache: {args.kind} from {result['snapshot'][:12]} ({result['distance']} commits "
+                  f"{'behind' if result.get('ancestor') else 'apart'}, {result['how']}, {result['ms']} ms)")
+        elif result.get("kept_dest"):
+            print(f"closest-cache: {args.kind} kept DEST at {result['dest_sha'][:12]} "
+                  f"({result['distance']} commits away)")
+        else:
+            print(f"closest-cache: {args.kind} miss: {result.get('reason')}")
+    elif args.cmd == "store":
+        print(f"closest-cache: {args.kind} {'stored' if result['stored'] else 'kept'} {result['head'][:12]} "
+              f"({result.get('reason') or result.get('how')}, {result['ms']} ms); "
+              f"evicted {len(result['gc']['evicted'])}, holding {result['gc']['kept']}")
+    elif args.cmd == "gc":
+        print(f"closest-cache: {args.kind} evicted {len(result['evicted'])}, holding {result['kept']} "
+              f"({result['bytes'] / (1 << 30):.1f} GiB)")
+    else:
+        for r in result["snapshots"]:
+            print(f"{r['kind']:28} {r.get('ns', '?'):10} {r['sha'][:12]} {r.get('bytes', 0) / (1 << 30):6.1f} GiB picks={r.get('picks', 0)} "
+                  f"built_path={r.get('built_path')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
