@@ -226,6 +226,7 @@ fn focused_on_another_session_is_its_active_pane() {
     let run = Run::new()
         .app(App::Placed)
         .terminal()
+        .in_another_session()
         .cli(&["--json", "--socket", SOCKET, "pane", "focused", "split"]);
     let split = run.mutation("pane.split");
     assert_eq!(split["workspace"], "current", "{}", run.stderr());
@@ -246,8 +247,10 @@ fn a_terminal_the_daemon_no_longer_shows_keeps_the_default_pane_for_a_new_tab() 
 fn a_tab_with_no_place_in_a_named_session_names_no_place() {
     // The daemon's default can create a workspace in an empty session;
     // `current` there would fail.
-    let run =
-        Run::new().terminal().cli(&["--json", "--socket", SOCKET, "tab", "create", "terminal"]);
+    let run = Run::new()
+        .terminal()
+        .in_another_session()
+        .cli(&["--json", "--socket", SOCKET, "tab", "create", "terminal"]);
     let created = run.mutation("tab.create_terminal");
     for scope in ["workspace", "screen", "pane"] {
         assert!(created.get(scope).is_none_or(Value::is_null), "{scope}: {}", run.stderr());
@@ -257,11 +260,21 @@ fn a_tab_with_no_place_in_a_named_session_names_no_place() {
 
 #[test]
 fn a_named_socket_keeps_its_own_current() {
-    let run =
-        Run::new().terminal().cli(&["--json", "--socket", SOCKET, "pane", "current", "split"]);
+    let run = Run::new()
+        .terminal()
+        .in_another_session()
+        .cli(&["--json", "--socket", SOCKET, "pane", "current", "split"]);
     let split = run.mutation("pane.split");
     assert_eq!(split["pane"], "current", "{}", run.stderr());
     assert!(!run.daemon_operations().contains(&"terminal.get".to_owned()));
+}
+
+#[test]
+fn naming_the_callers_own_socket_is_still_the_callers_place() {
+    let run =
+        Run::new().terminal().cli(&["--json", "--socket", SOCKET, "pane", "current", "split"]);
+    let split = run.mutation("pane.split");
+    assert_eq!(split["pane"], OWN_PANE, "{}", run.stderr());
 }
 
 #[test]
@@ -284,6 +297,8 @@ struct Run {
     relay: bool,
     /// The caller's terminal id is one the daemon does not show.
     stale: bool,
+    /// The caller's own session is another daemon than the one it names.
+    elsewhere: bool,
 }
 
 /// What the fake app's `system.identify` says about the caller.
@@ -339,6 +354,7 @@ impl Run {
             home_chat: false,
             relay: false,
             stale: false,
+            elsewhere: false,
         }
     }
 
@@ -376,6 +392,13 @@ impl Run {
         self
     }
 
+    /// The caller's terminal belongs to another daemon than the one the call
+    /// names with `--socket`.
+    fn in_another_session(mut self) -> Self {
+        self.elsewhere = true;
+        self
+    }
+
     /// The CLI runs for an agent chat (`CMUX_AGENT_SESSION`).
     fn agent(mut self) -> Self {
         self.agent = true;
@@ -385,6 +408,8 @@ impl Run {
     fn cli(self, args: &[&str]) -> Finished {
         let daemon_socket = self.dir.join("mux.sock");
         let app_socket = self.dir.join("app.sock");
+        let own_socket =
+            if self.elsewhere { self.dir.join("own.sock") } else { daemon_socket.clone() };
         let daemon = fake_daemon(&daemon_socket);
         let done = Arc::new(AtomicBool::new(false));
         let app = self.app.map(|mode| fake_app(&app_socket, mode, done.clone()));
@@ -400,7 +425,7 @@ impl Run {
         let socket = daemon_socket.display().to_string();
         command
             .args(args.iter().map(|arg| if *arg == SOCKET { socket.as_str() } else { arg }))
-            .env("CMUX_TUI_SOCKET", &daemon_socket)
+            .env("CMUX_TUI_SOCKET", own_socket)
             .env_remove("CMUX_MUX_SOCKET")
             .env_remove("CMUX_TUI_TERMINAL_ID")
             .env_remove("CMUX_AGENT_SESSION")
