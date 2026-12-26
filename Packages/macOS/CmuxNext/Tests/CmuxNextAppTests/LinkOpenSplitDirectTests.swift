@@ -75,6 +75,10 @@ import Testing
     @Test func aLinkOnADaemonWithoutBrowserTabsShowsWhereItIsMade() throws {
         let (services, pane, creates) = try Self.pane(capabilities: [])
         defer { pane.teardown() }
+        // The pane holds its window's state weakly, and the state keeps the tab.
+        let state = WindowState(record: try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8)))
+        defer { withExtendedLifetime(state) {} }
+        pane.state = state
         services.cache.browserTabs.serves = { _ in false }
         services.linkOpener.placement = { .splitRight }
         let url = try #require(URL(string: "http://127.0.0.1:1/vnc.html"))

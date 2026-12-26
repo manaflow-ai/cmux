@@ -295,12 +295,12 @@ extension PaneBrowserTabOpener {
     }
 }
 
-extension AppServices {
+extension PaneBrowserTabOpener {
     /// Selects the tab of `window` that shows `url` already, in any pane; false when none does.
-    func revealPage(_ url: URL, in window: WindowController?) -> Bool {
-        let shows: (LocalBrowserTab) -> Bool = { [cache] in cache.existingBrowser($0.id)?.tab.state.url.map { BrowserTabMatch.samePage($0, url) } ?? false }
+    static func reveal(_ url: URL, in window: WindowController?, services: AppServices) -> Bool {
+        let shows: (LocalBrowserTab) -> Bool = { services.cache.existingBrowser($0.id)?.tab.state.url.map { BrowserTabMatch.samePage($0, url) } ?? false }
         for pane in window?.content.map({ Array($0.panes.values) }) ?? [] {
-            guard let id = pane.state?.localBrowserTabs[pane.paneKey].first(where: shows)?.id ?? linkOpener.browserTab(showing: url, in: pane)?.id else { continue }
+            guard let id = pane.state?.localBrowserTabs[pane.paneKey].first(where: shows)?.id ?? services.linkOpener.browserTab(showing: url, in: pane)?.id else { continue }
             pane.select(StripTabID(id)); pane.focusContent()
             return true
         }
