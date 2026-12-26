@@ -50,6 +50,39 @@ import Testing
         #expect(request["params"]?["permissionModeManaged"]?.boolValue == false, "\(request)")
     }
 
+    /// A stopping daemon refuses the push, and the next one can serve the same socket file, so
+    /// nothing on disk changes. The same push goes out again after a pause that grows with each
+    /// refusal, however soon the stopping daemon would take another connection.
+    @Test(.timeLimit(.minutes(1))) func aPushAStoppingDaemonRefusedIsSentAgainAfterAPause() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-push-mode-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "cmux-next.json")
+        try Data(#"{"agents":{"defaultPermissionMode":"standard"}}"#.utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+
+        let daemon = try FakeDaemon()
+        defer { daemon.close() }
+        let clock = HeldClock()
+        var pauses = clock.pauses.makeAsyncIterator()
+        ChatSettingsPush.start(settings: settings, socketPath: daemon.path, clock: clock)
+
+        let refused = try await daemon.firstUpdate(answer: FakeDaemon.restarting)
+        let first = try #require(await pauses.next())
+        #expect(!daemon.hasConnection, "it was sent again before the pause ended")
+        clock.endPause()
+        _ = try await daemon.firstUpdate(answer: FakeDaemon.restarting)
+        let second = try #require(await pauses.next())
+        #expect(!daemon.hasConnection, "it was sent again before the pause ended")
+        clock.endPause()
+        let again = try await daemon.firstUpdate()
+
+        #expect(again["params"] == refused["params"], "\(again)")
+        #expect(first > .zero && second > first, "\(first), then \(second)")
+    }
+
     /// A forced value that is not a string still goes out forced, as a value the daemon does not
     /// know (`""`), which it treats as the harness's own mode: never dropped, which would let the
     /// file or a pick choose full access.
@@ -84,9 +117,42 @@ import Testing
     }
 }
 
+/// A clock whose sleeps end only when the test ends them.
+private final class HeldClock: Clock, Sendable {
+    struct Instant: InstantProtocol {
+        var offset = Duration.zero
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.offset < rhs.offset }
+    }
+
+    /// How long each sleep asked for, as it begins.
+    let pauses: AsyncStream<Duration>
+    private let began: AsyncStream<Duration>.Continuation
+    private let ends: AsyncStream<Void>
+    private let end: AsyncStream<Void>.Continuation
+
+    init() {
+        (pauses, began) = AsyncStream.makeStream()
+        (ends, end) = AsyncStream.makeStream()
+    }
+
+    var now: Instant { Instant() }
+    var minimumResolution: Duration { .zero }
+    func endPause() { end.yield() }
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws {
+        began.yield(deadline.offset)
+        for await _ in ends { return }
+        throw CancellationError()
+    }
+}
+
 /// A unix socket standing in for acpmux: it reads one connection's lines and answers the
-/// `_acpmux/chat_settings` request (id 2) as applied.
+/// `_acpmux/chat_settings` request (id 2), as applied unless told otherwise.
 private nonisolated final class FakeDaemon: @unchecked Sendable {
+    static let applied = #"{"jsonrpc":"2.0","id":2,"result":{"applied":true}}"#
+    static let restarting = #"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"restarting","data":{"reason":"daemon.restarting"}}}"#
     let path: String
     private let descriptor: Int32
 
@@ -113,17 +179,23 @@ private nonisolated final class FakeDaemon: @unchecked Sendable {
 
     /// The first `_acpmux/chat_settings` request a client sends, within 20 seconds. The serving
     /// thread waits with `poll` against the deadline, so a push that never comes ends the test.
-    func firstUpdate() async throws -> JSONValue {
+    func firstUpdate(answer: String = FakeDaemon.applied) async throws -> JSONValue {
         let descriptor = descriptor
         let deadline = Date().addingTimeInterval(20)
         let line: Data? = await withCheckedContinuation { continuation in
-            Thread.detachNewThread { continuation.resume(returning: Self.serve(descriptor, until: deadline)) }
+            Thread.detachNewThread { continuation.resume(returning: Self.serve(descriptor, answer: answer, until: deadline)) }
         }
         guard let line, let request = try? JSONValue.parse(line) else {
             Issue.record("the push never reached the socket")
             throw POSIXError(.ETIMEDOUT)
         }
         return request
+    }
+
+    /// Whether a client's connection waits to be accepted now.
+    var hasConnection: Bool {
+        var entry = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return poll(&entry, 1, 0) > 0
     }
 
     /// Whether `descriptor` becomes readable before `deadline`.
@@ -138,8 +210,8 @@ private nonisolated final class FakeDaemon: @unchecked Sendable {
         }
     }
 
-    /// Accepts one connection, reads until the id-2 line, answers it applied; nil past `deadline`.
-    private static func serve(_ listener: Int32, until deadline: Date) -> Data? {
+    /// Accepts one connection, reads until the id-2 line, answers it with `answer`; nil past `deadline`.
+    private static func serve(_ listener: Int32, answer: String, until deadline: Date) -> Data? {
         guard readable(listener, until: deadline) else { return nil }
         let client = accept(listener, nil, nil)
         guard client >= 0 else { return nil }
@@ -151,7 +223,7 @@ private nonisolated final class FakeDaemon: @unchecked Sendable {
                 let line = buffer[buffer.startIndex..<newline]
                 buffer.removeSubrange(buffer.startIndex...newline)
                 if let message = try? JSONValue.parse(Data(line)), message["id"]?.doubleValue == 2 {
-                    let reply = Data(#"{"jsonrpc":"2.0","id":2,"result":{"applied":true}}"#.utf8 + [UInt8(ascii: "\n")])
+                    let reply = Data(answer.utf8 + [UInt8(ascii: "\n")])
                     _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }
                     return Data(line)
                 }

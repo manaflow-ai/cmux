@@ -92,6 +92,12 @@ pub(super) async fn run(
             );
         }
         {
+            let hub = hub.clone();
+            hub.clone().scope.spawn_until_cancelled("finish-kept-off", async move {
+                hub.finish_kept_off().await;
+            });
+        }
+        {
             let _phase = gauges.phase("recover workflows");
             hub.recover_workflows().await;
         }

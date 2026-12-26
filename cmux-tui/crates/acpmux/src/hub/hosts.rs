@@ -836,9 +836,9 @@ impl Hub {
             .read_whole_log(session, move |hub, s| hub.recovery_work(s, &of, resume_after))
             .await?;
         // Handed on before recovery, which may take the family gate itself.
-        if let (Some(record), Some(hold)) = (child.host_record(), hold.take()) {
-            let told = replayed && adopted.version >= agent_host::QUEUED_VERSION;
-            Self::hold_unwritten(session, hold, &record, told, &work);
+        let told = replayed && adopted.version >= agent_host::QUEUED_VERSION;
+        if self.hold_or_end_unwritten(session, hold, child.host_record(), told, &work).await {
+            return Ok(());
         }
         let intact = adopted.acked_h <= resume_after && !work.receipts_unproven;
         // A filtered host event can leave a sequence gap. It bars
