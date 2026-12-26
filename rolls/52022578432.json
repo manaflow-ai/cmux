@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52022578432",
+  "recorded_at": "2026-12-26T23:17:15Z",
+  "reason": "cmux-tui 7e73481ae158 changes the image's cmux-tui (pinned d9da055d89bb)",
+  "dry_run": false,
+  "cmux_tui": "7e73481ae158aca8429d43dc691563cd1c5c8ae1",
+  "fixes": [
+    {
+      "sha": "7e73481ae158aca8429d43dc691563cd1c5c8ae1",
+      "mergedAt": "2026-12-26T14:50:35-08:00",
+      "subject": "cmux-next: finish a cut-off Classic update in Classic's order, with no leftover workspace or prompt (#89529)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T23:17:15Z",
+    "snapshot_id": "sh-a6846358a7d645c686cf2b8203ce6ee3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52022578432): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d709844a4a2f411eb0172c4897aa7f78dad26742",
+    "image": "cloud-native-auto-7e73481a-52022578432-1",
+    "revision": "ci-52022578432-1",
+    "at": "2026-12-26T23:17:15Z"
+  },
+  "rolled_back": false
+}
