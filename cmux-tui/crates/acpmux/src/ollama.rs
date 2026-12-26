@@ -306,14 +306,47 @@ pub(crate) fn opencode_config(existing: Option<&str>, survey: &Survey) -> Option
     if let Some(first) = survey.models.first() {
         entries.push(("model", json!(format!("{PROFILE}/{}", first.name)).to_string()));
     }
-    crate::opencode_ask::with_entries(existing, &entries)
+    // OpenCode reads JSONC here, so a config with comments is the person's working one.
+    let existing = match existing {
+        Some(text) => Some(cmux_config::jsonc::strip(text).ok()?),
+        None => None,
+    };
+    crate::opencode_ask::with_entries(existing.as_deref(), &entries)
 }
 
-/// Whether a server started here must not get `key`: what names the chat that started it (its
-/// host ends every process with its mark) and what only that chat may use.
+/// Whether a server started here gets `key`. It outlives the chat that started it and serves every
+/// other one, so it gets only what Ollama reads: its settings, the network's and the GPU's. Never
+/// the rest of the chat's environment, which carries that chat's secrets and the marks its host
+/// ends processes by. Nor the ollama.com key: the server signs in with its own.
 #[cfg(unix)]
-fn is_chats_own(key: &str) -> bool {
-    key.starts_with("ACPMUX_") || key == PROBE_ENV || key == crate::opencode_ask::CONFIG_ENV
+fn server_gets(key: &str) -> bool {
+    const NAMES: [&str; 18] = [
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "PATH",
+        "LANG",
+        "TZ",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "GPU_DEVICE_ORDINAL",
+        // `systemd-run --user` finds the person's service manager by these.
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+    ];
+    const PREFIXES: [&str; 8] =
+        ["OLLAMA_", "LC_", "CUDA_", "NVIDIA_", "HIP_", "HSA_", "ROCR_", "GGML_"];
+    key != "OLLAMA_API_KEY"
+        && (NAMES.iter().any(|name| {
+            key == *name || (name.ends_with("_PROXY") && key.eq_ignore_ascii_case(name))
+        }) || PREFIXES.iter().any(|prefix| key.starts_with(prefix)))
 }
 
 /// Starts `program serve` as no chat's process, as the Mac app is none's: its parent exits at
@@ -337,15 +370,15 @@ fn serve_detached(program: &Path) -> Result<u32> {
         }
         None => cmux_process::Command::new("/bin/sh"),
     };
-    serve.args(["-c", SCRIPT]).arg(program).new_session();
+    serve.args(["-c", SCRIPT]).arg(program).new_session().env_clear();
     if let Some(home) = dirs::home_dir() {
         serve.current_dir(home);
     }
     let chats_tmp = std::env::var_os(crate::agent::session_tmp::SESSION_TMPDIR_ENV);
     for (key, value) in std::env::vars_os() {
         // The chat's temporary folder goes with the chat.
-        if is_chats_own(&key.to_string_lossy()) || (chats_tmp.as_ref() == Some(&value)) {
-            serve.env_remove(key);
+        if server_gets(&key.to_string_lossy()) && chats_tmp.as_ref() != Some(&value) {
+            serve.env(key, value);
         }
     }
     if std::env::var_os("OLLAMA_CONTEXT_LENGTH").is_none() {

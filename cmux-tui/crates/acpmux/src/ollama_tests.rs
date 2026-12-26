@@ -138,10 +138,39 @@ fn a_started_server_is_not_the_chats_process() {
     unsafe { libc::kill(i32::try_from(server).unwrap(), libc::SIGKILL) };
     assert!(alive, "it outlives the shell that started it");
     assert!(!ours.iter().any(|p| p.pid == server), "it is no descendant of the chat");
-    for key in ["ACPMUX_HOST_NONCE", "ACPMUX_SESSION_TOKEN", "ACPMUX_SESSION_TMPDIR", PROBE_ENV] {
-        assert!(is_chats_own(key), "{key}");
+}
+
+/// The server serves every chat and outlives the one that started it: that chat's secrets and
+/// marks never stay in it.
+#[cfg(unix)]
+#[test]
+fn a_started_server_gets_only_what_ollama_reads() {
+    for key in
+        ["PATH", "HOME", "OLLAMA_HOST", "OLLAMA_MODELS", "https_proxy", "CUDA_VISIBLE_DEVICES"]
+    {
+        assert!(server_gets(key), "{key}");
     }
-    assert!(!is_chats_own("OLLAMA_HOST"));
+    for key in [
+        "ACPMUX_HOST_NONCE",
+        "ACPMUX_SESSION_TOKEN",
+        "OPENCODE_CONFIG_CONTENT",
+        "OLLAMA_API_KEY",
+        "GITHUB_TOKEN",
+        "OPENAI_API_KEY",
+        PROBE_ENV,
+    ] {
+        assert!(!server_gets(key), "{key}");
+    }
+}
+
+/// OpenCode reads its inline config as JSONC; read as JSON, a comment in it stopped every chat.
+#[test]
+fn a_commented_config_still_starts_a_chat() {
+    let theirs = "{ // mine\n  \"theme\": \"a // b\",\n}";
+    let config = opencode_config(Some(theirs), &Survey::default()).unwrap();
+    let config: Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(config["theme"], "a // b");
+    assert_eq!(config["enabled_providers"], json!(["ollama", "ollama-cloud"]));
 }
 
 #[test]

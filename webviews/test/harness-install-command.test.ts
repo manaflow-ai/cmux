@@ -3,7 +3,7 @@
 // wherever it is, so an existing npm setup keeps its channel. Each command runs here under `sh`
 // with stub programs that record what ran.
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALL_COMMANDS } from "../src/agent-session/acpmux/harnesses/harnessRows";
@@ -348,7 +348,7 @@ test("DeepSeek on a Node that meets dsh's range installs with that npm", () => {
 // Ollama serves the models and OpenCode is the agent on them, so Install adds whichever is missing.
 // Ollama's own install.sh ends a running Ollama and deletes the app it finds, so a Mac never runs it.
 test("Ollama installs only what is missing, and never over an Ollama that is here", () => {
-  const install = (present: readonly string[]) => {
+  const install = (present: readonly string[], unzips = true) => {
     const dir = mkdtempSync(join(tmpdir(), "harness-install-ollama-"));
     dirs.push(dir);
     const log = join(dir, "log");
@@ -369,12 +369,15 @@ test("Ollama installs only what is missing, and never over an Ollama that is her
       join(bin, "unzip"),
       `mkdir -p "$4/Ollama.app/Contents/Resources" && echo cli > "$4/Ollama.app/Contents/Resources/ollama"`,
     );
+    if (!unzips) stub(join(bin, "unzip"), "exit 9");
     for (const name of present) stub(join(bin, name), "exit 0");
     const app = join(dir, "Ollama.app");
     const result = Bun.spawnSync(["/bin/sh", "-c", INSTALL_COMMANDS.ollama!], {
       env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir, TMPDIR: dir, OLLAMA_APP: app },
     });
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode === 0).toBe(unzips);
+    // Done or failed, the download is gone.
+    expect(readdirSync(dir).filter((name) => name.startsWith("cmux-ollama."))).toEqual([]);
     return {
       app,
       link: join(dir, ".local/bin/ollama"),
@@ -388,4 +391,5 @@ test("Ollama installs only what is missing, and never over an Ollama that is her
   expect(install(["opencode"]).log).toEqual(["curl https://ollama.com/download/Ollama-darwin.zip"]);
   expect(install(["ollama"]).log).toEqual(["npm install -g opencode-ai"]);
   expect(install(["opencode", "ollama"]).log).toEqual([]);
+  install([], false);
 });

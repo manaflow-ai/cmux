@@ -122,6 +122,9 @@ const ollamaApp = [
   `if ! command -v ollama >/dev/null 2>&1 && [ ! -x "\${OLLAMA_APP:=/Applications/Ollama.app}/Contents/Resources/ollama" ]; then`,
   `  if [ "$(uname -s)" = Darwin ]; then`,
   `    ollama_tmp=$(mktemp -d "\${TMPDIR:-/tmp}/cmux-ollama.XXXXXX") || exit 1`,
+  // The install runs in its own subshell: a failed download or unpack leaves nothing behind.
+  `    ollama_clean() { rm -rf "$ollama_tmp"; }`,
+  "    trap ollama_clean EXIT",
   `    curl -fsSL https://ollama.com/download/Ollama-darwin.zip -o "$ollama_tmp/Ollama.zip" || exit $?`,
   `    unzip -q "$ollama_tmp/Ollama.zip" -d "$ollama_tmp" || exit $?`,
   `    if ! mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" 2>/dev/null; then`,
@@ -129,7 +132,6 @@ const ollamaApp = [
   `      mkdir -p "$HOME/Applications" && mv "$ollama_tmp/Ollama.app" "$OLLAMA_APP" || exit $?`,
   "    fi",
   `    mkdir -p "$HOME/.local/bin" && ln -sfn "$OLLAMA_APP/Contents/Resources/ollama" "$HOME/.local/bin/ollama" || exit $?`,
-  `    rm -rf "$ollama_tmp"`,
   "  else",
   `    ${vendorScript("https://ollama.com/install.sh", "sh")} || exit $?`,
   "  fi",
