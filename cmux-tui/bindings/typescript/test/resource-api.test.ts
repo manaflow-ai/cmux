@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { stringifyWireJson } from "../src/wire-json.js";
+
 import {
   Client,
   CmuxAbortError,
@@ -97,7 +99,7 @@ class FakeTransport implements Transport {
   }
 
   emit(envelope: Envelope): void {
-    const json = JSON.stringify(envelope);
+    const json = stringifyWireJson(envelope);
     for (const handler of this.messages) handler(json);
   }
 
@@ -403,6 +405,78 @@ test("journal records must match their envelope cursor", async () => {
     () => next,
     /journal sequence must match its stream cursor/,
   );
+  client.close();
+});
+
+test("journal payloads keep exact uint64 integers off the wire", async () => {
+  let streamId = "";
+  const transport = new FakeTransport((request, current) => {
+    if (request.operation !== "session.journal.subscribe") return;
+    streamId = (request.params as Envelope).stream_id as string;
+    current.ok(request, { stream_id: streamId });
+  });
+  const client = new Client({ transport });
+  const stream = await client.session(SESSION).journal();
+  const next = stream.next();
+  transport.emit({
+    protocol: "cmux.protocol/2",
+    type: "stream_item",
+    stream_id: streamId,
+    sequence: "1",
+    cursor: { generation: String(SESSION), revision: "1" },
+    item: {
+      sequence: "1",
+      event_id: "event_uint64_payload",
+      schema_version: 1,
+      kind: "agent.turn.completed",
+      class: "observation",
+      replay: "advisory",
+      occurred_at_ms: "1",
+      committed_at_ms: "2",
+      producer: { kind: "agent_adapter", id: "cmux_agents" },
+      authority: null,
+      causation_id: null,
+      correlation_id: null,
+      causation_depth: 0,
+      subjects: [],
+      sensitivity: "metadata",
+      payload: { surface: 18_446_744_073_709_551_615n },
+      resource_revision: null,
+      previous_resource_revision: null,
+    },
+  });
+  const received = await next;
+  assert.equal(received.done, false);
+  const payload = received.value?.value.payload as Record<string, unknown>;
+  assert.equal(payload.surface, 18_446_744_073_709_551_615n);
+  client.close();
+});
+
+test("journal producer manifests survive uint64 schema constants", async () => {
+  const transport = new FakeTransport((request, current) => {
+    if (request.operation !== "session.journal.producer.list") return;
+    current.ok(request, {
+      producers: [{
+        producer_id: "screen-detector",
+        namespace: "plugin.screen-detector",
+        manifest_version: 1,
+        max_sensitivity: "metadata",
+        permissions: ["journal.append.plugin.screen-detector"],
+        events: [{
+          kind: "plugin.screen-detector.agent.state.changed",
+          schema_version: 1,
+          class: "state",
+          replay: "required",
+          sensitivity: "metadata",
+          payload_schema: { maximum: 18_446_744_073_709_551_615n },
+        }],
+      }],
+    });
+  });
+  const client = new Client({ transport });
+  const producers = await client.session(SESSION).listJournalProducers();
+  const schema = producers[0]?.events[0]?.payloadSchema as Record<string, unknown>;
+  assert.equal(schema.maximum, 18_446_744_073_709_551_615n);
   client.close();
 });
 
