@@ -22,10 +22,12 @@
  * limited to role=chief VMs and to that team, cx-b4h.13) it checks: 401
  * without X-Cmux-Team-Id, 403 for a VM without role=chief, 404 on the smoke
  * tenant's VM, then create role=chief, exec, pause and delete by exact id.
- * Before that create it clears what earlier service smokes left (smoke-leftovers.ts).
+ * Before that create it clears what earlier service smokes left (smoke-leftovers.ts). A create the team's quota
+ * refuses is "not run", its own state in the step's outputs (smoke-outcome.ts); it still exits 1.
  */
 import { retryWhileQueueFull } from "./create-retry.ts";
 import { clearLeftovers, type Machine } from "./smoke-leftovers.ts";
+import { NotRun, recordOutcome, refusedByVmQuota, stateOf, type SmokeState } from "./smoke-outcome.ts";
 const base = process.env["CMUX_VM_SMOKE_URL"];
 const key = process.env["CMUX_VM_SMOKE_API_KEY"];
 // Production has no tenant smoke key: there the smoke runs the service leg alone (on a dev/test team).
@@ -92,6 +94,7 @@ const waitForState = async (vmId: string, state: string, as: { readonly bearer: 
 let vmId: string | null = null;
 let serviceVmId: string | null = null;
 let failed = false;
+let outcome: { state: SmokeState; reason: string } = { state: "passed", reason: "" };
 const asService = { bearer: serviceKey, headers: { "x-cmux-team-id": serviceTeam } };
 try {
   const health = await call("GET", "/healthz");
@@ -187,6 +190,7 @@ try {
       { ...asService.headers, "idempotency-key": `smoke-chief-${runId}` },
       serviceKey,
     ));
+    if (refusedByVmQuota(chief)) throw new NotRun(`service create role=chief was refused, so create, exec, pause and delete were not tested: ${JSON.stringify(chief.body)}`);
     expectStatus("service create role=chief", chief.status, 201, chief.body);
     const chiefId = field(chief.body, "id");
     if (typeof chiefId !== "string" || !/^vm_[0-9a-z]{26}$/.test(chiefId)) throw new Error(`service create returned no VM id: ${JSON.stringify(chief.body)}`);
@@ -207,7 +211,8 @@ try {
   }
 } catch (error) {
   failed = true;
-  console.error(`FAIL ${error instanceof Error ? error.message : String(error)}`);
+  outcome = { state: stateOf(error), reason: error instanceof Error ? error.message : String(error) };
+  console.error(`${outcome.state === "not-run" ? "NOT RUN" : "FAIL"} ${outcome.reason}`);
 } finally {
   if (serviceVmId !== null) {
     const deleted = await call("DELETE", `/v1/vms/${serviceVmId}`, undefined, asService.headers, serviceKey);
@@ -232,4 +237,6 @@ try {
     }
   }
 }
+if (failed && outcome.state === "passed") outcome = { state: "failed", reason: "a delete after the smoke failed" };
+recordOutcome(outcome.state, outcome.reason);
 process.exit(failed ? 1 : 0);
