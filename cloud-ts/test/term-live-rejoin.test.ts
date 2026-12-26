@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { FromControl } from "@cloud-ts/protocol";
+import type { FromControl, ToMachine } from "@cloud-ts/protocol";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -125,6 +125,34 @@ test("a terminal closed and asked for again under its id gets a new shell, and n
   a.live.send({ op: "term.close", termId: "t-again" });
   await until(() => !alive(second));
   a.live.close();
+}, 60_000);
+
+test("the exit of a closed shell does not end the terminal opened under its id meanwhile", async () => {
+  const a = socket();
+  a.live.send({ op: "term.open", machineId, termId: "t-late", cols: 80, rows: 24 });
+  const first = await a.pid("t-late", "one");
+  // The first shell is gone before the machine hears that the terminal is asked for again, so its exit comes after that.
+  const link = (await app.control.waitLink(machineId)) as { send(m: ToMachine): void };
+  const send = link.send;
+  let order: Promise<unknown> | undefined; // from the open on, everything waits its turn
+  link.send = (m) => {
+    if (m.op === "term.open") order = until(() => !alive(first)).then(() => Bun.sleep(300));
+    if (!order) return send(m);
+    order = order.then(() => send(m));
+  };
+  try {
+    a.live.send({ op: "term.close", termId: "t-late" });
+    a.live.send({ op: "term.open", machineId, termId: "t-late", cols: 80, rows: 24 });
+    const second = await a.pid("t-late", "two");
+    expect(second).not.toBe(first);
+    expect(a.got.some((m) => m.op === "term.exit")).toBe(false);
+    // Its own exit still arrives.
+    a.live.send({ op: "term.input", termId: "t-late", data: b64("exit 7\n") });
+    expect(await until(() => a.got.find((m) => m.op === "term.exit"))).toMatchObject({ termId: "t-late", code: 7 });
+  } finally {
+    link.send = send;
+    a.live.close();
+  }
 }, 60_000);
 
 test("after a link comes up again, a shell nobody holds is closed and one that is held stays", async () => {
