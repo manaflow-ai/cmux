@@ -94,16 +94,15 @@ fn outcome_wait(params: &Value) -> Option<(String, String)> {
 /// Whether every request the connection still runs is a prompt the next daemon takes.
 pub(super) fn settled(conn: &Conn, movable: &Movable) -> bool {
     // An answer taken off the map may not be queued yet: the fence pushed before it would leave
-    // it behind on this daemon, so every answer finish took is queued first. The map is read
-    // before the count: `finish` counts an answer before it takes it off the map.
-    if conn.in_flight.quiet() {
+    // it behind on this daemon, so every answer finish took is queued first. One read: the map,
+    // then the count (`InFlight::running_unless_owed`).
+    let Some(running) = conn.in_flight.running_unless_owed() else {
+        return false;
+    };
+    if running.is_empty() {
         return true;
     }
     if !crate::daemon::listener_handover::takes_prompts() {
-        return false;
-    }
-    let (running, _) = conn.in_flight.states();
-    if conn.in_flight.owed() > 0 {
         return false;
     }
     let held = movable.prompts.lock();
