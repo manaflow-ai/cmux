@@ -15,3 +15,9 @@ panic = "abort"
 
 [profile.release]
 panic = "abort"
+# Cargo's default release strip ("debuginfo") runs strip -S after the link.
+# With MACOSX_DEPLOYMENT_TARGET=14.0 (which Xcode exports to this build
+# phase) that leaves the LINKEDIT string pool 4-byte aligned, and macOS 27
+# dyld refuses the dylib: "mis-aligned LINKEDIT string pool". Same class as
+# Native/DiffSidecar's build-override (#17300).
+strip = "none"
