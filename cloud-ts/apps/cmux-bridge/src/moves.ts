@@ -188,6 +188,11 @@ export function failureOf(e: unknown): MoveFailure {
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
 }
 
+/** The folder of a known chat's harness. The daemon's record of today first: the person may have given it another since. */
+async function agentHomeOf(d: MoveDeps, e: MoveEntry): Promise<string | undefined> {
+  return (e.local ? await d.local.agentHome?.(e.local) : undefined) ?? e.agentHome;
+}
+
 /** The local chat as a move names it, with the folder the daemon recorded for its harness. */
 async function sessionOf(d: MoveDeps, chat: LocalChat): Promise<LocalSession> {
   const agentHome = await d.local.agentHome?.(chat.sessionId);
@@ -245,8 +250,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  * the files) unless `force`, which keeps the old state under a backup ref.
  */
 export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
-  // The daemon's record of today first: the person may have given the harness another folder since the chat left.
-  const agentHome = (entry.local ? await d.local.agentHome?.(entry.local) : undefined) ?? entry.agentHome;
+  const agentHome = await agentHomeOf(d, entry);
   const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, agentHome, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
   const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
@@ -422,7 +426,9 @@ export class AutoCloud {
         if (!c.working || Date.now() - (this.checkpointed.get(c.entry.chatId) ?? 0) < (this.o.checkpointMs ?? 60_000)) continue;
         this.checkpointed.set(c.entry.chatId, Date.now());
         const e = c.entry;
-        void checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, agentHome: e.agentHome, hostId: d.hostId }, { home: d.home }).catch(() => {});
+        void agentHomeOf(d, e)
+          .then((agentHome) => checkpoint(d.client, { cwd: e.cwd, agent: e.agent, agentSessionId: e.agentSessionId, home: d.home, agentHome, hostId: d.hostId }, { home: d.home }))
+          .catch(() => {});
       }
     }
     return out;

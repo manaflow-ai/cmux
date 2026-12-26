@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import type { ChatEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { AcpmuxSocket, type LocalChat, type LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
-import { MoveRegistry, comeBack, toCloud } from "../apps/cmux-bridge/src/moves.ts";
+import { AutoCloud, MoveRegistry, comeBack, place, toCloud } from "../apps/cmux-bridge/src/moves.ts";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { findTranscript, restoreTranscript } from "../packages/client/src/move-git.ts";
@@ -24,12 +24,18 @@ const own = join(ownRoot, ".claude");
 const SIGN_IN = "made-up-sign-in-5d1c";
 let app: Awaited<ReturnType<typeof start>>;
 let client: CloudClient;
+/** What this computer told Cloud. */
+const sent: { path: string; body: string }[] = [];
 const kept = process.env.CLOUD_TS_CLAUDE_ACP;
 
 beforeAll(async () => {
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp-session.ts")}`;
   app = await start({ port: 0, dataDir: join(tmp, "control"), pool: {}, warmAgents: "", idlePauseMs: 0, development: false, env: { ...process.env, CLOUD_TS_WARM: "" } });
-  client = new CloudClient({ baseUrl: app.url });
+  const recorded = (async (url: string, init?: RequestInit) => {
+    if (typeof init?.body === "string") sent.push({ path: new URL(url).pathname, body: init.body });
+    return fetch(url, init);
+  }) as typeof fetch;
+  client = new CloudClient({ baseUrl: app.url, fetch: recorded });
 }, 60_000);
 
 afterAll(() => {
@@ -46,6 +52,7 @@ const holding = (dir: string, words: string) => files(dir).filter((f) => readFil
 class OneChat implements LocalChats {
   session: { prompt(t: string): Promise<unknown>; close(): void; agentSessionId?: string } | null = null;
   id = "";
+  working = false;
   evs: ChatEvent[] = [];
   constructor(
     private readonly cwd: string,
@@ -63,7 +70,7 @@ class OneChat implements LocalChats {
     return this.evs.slice(n).filter((e) => e.t === "text").map((e) => (e as { text: string }).text).join(""); // prettier-ignore
   }
   async get(sessionId: string): Promise<LocalChat> {
-    return { sessionId, harness: "claude", agent: "claude", agentSessionId: this.id, cwd: this.cwd, working: false };
+    return { sessionId, harness: "claude", agent: "claude", agentSessionId: this.id, cwd: this.cwd, working: this.working };
   }
   async agentHome() {
     return this.folder;
@@ -107,11 +114,35 @@ test("a chat whose agent has its own folder moves to Cloud and back, and only it
   expect(holding(join(tmp, "control"), SIGN_IN)).toEqual([]);
   expect(holding(join(tmp, "control"), "ibis")).toEqual([]);
 
+  // Where the folder is stays here.
+  for (const call of ["/v1/move/chats", "/ready", "/to-cloud"]) expect(sent.some((s) => s.path.endsWith(call))).toBe(true);
+  expect(sent.filter((s) => s.body.includes(ownRoot) || s.body.includes("agentHome"))).toEqual([]);
+
   await comeBack(d, entry);
   expect(await chat.say("home again")).toBe("turn 3: home again");
   expect(files(home)).toEqual([]);
   chat.close();
 }, 120_000);
+
+test("AutoCloud's copies of a working chat come from its agent's own folder, and do not say where that is", async () => {
+  const chat = new OneChat(join(tmp, "src", "acme", "own"));
+  await chat.say("the word is wren");
+  chat.working = true;
+  const d = deps(chat, "auto");
+  const copies = () => sent.filter((s) => s.path.endsWith("/to-cloud") && JSON.parse(s.body).activate === false && s.body.includes(chat.id));
+  const set = await place(d, "local_1", "auto");
+  expect(set).toMatchObject({ status: "set", place: "local", policy: "auto" });
+  expect(copies()).toHaveLength(1);
+  // As a chat that was set to auto by an older cmux: nothing is written down of its folder.
+  d.registry.put({ ...d.registry.find("local_1")!, agentHome: undefined });
+  await new AutoCloud(d, { checkpointMs: 0 }).tick("awake");
+  await until(() => copies().length === 2);
+  for (const c of copies()) expect(JSON.parse(c.body).manifest.transcript).toHaveLength(1);
+  expect(holding(join(tmp, "control"), "the word is wren").length).toBeGreaterThan(0);
+  expect(sent.filter((s) => s.body.includes(ownRoot) || s.body.includes("agentHome"))).toEqual([]);
+  expect(chat.session).not.toBeNull();
+  chat.close();
+}, 60_000);
 
 test("a chat whose conversation is not found stays here, running, and takes no machine", async () => {
   const cwd = join(tmp, "src", "acme", "own");
