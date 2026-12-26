@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use reqwest::{Client, StatusCode};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::debug;
@@ -160,7 +160,7 @@ struct BlobResponse {
 pub struct ArtifactsSync {
     config: ArtifactsSyncConfig,
     token: Option<Arc<str>>,
-    client: Client,
+    client: Arc<crate::mesh_http::QuietClient>,
     state: SyncState,
     roots: Vec<SyncRoot>,
     state_path: Option<PathBuf>,
@@ -196,6 +196,7 @@ impl SyncRoot {
 #[path = "artifacts_client.rs"]
 mod client;
 pub use client::ArtifactsClient;
+use client::http_client;
 
 /// Run the opt-in daemon synchronizer until the daemon shuts down.
 ///
@@ -203,6 +204,7 @@ pub use client::ArtifactsClient;
 /// shutdown notification are both owned by this task, so cancellation drops
 /// the timer and no task survives daemon shutdown. `config` is the daemon's config as it
 /// starts this, and `shutdown` the hub's shutdown notification.
+/// While the machine is about to pause (`pause_quiet.rs`) it starts nothing.
 pub async fn run_background(config: crate::config::Config, shutdown: &tokio::sync::Notify) {
     if !config.artifacts_sync.enabled {
         return;
@@ -241,6 +243,9 @@ pub async fn run_background(config: crate::config::Config, shutdown: &tokio::syn
         tokio::select! {
             _ = shutdown.notified() => break,
             _ = interval.tick() => {}
+        }
+        if !crate::pause_quiet::awake_or(shutdown.notified()).await {
+            break;
         }
         let token = |fresh| async move {
             relay
@@ -283,7 +288,9 @@ where
         refused |= unauthorized(&error);
         tracing::warn!("artifacts sync upload failed: {error:#}");
     }
-    if let Err(error) = sync.pull_once().await {
+    // A pause ends a pull: the server's answer would wake the machine. An upload already sent
+    // ends by itself, since the server may have taken it.
+    if let Some(Err(error)) = crate::pause_quiet::unless_pausing(sync.pull_once()).await {
         refused |= unauthorized(&error);
         tracing::warn!("artifacts sync pull failed: {error:#}");
     }
@@ -449,6 +456,9 @@ impl ArtifactsSync {
     /// Delete on the server the files deleted here. A conflict fails the pass; its pull reads
     /// the new head, and a file changed remotely since comes back instead of being deleted.
     async fn push_deletes(&mut self, paths: Vec<String>, trailers: &Trailers) -> Result<usize> {
+        if crate::pause_quiet::quiet() {
+            return Ok(0); // the next pass sends it
+        }
         let token = self
             .token
             .as_ref()
@@ -472,6 +482,7 @@ impl ArtifactsSync {
         };
         let response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts/save"))
             .bearer_auth(&token)
             .json(&request)
@@ -491,6 +502,9 @@ impl ArtifactsSync {
         files: Vec<(String, Vec<u8>)>,
         trailers: &Trailers,
     ) -> Result<usize> {
+        if crate::pause_quiet::quiet() {
+            return Ok(0); // the next pass sends it
+        }
         let token = self
             .token
             .as_ref()
@@ -506,6 +520,7 @@ impl ArtifactsSync {
         };
         let response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts/save"))
             .bearer_auth(&token)
             .json(&request)
@@ -580,6 +595,7 @@ impl ArtifactsSync {
             };
             let response = self
                 .client
+                .now()
                 .post(self.url("/v1/artifacts/save"))
                 .bearer_auth(&token)
                 .json(&retry)
@@ -619,6 +635,7 @@ impl ArtifactsSync {
         let (content_base64, blob_sha256) = if bytes.len() > BLOB_THRESHOLD {
             let response = self
                 .client
+                .now()
                 .post(self.url("/v1/artifacts/blobs"))
                 .bearer_auth(token)
                 .body(bytes.clone())
@@ -646,6 +663,7 @@ impl ArtifactsSync {
     async fn remote_file(&self, path: &str, token: &str) -> Result<Option<Vec<u8>>> {
         let response = self
             .client
+            .now()
             .get(with_query(&self.url("/v1/artifacts/file"), &[("path", path), ("ref", "main")])?)
             .bearer_auth(token)
             .send()
@@ -717,6 +735,7 @@ impl ArtifactsSync {
             }
             let response = self
                 .client
+                .now()
                 .get(with_query(&self.url("/v1/artifacts"), &query)?)
                 .bearer_auth(token)
                 .send()
@@ -778,17 +797,6 @@ impl std::fmt::Display for HttpStatusError {
 }
 
 impl std::error::Error for HttpStatusError {}
-
-/// reqwest is built without a rustls provider; install the workspace's ring one (as the mesh
-/// client does) so a client built before the mesh's never panics.
-fn http_client() -> Result<Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(crate::happy_dial::http_client()
-        .default_headers(cmux_build_space::headers()?)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        .build()?)
-}
 
 /// The query string encoded by `url` (reqwest's own `query` needs a feature this workspace leaves off).
 fn with_query(url: &str, pairs: &[(&str, &str)]) -> Result<reqwest::Url> {

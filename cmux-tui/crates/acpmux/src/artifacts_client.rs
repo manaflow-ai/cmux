@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use reqwest::Client;
 use serde::Serialize;
 
 use super::{
@@ -21,7 +20,7 @@ use crate::config::{ArtifactsSyncConfig, Config};
 pub struct ArtifactsClient {
     config: ArtifactsSyncConfig,
     token: Arc<str>,
-    client: Client,
+    client: Arc<crate::mesh_http::QuietClient>,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,6 +90,7 @@ impl ArtifactsClient {
     ) -> Result<(String, String)> {
         let repo_response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts/repo"))
             .bearer_auth(self.token.as_ref())
             .send()
@@ -117,6 +117,7 @@ impl ArtifactsClient {
         };
         let response = self
             .client
+            .now()
             .post(self.url("/v1/artifacts"))
             .bearer_auth(self.token.as_ref())
             .json(&payload)
@@ -140,6 +141,7 @@ impl ArtifactsClient {
             for (name, bytes, content_type) in large {
                 let blob_response = self
                     .client
+                    .now()
                     .post(self.url("/v1/artifacts/blobs"))
                     .bearer_auth(self.token.as_ref())
                     .body(bytes.clone())
@@ -168,6 +170,7 @@ impl ArtifactsClient {
             };
             let save_response = self
                 .client
+                .now()
                 .post(self.url("/v1/artifacts/save"))
                 .bearer_auth(self.token.as_ref())
                 .json(&save)
@@ -192,6 +195,7 @@ impl ArtifactsClient {
             .collect();
         let response = self
             .client
+            .now()
             .get(with_query(&self.url("/v1/artifacts"), &query)?)
             .bearer_auth(self.token.as_ref())
             .send()
@@ -204,6 +208,7 @@ impl ArtifactsClient {
         let limit_string = limit.to_string();
         let response = self
             .client
+            .now()
             .get(with_query(
                 &self.url("/v1/artifacts/search"),
                 &[("q", query), ("limit", limit_string.as_str())],
@@ -218,4 +223,19 @@ impl ArtifactsClient {
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.config.base_url.trim_end_matches('/'), path)
     }
+}
+
+/// reqwest is built without a rustls provider; install the workspace's ring one (as the mesh
+/// client does) so a client built before the mesh's never panics.
+pub(super) fn http_client() -> Result<Arc<crate::mesh_http::QuietClient>> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    crate::mesh_http::QuietClient::new(|| {
+        crate::happy_dial::http_client()
+            .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .map_err(|e| anyhow!("{e}"))
 }
