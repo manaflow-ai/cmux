@@ -216,6 +216,8 @@ type Turn = {
   starting?: boolean;
   /** A prompt for a chat that runs, and Cloud has not answered it yet. */
   asking: boolean;
+  /** Only during the prompt POST. Start holding updates at the first possible echo. */
+  pendingUpdates?: { update: Json; userId?: string }[];
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
@@ -1181,11 +1183,15 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
+        turn.pendingUpdates = [];
         const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
         turn.sent = true;
-        if (s.turn === turn) this.settle(s);
+        if (s.turn === turn) {
+          this.flushUpdates(s, turn, promptId);
+          this.settle(s);
+        }
       }
     } catch (e) {
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
@@ -1199,6 +1205,7 @@ export class Bridge {
         }
         return done;
       }
+      this.flushUpdates(s, turn);
       s.turn = undefined;
       s.stage = undefined;
       const refusal = this.refusalOf(e);
@@ -1353,6 +1360,7 @@ export class Bridge {
   private endTurn(s: Session, stop: string) {
     const turn = s.turn;
     if (!turn) return;
+    this.flushUpdates(s, turn);
     s.turn = undefined;
     s.steers.clear();
     if (turn.timer) clearTimeout(turn.timer);
@@ -1507,6 +1515,8 @@ export class Bridge {
         s.thread = m.thread;
         const loading = s.loading;
         s.loading = undefined;
+        // A full load replaces any still-pending transcript, including our own prompt.
+        if (loading?.replay && s.turn?.pendingUpdates) s.turn.pendingUpdates.length = 0;
         // A turn that failed before this subscription began (a start refused as soon as its machine was up), or while
         // the connection was down, is told only here: the thread already says `error`, so no `thread` message follows,
         // and the chat looked at work for good. An error already shown is an earlier turn's: a chat that failed once can
@@ -1566,7 +1576,24 @@ export class Bridge {
     }
   }
 
-  private update(s: Session, update: Json) {
+  private flushUpdates(s: Session, turn: Turn, promptId?: string) {
+    const pending = turn.pendingUpdates;
+    turn.pendingUpdates = undefined;
+    // Without an acknowledgement, only a fresh load can safely replay ambiguous user messages.
+    for (const { update, userId } of pending ?? []) {
+      if (!userId || (promptId && promptId !== userId)) this.peer.notify("session/update", { sessionId: s.id, update });
+    }
+  }
+
+  private update(s: Session, update: Json, userId?: string) {
+    const pending = s.turn?.pendingUpdates;
+    // Only order conversation chunks. Status (especially idle after Stop), tools
+    // and configuration must keep flowing while the HTTP answer is outstanding.
+    const reply = update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk";
+    if (pending && (userId || (pending.length && reply))) {
+      pending.push({ update, userId });
+      return;
+    }
     this.peer.notify("session/update", { sessionId: s.id, update });
   }
 
@@ -1590,17 +1617,18 @@ export class Bridge {
       this.t.mark("relay.first_text");
     }
     switch (ev.t) {
-      case "user":
-        // cmux drew the prompt it sent; only a replayed log needs it said again.
-        // Words that came with no prompt of cmux's running (a turn made on this computer and
-        // carried up by a second move, another client's prompt) were not drawn here either.
-        if (how !== "replay" && s.turn) return;
-        if (ev.text) this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "text", text: ev.text } });
+      case "user": {
+        // cmux drew its own prompt. Another client can send even identical words at the
+        // same time. Keep transcript order if the socket beats the HTTP acknowledgement.
+        if (live && s.turn && (!ev.id || ev.steer || ev.id === s.turn.promptId)) return;
+        const show = (content: Json) => this.update(s, { sessionUpdate: "user_message_chunk", content }, live ? ev.id : undefined);
+        if (ev.text) show({ type: "text", text: ev.text });
         for (const c of ev.content ?? []) {
-          if (c.type === "image") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: c.mimeType, data: c.data } });
-          else if (c.type === "file") this.update(s, { sessionUpdate: "user_message_chunk", content: { type: "resource_link", uri: c.uri ?? `file:///${encodeURIComponent(c.name)}`, name: c.name } });
+          if (c.type === "image") show({ type: "image", mimeType: c.mimeType, data: c.data });
+          else if (c.type === "file") show({ type: "resource_link", uri: c.uri ?? `file:///${encodeURIComponent(c.name)}`, name: c.name });
         }
         return;
+      }
       case "text":
       case "thinking": {
         const raw = obj(ev.raw);

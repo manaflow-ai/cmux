@@ -43,7 +43,14 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
-  proc = Bun.spawn(["bun", resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts")], {
+  ({ proc, peer } = await launch("state", (text) => { said += text; }));
+}, 60_000);
+
+async function launch(state: string, onText?: (text: string) => void) {
+  const users: string[] = [];
+  let transcript = "";
+  let reply = "";
+  const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts")], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "inherit",
@@ -53,19 +60,30 @@ beforeAll(async () => {
       CMUX_CLOUD_V2_URL: `http://127.0.0.1:${(proxy.address() as { port: number }).port}`,
       CMUX_CLOUD_V2_TOKEN: "tok-test",
       CMUX_CLOUD_V2_AGENT: "echo",
-      CMUX_CLOUD_V2_STATE: `${dir}/state`,
+      CMUX_CLOUD_V2_STATE: `${dir}/${state}`,
       CMUX_CLOUD_V2_GITHUB_LOGIN: "off",
       CMUX_CLOUD_V2_HOST: "off",
+      CMUX_CLOUD_V2_GIT_IDENTITY: "off",
       CMUX_NEXT_CONFIG_FILE: `${dir}/no-settings.json`,
     },
   });
-  peer = new RpcPeer((line) => {
+  const peer = new RpcPeer((line) => {
     proc.stdin.write(line);
     proc.stdin.flush();
   });
   peer.onNotify = (method, params) => {
     const u = (params as { update?: { sessionUpdate: string; content?: { text?: string } } }).update;
-    if (method === "session/update" && u?.sessionUpdate === "agent_message_chunk") said += u.content?.text ?? "";
+    if (method !== "session/update") return;
+    if (u?.sessionUpdate === "user_message_chunk") {
+      users.push(u.content?.text ?? "");
+      transcript += `[user:${u.content?.text}]`;
+    }
+    if (u?.sessionUpdate === "agent_message_chunk") {
+      const text = u.content?.text ?? "";
+      reply += text;
+      transcript += text;
+      onText?.(text);
+    }
   };
   void (async () => {
     const dec = new TextDecoder();
@@ -73,7 +91,8 @@ beforeAll(async () => {
     for (let r = await reader.read(); !r.done; r = await reader.read()) peer.feed(dec.decode(r.value, { stream: true }));
   })();
   await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-}, 60_000);
+  return { proc, peer, users, reply: () => reply, transcript: () => transcript };
+}
 afterAll(() => {
   proc.kill();
   proxy.close();
@@ -275,3 +294,132 @@ for (const method of ["session/resume", "session/load"]) {
     expect(app.store.events(id).flatMap(({ ev }) => (ev.t === "user" ? [ev.text] : []))).toEqual(["Ask question: first", "two", "three"]);
   }, 30_000);
 }
+
+// A thread owned by Cloud before either bridge has sent anything. Each bridge
+// starts with its own empty session map. Hold both requests until both are in
+// flight, then delay the HTTP answers independently of the event stream.
+for (const reconnect of [false, true]) {
+  test(`two local stores, simultaneous first prompts${reconnect ? " across a compacted reconnect" : " before either acknowledgement"}`, async () => {
+    const sessionId = `cv2_${crypto.randomUUID()}`;
+    const other = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+    const { id } = await other.createThread({ clientRef: sessionId, agent: "echo" });
+    await until("ready", () => app.control.getThread(id)?.marks.session_ready !== undefined);
+    const { machineId, lastSeq } = await other.thread(id);
+    const a = await launch("first-" + sessionId);
+    const b = await launch("second-" + sessionId);
+    const args = { sessionId, cwd: "/tmp", mcpServers: [] };
+    const left = "Reply with exactly: left has several words";
+    const right = reconnect ? left : "Reply with exactly: right has several words";
+    const send = (p: RpcPeer, text: string) => p.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const log = () => app.store.events(id, lastSeq);
+    const both = Promise.withResolvers<void>();
+    const ids: string[] = [];
+    let arrived = 0;
+    try {
+      await Promise.all([a.peer.request("session/load", args), b.peer.request("session/resume", args)]);
+      deaf = reconnect;
+      await withPrompt(async (real, ...params) => {
+        if (++arrived === 2) both.resolve();
+        await both.promise;
+        const promptId = await real(...params);
+        ids.push(promptId);
+        await until("both turns", () => log().filter(({ ev }) => ev.t === "turn_end").length === 2);
+        return promptId;
+      }, async () => {
+        const pending = Promise.all([send(a.peer, left), send(b.peer, right)]);
+        if (reconnect) {
+          await until("both replies", () => log().filter(({ ev }) => ev.t === "turn_end").length === 2);
+          expect(compact(log()).length).toBeLessThan(log().length);
+          cut();
+        }
+        for (const answer of await within("both clients", pending)) {
+          expect(answer).toMatchObject({ stopReason: "end_turn", _meta: { "cmux.cloud": { threadId: id, machineId } } });
+        }
+      });
+      const raw = log().map(({ ev }) => ev);
+      const users = raw.flatMap((e) => e.t === "user" ? [e] : []);
+      expect(users.map((e) => e.text).sort()).toEqual([left, right]);
+      expect(new Set(ids).size).toBe(2);
+      expect(users.map((e) => e.id)).toEqual(ids);
+      expect(raw.flatMap((e) => e.t === "turn_start" ? [e.id] : [])).toEqual(ids);
+      const reply = users.map((e) => e.text.slice("Reply with exactly: ".length)).join("");
+      // Compare the interleaving too, even if a reply was in the log before the acknowledgement.
+      const transcript = (skip?: string) => raw.map((e) => {
+        if (e.t === "user" && e.id !== skip) return `[user:${e.text}]`;
+        return e.t === "text" ? e.text : "";
+      }).join("");
+      expect(a.users).toEqual([right]);
+      expect(b.users).toEqual([left]);
+      expect(a.reply()).toBe(reply);
+      expect(b.reply()).toBe(reply);
+      for (const client of [a, b]) {
+        const before = client.transcript();
+        if (!reconnect) expect(before).toBe(transcript(users.find((u) => u.text === (client === a ? left : right))!.id));
+        client.users.length = 0;
+        await client.peer.request("session/load", args);
+        expect(client.users).toEqual(users.map((e) => e.text));
+        expect(client.reply()).toBe(reply + reply);
+        expect(client.transcript()).toBe(before + transcript());
+      }
+    } finally {
+      both.resolve();
+      if (deaf) cut();
+      a.proc.kill();
+      b.proc.kill();
+    }
+  }, 60_000);
+}
+
+test("the sender closes before acknowledgement and reloads without sending its other draft", async () => {
+  const state = "interrupted";
+  const a = await launch(state);
+  const b = await launch("observer");
+  const args = { cwd: "/tmp", mcpServers: [] };
+  const draft = await a.peer.request<{ sessionId: string }>("session/new", args);
+  const sessionId = `cv2_${crypto.randomUUID()}`;
+  const client = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+  const { id } = await client.createThread({ clientRef: sessionId, agent: "echo" });
+  const load = (p: RpcPeer) => p.request("session/load", { ...args, sessionId });
+  const send = (p: RpcPeer, text: string) => p.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+  const accepted = Promise.withResolvers<string>();
+  try {
+    await until("ready", () => app.control.getThread(id)?.marks.session_ready !== undefined);
+    await Promise.all([load(a.peer), load(b.peer)]);
+    await withPrompt(async (real, ...params) => {
+      const promptId = await real(...params);
+      a.proc.kill();
+      await a.proc.exited;
+      accepted.resolve(promptId);
+      return promptId;
+    }, async () => {
+      void send(a.peer, "first").catch(() => {});
+      await within("committed prompt", accepted.promise);
+    });
+    await until("first reply", () => b.reply() === "echo: first");
+    expect(b.users).toEqual(["first"]);
+    const back = await launch(state);
+    try {
+      await back.peer.request("session/load", { ...args, sessionId: draft.sessionId });
+      expect(back.users).toEqual([]);
+      expect(back.reply()).toBe("");
+      await load(back.peer);
+      expect(back.users).toEqual(["first"]);
+      expect(back.reply()).toBe("echo: first");
+      expect(await send(back.peer, "next")).toMatchObject({ stopReason: "end_turn", _meta: { "cmux.cloud": { threadId: id } } });
+      await until("observer's reply", () => b.reply() === "echo: firstecho: next");
+      expect(back.reply()).toBe(b.reply());
+      expect(b.users).toEqual(["first", "next"]);
+      const events = app.store.events(id).map((e) => e.ev);
+      const users = events.flatMap((e) => e.t === "user" ? [e] : []);
+      expect(users.map((e) => e.text)).toEqual(["first", "next"]);
+      expect(users[0]!.id).toBe(await accepted.promise);
+      expect(events.flatMap((e) => e.t === "turn_start" ? [e.id] : [])).toEqual(users.map((e) => e.id));
+      expect((await client.threads()).filter((t) => t.clientRef === sessionId || t.clientRef === draft.sessionId).map((t) => t.id)).toEqual([id]);
+    } finally {
+      back.proc.kill();
+    }
+  } finally {
+    a.proc.kill();
+    b.proc.kill();
+  }
+}, 60_000);
