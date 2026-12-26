@@ -138,14 +138,14 @@ Every feature but `accounts` runs in the team object. What each needed:
 - **Open streams.** A terminal, a tunnel or a client's file stream is a pair of channel numbers. They are stored
   (`stream_peers`) under the socket's name, so the first frame from either side after a wake-up finds its peer.
   Sockets carry binary frames here as they do on Bun.
-- **Waits.** A host call, a folder question, an environment build, a move in flight: each holds the object in
-  memory with `ctx.waitUntil` (or is a request in flight) until it ends. If the object is evicted anyway, the
+- **Waits.** A host call, a folder question, an environment build, a move in flight, a turn on a person's own
+  model login: each holds the object in memory with `ctx.waitUntil` (or is a request in flight) until it ends. If the object is evicted anyway, the
   caller gets the same error as after a restart of the Bun process.
 - **Secrets that were memory only.** A person's own GitHub login and own model login were never written to
   disk, and on Bun are sent again after a restart. Here memory goes after 10 s, so with `CLOUD_TS_SEAL_KEY`
   set (a secret of the deployment) they are also stored encrypted with AES-256-GCM (`control/src/seal.ts`,
-  table `sealed`). Without that key they last only while the object stays in memory, and the features answer
-  as after a restart ("send it again").
+  table `sealed`). Without that key they last only while the object stays in memory (a turn on an
+  own model login keeps it there, for 24 h at most), and the features answer as after a restart ("send it again").
 - **Whose machine.** Every driver call carries `MachineOwner { machineId, teamId, ownerId }` from the stored
   machine record, so a driver needs no memory of its own to know on whose behalf it acts.
 - **MCP.** A tool call goes back through the object's own API in process (`FeatureCtx.localFetch`), as the

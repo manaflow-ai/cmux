@@ -86,6 +86,25 @@ fn marker_files(list: &str) -> Vec<(String, Vec<String>)> {
     files
 }
 
+thread_local! {
+    /// What [`settled`] found in this test (each test runs on its own thread).
+    static SETTLED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes a marker line the exports no longer need. The test goes on, so its failure names every one: when it stopped at
+/// the first, a base red showed two of nine stale files (2026-12-26).
+fn settled(is_settled: bool, what: impl FnOnce() -> String) {
+    if is_settled {
+        SETTLED.with_borrow_mut(|all| all.push(what()));
+    }
+}
+
+/// Fails with everything [`settled`] noted in this test.
+fn assert_no_settled_marker() {
+    let all = SETTLED.take();
+    assert!(all.is_empty(), "{} settled re-pin marker line(s):\n{}", all.len(), all.join("\n"));
+}
+
 /// The ids `list` marks (the marker files' names).
 fn marked(list: &str) -> Vec<String> {
     marker_files(list).into_iter().map(|(id, _)| id).collect()
@@ -110,10 +129,9 @@ fn check_awaiting_repin(export: &[Value], file: &str) {
             cmux_action_catalog::find(id).is_some(),
             "{id} is awaiting the re-pin but not an action: delete {path}"
         );
-        assert!(
-            !export.iter().any(|row| row["id"] == *id),
-            "{file} has {id}: the re-pin landed, so delete {path}"
-        );
+        settled(export.iter().any(|row| row["id"] == *id), || {
+            format!("{file} has {id}: the re-pin landed, so delete {path}")
+        });
     }
     let missing: Vec<_> = cmux_action_catalog::actions()
         .filter(|a| !listed(&AWAITING_REPIN, a.id) && !export.iter().any(|row| row["id"] == a.id))
@@ -141,10 +159,9 @@ fn without_removed(export: &[Value], file: &str) -> Vec<Value> {
             cmux_action_catalog::find(id).is_none(),
             "{id} awaits its removal by the re-pin but is still an action: delete {path}"
         );
-        assert!(
-            export.iter().any(|row| row["id"] == *id),
-            "{file} no longer has {id}: the re-pin landed, so delete {path}"
-        );
+        settled(!export.iter().any(|row| row["id"] == *id), || {
+            format!("{file} no longer has {id}: the re-pin landed, so delete {path}")
+        });
     }
     export
         .iter()
@@ -231,10 +248,11 @@ fn awaiting_field_repin(rust: &mut Value, swift: &Value) {
             let new = action
                 .pointer_mut(field)
                 .unwrap_or_else(|| panic!("{id}{field}: no such field (line {field} of {path})"));
-            assert_ne!(
-                *new, old,
-                "action-catalog.json has {id}{field} as the crate does: the re-pin landed, so take {field} out of {path} (delete the file when it is the last)"
-            );
+            settled(*new == old, || {
+                format!(
+                    "action-catalog.json has {id}{field} as the crate does: the re-pin landed, so take {field} out of {path} (delete the file when it is the last)"
+                )
+            });
             *new = old;
         }
     }
@@ -262,10 +280,11 @@ fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
             let new = rust
                 .pointer_mut(&pointer)
                 .unwrap_or_else(|| panic!("{pointer}: no such field (line {field} of {path})"));
-            assert_ne!(
-                *new, old,
-                "action-catalog.json has {pointer} as the crate does: the re-pin landed, so take {field} out of {path} (delete the file when it is the last)"
-            );
+            settled(*new == old, || {
+                format!(
+                    "action-catalog.json has {pointer} as the crate does: the re-pin landed, so take {field} out of {path} (delete the file when it is the last)"
+                )
+            });
             *new = old;
         }
     }
@@ -530,11 +549,12 @@ fn english_catalog_equals_the_swift_dump() {
     // `members/<name>`: a top-level catalog member this crate added that the pinned app FFI,
     // and so the dump, does not have yet.
     for member in marked("members") {
-        assert!(
-            swift.get(&member).is_none(),
-            "action-catalog.json has {member}: the re-pin landed, so delete {}",
-            marker("members", &member)
-        );
+        settled(swift.get(&member).is_some(), || {
+            format!(
+                "action-catalog.json has {member}: the re-pin landed, so delete {}",
+                marker("members", &member)
+            )
+        });
         object.remove(&member);
     }
     check_awaiting_repin(
@@ -555,12 +575,12 @@ fn english_catalog_equals_the_swift_dump() {
     for id in marked("aliases") {
         let old = swift["palette"]["aliases"].get(&id).cloned();
         let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
-        assert_ne!(
-            aliases.get(&id),
-            old.as_ref(),
-            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
-            marker("aliases", &id)
-        );
+        settled(aliases.get(&id) == old.as_ref(), || {
+            format!(
+                "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+                marker("aliases", &id)
+            )
+        });
         match old {
             Some(words) => aliases.insert(id, words),
             None => aliases.remove(&id),
@@ -584,6 +604,7 @@ fn english_catalog_equals_the_swift_dump() {
             action["defaultShortcut"] = Value::Null;
         }
     }
+    assert_no_settled_marker();
     // After every awaiting-repin adjustment, so a marked field is not named missing.
     let shape = key_shape_differences(&rust, &swift);
     assert!(
@@ -644,11 +665,12 @@ fn awaiting_family_repin(rust: &mut Value, swift: &Value) {
     };
     for (family, ids) in FAMILY_AWAITING_REPIN.iter() {
         for id in ids {
-            assert!(
-                !members(swift, family).iter().any(|m| m == id),
-                "action-catalog.json's {family} family has {id}: the re-pin landed, so delete {}",
-                marker(&format!("family/{family}"), id)
-            );
+            settled(members(swift, family).iter().any(|m| m == id), || {
+                format!(
+                    "action-catalog.json's {family} family has {id}: the re-pin landed, so delete {}",
+                    marker(&format!("family/{family}"), id)
+                )
+            });
         }
         let families = rust["palette"]["families"].as_array_mut().into_iter().flatten();
         for f in families.filter(|f| f["id"] == *family) {
@@ -688,10 +710,14 @@ static TIER_AWAITING_REPIN: LazyLock<Vec<(String, Vec<String>)>> = LazyLock::new
 fn awaiting_tier_repin(rust: &mut Value, swift: &Value) {
     for (list, ids) in TIER_AWAITING_REPIN.iter() {
         for id in ids {
-            assert!(
-                !swift["palette"][list.as_str()].as_array().into_iter().flatten().any(|m| m == id),
-                "action-catalog.json's palette.{list} has {id}: the re-pin landed, so delete {}",
-                marker(&format!("tier/{list}"), id)
+            settled(
+                swift["palette"][list.as_str()].as_array().into_iter().flatten().any(|m| m == id),
+                || {
+                    format!(
+                        "action-catalog.json's palette.{list} has {id}: the re-pin landed, so delete {}",
+                        marker(&format!("tier/{list}"), id)
+                    )
+                },
             );
             assert!(
                 rust["palette"][list.as_str()].as_array().into_iter().flatten().any(|m| m == id),
@@ -733,24 +759,24 @@ fn action_list_export_matches() {
             assert_eq!(row["cli_name"], action.cli_name, "{id}");
         }
         if field_awaits_repin(id, "/surfacePlan/palette") {
-            assert_ne!(
-                row["palette"],
-                action.surface_plan.palette.wire(),
-                "action-surfaces.json has {id}'s palette decision: the re-pin landed, so take /surfacePlan/palette out of {} (delete the file when it is the last)",
-                marker("fields", id)
-            );
+            settled(row["palette"] == action.surface_plan.palette.wire(), || {
+                format!(
+                    "action-surfaces.json has {id}'s palette decision: the re-pin landed, so take /surfacePlan/palette out of {} (delete the file when it is the last)",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(row["palette"], action.surface_plan.palette.wire(), "{id}");
         }
         // A CLI decision awaiting the re-pin keeps the pinned app's decision in this export too.
         let cli = action.surface_plan.cli.map_or("undeclared", |d| d.wire());
         if field_awaits_repin(id, "/surfacePlan/cli") {
-            assert_ne!(
-                row["cli"],
-                cli,
-                "action-surfaces.json has {id}'s CLI decision: the re-pin landed, so take /surfacePlan/cli out of {} (delete the file when it is the last)",
-                marker("fields", id)
-            );
+            settled(row["cli"] == cli, || {
+                format!(
+                    "action-surfaces.json has {id}'s CLI decision: the re-pin landed, so take /surfacePlan/cli out of {} (delete the file when it is the last)",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(row["cli"], cli, "{id}");
         }
@@ -776,23 +802,23 @@ fn action_list_export_matches() {
         // A main menu placement awaiting the re-pin keeps the pinned app's menu here too; once
         // the export has the crate's menu, the marker's /mainMenu line is stale.
         if field_awaits_repin(id, "/mainMenu") {
-            assert_ne!(
-                row["main_menu"],
-                serde_json::json!(action.main_menu),
-                "action-surfaces.json has {id}'s main menu: the re-pin landed, so take /mainMenu out of {} (delete the file when it is the last)",
-                marker("fields", id)
-            );
+            settled(row["main_menu"] == serde_json::json!(action.main_menu), || {
+                format!(
+                    "action-surfaces.json has {id}'s main menu: the re-pin landed, so take /mainMenu out of {} (delete the file when it is the last)",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(row["main_menu"], serde_json::json!(action.main_menu), "{id}");
         }
         // A retitle awaiting the re-pin keeps the pinned app's title in this export.
         if field_awaits_repin(id, "/title") {
-            assert_ne!(
-                row["title"],
-                action.title.en,
-                "action-surfaces.json has {id}'s new title: the re-pin landed, so take /title out of {}",
-                marker("fields", id)
-            );
+            settled(row["title"] == action.title.en, || {
+                format!(
+                    "action-surfaces.json has {id}'s new title: the re-pin landed, so take /title out of {}",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(row["title"], action.title.en, "{id}");
         }
@@ -810,12 +836,12 @@ fn action_list_export_matches() {
         // A shortcut changed on an action the pinned app already has waits for the re-pin as a
         // /defaultShortcut line in fields/<id>; once the export has it, the line is stale.
         if field_awaits_repin(id, "/defaultShortcut") {
-            assert_ne!(
-                row["default_shortcut"],
-                shortcut,
-                "action-surfaces.json has {id}'s shortcut: the re-pin landed, so take /defaultShortcut out of {}",
-                marker("fields", id)
-            );
+            settled(row["default_shortcut"] == shortcut, || {
+                format!(
+                    "action-surfaces.json has {id}'s shortcut: the re-pin landed, so take /defaultShortcut out of {}",
+                    marker("fields", id)
+                )
+            });
         } else if !shortcut_awaits_repin(id, &row["default_shortcut"])
             && !shortcut_removal_awaits_repin(id, &shortcut)
         {
@@ -836,12 +862,12 @@ fn action_list_export_matches() {
         // A chord added to an action the pinned app already has waits for the re-pin like a
         // shortcut does; once the export has it, the marker's /defaultChord line is stale.
         if field_awaits_repin(id, "/defaultChord") {
-            assert_ne!(
-                row["default_chord"],
-                chord,
-                "action-surfaces.json has {id}'s chord: the re-pin landed, so take /defaultChord out of {}",
-                marker("fields", id)
-            );
+            settled(row["default_chord"] == chord, || {
+                format!(
+                    "action-surfaces.json has {id}'s chord: the re-pin landed, so take /defaultChord out of {}",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(row["default_chord"], chord, "{id}");
         }
@@ -854,12 +880,12 @@ fn action_list_export_matches() {
         if arguments_await_repin(id) {
             let names: Vec<_> = args.iter().map(|a| a["name"].clone()).collect();
             let ours: Vec<_> = action.arguments.iter().map(|a| Value::from(a.name)).collect();
-            assert_ne!(
-                names,
-                ours,
-                "action-surfaces.json has {id}'s arguments: the re-pin landed, so take /arguments out of {} (delete the file when it is the last)",
-                marker("fields", id)
-            );
+            settled(names == ours, || {
+                format!(
+                    "action-surfaces.json has {id}'s arguments: the re-pin landed, so take /arguments out of {} (delete the file when it is the last)",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(args.len(), action.arguments.len(), "{id}");
             for (wire, argument) in args.iter().zip(action.arguments) {
@@ -871,17 +897,18 @@ fn action_list_export_matches() {
         let category = cmux_action_catalog::category(action.category).expect("a category");
         // A moved category moves the palette section; until the re-pin the export has the old one.
         if field_awaits_repin(id, "/category") {
-            assert_ne!(
-                section["title_key"],
-                category.title.key,
-                "action-surfaces.json has {id}'s palette section: the re-pin landed, so take /category out of {} (delete the file when it is the last)",
-                marker("fields", id)
-            );
+            settled(section["title_key"] == category.title.key, || {
+                format!(
+                    "action-surfaces.json has {id}'s palette section: the re-pin landed, so take /category out of {} (delete the file when it is the last)",
+                    marker("fields", id)
+                )
+            });
         } else {
             assert_eq!(section["title_key"], category.title.key, "{id}");
             assert_eq!(section["order"], category.palette_section_order(), "{id}");
         }
     }
+    assert_no_settled_marker();
 }
 
 /// Every translation the catalog carries is the app's, in every language.

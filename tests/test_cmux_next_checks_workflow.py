@@ -1631,8 +1631,14 @@ class StepRunnerLeavesNoChild(unittest.TestCase):
     def test_a_timed_out_step_takes_its_children_with_it(self):
         with tempfile.TemporaryDirectory() as directory:
             pid_file = Path(directory) / "child"
-            with self.assertRaises(subprocess.TimeoutExpired):
-                run_step(f"sleep 60 & echo $! > {pid_file}; wait", dict(os.environ), timeout=1)
+            # On a busy runner bash may not have started the child yet when the step's timeout ends it
+            # (run 51898948229): only then is the step run again, with more time.
+            for seconds in (1, 5, 20):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    run_step(f"sleep 60 & echo $! > {pid_file}.tmp; mv {pid_file}.tmp {pid_file}; wait", dict(os.environ),
+                             timeout=seconds)
+                if pid_file.exists():
+                    break
             child = int(pid_file.read_text())
         # A killed child is gone once it has exited (a zombie its new parent has not reaped yet counts).
         if process_gone.died(child, within=2):
