@@ -74,7 +74,7 @@
 {"file":"agent-session/acpmux/conversation/AgentPairNote.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/AgentTag.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/conversation/AgentTag.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/conversation/ArtifactPanel.tsx","kind":"raw-button","count":9}
+{"file":"agent-session/acpmux/conversation/ArtifactPanel.tsx","kind":"raw-button","count":8}
 {"file":"agent-session/acpmux/conversation/ArtifactPanel.tsx","kind":"title-attribute","count":5}
 {"file":"agent-session/acpmux/conversation/BackgroundHint.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/conversation/BackgroundMark.tsx","kind":"title-attribute","count":1}

@@ -55,7 +55,7 @@ const button = (label: string) =>
     (element) => element.getAttribute("aria-label") === label || element.textContent === label,
   );
 
-test("plain artifact markup previews with scripts disabled, while Run upgrades script content", async () => {
+test("plain artifact markup stays script-free while scripted HTML auto-runs in the offline sandboxed frame", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   root = createRoot(host);
@@ -63,11 +63,10 @@ test("plain artifact markup previews with scripts disabled, while Run upgrades s
   act(() =>
     root!.render(<ArtifactPanel artifact={{ kind: "html", lang: "html", code: "<p>plain</p>" }} onClose={() => {}} />),
   );
-  // Passive markup draws in the native artifact frame, whose host refuses every navigation after its
-  // own first request (AgentPaneNavigation.swift, PageArtifactFrame.swift), as the inline preview does
-  // (InlinePreview.tsx); its scripts stay off because markup that carries one waits for Run.
+  // Passive markup draws in the native artifact frame with `script-src 'none'` (nativePassiveHtml).
   const passive = host.querySelector("iframe")!;
   expect(passive.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(passive.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(passive.getAttribute("src")).toBe("cmux-agent://render/artifact");
   expect(passive.getAttribute("srcdoc")).toBeNull();
 
@@ -79,24 +78,30 @@ test("plain artifact markup previews with scripts disabled, while Run upgrades s
       />,
     ),
   );
-  expect(button("Run")).toBeDefined();
-  expect(host.querySelector("iframe")).toBeNull();
-  act(() => button("Run")!.click());
+  // Scripted HTML mounts immediately in the isolated offline sandboxed frame without a Run gate.
+  expect(button("Run")).toBeUndefined();
   const running = host.querySelector("iframe")!;
   expect(running.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(running.getAttribute("allow")).toBe("");
+  expect(running.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(running.getAttribute("src")).toBe("cmux-agent://render/artifact");
+  expect(running.getAttribute("srcdoc")).toBeNull();
 });
 
-test("malformed handlers and encoded javascript URLs never receive automatic script capability", async () => {
+test("malformed handlers and encoded javascript URLs take the sandboxed frame rather than passive markup", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   for (const code of ['<svg/onload="for(;;){}"></svg>', '<a href="java&#x09;script:alert(1)">link</a>']) {
     act(() => root!.render(<ArtifactPanel artifact={{ kind: "html", lang: "html", code }} onClose={() => {}} />));
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
+    expect(button("Run")).toBeUndefined();
+    const frame = host.querySelector("iframe")!;
+    expect(frame.getAttribute("src")).toBe("cmux-agent://render/artifact");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("allow")).toBe("");
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   }
 });
 
-test("the shared page host previews passive HTML and SVG and grants scripts only after Run", async () => {
+test("the shared page host previews passive HTML/SVG and auto-runs scripted HTML and JSX in the sandboxed frame", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   const previous = scope.location;
   scope.location = new URL("cmux-page://cmux.agent/");
@@ -111,6 +116,7 @@ test("the shared page host previews passive HTML and SVG and grants scripts only
         ),
       );
       expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
+      expect(host.querySelector("iframe")?.getAttribute("referrerpolicy")).toBe("no-referrer");
       expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
     }
     act(() =>
@@ -121,26 +127,26 @@ test("the shared page host previews passive HTML and SVG and grants scripts only
         />,
       ),
     );
-    expect(host.querySelector("iframe")).toBeNull();
-    act(() => button("Run")!.click());
+    expect(button("Run")).toBeUndefined();
     expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
     expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
-    act(() =>
+    expect(host.querySelector("iframe")?.getAttribute("referrerpolicy")).toBe("no-referrer");
+    await act(async () => {
       root!.render(
         <ArtifactPanel
           artifact={{ kind: "html", lang: "jsx", code: "<button>shared JSX</button>" }}
           onClose={() => {}}
         />,
-      ),
-    );
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
+      );
+      await Promise.resolve();
+    });
+    expect(button("Run")).toBeUndefined();
   } finally {
     scope.location = previous;
   }
 });
 
-test("render-card versions use the offline sandboxed artifact endpoint", async () => {
+test("render-card versions auto-run immediately on the offline sandboxed artifact endpoint", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   const code = '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><canvas id="chart"></canvas>';
   const versions = [code, code + '<script>new Chart(document.getElementById("chart"), {})</script>'].map((code) => ({
@@ -150,12 +156,18 @@ test("render-card versions use the offline sandboxed artifact endpoint", async (
     render: "chart-tool",
   }));
   act(() => root!.render(<ArtifactPanel artifact={versions[0]!} versions={versions} onClose={() => {}} />));
-  act(() => button("Run")!.click());
-  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/artifact");
+  expect(button("Run")).toBeUndefined();
+  const firstFrame = host.querySelector("iframe");
+  expect(firstFrame?.getAttribute("src")).toBe("cmux-agent://render/artifact");
+  expect(firstFrame?.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(firstFrame?.getAttribute("referrerpolicy")).toBe("no-referrer");
   act(() => button("Next version")!.click());
-  act(() => button("Run")!.click());
-  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/artifact");
-  expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(button("Run")).toBeUndefined();
+  const secondFrame = host.querySelector("iframe");
+  expect(secondFrame).not.toBe(firstFrame);
+  expect(secondFrame?.getAttribute("src")).toBe("cmux-agent://render/artifact");
+  expect(secondFrame?.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(secondFrame?.getAttribute("referrerpolicy")).toBe("no-referrer");
 });
 
 /// The document the native frame is sent once it says it is ready (RenderCard.tsx useRenderFrame).

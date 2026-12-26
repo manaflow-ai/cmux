@@ -10,7 +10,7 @@
 // other page shows the source. The height follows the frame's report, accepted only from that
 // frame's window, capped at 480 px (Expand lifts the cap), and the document scrolls past it; an SVG
 // image holds its own height from the card's first frame (svgPreviewHeight), so that report moves nothing. A document that
-// carries script stays the code card, whose Open puts it in the side panel, where Run is (#26216).
+// carries script stays the code card, whose Open puts it live in the sandboxed side panel (#26216).
 // Code shows the source card, which keeps Copy. Markdown.tsx draws this only once the fence has
 // closed: an open fence stays plain code, so no frame is made or reloaded per token. The frame mounts
 // once the card nears the viewport, so a long chat does not start every frame at once.

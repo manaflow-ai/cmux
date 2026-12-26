@@ -104,9 +104,7 @@ test("exact agent and artifacts page origins have native rendering; other origin
 });
 
 for (const url of trusted) {
-  test(`${url} keeps passive markup scriptless and requires Run for every new document`, async () => {
-    const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
-    ranRenders.clear();
+  test(`${url} keeps passive markup scriptless and auto-runs scripted documents in a fresh sandboxed frame`, async () => {
     locate(url);
     await draw("<p>passive</p>");
     const passive = host.querySelector("iframe");
@@ -117,39 +115,28 @@ for (const url of trusted) {
 
     const code = "<script>document.body.textContent='one'</script>";
     await draw(code);
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
-    act(() => button("Run")!.click());
+    expect(button("Run")).toBeUndefined();
     const running = host.querySelector("iframe")!;
     expect(running.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
     expect(running.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(running.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(running.getAttribute("srcdoc")).toBeNull();
 
-    // Existing permission survives an ordinary remount, but never grants a changed document Run.
-    act(() => root!.unmount());
-    root = undefined;
-    await draw(code);
-    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    // Changing the document mounts a fresh sandboxed iframe immediately.
     await draw("<script>document.body.textContent='two'</script>");
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
-    // A fresh page's empty permission cache starts behind Run again.
-    act(() => root!.unmount());
-    root = undefined;
-    ranRenders.clear();
-    await draw(code);
-    expect(button("Run")).toBeDefined();
-    expect(host.querySelector("iframe")).toBeNull();
+    expect(button("Run")).toBeUndefined();
+    const next = host.querySelector("iframe")!;
+    expect(next).not.toBe(running);
+    expect(next.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(next.getAttribute("sandbox")).toBe("allow-scripts");
   });
 }
 
-test("the shared preview independently enforces host capability and resets Run on replacement", async () => {
+test("the shared preview independently enforces host capability and replaces the frame cleanly on change", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPreview } = await import("../src/agent-session/acpmux/conversation/SharedArtifactPreview");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
   act(() => root?.unmount());
   root = createRoot(host);
-  ranRenders.clear();
   const drawPreview = (html: string) => act(() => root!.render(<ArtifactPreview html={html} title="Preview" />));
   for (const url of rejected) {
     locate(url);
@@ -162,10 +149,11 @@ test("the shared preview independently enforces host capability and resets Run o
   expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   const code = "<script>document.title='shared'</script>";
   drawPreview(code);
-  expect(host.querySelector("iframe")).toBeNull();
-  act(() => button("Run")!.click());
+  expect(button("Run")).toBeUndefined();
   const frame = host.querySelector("iframe")!;
   expect(frame.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(frame.getAttribute("srcdoc")).toBeNull();
 
   const sent: unknown[] = [];
@@ -183,8 +171,10 @@ test("the shared preview independently enforces host capability and resets Run o
   expect(sent[0]).toMatchObject({ type: "cmux-render", html: code });
 
   drawPreview("<script>document.title='replacement'</script>");
-  expect(button("Run")).toBeDefined();
-  expect(host.querySelector("iframe")).toBeNull();
+  expect(button("Run")).toBeUndefined();
+  const replacement = host.querySelector("iframe")!;
+  expect(replacement).not.toBe(frame);
+  expect(replacement.getAttribute("sandbox")).toBe("allow-scripts");
   // The removed frame cannot solicit another copy through the old message listener.
   ready(child);
   expect(sent).toHaveLength(1);
@@ -193,16 +183,16 @@ test("the shared preview independently enforces host capability and resets Run o
 test("trusted native origins use the native endpoint even with a gallery-looking URL", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPreview } = await import("../src/agent-session/acpmux/conversation/SharedArtifactPreview");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
   for (const origin of trusted) {
     locate(`${origin}frame.html?entry=agent-pane.artifact-panel`);
-    ranRenders.clear();
     act(() => root?.unmount());
     root = createRoot(host);
     act(() => root!.render(<ArtifactPreview html="<script>void 0</script>" title="Preview" />));
-    act(() => button("Run")!.click());
+    expect(button("Run")).toBeUndefined();
     const frame = host.querySelector("iframe")!;
     expect(frame.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(frame.getAttribute("srcdoc")).toBeNull();
   }
 });

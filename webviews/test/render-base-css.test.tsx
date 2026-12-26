@@ -31,8 +31,15 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
+  // Every card is in view (RenderCard.tsx useInView): a render card frames its page only near the reader.
   IntersectionObserver: class {
-    observe() {}
+    callback: (entries: Array<{ isIntersecting: boolean }>) => void;
+    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      this.callback = callback;
+    }
+    observe() {
+      this.callback([{ isIntersecting: true }]);
+    }
     unobserve() {}
     disconnect() {}
   },
@@ -83,14 +90,11 @@ const PAGE = [
 async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: string; css: string }> {
   const { createRoot } = await import("react-dom/client");
   const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
   const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
   applyAgentTheme(theme as never);
-  ranRenders.clear();
   act(() => root?.unmount());
   root = createRoot(host);
   act(() => root!.render(<RenderCard call={{ html, title: "Report" }} />));
-  act(() => [...host.querySelectorAll("button")].find((element) => element.textContent === "Run")!.click());
   const frame = host.querySelector("iframe")!.contentWindow!;
   const sent: unknown[] = [];
   frame.postMessage = ((message: unknown) => sent.push(message)) as never;

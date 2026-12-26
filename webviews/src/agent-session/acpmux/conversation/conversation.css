@@ -1211,12 +1211,6 @@ img.cv-user__image {
 .acpmux-artifact-doc {
   padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-5);
 }
-.acpmux-artifact-run {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 .acpmux-artifact-frame {
   flex: 1;
   width: 100%;

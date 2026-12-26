@@ -1,5 +1,6 @@
-// Passive previews run public-safe markup in srcdoc. Explicit Run uses the native /artifact endpoint,
-// whose response CSP and navigation delegate also deny self-navigation (CSP cannot).
+// Passive previews run public-safe markup in srcdoc or the script-free native frame. Scripted
+// artifacts use the native /artifact endpoint, whose response CSP and navigation delegate also deny
+// self-navigation (CSP cannot).
 export const ARTIFACT_FRAME_URL = "cmux-agent://render/artifact";
 export const SHARED_ARTIFACT_FRAME_URL = "cmux-page://cmux.agent/__artifact";
 
@@ -33,9 +34,10 @@ export function galleryArtifactDocument(html: string, theme: string): string {
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_POLICY}"><style>${theme}</style>${html}`;
 }
 
-/// Whether an artifact must wait for Run before it receives a frame with script capability. Parse in
-/// an inert template when the browser provides one; if parsing is unavailable or throws, fall back to
-/// a conservative source check. A false negative is never allowed to grant script capability.
+/// Whether an artifact carries script capability (so it must not take the passive inline-preview
+/// path and instead renders in the sandboxed script frame). Parse in an inert template when the
+/// browser provides one; if parsing is unavailable or throws, fall back to a conservative source
+/// check. A false negative is never allowed to classify scripted markup as passive.
 export function artifactNeedsRun(code: string): boolean {
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
     try {
