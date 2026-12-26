@@ -92,12 +92,18 @@ export const ToolOutput = memo(function ToolOutput({
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
   const [rawShown, setRawShown] = useState(false);
   const [revealed, setRevealed] = useState(reveal);
+  // Markdown can overflow its compact viewport while still fitting the raw tail window. Keep a
+  // separate viewport disclosure so every clipped result has the same Show all affordance.
+  const [expanded, setExpanded] = useState(reveal > 0);
   if (revealed !== reveal) {
     setRevealed(reveal);
     if (reveal > 0) setRawShown(false);
+    setExpanded(reveal > 0);
   }
   const [overflows, setOverflows] = useState(false);
   const preview = usePreview(lineCount(raw.text), reveal, overflows);
+  const all = expanded || raw.all;
+  const previewAttribute = preview.long ? (all ? "all" : "cut") : undefined;
   const markdown = result.lang === "markdown";
   const rendered = markdown && !rawShown;
   const viewport = useCallback(
@@ -118,7 +124,7 @@ export const ToolOutput = memo(function ToolOutput({
             ref={viewport}
             className="cv-tool-output__markdown selectable"
             data-output-viewport=""
-            data-preview={preview.attribute}
+            data-preview={previewAttribute}
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll body to read it with arrow keys.
             tabIndex={0}
             aria-label={t("handoff.tool_output")}
@@ -130,7 +136,7 @@ export const ToolOutput = memo(function ToolOutput({
           <MonoOutput
             text={raw.shown ?? ""}
             cut={raw.cut}
-            preview={preview.attribute}
+            preview={previewAttribute}
             lang={result.lang}
             viewport={viewport}
             shaped={shaped}
@@ -138,7 +144,15 @@ export const ToolOutput = memo(function ToolOutput({
         )}
         {/* Show all output / Show less, for an output long enough that only its end is drawn, is the
             box's whole bottom row, on its own fill (ExpandRow.tsx). */}
-        <OutputMore output={raw} />
+        <OutputMore
+          output={raw}
+          long={preview.long || raw.long}
+          open={all}
+          onToggle={() => {
+            setExpanded((value) => !value);
+            if (raw.long) raw.toggle();
+          }}
+        />
       </div>
       {markdown && (
         <div className="cv-tool-output__controls" data-find-skip="">
