@@ -138,9 +138,9 @@ import Testing
     /// overwrite the newer one and remove a viewer the newer list names.
     @Test func anOlderListReadThatLandsLastIsDropped() async throws {
         let reads = Locked(0)
-        let stub = StubHub { [me, host, viewer] request in
+        let stub = StubHub(late: { [me, host, viewer] request in
             switch (request.method, request.url.path) {
-            case (_, "/v1/auth/stack"): return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#)
+            case (_, "/v1/auth/stack"): return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#, 0)
             case ("GET", "/v1/devices"):
                 let index = reads.value
                 reads.set(index + 1)
@@ -148,15 +148,14 @@ import Testing
                     #"{"id":"\#(me.id)","name":"Studio","platform":"macos","agreementKey":"\#(me.agreementKey)","online":true,"macScreenShared":true}"#,
                     #"{"id":"\#(host.id)","name":"Host","platform":"macos","agreementKey":"\#(host.agreementKey)","online":true,"macScreenShared":true}"#,
                 ]
-                if index == 0 {
-                    Thread.sleep(forTimeInterval: 0.5) // the first read answers last, without the viewer
-                    return (200, #"{"devices":[\#(rows.joined(separator: ","))]}"#)
+                if index == 0 { // the first read answers last, without the viewer
+                    return (200, #"{"devices":[\#(rows.joined(separator: ","))]}"#, 0.5)
                 }
                 let viewerRow = #"{"id":"\#(viewer.id)","name":"Phone","platform":"ios","agreementKey":"\#(viewer.agreementKey)","online":true}"#
-                return (200, #"{"devices":[\#((rows + [viewerRow]).joined(separator: ","))]}"#)
-            default: return (200, #"{"permissions":[]}"#)
+                return (200, #"{"devices":[\#((rows + [viewerRow]).joined(separator: ","))]}"#, 0)
+            default: return (200, #"{"permissions":[]}"#, 0)
             }
-        }
+        })
         let hub = DeviceHub(client: makeClient(stub, identity: me), secrets: MemoryRelaySecretStore(), deviceName: "Studio", now: fixedNow)
         let keep = [HubPermission(viewerId: viewer.id, scope: .full)]
         hub.permissions = [me.id: keep]
