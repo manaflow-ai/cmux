@@ -27,6 +27,16 @@ SEND_S = 300
 MOVE_S = 900
 
 
+# A DEV app runs the acpmux this names instead of its own (AcpmuxEnvironment+DebugOverride.swift). acpmux offers Cloud
+# only with cmux-cloud-v2-bridge beside it, and that is in the app's bin, not beside the job's fresh build.
+OTHER_ACPMUX = "CMUX_NEXT_ACPMUX_BIN"
+
+
+def app_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` for an app that runs the acpmux it was built with, as a person's app does."""
+    return {key: value for key, value in env.items() if key != OTHER_ACPMUX}
+
+
 def stub_home(*words: str) -> tuple[int, str, str]:
     done = subprocess.run([sys.executable, "-I", str(STUB_HOME), *words], capture_output=True, text=True, timeout=120)
     return done.returncode, done.stdout, done.stderr

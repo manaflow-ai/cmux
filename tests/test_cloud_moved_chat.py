@@ -62,6 +62,12 @@ class MovedChatTests(unittest.TestCase):
             self.assertEqual(self.run_proof(send=send), "fail: the moved chat gave no reply in Cloud", send)
             self.assertEqual(self.proof.machine, "vm_1", "the machine is still named for cleanup")
 
+    def test_the_app_runs_the_acpmux_it_was_built_with(self):
+        env = {"PATH": "/bin", "ACPMUX_HOME": "/tmp/a", "CMUX_NEXT_ACPMUX_BIN": "/tmp/fresh/acpmux"}
+        self.assertEqual(cloud_moved_chat.app_env(env), {"PATH": "/bin", "ACPMUX_HOME": "/tmp/a"})
+        proof = (ROOT / "scripts/cmux-next/cloud-chat-proof.py").read_text()
+        self.assertLess(proof.index("ENV = cloud_moved_chat.app_env(ENV)"), proof.index("env=launch_env(ENV)"))
+
     def test_a_refused_move_or_one_that_was_there_already_sends_nothing(self):
         for moved in ((1, "", "refused"), (0, json.dumps({"status": "already", "to": "cloud"}), "")):
             self.assertEqual(self.run_proof(moved=moved), "fail: the chat did not move to Cloud")
