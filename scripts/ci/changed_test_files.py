@@ -286,6 +286,8 @@ def covers(run: str, cwd: str, runner: str, path: str) -> bool:
                 return True
             for word in re.findall(r"[\w./*@-]+", command):
                 word = os.path.normpath(os.path.join(here, word)) if "/" in word or "*" in word else ""
+                # FOLDER/scripts/run-tests.sh runs the tests of FOLDER (web, cloud-ts).
+                word = word.removesuffix("/scripts/run-tests.sh")
                 if word and word != "." and (path == word or path.startswith(word + "/") or _glob_regex(word).match(path)):
                     return True
     return False

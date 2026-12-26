@@ -1,7 +1,6 @@
 # Test files no pull request job into feat-cmux-next runs. scripts/ci/changed_test_files.py looks here last, after every
 # workflow and step that could run a file, and warns instead of failing. Give a folder a step in ci/steps.d
 # (cloud-selftest-unit.toml is a small one) and delete its line. One per line, `path # why`; a line ending in / is a folder.
-cloud-ts/ # no pull request job runs this folder's tests
 scripts/cmux-next/ # no pull request job runs this folder's tests; a file with a step in ci/steps.d is routed to it
 cmux-next-ios/backend/ # no pull request job runs this folder's tests
 tests/browser-parity/ # no pull request job runs this folder's tests
