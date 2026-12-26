@@ -397,6 +397,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_chat_proof_failure_evidence.py
 
+      - name: Cloud chat proof moved-chat step
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_moved_chat.py
+
       - name: Validate the cmux login GitHub Action (OIDC exchange, RFD 0183)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
