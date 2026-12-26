@@ -96,28 +96,15 @@ export function useDiffComments({
   // The draft save on its way, by draft and message: pressing Comment again on the same text reuses
   // its opid, so the host stores the comment once.
   const draftSave = useRef<{ draft: unknown; message: string; opid: string } | null>(null);
-  // Invalidates stale in-flight comment refreshes across repo switches, bootstraps, mutations, or newer refreshes.
-  const loadGeneration = useRef(0);
-  const latestRefreshGeneration = useRef(0);
-  // Set after a threaded send succeeds so a required post-send refresh (which loads `sentIn` for
-  // polling) is re-issued if an overlapping local mutation invalidates it while in flight.
-  const needsRefresh = useRef(false);
-  // Another repository: its Send, Post, review target, and draft save start clean.
+  // Another repository: its Send and Post start idle.
   useEffect(() => {
-    loadGeneration.current += 1;
-    latestRefreshGeneration.current = 0;
-    needsRefresh.current = false;
-    draftSave.current = null;
     setSendState("idle");
-    setReview(undefined);
     setPostState("idle");
     setPosted(undefined);
     setPostError(undefined);
   }, [repoRoot]);
   const onLoaded = useCallback(
     (comments: DiffCommentRecord[], loadedReview?: DiffReviewTarget) => {
-      loadGeneration.current += 1;
-      needsRefresh.current = false;
       dispatch({ type: "replace-comments", comments });
       setReview(loadedReview);
     },
@@ -128,24 +115,15 @@ export function useDiffComments({
     if (!commentsThreads || !bridgeAvailable || repoRoot == null) {
       return;
     }
-    const generation = ++loadGeneration.current;
-    latestRefreshGeneration.current = generation;
     try {
       const loaded = await listCommentsAndReview(repoRoot);
-      if (activeRepoRoot.current !== repoRoot) {
-        return;
-      }
-      if (loadGeneration.current === generation) {
-        needsRefresh.current = false;
-        dispatch({ type: "replace-comments", comments: loaded.comments, preserveDraft: true });
-        setReview(loaded.review);
-      } else if (needsRefresh.current && latestRefreshGeneration.current === generation) {
-        void refreshComments();
+      if (activeRepoRoot.current === repoRoot) {
+        onLoaded(loaded.comments, loaded.review);
       }
     } catch (error) {
       console.warn("cmux diff comments refresh failed", error);
     }
-  }, [activeRepoRoot, bridgeAvailable, commentsThreads, dispatch, repoRoot]);
+  }, [activeRepoRoot, bridgeAvailable, commentsThreads, onLoaded, repoRoot]);
 
   const hasAwaiting =
     comments != null ? comments.some((comment) => comment.sentIn != null && comment.resolved !== true) : undefined;
@@ -220,7 +198,6 @@ export function useDiffComments({
     const opid =
       prior?.draft === draft && prior.message === message ? prior.opid : `diff-comment-${crypto.randomUUID()}`;
     draftSave.current = { draft, message, opid };
-    loadGeneration.current += 1;
     const save =
       bridgeAvailable && repoRoot != null
         ? bridgeSaveComment(repoRoot, record, opid)
@@ -230,14 +207,8 @@ export function useDiffComments({
         if (activeRepoRoot.current !== repoRoot) {
           return;
         }
-        loadGeneration.current += 1;
         dispatch({ type: "upsert-comment", comment: saved });
-        if (latestState.current.draft === draft) {
-          dispatch({ type: "set-draft", draft: null });
-        }
-        if (draftSave.current?.draft === draft && draftSave.current.opid === opid) {
-          draftSave.current = null;
-        }
+        dispatch({ type: "set-draft", draft: null });
       })
       .catch((error) => console.warn("cmux diff comment save failed", error));
   };
@@ -248,12 +219,10 @@ export function useDiffComments({
     }
     const edited = { ...comment, message, updatedAt: new Date().toISOString() };
     const updated = { ...edited, submissionText: commentSubmissionText(edited, fileDiff) };
-    loadGeneration.current += 1;
     const save = bridgeAvailable && repoRoot != null ? bridgeSaveComment(repoRoot, updated) : Promise.resolve(updated);
     save
       .then((saved) => {
         if (activeRepoRoot.current === repoRoot) {
-          loadGeneration.current += 1;
           dispatch({ type: "upsert-comment", comment: saved });
         }
       })
@@ -268,14 +237,10 @@ export function useDiffComments({
       // it is gone.
       bridgeDeleteComment(repoRoot, comment.id).catch((error) => {
         console.warn("cmux diff comment delete failed", error);
-        if (activeRepoRoot.current === targetRepoRoot) {
-          loadGeneration.current += 1;
-          dispatch({ type: "upsert-comment", comment });
-        }
+        if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment });
       });
     }
     if (activeRepoRoot.current === targetRepoRoot) {
-      loadGeneration.current += 1;
       dispatch({ type: "remove-comment", id: comment.id });
     }
   };
@@ -311,7 +276,6 @@ export function useDiffComments({
     }
     if (pending.length > 0) pendingSends.current.set(targetRepoRoot, pending);
     else pendingSends.current.delete(targetRepoRoot);
-    loadGeneration.current += 1;
     setSendState("sending");
     const sendRequest: Promise<string[] | undefined> = commentsThreads
       ? bridgeSendThreadedComments(targetRepoRoot, batch.ids, batch.opid).then(() => undefined)
@@ -325,9 +289,7 @@ export function useDiffComments({
         // Another repository is shown now: its button is idle; the sent one lists what the host kept
         // when it is shown again.
         if (activeRepoRoot.current !== targetRepoRoot) return setSendState("idle");
-        loadGeneration.current += 1;
         if (commentsThreads) {
-          needsRefresh.current = true;
           void refreshComments();
           setSendState("idle");
           return;
@@ -347,13 +309,9 @@ export function useDiffComments({
     (comment: DiffCommentRecord, message: string) => {
       if (!commentsThreads || !bridgeAvailable || repoRoot == null || message.trim() === "") return;
       const targetRepoRoot = repoRoot;
-      loadGeneration.current += 1;
       bridgeThreadComment(targetRepoRoot, comment.id, { reply: message }, `diff-comment-reply-${crypto.randomUUID()}`)
         .then((updated) => {
-          if (activeRepoRoot.current === targetRepoRoot) {
-            loadGeneration.current += 1;
-            dispatch({ type: "upsert-comment", comment: updated });
-          }
+          if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment: updated });
         })
         .catch((error) => console.warn("cmux diff comment reply failed", error));
     },
@@ -364,13 +322,9 @@ export function useDiffComments({
     (comment: DiffCommentRecord, resolved: boolean) => {
       if (!commentsThreads || !bridgeAvailable || repoRoot == null) return;
       const targetRepoRoot = repoRoot;
-      loadGeneration.current += 1;
       bridgeThreadComment(targetRepoRoot, comment.id, { resolved }, `diff-comment-resolve-${crypto.randomUUID()}`)
         .then((updated) => {
-          if (activeRepoRoot.current === targetRepoRoot) {
-            loadGeneration.current += 1;
-            dispatch({ type: "upsert-comment", comment: updated });
-          }
+          if (activeRepoRoot.current === targetRepoRoot) dispatch({ type: "upsert-comment", comment: updated });
         })
         .catch((error) => console.warn("cmux diff comment resolve failed", error));
     },
@@ -407,14 +361,12 @@ export function useDiffComments({
             opid: postOpid(targetRepoRoot, ids, versions),
           }));
     pendingPosts.current.set(targetRepoRoot, batch);
-    loadGeneration.current += 1;
     setPostState("posting");
     setPostError(undefined);
     bridgePostComments(targetRepoRoot, batch.ids, batch.versions, batch.opid)
       .then(({ cleared, ...result }) => {
         pendingPosts.current.delete(targetRepoRoot);
         if (activeRepoRoot.current !== targetRepoRoot) return setPostState("idle");
-        loadGeneration.current += 1;
         // As with a send: a draft edited while the review was on its way stays, with its edit.
         removeUnchanged(cleared, batch.versions);
         setPosted(result);

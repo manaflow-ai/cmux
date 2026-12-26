@@ -1,4 +1,4 @@
-import AppKit; public import CmuxNextWakeups
+import AppKit
 public import CmuxNextBrowserCore
 public import CmuxNextCompat
 import CryptoKit

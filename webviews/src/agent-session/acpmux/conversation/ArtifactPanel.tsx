@@ -29,7 +29,6 @@ import {
 import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
-import { COPIED_MS } from "./copyButtonModel";
 import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
@@ -122,24 +121,12 @@ export function ArtifactPanel({
     setCopied(false);
     setSaved(false);
   };
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  // "Copied" and "Saved" are a moment's confirmation, then the buttons return to Copy / Save.
+  // "Copied" is a moment's confirmation, then the button reads Copy again.
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
-  useEffect(() => {
-    if (!saved) return;
-    const timer = window.setTimeout(() => setSaved(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [saved]);
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
   // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
   useSplitOpenResize("side panel");
@@ -186,9 +173,7 @@ export function ArtifactPanel({
       // ui-allow: Escape closes the panel from anywhere inside it
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         event.preventDefault();
-        event.stopPropagation();
         onClose();
       }}
     >
@@ -298,11 +283,8 @@ export function ArtifactPanel({
                   // A host that failed to save is as good as none: copy the document instead.
                   .catch(() => "unavailable" as const)
                   .then((outcome) => {
-                    if (mounted.current) setSaved(outcome === "saved");
-                    if (outcome === "unavailable")
-                      void copyText(artifact.code).then(() => {
-                        if (mounted.current) setCopied(true);
-                      });
+                    setSaved(outcome === "saved");
+                    if (outcome === "unavailable") void copyText(artifact.code).then(() => setCopied(true));
                   })
               }
             >

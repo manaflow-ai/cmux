@@ -44,49 +44,33 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     let lastRoom = "";
     let lastRadius = "";
     let radiusDirty = true;
-    let initialized = false;
-    let lastScaleY = 1;
     let frame = 0;
     const place = () => {
       frame = 0;
       const at = box.getBoundingClientRect();
-      let scaleY = lastScaleY;
-      // Fast path: when rows filter on keystrokes while the anchor box has not moved or resized,
-      // skip the two-step write-then-read zoom calibration and only recompute list side/room.
-      const current = initialized && !radiusDirty ? node.getBoundingClientRect() : null;
-      const aligned =
-        current !== null &&
-        Math.abs(current.left - at.left) < 0.01 &&
-        Math.abs(current.top - at.top) < 0.01 &&
-        Math.abs(current.width - at.width) < 0.01 &&
-        Math.abs(current.height - at.height) < 0.01;
-      if (!aligned) {
-        // Where the layer lands and how much its CSS pixels are scaled, read off the layer itself rather
-        // than derived from its offset parent. New Tab's `.nt-composer` carries the density's zoom
-        // (`--cmux-composer-zoom`) and `.nt-screen` around it does not, and WebKit names `.nt-screen` (a
-        // size container) the offset parent while it places the layer against a box further up. So at
-        // Compact the `@` and `/` lists drew 0.9 times the box's size, left of it and far over it.
-        // One frame at the last place (or the origin) and the box's size measures both; the second is it.
-        const was = { left: Number.parseFloat(node.style.left) || 0, top: Number.parseFloat(node.style.top) || 0 };
-        Object.assign(node.style, {
-          left: `${was.left}px`,
-          top: `${was.top}px`,
-          width: `${at.width}px`,
-          height: `${at.height}px`,
-        });
-        const drawn = node.getBoundingClientRect();
-        const scaleX = at.width > 0 && drawn.width > 0 ? drawn.width / at.width : 1;
-        scaleY = at.height > 0 && drawn.height > 0 ? drawn.height / at.height : scaleX;
-        lastScaleY = scaleY;
-        initialized = true;
-        Object.assign(node.style, {
-          left: `${was.left + (at.left - drawn.left) / scaleX}px`,
-          top: `${was.top + (at.top - drawn.top) / scaleY}px`,
-          // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
-          width: `${at.width / scaleX}px`,
-          height: `${at.height / scaleY}px`,
-        });
-      }
+      // Where the layer lands and how much its CSS pixels are scaled, read off the layer itself rather
+      // than derived from its offset parent. New Tab's `.nt-composer` carries the density's zoom
+      // (`--cmux-composer-zoom`) and `.nt-screen` around it does not, and WebKit names `.nt-screen` (a
+      // size container) the offset parent while it places the layer against a box further up. So at
+      // Compact the `@` and `/` lists drew 0.9 times the box's size, left of it and far over it.
+      // One frame at the last place (or the origin) and the box's size measures both; the second is it.
+      const was = { left: Number.parseFloat(node.style.left) || 0, top: Number.parseFloat(node.style.top) || 0 };
+      Object.assign(node.style, {
+        left: `${was.left}px`,
+        top: `${was.top}px`,
+        width: `${at.width}px`,
+        height: `${at.height}px`,
+      });
+      const drawn = node.getBoundingClientRect();
+      const scaleX = at.width > 0 && drawn.width > 0 ? drawn.width / at.width : 1;
+      const scaleY = at.height > 0 && drawn.height > 0 ? drawn.height / at.height : scaleX;
+      Object.assign(node.style, {
+        left: `${was.left + (at.left - drawn.left) / scaleX}px`,
+        top: `${was.top + (at.top - drawn.top) / scaleY}px`,
+        // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
+        width: `${at.width / scaleX}px`,
+        height: `${at.height / scaleY}px`,
+      });
       const list = node.firstElementChild instanceof HTMLElement ? node.firstElementChild : null;
       const view = box.ownerDocument.defaultView;
       if (list && view) {

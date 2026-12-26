@@ -150,7 +150,6 @@ import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMP
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
-import { meshDaemonOf, readsMachineList, waitMeshPlace } from "./cloud-journey-asleep.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
@@ -4541,7 +4540,7 @@ const FACTS_READ_MS = 10_000;
 export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$(free -m | awk '/^Mem:/{print $2}') disk_mib=$(df -BM --output=size / | tail -1 | tr -dc 0-9)";
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
-export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "asleep in the machine list", "deleted machine leaves the machine list"] as const;
+export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
 export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, KEEP_WARM_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
@@ -7895,12 +7894,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const installApi = new Api(backend.api, activeInstall.team ?? team);
     installApi.bearer = activeInstall.token;
     installApi.expiresAt = expiresAtMs(activeInstall.expiresAt);
-    let meshDaemon: string | null = null;
-    const meshList = async () => {
-      const r = await installApi.raw("GET", "/v1/mesh/sessions", undefined, 15_000);
-      if (r.status !== 200) throw new Error(`GET /v1/mesh/sessions: HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
-      return r.body;
-    };
     installApi.remint = async () => {
       const ch = await http("POST", `${backend.api}/v1/auth/challenge`, installChallengeParams(install.user, install.id, installApi.team), {});
       if (ch.status !== 200) throw new Error(`install token re-mint: challenge HTTP ${ch.status} ${short(ch.body)}`);
@@ -10337,22 +10330,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     } else J.skip("paused after idle", idleDefault || idlePauseS > 0 ? "--skip pause" : "--idle-pause SECONDS|default is not set");
     if (!only.has("pause")) {
-      // The machine's own daemon in the mesh hub's list, which a computer reads to tell a paused machine from a deleted
-      // one (cloud-journey-asleep.ts). On staging only; record only: nothing after these steps needs them.
-      const onStaging = readsMachineList(backend.name);
-      const host = onStaging ? (await exec("hostname").catch(() => null))?.stdout.trim() : undefined;
-      const listed = onStaging ? await meshList().catch((e) => String((e as Error)?.message ?? e).slice(0, 200)) : "read on staging only";
-      meshDaemon = host && typeof listed !== "string" ? meshDaemonOf(listed, host) : null;
-      if (!meshDaemon) J.skip("asleep in the machine list", typeof listed === "string" ? listed : "the machine's daemon is not in the hub's list");
       await J.step("pause", async () => {
         await api.op("cloud.machine.pause", { machine: created.id }, `${tag}-pause`);
         const m = await waitMachine(api, created.id, (x) => x.status === "paused", 180_000);
         return { value: m, detail: `status ${m.status}` };
       });
-      if (meshDaemon) await J.step("asleep in the machine list", async () => {
-        const w = await waitMeshPlace(meshList, meshDaemon!, "asleep", 90_000, { never: "gone" });
-        return { value: null, detail: `asleep ${Math.round(w.ms / 1000)} s after the pause, never missing (${w.reads} reads)` };
-      }).catch(() => undefined);
       await J.step("resume", async () => {
         await api.op("cloud.machine.start", { machine: created.id }, `${tag}-start`);
         const m = await waitMachine(api, created.id, (x) => x.status === "running", 180_000);
@@ -10412,10 +10394,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const m = await waitMachine(api, created.id, (x) => x.status === "deleted" || x.status === "deleting", 120_000, true).catch(() => null);
         return { value: null, detail: `${created.id} ${m?.status ?? "gone"}` };
       });
-      if (meshDaemon) await J.step("deleted machine leaves the machine list", async () => {
-        const w = await waitMeshPlace(meshList, meshDaemon!, "gone", 90_000);
-        return { value: null, detail: `in neither list ${Math.round(w.ms / 1000)} s after the delete (${w.reads} reads)` };
-      }).catch(() => undefined);
     }
     }
   } catch (error) {

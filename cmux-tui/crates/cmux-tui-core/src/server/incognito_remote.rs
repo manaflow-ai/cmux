@@ -41,7 +41,6 @@ use serde_json::json;
 use crate::Mux;
 use crate::panic_free::RecoverPoison;
 use crate::resource::ResourceOperation;
-use crate::server::cmd_subscribe::Judged;
 
 /// Commands that never act on the Mac's current workspace when they name no
 /// target: reads of the whole session, the connection's own settings, and
@@ -920,31 +919,6 @@ impl EventFilter {
         self.hidden.prune_reply(value);
         false
     }
-
-    /// Which of the sidebar document's changed rows (`batch`, server/sidebar_doc_follow.rs) go to
-    /// `client`: the ones that name a hidden object are left out. While the hidden workspaces
-    /// cannot be read no row is judged, so none is sent and none is lost. One batch holds the rows of every workspace that
-    /// changed since the last, so it is judged row by row, and nothing is learned from it: a row
-    /// says its type in `resource`, which would hide each later row of that type.
-    pub(super) fn judge_rows(&mut self, mux: &Mux, client: u64, batch: &mut Value) -> Judged {
-        if !is_remote_device(mux, client) {
-            return Judged::Send;
-        }
-        self.hidden.absorb(hidden(mux));
-        if self.hidden.all {
-            return Judged::Unread;
-        }
-        if let Some(rows) = batch.get_mut("changes").and_then(Value::as_array_mut)
-            && !rows.is_empty()
-        {
-            rows.retain(|row| !self.hidden.hides_event(row) && !holds_an_ephemeral_id(row));
-            if rows.is_empty() {
-                return Judged::Nothing;
-            }
-        }
-        self.hidden.prune_reply(batch);
-        Judged::Send
-    }
 }
 
 /// Whether an event names, anywhere, the public id of a workspace that was
@@ -960,25 +934,59 @@ fn names_an_ephemeral_workspace(value: &Value) -> bool {
     }
 }
 
-/// Whether a sidebar row holds, in any field, the public id of a workspace that was ever
-/// ephemeral or its item's id: one closed since the row was read is in no [`Hidden`] any more.
-fn holds_an_ephemeral_id(value: &Value) -> bool {
-    match value {
-        Value::String(text) => {
-            let workspace = text
-                .strip_prefix(ITEM_PREFIX)
-                .and_then(|rest| rest.rsplit_once("_ws_"))
-                .map(|(_, id)| format!("ws_{id}"));
-            crate::state::store::was_ephemeral(workspace.as_deref().unwrap_or(text))
+impl Hidden {
+    /// Learn every id a hidden event names: its target fields, and inside
+    /// its `entity` every `id` too (the workspace's, its screens', panes'
+    /// and groups').
+    fn learn(&mut self, value: &Value, entity: bool) {
+        let Value::Object(object) = value else {
+            if let Value::Array(values) = value {
+                values.iter().for_each(|value| self.learn(value, entity));
+            }
+            return;
+        };
+        for (key, value) in object {
+            // A workspace's `group` is its sidebar group, shared with
+            // normal workspaces: never learned (tab and screen groups are,
+            // by their `id`).
+            let family = key_family(key);
+            let target =
+                (family.is_some() && family != Some("group")) || (entity && key.as_str() == "id");
+            if target {
+                self.learn_ids(key, value);
+            }
+            // A hidden live group's saved record stays hidden.
+            if matches!(key.as_str(), "saved_id" | "saved")
+                && let Value::String(saved) = value
+            {
+                crate::state::store::note_incognito_saved(saved);
+                self.saved.insert(saved.clone());
+            }
+            if matches!(value, Value::Object(_) | Value::Array(_)) {
+                self.learn(value, entity || key == "entity");
+            }
         }
-        Value::Array(values) => values.iter().any(holds_an_ephemeral_id),
-        Value::Object(object) => object.values().any(holds_an_ephemeral_id),
-        _ => false,
+    }
+
+    fn learn_ids(&mut self, key: &str, value: &Value) {
+        match value {
+            Value::Number(number) => {
+                if let Some(number) = number.as_u64() {
+                    if key_family(key) == Some("split") {
+                        self.splits.insert(number);
+                    } else {
+                        self.numbers.insert(number);
+                    }
+                }
+            }
+            Value::String(text) => {
+                self.names.insert(text.clone());
+            }
+            Value::Array(values) => values.iter().for_each(|value| self.learn_ids(key, value)),
+            _ => {}
+        }
     }
 }
-
-#[path = "incognito_learn.rs"]
-mod learn;
 
 #[path = "incognito_stream.rs"]
 mod stream;

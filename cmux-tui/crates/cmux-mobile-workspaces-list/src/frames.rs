@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::diff::{self, IndexPath, StructureChange};
-use crate::plan::{FxHashMap, Plan, PlanRow, RowKey, RowKind};
+use crate::plan::{Plan, RowKey};
 
 /// A plan with its index, built once off the main thread.
 #[derive(Debug, Default)]
@@ -74,7 +74,7 @@ struct State {
     /// The newest plan with its batch against `shown`, waiting for a frame.
     ready: Option<(Arc<Indexed>, StructureChange)>,
     /// Rows whose value changed since `shown`.
-    values: FxHashMap<RowKey, Touched>,
+    values: HashMap<RowKey, Touched>,
 }
 
 /// The frame mailbox. Any thread prepares; the main thread takes.
@@ -91,7 +91,7 @@ impl Default for Frames {
 
 impl Frames {
     pub fn new(shown: Arc<Indexed>) -> Self {
-        Frames { state: Mutex::new(State { shown, ready: None, values: FxHashMap::default() }) }
+        Frames { state: Mutex::new(State { shown, ready: None, values: HashMap::new() }) }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -196,7 +196,7 @@ impl Frames {
             // A row the batch inserts (out of a deleted section, or into an
             // inserted one with its section) gets a fresh cell already.
             if structure.inserted_sections.contains(&at.section)
-                || structure.inserted_items.binary_search(&at).is_ok()
+                || structure.inserted_items.contains(&at)
             {
                 continue;
             }
@@ -217,58 +217,14 @@ impl Frames {
     }
 }
 
-#[inline]
-fn same_arc_str(a: &Arc<str>, b: &Arc<str>) -> bool {
-    Arc::ptr_eq(a, b) || a == b
-}
-
-#[inline]
-fn same_plan_row(a: &PlanRow, b: &PlanRow) -> bool {
-    if a.key != b.key || a.depth != b.depth || !same_arc_str(&a.id, &b.id) {
-        return false;
-    }
-    match (&a.kind, &b.kind) {
-        (RowKind::Title { section: x }, RowKind::Title { section: y }) => x == y,
-        (
-            RowKind::Workspace { mac: ma, workspace: wa },
-            RowKind::Workspace { mac: mb, workspace: wb },
-        ) => same_arc_str(ma, mb) && same_arc_str(wa, wb),
-        (
-            RowKind::GroupHeader { mac: ma, group: ga, name: na, folded: fa, members: ca },
-            RowKind::GroupHeader { mac: mb, group: gb, name: nb, folded: fb, members: cb },
-        ) => {
-            fa == fb
-                && ca == cb
-                && same_arc_str(ma, mb)
-                && same_arc_str(ga, gb)
-                && same_arc_str(na, nb)
-        }
-        _ => false,
-    }
-}
-
 /// Rows on both sides whose plan entry changed (a group header's fold or
 /// count, a row's depth): they redraw in place.
 fn changed_rows(shown: &Indexed, latest: &Indexed) -> Vec<RowKey> {
     let mut out = Vec::new();
-    let unique_shown = shown.index.len() == shown.plan.row_count();
-    for (s, section) in latest.plan.sections.iter().enumerate() {
-        let shown_rows = if unique_shown {
-            shown.plan.sections.get(s).map(|sec| sec.rows.as_slice())
-        } else {
-            None
-        };
-        for (i, row) in section.rows.iter().enumerate() {
-            if let Some(old) = shown_rows.and_then(|rows| rows.get(i))
-                && old.key == row.key
-            {
-                if !same_plan_row(old, row) {
-                    out.push(row.key);
-                }
-                continue;
-            }
+    for section in &latest.plan.sections {
+        for row in &section.rows {
             if let Some(&at) = shown.index.get(&row.key)
-                && shown.plan.row(at).is_some_and(|old| !same_plan_row(old, row))
+                && shown.plan.row(at).is_some_and(|old| old != row)
             {
                 out.push(row.key);
             }

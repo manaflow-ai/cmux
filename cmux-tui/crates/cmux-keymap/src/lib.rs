@@ -129,18 +129,11 @@ impl Mods {
 
     /// A modifier name of the keybindings.json stroke syntax (and its common aliases).
     pub fn with_name(mut self, name: &str) -> Option<Self> {
-        match name.len() {
-            3 if name.eq_ignore_ascii_case("cmd") => self.cmd = true,
-            3 if name.eq_ignore_ascii_case("alt") || name.eq_ignore_ascii_case("opt") => {
-                self.alt = true;
-            }
-            4 if name.eq_ignore_ascii_case("ctrl") => self.ctrl = true,
-            4 if name.eq_ignore_ascii_case("meta") => self.cmd = true,
-            5 if name.eq_ignore_ascii_case("shift") => self.shift = true,
-            5 if name.eq_ignore_ascii_case("super") => self.cmd = true,
-            6 if name.eq_ignore_ascii_case("option") => self.alt = true,
-            7 if name.eq_ignore_ascii_case("command") => self.cmd = true,
-            7 if name.eq_ignore_ascii_case("control") => self.ctrl = true,
+        match name.to_ascii_lowercase().as_str() {
+            "cmd" | "command" | "meta" | "super" => self.cmd = true,
+            "ctrl" | "control" => self.ctrl = true,
+            "alt" | "opt" | "option" => self.alt = true,
+            "shift" => self.shift = true,
             _ => return None,
         }
         Some(self)
@@ -211,19 +204,7 @@ impl ListCommand {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        match id {
-            "list.next" => Some(ListCommand::Next),
-            "list.previous" => Some(ListCommand::Previous),
-            "list.first" => Some(ListCommand::First),
-            "list.last" => Some(ListCommand::Last),
-            "list.pageDown" => Some(ListCommand::PageDown),
-            "list.pageUp" => Some(ListCommand::PageUp),
-            "list.open" => Some(ListCommand::Open),
-            "list.back" => Some(ListCommand::Back),
-            "list.search" => Some(ListCommand::Search),
-            "list.leave" => Some(ListCommand::Leave),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|c| c.id() == id)
     }
 
     /// The command's index in key-styles.json's `commands`.

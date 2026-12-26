@@ -109,34 +109,6 @@ import Testing
         DensityTokens.$scoped.withValue(scoped) { #expect(read() == "\(scoped.id) 2") }
     }
 
-    /// A value first read in a scoped density still follows the app's density once it is read outside the scope. The
-    /// scoped read never reads `densityTokens`, so the registration it armed does not watch it.
-    @Test func aDensityChangeAfterAScopedReadIsSeen() {
-        let design = DesignSettings.shared, saved = design.densityTokens
-        defer { design.densityTokens = saved }
-        let others = DensityPreset.allCases.map(\.tokens).filter { $0.id != saved.id }
-        let memo = TokenMemo<String>()
-        let read = { memo.value { Metrics.tokens.id } }
-        DensityTokens.$scoped.withValue(others[0]) { #expect(read() == others[0].id) }
-        #expect(read() == saved.id)
-        design.densityTokens = others[1]
-        #expect(read() == others[1].id, "kept \(read()) after the app's density changed")
-    }
-
-    /// Only a change of scope arms a registration again; reads in the same scope keep the one they have.
-    @Test func onlyAChangeOfScopeArmsAgain() {
-        let app = DesignSettings.shared.densityTokens
-        let scoped = DensityPreset.allCases.map(\.tokens).first { $0.id != app.id }!
-        let memo = TokenMemo<String>()
-        let read = { memo.value { Metrics.tokens.id } }
-        for _ in 0..<10 { #expect(read() == app.id) }
-        #expect(memo.computes == 1 && memo.armings == 1)
-        DensityTokens.$scoped.withValue(scoped) { for _ in 0..<10 { #expect(read() == scoped.id) } }
-        #expect(memo.computes == 2 && memo.armings == 2)
-        for _ in 0..<10 { #expect(read() == app.id) }
-        #expect(memo.computes == 3 && memo.armings == 3)
-    }
-
     @Test func aScopedDensityIsNeverKept() {
         let memo = TokenMemo<String>()
         #expect(memo.value { Metrics.tokens.id } == DesignSettings.shared.densityTokens.id)

@@ -1,4 +1,4 @@
-public import CmuxNextBrowser; public import CmuxNextWakeups
+public import CmuxNextBrowser
 import CmuxNextBrowserImport
 public import CmuxNextCloud
 import CmuxNextCompat

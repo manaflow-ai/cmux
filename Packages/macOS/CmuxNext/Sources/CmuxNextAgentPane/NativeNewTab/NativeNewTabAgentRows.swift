@@ -51,129 +51,37 @@ public nonisolated struct NativeNewTabSources: Sendable, Equatable {
     /// The chats whose title `query` finds: a prefix or a word's start, or for 3+ letters anywhere;
     /// newest first within a tier.
     func chatRows(_ query: String) -> [AgentPaneDeviceChat] {
-        let trimmed = NativeNewTabText.trimWhitespacesAndNewlines(query)
-        guard !trimmed.isEmpty, !chats.isEmpty else { return [] }
-        return chatRows(needle: NativeNewTabNeedle(trimmedQuery: trimmed), index: nil)
-    }
-
-    /// Pre-folded top-K chat ranking with dynamic `minScore` and timestamp pruning.
-    func chatRows(needle: NativeNewTabNeedle, index: NativeNewTabIndex?) -> [AgentPaneDeviceChat] {
-        guard !needle.isEmpty, !chats.isEmpty else { return [] }
-        let cap = Self.maximumChats
-        var top: [(chat: AgentPaneDeviceChat, score: Int)] = []
-        top.reserveCapacity(cap)
-
-        @inline(__always)
-        func insertCandidate(_ chat: AgentPaneDeviceChat, score: Int) {
-            guard score > 0 else { return }
-            let count = top.count
-            if count == cap {
-                let last = top[cap - 1]
-                if score < last.score || (score == last.score && chat.updatedAt <= last.chat.updatedAt) {
-                    return
-                }
-            }
-            var pos = count
-            while pos > 0 {
-                let prev = top[pos - 1]
-                if score > prev.score || (score == prev.score && chat.updatedAt > prev.chat.updatedAt) {
-                    pos -= 1
-                } else {
-                    break
-                }
-            }
-            if count < cap {
-                top.insert((chat, score), at: pos)
-            } else {
-                top.removeLast()
-                top.insert((chat, score), at: pos)
-            }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return [] }
+        let scored = chats.compactMap { chat -> (chat: AgentPaneDeviceChat, score: Int)? in
+            let score = NativeNewTabRanker.score(needle, [chat.title])
+            return score > 0 ? (chat, score) : nil
         }
-
-        if let index, needle.isSafeASCII {
-            index.bytes.withUnsafeBufferPointer { hayBuf in
-                needle.asciiBytes.withUnsafeBufferPointer { nBuf in
-                    guard let nBase = nBuf.baseAddress else { return }
-                    let nLen = needle.charCount
-                    let firstByte = needle.firstByte
-                    let allowSub = needle.allowSubstring
-                    let hayBase = hayBuf.baseAddress
-
-                    for i in chats.indices {
-                        let chat = chats[i]
-                        var minScore = 1
-                        if top.count == cap {
-                            let worst = top[cap - 1]
-                            if worst.score == 3 && chat.updatedAt <= worst.chat.updatedAt { continue }
-                            minScore = chat.updatedAt > worst.chat.updatedAt ? worst.score : (worst.score + 1)
-                            if minScore > 3 { continue }
-                        }
-                        let s = index.scoreSpan(index.chatTitles[i], needle: needle, nBase: nBase, nLen: nLen,
-                                                firstByte: firstByte, allowSub: allowSub, hayBuf: hayBase, minScore: minScore)
-                        if s >= minScore { insertCandidate(chat, score: s) }
-                    }
-                }
-            }
-        } else {
-            for chat in chats {
-                guard let title = chat.title else { continue }
-                var minScore = 1
-                if top.count == cap {
-                    let worst = top[cap - 1]
-                    if worst.score == 3 && chat.updatedAt <= worst.chat.updatedAt { continue }
-                    minScore = chat.updatedAt > worst.chat.updatedAt ? worst.score : (worst.score + 1)
-                    if minScore > 3 { continue }
-                }
-                let s = NativeNewTabText.matchScore(needle, in: title, minScore: minScore)
-                if s >= minScore { insertCandidate(chat, score: s) }
-            }
-        }
-
-        return top.map(\.chat)
+        return scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.chat.updatedAt > $1.chat.updatedAt }
+            .prefix(Self.maximumChats).map(\.chat)
     }
 
     /// The agent starts `query` asks for, and whether it named an agent by its whole name with a
     /// folder's whole name or a path (then its starts lead, above Ask).
     func startRows(_ query: String) -> (rows: [NativeNewTabStart], named: Bool) {
-        let text = NativeNewTabText.trimWhitespacesAndNewlines(query)
-        guard !text.isEmpty, !agents.isEmpty else { return ([], false) }
-        return startRows(trimmed: text, needle: nil, index: nil)
-    }
-
-    func startRows(trimmed text: String, needle: NativeNewTabNeedle?, index: NativeNewTabIndex?) -> (rows: [NativeNewTabStart], named: Bool) {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !agents.isEmpty, let intent = intent(text) else { return ([], false) }
-        let found = matches(intent.path, prefoldedPathNeedle: intent.path == text ? needle : nil, index: index)
+        let found = matches(intent.path)
         guard let best = found.first else { return ([], false) }
         var rows: [NativeNewTabStart] = []
-        rows.reserveCapacity(Self.maximumStarts)
+        let start = { (agent: Agent, folder: String) in NativeNewTabStart(harness: agent.id, agent: agent.name, folder: folder) }
         if intent.named {
-            outer: for folder in found {
-                for agent in intent.agents {
-                    rows.append(NativeNewTabStart(harness: agent.id, agent: agent.name, folder: folder))
-                    if rows.count == Self.maximumStarts { break outer }
-                }
-            }
+            for folder in found { for agent in intent.agents { rows.append(start(agent, folder)) } }
         } else if let lead = intent.agents.first {
-            rows.append(NativeNewTabStart(harness: lead.id, agent: lead.name, folder: best))
-            for agent in intent.agents.dropFirst() {
-                if rows.count == Self.maximumStarts { break }
-                rows.append(NativeNewTabStart(harness: agent.id, agent: agent.name, folder: best))
-            }
-            for folder in found.dropFirst() {
-                if rows.count == Self.maximumStarts { break }
-                rows.append(NativeNewTabStart(harness: lead.id, agent: lead.name, folder: folder))
-            }
+            rows.append(start(lead, best))
+            for agent in intent.agents.dropFirst() { rows.append(start(agent, best)) }
+            for folder in found.dropFirst() { rows.append(start(lead, folder)) }
         }
         // A word after the agent's name leads only as a folder's whole name: "claude tests" may be a
         // one-word prompt, so its starts list under Ask.
-        let whole: Bool
-        if intent.path.isEmpty || Self.isPath(intent.path) {
-            whole = true
-        } else {
-            let wordNeedle = (intent.path == text ? needle : nil) ?? NativeNewTabNeedle(trimmedQuery: intent.path)
-            whole = found.contains { NativeNewTabText.basenameEquals(wordNeedle, inPath: $0) }
-        }
-        return (rows, intent.named && whole)
+        let word = intent.path.isEmpty || Self.isPath(intent.path) ? nil : intent.path.lowercased()
+        let whole = word.map { word in found.contains { Self.name(of: $0).lowercased() == word } } ?? true
+        return (Array(rows.prefix(Self.maximumStarts)), intent.named && whole)
     }
 
     private struct Intent {
@@ -182,87 +90,75 @@ public nonisolated struct NativeNewTabSources: Sendable, Equatable {
         var named: Bool
     }
 
-    private func defaultOrderedAgents() -> [Agent] {
-        guard let defaultAgent, let idx = agents.firstIndex(where: { $0.id == defaultAgent }) else { return agents }
-        if idx == 0 { return agents }
-        var out: [Agent] = []
-        out.reserveCapacity(agents.count)
-        out.append(agents[idx])
-        for i in agents.indices where i != idx { out.append(agents[i]) }
-        return out
-    }
-
     /// "codex ~/fun/cmux", "claude code in cmux", "~/fun" or "cmux": the agents and the folder text;
     /// nil when the text is a prompt.
     private func intent(_ text: String) -> Intent? {
+        let defaultFirst = agents.first { $0.id == defaultAgent }.map { first in [first] + agents.filter { $0 != first } } ?? agents
         if Self.isPath(text) {
-            guard !NativeNewTabText.containsWhitespace(text) else { return nil }
+            guard !text.contains(where: \.isWhitespace) else { return nil }
             // "/model" is a slash command being typed, not a folder under /.
             if text.hasPrefix("/"), text != "/", !text.dropFirst().contains("/") { return nil }
-            return Intent(agents: defaultOrderedAgents(), path: text, named: false)
+            return Intent(agents: defaultFirst, path: text, named: false)
         }
         let folded = text.lowercased()
         let whole = agents.first { agent in
             let name = agent.name.lowercased()
             return name.contains(" ") && (folded == name || folded.hasPrefix(name + " "))
         }
-        let word: Substring = if let whole {
-            text.prefix(whole.name.count)
-        } else {
-            text.prefix { !$0.isWhitespace }
-        }
+        let word = whole.map { String(text.prefix($0.name.count)) } ?? String(text.prefix { !$0.isWhitespace })
         let named: (agents: [Agent], exact: Bool) = whole.map { ([$0], true) } ?? agentsNamed(word)
         guard !named.agents.isEmpty else {
             // One word that may name a folder ("cmux"): the default agent there.
-            guard defaultAgent != nil,
-                  let first = agents.first(where: { $0.id == defaultAgent }) ?? agents.first,
-                  !NativeNewTabText.containsWhitespace(text),
+            guard let first = defaultFirst.first, defaultAgent != nil, !text.contains(where: \.isWhitespace),
                   text.count >= Self.minimumWord else { return nil }
             return Intent(agents: [first], path: text, named: false)
         }
-        var rest = NativeNewTabText.trimWhitespaces(text.dropFirst(word.count))
-        if Self.isASCIIInKeyword(rest) {
-            rest = ""
-        } else if Self.hasASCIIInPrefix(rest), rest.count > 3 {
-            rest = NativeNewTabText.trimWhitespaces(rest.dropFirst(3))
+        var rest = text.dropFirst(word.count).trimmingCharacters(in: .whitespaces)
+        if rest.lowercased() == "in" { rest = "" } else if rest.lowercased().hasPrefix("in "), rest.count > 3 {
+            rest = rest.dropFirst(3).trimmingCharacters(in: .whitespaces)
         }
         // The rest is a folder (a path or one word), else the text is a prompt to the agent.
-        if !rest.isEmpty, NativeNewTabText.containsWhitespace(rest) || (!Self.isPath(rest) && rest.count < Self.minimumWord) {
-            return nil
-        }
+        if !rest.isEmpty, rest.contains(where: \.isWhitespace) || (!Self.isPath(rest) && rest.count < Self.minimumWord) { return nil }
         return Intent(agents: named.agents, path: rest, named: named.exact)
     }
 
-    @inline(__always)
-    private static func isASCIIInKeyword(_ text: String) -> Bool {
-        text.utf8.count == 2 && text.utf8.withContiguousStorageIfAvailable { buf in
-            NativeNewTabText.asciiLower(buf[0]) == 0x69 && NativeNewTabText.asciiLower(buf[1]) == 0x6E
-        } ?? (text.lowercased() == "in")
-    }
-
-    @inline(__always)
-    private static func hasASCIIInPrefix(_ text: String) -> Bool {
-        text.utf8.count >= 3 && text.utf8.withContiguousStorageIfAvailable { buf in
-            NativeNewTabText.asciiLower(buf[0]) == 0x69 && NativeNewTabText.asciiLower(buf[1]) == 0x6E && buf[2] == 0x20
-        } ?? text.lowercased().hasPrefix("in ")
-    }
-
     /// The agents `word` names: its id or its name's first word exactly (exact), else as a prefix.
-    private func agentsNamed(_ word: Substring) -> (agents: [Agent], exact: Bool) {
+    private func agentsNamed(_ word: String) -> (agents: [Agent], exact: Bool) {
         let needle = word.lowercased()
         guard needle.count >= Self.minimumWord else { return ([], false) }
-        var exact: [Agent] = []
-        var prefix: [Agent] = []
-        for agent in agents {
-            let idLower = agent.id.lowercased()
-            let firstWord = agent.name.lowercased().split(separator: " ").first.map(String.init) ?? ""
-            if idLower == needle || firstWord == needle {
-                exact.append(agent)
-            } else if exact.isEmpty && (idLower.hasPrefix(needle) || firstWord.hasPrefix(needle)) {
-                prefix.append(agent)
+        let first = { (agent: Agent) in agent.name.lowercased().split(separator: " ").first.map(String.init) ?? "" }
+        let exact = agents.filter { $0.id.lowercased() == needle || first($0) == needle }
+        if !exact.isEmpty { return (exact, true) }
+        return (agents.filter { $0.id.lowercased().hasPrefix(needle) || first($0).hasPrefix(needle) }, false)
+    }
+
+    /// The known folders `path` finds, best first: for a path, the folders under it (itself first);
+    /// for a word, those whose name starts with it, then those with a word of it; empty, the recent ones.
+    private func matches(_ path: String) -> [String] {
+        let known = folders.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }.filter { $0 != home }
+        guard !path.isEmpty else { return Array(Self.unique(known).prefix(Self.maximumStarts)) }
+        var scored: [(folder: String, score: Int)] = []
+        if Self.isPath(path) {
+            let full = Self.expand(path, home: home).lowercased()
+            let bare = full.count > 1 && full.hasSuffix("/") ? String(full.dropLast()) : full
+            for folder in known {
+                let hay = folder.lowercased()
+                if hay == bare { scored.append((folder, 3)) } else if hay.hasPrefix(full) { scored.append((folder, 2)) }
+            }
+        } else {
+            let needle = path.lowercased()
+            for folder in known {
+                let score = NativeNewTabRanker.score(needle, [Self.name(of: folder)])
+                if score >= 2 { scored.append((folder, score)) }
             }
         }
-        return exact.isEmpty ? (prefix, false) : (exact, true)
+        let ranked = scored.enumerated().sorted { $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset }
+        return Array(Self.unique(ranked.map(\.element.folder)).prefix(Self.maximumStarts))
+    }
+
+    private static func unique(_ folders: [String]) -> [String] {
+        var seen = Set<String>()
+        return folders.filter { seen.insert($0).inserted }
     }
 
     static func isPath(_ text: String) -> Bool { text == "~" || text.hasPrefix("~/") || text.hasPrefix("/") }

@@ -30,40 +30,25 @@ use crate::{Mux, MuxEvent};
 /// `identify` lists it.
 pub(crate) const SIDEBAR_DOC_DELTAS_CAPABILITY: &str = "sidebar-doc-deltas-v1";
 
-/// What a client's filter says of a batch of changed rows.
-pub(in crate::server) enum Judged {
-    /// The rows left in it are sent.
-    Send,
-    /// None of its rows is for this client.
-    Nothing,
-    /// The filter could not read what it judges by, so it says nothing of any row: they are
-    /// judged again with the next change.
-    Unread,
-}
-
 /// What one subscription was last told of the document.
-pub(in crate::server) struct Follower {
+pub(super) struct Follower {
     /// The `(registry id, epoch)` of the document's write and the document, none before it exists.
     held: Option<((String, String), Doc)>,
-    /// The revision the client was last sent rows up to: behind `held` after a change of which it
-    /// was sent nothing, so its next rows follow the revision it holds.
-    told: Option<u64>,
 }
 
 impl Follower {
     /// The follower of a subscription that starts now: a `sidebar.get` the client reads after its
     /// `subscribe` is this document or a later one.
-    pub(in crate::server) fn start(mux: &Mux) -> Self {
+    pub(super) fn start(mux: &Mux) -> Self {
         let held = mux
             .read_registry_state(|connection| store::read_if_written(connection, None))
             .unwrap_or_default();
-        let told = held.as_ref().map(|(_, doc): &(_, Doc)| doc.revision);
-        Self { held, told }
+        Self { held }
     }
 
     /// Whether the document is read again before `event` is written: the events a client read
     /// `sidebar.get` again on (a tree, layout or personal change, a terminal's end).
-    pub(in crate::server) fn triggers(event: &MuxEvent) -> bool {
+    pub(super) fn triggers(event: &MuxEvent) -> bool {
         matches!(
             event,
             MuxEvent::PersonalChanged { .. }
@@ -79,12 +64,7 @@ impl Follower {
     /// The `sidebar-doc-changed` event for what was written since this subscription was last
     /// told, if anything was. The registry lock is held for two `meta` reads when nothing was, and
     /// for a copy of the document when something was; the rows are compared after it is released.
-    /// `judge` takes out the rows this client is not sent.
-    pub(in crate::server) fn changed(
-        &mut self,
-        mux: &Mux,
-        judge: impl FnOnce(&mut Value) -> Judged,
-    ) -> Option<Value> {
+    pub(super) fn changed(&mut self, mux: &Mux) -> Option<Value> {
         let key = self.held.as_ref().map(|(key, _)| key);
         let (key, doc) = mux
             .read_registry_state(|connection| store::read_if_written(connection, key))
@@ -95,29 +75,16 @@ impl Follower {
             // changed no row and no revision (a rewrite of the same rows) says nothing.
             Some(((registry, _), before)) if *registry == key.0 => {
                 let changes = reduce::diff(before, &doc);
-                (before.revision != doc.revision || !changes.is_empty())
-                    .then(|| sidebar_doc_changed_json(self.told, doc.revision, &changes))
+                (before.revision != doc.revision || !changes.is_empty()).then(|| {
+                    sidebar_doc_changed_json(Some(before.revision), doc.revision, &changes)
+                })
             }
             // No document held, or another registry's: nothing to compare with. The revision alone
             // makes a client that holds any other read the document again.
             _ => Some(sidebar_doc_changed_json(None, doc.revision, &reduce::Changes::default())),
         };
-        let revision = doc.revision;
-        let Some(mut event) = event else {
-            self.held = Some((key, doc));
-            return None;
-        };
-        let judged = judge(&mut event);
-        if matches!(judged, Judged::Unread) {
-            // `held` stays: the next comparison has these rows again.
-            return None;
-        }
         self.held = Some((key, doc));
-        if matches!(judged, Judged::Nothing) {
-            return None;
-        }
-        self.told = Some(revision);
-        Some(event)
+        event
     }
 }
 

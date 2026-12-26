@@ -115,16 +115,12 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             fitting(name, MAX_NAME_BYTES - 128)
         })
         .collect();
-    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+    let mut counts: HashMap<String, usize> = HashMap::new();
     for name in &names {
-        *counts.entry(name.as_str()).or_default() += 1;
+        *counts.entry(name.clone()).or_default() += 1;
     }
-    let duplicated: Vec<bool> = names
-        .iter()
-        .map(|name| counts.get(name.as_str()).is_some_and(|&count| count > 1))
-        .collect();
-    for ((name, clue), is_dup) in names.iter_mut().zip(clues).zip(duplicated) {
-        if is_dup
+    for (name, clue) in names.iter_mut().zip(clues) {
+        if counts.get(name.as_str()).is_some_and(|count| *count > 1)
             && clue.custom.is_none()
             && let Some(branch) = clue.branch.as_ref().filter(|branch| *branch != name)
         {
@@ -132,9 +128,7 @@ pub fn names(clues: &[Clues]) -> Vec<String> {
             name.push_str(branch);
         }
         // Cut before numbering, with room for ` <n>`, so a number always tells two apart.
-        if name.len() > MAX_NAME_BYTES - NUMBER_ROOM {
-            *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
-        }
+        *name = fitting(name, MAX_NAME_BYTES - NUMBER_ROOM);
     }
     let mut used: HashSet<String> = HashSet::new();
     let mut next: HashMap<String, usize> = HashMap::new();
@@ -162,11 +156,10 @@ pub fn fitting(name: &str, bytes: usize) -> String {
     if name.len() <= bytes {
         return name.to_string();
     }
-    let mut end = bytes;
-    while end > 0 && !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    name.get(..end).unwrap_or("").to_string()
+    name.char_indices()
+        .take_while(|(index, character)| index + character.len_utf8() <= bytes)
+        .map(|(_, character)| character)
+        .collect()
 }
 
 /// The workspace's identity across classic saves: `stableId`, else

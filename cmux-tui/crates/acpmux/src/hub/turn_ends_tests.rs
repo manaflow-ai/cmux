@@ -55,28 +55,6 @@ fn turn_ends_name_a_failure_by_a_fixed_word_only() {
     }
 }
 
-/// A refused start has no turn, so it needs its own count.
-#[test]
-fn turn_ends_count_a_refused_start_of_another_device() {
-    let mut e = TurnEnds::new(100);
-    let refused = |reason: &str, message: &str| {
-        RpcError::internal(message).with_data(json!({ "reason": reason }))
-    };
-    e.start_refused(&refused("remote.sandbox_refused", "remote chain refused: /home/a person/x"));
-    e.start_refused(&RpcError::internal(
-        "claude did not start: agent process closed (claude): remote sandbox keeper: x",
-    ));
-    e.start_refused(&refused("remote.start_refused", "remote start refused: x"));
-    // The person's own mistakes say nothing about the build.
-    e.start_refused(&refused("remote.cwd_outside_roots", "cwd is refused"));
-    e.start_refused(&RpcError::invalid_params("unknown model"));
-    assert_eq!(
-        kinds(&e),
-        json!({"device": {"with_tokens": 0, "without_tokens": 0, "cancelled": 0,
-            "failed": {"remote.sandbox_refused": 2, "remote.start_refused": 1}}})
-    );
-}
-
 /// Every end of a turn reaches the counts through `record_last_turn`.
 #[test]
 fn turn_ends_follow_the_recorded_turns() {

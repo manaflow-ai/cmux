@@ -110,8 +110,7 @@ pub(super) fn flush_sharing(
             };
             let (summary, cell) = match ev {
                 Some(ev) if ev.remote.is_none() && ev.session_id == row.session_id => {
-                    let [_, full_cell, lean_cell] = &ev.row.cells;
-                    let cell = if lean { lean_cell } else { full_cell };
+                    let cell = &ev.row.cells[if lean { 2 } else { 1 }];
                     let summary = cell.get_or_build(|| build(ev.record.seq));
                     shared.clone_from(&summary);
                     (summary, Some(cell))

@@ -74,7 +74,7 @@ extension BrowserToolbarButtonsView {
         if button == .overflow || button == .zoom { glass.chromeStyle = .browserMore }
         let pressed = anchor as? any GlassMenuAnchorControl
         weak var focused = window.firstResponder
-        glass.onCloseReason = { [weak self, weak window, weak glass] reason in
+        glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
                 if let glass, self.openGlassMenu === glass {
                     self.openGlassMenu = nil
@@ -90,8 +90,7 @@ extension BrowserToolbarButtonsView {
                 pressed?.pressTracker = nil
                 pressed?.isMenuOpen = false
             }
-            guard reason.restoresPriorFocus, let window, let focused, window.firstResponder !== focused else { return }
-            if let key = NSApp.keyWindow, key !== window, key.parent !== window { return }
+            guard let window, let focused, window.firstResponder !== focused else { return }
             if let view = focused as? NSView, view.window !== window { return }
             FocusRoute(.person, "the toolbar menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }

@@ -81,13 +81,10 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     frame = 0;
     const reduce = reducedMotion();
     // Reads.
-    const rowNodes = shadow.querySelectorAll<HTMLElement>(ROWS);
-    const rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[] = [];
-    for (let i = 0; i < rowNodes.length; i += 1) {
-      const row = rowNodes[i]!;
+    const rows = [...shadow.querySelectorAll<HTMLElement>(ROWS)].flatMap((row) => {
       const content = row.querySelector<HTMLElement>(CONTENT);
       const text = content?.firstElementChild as HTMLElement | null | undefined;
-      if (!content || !text) continue;
+      if (!content || !text) return [];
       const span = content.clientWidth - TITLE_LEAD_PX;
       const fade = titleFade({
         // The name's box, or what overflows the section (a flattened folder's segments).
@@ -99,27 +96,21 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
         trailingPadding: TITLE_TAIL_PX,
         fadeWidth: options.fadeWidth,
       });
-      rows.push({ row, content, fade });
-    }
-    // Writes (guarded so unchanged rows do not dirty DOM attributes or trigger style recalcs).
-    for (let i = 0; i < rows.length; i += 1) {
-      const { row, content, fade } = rows[i]!;
+      return [{ row, content, fade }];
+    });
+    // Writes.
+    for (const { row, content, fade } of rows) {
       if (fade.truncated) {
-        if (!("cmuxClipped" in content.dataset)) content.dataset.cmuxClipped = "";
-        const travel = String(fade.marqueeTravel);
-        if (content.dataset.cmuxTravel !== travel) content.dataset.cmuxTravel = travel;
+        content.dataset.cmuxClipped = "";
+        content.dataset.cmuxTravel = String(fade.marqueeTravel);
       } else {
-        if ("cmuxClipped" in content.dataset) delete content.dataset.cmuxClipped;
-        if ("cmuxTravel" in content.dataset) delete content.dataset.cmuxTravel;
+        delete content.dataset.cmuxClipped;
+        delete content.dataset.cmuxTravel;
       }
       // Reduce Motion: no marquee, so the whole name is in the tooltip.
-      if (reduce && fade.truncated) {
-        const label = row.getAttribute("aria-label") ?? "";
-        if (row.title !== label) row.title = label;
-      } else if (row.hasAttribute("title")) {
-        const label = row.getAttribute("aria-label") ?? "";
-        if (row.title === label) row.removeAttribute("title");
-      }
+      const label = row.getAttribute("aria-label") ?? "";
+      if (reduce && fade.truncated) row.title = label;
+      else if (row.title === label) row.removeAttribute("title");
     }
   };
   const schedule = () => {
@@ -130,14 +121,10 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     if (!active) return;
     const { text, animation } = active;
     active = null;
-    if (!animated || isAgentMotionOff() || reducedMotion()) {
-      animation.cancel();
-      return;
-    }
     // Where the name is on screen now: a name caught mid-scroll springs back from there.
-    const shown = Number.parseFloat(getComputedStyle(text).translate) || 0;
+    const shown = animated ? Number.parseFloat(getComputedStyle(text).translate) || 0 : 0;
     animation.cancel();
-    if (Math.abs(shown) <= 0.5) return;
+    if (isAgentMotionOff() || Math.abs(shown) <= 0.5 || reducedMotion()) return;
     const { durationMs, progress } = springCurve(MOTION_SPRINGS.disappear);
     const keyframes = progress.map((value, index) => ({
       offset: index / (progress.length - 1),

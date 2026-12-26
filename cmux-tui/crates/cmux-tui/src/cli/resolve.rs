@@ -30,8 +30,7 @@ pub(super) enum Failure {
         exit: i32,
     },
     Transport(String),
-    /// The daemon refused the connection before any request ran: it is at its connection limit
-    /// ([`REFUSED`] says so to the person).
+    /// The daemon refused the connection before any request ran.
     Refused,
     /// The request belongs to the app, not the daemon: run this app action
     /// (by id) on this target instead (a browser tab's page zoom).
@@ -39,16 +38,6 @@ pub(super) enum Failure {
         action: &'static str,
         target: String,
     },
-}
-
-/// What [`Failure::Refused`] says: the one reason a daemon refuses a connection, in its own words
-/// (cmux-tui-core `server/listen.rs` `REFUSED_BUSY_LINE`).
-pub(super) const REFUSED: &str = "the session is at its connection limit";
-
-/// Whether `line` is the only one a refused connection reads. It answers no request, so it has no
-/// `id`: a reader that skips lines without its own would go on to a closed connection.
-pub(super) fn is_refusal(line: &Value) -> bool {
-    line.get("type").and_then(Value::as_str) == Some("refused")
 }
 
 /// Failure while waiting for a typed response. A refusal is a wire-level
@@ -71,7 +60,7 @@ impl Failure {
             Self::Refused => print_local_error(
                 &json!({
                     "code": "session.busy",
-                    "message": REFUSED,
+                    "message": "session is busy",
                     "details": {},
                     "retryable": true,
                 }),
@@ -766,7 +755,7 @@ pub(super) fn read_response(
         let value = read_envelope(reader, false)
             .map_err(ResponseFailure::Transport)?
             .ok_or_else(|| ResponseFailure::Transport("transport closed before response".into()))?;
-        if is_refusal(&value) {
+        if value.get("type").and_then(Value::as_str) == Some("refused") {
             return Err(ResponseFailure::Refused);
         }
         if value.get("type").and_then(Value::as_str) != Some("response") {

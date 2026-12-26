@@ -58,23 +58,15 @@ export function fileBlockKind(path: string): BlockKind {
 
 type Choices = Readonly<Partial<Record<BlockKind, boolean>>>;
 
-const KINDS: readonly BlockKind[] = ["prose", "code", "output"];
-let cachedStorage: { raw: string | null; choices: Choices } | undefined;
-
 function read(): Choices {
   try {
-    const raw = globalThis.localStorage?.getItem(KEY) ?? null;
-    if (cachedStorage && cachedStorage.raw === raw) return cachedStorage.choices;
-    const value: unknown = JSON.parse(raw ?? "{}");
+    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "{}");
+    if (!value || typeof value !== "object") return {};
     const choices: Partial<Record<BlockKind, boolean>> = {};
-    if (value && typeof value === "object") {
-      for (let i = 0; i < KINDS.length; i += 1) {
-        const kind = KINDS[i]!;
-        const choice = (value as Record<string, unknown>)[FIELD[kind]];
-        if (typeof choice === "boolean") choices[kind] = choice;
-      }
+    for (const kind of Object.keys(DEFAULTS) as BlockKind[]) {
+      const choice = (value as Record<string, unknown>)[FIELD[kind]];
+      if (typeof choice === "boolean") choices[kind] = choice;
     }
-    cachedStorage = { raw, choices };
     return choices;
   } catch {
     return {};
@@ -92,18 +84,15 @@ function current(): Choices {
   }
 }
 
-const onStorage = (event: StorageEvent) => {
-  if (event.key !== null && event.key !== KEY) return;
-  cachedStorage = undefined;
-  for (const listener of listeners) listener();
-};
-
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === KEY) listener();
+  };
+  globalThis.addEventListener?.("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
+    globalThis.removeEventListener?.("storage", onStorage);
   };
 }
 
@@ -112,12 +101,8 @@ export function setBlockWrap(kind: BlockKind, wrap: boolean) {
   fallback = { ...current(), [kind]: wrap };
   const stored: Record<string, boolean> = {};
   for (const [each, choice] of Object.entries(fallback) as [BlockKind, boolean][]) stored[FIELD[each]] = choice;
-  const raw = JSON.stringify(stored);
   try {
-    if (globalThis.localStorage) {
-      globalThis.localStorage.setItem(KEY, raw);
-      cachedStorage = { raw, choices: fallback };
-    }
+    globalThis.localStorage?.setItem(KEY, JSON.stringify(stored));
   } catch {
     // Storage off: the page's copy still holds it.
   }

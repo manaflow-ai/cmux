@@ -4,10 +4,9 @@
 //! waits for the store and shows the windows.
 
 use crate::item::{ClosedItem, Kind};
-use crate::listing::Machine;
+use crate::listing::{self, Machine};
 use crate::records;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 /// The daemon's error code for an item that is gone.
 pub const NOT_FOUND: &str = "resource.not_found";
@@ -117,10 +116,6 @@ pub fn show(kind: Kind, reopened: &Reopened) -> Option<ShowSelect> {
 /// Whether every reopened tab is in the store (the reopen watch, nxdog54): `store_tabs` are
 /// the store's tab resource ids.
 pub fn tabs_arrived(tabs: &[String], store_tabs: &[String]) -> bool {
-    if tabs.len() >= 4 && store_tabs.len() >= 16 {
-        let present: HashSet<&str> = store_tabs.iter().map(String::as_str).collect();
-        return tabs.iter().all(|tab| present.contains(tab.as_str()));
-    }
     tabs.iter().all(|tab| store_tabs.contains(tab))
 }
 
@@ -189,24 +184,11 @@ pub fn since_ms(since_seconds: f64) -> u64 {
 /// The plan of clearing every machine's closed history from `since_seconds` (None: all).
 pub fn clear(machines: &[Machine], since_seconds: Option<f64>, installs: &[String]) -> Clear {
     let since = since_seconds.map(since_ms);
-    let mut matching_windows: Vec<(u64, &str)> = Vec::new();
-    for machine in machines {
-        if !machine.serves || !machine.local {
-            continue;
-        }
-        for item in &machine.items {
-            if item.kind == Kind::Window
-                && since.is_none_or(|since| item.closed_at_ms >= since)
-                && let Some(recorded) = item.window.as_deref()
-                && let Some(win) = records::window_id_ref(recorded, installs)
-            {
-                matching_windows.push((item.closed_at_ms, win));
-            }
-        }
-    }
-    matching_windows.sort_by_key(|(closed_at_ms, _)| std::cmp::Reverse(*closed_at_ms));
-    let release_windows: Vec<String> =
-        matching_windows.into_iter().map(|(_, win)| win.to_owned()).collect();
+    let release_windows = listing::entries(machines, &[Kind::Window])
+        .into_iter()
+        .filter(|entry| since.is_none_or(|since| entry.item.closed_at_ms >= since))
+        .filter_map(|entry| records::released_window(entry.item, entry.machine.local, installs))
+        .collect();
     let serving: Vec<usize> = machines
         .iter()
         .enumerate()

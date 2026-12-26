@@ -8,7 +8,7 @@ use crate::item::ClosedItem;
 use crate::listing::{self, Machine};
 use cmux_window_rules::closed::{self, ExpectedTab, RecordedItem, ToastShow, UndoState};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The close toast's id (`CloseUndoToasts.toastID`), which the rate limit counts by.
 pub const TOAST_ID: &str = "tab-closed";
@@ -47,34 +47,9 @@ pub fn recorded_item(id: &str, item: Option<&ClosedItem>) -> RecordedItem {
 
 /// [`recorded_item`] of each id, looked up among the machines (`DaemonClosedHistory.entry`).
 pub fn recorded_items(machines: &[Machine], ids: &[String]) -> Vec<RecordedItem> {
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    if ids.len() == 1 {
-        return ids
-            .iter()
-            .map(|id| recorded_item(id, listing::entry(machines, id).map(|entry| entry.item)))
-            .collect();
-    }
-    let total: usize =
-        machines.iter().filter(|machine| machine.serves).map(|machine| machine.items.len()).sum();
-    let mut newest_by_id: HashMap<&str, &ClosedItem> = HashMap::with_capacity(total);
-    for machine in machines {
-        if !machine.serves {
-            continue;
-        }
-        for item in &machine.items {
-            newest_by_id
-                .entry(item.id.as_str())
-                .and_modify(|best| {
-                    if item.closed_at_ms > best.closed_at_ms {
-                        *best = item;
-                    }
-                })
-                .or_insert(item);
-        }
-    }
-    ids.iter().map(|id| recorded_item(id, newest_by_id.get(id.as_str()).copied())).collect()
+    ids.iter()
+        .map(|id| recorded_item(id, listing::entry(machines, id).map(|entry| entry.item)))
+        .collect()
 }
 
 /// One recent daemon item (`recentDaemonItems`).
@@ -200,12 +175,7 @@ pub fn reopen_order(items: &[String]) -> Vec<String> {
 /// The Undo of a toast that joined others: its own close first, then the ones it joined
 /// (each a list of items, newest toast last).
 pub fn joined_reopen_order(closes: &[Vec<String>]) -> Vec<String> {
-    let total: usize = closes.iter().map(Vec::len).sum();
-    let mut out = Vec::with_capacity(total);
-    for items in closes.iter().rev() {
-        out.extend(items.iter().rev().cloned());
-    }
-    out
+    closes.iter().rev().flat_map(|items| reopen_order(items)).collect()
 }
 
 /// One closing tab and its pane's tabs, by id, as a gesture reads them.
@@ -234,27 +204,18 @@ pub struct Announce {
 
 /// The announcement of closing `parts` in one gesture.
 pub fn announce(parts: &[ClosingPart]) -> Announce {
+    let tabs = parts
+        .iter()
+        .flat_map(|part| {
+            part.tabs.iter().filter_map(|tab| {
+                part.pane_tabs
+                    .iter()
+                    .position(|other| other == tab)
+                    .map(|index| ExpectedTab { id: tab.clone(), index })
+            })
+        })
+        .collect();
     let count: usize = parts.iter().map(|part| part.tabs.len()).sum();
-    let mut tabs = Vec::with_capacity(count);
-    for part in parts {
-        if part.tabs.len() >= 4 && part.pane_tabs.len() >= 8 {
-            let mut positions: HashMap<&str, usize> = HashMap::with_capacity(part.pane_tabs.len());
-            for (index, other) in part.pane_tabs.iter().enumerate() {
-                positions.entry(other.as_str()).or_insert(index);
-            }
-            for tab in &part.tabs {
-                if let Some(&index) = positions.get(tab.as_str()) {
-                    tabs.push(ExpectedTab { id: tab.clone(), index });
-                }
-            }
-        } else {
-            for tab in &part.tabs {
-                if let Some(index) = part.pane_tabs.iter().position(|other| other == tab) {
-                    tabs.push(ExpectedTab { id: tab.clone(), index });
-                }
-            }
-        }
-    }
     Announce {
         tabs,
         panes: parts.iter().filter_map(|part| part.pane.clone()).collect(),
@@ -279,8 +240,8 @@ pub fn waiting(state: &UndoState) -> Vec<Waiting> {
         .expected
         .iter()
         .map(|close| {
-            let mut panes: Vec<&str> = close.panes.iter().map(String::as_str).collect();
-            panes.sort_unstable();
+            let mut panes = close.panes.clone();
+            panes.sort();
             Waiting { pane: panes.join(","), tabs: close.tabs.len(), daemon_tabs: close.recorded }
         })
         .collect()

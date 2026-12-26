@@ -4,7 +4,7 @@
 // prompt's read receipt, Copy, Fork from here (its title and what it does), Pin, Read
 // aloud and More (the message's right-click menu), each glyph ROW_ICON px in a 24 px button. The rows show on hover or keyboard focus only,
 // with Claude's fade (conversation.css).
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { useLabelClock } from "../clock";
 import { usePaneLanguage, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -16,7 +16,6 @@ import { WaitSpinner } from "./WaitSpinner";
 import { canReadAloud, readAloud, useReadingAloud } from "./readAloud";
 import { exactTime, messageAge, nextMessageAge, messageAgeWidest } from "./relativeTime";
 import { CopyButton } from "./CopyButton";
-import { COPIED_MS } from "./copyButtonModel";
 import { copyMarkdownResult } from "../richClipboard";
 import { hasMessageMenuHost, openMessageMenu, openForkMenu, releaseMessagePopupOnUnmount } from "./messageMenu";
 import { RowReplyButton } from "./SelectionReply";
@@ -105,24 +104,7 @@ export function ForkButton({
   const t = useT();
   const { forkPending } = useContext(TurnActionsContext);
   const inFlight = useRef(false);
-  const mounted = useRef(true);
-  const resetTimer = useRef<number | undefined>(undefined);
   const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (resetTimer.current !== undefined) window.clearTimeout(resetTimer.current);
-    };
-  }, []);
-  const markDone = () => {
-    setState("done");
-    if (resetTimer.current !== undefined) window.clearTimeout(resetTimer.current);
-    resetTimer.current = window.setTimeout(() => {
-      resetTimer.current = undefined;
-      if (mounted.current) setState((current) => (current === "done" ? "idle" : current));
-    }, COPIED_MS);
-  };
   const readOnly = useTranscriptReadOnly();
   const label =
     state === "pending"
@@ -134,10 +116,6 @@ export function ForkButton({
           : t("turn.fork");
   const fork = () => {
     if (inFlight.current) return;
-    if (resetTimer.current !== undefined) {
-      window.clearTimeout(resetTimer.current);
-      resetTimer.current = undefined;
-    }
     inFlight.current = true;
     setState("pending");
     let result: unknown;
@@ -150,17 +128,17 @@ export function ForkButton({
     }
     if (!result || typeof (result as PromiseLike<unknown>).then !== "function") {
       inFlight.current = false;
-      markDone();
+      setState("done");
       return;
     }
     Promise.resolve(result).then(
       () => {
         inFlight.current = false;
-        if (mounted.current) markDone();
+        setState("done");
       },
       () => {
         inFlight.current = false;
-        if (mounted.current) setState("failed");
+        setState("failed");
       },
     );
   };

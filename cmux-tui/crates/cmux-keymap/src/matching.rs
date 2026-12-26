@@ -5,76 +5,53 @@ use crate::stroke::named_key;
 use crate::table::table;
 use crate::{KeyEvent, Mods, ShortcutLayout, Stroke};
 
-#[inline]
-fn named_code_for_mac(mac: u16) -> Option<&'static str> {
-    match mac {
-        36 => Some("Enter"),
-        53 => Some("Escape"),
-        76 => Some("NumpadEnter"),
-        116 => Some("PageUp"),
-        121 => Some("PageDown"),
-        123 => Some("ArrowLeft"),
-        124 => Some("ArrowRight"),
-        125 => Some("ArrowDown"),
-        126 => Some("ArrowUp"),
-        _ => None,
-    }
-}
-
-#[inline]
-fn named_physical_by_code(code: &str) -> Option<(&'static str, u16)> {
-    match code {
-        "Enter" => Some(("enter", 36)),
-        "NumpadEnter" => Some(("enter", 76)),
-        "Escape" => Some(("escape", 53)),
-        "PageUp" => Some(("pageup", 116)),
-        "PageDown" => Some(("pagedown", 121)),
-        "ArrowLeft" => Some(("left", 123)),
-        "ArrowRight" => Some(("right", 124)),
-        "ArrowDown" => Some(("down", 125)),
-        "ArrowUp" => Some(("up", 126)),
-        _ => None,
-    }
-}
+/// The named keys' physical keys: W3C code, stroke name, macOS kVK code. key-styles.json's
+/// `keys` table holds the character keys; these are the non-character keys a stroke can name.
+const NAMED_PHYSICAL: [(&str, &str, u16); 9] = [
+    ("Enter", "enter", 36),
+    ("NumpadEnter", "enter", 76),
+    ("Escape", "escape", 53),
+    ("PageUp", "pageup", 116),
+    ("PageDown", "pagedown", 121),
+    ("ArrowLeft", "left", 123),
+    ("ArrowRight", "right", 124),
+    ("ArrowDown", "down", 125),
+    ("ArrowUp", "up", 126),
+];
 
 /// The W3C code of a macOS virtual key code (kVK_*), from key-styles.json's `keys` and the
 /// named keys (Escape, Enter, the arrows, PageUp, PageDown).
 pub fn code_for_mac_key_code(mac: u16) -> Option<&'static str> {
-    if let Some(key) = table().find_by_mac(mac) {
+    if let Some(key) = table().keys.iter().find(|k| k.mac == mac) {
         return Some(key.code.as_str());
     }
-    named_code_for_mac(mac)
+    NAMED_PHYSICAL.iter().find(|(_, _, m)| *m == mac).map(|(code, _, _)| *code)
 }
 
 /// The macOS virtual key code of a W3C code, the inverse of [`code_for_mac_key_code`].
 pub fn mac_key_code_for_code(code: &str) -> Option<u16> {
-    if let Some(key) = table().find_by_code(code) {
+    if let Some(key) = table().keys.iter().find(|k| k.code == code) {
         return Some(key.mac);
     }
-    named_physical_by_code(code).map(|(_, mac)| mac)
+    NAMED_PHYSICAL.iter().find(|(c, _, _)| *c == code).map(|(_, _, mac)| *mac)
 }
 
 /// What the key at W3C `code` types on the US layout (`KeyZ` is `z`, `BracketLeft` is `[`).
 pub fn qwerty_char(code: &str) -> Option<&'static str> {
-    table().find_by_code(code).map(|k| k.qwerty.as_str())
+    table().keys.iter().find(|k| k.code == code).map(|k| k.qwerty.as_str())
 }
 
 /// The named key of an event: by its key name (`escape`), else by its code (`ArrowDown`).
-#[inline]
 fn event_named(event: &KeyEvent<'_>) -> Option<&'static str> {
-    let key = event.key;
-    if key.len() >= 2
-        && key.len() <= 10
-        && key.is_ascii()
-        && let Some(named) = named_key(key)
+    if event.key.chars().nth(1).is_some()
+        && let Some(named) = named_key(event.key)
     {
         return Some(named);
     }
     let code = event.code?;
-    named_physical_by_code(code).map(|(name, _)| name)
+    NAMED_PHYSICAL.iter().find(|(c, _, _)| *c == code).map(|(_, name, _)| *name)
 }
 
-#[inline]
 fn is_dead_or_non_ascii(key: &str) -> bool {
     key.is_empty() || key == "Dead" || !key.is_ascii()
 }
@@ -89,78 +66,33 @@ pub const CANDIDATES_MAX: usize = 3;
 pub struct Candidate {
     pub mods: Mods,
     bytes: [u8; CANDIDATE_KEY_MAX],
-    len: u8,
+    len: usize,
 }
 
 impl Candidate {
-    const EMPTY: Candidate =
-        Candidate { mods: Mods::NONE, bytes: [0u8; CANDIDATE_KEY_MAX], len: 0 };
-
-    #[inline]
-    pub(crate) fn from_ascii_byte(mods: Mods, byte: u8) -> Self {
-        let mut bytes = [0u8; CANDIDATE_KEY_MAX];
-        if let Some(slot) = bytes.first_mut() {
-            *slot = byte;
-        }
-        Candidate { mods, bytes, len: 1 }
-    }
-
-    #[inline]
-    pub(crate) fn from_exact_bytes(mods: Mods, src: &[u8]) -> Option<Self> {
-        if src.is_empty() || src.len() > CANDIDATE_KEY_MAX {
-            return None;
-        }
-        let len = u8::try_from(src.len()).ok()?;
-        let mut bytes = [0u8; CANDIDATE_KEY_MAX];
-        if let Some(dst) = bytes.get_mut(..src.len()) {
-            dst.copy_from_slice(src);
-        }
-        Some(Candidate { mods, bytes, len })
-    }
-
-    #[inline]
     fn new(mods: Mods, key: &str) -> Option<Self> {
-        let key_bytes = key.as_bytes();
-        if key_bytes.len() == 1
-            && let Some(&b) = key_bytes.first()
-        {
-            return Some(Self::from_ascii_byte(mods, b.to_ascii_lowercase()));
-        }
-        if key_bytes.is_empty() || key_bytes.len() > CANDIDATE_KEY_MAX {
+        if key.is_empty() || key.len() > CANDIDATE_KEY_MAX {
             return None;
         }
-        let len = u8::try_from(key_bytes.len()).ok()?;
         let mut bytes = [0u8; CANDIDATE_KEY_MAX];
-        for (dst, &src) in bytes.iter_mut().zip(key_bytes) {
+        for (dst, src) in bytes.iter_mut().zip(key.bytes()) {
             *dst = src.to_ascii_lowercase();
         }
-        Some(Candidate { mods, bytes, len })
+        Some(Candidate { mods, bytes, len: key.len() })
     }
 
     /// The key, lowercase (ASCII letters lowered; other characters as typed).
     pub fn key(&self) -> &str {
-        std::str::from_utf8(self.key_bytes()).unwrap_or("")
+        self.bytes.get(..self.len).and_then(|b| std::str::from_utf8(b).ok()).unwrap_or("")
     }
 
     /// The key's UTF-8 bytes.
-    #[inline]
     pub fn key_bytes(&self) -> &[u8] {
-        self.bytes.get(..usize::from(self.len)).unwrap_or(&[])
+        self.bytes.get(..self.len).unwrap_or(&[])
     }
 
-    /// Copies the candidate's zero-padded key bytes into a 16-byte NUL-terminated buffer.
-    #[inline]
-    pub(crate) fn copy_nul_terminated(&self) -> [u8; 16] {
-        let mut out = [0u8; 16];
-        if let Some(dst) = out.get_mut(..CANDIDATE_KEY_MAX) {
-            dst.copy_from_slice(&self.bytes);
-        }
-        out
-    }
-
-    #[inline]
     pub fn matches(&self, stroke: &Stroke) -> bool {
-        self.mods == stroke.mods && self.key_bytes() == stroke.key.as_bytes()
+        self.mods == stroke.mods && self.key() == stroke.key
     }
 
     pub fn to_stroke(&self) -> Stroke {
@@ -169,67 +101,40 @@ impl Candidate {
 }
 
 /// The candidates of one key-down, in priority order, without duplicates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Candidates {
-    items: [Candidate; CANDIDATES_MAX],
-    len: u8,
-}
-
-impl Default for Candidates {
-    #[inline]
-    fn default() -> Self {
-        Candidates { items: [Candidate::EMPTY; CANDIDATES_MAX], len: 0 }
-    }
+    items: [Option<Candidate>; CANDIDATES_MAX],
 }
 
 impl Candidates {
-    #[inline]
     fn push(&mut self, candidate: Option<Candidate>) {
         let Some(candidate) = candidate else { return };
-        let used = usize::from(self.len);
-        if self.as_slice().contains(&candidate) {
-            return;
+        for slot in &mut self.items {
+            match slot {
+                Some(existing) if *existing == candidate => return,
+                Some(_) => {}
+                None => {
+                    *slot = Some(candidate);
+                    return;
+                }
+            }
         }
-        if let Some(slot) = self.items.get_mut(used) {
-            *slot = candidate;
-            self.len = self.len.saturating_add(1);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn as_slice(&self) -> &[Candidate] {
-        self.items.get(..usize::from(self.len)).unwrap_or(&[])
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Candidate> {
-        self.as_slice().iter()
+        self.items.iter().flatten()
     }
 
     pub fn len(&self) -> usize {
-        usize::from(self.len)
+        self.iter().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.items.iter().all(Option::is_none)
     }
 
-    #[inline]
     pub fn contains(&self, stroke: &Stroke) -> bool {
-        self.as_slice().iter().any(|c| c.matches(stroke))
-    }
-
-    #[inline]
-    pub(crate) fn contains_candidate(&self, target: &Candidate) -> bool {
-        self.as_slice().contains(target)
-    }
-
-    #[inline]
-    pub(crate) fn mods_mask(&self) -> u16 {
-        let mut mask = 0u16;
-        for c in self.as_slice() {
-            mask |= 1u16.wrapping_shl(c.mods.bits());
-        }
-        mask
+        self.iter().any(|c| c.matches(stroke))
     }
 }
 
@@ -246,7 +151,7 @@ impl Candidates {
 pub fn key_candidates(layout: ShortcutLayout, event: &KeyEvent<'_>) -> Candidates {
     let mut out = Candidates::default();
     if let Some(named) = event_named(event) {
-        out.push(Candidate::from_exact_bytes(event.mods, named.as_bytes()));
+        out.push(Candidate::new(event.mods, named));
         return out;
     }
     if layout == ShortcutLayout::QwertyPositions
@@ -263,15 +168,14 @@ pub fn key_candidates(layout: ShortcutLayout, event: &KeyEvent<'_>) -> Candidate
     out.push(typed.and_then(|key| Candidate::new(event.mods, key)));
     if let Some(digit) = event.code.and_then(|c| c.strip_prefix("Digit"))
         && digit.len() == 1
-        && let Some(&b) = digit.as_bytes().first()
-        && b.is_ascii_digit()
+        && digit.bytes().all(|b| b.is_ascii_digit())
     {
-        out.push(Some(Candidate::from_ascii_byte(event.mods, b)));
+        out.push(Candidate::new(event.mods, digit));
     }
     if event.mods.shift
         && let Some(shifted) = event.shifted_key
         && shifted.is_ascii()
-        && !shifted.bytes().any(|b| b.is_ascii_alphabetic())
+        && !shifted.chars().any(char::is_alphabetic)
     {
         out.push(Candidate::new(event.mods.without_shift(), shifted));
     }

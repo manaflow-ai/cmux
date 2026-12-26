@@ -357,14 +357,10 @@ pub(super) async fn create(
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
         priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };
-    let started = match &admitted {
-        Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await,
-        None => heap(|| hub.new_session_with_id(req, fixed_id)).await,
+    let s = match &admitted {
+        Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await?,
+        None => heap(|| hub.new_session_with_id(req, fixed_id)).await?,
     };
-    if remote_start && let Err(error) = &started {
-        hub.count_refused_start(error);
-    }
-    let s = started?;
     // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
     conn.note_created(&s.id);
     hub.start_tags_and_roles(&s, meta, &start_roles);

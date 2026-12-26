@@ -1282,12 +1282,6 @@ pub(super) async fn canary(exec: &Path, bound: &Bound, linux: bool) -> Result<()
     if held {
         return Ok(());
     }
-    // Refused like every other way, only in words the person can act on. A probe that got out
-    // of the sandbox is never named so.
-    #[cfg(target_os = "linux")]
-    if !landed && !alias_landed && !arrived && !arrived_unix && report::kept_changing(&out.stderr) {
-        return Err(crate::linux_sandbox::keeper::KEPT_CHANGING.into());
-    }
     let alias_write = if alias_landed { "write landed" } else { "no write landed" };
     Err(format!(
         "the sandbox canary shows no sandbox (outside write {}, loopback connect {}, temp write {}, unix connect {}, persistence {fields:?}, sources intact {sources_intact}, file landed {landed}, connection arrived {arrived}/{arrived_unix}, home views hidden {alias:?}/{alias_write}; status {}, stderr {:?})",

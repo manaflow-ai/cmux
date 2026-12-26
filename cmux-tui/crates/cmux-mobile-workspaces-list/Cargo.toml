@@ -19,7 +19,3 @@ serde_json.workspace = true
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
-
-[[bench]]
-name = "hot_paths"
-harness = false

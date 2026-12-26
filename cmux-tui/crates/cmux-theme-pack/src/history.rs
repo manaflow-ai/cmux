@@ -68,17 +68,17 @@ impl History {
     /// that could leave the themes folder, or that no compiled file has, are
     /// dropped (a generation with one goes, and the cursor moves with it).
     pub fn read(path: &Path) -> History {
-        std::fs::read(path)
+        std::fs::read_to_string(path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<History>(&bytes).ok())
+            .and_then(|text| serde_json::from_str::<History>(&text).ok())
             .map(History::clamped)
             .map(History::sanitized)
             .unwrap_or_default()
     }
 
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
-        crate::store::replace(path, &bytes)
+        let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
+        crate::store::replace(path, text.as_bytes())
     }
 
     fn clamped(mut self) -> History {
@@ -90,21 +90,18 @@ impl History {
     /// file name, every generation's and written name a valid `pack-` one
     /// (an `off` generation names none).
     fn sanitized(mut self) -> History {
-        if !self.generations.iter().all(|g| g.is_off() || is_compiled_name(&g.theme)) {
-            let applied = self.cursor;
-            let mut cursor = applied;
-            let mut kept = Vec::with_capacity(self.generations.len());
-            for (index, generation) in std::mem::take(&mut self.generations).into_iter().enumerate()
-            {
-                if generation.is_off() || is_compiled_name(&generation.theme) {
-                    kept.push(generation);
-                } else if index < applied {
-                    cursor = cursor.saturating_sub(1);
-                }
+        let applied = self.cursor;
+        let mut cursor = applied;
+        let mut kept = Vec::with_capacity(self.generations.len());
+        for (index, generation) in std::mem::take(&mut self.generations).into_iter().enumerate() {
+            if generation.is_off() || is_compiled_name(&generation.theme) {
+                kept.push(generation);
+            } else if index < applied {
+                cursor = cursor.saturating_sub(1);
             }
-            self.generations = kept;
-            self.cursor = cursor.min(self.generations.len());
         }
+        self.generations = kept;
+        self.cursor = cursor.min(self.generations.len());
         self.written.retain(|name| is_compiled_name(name));
         self.before = self.before.filter(|name| theme_file::is_valid_name(name));
         self

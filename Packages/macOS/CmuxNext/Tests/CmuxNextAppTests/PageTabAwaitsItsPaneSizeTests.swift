@@ -64,9 +64,7 @@ import Testing
                              backing: .buffered, defer: false)
         let window = NSWindow(contentRect: NSRect(x: -4_000, y: -2_000, width: 732, height: 900), styleMask: [.titled],
                               backing: .buffered, defer: false)
-        first.isReleasedWhenClosed = false
-        window.isReleasedWhenClosed = false
-        for made in [first, window] { made.orderFrontRegardless() }
+        for made in [first, window] { made.isReleasedWhenClosed = false; made.orderFrontRegardless() }
         defer { page.close(); first.close(); window.close() }
         let frames = Frames()
         page.drawn.frameWait = { size, done in frames.asked.append((size, done)) }

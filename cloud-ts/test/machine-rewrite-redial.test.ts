@@ -69,27 +69,16 @@ test("a same-identity boot-file rewrite redials a link from before the pause, no
 }, 30_000);
 
 /** The agent with a wall clock the test can set forward, as a host does after it woke the machine from disk. */
-const settable = (env: Record<string, string> = {}) => {
+const settable = () => {
   const dir = mkdtempSync(join(tmpdir(), "clock-set-"));
   const hellos: number[] = [];
-  const said: { op: string; reqId?: string; stdout?: string }[] = [];
-  let link: { send(s: string): unknown } | undefined;
-  const keys: (string | null)[] = [];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: (req, srv) => {
-      if (srv.upgrade(req)) return;
-      if (new URL(req.url).pathname === "/model/v1/messages") keys.push(req.headers.get("authorization"));
-      return new Response("ok");
-    },
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("no", { status: 400 })),
     websocket: {
       message: (ws, m) => {
-        if (typeof m !== "string") return;
-        const msg = JSON.parse(m);
-        said.push(msg);
-        if (msg.op !== "hello") return;
-        link = ws;
+        if (typeof m !== "string" || JSON.parse(m).op !== "hello") return;
         hellos.push(performance.now());
         ws.send(JSON.stringify({ op: "link.seq", seq: null }));
       },
@@ -97,8 +86,8 @@ const settable = (env: Record<string, string> = {}) => {
   });
   mkdirSync(join(dir, "boot"), { recursive: true });
   const bootFile = join(dir, "boot", "boot.json");
-  const boot = (more: object = {}) => {
-    writeFileSync(join(dir, "boot.next"), JSON.stringify({ machineId: "m_cs", token: "tok", controlUrl: `ws://127.0.0.1:${server.port}/v1/machine`, t0: 1, ...more }));
+  const boot = () => {
+    writeFileSync(join(dir, "boot.next"), JSON.stringify({ machineId: "m_cs", token: "tok", controlUrl: `ws://127.0.0.1:${server.port}/v1/machine`, t0: 1 }));
     renameSync(join(dir, "boot.next"), bootFile);
   };
   boot();
@@ -107,7 +96,7 @@ const settable = (env: Record<string, string> = {}) => {
   const clock = join(dir, "clock.ts");
   writeFileSync(clock, `import { readFileSync } from "node:fs"; const now = Date.now.bind(Date); Date.now = () => now() + Number(readFileSync(${JSON.stringify(ahead)}, "utf8") || 0);`);
   const proc = Bun.spawn(["bun", "--preload", clock, MAIN], {
-    env: { ...process.env, BUN_OPTIONS: "", CLOUD_TS_LOCAL: "1", CLOUD_TS_BOOT_FILE: bootFile, CLOUD_TS_HOME: join(dir, "home"), CLOUD_TS_PAUSING_MARK: join(dir, "pausing"), CLOUD_TS_WARM: "", CLOUD_TS_INSTANCE_PROBE: "", ...env },
+    env: { ...process.env, BUN_OPTIONS: "", CLOUD_TS_LOCAL: "1", CLOUD_TS_BOOT_FILE: bootFile, CLOUD_TS_HOME: join(dir, "home"), CLOUD_TS_PAUSING_MARK: join(dir, "pausing"), CLOUD_TS_WARM: "", CLOUD_TS_INSTANCE_PROBE: "" },
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -116,8 +105,7 @@ const settable = (env: Record<string, string> = {}) => {
     while (hellos.length < n && performance.now() < end) await Bun.sleep(10);
     return hellos.length;
   };
-  const address = (path: string) => `ws://127.0.0.1:${server.port}${path}`;
-  return { hellos, said, keys, address, tell: (m: object) => link!.send(JSON.stringify(m)), proc, boot, until, setAhead: (ms: number) => writeFileSync(ahead, String(ms)), stop: () => (proc.kill(9), server.stop(true)) };
+  return { hellos, proc, boot, until, setAhead: (ms: number) => writeFileSync(ahead, String(ms)), stop: () => (proc.kill(9), server.stop(true)) };
 };
 
 test("the clock set forward just after a wake keeps the wake's link, also when the boot file is written then", async () => {
@@ -151,64 +139,3 @@ test("a clock that jumps on a link no pause was announced for is still a wake: t
     a.stop();
   }
 }, 30_000);
-
-/** Woken from a pause it was told of, and linked again: where the host writes the boot file. */
-const woken = async (a = settable()) => {
-  expect(await a.until(1)).toBe(1);
-  await Bun.sleep(300);
-  a.proc.kill("SIGUSR1"); // a pause is next: the link closes
-  await Bun.sleep(200);
-  a.proc.kill("SIGSTOP");
-  await Bun.sleep(900);
-  a.proc.kill("SIGCONT");
-  expect(await a.until(2)).toBe(2);
-  return a;
-};
-
-for (const relay of ["1", "0"])
-  test(`a wake's boot file with only a new key keeps the wake's link, and the next model request has the new key (${relay === "1" ? "through the relay" : "from the environment"})`, async () => {
-    const a = settable({ CLOUD_TS_MODEL_PROXY: relay });
-    const route = (key: string) => ({ env: { ANTHROPIC_BASE_URL: a.address("/model").replace("ws:", "http:"), ANTHROPIC_AUTH_TOKEN: key } });
-    /** A process on the machine asks the model route, as a harness started now would. */
-    const ask = async (reqId: string) => {
-      const js = "await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', { method: 'POST', headers: { authorization: 'Bearer ' + process.env.ANTHROPIC_AUTH_TOKEN } })";
-      a.tell({ op: "exec", reqId, cmd: ["bun", "-e", js] });
-      const end = performance.now() + 5_000;
-      while (!a.said.some((m) => m.reqId === reqId) && performance.now() < end) await Bun.sleep(10);
-      return a.keys.at(-1);
-    };
-    try {
-      expect(await a.until(1)).toBe(1);
-      a.boot(route("one"));
-      await Bun.sleep(500);
-      expect(await ask("r1")).toBe("Bearer one");
-      const before = a.hellos.length;
-      a.proc.kill("SIGUSR1");
-      await Bun.sleep(200);
-      a.proc.kill("SIGSTOP");
-      await Bun.sleep(900);
-      a.proc.kill("SIGCONT");
-      expect(await a.until(before + 1)).toBe(before + 1); // the wake's link
-      a.boot(route("two"));
-      await Bun.sleep(1_500);
-      expect(a.hellos.length).toBe(before + 1);
-      expect(await ask("r2")).toBe("Bearer two");
-    } finally {
-      a.stop();
-    }
-  }, 30_000);
-
-for (const [what, more] of [
-  ["machine", { machineId: "m_other" }],
-  ["token", { token: "tok2" }],
-  ["address", { controlUrl: "" }],
-] as const)
-  test(`a wake's boot file with another ${what} dials again, as before`, async () => {
-    const a = await woken();
-    try {
-      a.boot({ ...more, ...(what === "address" ? { controlUrl: a.address("/v1/other") } : {}), env: { WAKE_KEY: "new" } });
-      expect(await a.until(3, 5_000)).toBe(3);
-    } finally {
-      a.stop();
-    }
-  }, 30_000);

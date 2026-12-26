@@ -8,8 +8,7 @@ import Testing
 /// panel on the press; the press's drags and release go to the page's window, never the panel's
 /// rows. The host follows that press: the release on a row picks it, a quick release with no
 /// move is a click (the popup stays), and a release dragged off every row closes it.
-@MainActor @Suite(.serialized, .closesItsWindows, .enabled("no screen: the popup opens on its window's screen") { await TestScreen.testsRun })
-struct NativePopupPressReleaseTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct NativePopupPressReleaseTests {
     private let center = NotificationCenter()
 
     private struct Popup {

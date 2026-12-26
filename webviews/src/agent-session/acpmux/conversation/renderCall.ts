@@ -181,26 +181,15 @@ function buildRenderCall(
 
 /// The id `cmux mcp`'s render returns for a page (cmux-tui render_tool.rs `render_id`): `r`, FNV-1a 32
 /// of its UTF-8 bytes in 8 hex digits, then its byte length in hex.
-export const MAX_RENDER_IDS = 256;
-const utf8Encoder = new TextEncoder();
-
 export function renderId(html: string): string {
   let id = ids.get(html);
-  if (id) {
-    ids.delete(html);
-    ids.set(html, id);
-    return id;
-  }
-  const bytes = utf8Encoder.encode(html);
+  if (id) return id;
+  const bytes = new TextEncoder().encode(html);
   let hash = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i += 1) hash = Math.imul(hash ^ bytes[i]!, 0x01000193) >>> 0;
+  for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
   id = `r${hash.toString(16).padStart(8, "0")}${bytes.length.toString(16)}`;
-  // A page's id is read on every snapshot: evict least recently used instead of clearing the whole cache.
-  while (ids.size >= MAX_RENDER_IDS) {
-    const oldest = ids.keys().next().value;
-    if (oldest === undefined) break;
-    ids.delete(oldest);
-  }
+  // A page's id is read on every snapshot: a bounded cache, not a growing one.
+  if (ids.size >= 256) ids.clear();
   ids.set(html, id);
   return id;
 }

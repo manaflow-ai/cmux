@@ -11,7 +11,6 @@
 //! well formed; [`Url`] splits one as RFC 3986 (and `URLComponents`) does.
 
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 
 // MARK: Addresses
 
@@ -81,8 +80,7 @@ impl<'a> Url<'a> {
 
     /// Whether the scheme is http or https.
     pub fn is_web(&self) -> bool {
-        self.scheme
-            .is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
+        matches!(self.scheme_lowercased().as_deref(), Some("http" | "https"))
     }
 
     /// The query's items as `URLComponents.queryItems` reads them: split on
@@ -105,11 +103,8 @@ impl<'a> Url<'a> {
     }
 }
 
-fn percent_decode_cow(text: &str) -> Cow<'_, str> {
+fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
-    if !bytes.contains(&b'%') {
-        return Cow::Borrowed(text);
-    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
@@ -125,11 +120,7 @@ fn percent_decode_cow(text: &str) -> Cow<'_, str> {
         out.push(byte);
         at += 1;
     }
-    Cow::Owned(String::from_utf8_lossy(&out).into_owned())
-}
-
-fn percent_decode(text: &str) -> String {
-    percent_decode_cow(text).into_owned()
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 // MARK: Engines
@@ -162,16 +153,10 @@ impl DefaultEngine {
 /// The engine a request names (`cef`, `chromium`, `chrome`, `webkit`,
 /// `safari`, any case), None when it names none.
 pub fn requested_engine(requested: Option<&str>) -> Option<Engine> {
-    let text = requested?;
-    if text.eq_ignore_ascii_case("cef")
-        || text.eq_ignore_ascii_case("chromium")
-        || text.eq_ignore_ascii_case("chrome")
-    {
-        Some(Engine::Cef)
-    } else if text.eq_ignore_ascii_case("webkit") || text.eq_ignore_ascii_case("safari") {
-        Some(Engine::Webkit)
-    } else {
-        None
+    match requested?.to_lowercase().as_str() {
+        "cef" | "chromium" | "chrome" => Some(Engine::Cef),
+        "webkit" | "safari" => Some(Engine::Webkit),
+        _ => None,
     }
 }
 
@@ -364,11 +349,10 @@ pub fn first_match<'a>(
     profile: Option<&str>,
 ) -> Option<&'a Candidate> {
     let profile = profile.unwrap_or(DEFAULT_PROFILE);
-    let target = Url::split(url);
     candidates.iter().find(|tab| {
         tab.profile == profile
             && tab.engine.as_deref().unwrap_or("webkit") == engine
-            && tab.shown.as_deref().is_some_and(|shown| same_page_urls(&Url::split(shown), &target))
+            && tab.shown.as_deref().is_some_and(|shown| same_page(shown, url))
     })
 }
 
@@ -378,57 +362,40 @@ pub fn navigates(shown: Option<&str>, url: &str) -> bool {
     shown.and_then(|shown| Url::split(shown).fragment) != Url::split(url).fragment
 }
 
-fn eq_ignore_case(a: &str, b: &str) -> bool {
-    if a.is_ascii() && b.is_ascii() {
-        a.eq_ignore_ascii_case(b)
-    } else {
-        a.to_lowercase() == b.to_lowercase()
-    }
+/// Whether two addresses are the same page: scheme and host compare
+/// case-insensitively, a trailing slash and the fragment are ignored.
+pub fn same_page(a: &str, b: &str) -> bool {
+    page_key(a) == page_key(b)
 }
 
-fn normalized_page_path<'a>(url: &Url<'a>, has_authority: bool) -> &'a str {
-    let mut path = url.path;
-    if has_authority && path.is_empty() {
-        path = "/";
+fn page_key(text: &str) -> String {
+    let url = Url::split(text);
+    let mut key = String::new();
+    if let Some(scheme) = url.scheme {
+        key.push_str(&scheme.to_lowercase());
+        key.push(':');
     }
-    // When `path` ends with ASCII `'/'`, `path.len() > 1` iff `path.chars().count() > 1`.
-    if path.len() > 1
+    let mut path = url.path;
+    if let Some((user, host, port)) = url.authority_parts() {
+        key.push_str("//");
+        key.push_str(user);
+        key.push_str(&host.to_lowercase());
+        key.push_str(port);
+        if path.is_empty() {
+            path = "/";
+        }
+    }
+    if path.chars().count() > 1
         && let Some(trimmed) = path.strip_suffix('/')
     {
         path = trimmed;
     }
-    path
-}
-
-fn same_page_urls(a: &Url<'_>, b: &Url<'_>) -> bool {
-    if a.query != b.query {
-        return false;
+    key.push_str(path);
+    if let Some(query) = url.query {
+        key.push('?');
+        key.push_str(query);
     }
-    let scheme_eq = match (a.scheme, b.scheme) {
-        (Some(sa), Some(sb)) => eq_ignore_case(sa, sb),
-        (None, None) => true,
-        _ => false,
-    };
-    if !scheme_eq {
-        return false;
-    }
-    let auth_a = a.authority_parts();
-    let auth_b = b.authority_parts();
-    let auth_eq = match (auth_a, auth_b) {
-        (Some((ua, ha, pa)), Some((ub, hb, pb))) => ua == ub && pa == pb && eq_ignore_case(ha, hb),
-        (None, None) => true,
-        _ => false,
-    };
-    if !auth_eq {
-        return false;
-    }
-    normalized_page_path(a, auth_a.is_some()) == normalized_page_path(b, auth_b.is_some())
-}
-
-/// Whether two addresses are the same page: scheme and host compare
-/// case-insensitively, a trailing slash and the fragment are ignored.
-pub fn same_page(a: &str, b: &str) -> bool {
-    same_page_urls(&Url::split(a), &Url::split(b))
+    key
 }
 
 // MARK: Machine browser record
@@ -442,50 +409,29 @@ pub struct MachineRecord {
     pub initial_url: Option<String>,
 }
 
-fn machine_record_of(url: &Url<'_>) -> Option<MachineRecord> {
-    if !url.scheme.is_some_and(|s| s.eq_ignore_ascii_case("cmux"))
-        || !url.host().is_some_and(|h| h.eq_ignore_ascii_case("remote-browser"))
-    {
-        return None;
-    }
-    let query = url.query?;
-    if query.is_empty() {
-        return None;
-    }
-    let mut machine: Option<Cow<'_, str>> = None;
-    let mut initial_url: Option<Cow<'_, str>> = None;
-    for item in query.split('&') {
-        let (raw_name, raw_value) = match item.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (item, None),
-        };
-        let name = percent_decode_cow(raw_name);
-        if name == "address" {
-            return None;
-        }
-        if name == "machine" && machine.is_none() {
-            if let Some(value) = raw_value {
-                machine = Some(percent_decode_cow(value));
-            }
-        } else if name == "url"
-            && initial_url.is_none()
-            && let Some(value) = raw_value
-        {
-            initial_url = Some(percent_decode_cow(value));
-        }
-    }
-    let machine = machine?;
-    if machine.is_empty() {
-        return None;
-    }
-    let initial_url = initial_url.filter(|value| Url::split(value).is_web()).map(Cow::into_owned);
-    Some(MachineRecord { machine: machine.into_owned(), initial_url })
-}
-
 /// The record `text` names, None when it is none (the loopback `?address=`
 /// record is another record).
 pub fn machine_record(text: &str) -> Option<MachineRecord> {
-    machine_record_of(&Url::split(text))
+    let url = Url::split(text);
+    if url.scheme_lowercased().as_deref() != Some("cmux")
+        || url.host().map(str::to_lowercase).as_deref() != Some("remote-browser")
+    {
+        return None;
+    }
+    let items = url.query_items()?;
+    if items.iter().any(|(name, _)| name == "address") {
+        return None;
+    }
+    let machine = items.iter().find(|(name, _)| name == "machine")?.1.clone()?;
+    if machine.is_empty() {
+        return None;
+    }
+    let initial_url = items
+        .iter()
+        .find(|(name, _)| name == "url")
+        .and_then(|(_, value)| value.clone())
+        .filter(|value| Url::split(value).is_web());
+    Some(MachineRecord { machine, initial_url })
 }
 
 /// The record in `text` when it names `machine`, the machine whose tree holds the tab.
@@ -497,16 +443,10 @@ pub fn owned_record(text: Option<&str>, machine: &str) -> Option<MachineRecord> 
 
 /// A page cmux draws itself: `cmux://` (but a machine's browser record) and `cmux-page://`.
 pub fn is_cmux_page(text: &str) -> bool {
-    let url = Url::split(text);
-    let Some(scheme) = url.scheme else {
-        return false;
-    };
-    if scheme.eq_ignore_ascii_case("cmux-page") {
-        true
-    } else if scheme.eq_ignore_ascii_case("cmux") {
-        machine_record_of(&url).is_none()
-    } else {
-        false
+    match Url::split(text).scheme_lowercased().as_deref() {
+        Some("cmux-page") => true,
+        Some("cmux") => machine_record(text).is_none(),
+        _ => false,
     }
 }
 

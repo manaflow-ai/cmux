@@ -84,19 +84,7 @@ export function useBesideStack(
     if (!dock || !view) return;
     // Read once per stack: an arm changes with a reload (the gallery's arm, the debug key).
     const arm = experimentArm(dockBand);
-    const querySurfaces = () =>
-      Array.from(dock.querySelectorAll<HTMLElement>(`:scope > .acpmux-running-tray, .acpmux-composer-box`));
-    let cachedSurfaces: HTMLElement[] = [];
-    let cachedAsks: HTMLElement | null = null;
-    let observedAsks: HTMLElement | null = null;
-    let partsReady = false;
-    const getAsks = (): HTMLElement | null => {
-      if (partsReady && (!cachedAsks || (cachedAsks.isConnected && cachedAsks.parentElement === dock))) {
-        return cachedAsks;
-      }
-      cachedAsks = dock.querySelector<HTMLElement>(ASKS);
-      return cachedAsks;
-    };
+    const surfaces = () => dock.querySelectorAll<HTMLElement>(`:scope > .acpmux-running-tray, .acpmux-composer-box`);
     let lastSeeThrough: boolean | undefined;
     const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
     const paint = () => {
@@ -107,23 +95,8 @@ export function useBesideStack(
       let cardStyle: CSSStyleDeclaration | undefined;
       const placed: Parameters<typeof besideMask>[0][number][] = [];
       if (over) {
-        let needsQuery = !partsReady;
-        if (!needsQuery) {
-          let hasComposer = false;
-          for (let i = 0; i < cachedSurfaces.length; i += 1) {
-            const s = cachedSurfaces[i]!;
-            if (!s.isConnected) {
-              needsQuery = true;
-              break;
-            }
-            if (s.classList.contains("acpmux-composer-box")) hasComposer = true;
-          }
-          if (!hasComposer) needsQuery = true;
-        }
-        const list = needsQuery ? (cachedSurfaces = querySurfaces()) : cachedSurfaces;
-        for (let i = 0; i < list.length; i += 1) {
-          const surface = list[i]!;
-          if (!surface.isConnected || surface.classList.contains(ghostClass)) continue;
+        for (const surface of surfaces()) {
+          if (surface.classList.contains(ghostClass)) continue;
           const rect = surface.getBoundingClientRect();
           const style = getComputedStyle(surface);
           const isCard = surface.classList.contains("acpmux-composer-box");
@@ -140,7 +113,12 @@ export function useBesideStack(
         }
       }
       const seeThrough = experimentSwitchOn(SEE_THROUGH_DOCK);
-      const asks = over && seeThrough ? getAsks() : null;
+      // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
+      if (seeThrough !== lastSeeThrough) {
+        lastSeeThrough = seeThrough;
+        dock.toggleAttribute("data-see-through", seeThrough);
+      }
+      const asks = over && seeThrough ? dock.querySelector<HTMLElement>(ASKS) : null;
       let band: ReturnType<typeof bandMask>;
       if (asks) {
         const area = asks.getBoundingClientRect();
@@ -172,21 +150,15 @@ export function useBesideStack(
           box.width,
         );
       }
-      const notices = over && seeThrough ? dock.querySelectorAll<HTMLElement>(DOCK_NOTICE) : null;
+      const notices = over && seeThrough ? [...dock.querySelectorAll<HTMLElement>(DOCK_NOTICE)] : [];
       let noticeMask: ReturnType<typeof bandMask>;
-      if (notices) {
-        for (let i = 0; i < notices.length; i += 1) {
-          const notice = notices[i]!;
-          const area = notice.getBoundingClientRect();
-          const holes = drawn(notice, box);
-          noticeMask = joinMasks(
-            noticeMask,
-            bandMask(
-              { top: area.top - box.top, bottom: Math.min(area.bottom, box.bottom) - box.top, holes },
-              box.width,
-            ),
-          );
-        }
+      for (const notice of notices) {
+        const area = notice.getBoundingClientRect();
+        const holes = drawn(notice, box);
+        noticeMask = joinMasks(
+          noticeMask,
+          bandMask({ top: area.top - box.top, bottom: Math.min(area.bottom, box.bottom) - box.top, holes }, box.width),
+        );
       }
       // The rows run under the card only where its glass frosts them (a see-through window, Lens,
       // Spectrum). An opaque window's card blurs nothing (composerStates.css `--glass-backdrop: none`)
@@ -208,12 +180,6 @@ export function useBesideStack(
         joinMasks(besideMask(placed, box.width, frosts ? { arm, height: box.height } : undefined), band),
         noticeMask,
       );
-      // Apply DOM attribute & CSS variable writes after all layout reads (zero write-then-read thrash).
-      // bottomStack.css passes the pointer through the asks stack's room only while its rows show.
-      if (seeThrough !== lastSeeThrough) {
-        lastSeeThrough = seeThrough;
-        dock.toggleAttribute("data-see-through", seeThrough);
-      }
       const values = [mask?.images, mask?.sizes, mask?.positions];
       for (let at = 0; at < VARIABLES.length; at += 1) {
         const value = values[at];
@@ -243,20 +209,12 @@ export function useBesideStack(
     // The asks stack's parts come and go inside it (an ask answered or dismissed), so its subtree's
     // children are watched as well, and each of its parts is sized.
     const observeParts = () => {
-      cachedSurfaces = querySurfaces();
-      const next = new Set<Element>(cachedSurfaces);
+      const next = new Set<Element>(surfaces());
       const asks = dock.querySelector<HTMLElement>(ASKS);
-      cachedAsks = asks;
-      partsReady = true;
       if (asks) {
         next.add(asks);
         for (const part of asks.children) next.add(part);
-        if (asks !== observedAsks) {
-          observedAsks = asks;
-          children.observe(asks, { childList: true });
-        }
-      } else {
-        observedAsks = null;
+        children.observe(asks, { childList: true });
       }
       for (const prev of observedParts) {
         if (!next.has(prev)) {
@@ -271,23 +229,13 @@ export function useBesideStack(
         }
       }
     };
-    // Consolidated attribute observer for both dock `data-card` changes (immediate paint) and
-    // ancestor attribute shifts (rAF-coalesced nextFrame), replacing two separate MutationObservers.
-    const attrObserver = new MutationObserver((records) => {
-      for (let i = 0; i < records.length; i += 1) {
-        const target = records[i]!.target;
-        if (target === dock || dock.contains(target)) {
-          paint();
-          return;
-        }
-      }
-      nextFrame();
-    });
+    // The tray's corners round as it turns into a card (`data-card`): rare, so the whole dock's.
+    const cards = new MutationObserver(paint);
     sizes.observe(dock);
     sizes.observe(view);
     observeParts();
     children.observe(dock, { childList: true });
-    attrObserver.observe(dock, { attributes: true, attributeFilter: ["data-card"], subtree: true });
+    cards.observe(dock, { attributes: true, attributeFilter: ["data-card"], subtree: true });
     // Only a surface's own motion moves it; the composer's hovers and the tray's count rolls do not.
     const settled = (event: Event) => {
       if (event.target instanceof Element && event.target.matches(SURFACE)) paint();
@@ -297,15 +245,16 @@ export function useBesideStack(
     // The asks stack scrolls inside its own height in a short pane: its parts move with no size changing.
     // Ignore composer textarea and popup scrolls inside the dock.
     const onDockScroll = (event: Event) => {
-      const asks = getAsks();
+      const asks = dock.querySelector<HTMLElement>(ASKS);
       if (asks && event.target instanceof Node && asks.contains(event.target)) nextFrame();
     };
     dock.addEventListener("scroll", onDockScroll, { capture: true, passive: true });
     // The person flips See-Through Dock in Settings: the mask follows at once.
     const unsubscribeSwitches = subscribeExperimentSwitches(nextFrame);
     // The stack's ancestors (the scroller writes its own mask variables, so it is never one here).
+    const moved = new MutationObserver(nextFrame);
     for (let node = dock.parentElement; node; node = node.parentElement)
-      if (node !== view) attrObserver.observe(node, { attributes: true });
+      if (node !== view) moved.observe(node, { attributes: true });
     const ancestorSettled = (event: Event) => {
       if (event.target instanceof Node && event.target !== dock && event.target.contains(dock)) nextFrame();
     };
@@ -316,7 +265,8 @@ export function useBesideStack(
       sizes.disconnect();
       observedParts.clear();
       children.disconnect();
-      attrObserver.disconnect();
+      cards.disconnect();
+      moved.disconnect();
       if (frame) cancelAnimationFrame(frame);
       dock.removeEventListener("animationend", settled);
       dock.removeEventListener("transitionend", settled);

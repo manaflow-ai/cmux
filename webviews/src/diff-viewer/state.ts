@@ -103,7 +103,7 @@ export type AppAction =
   | { type: "remove-comments"; ids: readonly string[] }
   | { type: "rename-item"; oldId: string; newId: string }
   | { type: "set-active-item"; itemId: string; treePath?: string }
-  | { type: "replace-comments"; comments: DiffCommentRecord[]; preserveDraft?: boolean }
+  | { type: "replace-comments"; comments: DiffCommentRecord[] }
   | { type: "set-copy-feedback"; message: string }
   | { type: "set-draft"; draft: CommentDraft | null }
   | { type: "set-file-search-open"; open: boolean }
@@ -484,15 +484,13 @@ export function reducer(state: AppState, action: AppAction): AppState {
         activeItemId: action.itemId,
         activeTreePath: action.treePath ?? state.activeTreePath,
       };
-    case "replace-comments": {
-      const draft = action.preserveDraft ? state.draft : null;
+    case "replace-comments":
       return {
         ...state,
         comments: action.comments,
-        draft,
-        items: applyCommentAnnotations(state.items, action.comments, draft),
+        draft: null,
+        items: applyCommentAnnotations(state.items, action.comments, null),
       };
-    }
     case "set-copy-feedback":
       return { ...state, copyFeedback: action.message };
     case "set-draft":

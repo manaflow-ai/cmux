@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextErrorJournal
 import CmuxNextSettings
-public import CmuxNextWakeups
+import CmuxNextWakeups
 import Foundation
 import os
 

@@ -13,7 +13,6 @@ import { FileSearchLoading } from "./FileSearchLoading";
 import { useScrollEdges } from "../../ui/scrollEdges";
 import { useKeyStyleSettings, useListKeys } from "../../ui/useListKeys";
 import { focusRoute } from "../../ui/focusRoute";
-import { scrollActiveMenuRow } from "./scrollActiveMenuRow";
 
 /// How long typing settles before the palette asks again.
 // motion-allow: a typing debounce
@@ -73,7 +72,6 @@ export function FileSearch({
     const text = query.trim();
     if (!text) {
       setState({ kind: "idle" });
-      setActive(0);
       return;
     }
     setState((current) => ({
@@ -101,10 +99,6 @@ export function FileSearch({
 
   const results = state.kind === "done" || state.kind === "searching" ? state.results : [];
   const selected = Math.min(active, Math.max(results.length - 1, 0));
-  useEffect(() => {
-    if (results.length === 0) return;
-    scrollActiveMenuRow(root.current, `${listId}-${selected}`);
-  }, [results.length, listId, selected]);
   const pick = (match: FileMatch | undefined) => {
     if (match) onPick(match.path);
   };
@@ -163,7 +157,6 @@ export function FileSearch({
     } else if (event.key === "Tab") {
       // Closing hands focus back to the prompt; Tab's own move would carry it past.
       event.preventDefault();
-      event.stopPropagation();
       onClose();
     }
   };

@@ -3,73 +3,10 @@
 //! ([`crate::store`]); immutable once built, so the main thread reads one
 //! while the next is being worked out.
 
-use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::diff::IndexPath;
-
-/// Fast non-cryptographic hasher for internal integer/key maps (`RowKey`,
-/// `SectionKey`, and interned daemon ids). Not used for untrusted user input.
-#[derive(Default)]
-pub(crate) struct FxHasher {
-    hash: u64,
-}
-
-impl FxHasher {
-    const K: u64 = 0x517c_c1b7_2722_0a95;
-
-    #[inline]
-    fn add(&mut self, word: u64) {
-        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(Self::K);
-    }
-}
-
-impl Hasher for FxHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let (chunks, rem) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            self.add(u64::from_ne_bytes(*chunk));
-        }
-        let (chunks4, rem) = rem.as_chunks::<4>();
-        for chunk in chunks4 {
-            self.add(u64::from(u32::from_ne_bytes(*chunk)));
-        }
-        for &b in rem {
-            self.add(u64::from(b));
-        }
-    }
-
-    #[inline]
-    fn write_u8(&mut self, i: u8) {
-        self.add(u64::from(i));
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.add(u64::from(i));
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.add(i);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, i: usize) {
-        self.add(i as u64);
-    }
-}
-
-pub(crate) type FxBuildHasher = BuildHasherDefault<FxHasher>;
-pub(crate) type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
-pub(crate) type FxHashSet<T> = HashSet<T, FxBuildHasher>;
 
 /// A row's stable key for the life of the store: one per row id
 /// ([`Interner`]). The list keys its cells and height cache by it.
@@ -99,24 +36,6 @@ impl SectionKind {
             SectionKind::NeedsYou => "needs",
             SectionKind::Pinned => "pinned",
             SectionKind::Workspaces => "workspaces",
-        }
-    }
-
-    #[inline]
-    pub(crate) fn section_key_str(self) -> &'static str {
-        match self {
-            SectionKind::NeedsYou => "s\u{1f}needs",
-            SectionKind::Pinned => "s\u{1f}pinned",
-            SectionKind::Workspaces => "s\u{1f}workspaces",
-        }
-    }
-
-    #[inline]
-    pub(crate) fn title_key_str(self) -> &'static str {
-        match self {
-            SectionKind::NeedsYou => "t\u{1f}needs",
-            SectionKind::Pinned => "t\u{1f}pinned",
-            SectionKind::Workspaces => "t\u{1f}workspaces",
         }
     }
 }
@@ -197,10 +116,8 @@ impl Plan {
 /// never reused, so a key the list still holds never names another row.
 #[derive(Debug, Default)]
 pub struct Interner {
-    keys: FxHashMap<Arc<str>, u64>,
+    keys: HashMap<Arc<str>, u64>,
     ids: Vec<Arc<str>>,
-    /// Reusable formatting buffer so compound lookups never allocate on hit.
-    scratch: String,
 }
 
 impl Interner {
@@ -213,69 +130,6 @@ impl Interner {
         self.ids.push(id.clone());
         self.keys.insert(id, key);
         key
-    }
-
-    /// Interns `id` and returns both its key and shared `Arc<str>` in one lookup.
-    #[inline]
-    pub(crate) fn intern(&mut self, id: &str) -> (u64, Arc<str>) {
-        if let Some(&key) = self.keys.get(id)
-            && let Some(text) = self.ids.get(key as usize)
-        {
-            return (key, text.clone());
-        }
-        let key = self.ids.len() as u64;
-        let arc: Arc<str> = Arc::from(id);
-        self.ids.push(arc.clone());
-        self.keys.insert(arc.clone(), key);
-        (key, arc)
-    }
-
-    #[inline]
-    fn fill_parts(&mut self, prefix: char, a: &str, b: &str) {
-        self.scratch.clear();
-        self.scratch.reserve(a.len() + b.len() + 3);
-        self.scratch.push(prefix);
-        self.scratch.push('\u{1f}');
-        self.scratch.push_str(a);
-        self.scratch.push('\u{1f}');
-        self.scratch.push_str(b);
-    }
-
-    /// Interns `<prefix>\x1f<a>\x1f<b>` without allocating on cache hit.
-    #[inline]
-    pub(crate) fn key_parts(&mut self, prefix: char, a: &str, b: &str) -> u64 {
-        self.fill_parts(prefix, a, b);
-        if let Some(&key) = self.keys.get(self.scratch.as_str()) {
-            return key;
-        }
-        let key = self.ids.len() as u64;
-        let arc: Arc<str> = Arc::from(self.scratch.as_str());
-        self.ids.push(arc.clone());
-        self.keys.insert(arc, key);
-        key
-    }
-
-    /// Interns `<prefix>\x1f<a>\x1f<b>` and returns `(key, Arc<str>)` in one lookup.
-    #[inline]
-    pub(crate) fn intern_parts(&mut self, prefix: char, a: &str, b: &str) -> (u64, Arc<str>) {
-        self.fill_parts(prefix, a, b);
-        if let Some(&key) = self.keys.get(self.scratch.as_str())
-            && let Some(text) = self.ids.get(key as usize)
-        {
-            return (key, text.clone());
-        }
-        let key = self.ids.len() as u64;
-        let arc: Arc<str> = Arc::from(self.scratch.as_str());
-        self.ids.push(arc.clone());
-        self.keys.insert(arc.clone(), key);
-        (key, arc)
-    }
-
-    /// Looks up `<prefix>\x1f<a>\x1f<b>` without allocating.
-    #[inline]
-    pub(crate) fn get_parts(&mut self, prefix: char, a: &str, b: &str) -> Option<u64> {
-        self.fill_parts(prefix, a, b);
-        self.keys.get(self.scratch.as_str()).copied()
     }
 
     /// The shared text of an id already interned (one allocation per id).

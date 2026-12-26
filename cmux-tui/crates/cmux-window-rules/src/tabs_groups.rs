@@ -45,66 +45,34 @@ pub struct Group {
     pub saved: bool,
 }
 
-enum Unit<'a> {
-    Single(&'a Tab),
-    Group(usize),
-}
-
-fn normalized_with(tabs: &[Tab], has_group: impl Fn(&str) -> bool) -> Vec<Tab> {
-    if tabs.is_empty() {
-        return Vec::new();
-    }
-    let mut pinned: Vec<&Tab> = Vec::new();
-    let mut units: Vec<Unit<'_>> = Vec::with_capacity(tabs.len());
-    let mut group_members: Vec<Vec<&Tab>> = Vec::new();
-    let mut group_slot: HashMap<&str, usize> = HashMap::new();
-    for tab in tabs {
-        if tab.pinned {
-            pinned.push(tab);
-            continue;
-        }
-        if let Some(group) = tab.group.as_deref().filter(|g| has_group(g)) {
-            if let Some(&slot) = group_slot.get(group) {
-                if let Some(members) = group_members.get_mut(slot) {
-                    members.push(tab);
-                }
-            } else {
-                let slot = group_members.len();
-                group_slot.insert(group, slot);
-                group_members.push(vec![tab]);
-                units.push(Unit::Group(slot));
-            }
-        } else {
-            units.push(Unit::Single(tab));
-        }
-    }
-    let mut out = Vec::with_capacity(tabs.len());
-    for tab in pinned {
-        let mut cloned = tab.clone();
-        cloned.group = None;
-        out.push(cloned);
-    }
-    for unit in units {
-        match unit {
-            Unit::Single(tab) => {
-                let mut cloned = tab.clone();
-                cloned.group = None;
-                out.push(cloned);
-            }
-            Unit::Group(slot) => {
-                if let Some(members) = group_members.get(slot) {
-                    out.extend(members.iter().map(|tab| (*tab).clone()));
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Pinned tabs first (group cleared), then unpinned tabs in order with each group's members moved
 /// up to its first member. A tab naming a group not in `groups` becomes ungrouped.
 pub fn normalized(tabs: &[Tab], groups: &HashSet<String>) -> Vec<Tab> {
-    normalized_with(tabs, |group| groups.contains(group))
+    let mut pinned = Vec::new();
+    let mut units: Vec<Vec<Tab>> = Vec::new();
+    let mut unit_of_group: HashMap<String, usize> = HashMap::new();
+    for tab in tabs {
+        let mut tab = tab.clone();
+        if tab.pinned || tab.group.as_ref().is_some_and(|group| !groups.contains(group)) {
+            tab.group = None;
+        }
+        if tab.pinned {
+            pinned.push(tab);
+        } else if let Some(unit) = tab
+            .group
+            .as_ref()
+            .and_then(|group| unit_of_group.get(group))
+            .and_then(|&unit| units.get_mut(unit))
+        {
+            unit.push(tab);
+        } else {
+            if let Some(group) = &tab.group {
+                unit_of_group.insert(group.clone(), units.len());
+            }
+            units.push(vec![tab]);
+        }
+    }
+    pinned.into_iter().chain(units.into_iter().flatten()).collect()
 }
 
 /// One item of a strip's layout: a group's chip, or a tab.
@@ -267,10 +235,13 @@ fn clamp(value: i64, low: usize, high: usize) -> usize {
 }
 
 impl Strip {
+    fn group_ids(&self) -> HashSet<String> {
+        self.groups.iter().map(|group| group.id.clone()).collect()
+    }
+
     /// The tabs in display order.
     pub fn ordered(&self) -> Vec<Tab> {
-        let group_ids: HashSet<&str> = self.groups.iter().map(|group| group.id.as_str()).collect();
-        normalized_with(&self.tabs, |group| group_ids.contains(group))
+        normalized(&self.tabs, &self.group_ids())
     }
 
     fn tab(&self, id: &str) -> Option<&Tab> {
@@ -337,8 +308,7 @@ impl Strip {
                 self.selected = next;
             }
             Intent::CloseOthers { keep, closed } => {
-                let closed_set: HashSet<&str> = closed.iter().map(String::as_str).collect();
-                ordered.retain(|tab| !closed_set.contains(tab.id.as_str()));
+                ordered.retain(|tab| !closed.contains(&tab.id));
                 self.tabs = ordered;
                 self.selected = Some(keep.clone());
             }
@@ -346,8 +316,7 @@ impl Strip {
                 if !ordered.iter().any(|tab| &tab.id == id) {
                     return Ok(false);
                 }
-                let closed_set: HashSet<&str> = closed.iter().map(String::as_str).collect();
-                ordered.retain(|tab| !closed_set.contains(tab.id.as_str()));
+                ordered.retain(|tab| !closed.contains(&tab.id));
                 self.tabs = ordered;
                 // Close Tabs to the Right selects the tab it acted on (Chrome).
                 self.selected = Some(id.clone());
@@ -362,12 +331,12 @@ impl Strip {
                 self.tabs = ordered;
             }
             Intent::ReorderTabs { order } => {
-                let mut by_id: HashMap<&str, &Tab> = HashMap::with_capacity(ordered.len());
+                let mut by_id: HashMap<&str, &Tab> = HashMap::new();
                 for tab in &ordered {
                     by_id.entry(tab.id.as_str()).or_insert(tab);
                 }
                 let wanted: HashSet<&str> = order.iter().map(String::as_str).collect();
-                if wanted.len() != by_id.len() || !wanted.iter().all(|id| by_id.contains_key(id)) {
+                if wanted != by_id.keys().copied().collect() {
                     return Ok(false);
                 }
                 self.tabs = order

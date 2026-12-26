@@ -16,13 +16,15 @@ extension AppServices {
     /// press in one window while another holds the keys, where `active` is
     /// the event's window and the palette parents to the key window). The
     /// overlay then landed on a window the palette was not over, leaving the
-    /// window under the panel with an empty stack (input-spec.md W5, W6, F1).
+    /// window under the panel with an empty stack: it goes on applying focus
+    /// to its terminal while the palette holds the keyboard (input-spec.md
+    /// W5, W6, and F1's "an overlay is the keyboard target").
     func observePaletteForFocus() {
-        palette.defaultParentWindow = { [weak self] in self?.windows.active?.window }
         palette.onVisibilityChange = { [weak self] open, host in
             guard let self else { return }
             if open {
-                (host.flatMap { windows.owner(of: $0) } ?? windows.active)?.focus.send(.overlayOpened(.palette))
+                let over = host.flatMap { windows.owner(of: $0) } ?? windows.active
+                over?.focus.send(.overlayOpened(.palette))
             } else {
                 for controller in windows.controllers where controller.focus.state.overlays.contains(.palette) {
                     controller.focus.send(.overlayClosed(.palette))

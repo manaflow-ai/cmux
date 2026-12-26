@@ -24,7 +24,7 @@
 //! disk, not yet confirmed live) lists in its last known order, but none of
 //! its rows is put in Needs You: a cached "needs you" may be false.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -36,8 +36,7 @@ use serde_json::{Value, json};
 use crate::disk::{self, DiskWriter, Record};
 use crate::frames::{Frame, Frames, Indexed};
 use crate::order::{self, Entry, Folds, LiveRow, MacOrder};
-use crate::plan::{FxHashMap, FxHashSet, Interner, Plan, RowKey};
-use crate::store_plan::build_sections;
+use crate::plan::{Interner, Plan, PlanRow, PlanSection, RowKey, RowKind, SectionKey, SectionKind};
 use crate::value::{RowInput, RowValue};
 
 /// Separates the parts of an internal key (never in a Mac id or a key the
@@ -95,34 +94,15 @@ pub struct DocReply {
 
 #[derive(Debug, Default)]
 struct MacData {
-    /// Cached shared Mac id so `PlanRow`s reuse the same `Arc<str>` across frames.
-    mac_arc: Option<Arc<str>>,
     session: String,
     state: Option<MacState>,
     mirror: Mirror,
     /// Live workspaces in the app's live order.
     live: Vec<Arc<str>>,
-    /// Membership mirror of `live` for O(1) upsert/open/remove checks.
-    live_set: FxHashSet<Arc<str>>,
     folds: Folds,
     /// The order over the current document, live set and folds; `None`
     /// once any of them changed.
     order: Option<MacOrder>,
-}
-
-impl MacData {
-    fn set_live(&mut self, ids: Vec<Arc<str>>) {
-        self.live_set.clear();
-        self.live_set.reserve(ids.len());
-        for id in &ids {
-            self.live_set.insert(id.clone());
-        }
-        self.live = ids;
-    }
-
-    fn mac_arc(&mut self, mac: &str) -> Arc<str> {
-        self.mac_arc.get_or_insert_with(|| Arc::from(mac)).clone()
-    }
 }
 
 #[derive(Debug, Default)]
@@ -143,20 +123,28 @@ struct Inner {
     /// Rows that closed but whose value a plan the main thread holds (or
     /// may take next) still lists: the cell keeps its last value until the
     /// delete animates, then the value goes (see [`WorkspacesList::prepare`]).
-    retired: FxHashSet<RowKey>,
+    retired: HashSet<RowKey>,
 }
 
 /// The store. See the module docs for which thread calls what.
 #[derive(Debug)]
 pub struct WorkspacesList {
     inner: Mutex<Inner>,
-    values: RwLock<FxHashMap<RowKey, RowValue>>,
+    values: RwLock<HashMap<RowKey, RowValue>>,
     frames: Frames,
     disk: Option<DiskWriter>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn row_id(mac: &str, workspace: &str) -> String {
+    format!("w{SEP}{mac}{SEP}{workspace}")
+}
+
+fn group_id(mac: &str, group: &str) -> String {
+    format!("g{SEP}{mac}{SEP}{group}")
 }
 
 fn value_key(mac: &str, workspace: &str) -> String {
@@ -202,11 +190,8 @@ impl Inner {
     }
 
     /// Records for one Mac's document, live list and folds (after a change).
-    fn doc_record(&mut self, mac: &str, persist: bool) -> Option<Record> {
+    fn doc_record(&mut self, mac: &str) -> Option<Record> {
         let version = self.next_version();
-        if !persist {
-            return None;
-        }
         let data = self.data.get(mac)?;
         if !data.mirror.loaded() {
             return None;
@@ -215,22 +200,16 @@ impl Inner {
         Some(Record::Put { key: doc_key(mac), version, bytes })
     }
 
-    fn live_record(&mut self, mac: &str, persist: bool) -> Option<Record> {
+    fn live_record(&mut self, mac: &str) -> Option<Record> {
         let version = self.next_version();
-        if !persist {
-            return None;
-        }
         let data = self.data.get(mac)?;
         let ids: Vec<&str> = data.live.iter().map(AsRef::as_ref).collect();
         let bytes = serde_json::to_vec(&ids).ok()?;
         Some(Record::Put { key: live_key(mac), version, bytes })
     }
 
-    fn macs_record(&mut self, persist: bool) -> Option<Record> {
+    fn macs_record(&mut self) -> Option<Record> {
         let version = self.next_version();
-        if !persist {
-            return None;
-        }
         let bytes = serde_json::to_vec(&self.macs).ok()?;
         Some(Record::Put { key: MACS_KEY.to_owned(), version, bytes })
     }
@@ -240,24 +219,27 @@ impl Inner {
     fn order(
         &mut self,
         mac: &str,
-        values: &FxHashMap<RowKey, RowValue>,
+        values: &HashMap<RowKey, RowValue>,
         learned: &mut Vec<(String, String, bool)>,
     ) {
         let Some(data) = self.data.get(mac) else { return };
         if data.order.is_some() {
             return;
         }
-        let mut live: Vec<LiveRow> = Vec::with_capacity(data.live.len());
-        for id in &data.live {
-            let Some(k) = self.interner.get_parts('w', mac, id) else { continue };
-            let Some(value) = values.get(&RowKey(k)) else { continue };
-            live.push(LiveRow {
-                id: id.clone(),
-                resource: value.resource.clone(),
-                title: value.title.clone(),
-                last_activity: value.last_activity,
-            });
-        }
+        let live: Vec<LiveRow> = data
+            .live
+            .iter()
+            .filter_map(|id| {
+                let key = RowKey(self.interner.get(&row_id(mac, id))?);
+                let value = values.get(&key)?;
+                Some(LiveRow {
+                    id: id.clone(),
+                    resource: value.resource.clone(),
+                    title: value.title.clone(),
+                    last_activity: value.last_activity,
+                })
+            })
+            .collect();
         let doc = data.mirror.loaded().then(|| data.mirror.shown());
         let order = order::mac_order(&data.session, doc, &live, &data.folds);
         let data = self.mac(mac);
@@ -272,28 +254,150 @@ impl Inner {
         data.order = Some(order);
     }
 
-    /// The plan over every listed Mac (orders already worked out), borrowing
-    /// each Mac's cached `MacOrder` in place without cloning.
-    fn plan(&mut self, values: &FxHashMap<RowKey, RowValue>) -> Plan {
+    fn intern_row(&mut self, id: &str, kind: RowKind, depth: u8) -> PlanRow {
+        let key = RowKey(self.interner.key(id));
+        let id = self.interner.text(key.0).cloned().unwrap_or_else(|| Arc::from(id));
+        PlanRow { key, id, kind, depth }
+    }
+
+    fn section(&mut self, kind: SectionKind, rows: Vec<PlanRow>) -> PlanSection {
+        let id = format!("s{SEP}{}", kind.id());
+        let key = SectionKey(self.interner.key(&id));
+        PlanSection { key, id: Arc::from(kind.id()), kind, rows }
+    }
+
+    /// The plan over every listed Mac (orders already worked out).
+    fn plan(&mut self, values: &HashMap<RowKey, RowValue>) -> Plan {
+        let orders: HashMap<String, MacOrder> = self
+            .data
+            .iter()
+            .filter_map(|(mac, data)| Some((mac.clone(), data.order.clone()?)))
+            .collect();
         self.plan_version += 1;
-        // Ensure every listed Mac has a cached `Arc<str>` so `PlanRow`s share pointer identity.
-        for info in &self.macs {
-            if let Some(data) = self.data.get_mut(&info.mac) {
-                let _ = data.mac_arc(&info.mac);
+        Plan { version: self.plan_version, sections: self.sections(&orders, values) }
+    }
+
+    /// The sections over `orders`, each Mac's order.
+    fn sections(
+        &mut self,
+        orders: &HashMap<String, MacOrder>,
+        values: &HashMap<RowKey, RowValue>,
+    ) -> Vec<PlanSection> {
+        // (mac rank, place) -> row, for Needs You; (pin place, mac rank) for Pinned.
+        let mut needs: Vec<((usize, usize), PlanRow)> = Vec::new();
+        let mut pinned: Vec<((usize, usize), PlanRow)> = Vec::new();
+        let mut workspaces: Vec<PlanRow> = Vec::new();
+        let macs = self.macs.clone();
+        for (rank, info) in macs.iter().enumerate() {
+            if info.state == MacState::Offline
+                || self.view.scope.as_ref().is_some_and(|scope| *scope != info.mac)
+            {
+                continue;
+            }
+            let Some(order) = orders.get(&info.mac) else { continue };
+            let mac: Arc<str> = Arc::from(info.mac.as_str());
+            let live = info.state == MacState::Live;
+            let needs_you = |this: &mut Inner, id: &Arc<str>| -> Option<PlanRow> {
+                let row = this.intern_row(
+                    &row_id(&mac, id),
+                    RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
+                    0,
+                );
+                (live && values.get(&row.key).is_some_and(|v| v.needs_you)).then_some(row)
+            };
+            for (place, id) in order.pinned.iter().enumerate() {
+                match needs_you(self, id) {
+                    // After the Mac's machine rows, as the app's sidebar index puts a pinned row.
+                    Some(row) => needs.push(((rank, order.rows.len() + place), row)),
+                    None => {
+                        let row = self.intern_row(
+                            &row_id(&mac, id),
+                            RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
+                            0,
+                        );
+                        pinned.push(((place, rank), row));
+                    }
+                }
+            }
+            // Entry index -> the header's index in `workspaces` (shown headers only).
+            let mut header_at: HashMap<usize, usize> = HashMap::new();
+            let mut counts: HashMap<usize, u32> = HashMap::new();
+            for (index, entry) in order.rows.iter().enumerate() {
+                match entry {
+                    Entry::Group { item, name, depth, folded, hidden, .. } => {
+                        if *hidden {
+                            continue;
+                        }
+                        header_at.insert(index, workspaces.len());
+                        let row = self.intern_row(
+                            &group_id(&mac, item),
+                            RowKind::GroupHeader {
+                                mac: mac.clone(),
+                                group: item.clone(),
+                                name: name.clone(),
+                                folded: *folded,
+                                members: 0,
+                            },
+                            *depth,
+                        );
+                        workspaces.push(row);
+                    }
+                    Entry::Workspace { id, depth, hidden, group } => {
+                        if let Some(row) = needs_you(self, id) {
+                            needs.push(((rank, index), row));
+                            continue;
+                        }
+                        if let Some(group) = group {
+                            *counts.entry(*group).or_default() += 1;
+                        }
+                        if !hidden {
+                            let row = self.intern_row(
+                                &row_id(&mac, id),
+                                RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
+                                *depth,
+                            );
+                            workspaces.push(row);
+                        }
+                    }
+                }
+            }
+            for (entry, count) in counts {
+                if let Some(&at) = header_at.get(&entry)
+                    && let Some(RowKind::GroupHeader { members, .. }) =
+                        workspaces.get_mut(at).map(|r| &mut r.kind)
+                {
+                    *members = count;
+                }
             }
         }
-        let sections = build_sections(
-            &self.macs,
-            &self.view,
-            &mut self.interner,
-            |mac| {
-                let data = self.data.get(mac)?;
-                let order = data.order.as_ref()?;
-                Some((order, data.mac_arc.as_ref()))
-            },
-            values,
-        );
-        Plan { version: self.plan_version, sections }
+        needs.sort_by_key(|(place, _)| *place);
+        pinned.sort_by_key(|(place, _)| *place);
+        let mut sections = Vec::new();
+        let has_needs = !needs.is_empty();
+        let has_pinned = !pinned.is_empty();
+        if has_needs {
+            let mut rows = vec![self.title(SectionKind::NeedsYou)];
+            rows.extend(needs.into_iter().map(|(_, row)| row));
+            sections.push(self.section(SectionKind::NeedsYou, rows));
+        }
+        if has_pinned {
+            let mut rows = vec![self.title(SectionKind::Pinned)];
+            rows.extend(pinned.into_iter().map(|(_, row)| row));
+            sections.push(self.section(SectionKind::Pinned, rows));
+        }
+        if !workspaces.is_empty() {
+            let mut rows = Vec::with_capacity(workspaces.len() + 1);
+            if has_needs || has_pinned || self.view.other_sections_shown {
+                rows.push(self.title(SectionKind::Workspaces));
+            }
+            rows.extend(workspaces);
+            sections.push(self.section(SectionKind::Workspaces, rows));
+        }
+        sections
+    }
+
+    fn title(&mut self, section: SectionKind) -> PlanRow {
+        self.intern_row(&format!("t{SEP}{}", section.id()), RowKind::Title { section }, 0)
     }
 }
 
@@ -302,7 +406,7 @@ impl WorkspacesList {
     pub fn in_memory() -> Self {
         WorkspacesList {
             inner: Mutex::new(Inner::default()),
-            values: RwLock::new(FxHashMap::default()),
+            values: RwLock::new(HashMap::new()),
             frames: Frames::default(),
             disk: None,
         }
@@ -314,8 +418,7 @@ impl WorkspacesList {
     pub fn open(dir: &Path) -> io::Result<Self> {
         let (contents, file, len) = disk::open(dir)?;
         let mut inner = Inner::default();
-        let mut values: FxHashMap<RowKey, RowValue> =
-            FxHashMap::with_capacity_and_hasher(contents.records.len(), Default::default());
+        let mut values: HashMap<RowKey, RowValue> = HashMap::new();
         for record in contents.records.values() {
             inner.version = inner.version.max(record.version());
         }
@@ -342,7 +445,7 @@ impl WorkspacesList {
             if let Some((_, bytes)) = contents.get(&live_key(&info.mac))
                 && let Ok(ids) = serde_json::from_slice::<Vec<String>>(bytes)
             {
-                data.set_live(ids.into_iter().map(Arc::from).collect());
+                data.live = ids.into_iter().map(Arc::from).collect();
             }
         }
         let fold_prefix = format!("fold{SEP}");
@@ -354,33 +457,32 @@ impl WorkspacesList {
                 inner.mac(mac).folds.insert(group.to_owned(), bytes.first() == Some(&1));
             } else if let Some(rest) = key.strip_prefix(&value_prefix)
                 && let Some((mac, id)) = rest.split_once(SEP)
-                && inner.data.get(mac).is_some_and(|data| data.live_set.contains(id))
                 && let Some(value) = RowValue::decode(bytes)
             {
-                let key = RowKey(inner.interner.key_parts('w', mac, id));
-                values.insert(key, value);
+                let listed =
+                    inner.data.get(mac).is_some_and(|data| data.live.iter().any(|l| **l == *id));
+                if listed {
+                    let key = RowKey(inner.interner.key(&row_id(mac, id)));
+                    values.insert(key, value);
+                }
             }
         }
         // A live id with no value read back is not listed: never a blank row.
         let mut learned = Vec::new();
         for info in inner.macs.clone() {
-            let keep: Vec<Arc<str>> = match inner.data.get(&info.mac) {
-                Some(data) => {
-                    let mut out = Vec::with_capacity(data.live.len());
-                    for id in &data.live {
-                        if inner
-                            .interner
-                            .get_parts('w', &info.mac, id)
-                            .is_some_and(|k| values.contains_key(&RowKey(k)))
-                        {
-                            out.push(id.clone());
-                        }
-                    }
-                    out
-                }
-                None => continue,
-            };
-            inner.mac(&info.mac).set_live(keep);
+            let Some(data) = inner.data.get(&info.mac) else { continue };
+            let keep: Vec<Arc<str>> = data
+                .live
+                .iter()
+                .filter(|id| {
+                    inner
+                        .interner
+                        .get(&row_id(&info.mac, id))
+                        .is_some_and(|k| values.contains_key(&RowKey(k)))
+                })
+                .cloned()
+                .collect();
+            inner.mac(&info.mac).live = keep;
             inner.order(&info.mac, &values, &mut learned);
         }
         let plan = inner.plan(&values);
@@ -418,11 +520,11 @@ impl WorkspacesList {
         self.write(records);
     }
 
-    fn values_read(&self) -> std::sync::RwLockReadGuard<'_, FxHashMap<RowKey, RowValue>> {
+    fn values_read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<RowKey, RowValue>> {
         self.values.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn values_write(&self) -> std::sync::RwLockWriteGuard<'_, FxHashMap<RowKey, RowValue>> {
+    fn values_write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<RowKey, RowValue>> {
         self.values.write().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -444,7 +546,7 @@ impl WorkspacesList {
         }
         inner.macs = macs;
         inner.dirty = true;
-        let record = inner.macs_record(self.disk.is_some());
+        let record = inner.macs_record();
         drop(inner);
         self.write(record.into_iter().collect());
     }
@@ -475,7 +577,7 @@ impl WorkspacesList {
         if changed {
             data.order = None;
             inner.dirty = true;
-            records.extend(inner.doc_record(mac, self.disk.is_some()));
+            records.extend(inner.doc_record(mac));
         }
         drop(inner);
         self.write(records);
@@ -505,7 +607,7 @@ impl WorkspacesList {
         if revision != before {
             data.order = None;
             inner.dirty = true;
-            records.extend(inner.doc_record(mac, self.disk.is_some()));
+            records.extend(inner.doc_record(mac));
         }
         drop(inner);
         self.write(records);
@@ -525,7 +627,6 @@ impl WorkspacesList {
     }
 
     fn ingest_rows(&self, mac: &str, rows: Vec<RowInput>, reset: bool) {
-        let persist = self.disk.is_some();
         let mut inner = lock(&self.inner);
         let mut records = Vec::new();
         let mut touched: Vec<(RowKey, bool)> = Vec::new();
@@ -537,8 +638,7 @@ impl WorkspacesList {
             .get(mac)
             .and_then(|d| d.order.as_ref())
             .is_some_and(|order| order.sorts_by_value);
-        let mut incoming: FxHashSet<&str> =
-            FxHashSet::with_capacity_and_hasher(rows.len(), Default::default());
+        let mut incoming: HashSet<&str> = HashSet::with_capacity(rows.len());
         let mut fresh: Vec<(RowKey, RowValue)> = Vec::with_capacity(rows.len());
         {
             // Only ingest writes values, and only under `inner`: reading here
@@ -549,9 +649,9 @@ impl WorkspacesList {
                 if !incoming.insert(input.id.as_str()) {
                     continue;
                 }
-                let key = RowKey(inner.interner.key_parts('w', mac, &input.id));
+                let key = RowKey(inner.interner.key(&row_id(mac, &input.id)));
                 // A row that closed and came back is a new row, whatever its last value.
-                let back = !inner.retired.is_empty() && inner.retired.remove(&key);
+                let back = inner.retired.remove(&key);
                 let difference =
                     values.get(&key).filter(|_| !back).map(|value| value.difference(input));
                 match difference {
@@ -574,13 +674,11 @@ impl WorkspacesList {
                 }
                 let version = inner.next_version();
                 let value = RowValue::from_input(input, version);
-                if persist {
-                    records.push(Record::Put {
-                        key: value_key(mac, &input.id),
-                        version,
-                        bytes: value.encode(),
-                    });
-                }
+                records.push(Record::Put {
+                    key: value_key(mac, &input.id),
+                    version,
+                    bytes: value.encode(),
+                });
                 fresh.push((key, value));
             }
         }
@@ -592,38 +690,29 @@ impl WorkspacesList {
         if reset {
             let gone: Vec<Arc<str>> =
                 data.live.iter().filter(|id| !incoming.contains(id.as_ref())).cloned().collect();
-            let order_changed = incoming.len() != data.live.len()
-                || rows.len() != data.live.len()
+            let order_changed = rows.len() != data.live.len()
                 || rows.iter().zip(&data.live).any(|(row, id)| row.id != **id);
-            if order_changed || !gone.is_empty() {
-                let mut next_live = Vec::with_capacity(incoming.len());
-                let mut next_set: FxHashSet<Arc<str>> =
-                    FxHashSet::with_capacity_and_hasher(incoming.len(), Default::default());
-                for row in &rows {
-                    if !next_set.contains(row.id.as_str()) {
-                        let id: Arc<str> = Arc::from(row.id.as_str());
-                        next_set.insert(id.clone());
-                        next_live.push(id);
-                    }
+            data.live = Vec::with_capacity(rows.len());
+            let mut seen = HashSet::new();
+            for row in &rows {
+                if seen.insert(row.id.as_str()) {
+                    data.live.push(Arc::from(row.id.as_str()));
                 }
-                data.live = next_live;
-                data.live_set = next_set;
             }
             membership |= order_changed || !gone.is_empty();
             for id in gone {
-                if let Some(key) = inner.interner.get_parts('w', mac, &id) {
+                if let Some(key) = inner.interner.get(&row_id(mac, &id)) {
                     inner.retired.insert(RowKey(key));
                 }
                 let version = inner.next_version();
-                if persist {
-                    records.push(Record::Delete { key: value_key(mac, &id), version });
-                }
+                records.push(Record::Delete { key: value_key(mac, &id), version });
             }
         } else {
+            let mut known: HashSet<Arc<str>> = data.live.iter().cloned().collect();
             for row in &rows {
-                if !data.live_set.contains(row.id.as_str()) {
+                if !known.contains(row.id.as_str()) {
                     let id: Arc<str> = Arc::from(row.id.as_str());
-                    data.live_set.insert(id.clone());
+                    known.insert(id.clone());
                     data.live.push(id);
                 }
             }
@@ -637,7 +726,7 @@ impl WorkspacesList {
             inner.dirty = true;
         }
         if membership {
-            records.extend(inner.live_record(mac, persist));
+            records.extend(inner.live_record(mac));
         }
         inner.touched.extend(touched);
         drop(inner);
@@ -646,32 +735,27 @@ impl WorkspacesList {
 
     /// Rows that closed.
     pub fn remove_rows(&self, mac: &str, ids: Vec<String>) {
-        let persist = self.disk.is_some();
         let mut inner = lock(&self.inner);
+        let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let data = inner.mac(mac);
-        if !ids.iter().any(|id| data.live_set.contains(id.as_str())) {
+        let before = data.live.len();
+        data.live.retain(|id| !gone.contains(id.as_ref()));
+        if data.live.len() == before {
             return;
         }
-        let gone: FxHashSet<&str> = ids.iter().map(String::as_str).collect();
-        for &id in &gone {
-            data.live_set.remove(id);
-        }
-        data.live.retain(|id| !gone.contains(id.as_ref()));
         data.order = None;
         inner.dirty = true;
         let mut records = Vec::new();
         for id in &ids {
             // The list may still show it (or be about to): its value stays
             // until a plan without it is on screen.
-            if let Some(key) = inner.interner.get_parts('w', mac, id) {
+            if let Some(key) = inner.interner.get(&row_id(mac, id)) {
                 inner.retired.insert(RowKey(key));
             }
             let version = inner.next_version();
-            if persist {
-                records.push(Record::Delete { key: value_key(mac, id), version });
-            }
+            records.push(Record::Delete { key: value_key(mac, id), version });
         }
-        records.extend(inner.live_record(mac, persist));
+        records.extend(inner.live_record(mac));
         drop(inner);
         self.write(records);
     }
@@ -688,13 +772,11 @@ impl WorkspacesList {
         inner.dirty = true;
         let version = inner.next_version();
         drop(inner);
-        if self.disk.is_some() {
-            self.write(vec![Record::Put {
-                key: fold_key(mac, group),
-                version,
-                bytes: vec![u8::from(folded)],
-            }]);
-        }
+        self.write(vec![Record::Put {
+            key: fold_key(mac, group),
+            version,
+            bytes: vec![u8::from(folded)],
+        }]);
     }
 
     /// The phone's fold of a group, if it has seen the group. Background
@@ -726,14 +808,8 @@ impl WorkspacesList {
         let mut learned = Vec::new();
         let plan = {
             let values = self.values_read();
-            let stale: Vec<String> = inner
-                .macs
-                .iter()
-                .filter(|info| inner.data.get(&info.mac).is_some_and(|d| d.order.is_none()))
-                .map(|info| info.mac.clone())
-                .collect();
-            for mac in stale {
-                inner.order(&mac, &values, &mut learned);
+            for info in inner.macs.clone() {
+                inner.order(&info.mac, &values, &mut learned);
             }
             inner.plan(&values)
         };
@@ -824,28 +900,27 @@ impl WorkspacesList {
     /// order), with version 0: what the incremental plan must equal.
     pub fn rebuild(&self) -> Plan {
         let mut inner = lock(&self.inner);
-        let Inner { macs, data: mac_data, view, interner, .. } = &mut *inner;
         let values = self.values_read();
         let mut orders = HashMap::new();
-        for info in macs.iter() {
-            let Some(data) = mac_data.get(&info.mac) else { continue };
-            let mut live: Vec<LiveRow> = Vec::with_capacity(data.live.len());
-            for id in &data.live {
-                let Some(k) = interner.get_parts('w', &info.mac, id) else { continue };
-                let Some(value) = values.get(&RowKey(k)) else { continue };
-                live.push(LiveRow {
-                    id: id.clone(),
-                    resource: value.resource.clone(),
-                    title: value.title.clone(),
-                    last_activity: value.last_activity,
-                });
-            }
+        for info in inner.macs.clone() {
+            let Some(data) = inner.data.get(&info.mac) else { continue };
+            let live: Vec<LiveRow> = data
+                .live
+                .iter()
+                .filter_map(|id| {
+                    let value = values.get(&RowKey(inner.interner.get(&row_id(&info.mac, id))?))?;
+                    Some(LiveRow {
+                        id: id.clone(),
+                        resource: value.resource.clone(),
+                        title: value.title.clone(),
+                        last_activity: value.last_activity,
+                    })
+                })
+                .collect();
             let doc = data.mirror.loaded().then(|| data.mirror.shown());
             orders
                 .insert(info.mac.clone(), order::mac_order(&data.session, doc, &live, &data.folds));
         }
-        let sections =
-            build_sections(macs, view, interner, |mac| orders.get(mac).map(|o| (o, None)), &values);
-        Plan { version: 0, sections }
+        Plan { version: 0, sections: inner.sections(&orders, &values) }
     }
 }

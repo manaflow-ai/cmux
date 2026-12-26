@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -109,7 +109,7 @@ impl Snapshot<'_> {
         let mut contents = String::new();
         let size = reader.read_to_string(&mut contents)?;
         self.account(size as u64, limit)?;
-        let mut output = BufWriter::new(File::create(target)?);
+        let mut output = File::create(target)?;
         for line in contents.trim_start_matches('\u{feff}').lines() {
             let base = source.parent().unwrap_or(self.home);
             let Some((key, value)) = line.split_once('=') else {
@@ -163,7 +163,7 @@ impl Snapshot<'_> {
                 _ => writeln!(output, "{line}")?,
             }
         }
-        output.flush()
+        Ok(())
     }
 
     fn account(&mut self, size: u64, limit: u64) -> io::Result<()> {

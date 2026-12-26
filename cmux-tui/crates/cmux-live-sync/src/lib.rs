@@ -16,7 +16,6 @@
 pub mod follower;
 #[cfg(feature = "watch")]
 pub mod leader;
-pub mod names;
 pub mod proto;
 pub mod replica;
 pub mod state;

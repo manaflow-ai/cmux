@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_wire_files_landing.py"
-lane = "linux-guard"

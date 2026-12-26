@@ -19,7 +19,7 @@ public final class PageInfoController {
     private let tabSource: () -> (any BrowserTab)?
     private let anchorSource: () -> NSView?
     /// The shared native popup host: placement, motion and the dismiss rules (REUSE.md slice 3).
-    let popup: NativePopupHost
+    private let popup: NativePopupHost
     private var panel: PageInfoPanel? { popup.panel as? PageInfoPanel }
     /// The omnibar button on screen, where the bubble grows from and shrinks to.
     private var anchorRect = CGRect.zero
@@ -55,10 +55,7 @@ public final class PageInfoController {
             guard let button = anchor(), event.window === button.window else { return false }
             return button.bounds.contains(button.convert(event.locationInWindow, from: nil))
         }
-        popup.onDismiss = { [weak self] in
-            guard let self else { return }
-            self.closed(restoreFocus: self.popup.dismissReason.restoresPriorFocus)
-        }
+        popup.onDismiss = { [weak self] in self?.closed() }
     }
 
     /// A bubble fading out counts as closed: the button opens it again.
@@ -99,9 +96,9 @@ public final class PageInfoController {
         }
     }
 
-    /// The pane shows another tab: a bubble for the old one closes without stealing focus.
+    /// The pane shows another tab: a bubble for the old one closes.
     public func tabDidChange() {
-        close(restoreFocus: false)
+        close()
         certificateTask?.cancel()
         certificateTask = nil
         windows.closeAll()
@@ -130,10 +127,10 @@ public final class PageInfoController {
         present(in: window, anchor: anchor)
     }
 
-    public func close(restoreFocus: Bool = true) {
+    public func close() {
         guard isShown else { return }
-        popup.hide(restoreParentKey: restoreFocus)
-        closed(restoreFocus: restoreFocus)
+        popup.hide()
+        closed()
     }
 
     /// Closes the bubble's panel for good (its page is closing): ``close()`` only orders it out.
@@ -141,20 +138,18 @@ public final class PageInfoController {
         isRetired = true
         certificateTask?.cancel()
         certificateTask = nil
-        close(restoreFocus: false)
+        close()
         popup.closePanel()
         windows.closeAll()
     }
 
-    /// The bubble closed (``close(restoreFocus:)`` or a host dismiss rule): live data stops;
-    /// prior page focus is only restored when the dismissal did not already move focus elsewhere.
-    private func closed(restoreFocus: Bool) {
-        let shouldReturnFocus = restoreFocus && pageHadFocus
-        pageHadFocus = false
+    /// The bubble closed (``close()`` or a host dismiss rule): live data stops, the page gets
+    /// the keys back.
+    private func closed() {
         observation?.cancel()
         observation = nil
         loadTask?.cancel()
-        if shouldReturnFocus { onReturnFocus?() }
+        if pageHadFocus { onReturnFocus?() }
     }
 
     private func present(in window: NSWindow, anchor: NSView) {

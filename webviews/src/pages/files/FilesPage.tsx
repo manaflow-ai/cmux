@@ -116,89 +116,57 @@ function FileStageViewer({
 function useFilesSearch(
   store: FilesStore,
   folders: ReadonlyMap<string, unknown>,
-  rootEpoch: number,
-  activeNavSeq: number | undefined,
+  hasActiveFile: boolean,
   isRemote: boolean,
   onOpenSidebar: () => void,
 ) {
-  const [quickOpenScope, setQuickOpenScope] = useState<{ rootEpoch: number; navSeq: number } | null>(null);
-  const [searchState, setSearchState] = useState<{ rootEpoch: number; query: string; index: number }>({
-    rootEpoch,
-    query: "",
-    index: 0,
-  });
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
   const homeSearchRef = useRef<HTMLInputElement | null>(null);
-
-  const quickOpen =
-    activeNavSeq !== undefined &&
-    quickOpenScope !== null &&
-    quickOpenScope.rootEpoch === rootEpoch &&
-    quickOpenScope.navSeq === activeNavSeq;
-  const searchQuery = searchState.rootEpoch === rootEpoch ? searchState.query : "";
-  const searchIndex = searchState.rootEpoch === rootEpoch ? searchState.index : 0;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
         event.preventDefault();
         store.prefetchForSearch();
-        if (activeNavSeq === undefined) {
+        if (!hasActiveFile) {
           focusRoute(homeSearchRef.current, "person", "Cmd+P focuses Files Home search");
         } else {
-          setQuickOpenScope((prev) =>
-            prev && prev.rootEpoch === rootEpoch && prev.navSeq === activeNavSeq
-              ? null
-              : { rootEpoch, navSeq: activeNavSeq },
-          );
-          setSearchState((prev) => ({
-            rootEpoch,
-            query: prev.rootEpoch === rootEpoch ? prev.query : "",
-            index: 0,
-          }));
+          setQuickOpen((open) => !open);
+          setSearchIndex(0);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeNavSeq, rootEpoch, store]);
+  }, [hasActiveFile, store]);
 
   const searchHits = useMemo<readonly SearchHit[]>(() => {
     void folders;
     return searchQuery.trim() ? store.searchEntries(searchQuery) : [];
   }, [searchQuery, folders, store]);
 
-  const handleCloseQuickOpen = useCallback(() => setQuickOpenScope(null), []);
+  const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
   const handleFocusHomeSearch = useCallback(
     () => focusRoute(homeSearchRef.current, "person", "search button focuses Files Home search"),
     [],
   );
   const handleToggleQuickOpen = useCallback(() => {
     store.prefetchForSearch();
-    if (activeNavSeq === undefined) {
-      setQuickOpenScope(null);
-      return;
-    }
-    setQuickOpenScope((prev) =>
-      prev && prev.rootEpoch === rootEpoch && prev.navSeq === activeNavSeq ? null : { rootEpoch, navSeq: activeNavSeq },
-    );
-    setSearchState((prev) => ({
-      rootEpoch,
-      query: prev.rootEpoch === rootEpoch ? prev.query : "",
-      index: 0,
-    }));
-  }, [activeNavSeq, rootEpoch, store]);
+    setQuickOpen((open) => !open);
+    setSearchIndex(0);
+  }, [store]);
 
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setSearchState({ rootEpoch, query: value, index: 0 });
-    },
-    [rootEpoch],
-  );
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchQuery(value);
+    setSearchIndex(0);
+  }, []);
 
   const handleSearchPick = useCallback(
     (hit: SearchHit) => {
-      setSearchState({ rootEpoch, query: "", index: 0 });
-      setQuickOpenScope(null);
+      setSearchQuery("");
+      setQuickOpen(false);
       if (hit.kind === "directory") {
         const abs = isRemote ? undefined : store.absolutePath(hit.path);
         if (abs) {
@@ -218,32 +186,24 @@ function useFilesSearch(
         store.openFile(hit.path);
       }
     },
-    [isRemote, onOpenSidebar, rootEpoch, store],
+    [isRemote, onOpenSidebar, store],
   );
 
   const handleSearchKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {
       if (event.key === "Escape") {
-        setSearchState({ rootEpoch, query: "", index: 0 });
-        setQuickOpenScope(null);
+        setSearchQuery("");
+        setQuickOpen(false);
         return;
       }
       const visibleCount = quickOpen ? Math.min(searchHits.length, 12) : searchHits.length;
       if (!visibleCount) return;
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setSearchState((prev) => ({
-          rootEpoch,
-          query: prev.rootEpoch === rootEpoch ? prev.query : "",
-          index: Math.min(visibleCount - 1, (prev.rootEpoch === rootEpoch ? prev.index : 0) + 1),
-        }));
+        setSearchIndex((i) => Math.min(visibleCount - 1, i + 1));
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
-        setSearchState((prev) => ({
-          rootEpoch,
-          query: prev.rootEpoch === rootEpoch ? prev.query : "",
-          index: Math.max(0, (prev.rootEpoch === rootEpoch ? prev.index : 0) - 1),
-        }));
+        setSearchIndex((i) => Math.max(0, i - 1));
       } else if (event.key === "Enter") {
         event.preventDefault();
         const clamped = Math.min(searchIndex, visibleCount - 1);
@@ -251,7 +211,7 @@ function useFilesSearch(
         if (hit) handleSearchPick(hit);
       }
     },
-    [quickOpen, rootEpoch, searchHits, searchIndex, handleSearchPick],
+    [quickOpen, searchHits, searchIndex, handleSearchPick],
   );
 
   return {
@@ -273,7 +233,6 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const {
     loaded,
-    rootEpoch,
     root,
     homeDir,
     recentFolders,
@@ -296,8 +255,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const [wordWrap, setWordWrap] = useState(true);
   const [minimap, setMinimap] = useState(false);
   const [reading, setReading] = useState<ReadingPrefs>({ font: "sans", size: 15, width: "68ch" });
-  const [creatingState, setCreatingState] = useState<{ rootEpoch: number; target: CreateTarget } | null>(null);
-  const creatingIn = creatingState?.rootEpoch === rootEpoch ? creatingState.target : null;
+  const [creatingIn, setCreatingIn] = useState<CreateTarget | null>(null);
 
   const handleBrowseFiles = useCallback(() => setSidebarOpen(true), []);
   const {
@@ -312,20 +270,20 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     handleSearchChange,
     handleSearchPick,
     handleSearchKeyDown,
-  } = useFilesSearch(store, folders, rootEpoch, activeFile?.navSeq, isRemote, handleBrowseFiles);
+  } = useFilesSearch(store, folders, activeFile !== null, isRemote, handleBrowseFiles);
 
   const handleStartCreate = useCallback(
     (folder: string, kind: "file" | "folder") => {
       setSidebarOpen(true);
       if (folder) store.expand(folder);
-      setCreatingState({ rootEpoch, target: { folder, kind } });
+      setCreatingIn({ folder, kind });
     },
-    [rootEpoch, store],
+    [store],
   );
 
   const handleCommitCreate = useCallback(
     (target: CreateTarget, name: string) => {
-      setCreatingState(null);
+      setCreatingIn(null);
       if (target.kind === "folder") {
         void store.createFolder(target.folder, name);
         return;
@@ -335,7 +293,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
     [store],
   );
 
-  const handleCancelCreate = useCallback(() => setCreatingState(null), []);
+  const handleCancelCreate = useCallback(() => setCreatingIn(null), []);
   const handleSelectPath = useCallback((path: string) => store.select(path), [store]);
   const handleExpandDir = useCallback((path: string) => store.expand(path), [store]);
   const handleCollapseDir = useCallback((path: string) => store.collapse(path), [store]);

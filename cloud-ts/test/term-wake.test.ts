@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import type { FromControl, MachineInfo, ToMachine, FromMachine, TypedAt } from "@cloud-ts/protocol";
-import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import type { FromControl, MachineInfo, ToMachine } from "@cloud-ts/protocol";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
@@ -11,25 +10,18 @@ import { removeDir, tempDir } from "./tmp.ts";
 // so what was typed went into it and was lost, with no echo and no error. Typed input now asks a quiet link first,
 // as a prompt does, wakes a machine that does not answer, and is delivered in the order it was typed.
 
-// Two of these tests need 4 to 5 s of real time, right at Bun's 5 s: on a busy machine they were cut off. Longer than
-// `until` waits, so a wait that never ends fails as its own.
-setDefaultTimeout(30_000);
-
 /** The local driver, as a provider that pauses unasked would be: it counts its wakes. */
 class SleepyDriver extends LocalDriver {
   override readonly capabilities = { pause: true, snapshot: true, resize: true, exec: false, pausesIdle: true };
   resumes = 0;
   /** "deaf": a wake that does nothing (the machine stays paused). "fails": the provider refuses it. */
   wake: "works" | "deaf" | "fails" | "limit" = "works";
-  /** A wake takes until this is done. */
-  slow: Promise<unknown> | undefined;
   override async resume(providerId: string, boot: MachineBoot) {
     this.resumes++;
     if (this.wake === "fails") throw new Error("provider said no");
     // The plan's machine minutes are used: the provider's own refusal, with the limit on its details.
     if (this.wake === "limit") throw new Refused("cloud_hours_exhausted", "the plan's machine minutes are used", { limit: { kind: "machine_minutes", used: 60, limit: 60 } });
     if (this.wake === "deaf") return;
-    await this.slow;
     return super.resume(providerId, boot);
   }
 }
@@ -44,16 +36,8 @@ const lines: string[] = [];
 /** Everything the plane sent to a machine, with which of its links (in dial order) it went on. */
 const sent: { link: number; msg: ToMachine }[] = [];
 
-/** The named messages a machine has said it has. */
-const heard = new Set<string>();
-
-/** Records what goes out on every machine link made from now on, and what the machine says it has. */
+/** Records what goes out on every machine link made from now on. */
 function record(a: App) {
-  const take = a.control.onMachineMessage.bind(a.control);
-  a.control.onMachineMessage = (id, link, msg) => {
-    if (msg.op === "session.got") heard.add(msg.mid);
-    return take(id, link, msg);
-  };
   const open = a.control.onMachineOpen.bind(a.control);
   let n = 0;
   a.control.onMachineOpen = (id, send, ...rest) => {
@@ -126,15 +110,13 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 let terms = 0;
 
 /** A terminal open on a machine, its shell answering: what it printed, and what the plane sent the machine for it. */
-/** `viewer`: the name its opener numbers under. */
-async function terminal(machineId: string, a: App = app, viewer?: string) {
+async function terminal(machineId: string, a: App = app) {
   const termId = `tw-${++terms}`;
   const t = {
     termId,
     out: "",
     errors: [] as string[],
-    type: (s: string, typed?: TypedAt) => a.control.termInput(termId, b64(s), typed),
-    typed: [] as { w: string; at: number | null }[],
+    type: (s: string) => a.control.termInput(termId, b64(s)),
     /** What went to the machine for this terminal from `from` on: "link:op" or "link:input text". */
     wire: (from = 0) =>
       sent
@@ -147,9 +129,8 @@ async function terminal(machineId: string, a: App = app, viewer?: string) {
     send: (m: FromControl) => {
       if (m.op === "term.data") t.out += Buffer.from(m.data, "base64").toString();
       else if (m.op === "error") t.errors.push(m.message);
-      else if (m.op === "term.typed") t.typed.push({ w: m.w, at: m.at });
     },
-  }, undefined, viewer ? { w: viewer, from: 0 } : undefined);
+  });
   t.type("echo ready-$((1+1))\n");
   await until(() => t.out.includes("ready-2"));
   return t;
@@ -330,8 +311,6 @@ test("what a person does in a chat on a quiet link (a cancel, an answer) wakes a
   app.control.cancel(t.id);
   expect(ops(fast).map((o) => o.split(":")[1])).toEqual(["session.cancel"]);
   const old = Number(ops(fast)[0]!.split(":")[0]);
-  // The machine has it before it is paused: one it had not heard would go again on the next link, beside the three below.
-  await until(() => sent.slice(fast).some((s) => s.msg.op === "session.cancel" && heard.has(s.msg.mid!)));
 
   await driver.pause(app.control.providerId(t.machineId!)!);
   await Bun.sleep(QUIET + 150);
@@ -511,158 +490,3 @@ test("termOpen registers its async wake with rt.waitUntil so edge runtimes hold 
     rt.waitUntil = orig;
   }
 }, 30_000);
-
-/** The clock of this side `ms` ahead while `f` runs. */
-async function later(ms: number, f: () => Promise<void>) {
-  const real = Date.now;
-  Date.now = () => real() + ms;
-  try {
-    await f();
-  } finally {
-    Date.now = real;
-  }
-}
-/** Pauses a terminal's machine under it; the wake somebody asks for takes until `wake()`. */
-async function asleep(id: string) {
-  await driver.pause(app.control.providerId(id)!);
-  await Bun.sleep(QUIET + 150);
-  let wake!: () => void;
-  driver.slow = new Promise<void>((res) => (wake = res));
-  return () => {
-    driver.slow = undefined;
-    wake();
-  };
-}
-
-for (const numbered of [true, false])
-  test(`typed while the machine sleeps ten minutes: ${numbered ? "numbered input is not typed after the wake" : "a client that numbers nothing gets it typed, as before"}`, async () => {
-    const m = await machine();
-    const t = await terminal(m.id, app, numbered ? "v" : undefined);
-    const wake = await asleep(m.id);
-    const from = sent.length;
-    const resumes = driver.resumes;
-    const line = "echo forgotten-$((1+1))\n";
-    const next = "echo later-$((2+2))\n";
-    t.type(line, numbered ? { w: "v", at: 0, age: 0 } : undefined);
-    await until(() => driver.resumes > resumes);
-    // Typed half a minute before the wake: without what came before it, it could be another command.
-    await later(9.5 * 60_000, async () => t.type(next, numbered ? { w: "v", at: line.length, age: 0 } : undefined));
-    await later(10 * 60_000, async () => {
-      wake();
-      await until(() => t.wire(from).length > 0);
-      if (!numbered) await until(() => t.out.includes("later-4"));
-      const link = Number(t.wire(from)[0]!.split(":")[0]);
-      expect(t.wire(from)).toEqual([`${link}:term.open`, ...(numbered ? [] : [`${link}:${line}`, `${link}:${next}`])]);
-      t.type("echo now-$((3+3))\n");
-      await until(() => t.out.includes("now-6"));
-    });
-    expect(t.out.includes("forgotten-2")).toBe(!numbered);
-    // Written nowhere what it was: it may have been a password.
-    expect(lines.filter((l) => l.includes("forgotten") || l.includes(b64(line)))).toEqual([]);
-    app.control.termClose(t.termId);
-  });
-
-test("input its viewer kept for 50 seconds already is too old after 20 more; what is 20 seconds old is typed", async () => {
-  // A machine each: one is not woken twice within ten seconds.
-  for (const [age, arrives] of [[50_000, false], [0, true]] as const) {
-    const m = await machine();
-    const t = await terminal(m.id, app, "v1");
-    const wake = await asleep(m.id);
-    const from = sent.length;
-    const resumes = driver.resumes;
-    t.type(`echo age-${age}\n`, { w: "v1", at: 0, age });
-    await until(() => driver.resumes > resumes);
-    await later(20_000, async () => {
-      wake();
-      await until(() => t.wire(from).length > 0);
-      if (arrives) await until(() => t.out.includes(`age-${age}`));
-    });
-    expect(t.wire(from).some((w) => w.includes("echo age"))).toBe(arrives);
-    app.control.termClose(t.termId);
-  }
-});
-
-test("what a viewer numbered goes to the machine as it is and its confirmation comes back; sent again only to an agent that types it once", async () => {
-  const m = await machine();
-  const t = await terminal(m.id);
-  const link = (await app.control.waitLink(m.id)) as { typesOnce?: boolean };
-  const numbered = (from: number) => sent.slice(from).flatMap((s) => (s.msg.op === "term.input" && s.msg.termId === t.termId ? [s.msg.typed] : []));
-  link.typesOnce = false;
-  let from = sent.length;
-  t.type("a", { w: "v1", at: 0, age: 0 });
-  t.type("a", { w: "v1", at: 0, age: 2_000, again: true });
-  expect(numbered(from)).toEqual([{ w: "v1", at: 0, age: 0 }]);
-  link.typesOnce = true;
-  from = sent.length;
-  t.type("a", { w: "v1", at: 0, age: 2_000, again: true });
-  t.type("b");
-  expect(numbered(from)).toEqual([{ w: "v1", at: 0, age: 2_000, again: true }, undefined]);
-  app.control.onMachineMessage(m.id, link as never, { op: "term.typed", termId: t.termId, w: "v1", at: 1 } satisfies FromMachine);
-  expect(t.typed).toEqual([{ w: "v1", at: 1 }]);
-  app.control.termClose(t.termId);
-});
-
-for (const wakes of [false, true])
-  test(`a window changed size: ${wakes ? "a client that says nothing of it wakes the machine, as before" : "`wake: false` wakes no machine, and the size is there once somebody types"}`, async () => {
-    const m = await machine();
-    const t = await terminal(m.id);
-    await driver.pause(app.control.providerId(m.id)!);
-    await Bun.sleep(QUIET + 150);
-    const before = driver.resumes;
-    app.control.termResize(t.termId, 90, 30, wakes);
-    app.control.termResize(t.termId, 91, 31, wakes);
-    await Bun.sleep(700); // longer than the question a quiet link is asked
-    expect(driver.resumes).toBe(before + (wakes ? 1 : 0));
-    t.type("stty size\n");
-    await until(() => t.out.includes("31 91"));
-    expect(driver.resumes).toBe(before + 1);
-    app.control.termClose(t.termId);
-  });
-
-test("a stream terminal's machine with no link any more: a size with `wake: false` leaves it asleep and is there after `wake`", async () => {
-  const m = await machine();
-  const client = new StreamClient({ baseUrl: app.url });
-  const termId = `ts-${++terms}`;
-  let out = "";
-  const s = new TermSession(
-    client,
-    { machineId: m.id, termId, cols: 200, rows: 24, create: { cmd: ["/bin/sh"] } },
-    { data: (b, done) => ((out += Buffer.from(b).toString()), done()), reset: () => (out = "") },
-  );
-  s.write("echo ready-$((1+1))\n");
-  await until(() => out.includes("ready-2"));
-  const link = await app.control.waitLink(m.id);
-  await driver.pause(app.control.providerId(m.id)!);
-  link.close!();
-  await until(() => !app.control.isLinked(m.id));
-  const before = driver.resumes;
-  await client.ext("term", "resize", { machineId: m.id, termId, cols: 101, rows: 41, wake: false });
-  await Bun.sleep(300);
-  expect(driver.resumes).toBe(before);
-  await client.ext("term", "wake", { machineId: m.id });
-  expect(driver.resumes).toBe(before + 1);
-  expect(app.control.isLinked(m.id)).toBe(true);
-  s.write("stty size\n");
-  await until(() => out.includes("41 101"));
-  client.close();
-});
-
-test("sizes a client names for a sleeping machine: the newest 64 are kept for its next link, and only of what can be a terminal", async () => {
-  const m = await machine();
-  const client = new StreamClient({ baseUrl: app.url });
-  const link = await app.control.waitLink(m.id);
-  await driver.pause(app.control.providerId(m.id)!);
-  link.close!();
-  await until(() => !app.control.isLinked(m.id));
-  const size = (termId: string, cols: number) => client.ext("term", "resize", { machineId: m.id, termId, cols, rows: 24, wake: false });
-  for (let i = 0; i < 70; i++) await size(`made-up-${i}`, 80);
-  await size("made-up-10", 81); // named again: the newest now
-  await expect(size("x".repeat(129), 80)).rejects.toThrow("no such terminal");
-  await expect(size("t", "80".repeat(1000) as unknown as number)).rejects.toThrow("no such terminal");
-  const from = sent.length;
-  await client.ext("term", "wake", { machineId: m.id });
-  const got = sent.slice(from).flatMap((s) => (s.msg.op === "ext" && s.msg.type === "resize" ? [(s.msg.body as { termId: string }).termId] : []));
-  const kept = Array.from({ length: 64 }, (_, i) => `made-up-${i + 6}`).filter((t) => t !== "made-up-10");
-  expect(got).toEqual([...kept, "made-up-10"]);
-  client.close();
-});

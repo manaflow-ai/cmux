@@ -10,7 +10,6 @@ import CmuxNextFocusUI
 import CmuxNextTestSupport
 import Foundation
 import Testing
-import WebKit
 
 /// A letter that a person types in the FIRST new tab while the key hold of a SECOND New Tab key is still open.
 ///
@@ -142,15 +141,9 @@ struct NewTabHoldInTheFirstNewTabTests {
     }
 
     /// The page of the tab `key`, with the test's read of what the app types into it: nil when the tab has no page
-    /// with a field. Only the test reports for it from here on. The tab's web view loads the real page, whose script
-    /// posts "not ready" when its document starts; on a Mac where that came just after the test's own report, the
-    /// field was not ready and eight tests ended in their setup.
+    /// with a field.
     static func page(of key: String, in pane: PaneController, into typed: Typed) -> PageInputReadiness? {
-        guard let content = pane.existingContent(for: key), let page = content.inputReadiness else { return nil }
-        if case .agent(let view) = content {
-            view.webView.configuration.userContentController
-                .removeScriptMessageHandler(forName: PageInputReadiness.handlerName, contentWorld: .page)
-        }
+        guard let page = pane.existingContent(for: key)?.inputReadiness else { return nil }
         page.editor = { [weak pane, weak page] edit, _ in
             // The tab that has this page's view now: a page view can go from one tab to another.
             let strip = pane?.orderedIDs.map(\.rawValue) ?? []

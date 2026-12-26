@@ -5,23 +5,19 @@ job = "linux"
 land_gate = true
 timeout = 90
 title = "Workflow policy regressions"
-about = "nightly shelf cargo reuse, PR slow-check budgets, cold Darwin build rerouting and the wire files landing check stay wired"
+about = "nightly shelf cargo reuse, PR slow-check budgets, and cold Darwin build rerouting stay wired"
 inputs = [
   ".github/workflows/**",
   ".github/pr-slow-checks.json",
   ".github/post-merge-checks.json",
   "scripts/ci/app-store-shelf-check.sh",
   "scripts/ci/app-store-shelf-cargo-key.sh",
-  "scripts/ci/ci_steps.py",
   "scripts/ci/new_red_only.sh",
-  "ci/steps.d/ci-workflow-policy-regressions.toml",
-  "ci/steps.d/wire-files-landing.toml",
   "tests/test_ci_nightly_shelf_warm_target.py",
   "tests/test_ci_pr_slow_checks.py",
   "tests/test_ci_tui_cold_darwin_reroute.py",
   "tests/test_ci_tui_routes_avoid_nightly_label.py",
   "tests/test_ci_base_tier_new_red_only.py",
-  "tests/test_ci_wire_files_landing.py",
 ]
 # A land gate fails only on a red the base lacks (tests/test_new_red_only.py).
 run = '''
@@ -30,6 +26,5 @@ scripts/ci/new_red_only.sh "nightly shelf warm target" -- python3 tests/test_ci_
 scripts/ci/new_red_only.sh "PR slow checks" -- python3 tests/test_ci_pr_slow_checks.py || status=1
 scripts/ci/new_red_only.sh "cold Darwin reroute" -- python3 tests/test_ci_tui_cold_darwin_reroute.py || status=1
 scripts/ci/new_red_only.sh "base tier new-red-only" -- python3 tests/test_ci_base_tier_new_red_only.py || status=1
-scripts/ci/new_red_only.sh "wire files landing" -- python3 tests/test_ci_wire_files_landing.py || status=1
 exit "$status"
 '''

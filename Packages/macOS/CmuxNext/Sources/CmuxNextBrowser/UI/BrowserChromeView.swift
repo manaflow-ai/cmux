@@ -1,4 +1,4 @@
-public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextWakeups
+public import AppKit; public import CmuxNextBrowserCore
 public import CmuxNextDesign
 import CmuxNextIcons
 
@@ -214,7 +214,7 @@ public final class BrowserChromeView: NSView {
 
     public func hideFindBar() {
         guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
-        findBar.stopFind(); findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
+        findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
         Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
             guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
             self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()

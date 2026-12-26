@@ -420,63 +420,25 @@ async fn only_a_replaced_source_is_tried_again_and_only_so_often() {
     // (what each try answers, the result, the tries made)
     let replaced = || (Err("bwrap exited".to_owned()), Some(("home_file", ())));
     let mut n = 0;
-    let ok = tries(TRY_FOR, (), async |()| {
+    let ok = tries((), async |()| {
         n += 1;
         if n < 3 { replaced() } else { (Ok(7), None) }
     })
     .await;
     assert_eq!((ok, n), (Ok(7), 3));
     let mut n = 0;
-    let other = tries(TRY_FOR, (), async |()| {
+    let other = tries((), async |()| {
         n += 1;
         (Err::<i32, _>("refused".to_owned()), None)
     })
     .await;
     assert_eq!((other, n), (Err("refused".to_owned()), 1));
     let mut n = 0;
-    let never = tries(TRY_FOR, (), async |()| {
+    let never = tries((), async |()| {
         n += 1;
         replaced()
     })
     .await;
-    assert_eq!(never.unwrap_err(), KEPT_CHANGING);
+    assert!(never.is_err());
     assert_eq!(n, TRIES);
-    // No other try once the time is over, however few there were.
-    let mut n = 0;
-    let late = tries(Duration::ZERO, (), async |()| {
-        n += 1;
-        replaced()
-    })
-    .await;
-    assert_eq!(late.unwrap_err(), KEPT_CHANGING);
-    assert_eq!(n, 1);
-}
-
-#[test]
-fn only_a_file_that_came_or_went_makes_the_plan_again() {
-    for error in [
-        "HOME child changed: x",
-        "HOME child changed or cannot be opened: No such file or directory (os error 2)",
-        "cannot snapshot /home/person: cannot stat HOME child: No such file or directory",
-        "cannot read symlink x: No such file or directory (os error 2)",
-        "bind source changed: expected /a, got /b",
-        "cannot canonicalize bind source /a: No such file or directory (os error 2)",
-        "cannot open bind source /a: No such file or directory (os error 2)",
-    ] {
-        assert!(changed_while_planning(error), "{error}");
-    }
-    for error in [
-        "HOME ancestor changed: /home/person/.claude",
-        "HOME ancestor changed to a symlink: /home/person/.claude",
-        "HOME ancestor is not a directory: /home/person/.claude",
-        "HOME lookup refused at /home/person: x",
-        "HOME rebuild directory /home/person has more than 512 entries",
-        "denied path resolution changed: /a was /b, now /c",
-        "denied path /a resolves outside HOME: /b",
-        "read denial covers HOME itself",
-        "/a is present, but / is writable by this user, so it could be replaced during the session",
-        "mountinfo exceeds 4 MiB",
-    ] {
-        assert!(!changed_while_planning(error), "{error}");
-    }
 }

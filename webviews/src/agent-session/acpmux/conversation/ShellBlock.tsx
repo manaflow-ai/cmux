@@ -78,7 +78,6 @@ export function ShellBlock({
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
   const [wrap] = useBlockWrap("output", shaped);
   const body = useRef<HTMLPreElement>(null);
-  const outputRef = useRef<HTMLSpanElement>(null);
   const countHidden = useMemo(() => createHiddenLineCounter(), []);
   // Keep the absolute line offset for chunk identity as the live tail slides. The shown
   // suffix and the full output have the same final newline, if any.
@@ -87,7 +86,7 @@ export function ShellBlock({
   const lines = whole ? 0 : shownStartLine + shownLines;
   // Wrapped, a few printed lines can still take more than eight rows (one 10,000-character line):
   // they scroll in an eight-row box too, as a call's output does (outputViewport.ts).
-  const tall = useWrappedRows(body, outputRef, wrap && lines > 0 && lines <= PREVIEW_LINES);
+  const tall = useWrappedRows(body, wrap && lines > 0 && lines <= PREVIEW_LINES);
   const preview = usePreview(lines, reveal, tall);
   const marked = raw.cut || Boolean(cut && raw.shown);
   // The line window includes the final empty split element, the accessible count does not.
@@ -95,7 +94,7 @@ export function ShellBlock({
   const lineWindow = useLineWindow(body, slots, preview.cut && !live, t("shell.label"), shownLines);
   useSidewaysEdge(body);
   // Following first, so the fade reads where the box ends up, not where it was.
-  useFollowEnd(body, outputRef, raw.shown, live && preview.cut);
+  useFollowEnd(body, raw.shown, live && preview.cut);
   useMoreBelowOn(body, raw.shown);
   return (
     <div className="cv-shell" id={id} ref={menuPartRef({ command, output: raw.text })}>
@@ -153,7 +152,7 @@ export function ShellBlock({
           </span>
         )}
         {raw.shown ? (
-          <span ref={outputRef} className="cv-shell__output">
+          <span className="cv-shell__output">
             <Lines
               text={raw.shown}
               windowed={live && !raw.all}
@@ -225,72 +224,45 @@ export const ShellCommand = memo(function ShellCommand({ command }: { command: s
 /// no more printed lines than the cap: more lines are cut by their count). It measures the output
 /// span, whose height the box's own cap never changes, once on mount and on each resize, so a reflow
 /// (the font loading, the pane narrowing) or a streamed chunk updates it.
-function useWrappedRows(
-  ref: RefObject<HTMLElement | null>,
-  outputRef: RefObject<HTMLSpanElement | null>,
-  watching: boolean,
-): boolean {
+function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): boolean {
   const [tall, setTall] = useState(false);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || !watching) return;
+    const measure = () => {
+      const output = box.querySelector(".cv-shell__output");
+      const row = parseFloat(box.ownerDocument.defaultView?.getComputedStyle(box).lineHeight ?? "");
+      setTall(Boolean(output && row > 0 && output.getBoundingClientRect().height > PREVIEW_LINES * row + 1));
+    };
+    measure();
     const view = box.ownerDocument.defaultView;
-    let cachedOutput: Element | null = null;
-    let cachedRow = 0;
-    const resolveOutput = (): Element | null => {
-      if (cachedOutput && cachedOutput.isConnected && box.contains(cachedOutput)) return cachedOutput;
-      const refNode = outputRef.current;
-      cachedOutput =
-        refNode && refNode.isConnected && box.contains(refNode) ? refNode : box.querySelector(".cv-shell__output");
-      return cachedOutput;
-    };
-    const readLineHeight = (): number => {
-      const parsed = parseFloat(view?.getComputedStyle(box).lineHeight ?? "");
-      cachedRow = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-      return cachedRow;
-    };
-    const measure = (refreshLineHeight: boolean) => {
-      const output = resolveOutput();
-      if (!output) {
-        setTall(false);
-        return;
-      }
-      const row = refreshLineHeight || !(cachedRow > 0) ? readLineHeight() : cachedRow;
-      setTall(row > 0 && output.getBoundingClientRect().height > PREVIEW_LINES * row + 1);
-    };
-    measure(true);
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
     const stops = new Map<Element, () => void>();
-    const onBoxResize = () => measure(true);
-    const onOutputResize = () => measure(false);
-    const watchNode = (node: Element | null, onResize: () => void) => {
+    const watchNode = (node: Element | null) => {
       if (!node || stops.has(node)) return;
-      stops.set(node, observeElementResize(node, onResize));
+      stops.set(node, observeElementResize(node, measure));
     };
-    watchNode(box, onBoxResize);
-    watchNode(resolveOutput(), onOutputResize);
+    watchNode(box);
+    watchNode(box.querySelector(".cv-shell__output"));
     const changed = new view.MutationObserver(() => {
-      cachedOutput = null;
-      const output = resolveOutput();
+      const output = box.querySelector(".cv-shell__output");
       for (const [el, stop] of stops) {
         if (el !== box && el !== output) {
           stop();
           stops.delete(el);
         }
       }
-      watchNode(output, onOutputResize);
-      measure(true);
+      watchNode(output);
+      measure();
     });
     changed.observe(box, { childList: true });
-    view.addEventListener?.("cmux-ui-scale-change", onBoxResize);
     return () => {
-      view.removeEventListener?.("cmux-ui-scale-change", onBoxResize);
       for (const stop of stops.values()) stop();
       stops.clear();
       changed.disconnect();
     };
-  }, [ref, outputRef, watching]);
+  }, [ref, watching]);
   return watching && tall;
 }
 
@@ -300,13 +272,8 @@ function useWrappedRows(
 /// of its output pins the end again too. The output span may be a new node after any change (it
 /// goes when the output empties), so each change re-aims the observer at the current one. One
 /// scroll listener and one ResizeObserver for as long as it follows, and per change of `content`
-/// one ref check of the output and one assignment.
-function useFollowEnd(
-  ref: RefObject<HTMLElement | null>,
-  outputRef: RefObject<HTMLSpanElement | null>,
-  content: unknown,
-  following: boolean,
-) {
+/// one lookup of the output and one assignment.
+function useFollowEnd(ref: RefObject<HTMLElement | null>, content: unknown, following: boolean) {
   const away = useRef(false);
   const watch = useRef<{
     onResize: () => (() => void) | undefined;
@@ -348,14 +315,12 @@ function useFollowEnd(
     const box = ref.current;
     if (!box || !following) return;
     const current = watch.current;
-    const refNode = outputRef.current;
-    const output =
-      refNode && refNode.isConnected && box.contains(refNode) ? refNode : box.querySelector(".cv-shell__output");
+    const output = box.querySelector(".cv-shell__output");
     if (current && output !== current.output) {
       current.stopOutput?.();
       current.stopOutput = output ? observeElementResize(output, current.onResize) : null;
       current.output = output;
     }
     if (!away.current) box.scrollTop = box.scrollHeight;
-  }, [ref, outputRef, content, following]);
+  }, [ref, content, following]);
 }

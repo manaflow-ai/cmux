@@ -1,6 +1,5 @@
 import type { Step as StepSchema } from "@cmux/protocol"
 import { asDaemonUser, layoutSelector, shellQuote } from "./cloud-acpmux-guest.ts"
-import { withLoginProfile } from "./guest-login-profile.ts"
 import { SECRETS_READER, secretsLine } from "./automation-secrets-wire.ts"
 
 /**
@@ -49,7 +48,7 @@ export const machineStepCommand = (step: MachineLikeStep, ctx: { readonly run: s
   const own = step.type === "machine" ? step.command : `p="$(cat)"; PATH="$HOME/.local/bin:$PATH" exec acpmux run -m ${step.harness} --on-permission fail --timeout ${Math.max(1, step.timeout_seconds - 10)} -- "$p"`
   // With secrets, the first stdin line carries them (automation-secrets-wire.ts); the command line never does.
   const body = secrets ? `${SECRETS_READER}${own}` : own
-  return `${layoutSelector()}; ${asDaemonUser(`${ids} ${withLoginProfile(body)}`, { exec: true })}`
+  return `${layoutSelector()}; ${asDaemonUser(`${ids} bash -lc ${shellQuote(body)}`, { exec: true })}`
 }
 
 /** What the step reads on stdin: the agent prompt, then the input step's journaled output. */

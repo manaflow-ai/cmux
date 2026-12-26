@@ -1,4 +1,4 @@
-public import CmuxNextBrowserCore; public import CmuxNextWakeups
+public import CmuxNextBrowserCore
 import AppKit
 
 /// Ties the omnibar (`AddressBarView`) to one page shown outside a browser

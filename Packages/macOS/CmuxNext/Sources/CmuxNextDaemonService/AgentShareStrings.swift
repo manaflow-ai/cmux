@@ -1,5 +1,5 @@
 import CmuxNextActions
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Foundation
 
 /// Share with Guest's and Invite People's refusals and notices (Resources/AgentShare.xcstrings).

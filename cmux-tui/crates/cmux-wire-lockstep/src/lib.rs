@@ -570,25 +570,6 @@ pub fn base_manifest(protocol: &str, fallback: &str) -> Result<Manifest, String>
     Manifest::from_json(fallback).map_err(|e| format!("{protocol} manifest: {e}"))
 }
 
-/// One `red: ` line per entry only the code has (`+`) or only the committed file has (`-`):
-/// `scripts/ci/new_red_only.sh` compares them with the base's, so a change answers for its own
-/// entries and not for those the base already lacks.
-fn stale_lines(protocol: &str, committed: &str, fresh: &str) -> Vec<String> {
-    let entries = |text: &str| -> BTreeSet<String> {
-        text.lines().map(|line| line.trim().trim_end_matches(',').to_owned()).collect()
-    };
-    let (old, new) = (entries(committed), entries(fresh));
-    let mut lines: Vec<String> = new
-        .difference(&old)
-        .map(|entry| format!("red: spec/wire/{protocol}.json: +{entry}"))
-        .chain(old.difference(&new).map(|e| format!("red: spec/wire/{protocol}.json: -{e}")))
-        .collect();
-    if lines.is_empty() {
-        lines.push(format!("red: spec/wire/{protocol}.json: the entries moved"));
-    }
-    lines
-}
-
 /// Compares a protocol's generated manifest with its committed file; with
 /// `CMUX_UPDATE_WIRE_MANIFEST=1` rewrites the file instead. For a protocol crate's snapshot test:
 /// `assert_manifest_current(..).unwrap()` there.
@@ -607,9 +588,6 @@ pub fn assert_manifest_current(
     }
     let committed = std::fs::read_to_string(committed_path).unwrap_or_default();
     if committed != fresh {
-        for line in stale_lines(&generated.protocol, &committed, &fresh) {
-            eprintln!("{line}");
-        }
         return Err(format!(
             "{} is stale: rerun this test with CMUX_UPDATE_WIRE_MANIFEST=1 and commit it\n----- generated -----\n{fresh}",
             committed_path.display()

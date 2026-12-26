@@ -50,75 +50,51 @@ impl Capability {
     }
 
     pub fn parse(name: &str) -> Option<Capability> {
-        match name {
-            "tokens" => Some(Capability::Tokens),
-            "colors" => Some(Capability::Colors),
-            "backgrounds" => Some(Capability::Backgrounds),
-            "motion" => Some(Capability::Motion),
-            "tabs" => Some(Capability::Tabs),
-            "fonts" => Some(Capability::Fonts),
-            "components" => Some(Capability::Components),
-            _ => None,
-        }
+        Capability::ALL.into_iter().find(|capability| capability.name() == name)
     }
 
     /// The capability a look setting (dotted key) belongs to.
     pub fn of_key(key: &str) -> Capability {
-        let under = |s: &str, root: &str| {
-            s.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        const BACKGROUNDS: [&str; 4] = [
+            "appearance.background",
+            "appearance.paneBackgrounds",
+            "appearance.wallpaper",
+            "ui.reducedBackgrounds",
+        ];
+        const MOTION: [&str; 3] = ["ui.animation", "ui.paneAnimations", "ui.calm"];
+        const TABS: [&str; 2] = ["appearance.tabShape", "appearance.metrics.tab"];
+        const FONTS: [&str; 4] = [
+            "terminal.fontFamily",
+            "terminal.fontSize",
+            "appearance.font",
+            "appearance.metrics.chromeFont",
+        ];
+        // Everything that changes the terminal palette: the theme file's own
+        // `colors` and `ghostty` blocks and the per-theme color edits they
+        // become. A pack sets them only with the colors capability.
+        const COLORS: [&str; 3] = ["colors", "ghostty", "appearance.themeEdits"];
+        let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| key.starts_with(prefix));
+        let under = |roots: &[&str]| {
+            roots.iter().any(|root| {
+                key.strip_prefix(root).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
         };
-        match key.as_bytes().first().copied() {
-            Some(b'c') if under(key, "colors") => Capability::Colors,
-            Some(b'g') if under(key, "ghostty") => Capability::Colors,
-            Some(b's') if under(key, "slots") || key.starts_with("sidebar.") => {
-                Capability::Components
-            }
-            Some(b'u') => {
-                if let Some(rest) = key.strip_prefix("ui.") {
-                    if rest.starts_with("reducedBackgrounds") {
-                        Capability::Backgrounds
-                    } else if rest.starts_with("animation")
-                        || rest.starts_with("paneAnimations")
-                        || rest.starts_with("calm")
-                    {
-                        Capability::Motion
-                    } else {
-                        Capability::Tokens
-                    }
-                } else {
-                    Capability::Tokens
-                }
-            }
-            Some(b't') => {
-                if let Some(rest) = key.strip_prefix("terminal.")
-                    && (rest.starts_with("fontFamily") || rest.starts_with("fontSize"))
-                {
-                    Capability::Fonts
-                } else {
-                    Capability::Tokens
-                }
-            }
-            Some(b'a') => {
-                if let Some(rest) = key.strip_prefix("appearance.") {
-                    if under(rest, "themeEdits") {
-                        Capability::Colors
-                    } else if rest.starts_with("background")
-                        || rest.starts_with("paneBackgrounds")
-                        || rest.starts_with("wallpaper")
-                    {
-                        Capability::Backgrounds
-                    } else if rest.starts_with("tabShape") || rest.starts_with("metrics.tab") {
-                        Capability::Tabs
-                    } else if rest.starts_with("font") || rest.starts_with("metrics.chromeFont") {
-                        Capability::Fonts
-                    } else {
-                        Capability::Tokens
-                    }
-                } else {
-                    Capability::Tokens
-                }
-            }
-            _ => Capability::Tokens,
+        if under(&COLORS) {
+            Capability::Colors
+        } else if key == "slots" || key.starts_with("slots.") {
+            Capability::Components
+        } else if starts(&BACKGROUNDS) {
+            Capability::Backgrounds
+        } else if starts(&MOTION) {
+            Capability::Motion
+        } else if starts(&TABS) {
+            Capability::Tabs
+        } else if starts(&FONTS) {
+            Capability::Fonts
+        } else if key.starts_with("sidebar.") {
+            Capability::Components
+        } else {
+            Capability::Tokens
         }
     }
 }

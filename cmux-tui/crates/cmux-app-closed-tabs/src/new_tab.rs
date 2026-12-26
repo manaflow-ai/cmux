@@ -87,43 +87,27 @@ pub fn kind(item: &SourceItem) -> PageKind {
 /// A row's detail is its address, else its folder with the home folder as `~`, else the
 /// History row's detail. `home` is the user's home folder.
 pub fn items(sources: &[Source], home: &str) -> Vec<PageItem> {
-    // Keep only the newest MAXIMUM_PUSHED closed items (stable by original index on ties).
-    let mut top: Vec<(usize, &Source, &SourceItem)> = Vec::with_capacity(MAXIMUM_PUSHED);
-    for (orig_idx, source) in sources.iter().enumerate() {
-        let Some(item) = source.closed.as_ref() else { continue };
-        if top.len() == MAXIMUM_PUSHED
-            && top.last().is_some_and(|(_, worst, _)| source.time_ms <= worst.time_ms)
-        {
-            continue;
-        }
-        let pos = top
-            .iter()
-            .position(|(idx, existing, _)| {
-                source.time_ms > existing.time_ms
-                    || (source.time_ms == existing.time_ms && orig_idx < *idx)
-            })
-            .unwrap_or(top.len());
-        if top.len() == MAXIMUM_PUSHED {
-            top.pop();
-        }
-        top.insert(pos, (orig_idx, source, item));
-    }
-    top.into_iter()
-        .map(|(_, source, item)| {
+    let mut sorted: Vec<&Source> = sources.iter().collect();
+    sorted.sort_by_key(|source| std::cmp::Reverse(source.time_ms));
+    sorted
+        .into_iter()
+        .filter_map(|source| {
+            let item = source.closed.as_ref()?;
             let detail = item
                 .url
                 .clone()
                 .or_else(|| item.cwd.as_deref().map(|cwd| abbreviate_tilde(cwd, home)))
                 .or_else(|| source.detail.clone());
-            PageItem {
+            Some(PageItem {
                 id: source.id.clone(),
                 kind: kind(item),
                 title: title(&source.title, item.url.as_deref(), item.cwd.as_deref()),
                 detail,
                 closed_at: source.time_ms,
                 available: source.is_available,
-            }
+            })
         })
+        .take(MAXIMUM_PUSHED)
         .collect()
 }
 
@@ -174,9 +158,6 @@ pub fn host_and_path(url: &str) -> Option<(String, String)> {
 /// `%XX` decoded; text that does not decode to UTF-8 stays as it was.
 pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
-    if !bytes.contains(&b'%') {
-        return text.to_owned();
-    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {

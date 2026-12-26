@@ -225,7 +225,7 @@ test("a red platform-record step is recorded and the journey goes on (run 458967
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
   for (const name of RECORD_ONLY_STEPS) {
-    const at = src.indexOf(name === DEFAULT_SIZE_STEP ? "await J.step(DEFAULT_SIZE_STEP, async" : `await J.step("${name}", async`);
+    const at = src.indexOf(name === "listed" ? 'await J.step("listed", async' : "await J.step(DEFAULT_SIZE_STEP, async");
     expect(at).toBeGreaterThan(0);
     const end = src.indexOf("\n      })", at);
     expect(src.slice(end, end + 40)).toStartWith("\n      }).catch(() => undefined);");
