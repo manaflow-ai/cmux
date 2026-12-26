@@ -102,9 +102,10 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         Err(error) => {
             // An earlier try sent the request: its outcome is still unknown.
             if tries.sent_before() {
-                eprintln!("transport closed before response");
-                key_report.finish(global.output);
-                return 3;
+                return key_report.report_failure(
+                    global.output,
+                    &connection_error("socket.unreachable", &connect_failure(&socket, &error), false),
+                );
             }
             // Only this socket was tried; nothing falls back to another one.
             return report_connect_failure(&socket, &error, global.output);
@@ -246,15 +247,11 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         if tries.may_retry(retry::Failure::Dropped) {
             return retry::AGAIN;
         }
-        transport_failure(
-            global.output,
-            "transport.failed",
-            &format!("transport error: {error}"),
-            true,
-        );
         // Part of the request may have reached the daemon.
-        key_report.finish(global.output);
-        return 3;
+        return key_report.report_failure(
+            global.output,
+            &connection_error("transport.failed", &format!("transport error: {error}"), true),
+        );
     }
     let code = run_response(&mut reader, global, &plan, &request_id, &key_report, tries, &socket);
     if code != 0 && code != retry::AGAIN {
@@ -268,66 +265,6 @@ pub(super) fn encode_request(request: &Value) -> Result<Vec<u8>, i32> {
         eprintln!("cmux: {error}");
         2
     })
-}
-
-/// Reports a mutation's idempotency key once when the command fails after
-/// its request was sent, so `--idempotency-key` can retry it safely
-/// (plans/cmux-next/state-ownership.md, section 4).
-pub(super) struct KeyReport {
-    key: Option<String>,
-    done: std::cell::Cell<bool>,
-}
-
-impl KeyReport {
-    pub(super) fn new(key: Option<&str>) -> Self {
-        Self { key: key.map(str::to_owned), done: std::cell::Cell::new(false) }
-    }
-
-    /// Nothing to retry: the mutation succeeded, or the app never ran it.
-    pub(super) fn succeeded(&self) {
-        self.done.set(true);
-    }
-
-    /// Adds `details.idempotency_key` to an error the command prints in a
-    /// JSON mode. Human modes print the note after the message instead.
-    pub(super) fn annotate(&self, error: &mut Value, output: OutputMode) {
-        let Some(key) = self.key.as_deref() else { return };
-        if !matches!(output, OutputMode::Json | OutputMode::JsonLines) || !error.is_object() {
-            return;
-        }
-        let details = &mut error["details"];
-        if !details.is_object() {
-            *details = json!({});
-        }
-        details
-            .as_object_mut()
-            .expect("details is an object")
-            .entry("idempotency_key")
-            .or_insert(Value::String(key.to_owned()));
-        self.done.set(true);
-    }
-
-    /// Prints the key unless an annotated error or a success already did.
-    pub(super) fn finish(&self, output: OutputMode) {
-        let Some(key) = self.key.as_deref() else { return };
-        if self.done.replace(true) {
-            return;
-        }
-        let note =
-            crate::localization::catalog().local_server.mutation_key_note.replace("{key}", key);
-        match output {
-            OutputMode::Json | OutputMode::JsonLines => {
-                let error = json!({
-                    "code": "mutation.outcome_unknown",
-                    "message": note,
-                    "details": {"idempotency_key": key},
-                    "retryable": true,
-                });
-                write_stderr_json_line(&error);
-            }
-            OutputMode::Quiet | OutputMode::Human => eprintln!("{note}"),
-        }
-    }
 }
 
 /// Makes a stream end on SIGINT, SIGTERM or SIGHUP without a read timeout:
@@ -580,11 +517,9 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::Dropped) {
                     return retry::AGAIN;
                 }
-                return transport_failure(
+                return key_report.report_failure(
                     global.output,
-                    "transport.closed",
-                    "transport closed before response",
-                    true,
+                    &connection_error("transport.closed", "transport closed before response", true),
                 );
             }
             Err(error) => {
@@ -594,7 +529,7 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
                 }
-                return report_reply_failure(global.output, &error);
+                return key_report.report_failure(global.output, &reply_failure_error(&error));
             }
         };
         match value.get("type").and_then(Value::as_str) {
@@ -602,16 +537,20 @@ fn run_response(
                 let response: ResponseEnvelope = match serde_json::from_value(value.clone()) {
                     Ok(response) => response,
                     Err(error) => {
-                        return protocol_failure(
+                        return key_report.report_failure(
                             global.output,
-                            &format!("protocol error: invalid response envelope: {error}"),
+                            &connection_error(
+                                "protocol.invalid",
+                                &format!("protocol error: invalid response envelope: {error}"),
+                                false,
+                            ),
                         );
                     }
                 };
                 if let Err(error) = response.validate() {
-                    return protocol_failure(
+                    return key_report.report_failure(
                         global.output,
-                        &format!("protocol error: {}", error.message),
+                        &connection_error("protocol.invalid", &format!("protocol error: {}", error.message), false),
                     );
                 }
                 if response.id.as_str() != request_id {
@@ -814,24 +753,26 @@ fn run_response(
             // A cmux.protocol/2 envelope of a type this command does not
             // expect is not an older cmux: name the type.
             Some(other) if value.get("protocol").and_then(Value::as_str) == Some(PROTOCOL) => {
-                return protocol_failure(
+                return key_report.report_failure(
                     global.output,
-                    &format!(
-                        "protocol error: {}",
-                        hints::unexpected_envelope(&sanitize_human_block(other))
+                    &connection_error(
+                        "protocol.invalid",
+                        &format!(
+                            "protocol error: {}",
+                            hints::unexpected_envelope(&sanitize_human_block(other))
+                        ),
+                        false,
                     ),
                 );
             }
             _ => {
-                return print_local_error(
-                    &json!({
-                        "code": "protocol.mismatch",
-                        "message": format!("protocol error: {}", hints::wrong_protocol()),
-                        "details": {},
-                        "retryable": false,
-                    }),
+                return key_report.report_failure(
                     global.output,
-                    3,
+                    &connection_error(
+                        "protocol.mismatch",
+                        &format!("protocol error: {}", hints::wrong_protocol()),
+                        false,
+                    ),
                 );
             }
         }
@@ -1086,20 +1027,16 @@ fn usage_failure(output: OutputMode, message: &str) -> i32 {
 /// not answer, refused or broke): one JSON error under `--json`, the message
 /// alone for a person. Exit code 3, like every connection failure.
 fn transport_failure(output: OutputMode, code: &str, message: &str, retryable: bool) -> i32 {
-    print_local_error(
-        &json!({"code": code, "message": message, "details": {}, "retryable": retryable}),
-        output,
-        3,
-    )
+    print_local_error(&connection_error(code, message, retryable), output, 3)
+}
+
+fn connection_error(code: &str, message: &str, retryable: bool) -> Value {
+    json!({"code": code, "message": message, "details": {}, "retryable": retryable})
 }
 
 /// A reply this command cannot read: `protocol.invalid`, not retryable.
 fn protocol_failure(output: OutputMode, message: &str) -> i32 {
-    print_local_error(
-        &json!({"code": "protocol.invalid", "message": message, "details": {}, "retryable": false}),
-        output,
-        3,
-    )
+    transport_failure(output, "protocol.invalid", message, false)
 }
 
 /// Classify a reply failure the same way at capability negotiation, selector
@@ -1107,14 +1044,18 @@ fn protocol_failure(output: OutputMode, message: &str) -> i32 {
 /// matching the existing bounded reconnect policy; a complete invalid reply
 /// is a protocol error and should not be retried.
 pub(super) fn report_reply_failure(output: OutputMode, message: &str) -> i32 {
+    print_local_error(&reply_failure_error(message), output, 3)
+}
+
+fn reply_failure_error(message: &str) -> Value {
     if message == hints::no_answer() {
-        transport_failure(output, "session.no_answer", message, true)
+        connection_error("session.no_answer", message, true)
     } else if message.starts_with("protocol error") {
-        protocol_failure(output, message)
+        connection_error("protocol.invalid", message, false)
     } else if message.starts_with("transport closed") {
-        transport_failure(output, "transport.closed", message, true)
+        connection_error("transport.closed", message, true)
     } else {
-        transport_failure(output, "transport.failed", message, true)
+        connection_error("transport.failed", message, true)
     }
 }
 
@@ -1283,6 +1224,7 @@ mod closed_view;
 mod created_by_stamp;
 mod hints;
 mod human;
+mod key_report;
 mod list_filter;
 mod list_order;
 mod localize;
@@ -1304,6 +1246,7 @@ pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };
 pub(super) use hints::connect_failure;
+pub(super) use key_report::KeyReport;
 #[cfg(test)]
 use human::human_text;
 use human::{append_table_row, human_cell, write_human};
