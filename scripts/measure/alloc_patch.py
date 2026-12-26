@@ -29,7 +29,7 @@ if sys.argv[1]=="harness":
     print("SELF-PARTS " + json.dumps(parts), flush=True)
     SHOT.append(1)
     for pid, s in after.items():
-        if s["role"] in ("cmux-tui", "acpmux") and len(SHOT) in (2, 3, 7, 12, 14, 15, 19, 24):
+        if s["role"] in ("cmux-tui", "acpmux") and (len(SHOT) in (2, 3, 7, 12, 14, 15, 19, 24) or len(SHOT) > 24):
             with open(f"/proc/{pid}/smaps") as src, open(f"{os.environ['SMAPS']}/{s['role']}-{len(SHOT):02d}", "w") as dst:
                 dst.write(src.read())
     roles = {}
@@ -48,7 +48,34 @@ if sys.argv[1]=="harness":
 ''','''SLOW_WAKE_S = 2.0
 FIRST = []  # session/new to the first answer
 SHOT = []
-'''))
+'''),('''        if args.open_probe > 0:
+            result["open_ms"]''','''        if count >= 200:
+            began, tui = time.monotonic(), Tui(run.tui_sock, timeout=300)
+            for w in run.workspaces[50:]:
+                try:
+                    tui.call("close-workspace", workspace=w, end_terminals=True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    run.error("close-workspace", exc)
+            left = len(tui.call("list-workspaces").get("workspaces", []))
+            tui.close()
+            acp = Acp(run.acp_sock, timeout=300)
+            for sid in run.sessions[50:]:
+                try:
+                    acp.call("_acpmux/archive", {"sessionId": sid, "archived": True})
+                except (OSError, RuntimeError, ValueError) as exc:
+                    run.error("archive after close", exc)
+            acp.close()
+            shut = time.monotonic()
+            print(f"SELF-CLOSED 150 of {count} in {shut - began:.0f} s, workspaces left {left}", flush=True)
+            for after_s in (30, 120, 300, 900):
+                time.sleep(max(0, shut + after_s - time.monotonic()))
+                if after_s == 900:
+                    run.advance_day_clock()
+                    settle(args, run.top, run.rest_chats)
+                print(f"SELF-CLOSED sample {after_s} s after", flush=True)
+                idle_window(run.top, args.window, run.disks)
+        if args.open_probe > 0:
+            result["open_ms"]'''))
 else:
     THREAD='''    let _ = std::thread::Builder::new().name("je-stats".into()).spawn(|| {
         let Some(at) = std::env::var_os("JE_STATS") else { return };
