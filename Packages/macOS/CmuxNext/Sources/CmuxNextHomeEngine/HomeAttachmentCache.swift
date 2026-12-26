@@ -17,8 +17,8 @@ nonisolated struct HomeAttachmentCache: Sendable {
     /// A local file holding `variant` of `ref`. `read` writes one variant
     /// (the original, the poster or the preview of `ref.hash`) to a file
     /// atomically; it runs only when the cache does not hold that file.
-    func fetch(_ ref: AttachmentRef, variant: AttachmentVariant,
-               read: (ConversationAttachmentVariant, URL) async throws -> Void) async throws -> URL {
+    @concurrent func fetch(_ ref: AttachmentRef, variant: AttachmentVariant,
+                           read: @Sendable (ConversationAttachmentVariant, URL) async throws -> Void) async throws -> URL {
         // The file's name and a thumbnail's source are the Rust `welcome.attachment*` ops.
         switch variant {
         case .original:
@@ -66,8 +66,8 @@ nonisolated struct HomeAttachmentCache: Sendable {
     private nonisolated struct Source: Decodable { let source: String?; let error: String? }
 
     /// The variant's cache file, read from the owner once.
-    private func cached(_ ref: AttachmentRef, variant: ConversationAttachmentVariant, mimeType: String?,
-                        read: (ConversationAttachmentVariant, URL) async throws -> Void) async throws -> URL {
+    @concurrent private func cached(_ ref: AttachmentRef, variant: ConversationAttachmentVariant, mimeType: String?,
+                                    read: @Sendable (ConversationAttachmentVariant, URL) async throws -> Void) async throws -> URL {
         let suffix = mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
         let target = try fileURL(ref, variant: variant.rawValue, extension: suffix)
         if FileManager.default.fileExists(atPath: target.path) { return Self.touched(target) }

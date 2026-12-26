@@ -160,6 +160,8 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
         ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
         ...(cfg.agentBuild ? { agentBuild: cfg.agentBuild, agentBeside: cfg.agentBeside, onAgent: cfg.onAgent } : {}),
+        // Counted from the platform's log: whom it kept waiting and how long, nobody's name and no machine's.
+        onSpareSilent: (what) => console.log(JSON.stringify({ msg: "cloud.v2.spare_silent", ...what })),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
