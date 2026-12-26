@@ -161,7 +161,8 @@ public struct ClassicCloudController {
         guard let window = host.window(), let vms = inventory.vms, let team = inventory.activeTeam else { return }
         let card = ClassicCloudInviteCard(team: team.name, actions: .init(
             seats: { await inventory.teamSeats() }, send: { try await vms.invite($0, team: team.id, asAdmin: $1) }, link: { try await vms.inviteLink(team: team.id) },
-            copy: { copy($0) }, errorText: { host.errorText($0) }, manage: { host.manageTeam() }))
+            copy: { copy($0) }, errorText: { host.errorText($0) }, manage: { host.manageTeam() },
+            missed: { CloudPresenter.show(ClassicCloudStrings.inviteTo(team.name), $0, copyable: true, failed: true, in: host.window()) }))
         _ = await card.ask(over: window)
     }
 

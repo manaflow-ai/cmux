@@ -23,6 +23,29 @@ import Testing
         #expect(spec.buttons.last?.role == .destructive)
     }
 
+    /// A link that arrives once Invite is closed copies nothing over what the person copied since.
+    @Test(arguments: [false, true]) func aLateInviteLinkIsNotCopied(closed: Bool) async {
+        let (asked, ask) = AsyncStream<Void>.makeStream(), (answers, answer) = AsyncStream<Void>.makeStream(), (ends, end) = AsyncStream<Void>.makeStream()
+        var copied: [String] = []
+        let card = ClassicCloudInviteCard(team: "Team", actions: .init(
+            seats: { nil }, send: { _, _ in [] },
+            link: {
+                defer { end.yield() }
+                ask.yield()
+                for await _ in answers { break }
+                return "https://example.com/invite"
+            },
+            copy: { copied.append($0) }, errorText: { "\($0)" }, manage: {}))
+        card.copyLink()
+        for await _ in asked { break }
+        if closed { card.didClose() }
+        answer.yield()
+        for await _ in ends { break }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(copied == (closed ? [] : ["https://example.com/invite"]))
+        #expect(card.form.status == (closed ? .none : .linkCopied))
+    }
+
     @Test func theNetworkCardsLabelsAreWhole() throws {
         let card = ClassicCloudNetworkCard(title: "Network", policy: .init(), catalog: .init(presets: [], requiredDomains: nil, agentUpdateDomains: nil), openPage: { _ in })
         card.layoutSubtreeIfNeeded()

@@ -56,6 +56,8 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
         var copy: @MainActor (String) -> Void
         var errorText: @MainActor (any Error) -> String
         var manage: @MainActor () -> Void
+        /// Says why invites were not sent once the dialog is gone.
+        var missed: @MainActor (String) -> Void = { _ in }
     }
 
     private(set) var form = ClassicCloudInvite()
@@ -66,6 +68,8 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
     private lazy var linkButton = side("link", ClassicCloudStrings.inviteCopyLink, #selector(copyLink))
     private lazy var manageButton = side("manage", ClassicCloudStrings.inviteManage, #selector(manage))
     private var loading: Task<Void, Never>?
+    private var linking: Task<Void, Never>?
+    private var isClosed = false
 
     init(team: String, actions: Actions) {
         self.actions = actions
@@ -92,9 +96,10 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil, loading == nil else { return }
-        // task-owner: this dialog; one read of the team's plan, bounded by its call's deadline.
+        // task-owner: this dialog; one read of the team's plan, cancelled as it closes.
         loading = Task { [weak self, actions] in
             let seats = await actions.seats()
+            guard !Task.isCancelled else { return }
             self?.form.seats = seats
             self?.show()
         }
@@ -102,23 +107,57 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
 
     /// Send keeps the dialog open, with its answer, for the next address.
     override func accepts() -> Bool {
-        if form.canSend { work { [actions, form] in try await actions.send(form.emails, form.isAdmin) } then: { $0.sent(failed: $1) } }
+        if form.canSend { send() }
         return false
     }
 
-    private func work<Answer>(_ call: @escaping @MainActor () async throws -> Answer, then: @escaping @MainActor (inout ClassicCloudInvite, Answer) -> Void) {
-        (form.isWorking, form.status) = (true, .none)
-        show()
+    /// Closing leaves a pressed Send to finish: the invites were asked for. What it could not send is then said by `missed`.
+    private func send() {
+        begin()
         // task-owner: one press, bounded by its call's deadline.
         Task {
             do {
-                let answer = try await call()
-                then(&form, answer)
+                let failed = try await actions.send(form.emails, form.isAdmin)
+                form.sent(failed: failed)
             } catch { form.status = .failed(actions.errorText(error)) }
-            form.isWorking = false
-            emailField.stringValue = form.text
-            show()
+            ended()
+            if isClosed, case .failed(let reason) = form.status { actions.missed(reason) }
         }
+    }
+
+    /// A link that arrives after the dialog closed copies nothing: the person may have copied something else since.
+    @objc func copyLink() {
+        begin()
+        // task-owner: this dialog; cancelled as it closes.
+        linking = Task { [weak self, actions] in
+            let answer: Result<String, any Error>
+            do { answer = .success(try await actions.link()) } catch { answer = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            switch answer {
+            case .success(let url):
+                actions.copy(url)
+                form.status = .linkCopied
+            case .failure(let error): form.status = .failed(actions.errorText(error))
+            }
+            ended()
+        }
+    }
+
+    override func didClose() {
+        isClosed = true
+        loading?.cancel()
+        linking?.cancel()
+    }
+
+    private func begin() {
+        (form.isWorking, form.status) = (true, .none)
+        show()
+    }
+
+    private func ended() {
+        form.isWorking = false
+        emailField.stringValue = form.text
+        show()
     }
 
     private func show() {
@@ -135,13 +174,6 @@ final class ClassicCloudInviteCard: ClassicCloudCard, NSTextFieldDelegate {
     }
 
     @objc private func pickRole() { form.isAdmin = rolePopup.indexOfSelectedItem == 1 }
-
-    @objc private func copyLink() {
-        work { [actions] in try await actions.link() } then: { [actions] form, url in
-            actions.copy(url)
-            form.status = .linkCopied
-        }
-    }
 
     @objc private func manage() {
         close()

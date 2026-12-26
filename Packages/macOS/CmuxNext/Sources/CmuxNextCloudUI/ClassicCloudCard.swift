@@ -144,12 +144,18 @@ class ClassicCloudCard: NSView {
                 accepted = accepts
                 handle?.dismiss()
             }
-            handle.onDismiss = { answer.resume(returning: accepted) }
+            handle.onDismiss = { [weak self] in
+                self?.didClose()
+                answer.resume(returning: accepted)
+            }
         }
     }
 
     /// Whether the card closes on its accepting button; one with a problem to show answers false.
     func accepts() -> Bool { true }
+
+    /// The card left, however it was closed: work that only served it ends here.
+    func didClose() {}
 
     /// Closes the card as Cancel does.
     func close() { end?(false) }
