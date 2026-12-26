@@ -142,3 +142,44 @@ test("a change of the host lists alone starts no preparation again", async () =>
   expect(page.store.getSnapshot()).not.toBe(prior);
   expect(idleRequests).toBe(requests);
 });
+
+test("Enter after typing a new query before deferred results catch up selects the new query's default hit, not a stale index", async () => {
+  const view = window as unknown as Record<string, unknown>;
+  view.requestIdleCallback = () => 1;
+  view.cancelIdleCallback = () => {};
+  undoIdle = () => {
+    delete view.requestIdleCallback;
+    delete view.cancelIdleCallback;
+  };
+  page = await renderPage({ path: "/settings/general" });
+  const input = field();
+  await changeValue(input, "f");
+  await settle();
+  // Step far down in "f" results so activeIndex is large.
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+  }
+  const { buildSidebarSearch } = await import("./components/sidebarSearch");
+  const expectedModel = buildSidebarSearch("appearance.theme", page.store.getSnapshot());
+  const expectedDefault = expectedModel.items[expectedModel.defaultActiveIndex]!;
+  expect(expectedModel.items.length).toBeGreaterThan(0);
+
+  // Type a more specific query and press Enter in the same turn before deferred shownQuery catches up.
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, "appearance.theme");
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  await settle();
+
+  const href = page.history.location.href;
+  expect(href).toContain(`/settings/${expectedDefault.section}`);
+  if (expectedDefault.kind === "row") {
+    expect(href).toContain(`focus=${encodeURIComponent(expectedDefault.key)}`);
+  }
+});
