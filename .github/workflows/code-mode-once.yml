@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         side: [base, head]
-        runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-8vcpu-ubuntu-2404]
+        runner: [blacksmith-16vcpu-ubuntu-2404]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
@@ -29,4 +29,4 @@ jobs:
           scripts/ci/ensure-bun.sh 1.4.4 /tmp/bunbin
           export PATH=/tmp/bunbin:$PATH
           (cd cloud-ts && bun install --frozen-lockfile >/dev/null)
-          python3 ../s/rep.py test/agent-makes-room.test.ts "tool servers" 25 "${{ matrix.side }} ${{ matrix.runner }}"
+          python3 ../s/rep.py test/agent-makes-room.test.ts "tool servers" 60 "${{ matrix.side }} ${{ matrix.runner }}"
