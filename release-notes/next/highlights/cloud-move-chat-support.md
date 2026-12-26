@@ -1,5 +1,5 @@
-title: Move to Cloud explains which chats it supports
+title: Move to Cloud explains why Gemini CLI chats stay local
 category: fixed
 docs: https://cmux.com/docs/next/cloud
 
-If you try to move a Gemini CLI chat, Session Info now explains that only Claude Code and Codex chats can move. You can keep using the chat on your Mac.
+If you try to move a Gemini CLI chat from Session Info, cmux now explains why the chat stays on your Mac. You can keep using it there.

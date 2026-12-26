@@ -448,7 +448,7 @@ test("Session Info distinguishes an unsupported Gemini move from a missing conve
     expect(end.move).toMatchObject({
       state: "failed",
       code: "unsupported_harness",
-      message: "Move to Cloud supports only Claude Code and Codex chats. You can keep using this chat on this computer.",
+      message: "You can't move Gemini CLI chats to Cloud from here. You can keep using this chat on this computer.",
     });
     expect(end.threadId).toBeNull();
     expect(b.deps.registry.find(id)).toBeUndefined();
