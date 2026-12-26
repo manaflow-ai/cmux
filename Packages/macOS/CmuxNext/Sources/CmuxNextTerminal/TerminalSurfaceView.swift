@@ -315,6 +315,7 @@ public final class TerminalSurfaceView: NSView {
         syncWindowState()
         // In another window, its last shown-size change's commit is reported by that window's presenter.
         frameOwnershipDidReveal()
+        if window != nil, session?.owesPasteNotice == true { session?.filePasteFailed() }
     }
 
     public override func viewDidHide() {
@@ -752,9 +753,7 @@ public final class TerminalSurfaceView: NSView {
     public func performBindingAction(_ action: String) -> Bool {
         guard let surface else { return false }
         return clipboardRequests.asUserClipboardWrite {
-            action.withCString { pointer in
-                ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count))
-            }
+            action.withCString { pointer in bridgeOwner.typing { ghostty_surface_binding_action(surface, pointer, UInt(action.utf8.count)) } }
         }
     }
 

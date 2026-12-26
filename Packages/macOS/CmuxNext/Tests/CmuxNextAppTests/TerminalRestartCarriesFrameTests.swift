@@ -88,6 +88,36 @@ struct TerminalRestartCarriesFrameTests {
         #expect(!second.session.frameHold.isHolding, "another terminal shows the old terminal's frame")
     }
 
+    /// The daemon restarts while a paste uploads: what was typed behind it goes to the new view up to the first Return,
+    /// and that view says the file did not come. Another terminal in the tab gets the notice and no keys.
+    @Test(arguments: [true, false]) func whatWaitedBehindAPasteGoesToTheNewView(sameTerminal: Bool) throws {
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let cache = services.cache
+        let daemon = DaemonService()
+        let store = daemon.store
+        let tabID = "tab_0123456789abcdef0123456789abcdef" as ResourceID
+        func tree(_ generation: String, terminal: ResourceID) -> DaemonTree {
+            let tab = TabSnapshot(surface: 1, tabResourceID: tabID, contentResourceID: terminal, terminalResourceID: terminal, title: "~")
+            let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])
+            return DaemonTree(generation: DaemonGeneration(rawValue: generation),
+                              workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])])
+        }
+        let old = "term_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as ResourceID, other = "term_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as ResourceID
+        store.connectionState = .connected(Self.connected("g1"))
+        store.apply(snapshot: tree("g1", terminal: old))
+        let first = cache.terminal(for: try #require(store.tab(surface: 1)), daemon: daemon)
+        let pastes = first.session.input.pastes
+        pastes.began()
+        pastes.holds([.bytes(Data("folder".utf8)), .bytes(Data([0x0D])), .bytes(Data("ls".utf8))])
+
+        store.connectionState = .connected(Self.connected("g2"))
+        store.apply(snapshot: tree("g2", terminal: sameTerminal ? old : other))
+        let second = cache.terminal(for: try #require(store.tab(surface: 1)), daemon: daemon)
+        try #require(second !== first)
+        #expect(second.session.owesPasteNotice, "the new view does not say that the file never came")
+        #expect(second.io.close(handingOffInput: true) == (sameTerminal ? [Data("folder".utf8)] : []))
+    }
+
     /// bench-restore n=600 restart: while the new daemon adopts the terminal, it lists the tab with no
     /// runtime surface: no `terminal_resource_id` and another surface handle, only the tab's
     /// `content_resource_id` (server/tree_json.rs). The view of the same terminal must still carry its frame.

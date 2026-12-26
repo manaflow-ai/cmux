@@ -284,7 +284,8 @@ final class TerminalClipboardRequests {
                                 available_len: list.count,
                                 confirmed: confirmed,
                                 remember: false)
-                            ghostty_surface_complete_clipboard_request(surface, &request, raw)
+                            // Pasted text, whichever way it was asked for.
+                            SurfaceBridge.from(ghostty_surface_userdata(surface))?.typing { ghostty_surface_complete_clipboard_request(surface, &request, raw) }
                         }
                     }
                 }

@@ -28,34 +28,69 @@ extension TerminalOutgoing {
     }
 }
 
-/// Serial off-main queue for file/image paste encoding and remote uploads so they never
-/// head-of-line block typing, resizes, or focus events on ``TerminalSession``'s writer task.
-nonisolated struct TerminalFilePasteQueue: Sendable {
-    private let continuation: AsyncStream<TerminalOutgoing>.Continuation
-    private let task: Task<Void, Never>
-
-    init(io: any TerminalIO, onFailure: @escaping @MainActor @Sendable () -> Void) {
-        // concurrency-allow: carries only user file/image pastes, produced at human rate
-        let (stream, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
-        self.continuation = continuation
-        task = Task.detached(priority: .userInitiated) {
-            for await item in stream {
-                do { try await io.pasteFiles(item.filePaste()) }
-                catch {
-                    if Task.isCancelled { return }
-                    await onFailure()
+/// The session's writer: sends everything the session queued to its ``TerminalIO``, in order. A file or image paste
+/// uploads beside it, so resizes, focus and mouse reports never wait for one; what is typed after it does
+/// (``TerminalPasteHold``). One paste uploads at a time.
+nonisolated enum TerminalOutgoingWriter {
+    static func run(_ outgoing: AsyncStream<TerminalOutgoing>, to io: any TerminalIO, input: TerminalInputSink,
+                    prediction: TerminalEchoPrediction?, onPastesOver: @escaping @MainActor @Sendable () -> Void,
+                    onPasteFailure: @escaping @MainActor @Sendable () -> Void) async {
+        var hold = TerminalPasteHold()
+        var paste: Task<Void, Never>?
+        defer { paste?.cancel() }
+        for await item in outgoing {
+            let steps: [TerminalPasteHold.Step]
+            switch item {
+            case .bytes(let data) where !hold.isHolding:
+                await io.write(data)
+                continue
+            case .report(let data):
+                await io.write(data)
+                continue
+            case .bytes, .keysBehindPaste, .filePaste, .filePasteEncoding: steps = hold.take(item)
+            case .filePasteEnded(let id, let failed): steps = hold.ended(id, failed: failed)
+            case .resize(let grid, let width, let height):
+                await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
+                continue
+            case .focusGained:
+                await io.focusGained()
+                continue
+            case .takeOverSize(let setLatest):
+                await io.takeOverSize(setLatest: setLatest)
+                continue
+            case .reconnect:
+                await io.reconnectRequested()
+                continue
+            case .resync(let reason):
+                await io.resyncRequested(reason: reason)
+                continue
+            }
+            input.pastes.holds(hold.waiting)
+            for step in steps {
+                switch step {
+                case .write(let data, let echoes):
+                    if echoes { prediction?.sent(data) }
+                    await io.write(data)
+                case .cancel: paste?.cancel()
+                case .over(let pastes):
+                    input.pastes.over(pastes)
+                    // Typed bytes never wait for the main thread: it hears of this when it runs, and reads the count then.
+                    Task { @MainActor in onPastesOver() }
+                case .forgetTyped: input.typed.forget()
+                case .start(let item, let id):
+                    paste = Task.detached(priority: .userInitiated) {
+                        do {
+                            try await io.pasteFiles(item.filePaste())
+                            input.pasteEnded(id, failed: false)
+                        } catch {
+                            if Task.isCancelled { return }
+                            input.pasteEnded(id, failed: true)
+                            await onPasteFailure()
+                        }
+                    }
                 }
             }
         }
-    }
-
-    func enqueue(_ item: TerminalOutgoing) {
-        continuation.yield(item)
-    }
-
-    func cancel() {
-        task.cancel()
-        continuation.finish()
     }
 }
 
@@ -69,6 +104,7 @@ extension TerminalSession {
 
     func handOffFilePaste(_ contents: TerminalPasteboardContents) -> Bool {
         guard io.uploadsPasteboardFiles else { return false }
+        defer { pastesChanged() }
         let payload: TerminalFilePaste
         if !contents.fileURLs.isEmpty {
             payload = TerminalFilePaste(files: contents.fileURLs.map(\.path))
@@ -88,12 +124,30 @@ extension TerminalSession {
         return true
     }
 
-    func filePasteFailed() {
-        guard !isClosed, surfaceView.window != nil else { return }
+    /// Closes this view for the one that replaces it. Nil without a paste underway. With one, the upload ends here and
+    /// its file does not come: what was typed behind it and may still go out, for the new view, which then says so
+    /// (``filePasteFailed()``).
+    public func closeHandingOffPaste() -> [Data]? {
+        defer { close() }
+        return input.pastes.any ? input.pastes.textWithoutPaste : nil
+    }
+
+    /// Says that a paste did not arrive: now, or as soon as this view is in a window.
+    public func filePasteFailed() {
+        guard !isClosed else { return }
+        owesPasteNotice = surfaceView.window == nil
+        guard !owesPasteNotice else { return }
+        TerminalPasteNotice.present(in: surfaceView)
+    }
+}
+
+/// The pane's word that a paste did not arrive.
+@MainActor enum TerminalPasteNotice {
+    static func present(in view: TerminalSurfaceView) {
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: String(localized: "terminal.filePaste.failed.title", defaultValue: "Couldn’t paste the file", table: "TerminalFilePaste", bundle: .localizedModule),
             lines: [String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)],
             buttons: [.init(id: "ok", title: String(localized: "terminal.filePaste.failed.dismiss", defaultValue: "Close", table: "TerminalFilePaste", bundle: .localizedModule), role: .cancel)])
-        CmuxDialogCenter.shared.present(spec, in: .tab(surfaceView)) { _ in }
+        CmuxDialogCenter.shared.present(spec, in: .tab(view)) { _ in }
     }
 }

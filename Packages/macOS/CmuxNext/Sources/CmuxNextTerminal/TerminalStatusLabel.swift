@@ -29,6 +29,11 @@ final class TerminalStatusLabel {
     private var lasting: Lasting?
     /// Whether the label shows a lasting status's later words.
     private(set) var isOverdue = false
+    /// What the label was last asked to show: an upload that begins or ends shows it again.
+    private var link: (status: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?,
+                       stall: TerminalShellStall?) = (.connected, nil, nil, nil)
+    /// Whether a file or image paste uploads (``showUpload(_:)``).
+    private var uploads = false
     /// Close in the label of a pane that still starts was pressed; with none set, no Close is offered.
     var onClose: (@MainActor () -> Void)?
     private let clock: RevealClock
@@ -70,7 +75,9 @@ final class TerminalStatusLabel {
     @discardableResult
     func show(_ status: TerminalConnectionStatus, hostLoss: TerminalHostLoss?, cause: TerminalHostLossCause?,
               stall: TerminalShellStall?) -> Bool {
-        guard let text = TerminalStatusBanner.text(for: status, hostLoss: hostLoss, cause: cause, stall: stall) else {
+        link = (status, hostLoss, cause, stall)
+        let linkText = TerminalStatusBanner.text(for: status, hostLoss: hostLoss, cause: cause, stall: stall)
+        guard let text = linkText ?? (uploads ? TerminalStatusBanner.uploadText : nil) else {
             endWait()
             endLasting()
             guard let banner, !banner.isHidden else { return false }
@@ -83,13 +90,14 @@ final class TerminalStatusLabel {
             showNow(later, inBetween: false, fadeIn: false, closes: true)
             return true
         }
-        let inBetween = TerminalStatusBanner.isInBetween(status, stall: stall)
+        let inBetween = linkText != nil && TerminalStatusBanner.isInBetween(status, stall: stall)
         if let banner, !banner.isHidden {
             banner.show(text, inBetween: inBetween, fadeIn: false)
             armOverdue()
             return true
         }
-        guard let delay = TerminalStatusBanner.revealDelay(for: status, stall: stall) else {
+        let reveal = linkText == nil ? TerminalStatusBanner.uploadRevealDelay : TerminalStatusBanner.revealDelay(for: status, stall: stall)
+        guard let delay = reveal else {
             endWait()
             showNow(text, inBetween: inBetween, fadeIn: false)
             armOverdue()
@@ -99,6 +107,13 @@ final class TerminalStatusLabel {
         // A label view built for a button above it takes the words now, still hidden, so its place does not move.
         banner?.setText(text, inBetween: inBetween)
         return false
+    }
+
+    /// A file or image paste began to upload, or the last one is over. What the link has to say goes first.
+    func showUpload(_ uploads: Bool) -> Bool {
+        guard uploads != self.uploads else { return false }
+        self.uploads = uploads
+        return show(link.status, hostLoss: link.hostLoss, cause: link.cause, stall: link.stall)
     }
 
     /// Builds the hidden label view now: Restart and Retry sit above where it shows, so their
