@@ -96,6 +96,8 @@ public enum SettingsPageAnchor: String, CaseIterable, Sendable {
     case joinScreen = "devices.join.screen"
     case joinControl = "devices.join.control"
     case joinSignedInMachines = "devices.join.signedInMachines"
+    /// "Allow my signed-in browsers" (`devices_browsers`), shown whether or not this Mac is joined.
+    case joinSignedInBrowsers = "devices.join.signedInBrowsers"
 
     /// The page category that draws it (not a ``SettingsSection``: Devices has no schema rows).
     public var category: String { "devices" }
@@ -103,7 +105,7 @@ public enum SettingsPageAnchor: String, CaseIterable, Sendable {
     /// The page route that opens on it.
     public var route: String { "#/settings/\(category)?focus=\(rawValue)" }
 
-    /// The anchor of a join consent switch, by its surface (`screen`, `control`, `signedInMachines`).
+    /// The anchor of a join consent switch, by its surface (`screen`, `control`, `signedInMachines`, `signedInBrowsers`).
     public static func joinConsent(_ surface: String) -> SettingsPageAnchor? {
         SettingsPageAnchor(rawValue: "devices.join.\(surface)")
     }

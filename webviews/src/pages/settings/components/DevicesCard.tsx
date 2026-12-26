@@ -3,7 +3,7 @@
 // Mac Screen activity. Cloud VMs belong in Settings > Cloud and are excluded from Other Devices.
 // The host sends the screen as data with every text localized (`cmux.settings.devices.state`, live
 // through `cmux.settings.devices.changed`) and runs each gesture (`cmux.settings.devices.run`).
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { RemoteHostsExperiment } from "./RemoteHostsExperiment";
 import { EmptyCallout } from "./EmptyCallout";
 import { Button } from "../../../ui/Button";
@@ -104,6 +104,13 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const devices = useSettingsSelector((s) => s.devices);
   const join = useSettingsSelector((s) => s.host?.devices_join ?? null, deepEqual);
+  const browsers = useSettingsSelector((s) => s.host?.devices_browsers ?? null, deepEqual);
+  const consents = (
+    <>
+      {join && <JoinGroup join={join} focus={focus} />}
+      {browsers && <JoinGroup join={browsers} group="browsers" focus={focus} />}
+    </>
+  );
   // Like Accounts: the host reads again when the card mounts (a stable callback ref runs once per mount).
   const mounted = useCallback(
     (node: HTMLDivElement | null) => {
@@ -113,8 +120,8 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
   );
   return (
     <div className="devices" data-card="devices" ref={mounted}>
-      {devices && <DevicesBody state={devices} join={join} focus={focus} />}
-      {!devices && join && <JoinGroup join={join} focus={focus} />}
+      {devices && <DevicesBody state={devices} consents={consents} />}
+      {!devices && consents}
       <RemoteHostsExperiment />
     </div>
   );
@@ -123,14 +130,18 @@ export function DevicesCard({ focus = null }: { focus?: string | null }) {
 /**
  * This Mac joined to a team with the one-line join: what it joined as, and its Screen sharing and
  * Control switches, off until the person turns one on here (the host takes an on only from the
- * person's own click, then over a line acpmux proves as the person; off always works).
+ * person's own click, then over a line acpmux proves as the person; off always works). The
+ * `browsers` group is the same card for Allow my signed-in browsers (`devices_browsers`).
+ * With `only` (search results) a group none of whose switches match draws nothing.
  */
 export function JoinGroup({
   join,
+  group = "join",
   focus = null,
   only = null,
 }: {
   join: DevicesJoinState;
+  group?: "join" | "browsers";
   focus?: string | null;
   only?: ReadonlySet<string> | null;
 }) {
@@ -141,8 +152,9 @@ export function JoinGroup({
     (text, index, all): text is string => !!text && all.indexOf(text) === index,
   );
   const titleId = useId();
+  if (only && !join.switches.some((item) => only.has(joinConsentKey(item.surface)))) return null;
   return (
-    <section className="group" data-devices-group="join">
+    <section className="group" data-devices-group={group}>
       <h3 className="group-title">{join.title}</h3>
       <div className="rows">
         {!only && (
@@ -253,15 +265,7 @@ function RunError({ error }: { error: string | null }) {
   ) : null;
 }
 
-function DevicesBody({
-  state,
-  join,
-  focus,
-}: {
-  state: DevicesState;
-  join: DevicesJoinState | null;
-  focus: string | null;
-}) {
+function DevicesBody({ state, consents }: { state: DevicesState; consents: ReactNode }) {
   const [error, run] = useRun();
   const { labels } = state;
   const needsBannerCard = !state.available || Boolean(state.signIn) || Boolean(state.error) || Boolean(error);
@@ -302,12 +306,12 @@ function DevicesBody({
     </section>
   ) : null;
 
-  // Without a device hub in this build the card says so; a joined Mac's consent still shows.
+  // Without a device hub in this build the card says so; this Mac's consents still show.
   if (!state.available)
     return (
       <>
         {header}
-        {join && <JoinGroup join={join} focus={focus} />}
+        {consents}
       </>
     );
 
@@ -325,7 +329,7 @@ function DevicesBody({
           </div>
         </section>
       )}
-      {join && <JoinGroup join={join} focus={focus} />}
+      {consents}
       {state.sharing && <SharingGroup sharing={state.sharing} labels={labels} />}
       <section className="group" data-devices-group="others">
         <h3 className="group-title">{labels.othersSection}</h3>

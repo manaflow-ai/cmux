@@ -192,6 +192,14 @@ fn the_devices_join_consent_switches_are_page_anchors() {
         } })
     );
     assert_eq!(
+        ask("settings_window.page_anchor", json!({ "key": "devices.join.signedInBrowsers" })),
+        json!({ "anchor": {
+            "id": "devices.join.signedInBrowsers",
+            "category": "devices",
+            "route": "#/settings/devices?focus=devices.join.signedInBrowsers",
+        } })
+    );
+    assert_eq!(
         ask("settings_window.page_anchor", json!({ "key": "devices.join.other" })),
         json!({})
     );

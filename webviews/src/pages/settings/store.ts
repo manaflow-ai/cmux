@@ -885,7 +885,7 @@ export class SettingsStore {
 
   /** Settings > Devices: toggles one of this joined Mac's consent switches, then re-reads the lists.
    * Returns the host's refusal (an on without the person's own click) or a ran reply's `error`
-   * (busy), else null; a later failure shows in `devices_join.error`. */
+   * (busy), else null; a later failure shows in the group's `error`. */
   async setJoinConsent(surface: JoinConsentSurface, on: boolean): Promise<string | null> {
     const reply = await this.request("cmux.settings.devices.join_consent", { surface, on });
     await this.refreshHost();

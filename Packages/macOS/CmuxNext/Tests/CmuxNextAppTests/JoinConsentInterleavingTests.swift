@@ -141,7 +141,7 @@ import Testing
             case .screen: world.truth.screen = granted
             case .control: world.truth.control = granted
             // Mac Screen never reads it; this run moves only the two surfaces it gates.
-            case .signedInMachines: break
+            case .signedInMachines, .signedInBrowsers: break
             }
             return world.record
         }

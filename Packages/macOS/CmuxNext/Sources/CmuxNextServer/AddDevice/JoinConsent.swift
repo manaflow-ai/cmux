@@ -15,6 +15,14 @@ public nonisolated enum JoinConsentSurface: String, CaseIterable, Equatable, Sen
     /// (acpmux's `signedInMachines`, which gates the cmux-tui session circuit). Asked once on this Mac,
     /// at the first New Workspace aimed at it; a sign-in alone grants nothing.
     case signedInMachines
+    /// The person's own browsers signed in to this Mac's account reach its cmux session (acpmux's
+    /// `signedInBrowsers`). A browser that types in a terminal can do whatever this user can. Never asked
+    /// for, never implied by a join or by another consent: only Settings > Devices' own switch
+    /// (``JoinConsentModel/browsersPageData()``) turns it on.
+    case signedInBrowsers
+
+    /// The switches of the joined Mac's team group (``JoinConsentModel/pageData()``), behind the Labs switch.
+    public static let team: [JoinConsentSurface] = [.screen, .control, .signedInMachines]
 }
 
 /// `acpmux host join --status --json`: the parts This Mac shows. The consent comes from acpmux itself
@@ -95,6 +103,9 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
     public var consentRequired: Bool?
     /// The person's other Macs signed in to this account may open workspaces here (`signedInMachines`).
     public var signedInMachines: Bool
+    /// The person's own browsers signed in to this account may reach this Mac (`signedInBrowsers`, as it
+    /// holds for the account this Mac is joined with now); nil from an acpmux that does not have it.
+    public var signedInBrowsers: Bool?
     /// The machine that asked last, as acpmux recorded it (`lastRefusal.from`, a host the hub lists).
     public var lastRefusalFrom: String?
     /// The last refusal is a `signedInMachines` ask nobody answered since acpmux recorded it: acpmux
@@ -106,7 +117,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
 
     public init(screen: Bool = false, control: Bool = false, lastRefusal: JoinConsentSurface? = nil, consentRequired: Bool? = nil,
                 signedInMachines: Bool = false, lastRefusalFrom: String? = nil, signedInMachinesAskOpen: Bool = false,
-                lastRefusalAt: Double? = nil) {
+                lastRefusalAt: Double? = nil, signedInBrowsers: Bool? = nil) {
         self.screen = screen
         self.control = control
         self.lastRefusal = lastRefusal
@@ -115,6 +126,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         self.lastRefusalFrom = lastRefusalFrom
         self.signedInMachinesAskOpen = signedInMachinesAskOpen
         self.lastRefusalAt = lastRefusalAt
+        self.signedInBrowsers = signedInBrowsers
     }
 
     /// The record in a result; nil without a `consent` object. Only the word `granted` is on.
@@ -130,7 +142,17 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         return JoinConsentRecord(screen: consent["screen"] as? String == "granted", control: consent["control"] as? String == "granted",
                                  lastRefusal: surface, consentRequired: result["consentRequired"] as? Bool,
                                  signedInMachines: consent["signedInMachines"] as? String == "granted", lastRefusalFrom: from,
-                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil)
+                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil,
+                                 signedInBrowsers: (consent["signedInBrowsers"] as? String).map { $0 == "granted" })
+    }
+
+    public mutating func set(_ surface: JoinConsentSurface, _ on: Bool) {
+        switch surface {
+        case .screen: screen = on
+        case .control: control = on
+        case .signedInMachines: signedInMachines = on
+        case .signedInBrowsers: signedInBrowsers = on
+        }
     }
 
     public func allows(_ surface: JoinConsentSurface) -> Bool {
@@ -138,6 +160,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         case .screen: screen
         case .control: control
         case .signedInMachines: signedInMachines
+        case .signedInBrowsers: signedInBrowsers == true
         }
     }
 }

@@ -42,8 +42,12 @@ const CARDS: [(&str, &str); 7] = [
     ("advanced", "advanced"),
 ];
 /// Swift `SettingsPageAnchor`: the join consent switches.
-const PAGE_ANCHORS: [&str; 3] =
-    ["devices.join.screen", "devices.join.control", "devices.join.signedInMachines"];
+const PAGE_ANCHORS: [&str; 4] = [
+    "devices.join.screen",
+    "devices.join.control",
+    "devices.join.signedInMachines",
+    "devices.join.signedInBrowsers",
+];
 const PAGE_ANCHOR_CATEGORY: &str = "devices";
 
 /// The source of the page layout; `section_actions` is the action buttons at the end of each

@@ -96,6 +96,26 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     }
 }
 
+extension JoinConsentModel {
+    /// Gives the model its one-time sheet's panel, made on the first show. `isPersonEvent`: the app's strict source check.
+    public func attachAskPanel(isPersonEvent: @escaping @MainActor (NSEvent) -> Bool) {
+        var panel: JoinConsentAskPanel?
+        present = { [weak self] shown in
+            guard let self else { return }
+            if shown, panel == nil {
+                let made = JoinConsentAskPanel(model: self)
+                made.isPersonEvent = isPersonEvent
+                panel = made
+            }
+            panel?.setShown(shown)
+        }
+        redraw = { [weak self] in
+            guard self?.ask != nil else { return }
+            panel?.setShown(true)
+        }
+    }
+}
+
 /// The sheet's content: the cmux dialog card with who asked for what, the question, a note, Settings…, Deny
 /// (Escape) and Allow. Allow is person-only: it shows no key and no key presses it. Settings… opens Settings >
 /// Devices at the switch the sheet asks about and answers nothing, so any press may take it.

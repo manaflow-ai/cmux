@@ -16768,6 +16768,1709 @@
           }
         }
       }
+    },
+    "devices.join.signedInBrowsers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow my signed-in browsers"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "السماح لمتصفحاتي المسجّل دخولها"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvoli moje prijavljene preglednike"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillad mine browsere, der er logget ind"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Meine angemeldeten Browser erlauben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir mis navegadores con sesión iniciada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autoriser mes navigateurs connectés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consenti i miei browser connessi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "サインイン済みの自分のブラウザを許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតកម្មវិធីរុករករបស់ខ្ញុំដែលបានចូលគណនី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "로그인한 내 브라우저 허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tillat nettleserne mine som er logget på"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwalaj na moje zalogowane przeglądarki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permitir meus navegadores conectados"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешить мои браузеры, где выполнен вход"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตเบราว์เซอร์ของฉันที่ลงชื่อเข้าใช้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Oturum açmış tarayıcılarıma izin ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозволити мої браузери, де виконано вхід"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép các trình duyệt đã đăng nhập của tôi"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许我已登录的浏览器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許我已登入的瀏覽器"
+          }
+        }
+      }
+    },
+    "devices.join.signedInBrowsersHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A browser signed in to your account can type in terminals here. It can do everything you can do on this Mac: read and delete your files, run programs and use your keys."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يمكن لأي متصفح مسجّل دخوله إلى حسابك الكتابة في الطرفيات هنا. ويمكنه فعل كل ما يمكنك فعله على جهاز Mac هذا: قراءة ملفاتك وحذفها وتشغيل البرامج واستخدام مفاتيحك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Preglednik prijavljen na vaš račun može ovdje kucati u terminalima. Može sve što i vi možete na ovom Macu: čitati i brisati vaše datoteke, pokretati programe i koristiti vaše ključeve."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En browser, der er logget ind på din konto, kan skrive i terminaler her. Den kan alt det, du kan på denne Mac: læse og slette dine filer, køre programmer og bruge dine nøgler."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ein mit deinem Konto angemeldeter Browser kann hier in Terminals tippen. Er kann alles, was du auf diesem Mac kannst: deine Dateien lesen und löschen, Programme ausführen und deine Schlüssel verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un navegador con tu cuenta puede escribir en los terminales de aquí. Puede hacer todo lo que tú puedes hacer en este Mac: leer y borrar tus archivos, ejecutar programas y usar tus claves."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un navigateur connecté à votre compte peut saisir du texte dans les terminaux ici. Il peut faire tout ce que vous pouvez faire sur ce Mac : lire et supprimer vos fichiers, exécuter des programmes et utiliser vos clés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un browser connesso al tuo account può scrivere nei terminali qui. Può fare tutto ciò che puoi fare tu su questo Mac: leggere ed eliminare i tuoi file, eseguire programmi e usare le tue chiavi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "あなたのアカウントでサインインしたブラウザは、ここのターミナルに入力できます。ファイルの読み取りと削除、プログラムの実行、鍵の使用など、このMacであなたができることをすべて行えます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កម្មវិធីរុករកដែលបានចូលគណនីរបស់អ្នក អាចវាយបញ្ចូលក្នុងទែមីណាល់នៅទីនេះ។ វាអាចធ្វើអ្វីៗទាំងអស់ដែលអ្នកអាចធ្វើបាននៅលើ Mac នេះ៖ អាន និងលុបឯកសាររបស់អ្នក ដំណើរការកម្មវិធី និងប្រើសោរបស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "내 계정으로 로그인한 브라우저는 여기 터미널에 입력할 수 있습니다. 파일 읽기와 삭제, 프로그램 실행, 키 사용 등 이 Mac에서 내가 할 수 있는 모든 작업을 할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En nettleser som er logget på kontoen din, kan skrive i terminaler her. Den kan gjøre alt du kan gjøre på denne Mac-en: lese og slette filene dine, kjøre programmer og bruke nøklene dine."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Przeglądarka zalogowana na Twoje konto może tu pisać w terminalach. Może zrobić wszystko, co Ty na tym Macu: czytać i usuwać Twoje pliki, uruchamiać programy i używać Twoich kluczy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Um navegador conectado à sua conta pode digitar nos terminais daqui. Ele pode fazer tudo o que você pode fazer neste Mac: ler e apagar seus arquivos, executar programas e usar suas chaves."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Браузер, в котором выполнен вход в вашу учётную запись, может вводить команды в терминалах здесь. Ему доступно всё, что доступно вам на этом Mac: читать и удалять ваши файлы, запускать программы и использовать ваши ключи."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เบราว์เซอร์ที่ลงชื่อเข้าบัญชีของคุณพิมพ์ในเทอร์มินัลที่นี่ได้ และทำทุกอย่างที่คุณทำได้บน Mac เครื่องนี้ ทั้งอ่านและลบไฟล์ของคุณ เรียกใช้โปรแกรม และใช้กุญแจของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hesabınızla oturum açmış bir tarayıcı buradaki terminallere yazabilir. Bu Mac’te sizin yapabildiğiniz her şeyi yapabilir: dosyalarınızı okuyup silebilir, program çalıştırabilir ve anahtarlarınızı kullanabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Браузер, у якому виконано вхід у ваш обліковий запис, може вводити команди в терміналах тут. Він може все, що й ви на цьому Mac: читати й видаляти ваші файли, запускати програми та використовувати ваші ключі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trình duyệt đăng nhập tài khoản của bạn có thể gõ vào terminal tại đây. Nó làm được mọi việc bạn làm được trên máy Mac này: đọc và xóa tệp của bạn, chạy chương trình và dùng khóa của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "登录你账户的浏览器可以在这里的终端中输入。它能做你在这台 Mac 上能做的一切：读取和删除你的文件、运行程序以及使用你的密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "登入你帳號的瀏覽器可以在這裡的終端機中輸入。它能做你在這台 Mac 上能做的一切：讀取和刪除你的檔案、執行程式以及使用你的金鑰。"
+          }
+        }
+      }
+    },
+    "devices.join.signedInBrowsersSearch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "browser access, web access, open this mac in a browser, remote terminal, signed-in browsers"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "وصول المتصفح, الوصول عبر الويب, فتح هذا الـ Mac في متصفح, طرفية عن بُعد, المتصفحات المسجّل دخولها"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "pristup iz preglednika, web pristup, otvori ovaj Mac u pregledniku, udaljeni terminal, prijavljeni preglednici"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "browseradgang, webadgang, åbn denne Mac i en browser, ekstern terminal, browsere der er logget ind"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Browserzugriff, Webzugriff, diesen Mac im Browser öffnen, entferntes Terminal, angemeldete Browser"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "acceso desde el navegador, acceso web, abrir este Mac en un navegador, terminal remoto, navegadores con sesión iniciada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "accès par navigateur, accès web, ouvrir ce Mac dans un navigateur, terminal distant, navigateurs connectés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "accesso dal browser, accesso web, aprire questo Mac in un browser, terminale remoto, browser connessi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ブラウザからのアクセス, Webアクセス, このMacをブラウザで開く, リモートターミナル, サインイン済みのブラウザ"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការចូលប្រើពីកម្មវិធីរុករក, ការចូលប្រើតាមវេប, បើក Mac នេះក្នុងកម្មវិធីរុករក, ទែមីណាល់ពីចម្ងាយ, កម្មវិធីរុករកដែលបានចូលគណនី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "브라우저 접근, 웹 접근, 브라우저에서 이 Mac 열기, 원격 터미널, 로그인한 브라우저"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "nettlesertilgang, webtilgang, åpne denne Mac-en i en nettleser, ekstern terminal, nettlesere som er logget på"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dostęp z przeglądarki, dostęp przez WWW, otwórz tego Maca w przeglądarce, zdalny terminal, zalogowane przeglądarki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "acesso pelo navegador, acesso pela web, abrir este Mac em um navegador, terminal remoto, navegadores conectados"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "доступ из браузера, веб-доступ, открыть этот Mac в браузере, удалённый терминал, браузеры с выполненным входом"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การเข้าถึงจากเบราว์เซอร์, การเข้าถึงทางเว็บ, เปิด Mac เครื่องนี้ในเบราว์เซอร์, เทอร์มินัลระยะไกล, เบราว์เซอร์ที่ลงชื่อเข้าใช้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "tarayıcı erişimi, web erişimi, bu Mac’i tarayıcıda aç, uzak terminal, oturum açmış tarayıcılar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "доступ із браузера, вебдоступ, відкрити цей Mac у браузері, віддалений термінал, браузери з виконаним входом"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "truy cập từ trình duyệt, truy cập web, mở máy Mac này trong trình duyệt, terminal từ xa, trình duyệt đã đăng nhập"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "浏览器访问, 网页访问, 在浏览器中打开这台 Mac, 远程终端, 已登录的浏览器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "瀏覽器存取, 網頁存取, 在瀏覽器中打開這台 Mac, 遠端終端機, 已登入的瀏覽器"
+          }
+        }
+      }
+    },
+    "devices.join.confirm.signedInBrowsers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "allow browsers signed in to your cmux account to type in terminals on this Mac"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "السماح للمتصفحات المسجّل دخولها إلى حسابك في cmux بالكتابة في الطرفيات على هذا الـ Mac"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "dozvoli preglednicima prijavljenim na vaš cmux račun da kucaju u terminalima na ovom Macu"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "lade browsere, der er logget ind på din cmux-konto, skrive i terminaler på denne Mac"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Browsern, die mit deinem cmux-Konto angemeldet sind, erlauben, auf diesem Mac in Terminals zu tippen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "permitir que los navegadores con tu cuenta de cmux escriban en los terminales de este Mac"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "autoriser les navigateurs connectés à votre compte cmux à saisir du texte dans les terminaux de ce Mac"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "consentire ai browser connessi al tuo account cmux di scrivere nei terminali di questo Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "あなたのcmuxアカウントでサインインしたブラウザがこのMacのターミナルに入力することを許可"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យកម្មវិធីរុករកដែលបានចូលគណនី cmux របស់អ្នក វាយបញ្ចូលក្នុងទែមីណាល់នៅលើ Mac នេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "내 cmux 계정으로 로그인한 브라우저가 이 Mac의 터미널에 입력하도록 허용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "la nettlesere som er logget på cmux-kontoen din, skrive i terminaler på denne Mac-en"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "pozwolić przeglądarkom zalogowanym na Twoje konto cmux pisać w terminalach na tym Macu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "permitir que navegadores conectados à sua conta do cmux digitem nos terminais deste Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "разрешить браузерам с вашей учётной записью cmux вводить команды в терминалах на этом Mac"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้เบราว์เซอร์ที่ลงชื่อเข้าบัญชี cmux ของคุณพิมพ์ในเทอร์มินัลบน Mac เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux hesabınızla oturum açmış tarayıcıların bu Mac’teki terminallere yazmasına izin ver"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "дозволити браузерам із вашим обліковим записом cmux вводити команди в терміналах на цьому Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cho phép các trình duyệt đăng nhập tài khoản cmux của bạn gõ vào terminal trên máy Mac này"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允许登录你 cmux 账户的浏览器在这台 Mac 的终端中输入"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "允許登入你 cmux 帳號的瀏覽器在這台 Mac 的終端機中輸入"
+          }
+        }
+      }
+    },
+    "devices.browsers.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Browsers"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "متصفحاتك"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vaši preglednici"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dine browsere"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Deine Browser"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tus navegadores"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vos navigateurs"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "I tuoi browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "あなたのブラウザ"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កម្មវិធីរុករករបស់អ្នក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "내 브라우저"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nettleserne dine"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Twoje przeglądarki"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Seus navegadores"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваши браузеры"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เบราว์เซอร์ของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tarayıcılarınız"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ваші браузери"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trình duyệt của bạn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的浏览器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你的瀏覽器"
+          }
+        }
+      }
+    },
+    "devices.browsers.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off until you turn it on. Turning it off disconnects those browsers in about a second. Programs they already started keep running."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "متوقف حتى تشغّله. يؤدي إيقافه إلى قطع اتصال تلك المتصفحات خلال ثانية تقريبًا. وتستمر البرامج التي بدأتها بالفعل في العمل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Isključeno dok ga ne uključite. Isključivanje prekida vezu s tim preglednicima za otprilike jednu sekundu. Programi koje su već pokrenuli nastavljaju raditi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slået fra, indtil du slår det til. Når du slår det fra, afbrydes disse browsere på cirka et sekund. Programmer, de allerede har startet, kører videre."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aus, bis du es einschaltest. Beim Ausschalten werden diese Browser in etwa einer Sekunde getrennt. Bereits gestartete Programme laufen weiter."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desactivado hasta que lo actives. Al desactivarlo, esos navegadores se desconectan en aproximadamente un segundo. Los programas que ya iniciaron siguen en marcha."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Désactivé tant que vous ne l'activez pas. Le désactiver déconnecte ces navigateurs en une seconde environ. Les programmes qu'ils ont déjà lancés continuent de tourner."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Disattivato finché non lo attivi. Disattivandolo, quei browser si disconnettono in circa un secondo. I programmi che hanno già avviato restano in esecuzione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オンにするまではオフです。オフにすると、それらのブラウザは約1秒で切断されます。すでに開始されたプログラムは実行を続けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បិទរហូតដល់អ្នកបើកវា។ ការបិទវានឹងផ្តាច់កម្មវិធីរុករកទាំងនោះក្នុងរយៈពេលប្រហែលមួយវិនាទី។ កម្មវិធីដែលពួកវាបានចាប់ផ្តើមរួចហើយនៅតែបន្តដំណើរការ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "켜기 전까지는 꺼져 있습니다. 끄면 해당 브라우저의 연결이 약 1초 안에 끊깁니다. 이미 시작한 프로그램은 계속 실행됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Av til du slår det på. Når du slår det av, kobles disse nettleserne fra på omtrent ett sekund. Programmer de allerede har startet, fortsetter å kjøre."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wyłączone, dopóki tego nie włączysz. Wyłączenie rozłącza te przeglądarki w około sekundę. Programy, które już uruchomiły, działają dalej."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desativado até você ativar. Ao desativar, esses navegadores são desconectados em cerca de um segundo. Os programas que eles já iniciaram continuam em execução."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Выключено, пока вы не включите. После выключения эти браузеры отключаются примерно за секунду. Уже запущенные ими программы продолжают работать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปิดอยู่จนกว่าคุณจะเปิด เมื่อปิด เบราว์เซอร์เหล่านั้นจะถูกตัดการเชื่อมต่อภายในประมาณหนึ่งวินาที ส่วนโปรแกรมที่เริ่มไปแล้วจะทำงานต่อ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Siz açana kadar kapalıdır. Kapattığınızda bu tarayıcıların bağlantısı yaklaşık bir saniyede kesilir. Önceden başlattıkları programlar çalışmaya devam eder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вимкнено, доки ви не ввімкнете. Після вимкнення ці браузери від’єднуються приблизно за секунду. Уже запущені ними програми працюють далі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tắt cho đến khi bạn bật. Khi tắt, các trình duyệt đó bị ngắt kết nối sau khoảng một giây. Những chương trình chúng đã khởi chạy vẫn tiếp tục chạy."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在你开启之前保持关闭。关闭后，这些浏览器会在大约一秒内断开连接。它们已启动的程序会继续运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在你開啟之前保持關閉。關閉後，這些瀏覽器會在大約一秒內中斷連線。它們已啟動的程式會繼續執行。"
+          }
+        }
+      }
+    },
+    "devices.browsers.account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For browsers signed in as %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "للمتصفحات المسجّل دخولها باسم %@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Za preglednike prijavljene kao %@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "For browsere, der er logget ind som %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Für Browser, die als %@ angemeldet sind"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Para navegadores con la sesión iniciada como %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pour les navigateurs connectés en tant que %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Per i browser connessi come %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@としてサインインしているブラウザが対象"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "សម្រាប់កម្មវិធីរុករកដែលបានចូលជា %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@(으)로 로그인한 브라우저에 적용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "For nettlesere som er logget på som %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dla przeglądarek zalogowanych jako %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Para navegadores conectados como %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Для браузеров, где выполнен вход как %@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "สำหรับเบราว์เซอร์ที่ลงชื่อเข้าใช้เป็น %@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ olarak oturum açmış tarayıcılar için"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Для браузерів, де виконано вхід як %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dành cho trình duyệt đăng nhập bằng %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "适用于以 %@ 登录的浏览器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "適用於以 %@ 登入的瀏覽器"
+          }
+        }
+      }
+    },
+    "devices.browsers.otherAccount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is joined with a different cmux account (%@) than the one signed in here, so this can't be turned on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "جهاز Mac هذا منضم بحساب cmux مختلف (%@) عن الحساب المسجّل دخوله هنا، لذا لا يمكن تشغيل هذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj Mac je pridružen drugim cmux računom (%@), a ne onim koji je ovdje prijavljen, pa se ovo ne može uključiti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac er tilsluttet med en anden cmux-konto (%@) end den, der er logget ind her, så dette kan ikke slås til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Mac ist mit einem anderen cmux-Konto (%@) verbunden als dem hier angemeldeten, daher kann dies nicht eingeschaltet werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac está unido con una cuenta de cmux (%@) distinta de la que tiene la sesión iniciada aquí, así que no se puede activar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce Mac est associé à un autre compte cmux (%@) que celui connecté ici, cette option ne peut donc pas être activée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo Mac è unito con un account cmux (%@) diverso da quello connesso qui, quindi non è possibile attivare questa opzione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacは、ここでサインインしているものとは別のcmuxアカウント（%@）で参加しているため、オンにできません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac នេះបានចូលរួមដោយគណនី cmux ផ្សេង (%@) ពីគណនីដែលបានចូលនៅទីនេះ ដូច្នេះមិនអាចបើកវាបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac은 여기에 로그인한 계정과 다른 cmux 계정(%@)으로 참여되어 있어 켤 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac-en er koblet til med en annen cmux-konto (%@) enn den som er logget på her, så dette kan ikke slås på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten Mac jest dołączony z innym kontem cmux (%@) niż zalogowane tutaj, więc nie można tego włączyć."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac está associado a uma conta do cmux (%@) diferente da que está conectada aqui, então isso não pode ser ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Этот Mac присоединён с другой учётной записью cmux (%@), а не с той, что используется здесь, поэтому включить это нельзя."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac เครื่องนี้เข้าร่วมด้วยบัญชี cmux อื่น (%@) ที่ไม่ใช่บัญชีที่ลงชื่อเข้าใช้ที่นี่ จึงเปิดไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac, burada oturum açmış olandan farklı bir cmux hesabıyla (%@) katılmış, bu yüzden bu açılamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цей Mac приєднано з іншим обліковим записом cmux (%@), а не з тим, що використовується тут, тому це не можна ввімкнути."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Mac này được tham gia bằng một tài khoản cmux khác (%@) với tài khoản đang đăng nhập ở đây nên không thể bật mục này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 加入时使用的 cmux 账户（%@）与此处登录的账户不同，因此无法开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 加入時使用的 cmux 帳號（%@）與此處登入的帳號不同，因此無法開啟。"
+          }
+        }
+      }
+    },
+    "devices.browsers.unknownAccount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux can't tell which account this Mac is joined with, so this can't be turned on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يستطيع cmux معرفة الحساب الذي انضم به جهاز Mac هذا، لذا لا يمكن تشغيل هذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne može utvrditi kojim je računom ovaj Mac pridružen, pa se ovo ne može uključiti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke se, hvilken konto denne Mac er tilsluttet med, så dette kan ikke slås til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kann nicht feststellen, mit welchem Konto dieser Mac verbunden ist, daher kann dies nicht eingeschaltet werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no puede saber con qué cuenta está unido este Mac, así que no se puede activar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne peut pas déterminer à quel compte ce Mac est associé, cette option ne peut donc pas être activée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non riesce a stabilire con quale account è unito questo Mac, quindi non è possibile attivare questa opzione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacがどのアカウントで参加しているかをcmuxが確認できないため、オンにできません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចដឹងថា Mac នេះបានចូលរួមដោយគណនីណាទេ ដូច្នេះមិនអាចបើកវាបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 Mac이 어떤 계정으로 참여되어 있는지 알 수 없어 켤 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kan ikke se hvilken konto denne Mac-en er koblet til med, så dette kan ikke slås på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie może ustalić, z jakim kontem dołączony jest ten Mac, więc nie można tego włączyć."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não consegue identificar com qual conta este Mac está associado, então isso não pode ser ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не может определить, с какой учётной записью присоединён этот Mac, поэтому включить это нельзя."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ระบุไม่ได้ว่า Mac เครื่องนี้เข้าร่วมด้วยบัญชีใด จึงเปิดไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu Mac’in hangi hesapla katıldığını belirleyemiyor, bu yüzden bu açılamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не може визначити, з яким обліковим записом приєднано цей Mac, тому це не можна ввімкнути."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không xác định được máy Mac này được tham gia bằng tài khoản nào nên không thể bật mục này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法确定这台 Mac 是用哪个账户加入的，因此无法开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法判斷這台 Mac 是用哪個帳號加入的，因此無法開啟。"
+          }
+        }
+      }
+    },
+    "devices.browsers.signedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to cmux on this Mac to turn this on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "سجّل الدخول إلى cmux على جهاز Mac هذا لتشغيل هذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prijavite se u cmux na ovom Macu da biste ovo uključili."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Log ind på cmux på denne Mac for at slå dette til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Melde dich auf diesem Mac bei cmux an, um dies einzuschalten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inicia sesión en cmux en este Mac para activarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Connectez-vous à cmux sur ce Mac pour activer cette option."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Accedi a cmux su questo Mac per attivare questa opzione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オンにするには、このMacでcmuxにサインインしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ចូលគណនី cmux នៅលើ Mac នេះ ដើម្បីបើកវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "켜려면 이 Mac에서 cmux에 로그인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Logg på cmux på denne Mac-en for å slå på dette."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zaloguj się do cmux na tym Macu, aby to włączyć."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Entre no cmux neste Mac para ativar isso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Войдите в cmux на этом Mac, чтобы включить это."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ลงชื่อเข้าใช้ cmux บน Mac เครื่องนี้เพื่อเปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bunu açmak için bu Mac’te cmux oturumu açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увійдіть у cmux на цьому Mac, щоб увімкнути це."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đăng nhập cmux trên máy Mac này để bật mục này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请在这台 Mac 上登录 cmux 以开启此项。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請在這台 Mac 上登入 cmux 以開啟此項目。"
+          }
+        }
+      }
+    },
+    "devices.browsers.notJoined": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is not joined to your cmux account, so browsers can't reach it. Signing in to cmux on this Mac joins it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "جهاز Mac هذا غير منضم إلى حسابك في cmux، لذا لا يمكن للمتصفحات الوصول إليه. يؤدي تسجيل الدخول إلى cmux على جهاز Mac هذا إلى ضمّه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj Mac nije pridružen vašem cmux računu, pa mu preglednici ne mogu pristupiti. Prijava u cmux na ovom Macu ga pridružuje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac er ikke tilsluttet din cmux-konto, så browsere kan ikke nå den. Når du logger ind på cmux på denne Mac, tilsluttes den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Mac ist nicht mit deinem cmux-Konto verbunden, daher können Browser ihn nicht erreichen. Wenn du dich auf diesem Mac bei cmux anmeldest, wird er verbunden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac no está unido a tu cuenta de cmux, así que los navegadores no pueden acceder a él. Al iniciar sesión en cmux en este Mac, se une."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce Mac n'est pas associé à votre compte cmux, les navigateurs ne peuvent donc pas y accéder. Se connecter à cmux sur ce Mac l'associe."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo Mac non è unito al tuo account cmux, quindi i browser non possono raggiungerlo. Accedendo a cmux su questo Mac, viene unito."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacはあなたのcmuxアカウントに参加していないため、ブラウザから接続できません。このMacでcmuxにサインインすると参加します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac នេះមិនបានចូលរួមជាមួយគណនី cmux របស់អ្នកទេ ដូច្នេះកម្មវិធីរុករកមិនអាចភ្ជាប់ទៅវាបានទេ។ ការចូលគណនី cmux នៅលើ Mac នេះនឹងធ្វើឱ្យវាចូលរួម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac은 내 cmux 계정에 참여되어 있지 않아 브라우저에서 접근할 수 없습니다. 이 Mac에서 cmux에 로그인하면 참여됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac-en er ikke koblet til cmux-kontoen din, så nettlesere kan ikke nå den. Når du logger på cmux på denne Mac-en, kobles den til."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten Mac nie jest dołączony do Twojego konta cmux, więc przeglądarki nie mają do niego dostępu. Zalogowanie się do cmux na tym Macu dołącza go."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac não está associado à sua conta do cmux, então os navegadores não conseguem acessá-lo. Entrar no cmux neste Mac o associa."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Этот Mac не присоединён к вашей учётной записи cmux, поэтому браузеры не могут к нему подключиться. Вход в cmux на этом Mac присоединит его."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac เครื่องนี้ยังไม่ได้เข้าร่วมบัญชี cmux ของคุณ เบราว์เซอร์จึงเข้าถึงไม่ได้ การลงชื่อเข้าใช้ cmux บน Mac เครื่องนี้จะทำให้เข้าร่วม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac cmux hesabınıza katılmamış, bu yüzden tarayıcılar ona ulaşamaz. Bu Mac’te cmux oturumu açmak onu katar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цей Mac не приєднано до вашого облікового запису cmux, тому браузери не можуть до нього під’єднатися. Вхід у cmux на цьому Mac приєднає його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Mac này chưa tham gia tài khoản cmux của bạn nên trình duyệt không thể truy cập. Đăng nhập cmux trên máy Mac này sẽ đưa máy vào tài khoản."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 尚未加入你的 cmux 账户，因此浏览器无法访问它。在这台 Mac 上登录 cmux 即可加入。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 尚未加入你的 cmux 帳號，因此瀏覽器無法連到它。在這台 Mac 上登入 cmux 即可加入。"
+          }
+        }
+      }
+    },
+    "devices.browsers.unread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux could not read this setting from its background service, so it can't change here. Quit and reopen cmux to try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تعذّر على cmux قراءة هذا الإعداد من خدمته في الخلفية، لذا لا يمكن تغييره هنا. أنهِ cmux وأعد فتحه للمحاولة مجددًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nije mogao pročitati ovu postavku iz svoje pozadinske usluge, pa se ovdje ne može promijeniti. Zatvorite i ponovo otvorite cmux da pokušate ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke læse denne indstilling fra sin baggrundstjeneste, så den kan ikke ændres her. Afslut og åbn cmux igen for at prøve igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux konnte diese Einstellung nicht von seinem Hintergrunddienst lesen, daher kann sie hier nicht geändert werden. Beende cmux und öffne es erneut, um es noch einmal zu versuchen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no pudo leer este ajuste de su servicio en segundo plano, así que no se puede cambiar aquí. Cierra y vuelve a abrir cmux para intentarlo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux n'a pas pu lire ce réglage auprès de son service d'arrière-plan, il ne peut donc pas changer ici. Quittez et rouvrez cmux pour réessayer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non è riuscito a leggere questa impostazione dal suo servizio in background, quindi qui non può cambiare. Chiudi e riapri cmux per riprovare."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmuxはこの設定をバックグラウンドサービスから読み取れなかったため、ここでは変更できません。cmuxを終了して再度開き、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនអាចអានការកំណត់នេះពីសេវាកម្មផ្ទៃខាងក្រោយរបស់វាបានទេ ដូច្នេះមិនអាចផ្លាស់ប្តូរនៅទីនេះបានទេ។ បិទ ហើយបើក cmux ម្តងទៀត ដើម្បីព្យាយាមម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 백그라운드 서비스에서 이 설정을 읽지 못해 여기서 변경할 수 없습니다. cmux를 종료했다가 다시 열어 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux kunne ikke lese denne innstillingen fra bakgrunnstjenesten sin, så den kan ikke endres her. Avslutt og åpne cmux på nytt for å prøve igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie mógł odczytać tego ustawienia ze swojej usługi w tle, więc nie można go tu zmienić. Zamknij i ponownie otwórz cmux, aby spróbować ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não conseguiu ler este ajuste do seu serviço em segundo plano, então ele não pode mudar aqui. Encerre e abra o cmux de novo para tentar outra vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не смог прочитать эту настройку из своей фоновой службы, поэтому здесь её нельзя изменить. Закройте и снова откройте cmux, чтобы попробовать ещё раз."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux อ่านการตั้งค่านี้จากบริการเบื้องหลังไม่ได้ จึงเปลี่ยนที่นี่ไม่ได้ ปิดแล้วเปิด cmux ใหม่เพื่อลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu ayarı arka plan hizmetinden okuyamadı, bu yüzden burada değiştirilemez. Yeniden denemek için cmux'u kapatıp yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не зміг прочитати це налаштування зі своєї фонової служби, тому тут його не можна змінити. Закрийте й знову відкрийте cmux, щоб спробувати ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không đọc được cài đặt này từ dịch vụ nền của nó nên không thể thay đổi tại đây. Hãy thoát và mở lại cmux để thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 无法从其后台服务读取此设置，因此无法在这里更改。退出并重新打开 cmux 后再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 無法從其背景服務讀取此設定，因此無法在這裡變更。結束並重新開啟 cmux 後再試一次。"
+          }
+        }
+      }
+    },
+    "devices.browsers.turnOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "إيقاف"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Isključi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå fra"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ausschalten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desactivar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Désactiver"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Disattiva"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オフにする"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បិទ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "끄기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå av"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wyłącz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desativar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Выключить"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปิด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kapat"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вимкнути"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tắt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

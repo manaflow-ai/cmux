@@ -26,6 +26,7 @@ const searchInputs = (state: SettingsState) => ({
   devBuild: state.host?.dev_build === true,
   // Settings > Devices' join consent state: the page-only places search matches beside the rows.
   join: state.host?.devices_join ?? null,
+  browsers: state.host?.devices_browsers ?? null,
 });
 
 // Settings > Devices' join consent switches load when a search first matches one.
@@ -51,13 +52,20 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
   // Only what the filter reads: the values (a search finds a row by its value), the owner's
   // revision, whether the host is a DEV build and Devices' join consent state. The host's lists, connectivity and every other
   // part of the page's state change without filtering again or drawing the results.
-  const { rows, revision, devBuild, join } = useSettingsSelector(searchInputs, shallowEqual);
-  return <Results query={query} rows={rows} revision={revision} devBuild={devBuild} join={join} />;
+  const { rows, revision, devBuild, join, browsers } = useSettingsSelector(searchInputs, shallowEqual);
+  return <Results query={query} rows={rows} revision={revision} devBuild={devBuild} join={join} browsers={browsers} />;
 });
 
 type SearchInputs = ReturnType<typeof searchInputs>;
 
-const Results = memo(function Results({ query, rows, revision, devBuild, join }: { query: string } & SearchInputs) {
+const Results = memo(function Results({
+  query,
+  rows,
+  revision,
+  devBuild,
+  join,
+  browsers,
+}: { query: string } & SearchInputs) {
   const store = useStore();
   // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
   const cloudOn = useReleaseFlag("cloudRelease");
@@ -69,7 +77,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
   const shown = useMemo(() => new Set(matches.flatMap((match) => match.rows.map((row) => row.key))), [matches]);
   // Each category's matching rows, in the page's order: the filter's own groups, no scan of every row.
   const byCategory = useMemo(() => new Map(matches.map((match) => [match.category.id, match.rows])), [matches]);
-  const places = useMemo(() => filterPlaces(query, joinConsentPlaces(join)), [join, query]);
+  const places = useMemo(() => filterPlaces(query, joinConsentPlaces(join, browsers)), [join, browsers, query]);
   // One key per line: the same places on the next key are the same prop (ResultCategory).
   const placeKeys = places.map((place) => place.key).join("\n");
   // Pages the words name (their title, or the words of cards that draw no schema rows, such as
@@ -143,7 +151,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
           </div>
         )}
         {categories.map((category) => {
-          const joinShown = join !== null && places.some((place) => place.category === category.id);
+          const joinShown = places.some((place) => place.category === category.id);
           const matched = byCategory.get(category.id) ?? [];
           // A category with no match draws nothing: hidden sections cost a one-letter search their
           // groups and slots, and a keystroke that brings one back draws only its boxes (GroupList).
@@ -158,6 +166,7 @@ const Results = memo(function Results({ query, rows, revision, devBuild, join }:
                 .map((row) => row.key)
                 .join("\n")}
               join={joinShown ? join : null}
+              browsers={joinShown ? browsers : null}
               places={joinShown ? placeKeys : null}
             />
           );
@@ -234,12 +243,14 @@ const ResultCategory = memo(function ResultCategory({
   matched,
   first,
   join,
+  browsers,
   places,
 }: {
   category: Category;
   matched: string;
   first: string;
   join: DevicesJoinState | null;
+  browsers: DevicesJoinState | null;
   /** The join places search shows, one key per line. */
   places: string | null;
 }) {
@@ -250,7 +261,7 @@ const ResultCategory = memo(function ResultCategory({
   return (
     <SearchCategory
       id={category.id}
-      eager={join !== null || eager.size > 0}
+      eager={places !== null || eager.size > 0}
       groups={category.groups}
       shown={shown}
       title={
@@ -269,9 +280,10 @@ const ResultCategory = memo(function ResultCategory({
     >
       {() => (
         <>
-          {join && only && (
+          {only && (
             <Suspense fallback={null}>
-              <JoinGroup join={join} only={only} />
+              {join && <JoinGroup join={join} only={only} />}
+              {browsers && <JoinGroup join={browsers} group="browsers" only={only} />}
             </Suspense>
           )}
           <GroupList groups={category.groups} shown={shown} eager={eager} />

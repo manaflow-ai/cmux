@@ -55,6 +55,8 @@ final class SettingsWindowService: InternalPageProvider {
         guard let services, let settings = services.settings else { return nil }
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
+    /// This Mac's "Allow my signed-in browsers" (Settings > Devices), whatever the Labs switch.
+    private(set) lazy var browserConsent = JoinConsentModel(services: .app(services, browsers: true), surfaces: [.signedInBrowsers])
     /// Shared Billing summary provider so its in-memory stale-while-revalidate cache survives reopens.
     private(set) lazy var billingUsage = SettingsBillingUsage(cli: { [weak services] in await services?.bundledCLI.resolve() }, planName: { BillingStrings.planName($0) }, accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() }, cacheKey: { [weak services] in services?.cloud.auth.accountKey })
     var isWaiting: Bool { waiting != nil }
@@ -70,6 +72,8 @@ final class SettingsWindowService: InternalPageProvider {
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
         Task { [join = services.joinConsent] in await join.refresh() }
+        // task-owner: one read of the browsers' consent per opening (the first also follows its folder)
+        Task { [browsers = browserConsent] in await browsers.settingsOpened() }
         if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))

@@ -88,7 +88,7 @@ final class SettingsPageProvider: PageProvider {
     var removeDevice: (@MainActor (String) async -> String?)?
     /// Settings > Devices' Full access switch on a paired client machine: the error to show, or nil.
     var setDeviceFullAccess: (@MainActor (String, Bool) async -> String?)?
-    /// Settings > Devices' Screen sharing or Control switch of this joined Mac (`screen`, `control`): the error to show, or nil.
+    /// Settings > Devices' consent switch of this joined Mac (``JoinConsentSurface``): the error to show, or nil.
     var setJoinConsent: (@MainActor (String, Bool) async -> String?)?
     /// Whether the gesture at this uptime was the person's own input from the HID system
     /// (``PersonInputLedger/backs(_:)``); nil, never.
@@ -194,7 +194,7 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.devices.join_consent":
             guard let surface = params["surface"]?.stringValue, JoinConsentSurface(rawValue: surface) != nil,
                   let on = params["on"]?.boolValue else {
-                throw PageError.invalidParams("surface (screen, control or signedInMachines) and on are required")
+                throw PageError.invalidParams("surface (screen, control, signedInMachines or signedInBrowsers) and on are required")
             }
             // SECURITY: turning one on lets the team's other machines (or the person's other Macs) see or control this Mac, so,
             // like Full access, only the person's own click or key in this page turns it on (spent

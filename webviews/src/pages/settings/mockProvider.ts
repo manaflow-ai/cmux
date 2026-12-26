@@ -161,6 +161,8 @@ export type MockOptions = {
   themeOverrides?: ThemeOverride[];
   /** This Mac joined to a team (the host lists' `devices_join`); absent: not joined. */
   devicesJoin?: DevicesJoinState;
+  /** "Allow my signed-in browsers" (the host lists' `devices_browsers`); absent: not read yet. */
+  devicesBrowsers?: DevicesJoinState;
   /** The customize library (`cmux customize library`); default a few entries with one conflict. */
   library?: LibraryListing;
   /** The CLI refuses every library change with this message (a preview is open). */
@@ -222,6 +224,26 @@ export const mockDevicesJoin: DevicesJoinState = {
       title: "Your other Macs",
       help: "Your other Macs signed in to this account can open workspaces and terminals here",
       keywords: ["other macs", "open workspaces", "remote workspaces", "same account"],
+      on: false,
+    },
+  ],
+};
+
+/** "Allow my signed-in browsers" on a Mac joined with the signed-in account, off. */
+export const mockDevicesBrowsers: DevicesJoinState = {
+  title: "Your Browsers",
+  joined: "For browsers signed in as you@example.com",
+  help: "Off until you turn it on. Turning it off disconnects those browsers in about a second. Programs they already started keep running.",
+  error: null,
+  busy: false,
+  known: true,
+  revoke_all: null,
+  switches: [
+    {
+      surface: "signedInBrowsers",
+      title: "Allow my signed-in browsers",
+      help: "A browser signed in to your account can type in terminals here. It can do everything you can do on this Mac: read and delete your files, run programs and use your keys.",
+      keywords: ["browser access", "web access", "open this mac in a browser", "remote terminal", "signed-in browsers"],
       on: false,
     },
   ],
@@ -543,6 +565,7 @@ export class MockSettingsProvider {
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
+    if (options.devicesBrowsers) this.host = { ...this.host, devices_browsers: options.devicesBrowsers };
     if (options.library) this.library = options.library;
     if (options.libraryRefusal) this.libraryRefusal = options.libraryRefusal;
     if (options.looks) this.looks = options.looks;
@@ -652,15 +675,14 @@ export class MockSettingsProvider {
       "cmux.settings.devices.join_consent": (params) => {
         if (this.joinConsentRefusal) throw new ProtocolError("cmux.app.user_only", this.joinConsentRefusal);
         if (this.joinConsentReplyError) return { error: this.joinConsentReplyError };
-        const join = this.host.devices_join;
-        if (join)
-          this.setHost({
-            ...this.host,
-            devices_join: {
-              ...join,
-              switches: join.switches.map((s) => (s.surface === params.surface ? { ...s, on: params.on === true } : s)),
-            },
-          });
+        for (const key of ["devices_join", "devices_browsers"] as const) {
+          const group = this.host[key];
+          if (!group?.switches.some((s) => s.surface === params.surface)) continue;
+          const switches = group.switches.map((s) =>
+            s.surface === params.surface ? { ...s, on: params.on === true } : s,
+          );
+          this.setHost({ ...this.host, [key]: { ...group, switches } });
+        }
         return {};
       },
       "cmux.settings.devices.full_access": (params) => {

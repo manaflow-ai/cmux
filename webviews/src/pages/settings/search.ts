@@ -610,7 +610,7 @@ export function filterRows({
 /**
  * A place on a page-only card that search finds beside the schema rows: Settings > Devices' join
  * consent switches (Screen sharing, Control, Your other Macs), which the host draws from its lists
- * (`devices_join`) while this Mac is joined to a team. Their text is the host's, already localized,
+ * (`devices_join`) while this Mac is joined to a team, and Allow my signed-in browsers (`devices_browsers`). Their text is the host's, already localized,
  * and `keywords` carry the page's language and English. Its key is the route's focus
  * (`#/settings/devices?focus=devices.join.control`, Swift `SettingsPageAnchor`).
  */
@@ -661,15 +661,18 @@ export function placeCategory(key: string): string | null {
   return phase1CustomRowSection(key);
 }
 
-/** The join consent switches as search places; none while this Mac shows no join group. */
-export function joinConsentPlaces(join: DevicesJoinState | null | undefined): PagePlace[] {
-  return (join?.switches ?? []).map((item) => ({
-    key: joinConsentKey(item.surface),
-    category: "devices",
-    title: item.title,
-    help: item.help,
-    keywords: item.keywords ?? [],
-  }));
+/** The join consent switches of the host's groups (`devices_join`, `devices_browsers`) as search places;
+ * none for a group this Mac does not show. */
+export function joinConsentPlaces(...groups: Array<DevicesJoinState | null | undefined>): PagePlace[] {
+  return groups
+    .flatMap((group) => group?.switches ?? [])
+    .map((item) => ({
+      key: joinConsentKey(item.surface),
+      category: "devices",
+      title: item.title,
+      help: item.help,
+      keywords: item.keywords ?? [],
+    }));
 }
 
 type PlaceSearchEntry = {

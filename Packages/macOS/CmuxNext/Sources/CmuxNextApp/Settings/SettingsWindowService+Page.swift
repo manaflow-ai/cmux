@@ -39,6 +39,8 @@ extension SettingsWindowService {
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
             section("devices_join") { ["devices_join": $0.services.joinConsent.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
+            // "Allow my signed-in browsers", in every build: null before its first read.
+            section("devices_browsers") { ["devices_browsers": $0.browserConsent.browsersPageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
             section("browser_profiles") { window in
                 ["browser_profiles": .array(window.browserProfiles.map { profile in
                     [
