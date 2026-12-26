@@ -1177,7 +1177,10 @@ class Run:
         while not self.stop_working.is_set():
             turn += 1
             try:
-                self.prompt(acp, sid, "slow" if turn % 4 == 0 else self.turn_text(index, turn))
+                if turn % 4:
+                    self.prompt(acp, sid, self.turn_text(index, turn))
+                else:  # a turn of some seconds by itself: untimed, or it would pass for a slow wake
+                    acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "slow"}]})
             except (OSError, RuntimeError, ValueError) as exc:
                 self.error("working turn", exc)
                 time.sleep(1)  # bench: a failed turn waits before the next
