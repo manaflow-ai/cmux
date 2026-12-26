@@ -8,7 +8,10 @@ request's own changed tests go unrun while its check is green. This routes each 
     command, and fails on any failure (a unittest file must also end with its own `Ran N tests` and N > 0);
   - a test file whose kind only a whole suite runs (Rust, Go, ...) names that suite in `suites`; the workflow turns
     the suite on whatever the tier;
-  - a test file a pull-request workflow names, which that workflow starts for, is `routed`;
+  - a test file a pull-request workflow names, or whose folder it runs a test runner in, is `routed` when that workflow
+    starts for the file on this pull request's base branch; so is one a step of ci/steps.toml runs that way;
+  - a file no job runs, in a folder CONFIG["unrun"] lists, is `allowed` with NOT_RUN and a warning, never "routed"
+    (2026-12-25: hundreds were credited to a workflow that starts for another base branch or runs another folder);
   - a file in ALLOW (it cannot run on a Linux runner) is `allowed`, reported with its reason;
   - anything else is `unmapped`, and the selection exits 1 naming it: never dropped silently.
 
@@ -39,6 +42,11 @@ ROOT_GUESS = Path(__file__).resolve().parents[2]
 CONFIG = {
     "depth": 2,  # folders between the repository root and this file (scripts/ci/)
     "allow": "scripts/ci/changed-tests-allow.txt",
+    # Folders whose test files no pull-request job runs yet: reported as a warning. A file outside them fails.
+    "unrun": "scripts/ci/changed-tests-unrun.txt",
+    "steps": ["ci/steps.toml", "ci/steps.d/"],
+    # Kinds whose runner must also run in the file's folder (or name it); the others count any runner of the kind.
+    "in_folder": ("js",),
     # (kind, path regex, suites): none here; the route hook and the pull-request workflows route the rest.
     "suites": [],
     "cwd": {},
@@ -48,7 +56,7 @@ CONFIG = {
     "runners": {
         "go": r"\bgo test\b",
         "rust": r"\bcargo (nextest run|test)\b|cmux-tui-rust-check\.sh|cargo-test-selected\.sh",
-        "js": r"\bbun (run )?test\b|\bvitest\b|node --test|run-webviews-tests\.sh|run-tests\.sh|\b(npm|pnpm|yarn|bun) run test",
+        "js": r"\bbun (run )?test\b|\bvitest\b|node --test|run-webviews-tests\.sh|run-tests\.sh|\b(npm|pnpm|yarn) test\b|\b(npm|pnpm|yarn|bun) run test",
         "swift": r"\bswift test\b|xcodebuild[^\n]*\btest\b|package-test-lane\.sh",
         "ruby": r"\brspec\b",
     },
@@ -213,8 +221,9 @@ def pr_workflows(read, files) -> list[tuple[str, str]]:
 
 
 @functools.lru_cache(maxsize=8192)
-def pr_filters(text: str):
-    """{event: (kind, patterns) or None} for the pull-request events a workflow takes, or {}."""
+def pr_filters(text: str, base: str = ""):
+    """{event: (kind, patterns) or None} for the pull-request events a workflow takes, or {}. With BASE, only the
+    events whose `branches` filters take a pull request into it."""
     try:
         import yaml  # noqa: PLC0415 - runners and fleet hosts have PyYAML; only routing needs it
     except ImportError:
@@ -234,12 +243,84 @@ def pr_filters(text: str):
     for event in PR_EVENTS:
         if event in events:
             cfg = events[event] if isinstance(events[event], dict) else {}
+            if base and ("branches" in cfg and not admits(_list(cfg["branches"]), base)
+                         or "branches-ignore" in cfg and admits(_list(cfg["branches-ignore"]), base)):
+                continue
             if "paths" in cfg:
                 out[event] = ("paths", list(cfg["paths"] or []))
             elif "paths-ignore" in cfg:
                 out[event] = ("paths-ignore", list(cfg["paths-ignore"] or []))
             else:
                 out[event] = None
+    return out
+
+
+def _list(value) -> list:
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+NOT_RUN = "no job runs this changed test file on this pull request: "
+# `cd web`, `cd "$GITHUB_WORKSPACE/web"`: the folder a script's next commands run in.
+CD = re.compile(r"""\bcd +["']?(?:\$\{?GITHUB_WORKSPACE\}?/|\./)?([\w./@-]+)""")
+# `bun run --cwd web`, `npm --prefix web`, `pnpm -C web`: the folder of that one command. git, tar and make take -C too,
+# so it is read only in the command that has the runner.
+ONE_COMMAND = re.compile(r"""(?:--cwd|--prefix|-C)[ =]+["']?(?:\$\{?GITHUB_WORKSPACE\}?/|\./)?([\w./@-]+)""")
+
+
+def covers(run: str, cwd: str, runner: str, path: str) -> bool:
+    """(pure) Whether the script RUN, started in CWD, runs PATH's tests: it has a RUNNER line that names PATH, its
+    folder (or a glob holding it), or one that runs in a folder that holds PATH."""
+    if path in run and re.search(runner, run):
+        return True
+    into = lambda folder, to: os.path.normpath(os.path.join(folder, to.strip("/")))  # noqa: E731
+    folder = cwd.strip("./")
+    for line in run.replace("\\\n", " ").splitlines():
+        for command in re.split(r"&&|\|\||[;|]", line):
+            if move := CD.search(command):
+                folder = into(folder, move[1])
+            if not re.search(runner, command):
+                continue
+            own = ONE_COMMAND.search(command)
+            here = into(folder, own[1]) if own else folder
+            if here and here != "." and path.startswith(here + "/"):
+                return True
+            for word in re.findall(r"[\w./*@-]+", command):
+                word = os.path.normpath(os.path.join(here, word)) if "/" in word or "*" in word else ""
+                if word and word != "." and (path == word or path.startswith(word + "/") or _glob_regex(word).match(path)):
+                    return True
+    return False
+
+
+@functools.lru_cache(maxsize=1024)
+def job_scripts(text: str) -> tuple[tuple[str, str], ...]:
+    """((script, folder), ...) of a workflow's steps that a pull request can start."""
+    import yaml  # noqa: PLC0415 - as pr_filters
+    try:
+        doc = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    except yaml.YAMLError:
+        return ()
+    where = lambda o: str(((o.get("defaults") or {}).get("run") or {}).get("working-directory") or "")  # noqa: E731
+    out = []
+    for job in ((doc or {}).get("jobs") or {}).values():
+        # `github.event_name != 'pull_request' && ...` as a job's own condition: never on a pull request.
+        if not isinstance(job, dict) or re.search(r"(^|&& *)github\.event_name != 'pull_request'( *&&|$)", str(job.get("if") or "").strip("${} ")):
+            continue
+        for step in job.get("steps") or []:
+            if isinstance(step, dict) and step.get("run"):
+                out.append((str(step["run"]), str(step.get("working-directory") or where(job) or where(doc))))
+    return tuple(out)
+
+
+def table_steps(read, names: list[str], files) -> dict[str, dict]:
+    """{name: step} of the step table: each file of NAMES, and the .toml files of a folder NAMES ends in /."""
+    import tomllib  # noqa: PLC0415
+    out: dict[str, dict] = {}
+    for name in names:
+        for f in sorted(f for f in files if f.startswith(name) and f.endswith(".toml")) if name.endswith("/") else [name]:
+            try:
+                out.update(tomllib.loads(read(f) or "").get("step", {}))
+            except tomllib.TOMLDecodeError:
+                continue
     return out
 
 
@@ -279,8 +360,10 @@ def defines_tests(text: str) -> bool:
     return bool(PY_TEST_MARK.search(text))
 
 
-def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=None, config=None) -> dict:
+def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=None, config=None, base: str = "") -> dict:
     """{"run", "suites", "routed", "allowed", "unmapped"} for the changed paths.
+
+    BASE: the branch the pull request goes into; a workflow that takes no pull request into it starts for nothing here.
 
     exists(path): the head has it (a deleted test has nothing to run). read(path), files: the tree's text and its
     file list (a replay passes a past commit's)."""
@@ -328,8 +411,11 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             r["run"].append(path)
             continue
         if flows is None:
-            flows = pr_workflows(read, files if files is not None else tracked(root))
+            files = files if files is not None else tracked(root)
+            flows = pr_workflows(read, files)
+            steps = table_steps(read, config.get("steps", []), files)
         why = None
+        in_folder = kind in config.get("in_folder", ())
         runner = config.get("runners", {}).get(kind)
         for wf, text in flows:
             # Only a literal test path or the kind's runner can make this
@@ -338,17 +424,25 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             named = path in text
             if not named and not (runner and has_runner(runner, text)):
                 continue
-            filters = pr_filters(text)
+            filters = pr_filters(text, base)
             if not filters or not any(f is None or admits(f[1], path, ignore=f[0] == "paths-ignore")
                                       for f in filters.values()):
+                continue
+            if in_folder and not any(covers(run, cwd, runner, path) for run, cwd in job_scripts(text)):
                 continue
             if named:
                 why = f"{wf} names it and starts for it"
             else:
                 why = f"{wf} starts for it and runs {kind} tests"
             break
+        if not why and runner:
+            why = next((f"ci/steps.toml: {name} runs it" for name, step in steps.items()
+                        if (step.get("tier") != "push" or step.get("land_gate")) and admits(step.get("inputs") or ["**"], path)
+                        and covers(str(step.get("run") or ""), "", runner, path)), None)
         if why:
             r["routed"][path] = why
+        elif config.get("unrun") and (known := allow_reason(allowed(read(config["unrun"]) or ""), path)) is not None:
+            r["allowed"][path] = NOT_RUN + known
         else:
             r["unmapped"].append(path)
     r["run"].sort()
@@ -606,13 +700,16 @@ def main(argv: list[str]) -> int:
     root = Path(a.root)
     if a.run is not None:
         return run(a.run, root, a.j, a.timeout, a.base, a.ci_stable)
-    r = route(sys.stdin.read().splitlines(), root)
+    r = route(sys.stdin.read().splitlines(), root, base=os.environ.get("GITHUB_BASE_REF") or "")
     if a.explain:
         print(json.dumps(r, indent=2))
     else:
         print(f"changed_tests={' '.join(r['run'])}")
         print(f"suites={' '.join(sorted(r['suites']))}")
     for path, why in r["allowed"].items():
+        if why.startswith(NOT_RUN):
+            print(f"::warning file={path}::{why} ({CONFIG['unrun']})", file=sys.stderr)
+            continue
         print(f"changed test file not run here ({CONFIG['allow']}): {path}: {why}", file=sys.stderr)
     for suite, paths in r["suites"].items():
         print(f"changed test files turn on {suite}: {' '.join(paths)}", file=sys.stderr)

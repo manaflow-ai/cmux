@@ -1,0 +1,34 @@
+# Test files no pull request job into feat-cmux-next runs. scripts/ci/changed_test_files.py looks here last, after every
+# workflow and step that could run a file, and warns instead of failing. Give a folder a step in ci/steps.d
+# (cloud-selftest-unit.toml is a small one) and delete its line. One per line, `path # why`; a line ending in / is a folder.
+cloud-ts/ # no pull request job runs this folder's tests
+scripts/cmux-next/ # no pull request job runs this folder's tests; a file with a step in ci/steps.d is routed to it
+cmux-next-ios/backend/ # no pull request job runs this folder's tests
+tests/browser-parity/ # no pull request job runs this folder's tests
+cmux-tui/crates/cmux-app-host/ # the push step app-platform runs them after the merge
+samples/apps/ # the push step app-platform runs them after the merge
+first-party-apps/ # no pull request job runs this folder's tests
+agent-chat/ # no pull request job runs this folder's tests
+backend/packages/ # backend.yml runs only the ownership and saml packages
+libs/integrations-core/ # no pull request job runs this folder's tests
+workers/presence/ # presence.yml runs them when it is dispatched
+workers/cmux-actions/ # cmux-actions.yml runs them when it is dispatched
+workers/ci-artifacts/ # the push step ci-artifact-worker runs them after the merge
+workers/fleet-artifacts/ # fleet-artifact-cdn.yml skips pull requests into feat-cmux-next
+cmux-tui/bindings/ # no pull request job runs this folder's tests
+cmux-tui/frontends/web/ # cmux-tui.yml runs them when it is dispatched
+cmux-tui/crates/acpmux/ # no pull request job runs this folder's tests
+mux/ # the push step mux runs them after the merge
+scripts/lib/ # no pull request job runs this folder's tests
+scripts/models/ # no pull request job runs this folder's tests
+scripts/dev-profiles/ # no pull request job runs this folder's tests
+scripts/release_asset_guard.test.js # no pull request job runs this folder's tests
+scripts/setup-team-dev.test.mjs # no pull request job runs this folder's tests
+experiments/voice-room/ # no pull request job runs this folder's tests
+examples/customize-demo/ # no pull request job runs this folder's tests
+services/conversation-sim/ # no pull request job runs this folder's tests
+ios/tests/ # no pull request job runs this folder's tests
+tests/agent-evals/ # no pull request job runs this folder's tests
+tests/tool-evals/ # no pull request job runs this folder's tests
+tests/automation-bench/ # the push step automation-bench runs them after the merge
+tests/react_grab_bridge.test.mjs # no pull request job runs this folder's tests
