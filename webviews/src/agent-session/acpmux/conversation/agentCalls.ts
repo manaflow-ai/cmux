@@ -3,6 +3,7 @@
 // (AgentCallCard.tsx) instead of a raw tool call with JSON input. When a subagent record claims the
 // call (subagentFold.ts), it leaves the tool run and draws as a SubagentGroup as before.
 import type { AcpmuxActivity } from "../model";
+import { createStringLru } from "./jsonParseCache";
 import { canonicalCall } from "../toolNames";
 import { DEFAULT_SESSION, viewChat } from "./transcriptDisclosureModel";
 
@@ -157,6 +158,8 @@ export function splitReport(output: string): {
   return { ...(report ? { report } : {}), usage };
 }
 
+const parsedCallInputCache = createStringLru<Record<string, unknown> | undefined>(256);
+
 function parse(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
   if (!summary.includes("prompt") && !summary.includes("\\u")) return undefined;
@@ -168,12 +171,16 @@ function parse(summary: string | undefined): Record<string, unknown> | undefined
     i += 1;
   }
   if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
-  try {
-    const value: unknown = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
+  return parsedCallInputCache.getOrCompute(summary, (raw) => {
+    try {
+      const value: unknown = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const text = (value: unknown) => {

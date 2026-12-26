@@ -32,6 +32,8 @@ export type StartOptions = {
   olderClock?: ControlOpts["olderClock"];
   /** How long a spare is held for a chat about to move here (Control `spareHoldMs`). */
   spareHoldMs?: number;
+  /** The clock a spare's silence is measured on (Control `spareClock`). */
+  spareClock?: ControlOpts["spareClock"];
   development?: boolean;
   apiToken?: string;
   /** Default: the driver the environment asks for (drivers/index.ts); with nothing set, the local driver under dataDir/machines. */
@@ -90,6 +92,7 @@ export async function start(o: StartOptions = {}) {
     onAgent: o.onAgent,
     olderClock: o.olderClock,
     spareHoldMs: o.spareHoldMs,
+    spareClock: o.spareClock,
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
     ...(env.CLOUD_TS_LINK_QUIET_MS ? { linkQuietMs: Number(env.CLOUD_TS_LINK_QUIET_MS) } : {}),
     ...(env.CLOUD_TS_LINK_PROBE_MS ? { linkProbeMs: Number(env.CLOUD_TS_LINK_PROBE_MS) } : {}),

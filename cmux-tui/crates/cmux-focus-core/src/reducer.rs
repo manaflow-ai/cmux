@@ -381,13 +381,17 @@ pub fn successor(
     let after: Vec<Vec<&str>> = match old_screen {
         Some(cols) => cols
             .iter()
-            .map(|c| {
+            .zip(&before)
+            .map(|(c, panes)| {
                 now.get(c.id.as_str())
                     .cloned()
-                    .unwrap_or_else(|| renamed_column_refs(&c.panes, screen))
+                    .unwrap_or_else(|| renamed_column_refs(panes, screen))
             })
             .collect(),
-        None => vec![now.get("").cloned().unwrap_or_default()],
+        // No column held the pane: its panes may be in columns now, so they are looked up as a renamed column's are.
+        None => {
+            vec![now.get("").cloned().unwrap_or_else(|| renamed_column_refs(&before[0], screen))]
+        }
     };
     let on_screen: std::collections::HashSet<&str> = after.iter().flatten().copied().collect();
     let shown_history: Vec<&str> =
@@ -418,15 +422,15 @@ pub fn successor(
 /// two columns that loses one becomes a plain split screen, whose one
 /// column takes the screen's id; without this the surviving column looked
 /// gone and the focus left for another screen.
-fn renamed_column_refs<'a>(panes: &'a [String], screen: Option<&'a Vec<Column>>) -> Vec<&'a str> {
+fn renamed_column_refs<'a>(panes: &[&'a str], screen: Option<&Vec<Column>>) -> Vec<&'a str> {
     let Some(now) = screen
         .into_iter()
         .flatten()
-        .find(|candidate| candidate.panes.iter().any(|pane| panes.contains(pane)))
+        .find(|candidate| candidate.panes.iter().any(|pane| panes.contains(&pane.as_str())))
     else {
         return Vec::new();
     };
-    panes.iter().filter(|pane| now.panes.contains(pane)).map(String::as_str).collect()
+    panes.iter().filter(|pane| now.panes.iter().any(|p| p == **pane)).copied().collect()
 }
 
 // MARK: Helpers

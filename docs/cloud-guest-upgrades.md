@@ -207,8 +207,8 @@ Two things that look like a stop and are not:
   default branch's copy of the workflow, which does not read it.
 
 **Finish first.** A new build waits until the one before it is at every
-customer, or its share has stood still for 3 hours. Every step to a wider
-share starts those 3 hours again. The waiting run says so in
+customer, or its share has stood still for 12 hours. Every step to a wider
+share starts those 12 hours again. The waiting run says so in
 its summary. Nothing comes back for that build: the next merge's build is
 offered in its place. A take-back, a lift and a rollback never wait. To put an
 urgent build ahead (it still starts with our own machines):

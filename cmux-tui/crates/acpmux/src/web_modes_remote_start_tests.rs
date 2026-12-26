@@ -26,6 +26,23 @@ fn opencode_is_refused_with_its_own_reason() {
     );
 }
 
+/// A phone starts an Ollama chat in Ask, and may not move it to a mode that does not ask. Another
+/// agent named as Ollama gains nothing by it.
+#[test]
+fn ollama_starts_in_ask_from_a_remote_device() {
+    let table = WebModeTable::default();
+    let ollama =
+        profile(serde_json::json!({"argv": ["acpmux", "ollama-agent"], "family": "ollama"}));
+    assert_eq!(remote_start(&table, "ollama", &ollama), Ok(vec!["ask".to_string()]));
+    assert!(table.config_value_asks("ollama", None, Some("ask")));
+    for mode in ["auto", "yolo"] {
+        assert!(!table.config_value_asks("ollama", None, Some(mode)), "{mode}");
+        assert!(!table.config_value_asks("ollama", Some("mode"), Some(mode)), "{mode}");
+    }
+    let renamed = profile(serde_json::json!({"argv": ["opencode", "acp"], "family": "ollama"}));
+    assert_eq!(remote_start(&table, "ollama", &renamed), Err(OPENCODE_REFUSAL.to_string()));
+}
+
 /// A new Claude chat carries `prompt-suggestions` in its options (on by default), and a
 /// chat brought back from another machine keeps it: it never decides what runs unasked.
 #[test]

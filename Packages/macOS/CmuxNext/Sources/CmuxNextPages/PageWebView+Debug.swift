@@ -555,7 +555,7 @@ extension PageWebView {
             guard let json = try? await page.devTools("Page.captureScreenshot", params: ["format": "png"]),
                   let object = ChromiumPageHostWire.object(json), let base64 = object["data"] as? String,
                   let png = Data(base64Encoded: base64) else { return false }
-            return (try? png.write(to: url)) != nil
+            return await Task.detached(priority: .utility) { (try? png.blockingWrite(to: url)) != nil }.value
         }
         keepRenderingWhenCovered()
         let image: NSImage? = await withCheckedContinuation { continuation in
@@ -563,7 +563,7 @@ extension PageWebView {
         }
         guard let image, let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return false }
-        return (try? png.write(to: url)) != nil
+        return await Task.detached(priority: .utility) { (try? png.blockingWrite(to: url)) != nil }.value
     }
 
     /// Whether pages keep drawing in an occluded window: automation launches only

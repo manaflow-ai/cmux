@@ -295,6 +295,7 @@ Several comparisons still need more than the linked tests cover.
 | `composer-grow-and-controls` | GE-09 | `AgentComposerDeviceTest#multilineFieldGrowsThenScrolls ChiefComposerDeviceTest#composerGrowAndControlsRemainVisibleAfterText` |
 | `composer-menus-stable` | GE-09 | `AgentComposerDeviceTest#plusMenuRetainsFirstTap ChiefComposerDeviceTest#composerMenusStableExposeAttachmentAndSkillsActions` |
 | `composer-notices-top-toast` | TE-04 | `TerminalNoticeDeviceTest#connectionNoticeAndRetryKeepTheDockInPlace TerminalNoticeDeviceTest#reconnectKeepsTheUnsentDraft` |
+| `composer-picker-holds-still` | AC-02 | Missing |
 | `composer-pickers-and-agents` | AC-02 | `AgentDirectoryDeviceTest#emptyTabAppliesModelModeAndEffortBeforeSend AgentDirectoryDeviceTest#switchHarnessAndForkFromStartedChat` |
 | `composer-tall-glass-rim` | GE-09 | `AgentComposerDeviceTest#tallDraftKeepsSameBorderAndFill ChiefComposerDeviceTest#composerTallGlassRimSurvivesMultilineDraft` |
 | `connection-section-order` | SE-06 | `SettingsDeviceTest#connectionSectionOrder` |

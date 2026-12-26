@@ -263,7 +263,8 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
                 source=source, root=sub, output=out, calls=calls, count=cnt, helper=self._exec_helper,
                 EXECUTION_MODE='producer', AMBIENT_ONLY='must not reach producer',
                 CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec), CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS='10',
-                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='1',
+                # Not what this test is about: a slow start on a loaded runner must not read as "no cache".
+                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='60',
             )
             return result, cnt.read_text() if cnt.exists() else ''
 
@@ -290,7 +291,8 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
                 source=source, root=sub, output=out, calls=calls, count=cnt, helper=self._exec_helper,
                 EXECUTION_MODE=mode, AMBIENT_ONLY='must not reach producer',
                 CMUX_COMPILE_CACHE_EXECUTION_SPEC=str(spec), CMUX_COMPILE_CACHE_PRODUCER_TIMEOUT_SECONDS='10',
-                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='1',
+                # Not what this test is about: a slow start on a loaded runner must not read as "no cache".
+                CMUX_COMPILE_CACHE_TIMEOUT_SECONDS='60',
             )
             return result, cnt.read_text() if cnt.exists() else ''
 

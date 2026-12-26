@@ -218,13 +218,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // Its mutations are delivered in a microtask after that commit, before the frame lays out, so the
       // move starts there from its first frame. The tiles' resize observer only sees it after layout,
       // when the frame already draws the end height. Watched only while the text holds a tile.
+      const TILE_MUTATION_OPTIONS: MutationObserverInit = { subtree: true, childList: true, attributes: true };
       let tileMutations: MutationObserver | undefined;
-      const inTile = (node: Node) =>
-        !!(node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest?.("[data-inline-attachment]");
-      const tileDrew = (records: MutationRecord[]) => {
-        if (!records.some((record) => inTile(record.target))) return;
+      const tileDrew = () => {
         let changed = false;
-        for (const tile of view.dom.querySelectorAll("[data-inline-attachment]")) {
+        for (const tile of watchedTiles) {
+          if (!tile.isConnected) continue;
           const { width, height } = tile.getBoundingClientRect();
           const before = tileSizes.get(tile);
           tileSizes.set(tile, { width, height });
@@ -281,20 +280,16 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const observeTiles = () => {
         if (!attachObserver) return;
         const tiles = view.dom.querySelectorAll("[data-inline-attachment]");
-        if (tiles.length && !tileMutations && typeof MutationObserver === "function") {
-          tileMutations = new MutationObserver(tileDrew);
-          tileMutations.observe(view.dom, { subtree: true, childList: true, attributes: true });
-        } else if (!tiles.length && tileMutations) {
-          tileMutations.disconnect();
-          tileMutations = undefined;
-        }
         const live = new Set<Element>(tiles);
+        let removedAny = false;
         for (const prev of watchedTiles) {
           if (!live.has(prev)) {
             attachObserver.unobserve(prev);
             watchedTiles.delete(prev);
+            removedAny = true;
           }
         }
+        const added: Element[] = [];
         for (const tile of live) {
           if (watchedTiles.has(tile)) continue;
           // Its size when the text took it, read in the edit's own layout (follow read it just now): the
@@ -305,6 +300,25 @@ export function fieldGrowth(external: () => boolean): Plugin {
           }
           watchedTiles.add(tile);
           attachObserver.observe(tile);
+          added.push(tile);
+        }
+        // Scope the MutationObserver to the individual tile elements instead of `view.dom` so
+        // ordinary typing mutations outside a tile never wake `tileDrew`.
+        if (!watchedTiles.size) {
+          if (tileMutations) {
+            tileMutations.disconnect();
+            tileMutations = undefined;
+          }
+        } else if (typeof MutationObserver === "function") {
+          if (!tileMutations) {
+            tileMutations = new MutationObserver(tileDrew);
+            for (const tile of watchedTiles) tileMutations.observe(tile, TILE_MUTATION_OPTIONS);
+          } else if (removedAny) {
+            tileMutations.disconnect();
+            for (const tile of watchedTiles) tileMutations.observe(tile, TILE_MUTATION_OPTIONS);
+          } else {
+            for (const tile of added) tileMutations.observe(tile, TILE_MUTATION_OPTIONS);
+          }
         }
       };
       // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the

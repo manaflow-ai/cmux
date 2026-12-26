@@ -241,6 +241,66 @@ def on_of(wf: dict) -> dict:
     return on if isinstance(on, dict) else {k: {} for k in ([on] if isinstance(on, str) else on)}
 
 
+_GIT_PUSH_RE = re.compile(r"\bgit\b[^\n]*\bpush\b")
+_GH_WORKFLOW_RUN_RE = re.compile(r"\bgh workflow run\b")
+_GH_WORKFLOW_RUN_ARGS_RE = re.compile(r"gh workflow run (\S+)([^\n]*)")
+_DISPATCH_F_RE = re.compile(r"-f\s+([\w-]+)=")
+_KNOWS_RE = re.compile(r'knows\s+"\$(\w+)"\s+(\S+)\s+"([^"]+)"')
+_STEPS_TOKEN_RE = re.compile(r"steps\.([\w-]+)\.outputs\.token")
+_YAML_TOP_NAME_RE = re.compile(r"(?m)^name\s*:\s*(.+?)$")
+
+
+def _fast_workflow_name(path: Path) -> str | None:
+    """Read only the head of a workflow YAML to extract its top-level `name:` scalar without full YAML parsing."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4096).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    m = _YAML_TOP_NAME_RE.search(head)
+    if m:
+        val = m.group(1).strip()
+        if not val or val[0] in ("|", ">", "&", "*", "!", "{", "["):
+            pass
+        elif val[0] == "'" and len(val) >= 2 and val.endswith("'") and "'" not in val[1:-1]:
+            return val[1:-1]
+        elif val[0] == '"' and len(val) >= 2 and val.endswith('"') and "\\" not in val[1:-1] and '"' not in val[1:-1]:
+            return val[1:-1]
+        elif val[0] not in ("'", '"'):
+            # Strip trailing inline comment (` # ...`) if present
+            idx = val.find(" #")
+            if idx != -1:
+                val = val[:idx].rstrip()
+            if val and not any(ch in val for ch in (":", "\t")):
+                return val
+    try:
+        loaded = sim.load_yaml(path) or {}
+        got = loaded.get("name")
+        return str(got) if got is not None else None
+    except Exception:  # noqa: BLE001 - a file that does not parse names nothing
+        return None
+
+
+def _workflow_name_index(root: Path) -> dict[str, Path]:
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return {}
+    entries: list[str] = []
+    with os.scandir(wf_dir) as it:
+        for entry in it:
+            n = entry.name
+            if n.endswith((".yml", ".yaml")) and entry.is_file():
+                entries.append(n)
+    entries.sort()
+    index: dict[str, Path] = {}
+    for fname in entries:
+        p = wf_dir / fname
+        wname = _fast_workflow_name(p)
+        if wname is not None and wname not in index:
+            index[wname] = p
+    return index
+
+
 def moves_no_ref(wf: dict) -> bool:
     """True when dispatch runs on feat-cmux-next with rc_dry=intel instead of pushing rc-dry/intel-check."""
     job = (wf.get("jobs") or {}).get("dispatch") or {}
@@ -248,16 +308,24 @@ def moves_no_ref(wf: dict) -> bool:
     if branch == "feat-cmux-next":
         return True
     run = "\n".join(str(s.get("run") or "") for s in job.get("steps") or [])
-    return "-f rc_dry=intel" in run and not re.search(r"\bgit\b[^\n]*\bpush\b", run)
+    return "-f rc_dry=intel" in run and not _GIT_PUSH_RE.search(run)
 
 
 def workflow_named(root: Path, name: str) -> Path | None:
-    for path in sorted((root / ".github/workflows").glob("*.y*ml")):
-        try:
-            if (sim.load_yaml(path) or {}).get("name") == name:
-                return path
-        except Exception:  # noqa: BLE001 - a file that does not parse names nothing
-            continue
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return None
+    entries: list[str] = []
+    with os.scandir(wf_dir) as it:
+        for entry in it:
+            n = entry.name
+            if n.endswith((".yml", ".yaml")) and entry.is_file():
+                entries.append(n)
+    entries.sort()
+    for fname in entries:
+        p = wf_dir / fname
+        if _fast_workflow_name(p) == name:
+            return p
     return None
 
 
@@ -283,7 +351,8 @@ def tokens_in(text: str, apps: dict[str, dict]) -> list[str]:
     names = []
     if "github.token" in text or "secrets.GITHUB_TOKEN" in text:
         names.append("job")
-    names += [sid for sid in re.findall(r"steps\.([\w-]+)\.outputs\.token", text) if sid in apps]
+    if "outputs.token" in text:
+        names += [sid for sid in _STEPS_TOKEN_RE.findall(text) if sid in apps]
     return names
 
 
@@ -306,7 +375,7 @@ def check_tokens(wf: dict) -> list[dict]:
             run = str(step.get("run") or "")
             env = {k: str(v) for k, v in (step.get("env") or {}).items()}
             label = f"{jname} / {step.get('name') or step.get('id')}"
-            if re.search(r"\bgit\b[^\n]*\bpush\b", run):
+            if "push" in run and _GIT_PUSH_RE.search(run):
                 names = sorted({n for v in env.values() for n in tokens_in(v, apps)})
                 if not any(perms[n].get("contents") == "write" and perms[n].get("workflows") == "write" for n in names):
                     out.append({"rule": "push-needs-workflows-write", "where": label,
@@ -314,7 +383,7 @@ def check_tokens(wf: dict) -> list[dict]:
                                            f"with contents and workflows write; this step's tokens ({', '.join(names) or 'none'}) "
                                            f"have {[{n: perms[n]} for n in names]} (GitHub: 'workflows scope may be "
                                            f"required', run 48715017552)"})
-            if re.search(r"\bgh workflow run\b", run):
+            if "gh workflow run" in run and _GH_WORKFLOW_RUN_RE.search(run):
                 names = tokens_in(env.get("GH_TOKEN", ""), apps)
                 short = [n for n in names if perms[n].get("actions") != "write"]
                 if not names or short:
@@ -328,31 +397,41 @@ def check_triggers(wf: dict, root: Path) -> tuple[list[dict], dict[str, str]]:
     """workflow_run names that exist, dispatched files that take a dispatch and its inputs. -> (findings, names)."""
     out, names = [], {}
     wr = on_of(wf).get("workflow_run") or {}
-    for name in wr.get("workflows") or []:
-        path = workflow_named(root, name)
+    wr_workflows = wr.get("workflows") or []
+    wf_index = _workflow_name_index(root) if wr_workflows else {}
+    for name in wr_workflows:
+        path = wf_index.get(name)
         if path is None:
             out.append({"rule": "workflow-run-name", "message": f"on.workflow_run names '{name}', which no workflow "
                                                                 f"in .github/workflows is called: the chain stops there"})
         else:
             names[path.name] = name
+    loaded_targets: dict[Path, dict] = {}
     for jname, job in (wf.get("jobs") or {}).items():
         for step in job.get("steps") or []:
-            for m in re.finditer(r"gh workflow run (\S+)([^\n]*)", str(step.get("run") or "")):
+            run_text = str(step.get("run") or "")
+            if "gh workflow run" not in run_text:
+                continue
+            for m in _GH_WORKFLOW_RUN_ARGS_RE.finditer(run_text):
                 file = root / ".github/workflows" / m.group(1)
                 if not file.is_file():
                     out.append({"rule": "dispatch-target", "message": f"{jname} dispatches {m.group(1)}, not in the tree"})
                     continue
-                target = sim.load_yaml(file)
-                wd = on_of(target).get("workflow_dispatch")
-                if wd is None and "workflow_dispatch" not in on_of(target):
+                target = loaded_targets.get(file)
+                if target is None:
+                    target = sim.load_yaml(file)
+                    loaded_targets[file] = target
+                on_target = on_of(target)
+                wd = on_target.get("workflow_dispatch")
+                if wd is None and "workflow_dispatch" not in on_target:
                     out.append({"rule": "dispatch-target", "message": f"{m.group(1)} has no workflow_dispatch"})
                     continue
                 declared = set(((wd or {}).get("inputs") or {}).keys())
-                for key in re.findall(r"-f\s+([\w-]+)=", m.group(2)):
+                for key in _DISPATCH_F_RE.findall(m.group(2)):
                     if key not in declared:
                         out.append({"rule": "dispatch-input", "message": f"{jname} passes -f {key} to {m.group(1)}, "
                                                                          f"which declares no such input (HTTP 422)"})
-                if target.get("name") not in (wr.get("workflows") or []):
+                if target.get("name") not in wr_workflows:
                     out.append({"rule": "workflow-run-name", "message": f"{m.group(1)} ('{target.get('name')}') is "
                                                                         f"dispatched but not in on.workflow_run.workflows"})
     return out, names
@@ -361,14 +440,18 @@ def check_triggers(wf: dict, root: Path) -> tuple[list[dict], dict[str, str]]:
 def preconditions(wf: dict) -> list[tuple[str, str, str]]:
     """(ref var, path, text) of each `knows "$ref" PATH "TEXT"` in the dispatch job."""
     run = "\n".join(str(s.get("run") or "") for job in (wf.get("jobs") or {}).values() for s in job.get("steps") or [])
-    return re.findall(r'knows\s+"\$(\w+)"\s+(\S+)\s+"([^"]+)"', run)
+    return _KNOWS_RE.findall(run)
 
 
 def check_preconditions(wf: dict, root: Path, overlay_root: Path | None = None) -> list[dict]:
     out = []
+    file_cache: dict[Path, str | None] = {}
     for ref_var, path, text in preconditions(wf):
         file = (overlay_root / path) if (overlay_root is not None and ref_var == "overlay" and (overlay_root / path).is_file()) else (root / path)
-        if not file.is_file() or text not in file.read_text():
+        if file not in file_cache:
+            file_cache[file] = file.read_text() if file.is_file() else None
+        content = file_cache[file]
+        if content is None or text not in content:
             out.append({"rule": "precondition", "message": f"{path} in this tree lacks {text!r}: the dispatch job "
                                                            f"refuses every commit from this tree"})
     return out

@@ -221,11 +221,6 @@ windows-sys = { workspace = true, features = [
 name = "it"
 path = "tests/it/main.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "activity"
-path = "tests/activity.rs"
-
 # referenced by --test in CI/scripts
 [[test]]
 name = "attach_mode_bench"
@@ -251,20 +246,10 @@ path = "tests/chief_tools_socket_env.rs"
 name = "daemon_socket_rtt"
 path = "tests/daemon_socket_rtt.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "diff_comments"
-path = "tests/diff_comments.rs"
-
 # mutates process env/cwd; crate-level inner attribute
 [[test]]
 name = "flow_trace_bind"
 path = "tests/flow_trace_bind.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "frontend_hello"
-path = "tests/frontend_hello.rs"
 
 # crate-level inner attribute; custom main
 [[test]]
@@ -316,32 +301,7 @@ path = "tests/kitty_file_media.rs"
 name = "launch_credential"
 path = "tests/launch_credential.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "native_hosted_browser_provider"
-path = "tests/native_hosted_browser_provider.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "phone_link"
-path = "tests/phone_link.rs"
-
 # referenced by --test in CI/scripts
 [[test]]
 name = "pty"
 path = "tests/pty.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "terminal_ports"
-path = "tests/terminal_ports.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "terminal_resources"
-path = "tests/terminal_resources.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "url_open"
-path = "tests/url_open.rs"

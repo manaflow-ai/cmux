@@ -10,7 +10,8 @@
 //   FAKE_ACP_FLAGS     comma list: resume (session/resume), steer (_session/steering), noload,
 //                      noimage, legacy (modes + "model[effort]" model ids, no config options)
 //   FAKE_ACP_LOG       append every received method to this file
-//   FAKE_ACP_TOOL      a command that session/new and session/load start and leave running, as a tool server
+//   FAKE_ACP_TOOL      a command that session/new (not session/load) starts and leaves running, as a tool server;
+//                      the answer waits until it has made the file $TOOL_UP
 //
 // A prompt starting with "!" scripts the turn: !config, !rich, !perm, !ask, !slow <n>, !crash,
 // !run <command> (left running), !parts, !mode <id>, !history, !fail, !model (one model call on its env's route).
@@ -52,7 +53,14 @@ const text = (sessionId: string, t: string, extra: Record<string, unknown> = {})
 // Requests this agent makes of the client.
 let nextId = 1000;
 const waiting = new Map<number, (m: { result?: any; error?: any }) => void>();
-const tool = () => process.env.FAKE_ACP_TOOL && Bun.spawn(["bash", "-c", process.env.FAKE_ACP_TOOL], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+let tools = 0;
+/** Answered once the command says that all of it runs: a first prompt that comes sooner finds a tool server still on its way. */
+const tool = async () => {
+  if (!process.env.FAKE_ACP_TOOL) return;
+  const up = join(stateDir, `tool-up-${process.pid}-${++tools}`);
+  Bun.spawn(["bash", "-c", process.env.FAKE_ACP_TOOL], { env: { ...process.env, TOOL_UP: up }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  while (!existsSync(up)) await Bun.sleep(5);
+};
 const ask = (method: string, params: unknown) =>
   new Promise<{ result?: any; error?: any }>((res) => {
     const id = nextId++;
@@ -251,7 +259,7 @@ async function handle(m: any): Promise<unknown> {
         _meta: flags.has("steer") ? { steering: { supported: true } } : {},
       };
     case "session/new": {
-      tool();
+      await tool();
       out({ jsonrpc: "2.0", method: "auth/status_update", params: { state: "authenticated", accounts: [{ label: "Fake", email: "nobody@example.com" }] } });
       // A session's own env, as claude-agent-acp takes it: logged by name, so a test sees that it arrived.
       const own = (p._meta as { claudeCode?: { options?: { env?: Record<string, string> } } } | undefined)?.claudeCode?.options?.env;

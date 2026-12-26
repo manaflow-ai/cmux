@@ -132,7 +132,8 @@ struct PaletteLargeTextTests {
             #expect(style?.lineBreakMode == .byTruncatingTail, "\(label): a long placeholder truncates with an ellipsis, on one line")
         }
 
-        try checkLongPlaceholder(width: view.searchBar.bounds.width, label)
+        // Not the palette's own width: since #77159 its card is wide enough for the whole placeholder at the larger densities.
+        try checkLongPlaceholder(width: 600, label)
 
         var labels = 0
         for text in textFields(in: view) where text !== field && !text.isHiddenOrHasHiddenAncestor && !text.stringValue.isEmpty {
@@ -161,7 +162,7 @@ struct PaletteLargeTextTests {
         return image
     }
 
-    /// The issue's placeholder, in a search bar the palette's width: wider than its field at 20 pt
+    /// The issue's placeholder, in a search bar `width` wide: wider than its field at 20 pt
     /// (so the case is real), it must give way on one line inside the bar.
     private static func checkLongPlaceholder(width: CGFloat, _ label: String) throws {
         let bar = PaletteSearchBar(frame: NSRect(x: 0, y: 0, width: width, height: PaletteLayout.searchHeight))

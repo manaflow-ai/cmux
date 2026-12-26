@@ -2,34 +2,35 @@ public import CmuxNextDaemon
 import CmuxNextSidebar
 
 extension SidebarDocument {
-    /// Puts what an import made at the end of its machine's list, in the import's order: `workspaces` in that order,
-    /// each of the import's new groups (`groups`) where its first workspace is, the ones left empty last.
+    /// Puts the row an import just made at the end of its machine's list: `workspace`, or its group when it is in one.
     ///
-    /// The daemon forms a group made with no place first, above the person's own rows, and an import makes its groups
-    /// before their workspaces. The document is the one order of rows and groups, so one move there says the whole
-    /// order. A workspace in a group the import did not make stays in it, and so does anything pinned.
-    public func placeImported(_ workspaces: [WorkspaceModel], session: String?, groups: [WorkspaceGroupID]) async {
-        guard let store else { return }
+    /// An import calls this for each ungrouped workspace and each group's first member as it goes, so its rows stand in
+    /// its own order, below the person's, at every moment. A run cut off anywhere leaves that much in order, and the run
+    /// that finishes it only adds below: it never moves a row an earlier run made, so whatever the person moved or made
+    /// since stays where it is. A pinned row stays in Pinned.
+    public func placeLast(_ workspace: WorkspaceModel, session: String?) async {
+        guard let store, let ref = SidebarDocSections.ref(of: workspace, session: session) else { return }
         await store.settled()
         let records = store.records
-        let made = groups.compactMap { records.groupItem(personal: $0.rawValue) }, isMade = Set(made)
-        // Every row once, by its workspace: a large import looks up each of its own here.
-        let placed = Dictionary(records.items.values.compactMap { item in item.body.workspace.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
-        var rows: [String: [String]] = [:]
-        var seen: Set<String> = []
-        func add(_ row: SidebarDocItem) {
-            guard row.section.hasPrefix(SidebarDocStore.machineSectionPrefix), seen.insert(row.id).inserted else { return }
-            rows[row.section, default: []].append(row.id)
-        }
-        for workspace in workspaces {
-            guard let ref = SidebarDocSections.ref(of: workspace, session: session), let item = placed[ref] else { continue }
-            guard let parent = item.parent else { add(item); continue }
-            if isMade.contains(parent), let group = records.items[parent] { add(group) }
-        }
-        for id in made { if let group = records.items[id] { add(group) } }
+        guard let item = store.shown?.items[ref].flatMap({ records.items[$0] }) ?? records.item(for: ref),
+              let row = item.parent.map({ records.items[$0] }) ?? item, row.section.hasPrefix(SidebarDocStore.machineSectionPrefix) else { return }
         store.automatically {
-            for (section, items) in rows {
-                store.send(ops: [["op": "move", "items": items, "to": SidebarDocTarget(section: section).jsonObject]],
+            store.send(ops: [["op": "move", "items": [row.id], "to": SidebarDocTarget(section: row.section).jsonObject]],
+                       title: SidebarDocStore.moveTitle, undoable: false)
+        }
+        await store.settled()
+    }
+
+    /// Puts those of an import's groups that got no workspace after everything it made, in the import's order.
+    public func placeLast(emptyOf groups: [WorkspaceGroupID]) async {
+        guard let store, !groups.isEmpty else { return }
+        await store.settled()
+        let records = store.records
+        let filled = Set(records.items.values.compactMap(\.parent))
+        let rows = groups.compactMap { records.groupItem(personal: $0.rawValue) }.filter { !filled.contains($0) }.compactMap { records.items[$0] }
+        store.automatically {
+            for (section, items) in Dictionary(grouping: rows, by: \.section) where section.hasPrefix(SidebarDocStore.machineSectionPrefix) {
+                store.send(ops: [["op": "move", "items": items.map(\.id), "to": SidebarDocTarget(section: section).jsonObject]],
                            title: SidebarDocStore.moveTitle, undoable: false)
             }
         }
