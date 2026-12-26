@@ -1,5 +1,6 @@
 @testable import CmuxNextBrowser
 import Foundation
+import JavaScriptCore
 import Testing
 
 /// A page's scroll used to be measured only when the person left the app or at quit (within
@@ -74,6 +75,68 @@ import Testing
 
     @Test(arguments: ["", "-1", "nan", "inf", "1e9", "{}"]) func anUntrustedPayloadIsNoPosition(_ payload: String) {
         #expect(BrowserScrollReport.y(fromPayload: payload) == nil)
+    }
+
+    @Test func scriptUsesScrollendWithZeroPerFrameWorkWhenSupported() throws {
+        let context = try #require(JSContext())
+        let harness = """
+        var listeners = {};
+        var posted = [];
+        var timerCalls = 0;
+        var window = {
+          onscrollend: null,
+          scrollY: 0,
+          addEventListener: function(type, fn, opts) { listeners[type] = fn; }
+        };
+        function setTimeout(fn, ms) { timerCalls++; return timerCalls; }
+        function clearTimeout(id) { timerCalls++; }
+        function __post(y) { posted.push(y); }
+        """
+        context.evaluateScript(harness)
+        context.evaluateScript(BrowserScrollReportScript.source(post: "__post(y)", ready: "true"))
+        #expect(context.exception == nil, "script threw: \(String(describing: context.exception))")
+
+        // When `scrollend` is supported, no `scroll` listener is installed at all: 120 scrolled frames
+        // do zero isolated-world callbacks and zero timer churn.
+        let hasScroll = context.evaluateScript("typeof listeners.scroll === 'function'")?.toBool()
+        let hasScrollend = context.evaluateScript("typeof listeners.scrollend === 'function'")?.toBool()
+        #expect(hasScroll == false)
+        #expect(hasScrollend == true)
+
+        context.evaluateScript("window.scrollY = 1499.6; listeners.scrollend(); listeners.scrollend();")
+        let posted = context.evaluateScript("posted")?.toArray() as? [Int]
+        let timers = context.evaluateScript("timerCalls")?.toInt32()
+        #expect(posted == [1500], "scrollend reports once and deduplicates unchanged y")
+        #expect(timers == 0, "scrollend path creates zero timers")
+    }
+
+    @Test func scriptFallsBackToDebouncedScrollWithoutScrollend() throws {
+        let context = try #require(JSContext())
+        let harness = """
+        var listeners = {};
+        var posted = [];
+        var lastFn = null, lastMs = 0, cleared = 0;
+        var window = {
+          scrollY: 0,
+          addEventListener: function(type, fn, opts) { listeners[type] = fn; }
+        };
+        function setTimeout(fn, ms) { lastFn = fn; lastMs = ms; return 1; }
+        function clearTimeout(id) { cleared++; }
+        function __post(y) { posted.push(y); }
+        """
+        context.evaluateScript(harness)
+        context.evaluateScript(BrowserScrollReportScript.source(post: "__post(y)", ready: "true"))
+        #expect(context.exception == nil)
+
+        let hasScroll = context.evaluateScript("typeof listeners.scroll === 'function'")?.toBool()
+        #expect(hasScroll == true)
+        context.evaluateScript("window.scrollY = 800; listeners.scroll(); window.scrollY = 1200; listeners.scroll(); lastFn();")
+        let posted = context.evaluateScript("posted")?.toArray() as? [Int]
+        let ms = context.evaluateScript("lastMs")?.toInt32()
+        let cleared = context.evaluateScript("cleared")?.toInt32()
+        #expect(posted == [1200])
+        #expect(ms == Int32(BrowserScrollReportScript.settleMilliseconds))
+        #expect(cleared == 1)
     }
 
     private static func loaded(_ url: URL) -> BrowserTabStateMachine {
