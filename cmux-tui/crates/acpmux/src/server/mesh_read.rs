@@ -985,6 +985,13 @@ pub(crate) async fn run_from(
             "this machine's hub book does not list the reading machine",
         ));
     }
+    if hub.mesh_target_only(from) {
+        return Err(refused(
+            crate::mesh::TARGET_ONLY,
+            "the reading machine is target only: the person's other machines reach it, and it \
+             reaches none of them",
+        ));
+    }
     if !super::control_sender::reads_allowed_from(hub, from).await {
         return Err(refused(
             "mesh.control_not_allowed",

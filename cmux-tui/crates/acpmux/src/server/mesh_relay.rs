@@ -980,6 +980,9 @@ impl ControlHook for MeshControlHook {
             // Authorize every delivery before consulting a cached result. Revoking an owner
             // grant takes effect even for a message whose earlier result remains in the ledger.
             let op = message.op.as_deref().unwrap_or_default();
+            if let Some(refused) = target_only_refusal(hub, message) {
+                return Some(refused);
+            }
             // The grants as config.json holds them now (`reload_catalog` copies `controlFrom`), so
             // a grant added to the file counts at the next reload, with no restart.
             let allowed = self.current_allowed(hub).await;
@@ -1788,7 +1791,7 @@ fn inline_class(body: &str) -> (Option<crate::prompt_class::PromptClass>, &str) 
 
 #[path = "mesh_control_sender.rs"]
 mod control_sender;
-use control_sender::without_unsent_answer;
+use control_sender::{target_only_refusal, without_unsent_answer};
 
 #[cfg(test)]
 #[path = "mesh_relay_tests.rs"]

@@ -42,6 +42,8 @@ pub(crate) struct MeshBook {
     /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
     /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
     cloud_hosts: std::collections::BTreeSet<String>,
+    /// The Cloud machines any read named, by `daemonId` (`mesh_target_only.rs`).
+    pub(super) cloud_daemons: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
     pub(super) pushed: BTreeMap<String, (u64, Value)>,
@@ -444,6 +446,7 @@ impl Hub {
         own_user: &str,
         own_daemon: Option<&str>,
     ) {
+        self.keep_cloud_daemons(&book);
         let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
         let skip = |host: &str| ssh.contains(host);
         // Every one of this person's other machines keeps its carrier route, an ssh peer's too

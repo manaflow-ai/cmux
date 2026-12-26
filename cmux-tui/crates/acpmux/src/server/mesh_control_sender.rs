@@ -1,7 +1,17 @@
 //! What the sender of a hub control or read may do here, from what the hub proved of it
 //! (`mesh_relay.rs`, `mesh_read.rs`).
 
-use crate::mesh::InMessage;
+use crate::hub::Hub;
+use crate::mesh::{Ack, InMessage, TARGET_ONLY};
+use crate::mesh_relay_config::{MOVE_FORGET_OP, MOVE_OP, MOVE_OUT_OP};
+
+/// The refusal of a control from a target-only machine (`hub/mesh_target_only.rs`), read before
+/// `controlFrom`: no grant lets it control or read this machine. A chat move keeps its own
+/// grant, which only the owner adds (`MeshControlFrom::allows`).
+pub(super) fn target_only_refusal(hub: &Hub, message: &InMessage) -> Option<Ack> {
+    let moves = matches!(message.op.as_deref(), Some(MOVE_OP | MOVE_OUT_OP | MOVE_FORGET_OP));
+    (!moves && hub.mesh_target_only_sender(&message.from)).then(|| Ack::refused(TARGET_ONLY))
+}
 
 /// A start's params with `_meta.acpmux.cmuxTools` (the answer of the Mac that sends the start,
 /// `hub/cmux_tools_answer.rs`) only when the hub stamped the sending daemon
@@ -25,7 +35,7 @@ pub(super) fn without_unsent_answer(
 /// Whether this daemon's `controlFrom` grants `read` to machine `from`, the sender a hub read
 /// of it would carry: its `daemonId`, and this machine's own person, since the book lists only
 /// that person's machines (`mesh_book::mine`).
-pub(super) async fn reads_allowed_from(hub: &crate::hub::Hub, from: &str) -> bool {
+pub(super) async fn reads_allowed_from(hub: &Hub, from: &str) -> bool {
     let Some(relay) = hub.config.read().await.mesh_relay.clone() else { return false };
     let mut allowed = relay.control_from;
     if relay.credential.as_deref() == Some("join") {
