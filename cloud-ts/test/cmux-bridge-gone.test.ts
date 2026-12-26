@@ -226,7 +226,7 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
       }
       if (url.pathname === "/v1/threads/th_slow") {
         return Response.json({
-          thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+          thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         });
       }
       return Response.json({ harnesses: [], offer: [] });
@@ -270,7 +270,7 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
       JSON.stringify({
         op: "snapshot",
         threadId: "th_slow",
-        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         events: [
           { seq: 1, at: 1, ev: { t: "user", text: "old prompt" } },
           { seq: 2, at: 2, ev: { t: "text", text: "old reply" } },
@@ -281,17 +281,17 @@ test("timed-out session/load unsubscribes and ignores a late snapshot instead of
     // Late snapshot must be dropped, not streamed as live updates.
     expect(b.updates.filter((u) => u.sessionUpdate === "user_message_chunk" || u.sessionUpdate === "agent_message_chunk")).toHaveLength(0);
 
-    // Now test `session/resume` against the same thread: it must subscribe from `lastSeq` (2), not 0.
+    // Now test `session/resume` against the same thread: it must subscribe near `lastSeq` (20), not from 0.
     receivedOps.length = 0;
     const resumeReq = b.peer.request("session/resume", { sessionId: "cv2_slow", cwd: "/tmp", mcpServers: [] });
     for (let i = 0; i < 40 && !receivedOps.some((m) => m.op === "sub"); i++) await Bun.sleep(10);
     const resumeSub = receivedOps.find((m) => m.op === "sub");
-    expect(resumeSub).toMatchObject({ op: "sub", threadId: "th_slow", since: 2 });
+    expect(resumeSub).toMatchObject({ op: "sub", threadId: "th_slow", since: 12 });
     pendingSocket!.send(
       JSON.stringify({
         op: "snapshot",
         threadId: "th_slow",
-        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 2, createdAt: 1, updatedAt: 1 },
+        thread: { id: "th_slow", agent: "echo", status: "idle", lastSeq: 20, createdAt: 1, updatedAt: 1 },
         events: [],
       }),
     );
@@ -322,3 +322,77 @@ test("SessionStore never clobbers another bridge process's threadId update on di
   expect(storeC.get("cv2_a")?.threadId).toBe("th_a");
   expect(storeC.get("cv2_b")?.threadId).toBe("th_b");
 });
+
+const LOST = "Cloud lost your Claude sign-in while this was running, so the work stopped. Your message is still here.";
+type Refused = { code: string; message: string; details: Json } | null;
+const refusalIn = (meta: unknown) => (meta as { "cmux.cloud"?: { refusal: Refused } } | undefined)?.["cmux.cloud"]?.refusal;
+/** What the bridge last said of the chat's refusal, in an answer or on its own. */
+const saidRefusal = (b: ReturnType<typeof bridge>) => b.updates.map((u) => refusalIn(u._meta)).filter((r) => r !== undefined).at(-1);
+/** This computer's own login, as a command prints it; without, it has none. */
+const LOGIN = { CMUX_CLOUD_V2_CREDENTIALS_COMMAND: JSON.stringify(["echo", JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "login-TEST" } })]) };
+/** As the control plane ends a turn whose login it does not hold (model-route.ts failLogin). */
+const loseLogin = (threadId: string) => {
+  app.control.append(threadId, { t: "error", message: "no login", code: "cloud_model_login_needed", details: { family: "anthropic", reason: "missing" } });
+  app.control.cancel(threadId);
+};
+/** The chat as Claude's, which is what a login here is for (the thread's own agent stays the echo). */
+const asClaude = async (sessionId: string) => {
+  const file = `${dir}/state/sessions.json`;
+  const all = (await Bun.file(file).json()) as Record<string, Json>;
+  all[sessionId] = { ...all[sessionId], agent: "claude" };
+  await Bun.write(file, JSON.stringify(all));
+};
+async function reopened(sessionId: string, env: Record<string, string>, method = "session/load") {
+  const b = bridge(env);
+  await init(b);
+  await b.peer.request(method, { sessionId, cwd: "/tmp", mcpServers: [] });
+  return b;
+}
+/** A turn at work that ends for want of the login. */
+async function lostUnder(b: ReturnType<typeof bridge>, sessionId: string, threadId: string) {
+  const before = b.text().length;
+  const running = prompt(b, sessionId, "word ".repeat(600));
+  for (let i = 0; i < 200 && b.text().length === before; i++) await Bun.sleep(20);
+  loseLogin(threadId);
+  const r = await running;
+  return { stop: r.stopReason, refusal: refusalIn(r._meta), text: b.text().slice(before) };
+}
+
+test("a turn that stopped for want of the login while nobody was here is said when the chat opens again on a computer that has it", async () => {
+  const { b, sessionId, threadId } = await started();
+  b.stop();
+  await asClaude(sessionId);
+  loseLogin(threadId);
+  for (const method of ["session/load", "session/resume"]) {
+    const again = await reopened(sessionId, LOGIN, method);
+    for (let i = 0; i < 150 && !saidRefusal(again); i++) await Bun.sleep(20);
+    expect(saidRefusal(again)).toEqual({ code: "cloud_setup_required", message: LOST, details: { family: "claude", reason: "missing", held: true } });
+    if (method === "session/resume") expect(refusalIn((await prompt(again, sessionId, "Continue"))._meta)).toBeNull();
+    again.stop();
+  }
+  // The chat went on: nothing is left to say.
+  const later = await reopened(sessionId, LOGIN);
+  await Bun.sleep(500);
+  expect(saidRefusal(later) ?? null).toBeNull();
+  later.stop();
+}, 30_000);
+
+test("a login lost under a turn: Continue where this computer has it; without one, Set up Cloud, also after Continue", async () => {
+  const { b, sessionId, threadId } = await started();
+  b.stop();
+  await asClaude(sessionId);
+  const has = await reopened(sessionId, LOGIN);
+  const lost = await lostUnder(has, sessionId, threadId);
+  expect([lost.stop, lost.refusal]).toEqual(["end_turn", { code: "cloud_setup_required", message: LOST, details: { family: "claude", reason: "missing", held: true } }]);
+  expect(lost.text).toEndWith(`\n\n${LOST}`);
+  has.stop();
+
+  // Signed out since, or another computer: nothing promises that Continue helps, and a turn sent all the same ends in Set up Cloud.
+  const none = await reopened(sessionId, {});
+  await Bun.sleep(500);
+  expect(saidRefusal(none) ?? null).toBeNull();
+  const again = await lostUnder(none, sessionId, threadId);
+  expect(again.refusal).toEqual({ code: "cloud_setup_required", message: "no login", details: { family: "claude", reason: "missing" } });
+  expect(again.text).not.toContain("Cloud lost");
+  none.stop();
+}, 30_000);

@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { CloudClient, liveUrl } from "@cloud-ts/client";
 import { accountAuth, parseMinted, teamToSend } from "../apps/cmux-bridge/src/auth.ts";
 import { buildSpace, terminalCommand } from "../apps/cmux-bridge/src/config.ts";
-import { gateCode, gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
+import { gateCode, gateRefusal, heldRefusal } from "../apps/cmux-bridge/src/refusals.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 
 // The bridge against the hosted backend, which verifies the bearer itself: what the bridge sends
@@ -211,6 +211,12 @@ test("a model login nobody sent again is Set up Cloud for the chat's agent", () 
     details: { family: "claude", reason: "missing" },
   });
   expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai" } }).details).toEqual({ family: "codex" });
+  // This computer has the login to send again: the words and `held` say so, for a key as for a sign-in.
+  expect(heldRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai", reason: "missing" } })).toEqual({
+    code: "cloud_setup_required",
+    message: "Cloud lost your OpenAI key while this was running, so the work stopped. Your message is still here.",
+    details: { family: "codex", reason: "missing", held: true },
+  });
   // No family said: the chat's own agent.
   expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login" }, "codex")).toEqual({ code: "cloud_setup_required", message: "no login", details: { family: "codex" } });
   // A refusal that already names the agent keeps it.

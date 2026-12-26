@@ -1,0 +1,92 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "card",
+      "entry": "agent-pane.cloud-sign-in-lost",
+      "variant": "card",
+      "width": 620,
+      "height": 130,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "card-key",
+      "entry": "agent-pane.cloud-sign-in-lost",
+      "variant": "card-key",
+      "width": 620,
+      "height": 130,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "card-said",
+      "entry": "agent-pane.cloud-sign-in-lost",
+      "variant": "card-said",
+      "width": 620,
+      "height": 130,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "card-narrow",
+      "entry": "agent-pane.cloud-sign-in-lost",
+      "variant": "card",
+      "width": 360,
+      "height": 150,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "chat-open",
+      "entry": "agent-pane.cloud-sign-in-lost-chat",
+      "variant": "open",
+      "width": 760,
+      "height": 520,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "chat-reopened",
+      "entry": "agent-pane.cloud-sign-in-lost-chat",
+      "variant": "reopened",
+      "width": 760,
+      "height": 520,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    },
+    {
+      "name": "chat-reopened-key",
+      "entry": "agent-pane.cloud-sign-in-lost-chat",
+      "variant": "reopened-key",
+      "width": 760,
+      "height": 520,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "stacked": "",
+        "row": "[data-cloud-sign-in-lost] .acpmux-host-error-card{display:flex;align-items:center;gap:12px}[data-cloud-sign-in-lost] .acpmux-host-error-card p{flex:1}[data-cloud-sign-in-lost] .acpmux-host-error-actions{flex-wrap:nowrap;margin:0}"
+      }
+    }
+  ]
+}

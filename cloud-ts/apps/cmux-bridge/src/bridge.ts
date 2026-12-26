@@ -37,7 +37,7 @@ import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { ModelLogins, type ModelLoginSource, commandLogin, daemonLogin, firstLogin } from "./model-login.ts";
-import { gateRefusal } from "./refusals.ts";
+import { gateRefusal, heldRefusal, signInLost } from "./refusals.ts";
 import { type Json, RpcError, type RpcPeer } from "./rpc.ts";
 import { type SessionRecord, SessionStore } from "./state.ts";
 import { type Timing, timing } from "./timing.ts";
@@ -192,6 +192,8 @@ const AGENTS = Object.keys({
   openclaw: 1,
   muse: 1,
 } satisfies Record<AgentKind, 1>) as AgentKind[];
+/** How much of the log's end a chat that keeps its own history reads again. */
+const RESUME_TAIL = 8;
 const STOPS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"]);
 
 /** Config option ids the bridge offers beside ACP's own mode and model. */
@@ -263,6 +265,10 @@ type Session = SessionRecord & {
   stage?: string;
   /** Why Cloud refused the last prompt (a plan gate, no sign-in), until the next prompt. Never stored. */
   refusal?: Refusal;
+  /** Whether the chat's model login went to Cloud the last time it was to be sent. Never stored. */
+  loginSent?: boolean;
+  /** Read from the log of a chat opened again: its last turn ended for want of the login. Never stored. */
+  lost?: Refusal;
   /** The start passed the control plane's plan gates. Never stored: a thread says as much. */
   admitted?: boolean;
 };
@@ -1042,7 +1048,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, loginSent: _i, lost: _w, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -1065,6 +1071,7 @@ export class Bridge {
     });
     const turn = s.turn!;
     s.refusal = undefined;
+    s.lost = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
       await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
@@ -1085,7 +1092,7 @@ export class Bridge {
         reading?.catch(() => {});
         // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
         const login = this.t.span("start.login", () => this.logins.forStart(s.id, s.agent, s.model));
-        login.catch(() => {});
+        void login.then((l) => (s.loginSent = l !== undefined), () => {});
         // The thread's events come over a socket: opened now, it is up by the time the thread exists.
         void this.auth.ready(0).then((signedIn) => signedIn && s.turn === turn && this.connect());
         try {
@@ -1175,7 +1182,7 @@ export class Bridge {
         // while the thread's place in its log is read.
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
-        await delivered;
+        s.loginSent = await delivered;
         const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
@@ -1318,8 +1325,11 @@ export class Bridge {
     // reached since the bridge asked) ends as one refused at the gates does: Cloud's words on the chat and its code
     // on the chat's state, so the page draws that code's own card. As a failed request the pane read the words for
     // a cause instead ("team-unreachable" drew "could not reach its server").
-    if (stop === "error" && !turn.cancelled && s.refusal) {
-      this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: s.refusal.message } });
+    // Cloud ends a turn whose model login is gone with its error, then a cancel the person never asked for.
+    // There the words are a paragraph of their own, under what the agent said.
+    const held = s.refusal?.details?.held === true;
+    if ((stop === "error" || (stop === "cancelled" && held)) && !turn.cancelled && s.refusal) {
+      this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${held ? "\n\n" : ""}${s.refusal.message}` } });
       stop = "end_turn";
     }
     if (stop === "error" && !turn.cancelled) {
@@ -1403,7 +1413,8 @@ export class Bridge {
       if (replay || !s.subscribed) {
         // `session/resume` (`replay === false`) subscribes from the thread's tail instead of
         // downloading the entire multi-megabyte log just to discard it.
-        const since = replay ? 0 : s.thread.lastSeq;
+        // A little of the tail all the same: how the last turn ended (`logRefusal`).
+        const since = replay ? 0 : Math.max(0, s.thread.lastSeq - RESUME_TAIL);
         const loaded = new Promise<void>((resolve, reject) => {
           s.loading = { resolve, reject, replay };
         });
@@ -1422,6 +1433,7 @@ export class Bridge {
       }
       // A chat reopened (or cmux restarted) learns again where its thread is.
       this.announce(s);
+      void this.sayLost(s);
     }
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
@@ -1521,11 +1533,29 @@ export class Bridge {
     this.peer.notify("session/update", { sessionId: s.id, update });
   }
 
+  /** How the log of a chat opened again ends: its last turn may have stopped with nobody here, for want of the login. */
+  private logRefusal(s: Session, ev: ChatEvent) {
+    if ((ev.t === "user" && !ev.steer) || ev.t === "turn_start") s.lost = undefined;
+    else if (ev.t === "error" && ev.code) {
+      const refusal = { code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) };
+      s.lost = signInLost(refusal) ? refusal : undefined;
+    }
+  }
+
+  /** Says so where this computer has the login to go on with, until the next prompt. */
+  private async sayLost(s: Session) {
+    const lost = s.lost;
+    if (!lost || s.turn || !(await this.logins.has(s.id, s.agent, s.model)) || s.lost !== lost) return;
+    s.refusal = heldRefusal(lost, s.agent);
+    this.announce(s);
+  }
+
   private onEvent(s: Session, e: StoredEvent, how: "live" | "replay" | "skip") {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
     const ev = e.ev;
     if (ev.t === "user") this.follow(s, ev, how === "live");
+    if (how !== "live") this.logRefusal(s, ev);
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
       else if (ev.t === "turn_start" || ev.t === "turn_end") this.follow(s, ev, false);
@@ -1632,7 +1662,7 @@ export class Bridge {
         // The control plane no longer holds this chat's model login (it restarted) and the agent's model call is
         // waiting for it: send it again (protocol ext/model-route.ts MODEL_LOGIN_EVENT).
         if (ev.kind === MODEL_LOGIN_EVENT) {
-          if (live && s.threadId) void this.logins.deliver(s.id, s.threadId, s.agent, s.model);
+          if (live && s.threadId) void this.logins.deliver(s.id, s.threadId, s.agent, s.model).then((sent) => (s.loginSent = sent));
           return;
         }
         // What the machine had no event for, as the harness sent it: a session update it does
@@ -1670,7 +1700,8 @@ export class Bridge {
         if (s.turn) s.turn.failed = ev.message;
         // A start refused while its machine was placed (a plan limit reached since the bridge asked).
         if (live && ev.code) {
-          s.refusal = gateRefusal({ code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) }, s.agent);
+          const refusal = { code: ev.code, message: ev.message, ...(ev.details ? { details: ev.details } : {}) };
+          s.refusal = signInLost(refusal) && s.loginSent ? heldRefusal(refusal, s.agent) : gateRefusal(refusal, s.agent);
           this.announce(s);
         }
         return;

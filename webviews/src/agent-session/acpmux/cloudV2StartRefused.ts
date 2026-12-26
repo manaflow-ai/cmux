@@ -1,5 +1,5 @@
 import { cloudStartBegun, cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
-import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta } from "./cloudV2";
+import { cloudV2RefusalAnswer, isCloudV2Chat, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
 import { cloudLimit, type CloudLimit } from "./cloudLimit";
 import { cloudSetupName } from "./cloudSetup";
 import { translate } from "./i18n";
@@ -20,6 +20,8 @@ export function cloudV2StartRefused(
   begin?: () => CloudStartProgress | undefined,
 ): CloudStartProgress | undefined {
   if (!meta.refusal) return current;
+  // The machine is up and the chat goes on in it: its page, with the line, not a card over it.
+  if (cloudV2SignInLost(meta.refusal)) return current?.state === "starting" ? undefined : current;
   const from = current ?? begin?.();
   if (!from || from.state !== "starting") return current;
   // No longer a chat waiting for its first page: a start that ended, with its reason.
@@ -60,6 +62,26 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
   };
 }
 
+/// A turn that ended because Cloud no longer held the person's model login, where this computer still has it (the
+/// bridge's refusals.ts `heldRefusal`): the chat and its machine go on, and the next prompt brings the login along, so
+/// Continue. Without `held` there is none here to send, and the refusal is Set up Cloud's.
+export type CloudV2SignIn = "claude" | "codex";
+
+export function cloudV2SignInLost(refusal: CloudV2Refusal | undefined): CloudV2SignIn | undefined {
+  if (refusal?.code !== "cloud_setup_required" || refusal.details?.held !== true) return undefined;
+  return refusal.details.family === "codex" ? "codex" : "claude";
+}
+
+/// Whether the chat's text ends with the refusal's words already: the line then says only what to do next.
+function refusalSaid(rows: readonly unknown[] | undefined, message: string | undefined): boolean {
+  if (!rows || !message) return false;
+  for (let at = rows.length - 1; at >= 0 && at >= rows.length - 4; at -= 1) {
+    const text = (rows[at] as { text?: unknown } | undefined)?.text;
+    if (typeof text === "string" && text) return text.trimEnd().endsWith(message);
+  }
+  return false;
+}
+
 /// Whether the failed card `start` draws in place of the chat shown: the chat is the Cloud v2 chat its start
 /// opened, and the bridge still says that refusal on it (it stands until the chat's next prompt). A v2 start opens
 /// its chat before Cloud answers, so the refused start's page has a session and rows; the card drew only over a
@@ -79,21 +101,32 @@ export function cloudV2RefusalCarded(
 /// (the chat stays), a line above the composer instead. `setUp`: the refusal is one Set up Cloud answers.
 /// `limit`: the refusal is a plan limit (cloudLimit.ts): the line draws the same ways past it as the start card.
 /// `consent`: the turn waits for the shared-data agreement: the line's Review opens the consent sheet.
-export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean; consent?: true; limit?: CloudLimit };
+/// `lost`: the model login was gone under the turn: the line offers Continue. `said`: the chat's text says so already.
+export type CloudV2TurnRefusal = {
+  key: string;
+  message: string;
+  setUp: boolean;
+  consent?: true;
+  limit?: CloudLimit;
+  lost?: { login: CloudV2SignIn; said: boolean };
+};
 
 export function cloudV2TurnRefusal(
   sessionId: string | undefined,
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   prompts: number,
   working: boolean | undefined,
+  rows?: readonly unknown[],
 ): CloudV2TurnRefusal | undefined {
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
-  if (!sessionId || !refusal || prompts < 2 || working) return undefined;
+  const login = cloudV2SignInLost(refusal);
+  if (!sessionId || !refusal || prompts < (login ? 1 : 2) || working) return undefined;
   const limit = cloudLimit(refusal.code, refusal.details);
   return {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
-    setUp: refusal.code === "cloud_setup_required",
+    setUp: refusal.code === "cloud_setup_required" && !login,
+    ...(login ? { lost: { login, said: refusalSaid(rows, refusal.message) } } : {}),
     ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
     ...(limit ? { limit } : {}),
   };

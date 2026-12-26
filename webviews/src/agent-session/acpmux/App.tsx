@@ -2687,6 +2687,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.summary,
     promptCount,
     snapshot.isWorking,
+    snapshot.rows,
   );
   const cloudV2TurnNotice = cloudV2TurnSaid?.key === cloudV2TurnDismissed ? undefined : cloudV2TurnSaid;
   const dismissCloudV2TurnNotice = () => setCloudV2TurnDismissed(cloudV2TurnSaid?.key);
@@ -12839,6 +12840,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     btwFailure,
     cloudV2TurnNotice,
     dismissCloudV2TurnNotice,
+    // As `resume` where it may run, by the path that says when a send fails.
+    continueTurn: turnActions.resume && turnActions.answer,
     setBtwFailure,
     sandboxUncheckedNotice,
     sandboxUnchecked,
