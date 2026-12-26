@@ -56,7 +56,8 @@ import Testing
     }
 
     private func page(_ model: PairingTicketsModel) throws -> [String: Any] {
-        try #require(try JSONSerialization.jsonObject(with: #require(model.pageData())) as? [String: Any])
+        let data = try #require(model.pageData())
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     private func ids(_ model: PairingTicketsModel) throws -> [String] {
@@ -75,7 +76,8 @@ import Testing
         #expect(notice.contains("once") && notice.contains("47811"), "its use and the port to forward: \(notice)")
         let help = try #require(try page(model)["help"] as? String)
         #expect(help.contains("15") && help.contains("once"))
-        #expect(!String(decoding: try #require(model.pageData()), as: UTF8.self).contains(Self.secret), "the page never gets the ticket")
+        let sent = try #require(model.pageData())
+        #expect(!String(decoding: sent, as: UTF8.self).contains(Self.secret), "the page never gets the ticket")
         // The ticket ends: its notice and its row go.
         fake.now += 901
         #expect(try page(model)["made"] == nil)
