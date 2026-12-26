@@ -235,7 +235,7 @@ export class TurnEndKeep {
         for (let i = 0; i < onScreen.length; i += 1) this.drawn.add(onScreen[i]!);
       }
       // When the live turn reported what was on screen (`this.drawn`), only rows that were actually
-      // drawn on screen stay in `live`/`kept`. Under default `liveTurnWork: "folded"`, completed tool
+      // drawn on screen stay in `live`/`kept`. Under `liveTurnWork: "folded"`, completed tool
       // calls (e.g. `send_message`) were never drawn on screen, so they must stay hidden at turn end
       // instead of popping into a held-open Worked for and causing a layout shift.
       let live: ReadonlySet<string>;
