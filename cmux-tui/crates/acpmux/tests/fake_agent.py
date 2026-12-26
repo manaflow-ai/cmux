@@ -941,8 +941,48 @@ def upstream_turn(rid, sid, text):
     send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": message}})
 
 
+# A Cloud chat's turn that asks for the model login again, for a look at the page's notices. By the prompt's words:
+# "tests": the login is here to send again; "lint": the same, and the agent does not start for the next prompt;
+# "release": no login here.
+CLOUD_LOOK_GONE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud-look-gone")
+
+
+def cloud_look(rid, sid, text):
+    held = "tests" in text or "lint" in text
+    if not held and "release" not in text:
+        update(sid, {"sessionUpdate": "session_info_update", "_meta": {"cmux.cloud": {
+            "backend": "v2", "admitted": True, "refusal": None}}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {
+            "type": "text", "text": "Going on. All 214 pass now." if text.strip() == "Continue"
+            else "Ready when you are."}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": "look-" + str(rid), "title": "bun test", "kind": "execute",
+                 "status": "in_progress", "rawInput": {"command": "bun test"}})
+    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "look-" + str(rid), "status": "completed",
+                 "content": [{"type": "content", "content": {"type": "text", "text": "3 of 214 fail"}}]})
+    if held:
+        message = ("Cloud lost your Claude sign-in while this was running, so the work stopped. "
+                   "Your message is still here.")
+        details = {"family": "claude", "reason": "missing", "held": True}
+    else:
+        message = "This chat needs your Claude sign-in again."
+        details = {"family": "claude", "reason": "missing"}
+    update(sid, {"sessionUpdate": "session_info_update", "_meta": {"cmux.cloud": {
+        "backend": "v2", "admitted": True,
+        "refusal": {"code": "cloud_setup_required", "message": message, "details": details}}}})
+    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "\n\n" + message}})
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled" if held else "end_turn"}})
+    if "lint" in text:
+        open(CLOUD_LOOK_GONE, "w").close()
+        sys.stdout.flush()
+        time.sleep(1)
+        os._exit(1)
+
+
 def handle_prompt(rid, params):
     sid = params["sessionId"]
+    return cloud_look(rid, sid, prompt_text(params))
     # Model a harness that scopes an interrupt to the prompt it is processing.
     if os.environ.get("FAKE_RESET_CANCEL_ON_PROMPT") == "1":
         cancelled.discard(sid)
@@ -2857,6 +2897,8 @@ KEY_SIGNED_IN = False
 
 def main():
     global LAST_MCP_SERVERS, LAST_DIRS
+    if os.path.exists(CLOUD_LOOK_GONE):
+        sys.exit(1)
     # `--fake-login` (the terminal sign-in): sign in and exit.
     if "--fake-login" in sys.argv[1:]:
         open(os.environ["FAKE_AUTH_FILE"], "w").close()
