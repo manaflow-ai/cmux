@@ -2,7 +2,7 @@
 //! circuit to this machine's real carrier: the two ends of the wire that ship, with no copy of
 //! either. Only the platform's answers and the session daemon are stand-ins.
 
-use cmux_remote_web::{ClientState, RemoteWebClient, RemoteWebConfig, RemoteWebError};
+use cmux_remote_web::{ClientState, RemoteWebClient, RemoteWebError};
 
 use super::*;
 
@@ -11,6 +11,8 @@ const HELLO: &str = r#"{"service":"cmux-tui","target":"session"}"#;
 /// What the page holds: its client, and the socket the gateway joined to the circuit.
 struct Page {
     client: RemoteWebClient,
+    /// The device key, which the page keeps out of its client.
+    key: [u8; 32],
     socket: Box<dyn FrameLink>,
 }
 
@@ -24,10 +26,12 @@ impl Page {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        let config = RemoteWebConfig::new(browser, pinned, SessionId([1; 16]), "Browser");
-        let mut client = RemoteWebClient::circuit_from_config(config).unwrap();
+        let session = SessionId([1; 16]);
+        let mut client =
+            RemoteWebClient::for_circuit(public_bytes(&browser), pinned, session, "Browser")
+                .unwrap();
         client.start().unwrap();
-        Self { client, socket }
+        Self { client, key: browser, socket }
     }
 
     async fn flush(&mut self) {
@@ -43,6 +47,9 @@ impl Page {
         let got = tokio::time::timeout(WAIT, self.socket.receive()).await.expect("silence");
         let Ok(Some(record)) = got else { return Ok(None) };
         self.client.receive(&record)?;
+        if let Some(ephemeral) = self.client.machine_ephemeral() {
+            self.client.agree(x25519(self.key, ephemeral))?;
+        }
         self.flush().await;
         Ok(Some(()))
     }
@@ -95,6 +102,16 @@ impl Page {
         assert_eq!(page.line().await, "tui: ls\n");
         page
     }
+}
+
+/// What WebCrypto does for the page.
+fn x25519(private: [u8; 32], peer: [u8; 32]) -> [u8; 32] {
+    use snow::resolvers::{CryptoResolver as _, DefaultResolver};
+    let mut dh = DefaultResolver.resolve_dh(&snow::params::DHChoice::Curve25519).unwrap();
+    dh.set(&private);
+    let mut shared = [0; 32];
+    dh.dh(&peer, &mut shared).unwrap();
+    shared
 }
 
 fn public_bytes(key: &[u8; 32]) -> [u8; 32] {

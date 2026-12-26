@@ -153,6 +153,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "signal-hook-registry",
+ "snow",
  "syn 2.0.119",
  "tar",
  "tempfile",

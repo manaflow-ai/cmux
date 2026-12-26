@@ -415,6 +415,7 @@ turmoil = "0.7.2"
 cmux-relay = { path = "../cmux-relay" }
 # The page's own client against this machine's real carrier (tests/hub_carrier_web/page_client.rs).
 cmux-remote-web = { path = "../cmux-remote-web" }
+snow.workspace = true
 # hub/turn_attestation_tests.rs mocks `cmux_server::pairing::Transport`.
 cmux-server = { path = "../cmux-server" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
