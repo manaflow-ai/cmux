@@ -13,6 +13,7 @@
 
 mod circuit;
 mod lanes;
+mod outside_key;
 mod streams;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -60,6 +61,8 @@ impl RemoteWebConfig {
 pub enum ClientState {
     New,
     AwaitingServerHandshake,
+    /// The machine is the pinned one: `agree` with its ephemeral key to go on.
+    AwaitingKey,
     AwaitingWelcome,
     AwaitingReady,
     Established,
@@ -181,6 +184,8 @@ enum LinkRejection {
 enum HandshakeState {
     New,
     AwaitingServerHandshake(Box<snow::HandshakeState>),
+    /// The machine's ephemeral key, which the page's device key must agree with.
+    AwaitingKey(Box<snow::HandshakeState>, [u8; 32]),
     AwaitingWelcome(SecureState),
     AwaitingReady(SecureState),
     Established(SecureState),
@@ -258,10 +263,16 @@ impl RemoteWebClient {
         let prelude = self.prelude()?;
         let prelude_bytes = serde_json::to_vec(&prelude)?;
         let params: NoiseParams = NOISE_PATTERN.parse().map_err(RemoteWebError::Noise)?;
-        let mut handshake = snow::Builder::new(params)
+        let (builder, key) = match &self.circuit {
+            Some(circuit) => {
+                (snow::Builder::with_resolver(params, circuit.key.resolver()), &circuit.key.public)
+            }
+            None => (snow::Builder::new(params), &self.config.private_key),
+        };
+        let mut handshake = builder
             .prologue(&prelude_bytes)
             .map_err(RemoteWebError::Noise)?
-            .local_private_key(&self.config.private_key)
+            .local_private_key(key)
             .map_err(RemoteWebError::Noise)?
             .build_initiator()
             .map_err(RemoteWebError::Noise)?;
@@ -320,29 +331,14 @@ impl RemoteWebClient {
                         "server handshake message carried an unexpected payload".into(),
                     ));
                 }
-                let hello = ClientHello {
-                    device_name: self.config.device_name.clone(),
-                    resume: if self.circuit.is_some() {
-                        BTreeMap::new()
-                    } else {
-                        self.lanes.cursors()
-                    },
-                    grant: (!self.registered).then(|| self.config.grant.clone()).flatten(),
-                };
-                let hello_payload = serde_json::to_vec(&hello)?;
-                let message = write_handshake(&mut handshake, &hello_payload)?;
-                let transport =
-                    handshake.into_stateless_transport_mode().map_err(RemoteWebError::Noise)?;
-                self.outbound.push_back(message);
-                if self.circuit.is_some() {
-                    // A circuit has one handshake, so the key is not kept past it.
-                    self.config.private_key = [0; 32];
+                if self.circuit.is_none() {
+                    return self.introduce(handshake);
                 }
-                self.state = HandshakeState::AwaitingWelcome(SecureState {
-                    transport,
-                    send_nonce: 0,
-                    receive_nonce: 0,
-                });
+                // The first bytes of the machine's message are its ephemeral key.
+                let ephemeral = message.first_chunk::<32>().copied().ok_or_else(|| {
+                    RemoteWebError::Protocol("server omitted ephemeral key".into())
+                })?;
+                self.state = HandshakeState::AwaitingKey(handshake, ephemeral);
                 Ok(())
             }
             HandshakeState::AwaitingWelcome(mut secure) => {
@@ -408,6 +404,28 @@ impl RemoteWebClient {
                 Err(RemoteWebError::InvalidState { state: state_for(&state), operation: "receive" })
             }
         }
+    }
+
+    /// The last handshake message: who this browser is.
+    fn introduce(
+        &mut self,
+        mut handshake: Box<snow::HandshakeState>,
+    ) -> Result<(), RemoteWebError> {
+        let hello = ClientHello {
+            device_name: self.config.device_name.clone(),
+            resume: if self.circuit.is_some() { BTreeMap::new() } else { self.lanes.cursors() },
+            grant: (!self.registered).then(|| self.config.grant.clone()).flatten(),
+        };
+        let hello_payload = serde_json::to_vec(&hello)?;
+        let message = write_handshake(&mut handshake, &hello_payload)?;
+        let transport = handshake.into_stateless_transport_mode().map_err(RemoteWebError::Noise)?;
+        self.outbound.push_back(message);
+        self.state = HandshakeState::AwaitingWelcome(SecureState {
+            transport,
+            send_nonce: 0,
+            receive_nonce: 0,
+        });
+        Ok(())
     }
 
     /// Hand a new frame to its stream; `false` when the daemon ended the session.
@@ -590,6 +608,7 @@ fn state_for(state: &HandshakeState) -> ClientState {
     match state {
         HandshakeState::New => ClientState::New,
         HandshakeState::AwaitingServerHandshake(_) => ClientState::AwaitingServerHandshake,
+        HandshakeState::AwaitingKey(..) => ClientState::AwaitingKey,
         HandshakeState::AwaitingWelcome(_) => ClientState::AwaitingWelcome,
         HandshakeState::AwaitingReady(_) => ClientState::AwaitingReady,
         HandshakeState::Established(_) => ClientState::Established,
