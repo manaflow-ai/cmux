@@ -16,6 +16,7 @@ import { removeDir, tempDir } from "./tmp.ts";
 type App = Awaited<ReturnType<typeof start>>;
 let app: App; // paused spares, no running pool, no idle pause
 let idle: App; // idle pause on, for keep
+const IDLE_MS = 1_000; // more than a loaded computer takes from a machine being up to its `keep` being set
 const dirs = [tempDir("lifecycle"), tempDir("lifecycle-idle")] as const;
 const feature = machinesLifecycle();
 
@@ -36,7 +37,7 @@ beforeAll(async () => {
     features: [feature],
     env: { ...env, CLOUD_TS_PAUSED_POOL: "sm:1" },
   });
-  idle = await start({ port: 0, dataDir: dirs[1], pool: {}, warmAgents: "", idlePauseMs: 60, development: false, features: [machinesLifecycle()], env });
+  idle = await start({ port: 0, dataDir: dirs[1], pool: {}, warmAgents: "", idlePauseMs: IDLE_MS, development: false, features: [machinesLifecycle()], env });
 });
 afterAll(() => {
   app.stop();
@@ -62,7 +63,7 @@ async function call<T>(a: App, method: string, path: string, body?: unknown): Pr
 
 async function newMachine(a: App, name?: string): Promise<MachineInfo> {
   const r = await call<{ machine: MachineInfo }>(a, "POST", "/v1/machines", { name });
-  expect(r.status).toBe(200);
+  expect([r.status, r.body.error]).toEqual([200, undefined]);
   return ready(a, r.body.machine.id);
 }
 const ready = (a: App, id: string) =>
@@ -272,7 +273,9 @@ test("keep: a kept machine is not idle-paused, until its keep expires", async ()
   const forever = await newMachine(idle, "forever");
   const k = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${forever.id}`, { keep: true });
   expect(k.body).toMatchObject({ machine: { keep: true }, keepUntil: null });
-  await Bun.sleep(250);
+  // One made after it is paused: by then the idle pause has passed over this one too.
+  const later = await newMachine(idle, "later");
+  await until(() => state(idle, later.id) === "paused");
   expect(state(idle, forever.id)).toBe("ready");
 });
 
