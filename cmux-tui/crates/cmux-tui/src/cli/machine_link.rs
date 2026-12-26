@@ -67,7 +67,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(doctor(&global, name))
 }
 
+/// The hostd's link socket beside `daemon`. A daemon socket reached through a symlink (a Chief's
+/// `state/app-daemon.sock` points at the app's socket) names its target's session: the host
+/// serves its link socket beside that target, not beside the symlink.
 pub(super) fn link_socket(daemon: &Path) -> PathBuf {
+    let target = std::fs::read_link(daemon).ok().map(|target| match daemon.parent() {
+        Some(dir) => dir.join(target),
+        None => target,
+    });
+    let daemon = target.as_deref().unwrap_or(daemon);
     let stem = daemon.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     daemon.with_file_name(format!("{stem}.link.sock"))
 }
