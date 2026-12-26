@@ -1659,6 +1659,23 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # A missing rollout is every machine: nothing is wider.
         self.assertFalse(pointer.widens(wider, {k: v for k, v in base.items() if k != "rollout"}))
 
+    def test_the_schedule_steps_only_when_asked_to_step_by_itself(self):
+        workflow = (ROOT / ".github/workflows/cloud-machine-rollout-step.yml").read_text()
+        condition = re.search(r"^    if: \$\{\{ (.*) \}\}$", workflow, re.M)[1]
+
+        def runs(event, **variables):
+            text = re.sub(r"vars\.(\w+)", lambda m: repr(variables.get(m[1], "")), condition)
+            text = text.replace("github.event_name", repr(event)).replace("github.repository", "'manaflow-ai/cmux'")
+            return eval(text.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+        by_itself = {"CLOUD_MACHINE_FIRST_PCT": "0", "CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF": "true"}
+        self.assertTrue(runs("workflow_dispatch", CLOUD_MACHINE_FIRST_PCT="0"))
+        self.assertFalse(runs("schedule", CLOUD_MACHINE_FIRST_PCT="0"))
+        self.assertFalse(runs("schedule", CLOUD_MACHINE_FIRST_PCT="0", CLOUD_MACHINE_ROLLOUT_STEP_BY_ITSELF="false"))
+        self.assertTrue(runs("schedule", **by_itself))
+        self.assertFalse(runs("push", **by_itself))
+        self.assertFalse(runs("workflow_dispatch"))
+
     def step_to(self, to, inventory, commit=BUILD):
         """scripts/cmux-next/cloud-machine-step-to.py as the workflow runs it: (exit code, payload path, stderr)."""
         n = len(list(self.tmp.iterdir()))
