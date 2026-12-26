@@ -475,6 +475,10 @@ impl TransportProvider for DirectWebSocketProvider {
         }
     }
 
+    fn in_use(&self) {
+        self.dialer.in_use();
+    }
+
     async fn connect(&self, request: ConnectRequest) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         if !self.schemes().contains(&request.endpoint.scheme()) {
             return Err(ProviderError::UnsupportedScheme(request.endpoint.scheme().into()));

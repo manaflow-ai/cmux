@@ -521,6 +521,12 @@ pub trait Tickets: Send + Sync + 'static {
     async fn connect_fresh(&self, peer: &str) -> Result<CarrierAnswer, String> {
         self.connect(peer).await
     }
+    /// A Connect ticket for a person's act on `peer` (a command, a message), and whether the
+    /// platform is starting that machine for it ([`HubCarrier::wake`]). Everything a daemon does
+    /// by itself takes [`Self::connect`], which starts nothing.
+    async fn connect_in_use(&self, peer: &str) -> Result<(CarrierAnswer, bool), String> {
+        self.connect(peer).await.map(|answer| (answer, false))
+    }
     /// Connect tickets for every machine the Register ticket lets in, pre-minted by the platform
     /// (RFD 0039 cut 5); `None` from a platform that mints none.
     async fn connects(&self) -> Result<Option<Vec<CarrierAnswer>>, String> {
@@ -1315,6 +1321,10 @@ impl Tickets for PlatformTickets {
         self.hub.carrier(Some(peer)).await
     }
 
+    async fn connect_in_use(&self, peer: &str) -> Result<(CarrierAnswer, bool), String> {
+        self.hub.carrier_in_use(peer).await
+    }
+
     async fn connects(&self) -> Result<Option<Vec<CarrierAnswer>>, String> {
         self.hub.carrier_connects().await
     }
@@ -1738,6 +1748,8 @@ mod serving;
 
 #[path = "hub_carrier_tickets.rs"]
 pub mod tickets;
+#[path = "hub_carrier_wake.rs"]
+mod wake;
 
 #[path = "hub_carrier_mux.rs"]
 pub(crate) mod mux;

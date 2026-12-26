@@ -72,6 +72,8 @@ struct Slot {
     refused: Option<(String, Instant)>,
     /// The hold the next refusal gets (zero: none yet).
     hold: Duration,
+    /// When a person's act last asked, and whether the machine was starting ([`TicketCache::in_use`]).
+    used: Option<(Instant, bool)>,
 }
 
 impl Slot {
@@ -94,6 +96,8 @@ impl Slot {
     }
 }
 
+/// A person's acts on one machine within this of each other ask the platform once.
+pub(crate) const WAKE_AGAIN: Duration = Duration::from_secs(5);
 /// The first hold after a refused ask; each refusal after it doubles it, up to [`REFUSAL_HOLD_MAX`].
 pub(crate) const REFUSAL_HOLD_FIRST: Duration = Duration::from_secs(1);
 /// The longest hold: how long a platform that answers again can go unasked by a machine's dials.
@@ -199,6 +203,24 @@ impl TicketCache {
         let mut held = slot.lock().await;
         held.kept = None;
         self.ask(peer, &mut held).await
+    }
+
+    /// A person acts on `peer`: asks the platform now, a kept ticket or not, since only an ask
+    /// starts a paused machine. Whether the machine is starting. Asks within [`WAKE_AGAIN`] of the
+    /// last are the same one (each keystroke of a message asks). The answer's ticket is kept, so
+    /// the dial behind it asks nothing; a refusal holds no dial.
+    pub async fn in_use(&self, peer: &str) -> Result<bool, String> {
+        let slot = self.slot(peer);
+        let mut held = slot.lock().await;
+        if let Some((_, starting)) = held.used.filter(|(at, _)| at.elapsed() < WAKE_AGAIN) {
+            return Ok(starting);
+        }
+        held.used = Some((Instant::now(), false));
+        self.count(|s| s.asks += 1);
+        let (answer, starting) = self.inner.connect_in_use(peer).await?;
+        held.keep(Kept::new(answer, now_unix()));
+        held.used = Some((Instant::now(), starting));
+        Ok(starting)
     }
 
     async fn ask(&self, peer: &str, held: &mut Slot) -> Result<CarrierAnswer, String> {
