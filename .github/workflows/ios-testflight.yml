@@ -980,6 +980,20 @@ jobs:
           echo "final_build_number=$FINAL_BN" >> "$GITHUB_OUTPUT"
           echo "Prepared CFBundleVersion: $FINAL_BN"
 
+      - name: Record shipped TestFlight build
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' && github.event.inputs.prepare_only != 'true' }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: >-
+          python3 .github/scripts/publish-shipped-ledger.py
+          --surface ios-testflight
+          --commit "${{ github.sha }}"
+          --build "${{ steps.upload.outputs.final_build_number }}"
+          --source ios-testflight.yml
+          --endpoint-url "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          --bucket cmux-binaries
 
       # The archive step made the last signature. Later steps (caches, notes,
       # dSYM uploads) run without the distribution identity.
