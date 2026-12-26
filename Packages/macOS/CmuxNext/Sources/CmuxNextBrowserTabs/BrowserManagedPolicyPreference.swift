@@ -11,7 +11,8 @@ import Observation
 /// kept from classic cmux (`BrowserOriginPolicy`, `DisableTLSTrustBypass`)
 /// hold in both engines.
 @MainActor
-public enum BrowserManagedPolicyPreference {
+public struct BrowserManagedPolicyPreference {
+    public init() {}
     public static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine) {
         cef.chromePolicyID = {
             ChromePolicyDocument.nativePolicyDomain(cmuxBrowser: CFChromePolicyReader(domain: ChromePolicyDocument.cmuxDomain).read())
