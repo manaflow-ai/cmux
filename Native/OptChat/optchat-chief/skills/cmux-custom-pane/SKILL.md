@@ -46,8 +46,7 @@ The app's id is `local/$NAME`. Write `"$LOCAL/$NAME/cmux-app.v2.json"`:
 }
 ```
 
-Then `web/index.html`, `web/app.js` and `web/style.css`. The sample
-`samples/apps/workspace-board` in the cmux repository is a complete one.
+Then `web/index.html`, `web/app.js` and `web/style.css`.
 
 ## 2. The page's rules
 
@@ -55,10 +54,27 @@ Then `web/index.html`, `web/app.js` and `web/style.css`. The sample
   `eval`, frames, forms that post and other origins are blocked.
 - No network: no CDN, no `fetch` to the internet. Copy a library into `web/`
   if you need one. Styles may be inline.
-- Read and act through `await cmux.call(op, params)`. It resolves to the
-  answer (`{value}` for a read) or throws an `Error` with `error.code`:
+- Read and act through `cmux.call(op, params)`. It resolves to the op's
+  value itself (no `{value}` wrapper) or throws an `Error` with `error.code`:
   `scope.missing` (not granted), `operation.unsupported`, `gesture.required`
-  (ops that move focus never run from a pane).
+  (ops that move focus never run from a pane). Current cmux defines the
+  `cmux` global in every pane; older builds only have the page bridge. Never
+  declare your own top-level `cmux` (a `const` or `let` named `cmux` in `app.js` fails to load
+  where the global exists). Call through this helper instead, which works on
+  both:
+
+  ```js
+  // Uses the pane's cmux global, else the page bridge on older cmux builds.
+  let paneCallId = 0;
+  async function paneCall(op, params = {}) {
+    if (globalThis.cmux?.call) return globalThis.cmux.call(op, params);
+    const host = globalThis.webkit?.messageHandlers?.cmuxPage;
+    if (!host) throw Object.assign(new Error("page.unhosted"), { code: "page.unhosted" });
+    const reply = await host.postMessage({ t: "call", id: ++paneCallId, op: `${location.host}.${op}`, params });
+    if (reply.t === "ok") return reply.value;
+    throw Object.assign(new Error(`${reply.code}: ${reply.message ?? ""}`), { code: reply.code });
+  }
+  ```
 - No event stream reaches a pane yet: read again on a timer (every few
   seconds) or on a button.
 - Every scope the page uses goes in the manifest with a reason the user
@@ -71,11 +87,12 @@ Then `web/index.html`, `web/app.js` and `web/style.css`. The sample
 
 | Op | Scope | Answer |
 | --- | --- | --- |
-| `workspace.list` | `workspace:read` | `{value: [{id, name, focused, ...}]}` |
-| `terminal.list` `{workspace}` | `terminal:read` | `{value: [{id, title, cwd, ...}]}` |
+| `workspace.list` | `workspace:read` | the workspaces (`id`, `name`, `focused`, ...) |
+| `terminal.list` `{workspace}` | `terminal:read` | the terminals (`id`, `title`, `cwd`, ...) |
 | `terminal.screen.read` `{workspace, terminal}` | `terminal:read` | the visible screen |
 | `terminal.input.write` `{workspace, terminal, text}` | `terminal:execute` | sends the text |
 | `agent.list` | `agent:read` | the agents and their states |
+| `agent_tree.list` | `agent_tree:read` | `{chiefs, nodes, compaction}` with structural IDs, parent links, states and compactor slots |
 | `feed.list` | `feed:read` | the feed |
 | `app.storage.get` / `app.storage.set` `{key, value}` | `storage:local` | the app's own data |
 
@@ -99,8 +116,21 @@ Once it shows as installed, open it beside the chat and keep building; each
 save reloads it:
 
 ```sh
-cmux app open local/standup-board
+cmux app open --app local/standup-board
 ```
+
+For a Chief or agent map, call `await paneCall("agent_tree.list", {})` and
+declare `"agent_tree:read": "Read the Chief and agent tree structure."` in
+`scopes` (or `optionalScopes`). The result is a snapshot of the Mac's
+current agent lanes. Draw a root for each entry in `chiefs`, then connect
+each entry in `nodes` to its `parent_id`. A null parent means the agent is
+independent or its parent cannot be resolved. The node `kind` is `agent`,
+`subagent`, `turn` or `compactor`. The IDs match the session IDs in
+`agent_chat.list`. Only request that separate grant if you need chat details.
+`compaction.slots` lists the visible compactor sessions with a zero-based
+`slot` (null for older sessions). `compaction.active` counts these sessions,
+including warm ones. It does not measure the configured pool capacity.
+The tree omits titles, prompts, transcripts, working folders and raw tags.
 
 A local app starts sandboxed with only its read scopes. When the page needs
 an optional scope, the user allows it in the App Store, under Installed.

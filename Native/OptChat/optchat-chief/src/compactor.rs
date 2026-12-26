@@ -1285,7 +1285,8 @@ impl AcpmuxCompactor {
         let cwd = self.slot_dir(slot, ttl, ours).map_err(|e| {
             ModelError::new(format!("creating the compactor's working directory: {e}"))
         })?;
-        let preset = slot_preset(&self.spec.preset, slot + self.spec.slot_offset);
+        let preset_slot = slot + self.spec.slot_offset;
+        let preset = slot_preset(&self.spec.preset, preset_slot);
         // A slot preset acpmux did not install: no session ever starts, so
         // this is a setup error at once (no turn waits on its retries).
         // One refresh first: the install at connect may have failed for now.
@@ -1327,7 +1328,15 @@ impl AcpmuxCompactor {
             model,
             effort,
             preset: Some(preset.clone()),
-            tags: crate::acpmux::chief_tags(&self.spec.chief, crate::acpmux::COMPACTOR_ROLE),
+            tags: {
+                let mut tags =
+                    crate::acpmux::chief_tags(&self.spec.chief, crate::acpmux::COMPACTOR_ROLE);
+                tags.insert(
+                    crate::acpmux::CHIEF_SLOT_TAG.into(),
+                    preset_slot.to_string(),
+                );
+                tags
+            },
             env: Default::default(),
             fast: self.spec.fast,
             peer: None,

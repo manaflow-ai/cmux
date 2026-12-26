@@ -8,7 +8,7 @@ use crate::apps::mirror::{self, Op};
 const WEB_APP: &str = "local/web";
 
 /// A web-pane-only local app (`render: web`): no script, a page under `web/`,
-/// and only `workspace:read` asked for.
+/// with read and write scopes for grant tests.
 fn write_web_app(state: &Path) {
     let dir = state.join("apps/local/web");
     std::fs::create_dir_all(dir.join("web")).unwrap();
@@ -19,6 +19,7 @@ fn write_web_app(state: &Path) {
         "implements": { "cmux.pane/1": { "web": "web/index.html", "title": "Web", "symbol": "globe" } },
         "scopes": {
             "workspace:read": "List your workspaces.", "agent_chat:read": "List your agent chats.",
+            "agent_tree:read": "Show the agent tree.",
             "workspace:write": "Rename your workspaces.", "net:api.example.com": "Reach the API.",
             "integration:github": "Change your GitHub."
         },
@@ -175,6 +176,54 @@ fn a_provider_op_without_a_provider_is_answered_at_once() {
     assert_eq!(answer["error"]["retryable"], true, "{answer}");
     assert_eq!(answer["error"]["details"]["family"], "agent_chat", "{answer}");
     assert!(f.router.calls.lock().unwrap().is_empty(), "a provider op never reached the router");
+}
+
+#[test]
+fn agent_tree_requires_its_own_grant_on_every_page_call() {
+    let f = web_fixture();
+    install_with_read(&f);
+    let call = || page_call(&f, "tree", json!({"id": "t", "op": "agent_tree.list"})).unwrap();
+    for (key, granted) in [("deny-tree", false), ("allow-tree", true), ("revoke-tree", false)] {
+        f.set(key, WEB_APP, Origin::User, |o| {
+            o.grant = Some(("agent_tree:read".into(), granted));
+        })
+        .unwrap();
+        let answer = call();
+        if granted {
+            assert_eq!(answer["error"]["code"], "provider.unavailable", "{answer}");
+            assert_eq!(answer["error"]["details"]["family"], "agent_tree");
+        } else {
+            assert_eq!(answer["error"]["code"], "scope.missing", "{answer}");
+        }
+    }
+    assert!(f.router.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn agent_tree_page_round_trips_through_the_verified_provider_as_a_read() {
+    use super::provider_channel::{PROVIDER, next_request, provider};
+
+    let f = web_fixture();
+    install_with_read(&f);
+    f.set("allow-tree", WEB_APP, Origin::User, |o| {
+        o.grant = Some(("agent_tree:read".into(), true));
+    })
+    .unwrap();
+    let requests = provider(&f, &["agent_tree"]);
+    let (respond, rx) = responder();
+    let call = json!({"id": "tree", "op": "agent_tree.list", "params": {}});
+    f.supervisor.page_call(CLIENT, WEB_APP, "page", &call.to_string(), respond);
+    let request = next_request(&requests);
+    assert_eq!(request["app"], WEB_APP);
+    assert_eq!(request["op"], "agent_tree.list");
+    assert_eq!(request["origin"], "script");
+    assert!(request["idempotency_key"].is_null());
+    let tree = json!({"chiefs": [], "nodes": [], "compaction": {"active": 0, "slots": []}});
+    let id = request["request_id"].as_u64().unwrap();
+    f.supervisor.provider_result(PROVIDER, id, true, json!({"value": tree})).unwrap();
+    let answer = rx.recv_timeout(Duration::from_secs(10)).expect("tree answered").unwrap();
+    assert_eq!(answer, json!({"id": "tree", "ok": true, "value": tree}));
+    assert!(f.router.calls.lock().unwrap().is_empty());
 }
 
 /// How a test takes back an app's access: its name and the change.
