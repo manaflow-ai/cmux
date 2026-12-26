@@ -72,6 +72,11 @@ public final class AgentPaneModel {
     /// `_acpmux/attach` reply; ``AcpmuxPaneSessions/harness(of:)``), so the App records the
     /// harness on the tab (cx-w4bbw). Only for the session the pane shows.
     @ObservationIgnored public var onSessionHarness: ((_ session: String) -> Void)?
+    /// What the store records for this page's tab; nil for a page in no tab, or a tab whose chat another
+    /// machine's daemon binds. Observed: a page wired to another tab follows that one (``AgentPaneView/followTab()``).
+    public var tabRecord: (@MainActor () -> AgentPaneTabRecord?)?
+    /// The chat whose bind to the tab the store refused last: the page stays on it.
+    @ObservationIgnored public var refusedBind: String?
     @ObservationIgnored public var onUnsentDraft: ((String) -> Void)? // a new chat's typed text, until it has a session
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
@@ -495,7 +500,7 @@ public final class AgentPaneModel {
         transport.sessions.onHarness { [weak self] session, _ in
             // task-owner: one hop to the main actor per reply that names a session's harness
             Task { @MainActor in
-                guard let self, session == self.sessionId else { return }
+                guard let self, session == self.sessionId, !self.tabMoved(from: session) else { return }
                 self.onSessionHarness?(session)
             }
         }

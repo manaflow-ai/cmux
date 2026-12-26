@@ -639,7 +639,8 @@ struct ChatComposer: View {
         .disabled(state == .empty || state == .waiting)
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
-            if state == .queue {
+            // A held pick's message starts the fork: it neither waits for this turn nor steers it.
+            if state == .queue, agentSwitch?.held == nil || denyingPermission {
                 Button("Queue (send after this turn)", systemImage: "text.line.last.and.arrowtriangle.forward") {
                     send(steer: CmuxMobilePreferences.steersMidTurn(queue: true))
                 }

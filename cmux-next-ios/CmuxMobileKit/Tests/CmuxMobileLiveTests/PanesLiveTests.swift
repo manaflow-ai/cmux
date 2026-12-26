@@ -153,7 +153,7 @@ import Testing
             let id = object["id"].map { "\($0)" } ?? "null"
             func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
             switch method {
-            case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+            case "initialize": return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"features":["forkRequestId"]}}}"#)]
             case "_acpmux/watch": return [reply(#"{"sessions":[]}"#)]
             case "session/fork": return [reply(#"{"sessionId":"sess-f"}"#)]
             case "acp.session.fork", "session/set_config_option", "_acpmux/kill":
@@ -529,12 +529,13 @@ import Testing
         let seen = Seen()
         let (backend, workspace) = try await connected(seen)
         let chat = try #require(workspace.tabs.first { $0.id == "s12" })
-        let forked = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex", model: "gpt-6-luna", effort: "high"), in: workspace)
+        let forked = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex", model: "gpt-6-luna", effort: "high"), request: "pick-1", in: workspace)
         #expect(forked == "sess-f")
         #expect(seen.asked.map(\.method) == ["acp.session.fork", "session/set_config_option"])
         let fork = try #require(seen.asked.first?.params)
         #expect(fork["sessionId"] as? String == "sess-a" && fork["live"] as? Bool == true)
         #expect(fork["harness"] as? String == "codex" && fork["model"] as? String == "gpt-6-luna")
+        #expect(fork["requestId"] as? String == "pick-1", "a Send repeated after a lost answer would make a second fork")
         let effort = try #require(seen.asked.last?.params)
         #expect(effort["sessionId"] as? String == "sess-f" && effort["value"] as? String == "high")
         #expect(seen.commands == ["bind-conversation-tab-session"])
@@ -550,11 +551,23 @@ import Testing
         let (backend, workspace) = try await connected(seen)
         let chat = try #require(workspace.tabs.first { $0.id == "s12" })
         await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex"), in: workspace)
+            _ = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
         }
         #expect(seen.asked.map(\.method) == ["acp.session.fork", "_acpmux/kill"])
         #expect(seen.asked.last?.params["sessionId"] as? String == "sess-f")
         #expect(seen.asked.last?.params["purge"] as? Bool == true)
+    }
+
+    /// The Mac refuses a tab over an agent id with a slash, so a profile goes by its last part.
+    @Test func aProfileIsRecordedByItsLastPart() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        _ = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "providers/deepseek"), request: "pick-1", in: workspace)
+        #expect(seen.asked.first?.params["harness"] as? String == "providers/deepseek")
+        #expect(seen.mutations.first?["harness"] as? String == "deepseek")
+        #expect(LiveWorkspaceCreationBackend.recordedHarness("a b") == nil)
+        #expect(LiveWorkspaceCreationBackend.recordedHarness("x/") == nil)
     }
 
     @Test func theMacsForkTitles() {

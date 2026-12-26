@@ -28,7 +28,7 @@ public struct AgentChatTabActions {
     /// the fork gets `prompt`, as the Mac's composer sends a held pick (`chat.switchModel`). False
     /// when it didn't (the tab owner said why): nothing was sent. Nil: the picker lists the chat's
     /// own agent only.
-    public var switchAgent: (@MainActor (_ start: AgentChatStart, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)?
+    public var switchAgent: (@MainActor (_ start: AgentChatStart, _ request: String, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)?
     /// The Mac's agents with their models for a started chat's picker: the last kept at once, then
     /// the Mac's answer. Nil: none read.
     public var agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)?
@@ -37,7 +37,7 @@ public struct AgentChatTabActions {
                 editAndResend: @escaping @MainActor (_ throughSeq: Int, _ prompt: String) async -> Bool,
                 openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil,
                 forkTo: (@MainActor () -> Void)? = nil,
-                switchAgent: (@MainActor (_ start: AgentChatStart, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)? = nil,
+                switchAgent: (@MainActor (_ start: AgentChatStart, _ request: String, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)? = nil,
                 agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)? = nil) {
         self.fork = fork
         self.editAndResend = editAndResend

@@ -1302,8 +1302,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // The composer's Fork Conversation…: the tab menu's question of where the copy opens.
             forkTo: { [weak self] in self?.askForkDestination(id) },
             // A started chat's message on another agent's model: this tab goes on there.
-            switchAgent: { [weak self] start, prompt, attachments in
-                await self?.switchAgent(id, to: start, prompt: prompt, attachments: attachments) ?? false
+            switchAgent: { [weak self] start, request, prompt, attachments in
+                await self?.switchAgent(id, to: start, request: request, prompt: prompt, attachments: attachments) ?? false
             },
             agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
@@ -2537,12 +2537,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The next message on another agent or model (the Mac's `chat.switchModel`): the chat forks onto
     /// `start` in this same tab, which then sends `prompt`. False when it didn't, with the Mac's
     /// reason shown: the composer keeps the message and the pick.
-    func switchAgent(_ id: TabsKitTab.ID, to start: AgentChatStart, prompt: String, attachments: [AgentAttachment]) async -> Bool {
+    func switchAgent(_ id: TabsKitTab.ID, to start: AgentChatStart, request: String, prompt: String,
+                     attachments: [AgentAttachment]) async -> Bool {
         guard let workspace, let creator, let tab = workspaceTab(id), tab.kind == .agent else { return false }
         let left = sessions.existingStore(id: id, macID: workspace.macID)
         let forked: String
         do {
-            forked = try await creator.backend.switchAgentChat(tab, to: start, in: workspace)
+            forked = try await creator.backend.switchAgentChat(tab, to: start, request: request, in: workspace)
         } catch {
             show(error, doing: "switch", tab.title)
             return false
@@ -2554,7 +2555,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         guard let workspace = self.workspace, let tab = workspaceTab(id) else { return false }
         let chat = chatStore(tab, workspace)
-        guard chat !== left, chat.source.boundSessionID.map({ $0 == forked }) ?? true else {
+        // Only a mock's chats name no session; a chat on no session yet would start a new one.
+        let bound = chat.source.boundSessionID
+        guard chat !== left, bound == forked || (bound == nil && left?.source.boundSessionID == nil) else {
             show(WorkspaceCreationError("The chat didn't open"), doing: "switch", tab.title)
             return false
         }

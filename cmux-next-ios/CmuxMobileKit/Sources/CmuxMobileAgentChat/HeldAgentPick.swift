@@ -11,6 +11,8 @@ struct HeldAgentPick: Equatable {
     let agent: AgentHarnessChoice
     /// The model picked; nil for an agent that lists none, which starts on its own.
     let model: String?
+    /// Names this pick's fork to the Mac: a Send repeated after a lost answer gets the same fork.
+    let request = UUID().uuidString.lowercased()
     /// The level the chip shows and the chat goes on with; nil when the model takes none.
     var effort: String?
 

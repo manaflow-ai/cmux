@@ -1657,7 +1657,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// then `bind-conversation-tab-session` moves this tab from the old session to the copy, a
     /// compare-and-swap, so a tab that changed meanwhile keeps its chat. A copy no tab took is
     /// removed, as the Mac takes back a fork it could not open.
-    public func switchAgentChat(_ tab: WorkspaceTab, to start: AgentChatStart, in workspace: Workspace) async throws -> String {
+    public func switchAgentChat(_ tab: WorkspaceTab, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
         let (client, surface) = try target(tab, in: workspace)
         guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         guard let binding = sync.tree?.agentTabs[tab.id], let session = binding.session else {
@@ -1668,6 +1668,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             var params: [String: JSONValue] = ["sessionId": .string(session), "live": .bool(true)]
             if let harness = start.harness { params["harness"] = .string(harness) }
             if let model = start.model { params["model"] = .string(model) }
+            // The Mac answers a repeat with the fork it made. One that doesn't list it refuses the key.
+            if acpmux.features.contains("forkRequestId") { params["requestId"] = .string(request) }
             let reply = try await acpmux.request("acp.session.fork", .object(params), timeout: .seconds(60))
             guard let id = reply["sessionId"]?.stringValue, !id.isEmpty, id != session else {
                 throw WorkspaceCreationError("The Mac didn't switch the chat")
@@ -1692,7 +1694,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             }
         }
         var params: [String: Any] = ["surface": surface, "session": forked, "expected_session": session]
-        if let harness = start.harness ?? binding.harness { params["harness"] = harness }
+        if let harness = (start.harness ?? binding.harness).flatMap(Self.recordedHarness) { params["harness"] = harness }
         // A lost answer throws here: the tab may have moved, so the copy stays.
         let bound = try await client.request("bind-conversation-tab-session", params: params)
         do {
@@ -1712,6 +1714,20 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             throw WorkspaceCreationError("The Mac didn't switch the chat")
         }
         return forked
+    }
+
+    /// The form of an agent's id a tab records, as the Mac's app sends it (`AcpmuxPaneSessions.recordable`):
+    /// a profile (`providers/deepseek`) by its last part. nil for one the Mac would refuse the tab over.
+    nonisolated static func recordedHarness(_ id: String) -> String? {
+        let last = id.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let valid = last.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "_"), UInt8(ascii: "."), UInt8(ascii: "-"): true
+            default: false
+            }
+        }
+        return valid && (1...64).contains(last.utf8.count) ? last : nil
     }
 
     /// The chat menu's Archive: acpmux `_acpmux/archive {archived: true}`, then the tab closes,

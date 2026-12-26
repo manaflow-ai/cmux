@@ -46,7 +46,7 @@ import Testing
         }
 
         func send() async -> Bool {
-            await source.switchAgent("t-claude", to: AgentChatStart(harness: "codex", model: "gpt-6-luna"), prompt: "Go on", attachments: [])
+            await source.switchAgent("t-claude", to: AgentChatStart(harness: "codex", model: "gpt-6-luna"), request: "r", prompt: "Go on", attachments: [])
         }
     }
 

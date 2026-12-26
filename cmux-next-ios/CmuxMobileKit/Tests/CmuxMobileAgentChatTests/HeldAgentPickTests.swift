@@ -12,6 +12,7 @@ import UIKit
     @MainActor final class Sent {
         var starts: [AgentChatStart] = []
         var prompts: [String] = []
+        var requests: [String] = []
         var takes = true
     }
 
@@ -26,7 +27,8 @@ import UIKit
         store.apply(.batch(SmoothChatTests.turn(0)))
         store.harnessChoices = [AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude"), Self.codex]
         let surface = AgentChatSurface()
-        surface.tabActions = AgentChatTabActions(fork: {}, editAndResend: { _, _ in false }, switchAgent: { start, prompt, _ in
+        surface.tabActions = AgentChatTabActions(fork: {}, editAndResend: { _, _ in false }, switchAgent: { start, request, prompt, _ in
+            sent.requests.append(request)
             sent.starts.append(start)
             sent.prompts.append(prompt)
             return sent.takes
@@ -97,6 +99,13 @@ import UIKit
         await settle(surface)
         #expect(surface.text == "Go on" && surface.switchingAgent == false)
         #expect(surface.agentSwitch(store)?.held?.model == "gpt-6-luna")
+        // Sent again it is the same request, so the Mac answers the fork it may have made; a new pick is a new one.
+        try #require(surface.agentSwitch(store)).send([])
+        await settle(surface)
+        try #require(surface.agentSwitch(store)).pick("codex", "gpt-6-luna")
+        try #require(surface.agentSwitch(store)).send([])
+        await settle(surface)
+        #expect(sent.requests.count == 3 && sent.requests[0] == sent.requests[1] && sent.requests[1] != sent.requests[2])
     }
 }
 #endif

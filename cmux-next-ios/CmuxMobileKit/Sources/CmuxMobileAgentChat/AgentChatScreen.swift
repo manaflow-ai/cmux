@@ -238,12 +238,12 @@ public final class AgentChatSurface {
     /// Sends the draft on `held`. The draft and the pick stay until the fork took the message, and
     /// stay after a refusal, as the Mac's composer keeps both.
     private func send(on held: HeldAgentPick, attachments sending: [AgentAttachment],
-                      through switchAgent: @escaping @MainActor (AgentChatStart, String, [AgentAttachment]) async -> Bool) {
+                      through switchAgent: @escaping @MainActor (AgentChatStart, String, String, [AgentAttachment]) async -> Bool) {
         let sent = text
         switchingAgent = true
         Task { @MainActor in
             defer { switchingAgent = false }
-            guard await switchAgent(held.start, sent, sending) else { return }
+            guard await switchAgent(held.start, held.request, sent, sending) else { return }
             heldPick = nil
             // Typed meanwhile: that stays as the next draft.
             text = text.hasPrefix(sent) ? String(text.dropFirst(sent.count)) : text

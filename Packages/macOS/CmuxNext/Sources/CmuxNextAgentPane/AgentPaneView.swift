@@ -149,6 +149,8 @@ public final class AgentPaneView: NSView {
     private var uiScaleObservation: OwnedTask?
     /// Hands the old host's document `app.language` on every change (``observeLanguage()``).
     var languageObservation: Task<Void, Never>?
+    /// Follows the chat another device moves the tab to (``followTab()``).
+    var tabFollow: Task<Void, Never>?
     /// Tells the page each time this app's acpmux answers a lookup (``observeAcpmuxAnswers()``).
     var acpmuxAnswerObservation: Task<Void, Never>?
     /// The indicator while Computer use can act as me is on; it has no pill until the grant is on (``showActAsMe(_:)``).
@@ -349,6 +351,7 @@ public final class AgentPaneView: NSView {
             dictation = AgentPaneDictation(evaluate: { [weak legacyWebView] script in legacyWebView?.evaluateJavaScript(script, completionHandler: nil) })
         }
         super.init(frame: .zero)
+        followTab()
         if let legacyWebView = madeOwnWebView {
             WebBundleServedViews.shared.coverReloads(of: legacyWebView, with: self) // a web update swaps in under a picture
         } else if let wk = page?.webKitViewIfLoaded {
@@ -536,6 +539,7 @@ public final class AgentPaneView: NSView {
         MainActor.assumeIsolated {
             uiScaleObservation?.cancel()
             languageObservation?.cancel()
+            tabFollow?.cancel()
             acpmuxAnswerObservation?.cancel()
             gitHubChangeObservation?.cancel()
             actAsMePill.stop()
