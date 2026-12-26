@@ -893,6 +893,18 @@ export class SettingsStore {
     return reply.value.error || null;
   }
 
+  /** Settings > Devices: one pairing gesture, then re-reads the lists. Returns the host's refusal (a new ticket
+   * without the person's own click), else null; a later failure shows in `devices_pairing.error`. */
+  async runPairing(gesture: { op: "new" } | { op: "revoke"; id: string } | { op: "refresh" }): Promise<string | null> {
+    const reply = await (gesture.op === "new"
+      ? this.request("cmux.settings.pairing.new", {})
+      : gesture.op === "revoke"
+        ? this.request("cmux.settings.pairing.revoke", { id: gesture.id })
+        : this.request("cmux.settings.pairing.refresh", {}));
+    await this.refreshHost();
+    return reply.ok ? null : userMessage(reply.error, SETTINGS_SENTENCES);
+  }
+
   /** Settings > Machines: toggles a Cloud machine's "Dedicated agent machine", then re-reads the lists. */
   async setMachineVmHost(id: string, on: boolean): Promise<void> {
     await this.request("cmux.settings.machines.vm_host", { id, on });

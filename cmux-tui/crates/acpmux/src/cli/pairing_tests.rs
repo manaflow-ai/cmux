@@ -1,4 +1,7 @@
-use super::{INSTALL_STATIC_SHA256, install_line, install_url, join_line, read_ticket};
+use super::{
+    INSTALL_STATIC_SHA256, NEW_TICKET_IN_THE_APP, explain_person_required, install_line,
+    install_url, join_line, read_ticket,
+};
 
 /// A scratch folder removed at drop.
 struct Dir(std::path::PathBuf);
@@ -197,4 +200,18 @@ fn stdin_holds_one_ticket_line() {
         assert!(!text.contains("cmxt1.") && !text.contains("aaaa"), "{text}");
     }
     assert!(read_ticket(&b"cmxt1.\xff\n"[..]).is_err());
+}
+
+/// Where only the person makes a ticket, `host ticket new` says where the app's button is, in the
+/// words the app shows. Any other refusal keeps its own words.
+#[test]
+fn a_refused_new_ticket_names_the_apps_button() {
+    let refused = crate::client::DaemonError(crate::hub::person::person_required("pairing"));
+    let text = format!("{:#}", explain_person_required(refused.into(), NEW_TICKET_IN_THE_APP));
+    for words in ["Settings > Devices", "Pairing Tickets", "Make Ticket and Copy Command"] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
+    let other = crate::client::DaemonError(crate::rpc::RpcError::invalid_params("no listener"));
+    let text = format!("{:#}", explain_person_required(other.into(), NEW_TICKET_IN_THE_APP));
+    assert!(text.contains("no listener") && !text.contains("Settings"), "{text}");
 }

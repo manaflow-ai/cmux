@@ -324,8 +324,10 @@ const TASKS: &[Task] = &[
         setup: None,
         check: &["cmux host ticket ls --json"],
         apply: &["cmux host ticket new --json", "cmux host ticket revoke ID --json"],
-        person: Some("pasting the line on the other machine"),
-        prompt: "Give me one line to paste on my other machine MACHINE so it can use this one: run `cmux host ticket new --label MACHINE --json` and give me its `install_command` (or its `join_command` when cmux is already installed there). If its `url` starts with ws://, tell me what to forward first. It works once, within 15 minutes; tell me how to revoke it.",
+        person: Some(
+            "making the ticket in Settings > Devices on a Mac with the cmux app, and pasting the line on the other machine",
+        ),
+        prompt: "Help me let my other machine MACHINE use this one. Only I can make the ticket on a Mac with the cmux app: tell me to open Settings > Devices, find Pairing Tickets and click Make Ticket and Copy Command, then to forward the port its notice names and paste the command on MACHINE, where cmux is installed. On a server without the app, run `cmux host ticket new --label MACHINE --json` there and give me its `join_command` instead. The ticket works once, within 15 minutes. When I say I pasted it, check that MACHINE joined with `cmux host ticket ls --json` and tell me how to revoke it.",
     },
     Task {
         id: "mcp",

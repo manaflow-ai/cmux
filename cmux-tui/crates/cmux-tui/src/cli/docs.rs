@@ -203,8 +203,9 @@ pub(super) const GUIDES: &[Guide] = &[
         that task: run its command. Words left in capitals (HOST, FOLDER, BROWSER, EMAIL) are \
         the person's to fill in, so ask for them. Remote machines: `cmux setup machine HOST` adds \
         a Mac on the tailnet or any ssh host as an agent peer, and `cmux acp host doctor NAME \
-        [--fix]` checks or repairs one; `cmux host ticket new` mints a single-use line that \
-        installs cmux on another machine and joins it (`cmux host join`) without ssh; `cmux \
+        [--fix]` checks or repairs one; a pairing ticket joins another machine without ssh (`cmux \
+        host join`): on a Mac with the cmux app the person makes it (Settings > Devices > Pairing \
+        Tickets), on a server `cmux host ticket new` does; `cmux \
         setup tailnet` serves this machine over Tailscale.",
     },
     Guide {

@@ -237,6 +237,25 @@ export type DevicesJoinState = {
   switches: Array<{ surface: JoinConsentSurface; title: string; help: string; keywords?: string[]; on: boolean }>;
 };
 
+/** Settings > Devices' pairing tickets (Swift `PairingTicketsModel`), host-localized. Never a ticket's secret: the
+ * host copies the join command itself. */
+export type DevicesPairingState = {
+  title: string;
+  help: string;
+  make_title: string;
+  /** The notice of the ticket just made (until when it works, what to do first); absent when it ended. */
+  made?: string | null;
+  busy: boolean;
+  error?: string | null;
+  list_title: string;
+  empty: string;
+  revoke_title: string;
+  revoke_confirm_title: string;
+  revoke_help: string;
+  /** Tickets nobody used yet, then the computers that used one. */
+  rows: Array<{ id: string; kind: "ticket" | "credential"; title: string; subtitle: string }>;
+};
+
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
 /** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
 export type WebKitRuleSite = { site: string; built_in: boolean };
@@ -285,6 +304,8 @@ export type HostLists = {
   devices?: DevicesHostState | null;
   /** Settings > Devices: this joined Mac's Screen sharing and Control consent (labs.machineJoin); null unless joined. */
   devices_join?: DevicesJoinState | null;
+  /** Settings > Devices: pairing tickets and paired computers; null when the app has none. */
+  devices_pairing?: DevicesPairingState | null;
   /** Settings › Import suggestion cards, host-localized (ui/ImportCards.tsx parses it). */
   import_suggestions?: unknown;
   /** Updates > Web UI: web UI served between app updates; null unless the bundle takes them (NIGHTLY). */
@@ -2990,6 +3011,12 @@ export type SettingsOps = {
   "cmux.settings.machines.vm_host": [{ id: string; on: boolean }, { error?: string }];
   /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs); on: person's gesture only. */
   "cmux.settings.devices.join_consent": [{ surface: JoinConsentSurface; on: boolean }, { error?: string }];
+  /** Native: Settings > Devices' Make Ticket: makes one ticket and copies its command (the person's own click only). */
+  "cmux.settings.pairing.new": [Record<string, never>, { error?: string }];
+  /** Native: ends one ticket or one paired computer's access. */
+  "cmux.settings.pairing.revoke": [{ id: string }, { error?: string }];
+  /** Native: reads the tickets and paired computers again. */
+  "cmux.settings.pairing.refresh": [Record<string, never>, Record<string, never>];
   /** Native: Settings > Mobile's Allow or Open System Settings on one grant the iPhone needs (person's gesture only). */
   "cmux.settings.phone_access.grant": [{ kind: string }, Record<string, never>];
   /** Native: allow iPhone connections again after the owner removed this Mac (person's gesture only). */
