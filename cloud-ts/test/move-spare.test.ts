@@ -276,6 +276,24 @@ test("a move and a checkpoint of the same folder at once both write a whole bund
   }
 }, 60_000);
 
+test("a machine that never connected has a minute to say it is ready, one that did has 15 s", async () => {
+  const { app, chat } = await plane({});
+  const c = await chat("new");
+  const asked: [string, number][] = [];
+  let answer: () => Promise<unknown> = async () => ({ ok: true, agent: "claude", cwd: "/" });
+  app.control.ctx.requestMachine = (async (id: string, _ns: string, type: string, _body: unknown, ms: number) => {
+    asked.push([`${type} ${app.control.getMachine(id)!.state}`, ms]);
+    return answer();
+  }) as never;
+  const { machineId } = await c.ready();
+  await until(() => app.control.isLinked(machineId));
+  // The same machine, asked again: it is connected now, so silence is its answer after 15 s.
+  answer = () => Promise.reject(new Error("move/ready timed out"));
+  const no = await c.ready().then(() => null, (e) => e); // prettier-ignore
+  expect(asked).toEqual([["ready booting", 60_000], ["ready ready", 15_000]]); // prettier-ignore
+  expect(no.refusal.details).toEqual({ cause: "move/ready timed out", machineId });
+}, 60_000);
+
 test("a move whose spare never connects goes on to another machine", async () => {
   const { app, chat, pooled } = await plane({ sm: 1 }, [], undefined, 1);
   const c = await chat("one");

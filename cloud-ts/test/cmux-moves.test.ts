@@ -420,6 +420,9 @@ test("a move's start and end are said to the chat unasked, stamped as that move:
   expect(end.move).toMatchObject({ state: "done", to: "cloud", at: asked.at });
   expect(end.moved).toMatchObject({ local: chat, place: "cloud" });
   expect(b.told(cloud)[0]!.move).toMatchObject({ state: "moving", at: asked.at });
+  // While Cloud's machine is waited for, the chat hears that this is what it waits for, and no longer than that.
+  const steps = b.told(cloud).filter((m) => m.move!.at === asked.at).map((m) => (m.move as { step?: string }).step ?? m.move!.state); // prettier-ignore
+  expect(steps.filter((v, i) => v !== steps[i - 1])).toEqual(["moving", "machine", "moving", "done"]);
   // Bring Back is a later move with a stamp of its own, said the same way.
   const back = (await b.option(cloud, CLOUD.move, "here")).move!;
   expect(back.at).not.toBe(asked.at);

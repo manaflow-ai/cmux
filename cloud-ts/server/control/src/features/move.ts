@@ -42,6 +42,10 @@ const fail = (status: number, code: string, message: string, details?: Record<st
   json({ error: message, code, ...(details ? { details } : {}) }, status);
 
 const NO_ANSWER = "Your Cloud machine did not answer. This chat stays on your computer. Try again in a moment.";
+/** How long a machine has to say whether it is ready: one that has been connected, and one that never was. The new one
+ * still boots, dials in and installs the chat's agent (24 to 37 s in the nine good hourly runs of 2026-12-25). */
+const READY_MS = 15_000;
+const NEW_MACHINE_READY_MS = 60_000;
 const NOT_STARTED = "This chat could not start on your Cloud machine. It stays on your computer.";
 
 type Row = {
@@ -481,8 +485,11 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           machineId = await readyMachine(r, b.size, rc.principal);
         }
         let probe: MachineReadyResponse;
+        // `booting` until its agent's first hello, and never again after it.
+        const state = ctx.control.getMachine(machineId)?.state;
+        const waitMs = state === "creating" || state === "booting" ? NEW_MACHINE_READY_MS : READY_MS;
         try {
-          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, o.readyMs ?? 15_000);
+          probe = await ctx.requestMachine<MachineReadyResponse>(machineId, MOVE_NS, "ready", { agent: r.agent }, o.readyMs ?? waitMs);
         } catch (e) {
           const cause = (e as Error).message;
           // An awake machine keeps its agent until it wakes the next time, and one from before `ready` does not know the
@@ -494,7 +501,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
           ctx.control.releaseSpare(machineId, r.id); // no move follows a no: the spare is anybody's again
           await dropUnlinked(r.id, machineId);
           // The person reads this sentence: what the machine said goes in the details.
-          return fail(502, "ready_failed", NO_ANSWER, { cause });
+          return fail(502, "ready_failed", NO_ANSWER, { cause, machineId });
         }
         ctx.sql.run("DELETE FROM move_unsaid WHERE chat_id = ?", r.id);
         if (!probe.ok) ctx.control.releaseSpare(machineId, r.id);

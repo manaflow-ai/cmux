@@ -238,6 +238,22 @@ test("a running move names its step, i of 8, the clock against 10 s, and what mo
   expect(bar.getAttribute("aria-valuetext")).toBe("Step 3 of 8: Copying your folder");
 });
 
+test("a move that counts no steps and has no bound (Cloud v2's) draws neither, in every look", async () => {
+  const move = { ...MOVES.moving, step: "machine", stepIndex: 0, stepCount: 0, budgetMs: 0, carries: [] } as const;
+  for (const look of ["card", "line", "steps"] as const) {
+    const container = await draw(
+      <MoveProgress move={move} look={look} now={at(move)} onCancel={noop} onRetry={noop} />,
+    );
+    const words = text(container);
+    if (look !== "steps") expect(words).toContain("Starting your Cloud machine");
+    expect(words).not.toContain("Step 1 of");
+    expect(words).not.toContain(" of 0");
+    expect(container.querySelector('[role="progressbar"]')).toBeNull();
+    await act(async () => root!.unmount());
+    root = undefined;
+  }
+});
+
 test("an interrupted turn is said in the first step, before the freeze", async () => {
   const container = await draw(
     <MoveProgress move={MOVES.interrupts} now={at(MOVES.interrupts)} onCancel={noop} onRetry={noop} />,

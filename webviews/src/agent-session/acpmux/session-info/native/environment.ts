@@ -7,7 +7,7 @@ import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
 import { formatNumber, machineSpecsText, machineStatusWord } from "../../machineCardText";
-import { moveActions, runsAtName, stepKey } from "../../place/placeModel";
+import { moveActions, moveStepKey, runsAtName } from "../../place/placeModel";
 import type { MachineMenuEntry } from "../../machine/sessionMachineMoves";
 import type { Translate } from "../../i18n";
 import type { AcpmuxSnapshot } from "../../model";
@@ -120,13 +120,19 @@ function machineAreaRows(
             : t("place.move.title", { to: move.to }),
       indent: 1,
       ...(move.state === "moving"
-        ? { working: true, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+        ? {
+            working: true,
+            // Cloud v2's move counts no steps: "Step 1 of 0" says nothing.
+            ...(move.stepCount
+              ? { progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+              : {}),
+          }
         : {}),
       subtitle:
         move.state === "failed"
           ? [move.reason, t("place.move.stillRunning", { place: runsAtName(move) })].filter(Boolean).join(" · ")
           : move.state === "moving"
-            ? t(stepKey(move.step, move.direction))
+            ? t(moveStepKey(move))
             : undefined,
       tone: move.state === "failed" ? "failed" : move.state === "live" ? "done" : "running",
       ...(buttons.length ? { buttons } : {}),

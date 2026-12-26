@@ -4,6 +4,7 @@
 // we have the state".
 import { expect, test } from "bun:test";
 import { translate } from "../../i18n";
+import { type CloudV2MoveNow, cloudV2MoveView } from "../../cloudV2Place";
 import { MOVES } from "../../place/fixtures";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { environmentSection, type EnvironmentInput } from "./environment";
@@ -48,6 +49,15 @@ test("a failed move: the failure, where the chat still runs, and Retry; a runnin
   const moving = rows({ cloud: cloud({ move: MOVES.moving }) }).find((row) => row.id === "place-move");
   expect(moving?.working).toBe(true);
   expect(moving?.buttons?.map((button) => button.label)).toEqual([translate("place.move.cancel")]);
+});
+
+test("a Cloud v2 move that waits for its machine says so, and counts no steps", () => {
+  const now = { kind: "move", state: "moving", startedMs: 0 } as const;
+  const row = (move: CloudV2MoveNow) =>
+    rows({ cloud: cloud({ move: cloudV2MoveView("s", move, undefined, 0) }) }).find((r) => r.id === "place-move");
+  expect(row({ ...now, step: "machine" })?.subtitle).toBe("Starting your Cloud machine");
+  expect(row({ ...now, step: "machine" })?.progress).toBeUndefined();
+  expect(row(now)?.subtitle).toBe(translate("place.step.sync"));
 });
 
 test("a Cloud chat's card: the size and state, its meters, and Wake machine when it sleeps", () => {
