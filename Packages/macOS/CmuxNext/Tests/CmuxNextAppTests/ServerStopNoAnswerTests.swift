@@ -1,5 +1,5 @@
 @testable import CmuxNextApp
-import CmuxNextServer
+@testable import CmuxNextServer
 import Dispatch
 import Foundation
 import Testing
