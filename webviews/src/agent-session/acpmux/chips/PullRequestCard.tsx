@@ -1,11 +1,12 @@
 // One pull request card for every pull request cmux mentions (Leo 2026-10-20): a chip in a reply,
 // an inline link, the pull request bars above the composer.
 //
-// The card reads: the pull request glyph in its state's colour beside the title (in the link card's
-// head when it has one, cut to two lines) — open green, merged purple, closed red, draft grey —
-// then the author/time left-aligned on the icon's rail with review & labels on the right, CI checks
-// (with an inline expandable failure list) and a compact file and line summary, and finally the blue
-// owner/repo#N link paired directly above the branch names.
+// The card reads as GitHub's own (Leo 2026-12-16: "i think ours is too wide..."; the header's
+// Review and Open "maybe a bit too big"): line one is the state glyph, the blue owner/repo#N and the
+// state in words on a pill in its colour (open green, merged purple, closed red, draft grey), with
+// the caller's actions as quiet icons at its end; then the title, the author and time with review &
+// labels; then under a hairline the details: CI checks (an inline expandable failure list), the
+// file and line counts on one bar split by kind, and head → base.
 //
 // Nothing here calls GitHub. The host answers from its own cache and reads gh in the background
 // (pullRequestStore.ts, AgentReplyPullRequests); when its answer is not fresh the card prints how
@@ -21,7 +22,6 @@ import { Check, Copy } from "../conversation/icons";
 import { relativeTime } from "../conversation/relativeTime";
 import { usePullRequestAnswer, type LinkedPullRequest } from "./pullRequestStore";
 import { githubItemRef } from "./pullRequestCardModel";
-import { repeatsTitle } from "./linkHoverCardModel";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useLoadFade } from "../../shared/loadFade";
 
@@ -63,19 +63,18 @@ const SETTLED_STALE_MS = 3_600_000;
 /// What the page knows before the host answers: the bar's or chip's own text.
 export type KnownPullRequest = { repo: string; number: number; title?: string; state?: string };
 
-/// The card's content; its frame (AnchoredCard) belongs to the caller. `open` asks the host.
-/// `head` draws the caller's head row around the title and the state glyph (LinkHoverCard: glyph,
-/// title, Review, Open, Open in); without it the glyph leads the title row in the body.
+/// The card's content; its frame (AnchoredCard) belongs to the caller. `open` asks the host;
+/// `actions` (LinkHoverCard's quiet icon buttons) end the first line.
 export function PullRequestCardBody({
   url,
   known,
   open,
-  head,
+  actions,
 }: {
   url: string;
   known: KnownPullRequest;
   open: boolean;
-  head?: (title: string, glyph: ReactNode) => ReactNode;
+  actions?: ReactNode;
 }) {
   const t = useT();
   // Every age in the card is worded in the pane's own language, like a message's time
@@ -110,91 +109,100 @@ export function PullRequestCardBody({
   const now = Date.now();
   const updatedAt = read?.updatedAt == null ? Number.NaN : Date.parse(read.updatedAt);
   const reference = `${known.repo}#${known.number}`;
-  const showReference = !head || !repeatsTitle(title || reference, reference);
+  const stateWord = state && badges[state] ? t(badges[state]!) : undefined;
   const glyph = (
     <span className="acpmux-pr-card__glyph" data-state={state || undefined} data-kind={issue ? "issue" : undefined}>
-      <Icon
-        name={issue ? issueGlyph(state) : prGlyph(state)}
-        size={14}
-        title={state && badges[state] ? t(badges[state]!) : undefined}
-      />
+      <Icon name={issue ? issueGlyph(state) : prGlyph(state)} size={12} title={stateWord} />
     </span>
   );
+  const ref = link ? (
+    <a className="acpmux-pr-card__ref" href={link} rel="noreferrer">
+      {reference}
+    </a>
+  ) : (
+    <span className="acpmux-pr-card__ref">{reference}</span>
+  );
+  // Line one, as GitHub's own card: the glyph, owner/repo#N and the state in words.
+  const meta = (
+    <div className="acpmux-pr-card__meta">
+      {glyph}
+      {ref}
+      {stateWord && (
+        <span className="acpmux-pr-card__pill" data-state={state} data-kind={issue ? "issue" : undefined}>
+          {stateWord}
+        </span>
+      )}
+      {actions && <span className="acpmux-pr-card__actions">{actions}</span>}
+    </div>
+  );
+  const titleRow = title && (
+    <div className="acpmux-pr-card__titleRow">
+      <div className="acpmux-pr-card__title">{title}</div>
+    </div>
+  );
   const showByline = waiting || shown.who || shown.labels;
-  const showProvenance = showReference || (!issue && (waiting || shown.branches));
-  return (
-    <>
-      {head?.(title || reference, glyph)}
-      <div className="acpmux-pr-card__body" data-load-fade={loadFade ? "" : undefined}>
-        {!head && title && (
-          <div className="acpmux-pr-card__titleRow">
-            {glyph}
-            <div className="acpmux-pr-card__title">{title}</div>
-          </div>
-        )}
-        {showByline && (
-          <div className="acpmux-pr-card__byline">
-            <Slot hold={waiting} leaving={leaving} shown={shown.who} row="who">
-              {read?.author && (
-                <div className="acpmux-pr-card__who">
-                  {read.authorAvatar?.startsWith("data:image/") ? (
-                    <img className="acpmux-pr-card__avatar" src={read.authorAvatar} alt="" width={16} height={16} />
-                  ) : (
-                    <Monogram login={read.author} />
-                  )}
-                  <span className="acpmux-pr-card__author">{read.author}</span>
-                  {Number.isFinite(updatedAt) && (
-                    <span className="acpmux-pr-card__when">
-                      {t("prCard.updated", { ago: relativeTime(updatedAt, now, language) })}
-                    </span>
-                  )}
-                </div>
-              )}
-            </Slot>
-            <Slot hold={waiting && issue} leaving={leaving && issue} shown={shown.labels} row="labels">
-              <Review read={read} t={t} />
-            </Slot>
-          </div>
-        )}
-        {!issue && (
-          <Slot hold={waiting && live} leaving={leaving && heldStatus} shown={shown.status} row="status">
-            <Status state={state} read={read} t={t} issue={issue} />
-          </Slot>
-        )}
-        {!issue && (
-          <Slot hold={waiting} leaving={leaving} shown={shown.changes} row="changes">
-            <Changes read={read} t={t} />
-          </Slot>
-        )}
-        {showProvenance && (
-          <div className="acpmux-pr-card__provenance">
-            {showReference && (
-              <div className="acpmux-pr-card__facts">
-                {!head && !title && glyph}
-                {link ? (
-                  <a className="acpmux-pr-card__ref" href={link} rel="noreferrer">
-                    {reference}
-                  </a>
-                ) : (
-                  <span className="acpmux-pr-card__ref">{reference}</span>
-                )}
-              </div>
+  const byline = showByline && (
+    <div className="acpmux-pr-card__byline">
+      <Slot hold={waiting} leaving={leaving} shown={shown.who} row="who">
+        {read?.author && (
+          <div className="acpmux-pr-card__who">
+            {read.authorAvatar?.startsWith("data:image/") ? (
+              <img className="acpmux-pr-card__avatar" src={read.authorAvatar} alt="" width={16} height={16} />
+            ) : (
+              <Monogram login={read.author} />
             )}
-            <Slot hold={waiting && !issue} leaving={leaving && !issue} shown={shown.branches} row="branches">
-              <Branches read={read} t={t} />
-            </Slot>
+            <span className="acpmux-pr-card__author">{read.author}</span>
+            {Number.isFinite(updatedAt) && (
+              <span className="acpmux-pr-card__when">{relativeTime(updatedAt, now, language)}</span>
+            )}
           </div>
         )}
-        <Freshness
-          answer={answer}
-          now={now}
-          t={t}
-          language={language}
-          held={waiting}
-          settled={state === "merged" || state === "closed" || state === "not_planned"}
-        />
-      </div>
-    </>
+      </Slot>
+      <Slot hold={waiting && issue} leaving={leaving && issue} shown={shown.labels} row="labels">
+        <Review read={read} t={t} />
+      </Slot>
+    </div>
+  );
+  const status = !issue && (
+    <Slot hold={waiting && live} leaving={leaving && heldStatus} shown={shown.status} row="status">
+      <Status state={state} read={read} t={t} issue={issue} />
+    </Slot>
+  );
+  const changes = !issue && (
+    <Slot hold={waiting} leaving={leaving} shown={shown.changes} row="changes">
+      <Changes read={read} t={t} />
+    </Slot>
+  );
+  const branches = !issue && (
+    <Slot hold={waiting} leaving={leaving} shown={shown.branches} row="branches">
+      <Branches read={read} t={t} />
+    </Slot>
+  );
+  const freshness = (
+    <Freshness
+      answer={answer}
+      now={now}
+      t={t}
+      language={language}
+      held={waiting}
+      settled={state === "merged" || state === "closed" || state === "not_planned"}
+    />
+  );
+  return (
+    <div className="acpmux-pr-card__body" data-load-fade={loadFade ? "" : undefined}>
+      {meta}
+      {titleRow}
+      {byline}
+      {!issue && (
+        <div className="acpmux-pr-card__details">
+          {status}
+          {changes}
+          {branches}
+          {freshness}
+        </div>
+      )}
+      {issue && freshness}
+    </div>
   );
 }
 
@@ -238,7 +246,6 @@ function Placeholder({ row, onAnimationEnd }: { row: PlaceholderRow; onAnimation
         >
           <div className="acpmux-pr-card__counts">{bar("s")}</div>
           <div className="acpmux-pr-card__kindBar" />
-          <div className="acpmux-pr-card__breakdown">{bar("m")}</div>
         </div>
       );
     case "branches":
@@ -366,6 +373,16 @@ function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Transla
         <Icon name="git.branch" size={12} />
       </span>
       <span className="acpmux-pr-card__branch">{headRef}</span>
+      {read.baseRef && (
+        <>
+          <span className="acpmux-pr-card__into" aria-hidden="true">
+            →
+          </span>
+          <span className="acpmux-pr-card__branch" data-base="">
+            {read.baseRef}
+          </span>
+        </>
+      )}
       <span className="acpmux-pr-card__branchCopy" aria-hidden="true">
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </span>
@@ -600,6 +617,11 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
   const partial = files.length > 0 && files.length < changed;
   const kinds = FILE_KINDS.flatMap((kind) => totals.filter((total) => total.kind === kind));
   const lines = kinds.reduce((sum, total) => sum + total.additions + total.deletions, 0);
+  // The lines by kind name the bar's parts on hover, so the card spends no row on them.
+  const byKind = [
+    ...kinds.map((total) => `${t(KINDS[total.kind])} ${(total.additions + total.deletions).toLocaleString()}`),
+    ...(partial ? [t("prCard.kindsFrom", { shown: files.length, total: changed })] : []),
+  ].join(" · ");
   return (
     <div className="acpmux-pr-card__changes">
       <div className="acpmux-pr-card__counts">
@@ -609,40 +631,20 @@ function Changes({ read, t }: { read: LinkedPullRequest | undefined; t: Translat
           <span className="acpmux-pr-card__removed">−{deletions.toLocaleString()}</span>
         </span>
       </div>
-      {kinds.length > 0 && (
-        <>
-          {lines > 0 && (
-            <div className="acpmux-pr-card__kindBar" aria-hidden="true">
-              {kinds.map((total) => {
-                const share = (total.additions + total.deletions) / lines;
-                return share > 0 ? (
-                  <span
-                    key={total.kind}
-                    className="acpmux-pr-card__barPart"
-                    data-kind={total.kind}
-                    style={{ flexGrow: share }}
-                  />
-                ) : null;
-              })}
-            </div>
-          )}
-          <div className="acpmux-pr-card__breakdown" aria-label={t("prCard.linesByKind")}>
-            {kinds.map((total) => (
-              <span key={total.kind} className="acpmux-pr-card__kind" data-kind={total.kind}>
-                <span className="acpmux-pr-card__kindDot" aria-hidden="true" />
-                <span className="acpmux-pr-card__kindName">{t(KINDS[total.kind])}</span>
-                <span className="acpmux-pr-card__kindCount">
-                  {(total.additions + total.deletions).toLocaleString()}
-                </span>
-              </span>
-            ))}
-            {partial && (
-              <span className="acpmux-pr-card__kindPartial">
-                {t("prCard.kindsFrom", { shown: files.length, total: changed })}
-              </span>
-            )}
-          </div>
-        </>
+      {kinds.length > 0 && lines > 0 && (
+        <div className="acpmux-pr-card__kindBar" role="img" aria-label={byKind} title={byKind}>
+          {kinds.map((total) => {
+            const share = (total.additions + total.deletions) / lines;
+            return share > 0 ? (
+              <span
+                key={total.kind}
+                className="acpmux-pr-card__barPart"
+                data-kind={total.kind}
+                style={{ flexGrow: share }}
+              />
+            ) : null;
+          })}
+        </div>
       )}
     </div>
   );
