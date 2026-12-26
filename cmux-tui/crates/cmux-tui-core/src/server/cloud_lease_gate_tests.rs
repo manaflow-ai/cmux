@@ -596,9 +596,8 @@ fn a_provider_key_is_not_saved_as_a_secret_while_an_administrator_forbids_it() {
 /// already does not stop another variable from changing, and only a new or changed one is refused.
 #[test]
 fn an_environment_that_holds_a_provider_key_can_still_be_edited() {
-    if !under_the_credential_policy(
-        "an_environment_that_holds_a_provider_key_can_still_be_edited",
-    ) {
+    if !under_the_credential_policy("an_environment_that_holds_a_provider_key_can_still_be_edited")
+    {
         return;
     }
     let (mux, app, _, backend) = daemon();
