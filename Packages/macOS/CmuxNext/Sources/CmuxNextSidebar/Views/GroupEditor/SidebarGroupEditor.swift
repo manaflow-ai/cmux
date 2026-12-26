@@ -18,6 +18,12 @@ public protocol SidebarGroupEditorSurface: AnyObject {
     func dismiss()
     /// Makes what draws the bubble ahead of the first open (a hover over a group header), so that open is warm.
     func prepare()
+    /// The open editor's panel while shown (nil when closed or veiled).
+    var presentedWindow: NSWindow? { get }
+}
+
+public extension SidebarGroupEditorSurface {
+    var presentedWindow: NSWindow? { nil }
 }
 
 /// What the person did in the editor, in the order it happened.
@@ -44,6 +50,8 @@ public final class SidebarGroupEditor {
     var onItem: ((GroupID, String) -> Void)?
     /// The editor closed, after any rename it committed.
     var onClose: ((GroupID) -> Void)?
+    /// Secondary hook for `SidebarFloat` to reconcile after the editor closes.
+    var onDidClose: (() -> Void)?
     /// Draws the bubble; nil (a sidebar with no App) tracks the editor without drawing it.
     weak var surface: SidebarGroupEditorSurface?
     private(set) var shownGroup: GroupID?
@@ -149,6 +157,7 @@ public final class SidebarGroupEditor {
         let event = NSApp.currentEvent
         lastClosed = (id, event?.timestamp ?? ProcessInfo.processInfo.systemUptime, Self.clickNumber(event))
         onClose?(id)
+        onDidClose?()
     }
 
     /// Keeps the open editor on its group after a sidebar update: the same

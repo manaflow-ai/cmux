@@ -74,6 +74,8 @@ public final class GroupEditorService: SidebarGroupEditorSurface {
 
     /// The panel, for tests and `debug.popups`.
     var panel: NSPanel? { warm?.panel }
+    /// The open editor's panel while shown (nil while veiled between opens).
+    public var presentedWindow: NSWindow? { open != nil ? warm?.panel : nil }
     var provider: GroupEditorProvider? { warm?.provider }
 
     /// Whether the panel and page exist, so an open reuses them; `isPageReady`: the page also loaded and listens.

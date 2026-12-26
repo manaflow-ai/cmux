@@ -53,6 +53,7 @@ extension HoverCardCoordinator {
         owned = current
         send(.owned(false))
         guard let panel else { return finishOwned() }
+        PointerHover.notifyWindowKeyOrClose(panel)
         panel.dismiss { [weak self] in
             guard let self, let owned = self.owned, owned.id == id, owned.ending else { return }
             self.finishOwned()

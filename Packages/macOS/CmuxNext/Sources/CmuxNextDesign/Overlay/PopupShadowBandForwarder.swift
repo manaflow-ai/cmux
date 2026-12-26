@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import ObjectiveC
 
 /// A floating panel whose visible card occupies a smaller rect inside a transparent shadow band
@@ -33,7 +33,7 @@ extension NSWindow {
 
     /// Whether a mouse event's screen point lands inside this window's ``popupCardFrame``.
     @MainActor
-    func containsPopupCardClick(_ event: NSEvent) -> Bool {
+    public func containsPopupCardClick(_ event: NSEvent) -> Bool {
         guard let source = event.window else { return false }
         return popupCardFrame.contains(source.convertPoint(toScreen: event.locationInWindow))
     }

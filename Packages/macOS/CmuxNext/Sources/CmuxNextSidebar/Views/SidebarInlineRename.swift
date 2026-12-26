@@ -57,7 +57,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
     /// workspaces must not have layout shift"): its text starts on the title's first glyph and
     /// baseline in the title's font and ink, and no row moves or resizes.
     func begin(_ key: SidebarRowKey, inPlace: Bool = false) {
-        guard let list, list.model.presentation == .shown, list.drag == nil else { return }
+        guard let list, list.model.presentation == .shown || list.model.isFloating, list.drag == nil else { return }
         if case let .group(id) = key, !inPlace || SidebarGroup.hostMachine(id) != nil { return list.groupEditing.open(id) }
         if session != nil { end(commit: true) }
         var original: String
@@ -200,7 +200,7 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         previousRow?.setTitleHidden(false)
         list?.rowViews[session.key]?.setTitleHidden(false)
         session.pinnedRow?.setTitleHidden(false)
-        list?.window?.makeFirstResponder(list)
+        if byKeyboard { list?.window?.makeFirstResponder(list) }
         onEnded?(byKeyboard)
     }
 
