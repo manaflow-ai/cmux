@@ -8,7 +8,7 @@ post-merge batch, which built both sides each time and gave one verdict in 97 ru
 memory-per-item-nightly.yml builds today's side once (infinite-items-linux.sh build-only, a glibc build), keeps it as
 its artifact, and takes yesterday's from the last good run's. Both run in turn on this one machine, REPEAT times each,
 through infinite-items.py, and memory_gate.py judges. The published (musl) binaries are no use here: one of them
-against itself spread 0.29 to 0.90 MB an item, the glibc build 0.04, and the limit is 0.05.
+against itself spread 0.29 to 1.09 MB an item, the glibc build 0.04, and the limit is 0.05.
 
     memory_item_nightly.py --after DIR [--before DIR] [--repeat 3] [--counts 100] [--enforce]
 
