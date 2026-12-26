@@ -58,6 +58,9 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
         var bytes: Int64 = 0
     }
     private(set) var counts = Counts()
+    /// The Mac's refusal of the last page document that failed, by its page address: the tab's
+    /// card words its code (`MacFileFailure`), which a navigation error may not carry back intact.
+    private(set) var documentRefusal: (url: URL, refusal: MacFileRefusal)?
 
     init(reader: any MacFileReading, macID: String?) {
         self.reader = reader
@@ -96,6 +99,8 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
             return fail(task, id: id, isDocument: true, url: request.url, MacFileRefusal(code: "bad_request", message: "Not a Mac file address."))
         }
         let isDocument = request.mainDocumentURL == url
+        // A new read of the page: an older refusal no longer says why it fails.
+        if isDocument { documentRefusal = nil }
         // Only a Mac file's own page reads Mac files: a web page in the tab (its frames, its
         // scripts) never does, whatever address it names.
         guard MacFileScheme.isPage(request.mainDocumentURL) else {
@@ -304,7 +309,8 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
         let refusal = error as? MacFileRefusal ?? MacFileRefusal(code: "io", message: error.localizedDescription)
         log.info("mac file read refused: \(refusal.code, privacy: .public) document=\(isDocument)")
         if isDocument || url == nil {
-            // The tab's card says why (`MacAddressGuard`), in the Mac's words.
+            // The tab's card says why (`MacAddressGuard`, `MacFileFailure`).
+            if let url { documentRefusal = (url, refusal) }
             task.didFailWithError(Self.pageError(refusal, url: url))
             return
         }
@@ -314,6 +320,12 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
                                                        "Content-Length": String(body.count)])!)
         task.didReceive(body)
         task.didFinish()
+    }
+
+    /// The refusal a page document at `url` failed with, if it was the last one that did.
+    func refusal(forPage url: URL) -> MacFileRefusal? {
+        guard let documentRefusal, documentRefusal.url.absoluteString == url.absoluteString else { return nil }
+        return documentRefusal.refusal
     }
 
     static let errorDomain = "dev.cmux.mobile.mac-file"
