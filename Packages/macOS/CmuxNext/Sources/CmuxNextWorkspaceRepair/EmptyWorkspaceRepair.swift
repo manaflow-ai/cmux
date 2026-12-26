@@ -393,9 +393,6 @@ public final class EmptyWorkspaceRepair {
         }
     }
 
-    /// ``fillFirstTab(_:_:)`` with a plain terminal; its surface.
-    public func fillFirstTerminal(_ key: WorkspaceKey) async throws -> SurfaceID? { try await fillFirstTab(key) { try await create(key) } }
-
     /// Creates workspace `key` (`createWorkspace`) and its first terminal or tab (`createTerminal`),
     /// and never leaves it half-created: when a step fails, `closeWorkspace` closes the key unless
     /// Rust's `workspace_creation_failure_plan` says not to (a refused create made nothing, and the

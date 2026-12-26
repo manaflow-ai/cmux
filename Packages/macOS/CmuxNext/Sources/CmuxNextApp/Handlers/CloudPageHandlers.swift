@@ -76,7 +76,7 @@ extension ClassicCloudController {
         host.windowTabs = { windowTabs()?.listed(in: $0.id) ?? [] }
         host.fillWorkspace = { [weak services] workspace, machine in
             let services = try Self.live(services)
-            return try await services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces).fillFirstTerminal(workspace.handle)
+            return try await services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces).fillFirstTerminal(Self.live(workspace.key))
         }
         host.perform = { action, target, name, machine in
             if action == "closeTab", windowTabs()?.close(target.id, on: machine) == true { return }
