@@ -24,7 +24,7 @@ struct DevicesCloudTreeBuilderTests {
     @Test("A reveal waits for its device row, expands it once, and accepts a later Open request")
     func revealWaitsForDeviceRow() throws {
         let suiteName = "DevicesCloudTreeReveal-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeCoordinator(defaults: defaults)
         let container = CloudTreeContainerView(coordinator: coordinator)
@@ -85,7 +85,7 @@ struct DevicesCloudTreeBuilderTests {
     @Test("Device rows keep This Mac's single-line height whatever their presence or counts")
     func deviceRowsShareLocalMachineHeight() throws {
         let suite = "DeviceRowHeight-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = makeCoordinator(defaults: defaults)
         let container = CloudTreeContainerView(coordinator: coordinator)
@@ -122,7 +122,7 @@ struct DevicesCloudTreeBuilderTests {
     @Test("Hover and menu creation actions require a trusted connected device")
     func deviceCreationActionsRequireConnection() throws {
         let suite = "DeviceCreationActions-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = makeCoordinator(defaults: defaults)
         let container = CloudTreeContainerView(coordinator: coordinator)

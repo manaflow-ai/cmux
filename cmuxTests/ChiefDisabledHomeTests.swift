@@ -116,7 +116,7 @@ struct ChiefDisabledHomeTests {
     }
 
     @Test func anUnavailableBuildIsDisabledWhateverTheSettingSays() throws {
-        let defaults = try #require(UserDefaults(suiteName: "ChiefAvailability-\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(testSuiteName: "ChiefAvailability-\(UUID().uuidString)"))
         ChiefSettings.setEnabled(true, in: defaults)
         #expect(!ChiefSettings.isEnabled(in: defaults, isAvailable: false))
         #expect(ChiefSettings.isEnabled(in: defaults, isAvailable: true))

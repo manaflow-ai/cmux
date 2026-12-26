@@ -85,7 +85,7 @@ private final class RecoveryDirectoryStub: MobileIrohMacDiscovering {
     @Test func rehydratesAfterForgetFromAuthenticatedDirectoryAndCoalescesDuplicates() async throws {
         let macID = "123e4567-e89b-12d3-a456-426614174000"
         let suiteName = "forgotten-mac-recovery-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let directory = FileManager.default.temporaryDirectory
@@ -209,7 +209,7 @@ private final class RecoveryDirectoryStub: MobileIrohMacDiscovering {
 
     @Test func preservesASecondForgetWhileRecoveryDirectoryFetchIsInFlight() async throws {
         let suiteName = "forgotten-mac-recovery-race-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let directory = FileManager.default.temporaryDirectory

@@ -6,8 +6,8 @@ import Testing
 @Suite("UserDefaultsSettingsStore observation")
 struct UserDefaultsSettingsStoreObservationTests {
     @Test func storageChangeObserverClassifiesDefaultsNotifications() async {
-        let observedDefaults = UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
-        let otherDefaults = UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+        let observedDefaults = UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
+        let otherDefaults = UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
         let notificationCenter = NotificationCenter()
         let storage = UserDefaultsSettingsStorage(
             defaults: observedDefaults,

@@ -337,7 +337,7 @@ struct DockWorkingDirectoryInheritanceTests {
         try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
 
         let suiteName = "DockWorkingDirectoryInheritanceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(inheritanceEnabled, for: SettingCatalog().app.workspaceInheritWorkingDirectory)
 

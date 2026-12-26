@@ -146,7 +146,7 @@ struct SidebarCloudWorkspaceBadgeTests {
     @Test(arguments: [false, true], [false, true])
     func sidebarDetailSettingsHideCloudMachineInfo(hideAll: Bool, verticalLayout: Bool) throws {
         let suite = "CloudSidebarVisibility.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let sidebar = SidebarCatalogSection()
         defaults.set(verticalLayout, forKey: sidebar.branchVerticalLayout.userDefaultsKey)
@@ -455,6 +455,6 @@ struct SidebarCloudWorkspaceBadgeTests {
     }
 
     private static func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "SidebarCloudWorkspaceBadgeTests.\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "SidebarCloudWorkspaceBadgeTests.\(UUID().uuidString)")!
     }
 }

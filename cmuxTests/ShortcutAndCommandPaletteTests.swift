@@ -876,7 +876,7 @@ final class CommandPaletteRenameSelectionSettingsTests: XCTestCase {
     private let suiteName = "cmux.tests.commandPaletteRenameSelection.\(UUID().uuidString)"
 
     private func makeDefaults() -> UserDefaults {
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }
@@ -1307,7 +1307,7 @@ final class ShortcutHintModifierPolicyTests: XCTestCase {
 
     private func withDefaultsSuite(_ body: (UserDefaults) -> Void) {
         let suiteName = "ShortcutHintModifierPolicyTests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create defaults suite")
             return
         }
@@ -1869,7 +1869,7 @@ final class ShortcutHintDebugSettingsTests: XCTestCase {
 
     func testShowHintsOnCommandHoldIsHardcodedEnabled() {
         let suiteName = "ShortcutHintDebugSettingsTests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create defaults suite")
             return
         }
@@ -1882,7 +1882,7 @@ final class ShortcutHintDebugSettingsTests: XCTestCase {
 
     func testShowHintsOnControlHoldIsHardcodedEnabled() {
         let suiteName = "ShortcutHintDebugSettingsTests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create defaults suite")
             return
         }
@@ -1898,7 +1898,7 @@ final class ShortcutHintDebugSettingsTests: XCTestCase {
 final class DevBuildBannerDebugSettingsTests: XCTestCase {
     func testShowSidebarBannerDefaultsToVisible() {
         let suiteName = "DevBuildBannerDebugSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1910,7 +1910,7 @@ final class DevBuildBannerDebugSettingsTests: XCTestCase {
 
     func testShowSidebarBannerRespectsStoredValue() {
         let suiteName = "DevBuildBannerDebugSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1983,7 +1983,7 @@ final class ShortcutHintHorizontalPlannerTests: XCTestCase {
 final class LastSurfaceCloseShortcutSettingsTests: XCTestCase {
     func testDefaultClosesWorkspace() {
         let suiteName = "LastSurfaceCloseShortcutSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1995,7 +1995,7 @@ final class LastSurfaceCloseShortcutSettingsTests: XCTestCase {
 
     func testStoredTrueClosesWorkspace() {
         let suiteName = "LastSurfaceCloseShortcutSettingsTests.Enabled.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2008,7 +2008,7 @@ final class LastSurfaceCloseShortcutSettingsTests: XCTestCase {
 
     func testStoredFalseKeepsWorkspaceOpen() {
         let suiteName = "LastSurfaceCloseShortcutSettingsTests.Disabled.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2023,7 +2023,7 @@ final class LastSurfaceCloseShortcutSettingsTests: XCTestCase {
 final class QuitWarningSettingsTests: XCTestCase {
     func testDefaultWarnBeforeQuitIsEnabledWhenUnset() {
         let suiteName = "QuitWarningSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2036,7 +2036,7 @@ final class QuitWarningSettingsTests: XCTestCase {
 
     func testStoredPreferenceOverridesDefault() {
         let suiteName = "QuitWarningSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2051,7 +2051,7 @@ final class QuitWarningSettingsTests: XCTestCase {
 
     func testShouldShowConfirmationFollowsEnabledPreference() {
         let suiteName = "QuitWarningSettingsTests.ShouldShow.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2093,7 +2093,7 @@ final class QuitWarningSettingsTests: XCTestCase {
 
     func testSetEnabledWritesConfirmQuitAndLegacyFallback() {
         let suiteName = "QuitWarningSettingsTests.SetEnabled.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2216,7 +2216,7 @@ final class UpdateSettingsTests: XCTestCase {
 
     private func makeDefaults() -> UserDefaults {
         let suiteName = "UpdateSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             fatalError("Failed to create isolated UserDefaults suite")
         }
         defaults.removePersistentDomain(forName: suiteName)

@@ -36,7 +36,7 @@ private enum TestAnalytics {
         let analytics = ProductAnalytics(
             isEnabled: enabled,
             sink: sink,
-            ledger: ProductAnalyticsLedger(defaults: UserDefaults(suiteName: suiteName)!),
+            ledger: ProductAnalyticsLedger(defaults: UserDefaults(testSuiteName: suiteName)!),
             context: ProductAnalyticsContext(appVersion: "0.66.0", appBuild: "1", channel: "dev", osVersion: "15.5"),
             isPreexistingInstall: true
         )
@@ -44,7 +44,7 @@ private enum TestAnalytics {
     }
 
     static func remove(_ suiteName: String) {
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
     }
 }
 
@@ -81,7 +81,7 @@ struct UpgradeAnalyticsTests {
         let (analytics, sink, ledgerSuite) = TestAnalytics.make()
         defer { TestAnalytics.remove(ledgerSuite) }
         let suite = "UpgradeAnalyticsTests.welcome.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var performed: [CloudWelcomeNextStep] = []
         let controller = CloudWelcomeWindowController(
@@ -132,7 +132,7 @@ struct UpgradeAnalyticsTests {
             let (analytics, sink, ledgerSuite) = TestAnalytics.make()
             defer { TestAnalytics.remove(ledgerSuite) }
             let suite = "UpgradeAnalyticsTests.outcome.\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(UserDefaults(testSuiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let controller = CloudWelcomeWindowController(
                 defaults: defaults,
@@ -165,7 +165,7 @@ struct UpgradeAnalyticsTests {
         let (analytics, sink, ledgerSuite) = TestAnalytics.make()
         defer { TestAnalytics.remove(ledgerSuite) }
         let suite = "UpgradeAnalyticsTests.cloudButton.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let welcome = CloudWelcomeWindowController(
             defaults: defaults,
@@ -205,7 +205,7 @@ struct UpgradeAnalyticsTests {
         let (analytics, sink, ledgerSuite) = TestAnalytics.make()
         defer { TestAnalytics.remove(ledgerSuite) }
         let suite = "UpgradeAnalyticsTests.planLoads.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var step = CloudWelcomeNextStep.openCloud
         let controller = CloudWelcomeWindowController(
@@ -239,7 +239,7 @@ struct UpgradeAnalyticsTests {
         actions.upgrade()
         actions.dismissed()
         let suite = "UpgradeAnalyticsTests.optout.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let controller = CloudWelcomeWindowController(
             defaults: defaults,

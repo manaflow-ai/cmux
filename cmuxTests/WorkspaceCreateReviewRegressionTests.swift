@@ -83,7 +83,7 @@ import Testing
 
     @Test func invalidMobileRequestDoesNotConsumeOperationID() async {
         let suiteName = "WorkspaceCreateReviewRegressionTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = TerminalController.WorkspaceCreateIdempotencyCache(
             capacity: 16,
@@ -120,7 +120,7 @@ import Testing
 
     @Test func windowFinalizationDuringMobilePreparationDoesNotConsumeOperationID() async {
         let suiteName = "WorkspaceCreateReviewRegressionTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = TerminalController.WorkspaceCreateIdempotencyCache(
             capacity: 16,
@@ -218,7 +218,7 @@ import Testing
 
     @Test func mobilePerformFailureReleasesAcceptedOperationID() async {
         let suiteName = "WorkspaceCreateReviewRegressionTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = TerminalController.WorkspaceCreateIdempotencyCache(
             capacity: 16,

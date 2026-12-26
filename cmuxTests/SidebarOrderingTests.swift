@@ -57,7 +57,7 @@ final class SidebarActiveForegroundColorTests: XCTestCase {
 final class SidebarBranchLayoutSettingsTests: XCTestCase {
     func testDefaultUsesVerticalLayout() {
         let suiteName = "SidebarBranchLayoutSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -68,7 +68,7 @@ final class SidebarBranchLayoutSettingsTests: XCTestCase {
 
     func testStoredPreferenceOverridesDefault() {
         let suiteName = "SidebarBranchLayoutSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -86,7 +86,7 @@ final class SidebarBranchLayoutSettingsTests: XCTestCase {
 final class SidebarActiveTabIndicatorSettingsTests: XCTestCase {
     func testDefaultStyleWhenUnset() {
         let suiteName = "SidebarActiveTabIndicatorSettingsTests.Default.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -101,7 +101,7 @@ final class SidebarActiveTabIndicatorSettingsTests: XCTestCase {
 
     func testStoredStyleParsesAndInvalidFallsBack() {
         let suiteName = "SidebarActiveTabIndicatorSettingsTests.Stored.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }

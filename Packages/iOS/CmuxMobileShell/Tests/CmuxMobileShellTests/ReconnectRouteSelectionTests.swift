@@ -66,7 +66,7 @@ import Testing
             macDeviceID: "test-mac", instanceTag: "default", rawValue: storedMethod,
             stackUserID: "user-1", teamID: nil
         )
-        let defaults = UserDefaults(suiteName: "cold-start-method-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "cold-start-method-\(UUID().uuidString)")!
         defaults.set(MobileConnectionMethod.tailscale.rawValue,
                      forKey: MobileConnectionMethodStore.methodKey)
         let shell = MobileShellComposite(
@@ -355,7 +355,7 @@ import Testing
             runtime: runtime,
             isSignedIn: true,
             reachability: AlwaysOnlineReachability(),
-            pairingHintDefaults: UserDefaults(suiteName: "pairing-pool-route-\(UUID().uuidString)")!
+            pairingHintDefaults: UserDefaults(testSuiteName: "pairing-pool-route-\(UUID().uuidString)")!
         )
         let ticket = try CmxAttachTicket(
             workspaceID: "live-workspace",
@@ -644,7 +644,7 @@ import Testing
             pairedMacStore: pairedStore,
             identityProvider: StaticIdentityProvider(userID: "user-1"),
             reachability: AlwaysOnlineReachability(),
-            pairingHintDefaults: UserDefaults(suiteName: "reconnect-routes-\(UUID().uuidString)")!,
+            pairingHintDefaults: UserDefaults(testSuiteName: "reconnect-routes-\(UUID().uuidString)")!,
             hiddenMacStore: InMemoryPairedMacHiddenStore()
         )
         await store.loadPairedMacs()

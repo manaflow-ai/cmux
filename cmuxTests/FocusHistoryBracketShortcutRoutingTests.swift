@@ -155,7 +155,7 @@ struct FocusHistoryBracketShortcutRoutingTests {
 
         let appDelegate = AppDelegate()
         let suiteName = "FocusHistoryBracketShortcutRoutingTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         let manager = TabManager(autoWelcomeIfNeeded: false, settings: settings)
         let windowId = UUID()

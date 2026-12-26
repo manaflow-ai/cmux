@@ -29,7 +29,7 @@ struct CloudWelcomeTests {
     @MainActor
     func launchClaimIsPersistedBeforePresentation() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         let controller = CloudWelcomeWindowController(defaults: defaults)
@@ -42,7 +42,7 @@ struct CloudWelcomeTests {
         #expect(!controller.claimLaunchPresentation(appVersion: "0.65.1", policy: policy))
 
         // A fresh controller and defaults handle model another launch/process.
-        let relaunchedDefaults = try #require(UserDefaults(suiteName: suiteName))
+        let relaunchedDefaults = try #require(UserDefaults(testSuiteName: suiteName))
         let relaunched = CloudWelcomeWindowController(defaults: relaunchedDefaults)
         #expect(!relaunched.claimLaunchPresentation(appVersion: "0.65.1", policy: policy))
     }
@@ -51,7 +51,7 @@ struct CloudWelcomeTests {
     @MainActor
     func earlierWelcomeDoesNotSuppressCampaign() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         // 0.65.0 recorded its welcome under this boolean key.
@@ -63,7 +63,7 @@ struct CloudWelcomeTests {
     @MainActor
     func blockedLaunchDoesNotReconsiderOrConsumeCampaign() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let blocked = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil) { _, key in
             key == ManagedDevicePolicyKey.disableCloud.rawValue ? true : nil
@@ -80,7 +80,7 @@ struct CloudWelcomeTests {
     @MainActor
     func launchClaimEnforcesReleaseAndRuntime(appVersion: String) throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         let modes = ["0.65.1", "0.65.2"].contains(appVersion) ? [(true, false, false), (false, true, false), (false, false, true)] : [(false, false, false)]
@@ -99,7 +99,7 @@ struct CloudWelcomeTests {
     @MainActor
     func freshUserOnFollowUpReleaseSeesCampaignOnce() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
 
@@ -114,7 +114,7 @@ struct CloudWelcomeTests {
     @MainActor
     func campaignSeenOnFirstReleaseIsNotRepeated() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
 
@@ -129,7 +129,7 @@ struct CloudWelcomeTests {
     @MainActor
     func managedPolicyBlocksFollowUpRelease() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let blocked = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil) { _, key in
             key == ManagedDevicePolicyKey.disableCloud.rawValue ? true : nil
@@ -240,7 +240,7 @@ struct CloudWelcomeTests {
     @Test("welcome includes Cloud on and off; only MDM blocks it", arguments: [nil, false, true] as [Bool?], [false, true])
     func welcomeIgnoresActivation(cloudIsOn: Bool?, blockedByMDM: Bool) throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         if let cloudIsOn {
             defaults.set(cloudIsOn, forKey: BetaFeaturesCatalogSection().cloudMachines.userDefaultsKey)
@@ -275,7 +275,7 @@ struct CloudWelcomeTests {
     @Test("automatic welcome targets only the campaign's stable releases", arguments: ["0.64.25", "0.65.0", "0.65.1", "0.65.2", "0.65.3", "0.66.0", "0.65.1-nightly", "0.65.2-nightly", ""])
     func presentsOnlyInCampaignRelease(appVersion: String) throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         #expect(CloudWelcomeWindowController.shouldPresentAutomatically(
@@ -288,7 +288,7 @@ struct CloudWelcomeTests {
     @Test("any existing version marker prevents a repeat", arguments: [nil, "0.64.25", "0.65.0"] as [String?], ["0.65.1", "0.65.2"])
     func campaignMarkerUpgradeAndNoRepeat(previousMarker: String?, appVersion: String) throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
 
@@ -317,7 +317,7 @@ struct CloudWelcomeTests {
     @Test("only a profile-enforced DisableCloud policy suppresses the welcome")
     func unmanagedDisableCloudPreferenceDoesNotSuppressWelcome() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: ManagedDevicePolicyKey.disableCloud.rawValue)
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
@@ -331,7 +331,7 @@ struct CloudWelcomeTests {
     @Test("automatic presentation is suppressed for development and test launches")
     func suppressesDevelopmentAndTestLaunches() throws {
         let suiteName = "CloudWelcomeTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let policy = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil, forcedObject: { _, _ in nil })
         let arguments: [(Bool, Bool, Bool)] = [
@@ -477,7 +477,7 @@ struct CloudWelcomeTests {
     func resumeAfterEnable() async throws {
         struct PreparationFailed: Error {}
         let suiteName = "CloudWelcomeTests.resume.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let succeeding = CloudActivationCoordinator(

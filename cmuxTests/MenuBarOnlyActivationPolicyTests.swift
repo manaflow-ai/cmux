@@ -190,7 +190,7 @@ struct MenuBarOnlyActivationPolicyTests {
 
     private func withTemporaryDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suiteName = "cmux.menuBarOnlyActivationPolicy.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

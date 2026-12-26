@@ -1332,7 +1332,7 @@ struct TextBoxSubmitActionTests {
 
     private func makeIsolatedDefaults() throws -> UserDefaults {
         let suiteName = "TextBoxSubmitActionTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

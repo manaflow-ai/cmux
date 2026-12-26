@@ -17,7 +17,7 @@ struct ManagedDevicePolicyTests {
 
     private func makeSuite(_ label: String) throws -> (UserDefaults, () -> Void) {
         let suiteName = "ManagedDevicePolicyTests.\(label).\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
     }
 

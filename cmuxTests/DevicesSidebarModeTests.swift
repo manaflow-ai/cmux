@@ -16,7 +16,7 @@ import Testing
 struct DevicesSidebarModeTests {
     private func makeDefaults() -> UserDefaults {
         let name = "DevicesSidebarModeTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = UserDefaults(testSuiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults
     }

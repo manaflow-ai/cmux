@@ -9,7 +9,7 @@ import Testing
     @Test @MainActor
     func focusedTerminalDirectoryWinsThePreviousTaskDirectory() throws {
         let suiteName = "TaskComposerSuggestedDirectoryTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = UserDefaultsMobileTaskTemplateStore(defaults: defaults)
         store.setLastDirectory("/Users/ui/previous-task", macDeviceID: "mac-a")
@@ -27,7 +27,7 @@ import Testing
     @Test @MainActor
     func explicitTemplateDirectoryStillWinsTheFocusedTerminalDirectory() throws {
         let suiteName = "TaskComposerSuggestedDirectoryTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = UserDefaultsMobileTaskTemplateStore(defaults: defaults)
         let template = MobileTaskTemplate(

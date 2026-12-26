@@ -15,7 +15,7 @@ struct WorkspaceMacSelectionPersistenceTests {
     ])
     func restoresSelectionFromFreshPreferences(selection: WorkspaceMacSelection) throws {
         let suite = "WorkspaceMacSelectionPersistenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let storage = AppStorage(
             wrappedValue: WorkspaceMacSelection.all,
@@ -27,14 +27,14 @@ struct WorkspaceMacSelectionPersistenceTests {
         let restored = AppStorage(
             wrappedValue: WorkspaceMacSelection.all,
             WorkspaceMacSelection.storageKey,
-            store: try #require(UserDefaults(suiteName: suite))
+            store: try #require(UserDefaults(testSuiteName: suite))
         )
         #expect(restored.wrappedValue == selection)
     }
 
     @Test func allComputersReplacesPreviousMachineSelection() throws {
         let suite = "WorkspaceMacSelectionPersistenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let storage = AppStorage(
             wrappedValue: WorkspaceMacSelection.all,
@@ -47,7 +47,7 @@ struct WorkspaceMacSelectionPersistenceTests {
         let restored = AppStorage(
             wrappedValue: WorkspaceMacSelection.all,
             WorkspaceMacSelection.storageKey,
-            store: try #require(UserDefaults(suiteName: suite))
+            store: try #require(UserDefaults(testSuiteName: suite))
         )
         #expect(restored.wrappedValue == .all)
     }
@@ -55,7 +55,7 @@ struct WorkspaceMacSelectionPersistenceTests {
     @Test(arguments: [nil, "", "unknown", "machine:"] as [String?])
     func missingOrInvalidPreferenceDefaultsToAllComputers(rawValue: String?) throws {
         let suite = "WorkspaceMacSelectionPersistenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(rawValue, forKey: WorkspaceMacSelection.storageKey)
 
@@ -69,7 +69,7 @@ struct WorkspaceMacSelectionPersistenceTests {
 
     @Test func discoveryDoesNotDiscardRememberedSelection() throws {
         let suite = "WorkspaceMacSelectionPersistenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let storage = AppStorage(
             wrappedValue: WorkspaceMacSelection.all,

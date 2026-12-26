@@ -366,7 +366,7 @@ private func screenFrame(
 }
 
 @Test func scrollbackPreferenceResolvesClampsAndDefaults() throws {
-    let defaults = UserDefaults(suiteName: "scrollback-preference-tests")!
+    let defaults = UserDefaults(testSuiteName: "scrollback-preference-tests")!
     defaults.removePersistentDomain(forName: "scrollback-preference-tests")
 
     #expect(MobileTerminalScrollbackPreference.resolve(from: defaults) == 4000)

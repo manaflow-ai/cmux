@@ -102,7 +102,7 @@ import Testing
     @Test func migrateMovesKeychainPasswordIntoFileOnce() throws {
         let url = tempFileURL()
         let deleted = Counter()
-        let defaults = UserDefaults(suiteName: "cmux-pw-test-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "cmux-pw-test-\(UUID().uuidString)")!
         let store = SocketControlPasswordStore(
             environment: [:],
             fileURL: url,

@@ -18,7 +18,7 @@ struct CodexStaleTurnRestoreIntentTests {
         let hookDirectory = root.appendingPathComponent("hook-state", isDirectory: true)
         let environment = ["CMUX_AGENT_HOOK_STATE_DIR": hookDirectory.path]
         let defaultsName = "cmux-codex-stale-turn-intent-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer {
             try? fileManager.removeItem(at: root)
             defaults.removePersistentDomain(forName: defaultsName)

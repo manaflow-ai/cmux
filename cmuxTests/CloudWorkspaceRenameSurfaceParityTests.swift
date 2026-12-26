@@ -52,7 +52,7 @@ private final class CloudWorkspaceRenameParityHarness {
     init() throws {
         fixture = try CloudNameAuthorityFixture()
         settings = SidebarTabItemSettingsSnapshot(
-            defaults: try #require(UserDefaults(suiteName: "cloud-rename-parity-\(UUID().uuidString)"))
+            defaults: try #require(UserDefaults(testSuiteName: "cloud-rename-parity-\(UUID().uuidString)"))
         )
         originalService = fixture.catalog.cloudWorkspaceRenameService
         fixture.catalog.installCloudWorkspaceRenameService(fixture.renameService)

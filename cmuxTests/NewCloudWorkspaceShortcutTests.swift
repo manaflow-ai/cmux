@@ -31,7 +31,7 @@ final class NewCloudWorkspaceShortcutTests {
     private func pinStore(signedIn: Bool = true) -> CloudMachinePinStore {
         let suite = "cloud-shortcut-\(UUID().uuidString)"
         preferenceSuites.append(suite)
-        return CloudMachinePinStore(defaults: UserDefaults(suiteName: suite)!, scopeProvider: { signedIn ? "scope" : nil })
+        return CloudMachinePinStore(defaults: UserDefaults(testSuiteName: suite)!, scopeProvider: { signedIn ? "scope" : nil })
     }
 
     private func installDependencies(on appDelegate: AppDelegate, presenter: RecordingSheetPresenter, signedIn: Bool = true) {
@@ -61,7 +61,7 @@ final class NewCloudWorkspaceShortcutTests {
 
     // Explicit cleanup keeps shared settings restored before the serialized test finishes.
     private func restoreState() {
-        for suite in preferenceSuites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        for suite in preferenceSuites { UserDefaults(testSuiteName: suite)?.removePersistentDomain(forName: suite) }
         KeyboardShortcutSettings.resetShortcut(for: .newCloudWorkspace)
         KeyboardShortcutSettings.resetShortcut(for: .newCloudMachine)
         if let originalFileStore {

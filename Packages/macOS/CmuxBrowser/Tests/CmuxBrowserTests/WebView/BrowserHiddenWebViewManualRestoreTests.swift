@@ -82,7 +82,7 @@ struct BrowserHiddenWebViewManualRestoreTests {
 
     private func makeDefaults() -> (UserDefaults, () -> Void) {
         let suiteName = "cmux-hidden-webview-manual-restore-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
     }

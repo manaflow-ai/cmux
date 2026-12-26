@@ -52,7 +52,7 @@ struct SettingsSearchIndexTests {
     }
 
     private static func makeDefaultsStore(suiteName: String) -> UserDefaultsSettingsStore {
-        UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!)
+        UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!)
     }
 
     /// Verifies the representative catalog descriptors drive search identity and lookup.

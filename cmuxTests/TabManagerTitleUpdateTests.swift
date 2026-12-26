@@ -97,7 +97,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func titleCoalescingDelayUsesCurrentSettingsAtNotificationTime() async throws {
         let suiteName = "TabManagerTitleCoalescingSettings.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -152,7 +152,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func titleNotificationIgnoredWhenWorkspaceIsNotOwnedByManager() async throws {
         let suiteName = "TabManagerTitleOwnership.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -196,7 +196,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func titleNotificationIgnoredAfterDirectWorkspaceModelRemoval() async throws {
         let suiteName = "TabManagerTitleDirectModelRemoval.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -241,7 +241,7 @@ struct TabManagerTitleUpdateTests {
         defer { ClosedItemHistoryStore.shared.removeAll() }
 
         let suiteName = "TabManagerTitleRemovedPanel.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -300,7 +300,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func pendingTitleUpdateFlushesBeforeWorkspaceTransfer() async throws {
         let suiteName = "TabManagerTitleTransfer.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -367,7 +367,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func pendingTitleUpdateFlushesBeforeSessionSnapshot() async throws {
         let suiteName = "TabManagerTitleSessionSnapshot.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -418,7 +418,7 @@ struct TabManagerTitleUpdateTests {
         defer { ClosedItemHistoryStore.shared.removeAll() }
 
         let suiteName = "TabManagerTitleClosedHistory.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -471,7 +471,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func rawTitleRefreshGateIsClosedByDefaultAndCanBeExplicitlyDisabled() throws {
         let suiteName = "TabManagerTitleRawRefreshGate.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -494,7 +494,7 @@ struct TabManagerTitleUpdateTests {
     @Test
     func titleCoalescingDelayIsDefaultOnAndClampedWhenEnabled() throws {
         let suiteName = "TabManagerTitleCoalescingClamp.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

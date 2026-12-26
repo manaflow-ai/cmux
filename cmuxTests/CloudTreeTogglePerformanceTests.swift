@@ -16,7 +16,7 @@ import Testing
 struct CloudTreeTogglePerformanceTests {
     @Test func togglesWriteOnlyChangedExpansionKey() throws {
         let name = "cloud-toggle-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let store = CloudTreeExpansionStore(defaults: defaults)
         let section = CloudTreeNode(id: "cloud-machines-section", kind: .cloudMachinesSection(canCreateMachine: false))
@@ -42,7 +42,7 @@ struct CloudTreeTogglePerformanceTests {
 
     @Test func reconcileWritesOnlyRemovedKeyAndPreservesTransientAbsence() throws {
         let name = "cloud-reconcile-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(["missing"], forKey: "cloudTree.collapsedNodeIDs")
         let store = CloudTreeExpansionStore(defaults: defaults)

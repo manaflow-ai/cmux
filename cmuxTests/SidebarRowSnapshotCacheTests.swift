@@ -26,7 +26,7 @@ struct SidebarRowSnapshotCacheTests {
 
     @Test func clearingManualColorMatchingOriginRefreshesClearColorState() throws {
         let suiteName = "SidebarRowSnapshotCacheTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let workspace = Workspace(title: "Color provenance", initialSurface: .cloudVMLoading)
         defer { workspace.teardownAllPanels() }

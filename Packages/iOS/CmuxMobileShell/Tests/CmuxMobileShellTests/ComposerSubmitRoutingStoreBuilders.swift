@@ -21,7 +21,7 @@ import Testing
 func makeRoutingConnectedStore(
     router: RoutingHostRouter,
     pendingDismissQueue: PendingNotificationDismissQueue = PendingNotificationDismissQueue(
-        defaults: UserDefaults(suiteName: "routing-dismiss-\(UUID().uuidString)")!
+        defaults: UserDefaults(testSuiteName: "routing-dismiss-\(UUID().uuidString)")!
     ),
     macScopedWorkspaceMutations: Bool = false,
     hostCapabilities: Set<String> = ["workspace.task_create.v1"],

@@ -46,7 +46,7 @@ struct NewMachineSheetLayoutTests {
                 memoryOptionsMb: [4096, 8192],
                 sourceMachines: machines,
                 baseImage: forked ? .machine(machines[2]) : .defaultImage,
-                defaults: UserDefaults(suiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
+                defaults: UserDefaults(testSuiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
                 submit: { _ in true }
             )
             assertControlsInsideSheet(model: model, layout: layout, label: "\(layout.rawValue) forked=\(forked)")
@@ -100,7 +100,7 @@ struct NewMachineSheetLayoutTests {
             mode: .newMachine,
             plan: nil,
             sourceMachines: machines,
-            defaults: UserDefaults(suiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
+            defaults: UserDefaults(testSuiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
             planIsLoading: true,
             submit: { _ in true }
         )
@@ -153,7 +153,7 @@ struct NewMachineSheetLayoutTests {
             ),
             memoryOptionsMb: [8192, 16384],
             sourceMachines: machines,
-            defaults: UserDefaults(suiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
+            defaults: UserDefaults(testSuiteName: "NewMachineSheetLayoutTests-\(UUID().uuidString)")!,
             submit: { _ in true }
         )
         model.applyNetworkCatalog(CloudNetworkPresetCatalog(presets: [], requiredDomains: []))

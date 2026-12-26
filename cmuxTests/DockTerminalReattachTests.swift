@@ -1487,7 +1487,7 @@ extension DockSocketLifecycleTests {
     @MainActor
     func clearedBindingDoesNotTransferSessionRestoredDockState() throws {
         let defaultsName = "DockTerminalReattachTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(false, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 

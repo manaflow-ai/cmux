@@ -223,7 +223,7 @@ import Testing
 
     @Test func refreshRemovesConnectionsAndHiddenIDsForMissingMachines() async throws {
         let suite = "cmux-cloud-visibility-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["vm-1", "vm-deleted"], forKey: "mobile.cloud.hiddenMachineIDs.v2")
 
@@ -251,7 +251,7 @@ import Testing
 
     @Test func changingHiddenMachineIDsInvalidatesObservationConsumers() async {
         let suite = "cmux-cloud-visibility-observation-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let controller = makeController(service: FakeCloudVMService(), visibilityDefaults: defaults)
         let invalidated = TestSignal()
@@ -274,7 +274,7 @@ import Testing
 
     @Test func hiddenMachineIDsStaySeparateWhenTheAccountScopeChanges() throws {
         let suite = "cmux-cloud-visibility-scope-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let service = FakeCloudVMService()
         let controller = makeController(

@@ -71,8 +71,8 @@ import Testing
 @Suite struct UserDefaultsCloudDeviceIdentityStoreTests {
     @Test func roundTripsAndTreatsCorruptDataAsAbsent() async throws {
         let suite = "cmux-cloud-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defer { UserDefaults(testSuiteName: suite)?.removePersistentDomain(forName: suite) }
         let store = UserDefaultsCloudDeviceIdentityStore(defaults: defaults)
         #expect(await store.read() == .absent)
         let identity = CloudDeviceIdentity.mint()
@@ -80,8 +80,8 @@ import Testing
         #expect(await store.read() == .found(identity))
 
         let corruptSuite = "cmux-cloud-tests-corrupt-\(UUID().uuidString)"
-        let corruptDefaults = try #require(UserDefaults(suiteName: corruptSuite))
-        defer { UserDefaults(suiteName: corruptSuite)?.removePersistentDomain(forName: corruptSuite) }
+        let corruptDefaults = try #require(UserDefaults(testSuiteName: corruptSuite))
+        defer { UserDefaults(testSuiteName: corruptSuite)?.removePersistentDomain(forName: corruptSuite) }
         corruptDefaults.set(Data("junk".utf8), forKey: "cmux.cloud.deviceIdentity.v1")
         let corruptStore = UserDefaultsCloudDeviceIdentityStore(defaults: corruptDefaults)
         #expect(await corruptStore.read() == .absent)

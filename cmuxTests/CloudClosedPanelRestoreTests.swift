@@ -413,7 +413,7 @@ struct CloudClosedPanelRestoreTests {
 
     private func withManager(registeredWithApp: Bool = false, _ body: (TabManager) throws -> Void) throws {
         let suite = "CloudClosedPanelRestoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defaults.set(false, forKey: "closeWorkspaceOnLastSurfaceShortcut")
         let settings = AppCatalogSection()
         defaults.set(false, forKey: settings.warnBeforeClosingTab.userDefaultsKey)

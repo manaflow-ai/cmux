@@ -20,7 +20,7 @@ final class RightSidebarTabCustomizationTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suiteName = "RightSidebarTabCustomizationTests-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = UserDefaults(testSuiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
     }
 

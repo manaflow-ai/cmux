@@ -11,14 +11,14 @@ import Testing
 @Suite struct UserDefaultsPairedMacBackupTeamStoreTests {
     @Test func mappingRetentionIsBounded() async throws {
         let suite = "test.backupTeams.\(UUID().uuidString)"
-        defer { UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite) }
-        let store = UserDefaultsPairedMacBackupTeamStore(defaults: UserDefaults(suiteName: suite)!)
+        defer { UserDefaults(testSuiteName: suite)!.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsPairedMacBackupTeamStore(defaults: UserDefaults(testSuiteName: suite)!)
 
         for index in 0..<600 {
             await store.save("team-\(index % 7)", key: "user-1\u{0}\u{0}mac-\(index)")
         }
 
-        let persisted = UserDefaults(suiteName: suite)!
+        let persisted = UserDefaults(testSuiteName: suite)!
             .dictionary(forKey: "cmux.mobile.pairedMacBackup.backupTeams.v1")
         let count = (persisted ?? [:]).count
         #expect(count <= 512)

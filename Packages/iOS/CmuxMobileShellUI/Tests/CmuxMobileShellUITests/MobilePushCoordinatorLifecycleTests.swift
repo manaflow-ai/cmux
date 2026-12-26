@@ -265,7 +265,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             backendState: .registered
         ))
         let suiteName = "push-coordinator-secure-setup-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         let coordinator = MobilePushCoordinator(
@@ -296,7 +296,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         let registration = LifecyclePushRegistration()
         var registrationRequests = 0
         let suiteName = "push-coordinator-callback-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         let coordinator = MobilePushCoordinator(
@@ -338,7 +338,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             reconcileGate: gate
         )
         let suiteName = "push-coordinator-enable-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var registrationRequests = 0
         let coordinator = MobilePushCoordinator(
@@ -365,7 +365,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func authorizedEnableRecoversWithoutRequestingAuthorizationAgain() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-authorized-recovery-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var authorizationRequests = 0
         var registrationRequests = 0
@@ -392,7 +392,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func deniedEnablePersistsIntentAndDoesNotReaskTheSystem() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-denied-intent-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var authorizationRequests = 0
         let coordinator = MobilePushCoordinator(
@@ -426,7 +426,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func workspaceListNeverPromptsAnUndeterminedSystem() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-workspace-noprompt-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var authorizationRequests = 0
         let coordinator = MobilePushCoordinator(
@@ -455,7 +455,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func deniedSettingsIntentReconcilesAfterPermissionIsGranted() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-denied-backend-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         var status = UNAuthorizationStatus.denied
         let coordinator = MobilePushCoordinator(
@@ -483,7 +483,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func foregroundRefreshRegistersAfterPermissionIsEnabledInSettings() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-settings-return-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         var status = UNAuthorizationStatus.denied
@@ -512,7 +512,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func foregroundRefreshPreservesExplicitAppOptOut() async {
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-explicit-optout-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(false, forKey: "cmux.notifications.pushEnabled")
         var registrationRequests = 0
@@ -535,7 +535,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func repeatedForegroundAndWorkspaceActivationRequestsAPNsOnce() async {
         let registration = LifecyclePushRegistration(enabled: true)
         let suiteName = "push-coordinator-apns-dedupe-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         var registrationRequests = 0
@@ -564,7 +564,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             )
         )
         let suiteName = "push-coordinator-registered-dedupe-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         let coordinator = MobilePushCoordinator(
@@ -585,7 +585,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @Test func sharedDefaultsDisableInvokesProductionBackendUnregister() async {
         LifecyclePushURLProtocol.recorder.reset()
         let suiteName = "push-coordinator-shared-disable-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [LifecyclePushURLProtocol.self]
@@ -619,7 +619,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
     @MainActor
     @Test func optInPersistsAcrossCoordinatorRecreation() async {
         let suiteName = "push-coordinator-persistence-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let registration = LifecyclePushRegistration(enabled: false)
         let enabled = MobilePushCoordinator(
@@ -665,7 +665,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             setEnabledGate: gate
         )
         let suiteName = "push-coordinator-disable-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         var unregistrationRequests = 0
         let coordinator = MobilePushCoordinator(
@@ -694,7 +694,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
         let settingsGate = LifecycleSetEnabledGate()
         let registration = LifecyclePushRegistration(enabled: false)
         let suiteName = "push-coordinator-latest-intent-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = MobilePushCoordinator(
             registration: registration,
@@ -741,7 +741,7 @@ private final class LifecyclePushURLProtocol: URLProtocol,
             syncGate: gate
         )
         let suiteName = "push-coordinator-shared-retry-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: "cmux.notifications.pushEnabled")
         let coordinator = MobilePushCoordinator(

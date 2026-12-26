@@ -33,7 +33,7 @@ struct MobileHostIdentityTests {
 
     @Test func stableMacOffersAndPersistsExactReleaseLaneTarget() throws {
         let suiteName = "mobile-ios-target-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = MobileIOSPairingTargetStore(
             defaults: defaults,
@@ -65,7 +65,7 @@ struct MobileHostIdentityTests {
 
     @Test func storedRetiredDemoTargetFallsBackToTheAppStoreApp() throws {
         let suiteName = "mobile-ios-target-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         // A Mac that picked cmux DEMO before it was retired.
         defaults.set(
@@ -87,7 +87,7 @@ struct MobileHostIdentityTests {
 
     @Test func nightlyMacOffersOfficialIOSBuildsInsteadOfTaggedDev() throws {
         let suiteName = "mobile-ios-target-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = MobileIOSPairingTargetStore(
             defaults: defaults,
@@ -109,7 +109,7 @@ struct MobileHostIdentityTests {
 
     @Test func taggedMacTargetsOnlyItsMatchingTaggedIOSBuild() throws {
         let suiteName = "mobile-ios-target-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(
             "dev.cmux.app.classic",
@@ -168,7 +168,7 @@ struct MobileHostIdentityTests {
 
     @Test func authenticatedStatusAdvertisesGrantedCompatibleMacTags() throws {
         let suiteName = "mobile-host-compatible-tags-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Reserved release lanes and duplicates never make it into the grant
@@ -200,7 +200,7 @@ struct MobileHostIdentityTests {
 
     @Test func authenticatedStatusReportsLivePhoneForwardingGateAndOrigin() throws {
         let suiteName = "mobile-host-push-status-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(true, forKey: PhonePushSettings.forwardEnabledKey)
         defaults.set(
@@ -261,7 +261,7 @@ struct MobileHostIdentityTests {
 
     @Test func authenticatedPhoneSettingsMutationUpdatesTheSharedStatusSource() throws {
         let suiteName = "mobile-host-push-mutation-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let result = TerminalController.shared.v2MobilePhonePushSettingsUpdate(
@@ -341,7 +341,7 @@ struct MobileHostIdentityTests {
 
     @Test func taggedDebugBuildSuffixesPairingDisplayName() throws {
         let suiteName = "mobile-host-display-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = SettingCatalog().mobile.iOSPairingDisplayName.userDefaultsKey
         defaults.set("Desk Mac", forKey: key)
@@ -366,7 +366,7 @@ struct MobileHostIdentityTests {
 
     @Test func taggedDisplayNameUsesOverrideWithoutDuplicatingSuffix() throws {
         let suiteName = "mobile-host-display-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = SettingCatalog().mobile.iOSPairingDisplayName.userDefaultsKey
         defaults.set("Desk Mac (future-one)", forKey: key)
@@ -380,7 +380,7 @@ struct MobileHostIdentityTests {
 
     @Test func untaggedDisplayNameFallsBackToSystemName() throws {
         let suiteName = "mobile-host-display-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(MobileHostIdentity.instanceDisplayName(
@@ -392,7 +392,7 @@ struct MobileHostIdentityTests {
 
     @Test func taggedDisplayNamePreservesSuffixWithinCloudLimit() throws {
         let suiteName = "mobile-host-display-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = SettingCatalog().mobile.iOSPairingDisplayName.userDefaultsKey
         defaults.set(String(repeating: "A", count: 128), forKey: key)
@@ -409,7 +409,7 @@ struct MobileHostIdentityTests {
 
     @Test func taggedDisplayNameDoesNotSplitExtendedCharactersAtCloudLimit() throws {
         let suiteName = "mobile-host-display-name-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let key = SettingCatalog().mobile.iOSPairingDisplayName.userDefaultsKey
         defaults.set(String(repeating: "👩🏽‍💻", count: 40), forKey: key)
@@ -435,7 +435,7 @@ struct MobileHostIdentityTests {
         try sharedID.lowercased().write(to: sharedIDURL, atomically: true, encoding: .utf8)
 
         let suiteName = "mobile-host-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("175dff61-cabe-4076-b5ac-f5c1c04b62fa", forKey: "mobileHost.deviceID")
 
@@ -453,7 +453,7 @@ struct MobileHostIdentityTests {
         try sharedID.write(to: sharedIDURL, atomically: true, encoding: .utf8)
 
         let suiteName = "mobile-host-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let legacyStoredID = "  \(sharedID.uppercased())\n"
         defaults.set(legacyStoredID, forKey: "mobileHost.deviceID")
@@ -473,7 +473,7 @@ struct MobileHostIdentityTests {
         let sharedIDURL = directory.appendingPathComponent("mobile-host-device-id")
 
         let suiteName = "mobile-host-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let defaultID = "C2FD4C2D-E0AF-447D-A8A4-D37BF67751EF"
         defaults.set(defaultID.lowercased(), forKey: "mobileHost.deviceID")
@@ -491,13 +491,13 @@ struct MobileHostIdentityTests {
         let sharedIDURL = directory.appendingPathComponent("mobile-host-device-id")
 
         let taggedSuiteName = "mobile-host-identity-tagged-\(UUID().uuidString)"
-        let taggedDefaults = try #require(UserDefaults(suiteName: taggedSuiteName))
+        let taggedDefaults = try #require(UserDefaults(testSuiteName: taggedSuiteName))
         defer { taggedDefaults.removePersistentDomain(forName: taggedSuiteName) }
         let taggedID = "91FD1481-336E-4230-BE5F-2EE6800B6E1A"
         taggedDefaults.set(taggedID, forKey: "mobileHost.deviceID")
 
         let stableSuiteName = "mobile-host-identity-stable-\(UUID().uuidString)"
-        let stableDefaults = try #require(UserDefaults(suiteName: stableSuiteName))
+        let stableDefaults = try #require(UserDefaults(testSuiteName: stableSuiteName))
         defer { stableDefaults.removePersistentDomain(forName: stableSuiteName) }
         let stableID = "0BF0E843-17CA-44AF-8B65-FC5C67D1D084"
         stableDefaults.set(stableID.lowercased(), forKey: "mobileHost.deviceID")
@@ -522,7 +522,7 @@ struct MobileHostIdentityTests {
         try sharedID.write(to: sharedIDURL, atomically: true, encoding: .utf8)
 
         let suiteName = "mobile-host-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(MobileHostIdentity.deviceID(defaults: defaults, sharedIDURL: sharedIDURL) == sharedID.lowercased())
@@ -538,7 +538,7 @@ struct MobileHostIdentityTests {
         try "not-a-uuid".write(to: sharedIDURL, atomically: true, encoding: .utf8)
 
         let suiteName = "mobile-host-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let fallbackID = "08E3578B-195D-486F-B874-023CDA2B647D"
         defaults.set(fallbackID, forKey: "mobileHost.deviceID")

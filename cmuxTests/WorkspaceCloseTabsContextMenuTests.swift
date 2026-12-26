@@ -319,7 +319,7 @@ struct WorkspaceCloseTabsContextMenuTests {
 
     private func makeWorkspaceWithFourConfirmingTabs() throws -> Fixture {
         let suiteName = "WorkspaceCloseTabsContextMenuTests.fixture.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         let catalog = SettingCatalog()
         defaults.set(true, forKey: catalog.app.warnBeforeClosingTab.userDefaultsKey)
@@ -355,7 +355,7 @@ struct WorkspaceCloseTabsContextMenuTests {
         run: (TabManager) throws -> Void
     ) throws {
         let suiteName = "WorkspaceCloseTabsContextMenuTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(closeWorkspaceOnLastSurface, forKey: closeWorkspaceOnLastSurfaceKey)
         try run(TabManager(settings: UserDefaultsSettingsClient(defaults: defaults)))

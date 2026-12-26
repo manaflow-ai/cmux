@@ -230,7 +230,7 @@ struct SidebarHiddenPresentationTests {
         }
 
         let suiteName = "SidebarHiddenPresentationTests.AppKitSidebar.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let cloudMarkerKey = RightSidebarBetaFeatureSettings.cloudMachinesEnabledKey

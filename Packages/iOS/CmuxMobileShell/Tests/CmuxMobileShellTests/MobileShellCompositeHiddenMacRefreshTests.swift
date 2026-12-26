@@ -62,7 +62,7 @@ import Testing
     @Test func hidingMacSuppressesStaleStoreWriteAfterRelaunch() async throws {
         let suiteName = "hidden-mac-relaunch-\(UUID().uuidString)"
         let hiddenStore = UserDefaultsPairedMacHiddenStore(suiteName: suiteName)
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let pairedStore = DelayedTeamPairedMacStore(
             recordsByTeam: [
                 "team-a": [

@@ -20,7 +20,7 @@ struct MobilePairedMacPersistenceFailureTests {
             databaseURL: directory.appendingPathComponent("paired-macs.sqlite3")
         )
         let defaultsSuite = "paired-mac-persistence-failure-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuite))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuite))
         defaults.removePersistentDomain(forName: defaultsSuite)
         let shell = MobileShellComposite(
             isSignedIn: true,

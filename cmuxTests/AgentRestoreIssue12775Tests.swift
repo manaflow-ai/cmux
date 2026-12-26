@@ -44,7 +44,7 @@ struct AgentRestoreIssue12775Tests {
     @Test("A same-session binding retired by a late SessionEnd stays resumable")
     func lateSessionEndRetirementKeepsDeferredRestore() throws {
         let defaultsName = "cmux-issue-12775-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let sessionID = "late-session-end-\(UUID().uuidString)"

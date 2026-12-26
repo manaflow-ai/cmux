@@ -1295,7 +1295,7 @@ extension ReconnectRouteSelectionTests {
             deviceRegistry: registry,
             identityProvider: StaticIdentityProvider(userID: "user-1"),
             reachability: AlwaysOnlineReachability(),
-            pairingHintDefaults: UserDefaults(suiteName: "iroh-migration-\(UUID().uuidString)")!
+            pairingHintDefaults: UserDefaults(testSuiteName: "iroh-migration-\(UUID().uuidString)")!
         )
         await store.loadPairedMacs()
         return store

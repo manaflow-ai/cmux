@@ -10,7 +10,7 @@ import Testing
 @Suite struct MobileShellAltScreenNoticeTests {
     @Test func alternateScreenAccessorTracksRenderGridFrames() throws {
         let suiteName = "altscreen-state-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -36,7 +36,7 @@ import Testing
 
     @Test func sameActiveScreenRenderGridDoesNotNotifyAlternateScreenObservers() async throws {
         let suiteName = "altscreen-observation-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

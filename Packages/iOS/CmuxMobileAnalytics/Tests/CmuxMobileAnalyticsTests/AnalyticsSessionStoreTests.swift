@@ -5,7 +5,7 @@ import Testing
 
 @Suite struct AnalyticsSessionStoreTests {
     private func makeDefaults() -> UserDefaults {
-        let suite = UserDefaults(suiteName: "analytics-session-test-\(UUID().uuidString)")!
+        let suite = UserDefaults(testSuiteName: "analytics-session-test-\(UUID().uuidString)")!
         return suite
     }
 

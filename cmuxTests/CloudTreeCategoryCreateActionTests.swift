@@ -141,7 +141,7 @@ struct CloudTreeCategoryCreateActionTests {
         }
 
         init() {
-            defaults = UserDefaults(suiteName: defaultsSuiteName)!
+            defaults = UserDefaults(testSuiteName: defaultsSuiteName)!
             machine = MachineSnapshot(
                 id: machineID, provider: "test", image: "test", isDesktop: false, activity: .ready
             )

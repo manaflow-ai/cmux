@@ -382,8 +382,8 @@ import Testing
 
 @Suite struct FlagTests {
     @Test func envOverrideWins() {
-        let enabledDefaults = UserDefaults(suiteName: "flag-1")!
-        let disabledDefaults = UserDefaults(suiteName: "flag-2")!
+        let enabledDefaults = UserDefaults(testSuiteName: "flag-1")!
+        let disabledDefaults = UserDefaults(testSuiteName: "flag-2")!
         // These suites are persistent across test-process launches. Clear them
         // before use so a previous run cannot silently change the fallback that
         // the environment override is supposed to supersede.
@@ -401,7 +401,7 @@ import Testing
     }
 
     @Test func debugDefaultsOnReleaseDefaultsOff() {
-        let suite = UserDefaults(suiteName: "flag-3")!
+        let suite = UserDefaults(testSuiteName: "flag-3")!
         suite.removePersistentDomain(forName: "flag-3")
         #expect(MobileDeviceListLocalFirst.resolved(environment: [:], defaults: suite, isDebugBuild: true).isEnabled)
         #expect(!MobileDeviceListLocalFirst.resolved(environment: [:], defaults: suite, isDebugBuild: false).isEnabled)

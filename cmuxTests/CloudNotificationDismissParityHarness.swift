@@ -41,7 +41,7 @@ final class CloudNotificationDismissParityHarness {
     init() throws {
         let store = TerminalNotificationStore.shared
         let defaultsName = "cmux.tests.cloud-dismiss-parity.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         let clock = AdmissionClock()
         let manager = TabManager()
         self.store = store

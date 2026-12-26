@@ -95,7 +95,7 @@ struct ManagedPolicyCloudGateTests {
 
     @Test func theCloudServiceRefusesEveryCallBeforeTheNetworkAndKeepsRevocationOpen() async throws {
         let suiteName = "ManagedPolicyCloudGateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeRestoredSessionCoordinator(defaults: defaults)
@@ -154,7 +154,7 @@ struct ManagedPolicyCloudGateTests {
 
     @Test func cloudReadsAndInteractiveOpensUseBoundedSingleAttempts() async throws {
         let suiteName = "ManagedPolicyCloudGateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeRestoredSessionCoordinator(defaults: defaults)
@@ -202,7 +202,7 @@ struct ManagedPolicyCloudGateTests {
 
     @Test func coderouterClaudeImportsAreSharedWithTheSelectedTeam() async throws {
         let suiteName = "ManagedPolicyCloudGateTests.coderouter.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let coordinator = makeRestoredSessionCoordinator(defaults: defaults)

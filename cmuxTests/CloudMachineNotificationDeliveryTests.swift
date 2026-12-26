@@ -258,7 +258,7 @@ struct CloudMachineNotificationDeliveryTests {
 
     @Test func notificationsCommandEnvironmentCarriesOrigin() async throws {
         let suiteName = "cmux-cloud-notify-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let directory = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

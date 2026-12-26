@@ -180,7 +180,7 @@ import CmuxSettings
 
     @Test func soundOverrideUsesCellAndMissingCustomFallsBackToGlobal() async throws {
         let suiteName = "cmux-tests-notification-overrides-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
 
@@ -215,7 +215,7 @@ import CmuxSettings
 
     @Test func explicitNoneOverrideDoesNotFallBack() async throws {
         let suiteName = "cmux-tests-notification-overrides-none-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
         var overrides = NotificationSoundOverrides()
@@ -237,7 +237,7 @@ import CmuxSettings
 
     @Test func defaultSoundOverrideUsesConfiguredGlobalSound() async throws {
         let suiteName = "cmux-tests-notification-overrides-default-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
 
@@ -264,7 +264,7 @@ import CmuxSettings
 
     @Test func oversizedOverrideMatrixFallsBackToGlobalSound() throws {
         let suiteName = "cmux-tests-notification-overrides-size-limit-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
 
@@ -381,7 +381,7 @@ import CmuxSettings
         try Self.writeSilentWAV(to: customURL)
 
         let suiteName = "cmux-tests-notification-overrides-disappear-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
         var overrides = NotificationSoundOverrides()
@@ -432,7 +432,7 @@ import CmuxSettings
         try Data("not audio".utf8).write(to: invalidURL)
 
         let suiteName = "cmux-tests-notification-overrides-undecodable-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("Ping", forKey: NotificationSoundSettings.key)
         var overrides = NotificationSoundOverrides()
@@ -467,7 +467,7 @@ import CmuxSettings
 
     @Test func unavailableGlobalCustomSoundRemainsSilent() async throws {
         let suiteName = "cmux-tests-notification-global-custom-missing-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(NotificationSoundOverride.customFileValue, forKey: NotificationSoundSettings.key)
         defaults.set(
@@ -887,7 +887,7 @@ private struct ActiveFocusFixture {
             try Data(#"{"data":[]}"#.utf8).write(to: assertionsFileURL)
         }
         suiteName = "cmux-tests-notification-sound-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.set(selectedSound, forKey: NotificationSoundSettings.key)
     }
 

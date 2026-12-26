@@ -141,7 +141,7 @@ struct MobileFeatureFlagsTests {
 
     private func makeDefaults() throws -> (UserDefaults, String) {
         let suiteName = "MobileFeatureFlagsTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }

@@ -14,7 +14,7 @@ import XCTest
 final class AgentSessionAutoResumeSettingsTests: XCTestCase {
     func testDefaultsKeyAndNotificationOnFlip() throws {
         let suiteName = "cmux-agent-session-auto-resume-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         XCTAssertEqual(
@@ -831,7 +831,7 @@ final class AgentSessionAutoResumeSettingsTests: XCTestCase {
 final class TerminalCopyOnSelectSettingsTests: XCTestCase {
     func testDefaultsNotificationAndGhosttyConfigMapping() throws {
         let suiteName = "cmux-terminal-copy-on-select-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         XCTAssertEqual(

@@ -69,7 +69,7 @@ import Testing
 
     @Test func dangerousPermissionBypassDefaultsOffAndPersistsOnlyWhenEnabled() {
         let suiteName = "cmux.chief.permissions.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let access = ChiefSettingsAccess(defaults: defaults)
         #expect(!access.current.dangerouslySkipPermissions)

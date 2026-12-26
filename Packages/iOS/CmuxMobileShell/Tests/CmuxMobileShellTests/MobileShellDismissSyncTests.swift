@@ -12,13 +12,13 @@ import UserNotifications
     private func makeStore(
         clearer: any DeliveredNotificationClearing,
         pendingDismissQueue: PendingNotificationDismissQueue =
-            PendingNotificationDismissQueue(defaults: UserDefaults(suiteName: "dismiss-queue-\(UUID().uuidString)")!)
+            PendingNotificationDismissQueue(defaults: UserDefaults(testSuiteName: "dismiss-queue-\(UUID().uuidString)")!)
     ) -> MobileShellComposite {
         MobileShellComposite(
             workspaces: [],
             deliveredNotificationClearer: clearer,
             pendingDismissQueue: pendingDismissQueue,
-            pairingHintDefaults: UserDefaults(suiteName: "dismiss-sync-\(UUID().uuidString)")!
+            pairingHintDefaults: UserDefaults(testSuiteName: "dismiss-sync-\(UUID().uuidString)")!
         )
     }
 
@@ -58,7 +58,7 @@ import UserNotifications
 
     @Test func dismissWithoutChannelParksIDsInDurableOutbox() async {
         let queue = PendingNotificationDismissQueue(
-            defaults: UserDefaults(suiteName: "dismiss-queue-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "dismiss-queue-\(UUID().uuidString)")!
         )
         let store = makeStore(
             clearer: RecordingDeliveredNotificationClearer(),
@@ -78,7 +78,7 @@ import UserNotifications
 
     @Test func dismissWithNoUsableIDsLeavesOutboxEmpty() async {
         let queue = PendingNotificationDismissQueue(
-            defaults: UserDefaults(suiteName: "dismiss-queue-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "dismiss-queue-\(UUID().uuidString)")!
         )
         let store = makeStore(
             clearer: RecordingDeliveredNotificationClearer(),
@@ -143,7 +143,7 @@ import UserNotifications
         let foregroundRouter = RoutingHostRouter()
         let secondaryRouter = RoutingHostRouter()
         let queue = PendingNotificationDismissQueue(
-            defaults: UserDefaults(suiteName: "dismiss-queue-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "dismiss-queue-\(UUID().uuidString)")!
         )
         let store = try await makeRoutingConnectedStore(
             router: foregroundRouter,

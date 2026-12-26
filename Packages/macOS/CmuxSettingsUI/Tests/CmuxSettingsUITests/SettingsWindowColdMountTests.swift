@@ -39,7 +39,7 @@ import Testing
         // the instance handed to the store actor cannot be reused here.
         let runtime = SettingsRuntime(
             catalog: SettingCatalog(),
-            userDefaultsStore: UserDefaultsSettingsStore(defaults: UserDefaults(suiteName: suiteName)!),
+            userDefaultsStore: UserDefaultsSettingsStore(defaults: UserDefaults(testSuiteName: suiteName)!),
             jsonStore: JSONConfigStore(
                 fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
             ),
@@ -48,7 +48,7 @@ import Testing
             ),
             errorLog: SettingsErrorLog()
         )
-        return Fixture(runtime: runtime, defaults: UserDefaults(suiteName: suiteName)!)
+        return Fixture(runtime: runtime, defaults: UserDefaults(testSuiteName: suiteName)!)
     }
 
     static func makeMountModel(initial: SettingsSectionID = .account) -> SettingsSectionMountModel {

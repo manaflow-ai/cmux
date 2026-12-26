@@ -46,7 +46,7 @@ struct BrowserExternalURLPolicyTests {
 
     @Test func stringAndArrayDefaultsValuesResolveToTheSameRules() throws {
         let suiteName = "BrowserExternalURLPolicyTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(
@@ -68,7 +68,7 @@ struct BrowserExternalURLPolicyTests {
 
     @Test func settingsStoreReadsLegacyArrayForTheEditor() async throws {
         let suiteName = "BrowserExternalURLPolicyTests.migration.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(
             [" example.com ", "# ignored", "other.test"],
@@ -78,12 +78,12 @@ struct BrowserExternalURLPolicyTests {
         // Pass a separate suite handle into the actor. The original handle
         // remains local to this test, avoiding a Swift 6 sending-risk when we
         // inspect and mutate it after the actor is initialized.
-        let storeDefaults = try #require(UserDefaults(suiteName: suiteName))
+        let storeDefaults = try #require(UserDefaults(testSuiteName: suiteName))
         let store = UserDefaultsSettingsStore(defaults: storeDefaults)
         let key = SettingCatalog().browser.urlsToAlwaysOpenExternally
         #expect(await store.value(for: key) == "example.com\nother.test")
 
-        let updatedDefaults = try #require(UserDefaults(suiteName: suiteName))
+        let updatedDefaults = try #require(UserDefaults(testSuiteName: suiteName))
         #expect(updatedDefaults.object(forKey: key.userDefaultsKey) as? [String] == [" example.com ", "# ignored", "other.test"])
         updatedDefaults.set(["third.test"], forKey: key.userDefaultsKey)
         #expect(await store.value(for: key) == "third.test")

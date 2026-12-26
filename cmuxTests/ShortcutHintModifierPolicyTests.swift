@@ -61,7 +61,7 @@ struct ShortcutHintModifierHoldPolicyTests {
 
     private func withDefaultsSuite(_ body: (UserDefaults) throws -> Void) throws {
         let suiteName = "ShortcutHintModifierHoldPolicyTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         try body(defaults)

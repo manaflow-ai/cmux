@@ -120,7 +120,7 @@ struct SidebarWorkspaceContextMenuTargetAggregateTests {
         let anchorWorkspaceId = disconnectedWorkspaceId
         let singleWorkspaceId = UUID()
         let suiteName = "SidebarWorkspaceContextMenuTargetAggregateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = SidebarTabItemSettingsSnapshot(defaults: defaults)
         let rows = [

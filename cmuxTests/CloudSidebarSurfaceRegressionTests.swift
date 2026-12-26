@@ -31,7 +31,7 @@ struct CloudSidebarSurfaceRegressionTests {
         workspace.updatePanelGitBranch(panelId: panelID, branch: "local-only", isDirty: true)
         #expect(workspace.sidebarGitBranchesInDisplayOrder(orderedPanelIds: [panelID]).isEmpty)
         #expect(workspace.sidebarPullRequestsInDisplayOrder(orderedPanelIds: [panelID]).isEmpty)
-        let defaults = try #require(UserDefaults(suiteName: "cloud-sidebar-\(UUID())"))
+        let defaults = try #require(UserDefaults(testSuiteName: "cloud-sidebar-\(UUID())"))
         let snapshot = SidebarWorkspaceSnapshotFactory(
             workspace: workspace, settings: SidebarTabItemSettingsSnapshot(defaults: defaults), showsAgentActivity: false
         ).makeSnapshot()

@@ -10,7 +10,7 @@ final class MobileMacUpdateHintDismissalStoreTests {
 
     init() {
         suiteName = "mac-update-hint-dismissal-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
+        defaults = UserDefaults(testSuiteName: suiteName)!
         store = MobileMacUpdateHintDismissalStore(defaults: defaults)
     }
 

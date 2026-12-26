@@ -14,7 +14,7 @@ struct TerminalCopyOnSelectManagedConfigLayeringTests {
     @Test(arguments: ["true", "false", "clipboard"])
     func disabledManagedSettingsPreserveDocumentedGhosttyCopyOnSelectValues(_ ghosttyValue: String) throws {
         let suiteName = "cmux-terminal-copy-on-select-layering-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(false, forKey: TerminalCopyOnSelectSettings.copyOnSelectKey)
@@ -33,7 +33,7 @@ struct TerminalCopyOnSelectManagedConfigLayeringTests {
     @Test
     func unsetManagedSettingsPreserveDocumentedGhosttyCopyOnSelectValues() throws {
         let suiteName = "cmux-terminal-copy-on-select-unset-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(
@@ -59,7 +59,7 @@ struct TerminalCopyOnSelectManagedConfigLayeringTests {
     @Test
     func enabledManagedSettingsRequestSystemClipboardCopyOnSelect() throws {
         let suiteName = "cmux-terminal-copy-on-select-enabled-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(true, forKey: TerminalCopyOnSelectSettings.copyOnSelectKey)
@@ -80,7 +80,7 @@ struct TerminalCopyOnSelectManagedConfigLayeringTests {
     @Test
     func managedSettingsDoNotClobberOtherClipboardAndSelectionSettings() throws {
         let suiteName = "cmux-terminal-copy-on-select-neighbors-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(false, forKey: TerminalCopyOnSelectSettings.copyOnSelectKey)
@@ -115,7 +115,7 @@ struct TerminalCopyOnSelectManagedConfigLayeringTests {
     @Test
     func managedSettingsSetGhosttyTerminalIdentity() throws {
         let suiteName = "cmux-terminal-term-identity-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let managedConfig = TerminalManagedGhosttySettings.ghosttyConfigContents(

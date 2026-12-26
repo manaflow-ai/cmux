@@ -13,7 +13,7 @@ import Testing
 struct CloudWorkspaceDestinationTests {
     @Test func receiptReplacesSelectedPlaceholder() throws {
         let suite = "cloud-destination-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let manager = makeManager(defaults: defaults)
         let placeholder = manager.addWorkspace(autoWelcomeIfNeeded: false)
@@ -32,7 +32,7 @@ struct CloudWorkspaceDestinationTests {
 
     @Test func receiptGroupsOnlyItsOwnWorkspace() throws {
         let suite = "cloud-destination-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let manager = makeManager(defaults: defaults)
         let groupID = try #require(manager.createWorkspaceGroup(name: "Cloud"))
@@ -52,7 +52,7 @@ struct CloudWorkspaceDestinationTests {
 
     @Test func unknownReceiptDoesNotClosePlaceholder() throws {
         let suite = "cloud-destination-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let manager = makeManager(defaults: defaults)
         let placeholder = manager.addWorkspace(autoWelcomeIfNeeded: false)
@@ -76,7 +76,7 @@ struct CloudWorkspaceDestinationTests {
             if let previousCloudEnabled { standardDefaults.set(previousCloudEnabled, forKey: RightSidebarBetaFeatureSettings.cloudMachinesEnabledKey) }
             else { standardDefaults.removeObject(forKey: RightSidebarBetaFeatureSettings.cloudMachinesEnabledKey) }
         }
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let manager = makeManager(defaults: defaults)
         let groupID = try #require(manager.createWorkspaceGroup(name: "Cloud"))

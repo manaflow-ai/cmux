@@ -69,7 +69,7 @@ struct TextBoxSubmitActionMemoryTests {
 
     private func makeIsolatedDefaults() throws -> UserDefaults {
         let suiteName = "TextBoxSubmitActionMemoryTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

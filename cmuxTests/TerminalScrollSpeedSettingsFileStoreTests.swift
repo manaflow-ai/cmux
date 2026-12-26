@@ -43,7 +43,7 @@ struct TerminalScrollSpeedSettingsFileStoreTests {
         // Keep the import separate from the running app's managed defaults and
         // observers, which can restore their own settings during these writes.
         let suiteName = "cmux-terminal-scroll-speed-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let directoryURL = try makeTemporaryDirectory()

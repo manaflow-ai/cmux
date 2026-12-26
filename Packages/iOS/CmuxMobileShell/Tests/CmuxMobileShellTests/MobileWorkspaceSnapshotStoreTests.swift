@@ -7,7 +7,7 @@ import Testing
 struct MobileWorkspaceSnapshotStoreTests {
     @Test
     func snapshotsRoundTripWithoutAuthorityOrTerminalOutput() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests.\(UUID().uuidString)")!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let pairing = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         var workspace = MobileWorkspacePreview(
@@ -44,7 +44,7 @@ struct MobileWorkspaceSnapshotStoreTests {
 
     @Test
     func loadAllReturnsOnlyTheCurrentAccountAndTeamScope() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests." + UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests." + UUID().uuidString)!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let nightly = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         let stable = MacPairingKey(macDeviceID: "mac-a", instanceTag: "stable")
@@ -77,7 +77,7 @@ struct MobileWorkspaceSnapshotStoreTests {
 
     @Test
     func authoritativeEmptyListRemovesThePreviousPreview() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests." + UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests." + UUID().uuidString)!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let pairing = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         let workspace = MobileWorkspacePreview(
@@ -110,7 +110,7 @@ struct MobileWorkspaceSnapshotStoreTests {
 
     @Test
     func authoritativeEmptyGroupsRemainAuthoritativeAfterRestore() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests." + UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests." + UUID().uuidString)!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let pairing = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         let state = MacWorkspaceState(
@@ -129,7 +129,7 @@ struct MobileWorkspaceSnapshotStoreTests {
 
     @Test
     func malformedSnapshotsAreRemovedWhenTheStoreIsTouched() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests." + UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests." + UUID().uuidString)!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let pairing = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         let state = MacWorkspaceState(
@@ -149,7 +149,7 @@ struct MobileWorkspaceSnapshotStoreTests {
 
     @Test
     func expiredSnapshotsAreRemovedWhenTheStoreIsTouched() async {
-        let defaults = UserDefaults(suiteName: "cmux.snapshot-tests." + UUID().uuidString)!
+        let defaults = UserDefaults(testSuiteName: "cmux.snapshot-tests." + UUID().uuidString)!
         let store = MobileWorkspaceSnapshotStore(defaults: defaults)
         let pairing = MacPairingKey(macDeviceID: "mac-a", instanceTag: "nightly")
         let state = MacWorkspaceState(

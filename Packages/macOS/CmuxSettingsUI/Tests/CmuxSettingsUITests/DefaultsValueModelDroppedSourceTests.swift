@@ -10,7 +10,7 @@ import Testing
 
     @Test func sourcedObservationWithDroppedLocalSourcesPreservesNewerPendingWrite() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-dropped-source-carry")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-dropped-source-carry")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()

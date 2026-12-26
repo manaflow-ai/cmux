@@ -8,7 +8,7 @@ struct PairedMacBackupMigrationTests {
     @Test func migrationPinsServerVerifiedTeamAfterDefaultTeamRead() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let legacy = PairedMacBackupRecord(
             macDeviceID: "legacy-mac",
@@ -75,7 +75,7 @@ struct PairedMacBackupMigrationTests {
     @Test func emptyV3CollectionAdoptsOneExplicitLegacyCollection() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let record = PairedMacBackupRecord(
             macDeviceID: "legacy-mac",
@@ -131,7 +131,7 @@ struct PairedMacBackupMigrationTests {
     @Test func partiallyPopulatedV3CollectionReconcilesMissingLegacyRecords() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let current = PairedMacBackupRecord(
             macDeviceID: "current-mac",
@@ -192,7 +192,7 @@ struct PairedMacBackupMigrationTests {
     @Test func currentTombstonePreventsLegacyRecordResurrection() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let legacy = PairedMacBackupRecord(
             macDeviceID: "forgotten-mac",
@@ -249,7 +249,7 @@ struct PairedMacBackupMigrationTests {
     @Test func currentGlobalTombstonePreventsTaggedLegacyRecordResurrection() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let legacy = PairedMacBackupRecord(
             macDeviceID: "forgotten-mac",
@@ -299,7 +299,7 @@ struct PairedMacBackupMigrationTests {
     @Test func currentTaggedRecordPreventsLegacyGlobalTombstoneDeletingIt() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let current = PairedMacBackupRecord(
             macDeviceID: "repaired-mac",
@@ -349,7 +349,7 @@ struct PairedMacBackupMigrationTests {
     @Test func siblingTaggedLegacyTombstoneIsMigrated() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let current = PairedMacBackupRecord(
             macDeviceID: "repaired-mac",
@@ -408,7 +408,7 @@ struct PairedMacBackupMigrationTests {
     @Test func legacyTombstoneMigratesAndRejectsLaterStaleUpsert() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let stale = PairedMacBackupRecord(
             macDeviceID: "forgotten-mac",
@@ -496,7 +496,7 @@ struct PairedMacBackupMigrationTests {
     @Test func currentV3RecordWinsConflictingLegacyTombstone() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let current = PairedMacBackupRecord(
             macDeviceID: "repaired-mac",
@@ -553,7 +553,7 @@ struct PairedMacBackupMigrationTests {
     @Test func legacyFetchFailureRemainsRetryable() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let current = PairedMacBackupRecord(
             macDeviceID: "current-mac",
@@ -607,7 +607,7 @@ struct PairedMacBackupMigrationTests {
     @Test func revisionConflictReturnsCurrentSnapshotAndRemainsRetryable() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let pairingID = MobilePairedMac.pairingID(
             macDeviceID: "repaired-mac",
@@ -680,7 +680,7 @@ struct PairedMacBackupMigrationTests {
     @Test func legacyAdoptionUsesOneConditionalBatchPerFetch() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let tombstones = (0 ..< 201).map { "forgotten-\($0):nightly" }
         let empty = try JSONEncoder().encode(
@@ -749,7 +749,7 @@ struct PairedMacBackupMigrationTests {
     @Test func legacyMigrationCapsUploadsPerFetch() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let tombstones = (0 ..< 401).map { "forgotten-\($0)" }
         let empty = try JSONEncoder().encode(
@@ -803,7 +803,7 @@ struct PairedMacBackupMigrationTests {
     @Test func legacyUpdatesRemainReconciledAfterInitialMigration() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let clock = PairedMacMigrationClock()
         let first = PairedMacBackupRecord(
@@ -899,7 +899,7 @@ struct PairedMacBackupMigrationTests {
     @Test func migrationCompletionDoesNotCrossAccountsWithoutExpectedUserID() async throws {
         let defaultsSuite = "paired-mac-migration-\(UUID().uuidString)"
         let migrationDefaults = try #require(
-            UserDefaults(suiteName: defaultsSuite)
+            UserDefaults(testSuiteName: defaultsSuite)
         )
         let user = MigrationUserProbe(value: "user-a")
         let empty = Data(

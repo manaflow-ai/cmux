@@ -18,7 +18,7 @@ struct WorkspaceRecoveryTests {
         suiteName: String
     ) {
         let suiteName = "WorkspaceCustomizationStore.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return (
             WorkspaceCustomizationStore(

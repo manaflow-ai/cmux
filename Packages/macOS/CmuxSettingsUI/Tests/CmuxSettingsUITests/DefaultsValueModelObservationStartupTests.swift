@@ -11,7 +11,7 @@ struct DefaultsValueModelObservationStartupTests {
 
     @Test func startObservingIncludesPendingWritesCreatedBeforeStreamCreation() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-startup-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-startup-\(UUID().uuidString)")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let capture = DefaultsValueModelSourceCapture()

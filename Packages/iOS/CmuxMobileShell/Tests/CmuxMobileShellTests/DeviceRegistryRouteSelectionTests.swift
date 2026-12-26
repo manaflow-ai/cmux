@@ -313,7 +313,7 @@ import Testing
 
     @Test func deviceIdentityPersistsAcrossLookups() {
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore()
 
@@ -337,7 +337,7 @@ import Testing
         // TWO phones the old device id and one (user, device, tag) binding
         // slot to fight over. Without continuity evidence, mint fresh.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let migratedMirror = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(migratedMirror, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -364,7 +364,7 @@ import Testing
         // advertises an invalid opaque device id and the corrupt item is never
         // overwritten.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore(seed: "   ")
 
@@ -386,7 +386,7 @@ import Testing
         // on every reconnect. A fresh id must be minted and persisted, and the
         // mirror re-pointed at it under THIS device's witness.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let migratedMirror = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(migratedMirror, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -421,7 +421,7 @@ import Testing
         // this device's witness is recorded so a future restore of this
         // backup onto another phone IS detectable.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(legacy, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -448,7 +448,7 @@ import Testing
         // fresh instead of cloning the old phone's `(user, device, tag)`
         // identity.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(legacy, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -469,7 +469,7 @@ import Testing
         // belongs here and is adopted rather than replaced — no evidence probe
         // is consulted (an unavailable probe must not block the proven case).
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let mirrored = "mirrored-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(mirrored, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -493,7 +493,7 @@ import Testing
         // recorded witness belongs to the OTHER phone. The witness verdict must
         // win — adopting here would give two phones one binding slot.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let foreign = "restored-foreign-id-\(UUID().uuidString.lowercased())"
         defaults.set(foreign, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -514,7 +514,7 @@ import Testing
     @Test func deviceIdentitySurvivesUserDefaultsWipe() {
         // Reinstall proxy: Keychain retains the id, UserDefaults is empty.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let kept = "kept-device-id-\(UUID().uuidString.lowercased())"
         let store = InMemoryDeviceIdentityStore(seed: kept)
@@ -535,7 +535,7 @@ import Testing
         // backup's mirror must not be trusted just because the Keychain is
         // locked.)
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let mirrored = "mirrored-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(mirrored, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -557,7 +557,7 @@ import Testing
         // id WITHOUT persisting it, so the next unlocked launch mints the durable
         // id rather than freezing this throwaway value.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore(unavailable: true)
 
@@ -580,7 +580,7 @@ import Testing
         // must defer and retry until the Keychain confirms persistence,
         // regardless of any mirror value sitting in UserDefaults.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             "legacy-device-id-\(UUID().uuidString.lowercased())",
@@ -598,7 +598,7 @@ import Testing
     @Test func deviceIdentityKeychainWinsOverUserDefaults() {
         // If both stores hold a value, the Keychain (authoritative) one wins.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("stale-userdefaults-id", forKey: "cmux.deviceRegistry.iosDeviceID")
         let store = InMemoryDeviceIdentityStore(seed: "authoritative-keychain-id")
@@ -615,7 +615,7 @@ import Testing
         // simulator-specific authoritative store must return it directly
         // instead of treating it as a backup-restorable migration mirror.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let seeded = "simulator-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(seeded, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -633,7 +633,7 @@ import Testing
 
     @Test func simulatorSeedIsAdoptedIntoTheDurableDefaultsStore() {
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let seeded = "simulator-device-id-\(UUID().uuidString.lowercased())"
         let firstLaunch = SimulatorDeviceIdentityStore(
@@ -649,7 +649,7 @@ import Testing
 
     @Test func blankSimulatorSeedMintsOnceAndSurvivesRelaunch() {
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let firstLaunch = SimulatorDeviceIdentityStore(
             defaults: defaults,
@@ -671,7 +671,7 @@ import Testing
 
     @Test func durableDeviceIDMintsAndPersistsOnFreshInstall() {
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore()
 
@@ -689,7 +689,7 @@ import Testing
         // CONTINUING install: the established id is still durable (it is the id
         // the existing binding uses), so return it.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let mirrored = "mirrored-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(mirrored, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -711,7 +711,7 @@ import Testing
         // install's binding. Defer instead — the next unlocked launch resolves
         // through the authoritative path.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let mirrored = "mirrored-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(mirrored, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -728,7 +728,7 @@ import Testing
         // the caller defers registering a binding instead of minting a throwaway
         // id that would strand the retained (user, device, tag) slot.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore(unavailable: true)
 
@@ -744,7 +744,7 @@ import Testing
         // mirror it (only reinstall-volatile UserDefaults would hold it, so a
         // reinstall would mint a different id and strand the binding).
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore(writeAlwaysFails: true)
 
@@ -760,7 +760,7 @@ import Testing
         // defer registration and remove the unsafe mirror instead of cloning
         // another phone's identity.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(legacy, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -783,7 +783,7 @@ import Testing
         // target a new (user, device, tag) slot while the surviving endpoint
         // identity still owns the old one (endpoint_already_bound, iroh dead).
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(legacy, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -803,7 +803,7 @@ import Testing
         // inside the backup, but the ThisDeviceOnly endpoint identity did not.
         // Adopting the mirror would make two phones share one slot; mint fresh.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let foreign = "restored-foreign-id-\(UUID().uuidString.lowercased())"
         defaults.set(foreign, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -822,7 +822,7 @@ import Testing
         // from restore. Minting would rotate an upgrading device's identity, so
         // fail closed and let the caller retry after first unlock.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let legacy = "legacy-device-id-\(UUID().uuidString.lowercased())"
         defaults.set(legacy, forKey: "cmux.deviceRegistry.iosDeviceID")
@@ -841,7 +841,7 @@ import Testing
         // No mirror at all: evidence is irrelevant; a fresh install mints even
         // if a stale endpoint-identity item lingers from a previous install.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = InMemoryDeviceIdentityStore()
 
@@ -864,7 +864,7 @@ import Testing
         // (mint path) but returns a concurrent winner from createOrAdopt; the
         // resolver must return the winner, not its own freshly minted candidate.
         let suite = "test.deviceRegistry.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let winner = "winner-device-id-\(UUID().uuidString.lowercased())"
         let store = ConcurrentCreateWinnerStore(winner: winner)

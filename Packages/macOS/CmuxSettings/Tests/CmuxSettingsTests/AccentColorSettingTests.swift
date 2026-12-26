@@ -6,7 +6,7 @@ import Testing
 struct AccentColorSettingTests {
     @Test func catalogKeyStoresTheModeTheResolverReads() throws {
         let suite = "AccentColorSettingTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = AppCatalogSection().accentColor
 

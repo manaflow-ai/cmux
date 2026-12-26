@@ -95,7 +95,7 @@ final class CloudDirectoryTestFixture {
 
     func sidebar() throws -> SidebarWorkspaceSnapshotBuilder.Snapshot {
         let name = "cloud-cwd-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         return SidebarWorkspaceSnapshotFactory(
             workspace: workspace,

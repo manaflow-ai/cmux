@@ -16,7 +16,7 @@ struct KeyboardShortcutSettingsFileStoreNoOpPersistenceTests {
     @Test
     func preservesSemanticallyEqualLegacyPersistenceWithoutUserDefaultsWrites() async throws {
         let defaultsSuiteName = "KeyboardShortcutSettingsFileStoreNoOpPersistenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.removePersistentDomain(forName: defaultsSuiteName)
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
 
@@ -95,7 +95,7 @@ struct KeyboardShortcutSettingsFileStoreNoOpPersistenceTests {
     @Test
     func languageResetRemovesOverrideFromInjectedDefaultsSuite() throws {
         let defaultsSuiteName = "KeyboardShortcutSettingsFileStoreLanguageTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.removePersistentDomain(forName: defaultsSuiteName)
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
 

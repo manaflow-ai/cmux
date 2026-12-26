@@ -14,7 +14,7 @@ struct GhosttyAppearanceAuthorityTests {
     @Test(arguments: [false, true])
     func stalePaneCannotReverseSystemThemeTransition(toDark: Bool) throws {
         let suite = "GhosttyAppearanceAuthorityTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("system", forKey: AppearanceSettings.appearanceModeKey)
         defaults.set(toDark ? "Light" : "Dark", forKey: "AppleInterfaceStyle")
@@ -74,7 +74,7 @@ struct GhosttyAppearanceAuthorityTests {
     @Test(arguments: ["light", "dark"])
     func explicitAppModeStillWins(mode: String) throws {
         let suite = "GhosttyAppearanceAuthorityTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(mode, forKey: AppearanceSettings.appearanceModeKey)
         let opposite = NSAppearance(named: mode == "light" ? .darkAqua : .aqua)
@@ -93,7 +93,7 @@ struct GhosttyAppearanceAuthorityTests {
     @Test
     func fixedGhosttyThemeIsPreservedWhenAppBecomesLight() throws {
         let suite = "GhosttyAppearanceAuthorityTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("system", forKey: AppearanceSettings.appearanceModeKey)
         let theme = FileManager.default.temporaryDirectory
@@ -119,7 +119,7 @@ struct GhosttyAppearanceAuthorityTests {
     @Test(arguments: [false, true])
     func passedAppearanceRemainsFallbackWhenAppAppearanceIsUnavailable(launched: Bool) throws {
         let suite = "GhosttyAppearanceAuthorityTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("system", forKey: AppearanceSettings.appearanceModeKey)
         defaults.set("Dark", forKey: "AppleInterfaceStyle")

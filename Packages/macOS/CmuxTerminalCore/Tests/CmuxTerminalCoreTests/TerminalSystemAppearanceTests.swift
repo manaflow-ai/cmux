@@ -13,7 +13,7 @@ import Testing
 
     @Test func currentReadsDirectInterfaceStyleValue() {
         let suiteName = "TerminalSystemAppearanceTests.direct.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("Dark", forKey: TerminalSystemAppearance.appleInterfaceStyleKey)
@@ -22,7 +22,7 @@ import Testing
 
     @Test func currentReadsLightInterfaceStyleAsNotDark() {
         let suiteName = "TerminalSystemAppearanceTests.light.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // A direct non-"Dark" value takes precedence over the global-domain
@@ -88,7 +88,7 @@ import Testing
 
     @Test func currentReadsPersistedModeFromDefaults() {
         let suiteName = "TerminalColorSchemePreference.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("light", forKey: TerminalColorSchemePreference.appearanceModeDefaultsKey)
@@ -104,7 +104,7 @@ import Testing
 @Suite struct GhosttySplitThemePreferenceTests {
     @Test func storedDarkModeSelectsDarkSplitTheme() {
         let suiteName = "GhosttySplitThemePreferenceTests.storedDark.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("dark", forKey: TerminalColorSchemePreference.appearanceModeDefaultsKey)
@@ -124,7 +124,7 @@ import Testing
 
     @Test func storedLightModeSelectsLightSplitTheme() {
         let suiteName = "GhosttySplitThemePreferenceTests.storedLight.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("light", forKey: TerminalColorSchemePreference.appearanceModeDefaultsKey)
@@ -144,7 +144,7 @@ import Testing
 
     @Test func systemLightModeSelectsLightSplitTheme() {
         let suiteName = "GhosttySplitThemePreferenceTests.systemLight.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("system", forKey: TerminalColorSchemePreference.appearanceModeDefaultsKey)
@@ -165,7 +165,7 @@ import Testing
 
     @Test func systemDarkModeSelectsDarkSplitTheme() {
         let suiteName = "GhosttySplitThemePreferenceTests.systemDark.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("system", forKey: TerminalColorSchemePreference.appearanceModeDefaultsKey)

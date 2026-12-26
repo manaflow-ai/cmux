@@ -130,7 +130,7 @@ struct SettingsFileIntegerRangeTests {
         let defaults: UserDefaults
 
         init() throws {
-            defaults = try #require(UserDefaults(suiteName: suiteName))
+            defaults = try #require(UserDefaults(testSuiteName: suiteName))
             directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent(suiteName, isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

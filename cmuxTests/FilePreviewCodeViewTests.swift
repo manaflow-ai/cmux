@@ -433,7 +433,7 @@ struct FilePreviewCodeViewTests {
     @Test("File editor runtime metadata mirrors the shared catalog")
     func fileEditorMetadataMirrorsCatalog() throws {
         let suiteName = "cmux-file-editor-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.set(false, forKey: "fileEditor.syntaxHighlighting")
         defaults.set(7, forKey: "fileEditor.tabWidth")
         let settings = FilePreviewEditorSettings(defaults: defaults)

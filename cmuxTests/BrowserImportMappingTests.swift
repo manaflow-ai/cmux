@@ -175,7 +175,7 @@ final class BrowserImportMappingTests: XCTestCase {
 
     func testBrowserImportHintSettingsDefaultToToolbarChip() throws {
         let suiteName = "BrowserImportHintDefaults-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -221,7 +221,7 @@ final class BrowserImportMappingTests: XCTestCase {
     @MainActor
     func testRealizePlanCreatesMissingDestinationProfilesOnlyWhenRequested() throws {
         let suiteName = "BrowserImportMappingTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -251,7 +251,7 @@ final class BrowserImportMappingTests: XCTestCase {
     @MainActor
     func testRealizePlanReusesExistingProfileInsteadOfCreatingDuplicate() throws {
         let suiteName = "BrowserImportMappingTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

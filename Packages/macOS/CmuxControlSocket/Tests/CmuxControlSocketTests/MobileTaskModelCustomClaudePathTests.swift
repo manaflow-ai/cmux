@@ -123,7 +123,7 @@ struct MobileTaskModelCustomClaudePathTests {
         let second = try fixture.executable(named: "Claude two", modelID: "second-model")
         _ = try fixture.executable(named: "claude", modelID: "path-model")
         let suite = "cmux-task-models-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AgentIntegrationSettingsStore(defaults: defaults)
         let key = IntegrationsCatalogSection().claudeCodeCustomClaudePath

@@ -21,7 +21,7 @@ struct SurfaceResumeExitedAgentLivenessTests {
         defer { try? fileManager.removeItem(at: root) }
 
         let defaultsName = "cmux-exited-agent-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -89,7 +89,7 @@ struct SurfaceResumeExitedAgentLivenessTests {
         defer { try? fileManager.removeItem(at: root) }
 
         let defaultsName = "cmux-newer-agent-binding-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -152,7 +152,7 @@ struct SurfaceResumeExitedAgentLivenessTests {
         defer { try? fileManager.removeItem(at: root) }
 
         let defaultsName = "cmux-live-runtime-agent-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -259,7 +259,7 @@ struct SurfaceResumeExitedAgentLivenessTests {
         defer { try? fileManager.removeItem(at: root) }
 
         let defaultsName = "cmux-cached-running-agent-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

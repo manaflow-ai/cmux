@@ -6,7 +6,7 @@ import Testing
 @Suite struct UserDefaultsAnalyticsConsentProviderTests {
     @Test func defaultsOnAndTracksLiveChanges() throws {
         let suiteName = "cmux.analytics-consent.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let consent = UserDefaultsAnalyticsConsentProvider(defaults: defaults)

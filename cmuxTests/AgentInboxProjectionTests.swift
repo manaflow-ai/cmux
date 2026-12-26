@@ -219,7 +219,7 @@ func agentInboxReplySubmissionGateIsIdempotent() {
 @Test("finished-turn read state survives a new inbox view")
 func agentInboxFinishedTurnReadStatePersists() throws {
     let suiteName = "AgentInboxProjectionTests.finished-turn-read-state"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    let defaults = try #require(UserDefaults(testSuiteName: suiteName))
     defaults.removePersistentDomain(forName: suiteName)
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let store = AgentInboxReadStateStore(defaults: defaults)
@@ -231,7 +231,7 @@ func agentInboxFinishedTurnReadStatePersists() throws {
 @Test("finished-turn read state prunes old entries")
 func agentInboxFinishedTurnReadStateIsBounded() throws {
     let suiteName = "AgentInboxProjectionTests.finished-turn-read-state-cap"
-    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    let defaults = try #require(UserDefaults(testSuiteName: suiteName))
     defaults.removePersistentDomain(forName: suiteName)
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let store = AgentInboxReadStateStore(defaults: defaults)
@@ -251,7 +251,7 @@ func agentInboxFinishedTurnReadStateIsBounded() throws {
     @Test("legacy finished-turn read state is pruned when loaded")
     func agentInboxFinishedTurnReadStatePrunesLegacyEntries() throws {
         let suiteName = "AgentInboxProjectionTests.finished-turn-read-state-legacy"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let ids = (0..<(AgentInboxReadStateStore.maxFinishedTurnIDs + 10)).map { "stop:legacy-\($0)" }

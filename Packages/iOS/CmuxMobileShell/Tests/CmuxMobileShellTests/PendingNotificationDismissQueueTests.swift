@@ -5,7 +5,7 @@ import Testing
 @MainActor
 @Suite struct PendingNotificationDismissQueueTests {
     private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "dismiss-queue-\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "dismiss-queue-\(UUID().uuidString)")!
     }
 
     @Test func enqueueTrimsAndDropsBlankIDs() {

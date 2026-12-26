@@ -6,7 +6,7 @@ import Testing
 @Suite struct MobileHapticFeedbackTests {
     private func makeDefaults(_ name: String) throws -> UserDefaults {
         let suiteName = "MobileHapticFeedbackTests.\(name).\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
     }

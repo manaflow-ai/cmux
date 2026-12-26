@@ -133,7 +133,7 @@ struct BrowserURLAllowlistPolicyTests {
 
     @Test func allowKeysResolveFromTheForcedPreferenceSuite() throws {
         let suiteName = "BrowserURLAllowlistPolicyTests.allowKeys.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(["internal.example.com"], forKey: "forced.\(BrowserURLAllowlistPolicy.managedDefaultsKey)")
         defaults.set(false, forKey: "forced.\(ManagedDevicePolicyKey.browserAllowLocalhost.rawValue)")
@@ -177,7 +177,7 @@ struct BrowserURLAllowlistPolicyTests {
         #expect(BrowserURLAllowlistPolicy.defaultPatterns.contains("127.0.0.1"))
         #expect(BrowserCatalogSection().urlAllowlist.defaultValue == BrowserURLAllowlistPolicy.defaultAllowlistText)
         let suiteName = "BrowserURLAllowlistPolicyTests.defaults.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil)
 
@@ -216,7 +216,7 @@ struct BrowserURLAllowlistPolicyTests {
 
     @Test func userDefaultsStringAndArrayValuesResolveToTheSameRules() throws {
         let suiteName = "BrowserURLAllowlistPolicyTests.userDefaults.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set("localhost\nhttps://git.example.com", forKey: BrowserURLAllowlistPolicy.userDefaultsKey)
@@ -247,7 +247,7 @@ struct BrowserURLAllowlistPolicyTests {
 
     @Test func anExplicitlyEmptyUserValueStillClearsTheOptionalRestriction() throws {
         let suiteName = "BrowserURLAllowlistPolicyTests.emptyUser.(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let resolver = ManagedDevicePolicy(defaults: defaults, releaseDomainDefaults: nil)
 
@@ -271,8 +271,8 @@ struct BrowserURLAllowlistPolicyTests {
     @Test func forcedValueWinsOverUserValueAndReleaseFallback() throws {
         let appSuiteName = "BrowserURLAllowlistPolicyTests.app.\(UUID().uuidString)"
         let releaseSuiteName = "BrowserURLAllowlistPolicyTests.release.\(UUID().uuidString)"
-        let appDefaults = try #require(UserDefaults(suiteName: appSuiteName))
-        let releaseDefaults = try #require(UserDefaults(suiteName: releaseSuiteName))
+        let appDefaults = try #require(UserDefaults(testSuiteName: appSuiteName))
+        let releaseDefaults = try #require(UserDefaults(testSuiteName: releaseSuiteName))
         defer {
             appDefaults.removePersistentDomain(forName: appSuiteName)
             releaseDefaults.removePersistentDomain(forName: releaseSuiteName)
@@ -300,7 +300,7 @@ struct BrowserURLAllowlistPolicyTests {
 
     @Test func aForcedUserKeyIsAlsoManagedAndWins() throws {
         let suiteName = "BrowserURLAllowlistPolicyTests.forcedUser.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(["forced.example"], forKey: "forced.\(BrowserURLAllowlistPolicy.userDefaultsKey)")
         defaults.set(["user.example"], forKey: BrowserURLAllowlistPolicy.userDefaultsKey)

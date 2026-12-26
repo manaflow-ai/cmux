@@ -84,7 +84,7 @@ struct ClaudeBackgroundSessionRestoreTests {
         )
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         let defaultsName = "cmux-claude-bg-restore-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         // Stands in for the daemon's `claude bg-spare` process.
         let daemonProcess = Process()

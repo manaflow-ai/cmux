@@ -229,7 +229,7 @@ struct SidebarProviderMenuRegressionTests {
     @Test
     func legacyDottedSelectionKeyMigratesToFlatKey() throws {
         let suiteName = "SidebarProviderMenuRegressionTests.legacyKey.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         // The on-disk key builds before #13930 wrote.
         let legacyKey = "cmuxExtensionSidebar.providerId"

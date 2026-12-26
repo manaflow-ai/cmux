@@ -81,7 +81,7 @@ struct SidebarWorkspaceContextMenuWindowTargetsTests {
     @MainActor
     private static func rowSnapshot(workspaceId: UUID = UUID()) throws -> SidebarWorkspaceRowSnapshot {
         let suiteName = "SidebarWorkspaceContextMenuWindowTargetsTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         return SidebarWorkspaceRowSnapshot(
             workspaceId: workspaceId,

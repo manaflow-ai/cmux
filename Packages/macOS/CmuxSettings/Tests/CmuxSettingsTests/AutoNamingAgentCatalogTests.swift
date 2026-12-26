@@ -70,7 +70,7 @@ struct AutoNamingAgentCatalogTests {
 @Suite("AutoNamingStatusStore")
 struct AutoNamingStatusStoreTests {
     private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "cmux.tests.\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "cmux.tests.\(UUID().uuidString)")!
     }
 
     @Test func recordCurrentClearRoundTrip() {

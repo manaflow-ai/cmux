@@ -125,7 +125,7 @@ private func refuseConnection(to url: URL, in panel: BrowserPanel) {
 @MainActor
 private func withBrowserDiscardRestoreRetryPolicyEnabled(_ body: (UserDefaults) -> Void) {
     let suiteName = "com.cmux.BrowserDiscardedWebViewRestoreRetryTests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suiteName)!
+    let defaults = UserDefaults(testSuiteName: suiteName)!
     defaults.set(true, forKey: BrowserHiddenWebViewDiscardPolicy.enabledKey)
     defaults.set(
         BrowserHiddenWebViewDiscardPolicy.defaultHiddenDelay,

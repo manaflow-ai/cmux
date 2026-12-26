@@ -10,7 +10,7 @@ import Testing
 @Suite struct MobileMacCompatCenterTests {
     @Test func appUpgradeDoesNotReuseOlderBuildPolicy() async {
         let suiteName = "MobileMacCompatCenterTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

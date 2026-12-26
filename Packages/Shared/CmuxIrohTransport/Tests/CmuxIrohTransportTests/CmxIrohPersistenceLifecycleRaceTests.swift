@@ -7,7 +7,7 @@ struct CmxIrohPersistenceLifecycleRaceTests {
     @Test("sign-out fences a suspended relay credential write")
     func brokerRepositoryDeactivationFencesSuspendedWrite() async throws {
         let suiteName = "CmxIrohPersistenceLifecycleRaceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = TestControllableSecureCredentialStore()
         let repository = CmxIrohBrokerCredentialRepository(

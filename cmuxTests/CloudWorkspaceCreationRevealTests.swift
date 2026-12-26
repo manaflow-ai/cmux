@@ -184,7 +184,7 @@ struct CloudWorkspaceCreationRevealTests {
             context.window = window
             defer { context.window = fixture.window; withExtendedLifetime(window) {} }
             let suite = "cloud-workspace-reveal-\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(UserDefaults(testSuiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let operations = CloudWorkspaceOperationController(isAvailable: { true })
             fixture.app.cloudWorkspaceOperationController = operations
@@ -226,7 +226,7 @@ struct CloudWorkspaceCreationRevealTests {
           .exclusiveAppContext, arguments: ["resolved", "current"])
     func closingTheWindowDuringShortcutReleasesItsManager(entryPoint: String) async throws {
         let suite = "cloud-workspace-reveal-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let entered = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
