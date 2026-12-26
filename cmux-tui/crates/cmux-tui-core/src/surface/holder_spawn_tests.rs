@@ -60,10 +60,10 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
-/// The daemon has a cmux token from the shell that started it. An agent cmux starts in a terminal
-/// does not get it, unless its launch sets it; a terminal a person opens keeps its environment.
+/// `cmux agent start` in a terminal: without cmux's own variables, unless its launch sets one. A
+/// terminal a person opens is unchanged.
 #[test]
-fn an_agent_cmux_starts_gets_no_cmux_token_and_a_persons_terminal_is_unchanged() {
+fn an_agent_start_leaves_cmuxs_own_variables_out_and_a_persons_shell_is_unchanged() {
     use crate::agent_start_launch::{ARG0, SHELL_FLAG};
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
     let has = |command: Vec<String>, env: &[(&str, &str)]| {

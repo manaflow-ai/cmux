@@ -1,6 +1,8 @@
-//! Every credential-like environment variable name in cmux-tui's Rust sources is either one no
-//! `cmux` child inherits ([`super::credential_env`] or acpmux's `OWN_CREDENTIAL_ENV`) or one [`ALLOWED`] lets through on purpose,
-//! with its reason. A new name that is neither fails here, so it is decided, not missed.
+//! Every credential-like environment variable name in cmux-tui's Rust sources, and every such
+//! `CMUX_`/`ACPMUX_` name in the app's, the Chief's and the Cloud bridge's, is either one no `cmux`
+//! child inherits ([`super::credential_env`]), one no agent is started with (`NOT_FOR_AGENTS`), or
+//! one [`ALLOWED`] lets through on purpose, with its reason. A new name that is none of them fails
+//! here, so it is decided, not missed.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -222,6 +224,13 @@ const ALLOWED: &[&str] = &[
     "GIT_CONFIG_KEY_1",
     "MAX_MCP_OUTPUT_TOKENS",
     "OPTCHAT_CHIEF_TURN_CREDENTIALS",
+    // The app's own switches for tests and DEV builds (CmuxNextBrowser, CmuxNextBrowserImport,
+    // CmuxNextApp): "1", a word, or a fixture's made-up key.
+    "CMUX_MOCK_KEYCHAIN",
+    "CMUX_NEXT_AUTH_CAPTURE_FIXTURE",
+    "CMUX_NEXT_BROWSER_IMPORT_KEYS",
+    "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY",
+    "CMUX_NEXT_REAL_KEYCHAIN",
     // No environment variable: a notification kind, an error code, a suffix, a fixture.
     "FEED_PASSKEY",
     "OWNER_SECRET",
@@ -234,19 +243,24 @@ fn cmux_tui_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every `*.rs` under `dir`, without build output, vendored code and test files (their names
+/// Every file under `dir` with one of `endings`, without build output, vendored code and test files (their names
 /// are fixtures).
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+fn sources(dir: &Path, endings: &[&str], out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            let skipped = ["target", "vendor", "tests", "node_modules"].contains(&name.as_str());
+            let skipped =
+                ["target", "vendor", "tests", "Tests", "node_modules"].contains(&name.as_str());
             if !skipped && !name.starts_with('.') {
-                sources(&path, out);
+                sources(&path, endings, out);
             }
-        } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+        } else if endings.iter().any(|ending| name.ends_with(ending))
+            && name != "tests.rs"
+            && !name.ends_with("_tests.rs")
+            && !name.ends_with(".test.ts")
+        {
             out.push(path);
         }
     }
@@ -259,7 +273,7 @@ fn credential_names() -> BTreeSet<String> {
     )
     .unwrap();
     let mut files = Vec::new();
-    sources(&cmux_tui_root(), &mut files);
+    sources(&cmux_tui_root(), &[".rs"], &mut files);
     assert!(files.len() > 100, "found only {} sources under {:?}", files.len(), cmux_tui_root());
     let mut names = BTreeSet::new();
     for file in files {
@@ -268,12 +282,24 @@ fn credential_names() -> BTreeSet<String> {
             names.insert(found[1].to_owned());
         }
     }
+    // Outside cmux-tui only cmux's own names: there the pattern also meets other words. A checkout
+    // without these folders has nothing to read.
+    let mut elsewhere = Vec::new();
+    for folder in ["Native", "Packages/macOS", "cloud-ts/apps/cmux-bridge/src"] {
+        let folder = cmux_tui_root().join("..").join(folder);
+        sources(&folder, &[".rs", ".swift", ".ts"], &mut elsewhere);
+    }
+    for file in elsewhere {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let found = pattern.captures_iter(&text).map(|found| found[1].to_owned());
+        names.extend(found.filter(|n| n.starts_with("CMUX_") || n.starts_with("ACPMUX_")));
+    }
     names
 }
 
 /// Every name no agent or no `cmux` child gets.
 fn stripped() -> BTreeSet<&'static str> {
-    acpmux::config::OWN_CREDENTIAL_ENV.iter().copied().chain(super::credential_env()).collect()
+    acpmux::config::NOT_FOR_AGENTS.iter().copied().chain(super::credential_env()).collect()
 }
 
 /// #38355 review: `CREDENTIAL_ENV` named two cmux credentials while cmux reads more, so a
@@ -288,7 +314,7 @@ fn every_credential_env_name_is_stripped_or_allowed() {
         .collect();
     assert!(
         undecided.is_empty(),
-        "credential-like env names neither in acpmux OWN_CREDENTIAL_ENV (cmux's own) or \
+        "credential-like env names neither in cmux_process NOT_FOR_AGENTS (cmux's own) or \
          devices::OTHER_CREDENTIAL_ENV nor in \
          credential_env_tests.rs ALLOWED (strip it, or allow it with a reason): {undecided:?}"
     );

@@ -10,6 +10,8 @@ mod adopted_overload;
 mod adopted_shell_reads;
 #[path = "durable_agents/adoption_unlogged_tail.rs"]
 mod adoption_unlogged_tail;
+#[path = "durable_agents/agent_env.rs"]
+mod agent_env;
 #[path = "durable_agents/ancestor_answer.rs"]
 mod ancestor_answer;
 #[path = "durable_agents/answer_link_down.rs"]
@@ -65,8 +67,6 @@ mod loop_panic;
 mod lost_link_turn;
 #[path = "durable_agents/overload_duress.rs"]
 mod overload_duress;
-#[path = "durable_agents/own_env.rs"]
-mod own_env;
 #[path = "durable_agents/queue_edit_parts.rs"]
 mod queue_edit_parts;
 #[path = "durable_agents/queue_restore.rs"]

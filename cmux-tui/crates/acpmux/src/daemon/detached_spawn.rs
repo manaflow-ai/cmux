@@ -192,8 +192,8 @@ pub(super) fn spawn_detached(
     for k in STARTER_SESSION_MARKS {
         cmd.env_remove(k);
     }
-    // Nor a cmux credential its starter's shell exported: it would serve every later chat.
-    for name in crate::config::not_the_daemons() {
+    // The variables a daemon is started without (`cmux_process::agent_env`).
+    for name in crate::config::not_for_daemon() {
         cmd.env_remove(name);
     }
     // Nor its starter's lane: a lane's HOME and LANE_* env would pin the lane's volume for as long as the daemon lives.

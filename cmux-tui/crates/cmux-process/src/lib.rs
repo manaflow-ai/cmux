@@ -57,6 +57,7 @@
 //! [`pid`] answers whether a process runs, a zombie counted as exited: every
 //! liveness check in the cmux crates goes through it, never a bare `kill(pid, 0)`.
 
+pub mod agent_env;
 mod child;
 mod command;
 #[cfg(unix)]
@@ -64,7 +65,6 @@ mod exec;
 mod group;
 #[cfg(windows)]
 pub mod job;
-pub mod own_credentials;
 #[cfg(unix)]
 pub mod pid;
 #[cfg(target_vendor = "apple")]

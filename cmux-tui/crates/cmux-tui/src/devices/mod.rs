@@ -312,10 +312,10 @@ const OTHER_CREDENTIAL_ENV: &[&str] = &[
     "MODELS_CATALOG_TOKEN",
 ];
 
-/// The names no `cmux` child inherits: cmux's own credentials, of which an acpmux daemon keeps
-/// those it reads itself (acpmux `config/own_credentials.rs`), and [`OTHER_CREDENTIAL_ENV`].
+/// The names no `cmux` child inherits: cmux's own that an acpmux daemon does not read
+/// (`cmux_process::agent_env`), and [`OTHER_CREDENTIAL_ENV`].
 pub(crate) fn credential_env() -> impl Iterator<Item = &'static str> {
-    acpmux::config::not_the_daemons().chain(OTHER_CREDENTIAL_ENV.iter().copied())
+    acpmux::config::not_for_daemon().chain(OTHER_CREDENTIAL_ENV.iter().copied())
 }
 
 /// This program as `cmux` (argv[0]), so the `host` verbs, which exist only on the `cmux`

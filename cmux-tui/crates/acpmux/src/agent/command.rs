@@ -392,11 +392,10 @@ fn build_harness_command(
     for k in crate::config::inherited_caller_scoped_keys() {
         cmd.env_remove(k);
     }
-    // Nor cmux's own credentials (`config/own_credentials.rs`), which a daemon may have from the
-    // shell or the older build that started it. The Cloud bridge is cmux's own program, not an
-    // agent, and signs in with them.
+    // The variables an agent is started without (`cmux_process::agent_env`). The Cloud bridge is
+    // cmux's own program, not an agent.
     if family_name != crate::config::CLOUD_V2_PROFILE {
-        for name in crate::config::OWN_CREDENTIAL_ENV {
+        for name in crate::config::NOT_FOR_AGENTS {
             cmd.env_remove(name);
         }
     }

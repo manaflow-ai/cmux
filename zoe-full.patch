@@ -1,0 +1,1014 @@
+diff --git a/cmux-tui/crates/acpmux/src/agent/command.rs b/cmux-tui/crates/acpmux/src/agent/command.rs
+index 933fd045d879..a9266e960237 100644
+--- a/cmux-tui/crates/acpmux/src/agent/command.rs
++++ b/cmux-tui/crates/acpmux/src/agent/command.rs
+@@ -392,6 +392,13 @@ fn build_harness_command(
+     for k in crate::config::inherited_caller_scoped_keys() {
+         cmd.env_remove(k);
+     }
++    // The variables an agent is started without (`cmux_process::agent_env`). The Cloud bridge is
++    // cmux's own program, not an agent.
++    if family_name != crate::config::CLOUD_V2_PROFILE {
++        for name in crate::config::NOT_FOR_AGENTS {
++            cmd.env_remove(name);
++        }
++    }
+     // The owner is a per-Chief permission marker, never the shared daemon's.
+     cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
+     // Startup files changed since the last read: refresh in the background.
+diff --git a/cmux-tui/crates/acpmux/src/config.rs b/cmux-tui/crates/acpmux/src/config.rs
+index 192e918d7be6..87541ffbecba 100644
+--- a/cmux-tui/crates/acpmux/src/config.rs
++++ b/cmux-tui/crates/acpmux/src/config.rs
+@@ -1888,6 +1888,7 @@ mod lane_env_reset_tests {
+ }
+ 
+ mod nested_env;
++pub use cmux_process::agent_env::{NOT_FOR_AGENTS, not_for_daemon};
+ pub(crate) use nested_env::inherited_caller_scoped_keys;
+ #[cfg(windows)]
+ pub(crate) use nested_env::nested_claude_keys;
+diff --git a/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs b/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
+index 6c3e7cbe9eee..227c4cfee67f 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/detached_spawn.rs
+@@ -192,6 +192,10 @@ pub(super) fn spawn_detached(
+     for k in STARTER_SESSION_MARKS {
+         cmd.env_remove(k);
+     }
++    // The variables a daemon is started without (`cmux_process::agent_env`).
++    for name in crate::config::not_for_daemon() {
++        cmd.env_remove(name);
++    }
+     // Nor its starter's lane: a lane's HOME and LANE_* env would pin the lane's volume for as long as the daemon lives.
+     let (lane_keys, real_home) = crate::config::lane_env_reset(|k| std::env::var(k).ok());
+     if let Some(home) = real_home {
+diff --git a/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs b/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
+index 10c9b3b66156..fe5c448b344c 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/exe_swap.rs
+@@ -639,6 +639,10 @@ impl Swap for ExeSwap {
+         for k in crate::config::inherited_caller_scoped_keys() {
+             successor.env_remove(k);
+         }
++        // The variables a daemon is started without (`cmux_process::agent_env`).
++        for name in crate::config::not_for_daemon() {
++            successor.env_remove(name);
++        }
+         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
+         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
+         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
+diff --git a/cmux-tui/crates/acpmux/src/daemon/notify.rs b/cmux-tui/crates/acpmux/src/daemon/notify.rs
+index d35507a481bc..5dd36d68f71c 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/notify.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/notify.rs
+@@ -60,6 +60,10 @@ pub(super) async fn notify_loop(hub: Arc<Hub>) {
+         for k in crate::config::inherited_caller_scoped_keys() {
+             c.env_remove(k);
+         }
++        // Nor cmux's own variables (`cmux_process::agent_env`).
++        for name in crate::config::NOT_FOR_AGENTS {
++            c.env_remove(name);
++        }
+         crate::login_env::apply_tokio(&mut c);
+         c.arg("-c")
+             .arg(&cmd)
+diff --git a/cmux-tui/crates/acpmux/src/daemon/windows.rs b/cmux-tui/crates/acpmux/src/daemon/windows.rs
+index 5044ea7a8a86..e2320f532351 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/windows.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/windows.rs
+@@ -172,6 +172,7 @@ fn environment_block(home: &Path, extra: &[(&str, &OsStr)]) -> Vec<u16> {
+             let upper = k.to_string_lossy().to_uppercase();
+             upper != "ACPMUX_HOME"
+                 && !drop.contains(&upper)
++                && !crate::config::not_for_daemon().any(|name| name == upper)
+                 && !extra.iter().any(|(name, _)| name.eq_ignore_ascii_case(&upper))
+         })
+         .collect();
+diff --git a/cmux-tui/crates/acpmux/src/hand/exec.rs b/cmux-tui/crates/acpmux/src/hand/exec.rs
+index 02ff3aa95dd4..01b352ad9dc2 100644
+--- a/cmux-tui/crates/acpmux/src/hand/exec.rs
++++ b/cmux-tui/crates/acpmux/src/hand/exec.rs
+@@ -1,7 +1,7 @@
+ //! `exec {argv, cwd, timeout_ms}`: sandbox profile only (policy.rs refuses it
+ //! on a mac hand). The request names the argv and folder; it never sets the
+ //! environment, PATH or which binary a name means: the program runs with the
+-//! hand's own environment.
++//! hand's own environment, less cmux's own variables (`cmux_process::agent_env`).
+ 
+ use super::HandError;
+ use serde_json::{Value, json};
+@@ -33,11 +33,8 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(mut r: R) -> (String, bool) {
+     (String::from_utf8_lossy(&buf).into_owned(), cut)
+ }
+ 
+-pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result<Value, HandError> {
+-    let (program, args) =
+-        argv.split_first().ok_or_else(|| HandError::new("exec.bad_argv", "argv is empty"))?;
+-    let timeout =
+-        Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
++/// The request's program, not started yet.
++fn command(program: &str, args: &[String], cwd: &Path) -> tokio::process::Command {
+     let mut cmd = tokio::process::Command::new(program);
+     cmd.args(args)
+         .current_dir(cwd)
+@@ -45,8 +42,20 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
+         .stdout(Stdio::piped())
+         .stderr(Stdio::piped())
+         .kill_on_drop(true);
++    for name in crate::config::NOT_FOR_AGENTS {
++        cmd.env_remove(name);
++    }
+     #[cfg(unix)]
+     cmd.process_group(0);
++    cmd
++}
++
++pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result<Value, HandError> {
++    let (program, args) =
++        argv.split_first().ok_or_else(|| HandError::new("exec.bad_argv", "argv is empty"))?;
++    let timeout =
++        Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
++    let mut cmd = command(program, args, cwd);
+     let started = std::time::Instant::now();
+     let mut child =
+         cmd.spawn().map_err(|e| HandError::new("exec.spawn", format!("{program}: {e}")))?;
+@@ -85,3 +94,16 @@ pub async fn run(argv: &[String], cwd: &Path, timeout_ms: Option<u64>) -> Result
+         "ms": started.elapsed().as_millis() as u64,
+     }))
+ }
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn a_program_is_started_without_cmuxs_own_variables() {
++        let cmd = super::command("env", &[], std::path::Path::new("/"));
++        let changed: Vec<_> = cmd.as_std().get_envs().collect();
++        assert_eq!(changed.len(), crate::config::NOT_FOR_AGENTS.len(), "only those");
++        for name in crate::config::NOT_FOR_AGENTS {
++            assert!(changed.contains(&(std::ffi::OsStr::new(name), None)), "{name}");
++        }
++    }
++}
+diff --git a/cmux-tui/crates/acpmux/tests/durable_agents.rs b/cmux-tui/crates/acpmux/tests/durable_agents.rs
+index f357d3e40cda..410e540e9c27 100644
+--- a/cmux-tui/crates/acpmux/tests/durable_agents.rs
++++ b/cmux-tui/crates/acpmux/tests/durable_agents.rs
+@@ -10,6 +10,8 @@ mod adopted_overload;
+ mod adopted_shell_reads;
+ #[path = "durable_agents/adoption_unlogged_tail.rs"]
+ mod adoption_unlogged_tail;
++#[path = "durable_agents/agent_env.rs"]
++mod agent_env;
+ #[path = "durable_agents/ancestor_answer.rs"]
+ mod ancestor_answer;
+ #[path = "durable_agents/answer_link_down.rs"]
+diff --git a/cmux-tui/crates/acpmux/tests/durable_agents/agent_env.rs b/cmux-tui/crates/acpmux/tests/durable_agents/agent_env.rs
+new file mode 100644
+index 000000000000..c56d53e3eb73
+--- /dev/null
++++ b/cmux-tui/crates/acpmux/tests/durable_agents/agent_env.rs
+@@ -0,0 +1,268 @@
++//! The variables an agent is started without (`cmux_process::agent_env`). Every value here is
++//! made up.
++
++use super::*;
++
++/// Two of cmux's own variables, and two a person sets for their agents.
++const EXPORTED: [(&str, &str); 4] = [
++    ("CMUX_TOKEN", "made-up"),
++    ("CMUX_CLOUD_ACCESS_TOKEN", "made-up"),
++    ("GITHUB_TOKEN", "made-up"),
++    ("ANTHROPIC_API_KEY", "made-up"),
++];
++const OWN: [&str; 2] = ["CMUX_TOKEN", "CMUX_CLOUD_ACCESS_TOKEN"];
++const PERSONS: [&str; 2] = ["GITHUB_TOKEN", "ANTHROPIC_API_KEY"];
++
++/// The harnesses: the fake agent as each family, and one whose profile sets a variable of cmux's.
++fn harnesses(daemon: &Daemon) {
++    let mut all = serde_json::Map::new();
++    for family in ["claude", "codex"] {
++        // Before it serves, it calls acpmux as an agent's shell does.
++        let calls = format!(
++            "\"$ACPMUX_BIN\" --json ls > {home}/{family}.ls 2> {home}/{family}.err; \
++             echo $? > {home}/{family}.exit; exec python3 {FAKE}",
++            home = daemon.home.display()
++        );
++        all.insert(family.into(), json!({"argv": ["sh", "-c", calls], "family": family}));
++    }
++    all.insert(
++        "given".into(),
++        json!({"argv": ["python3", FAKE], "env": {"CMUX_TOKEN": "set-for-this-harness"}}),
++    );
++    std::fs::write(
++        daemon.home.join("config.json"),
++        json!({"harnesses": all, "defaultHarness": "claude", "permissionPolicy": "approve-all"})
++            .to_string(),
++    )
++    .unwrap();
++}
++
++/// The folder of the chats: not the daemon's own state folder, which it refuses.
++fn work(daemon: &Daemon) -> PathBuf {
++    let folder = daemon.home.join("work");
++    std::fs::create_dir_all(&folder).unwrap();
++    folder
++}
++
++/// `acpmux WORDS` from a shell that exported `exported`.
++fn shell(daemon: &Daemon, exported: &[(&str, &str)], words: &[&str]) -> String {
++    let mut command = std::process::Command::new(&daemon.exe);
++    daemon_env::apply(&mut command, &daemon.home, daemon_env::Agents::StandIn, &[]);
++    let out = command
++        .args(words)
++        .env("ACPMUX_HOME", &daemon.home)
++        .env("ACPMUX_SOCKET", &daemon.socket)
++        .env("ACPMUX_CATALOG_FETCH", "0")
++        .env("ACPMUX_LOGIN_ENV", "0")
++        .envs(exported.iter().copied())
++        .current_dir(work(daemon))
++        .stdin(Stdio::null())
++        .output()
++        .unwrap();
++    let text = String::from_utf8_lossy(&out.stdout).into_owned();
++    assert!(
++        out.status.success(),
++        "{words:?}: {}\n{text}\n{}",
++        out.status,
++        String::from_utf8_lossy(&out.stderr)
++    );
++    text
++}
++
++/// The names of [`EXPORTED`] a new `harness` chat's agent has.
++fn seen(daemon: &Daemon, exported: &[(&str, &str)], harness: &str) -> Vec<&'static str> {
++    let ask = format!("envs: {}", EXPORTED.map(|(name, _)| name).join(","));
++    let text = shell(daemon, exported, &["new", "--quiet", "--harness", harness, &ask]);
++    names(&text)
++}
++
++/// The names of [`EXPORTED`] that are set in the agent's answer, somewhere in `text`.
++fn names(text: &str) -> Vec<&'static str> {
++    let answer = text.find('{').and_then(|at| {
++        serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>().next()?.ok()
++    });
++    let answer = answer.unwrap_or_else(|| panic!("no answer in {text:?}"));
++    EXPORTED.map(|(name, _)| name).into_iter().filter(|name| answer[name] != "").collect()
++}
++
++/// The names of [`EXPORTED`] the agent of the open chat `session` has.
++async fn seen_in(daemon: &Daemon, session: &str) -> Vec<&'static str> {
++    let ask = format!("envs: {}", EXPORTED.map(|(name, _)| name).join(","));
++    names(&said(daemon, session, &ask).await)
++}
++
++/// What the agent of the open chat `session` answers to `ask`.
++async fn said(daemon: &Daemon, session: &str, ask: &str) -> String {
++    let before = daemon.events(session).len();
++    let reply = daemon
++        .rpc()
++        .await
++        .call(
++            "session/prompt",
++            json!({"sessionId": session, "prompt": [{"type": "text", "text": ask}]}),
++        )
++        .await;
++    assert_eq!(reply["stopReason"], "end_turn", "{reply}");
++    let events = daemon.events(session).split_off(before);
++    let said = events.iter().filter_map(|e| {
++        let update = &e["msg"]["params"]["update"];
++        (update["sessionUpdate"] == "agent_message_chunk")
++            .then(|| update["content"]["text"].as_str())?
++    });
++    said.collect()
++}
++
++fn none_of_ours(when: &str, harness: &str, seen: &[&str]) {
++    let ours: Vec<_> = seen.iter().filter(|name| OWN.contains(name)).collect();
++    assert!(ours.is_empty(), "{when}: the {harness} agent has {ours:?}");
++}
++
++/// The daemon is started by a command.
++#[test]
++fn agents_of_a_daemon_a_command_started() {
++    let mut daemon = Daemon::new("ownsh", "approve-all");
++    daemon.sigterm();
++    harnesses(&daemon);
++    let first = seen(&daemon, &EXPORTED, "claude");
++    let codex = seen(&daemon, &EXPORTED, "codex");
++    // A later chat, from another shell.
++    let later = seen(&daemon, &[], "claude");
++    shell(&daemon, &[], &["daemon", "stop"]);
++    none_of_ours("first chat", "claude", &first);
++    none_of_ours("second chat", "codex", &codex);
++    none_of_ours("a later chat", "claude", &later);
++    // The person's own keys for their agent still arrive.
++    assert_eq!(first, PERSONS, "claude");
++}
++
++/// The daemon ran before the shell that starts the chat.
++#[test]
++fn agents_of_a_daemon_that_ran_before() {
++    let mut daemon = Daemon::new("ownrun", "approve-all");
++    daemon.sigterm();
++    harnesses(&daemon);
++    daemon.start();
++    for harness in ["claude", "codex"] {
++        none_of_ours("daemon ran before", harness, &seen(&daemon, &EXPORTED, harness));
++    }
++}
++
++/// The daemon's own environment has them. The agents still reach the daemon through its socket.
++#[test]
++fn agents_reach_the_daemon_through_its_socket() {
++    let mut daemon = Daemon::with_env("ownhas", "approve-all", &EXPORTED);
++    daemon.sigterm();
++    harnesses(&daemon);
++    daemon.start();
++    for harness in ["claude", "codex"] {
++        none_of_ours("the daemon has it", harness, &seen(&daemon, &[], harness));
++        let read = |end: &str| {
++            std::fs::read_to_string(daemon.home.join(format!("{harness}.{end}"))).unwrap()
++        };
++        assert_eq!(read("exit").trim(), "0", "{harness}: {}", read("err"));
++        assert!(!read("ls").trim().is_empty(), "{harness} listed no session");
++    }
++}
++
++/// An update while chats are open: the new build takes over, and nobody restarts anything. The same
++/// holds for a new chat and for one that was open.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn agents_of_new_and_open_chats_after_an_update() {
++    let mut env = EXPORTED.to_vec();
++    env.push(("ACPMUX_TEST_QUIET_RESPAWN_MS", "300"));
++    let mut daemon = Daemon::with_env("ownupd", "approve-all", &env);
++    daemon.sigterm();
++    harnesses(&daemon);
++    let exe = daemon.home.join("bin").join("acpmux");
++    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
++    std::fs::copy(daemon_env::bin(), &exe).unwrap();
++    daemon.exe = exe.clone();
++    daemon.start();
++    let open = new_session(&daemon).await;
++    let before = seen_in(&daemon, &open).await;
++    assert!(PERSONS.iter().all(|name| before.contains(name)), "{before:?}");
++
++    std::fs::rename(&exe, exe.with_extension("backup")).unwrap();
++    std::fs::copy(daemon_env::bin(), &exe).unwrap();
++    // The daemon the update starts has the old one's environment.
++    daemon.take_over();
++    for harness in ["claude", "codex"] {
++        none_of_ours("a new chat", harness, &seen(&daemon, &[], harness));
++    }
++    none_of_ours("the open chat", "claude", &seen_in(&daemon, &open).await);
++}
++
++/// A harness whose own settings name one of them has it.
++#[test]
++fn a_harness_that_sets_one_itself_has_it() {
++    let mut daemon = Daemon::with_env("ownset", "approve-all", &EXPORTED);
++    daemon.sigterm();
++    harnesses(&daemon);
++    daemon.start();
++    assert!(seen(&daemon, &[], "given").contains(&"CMUX_TOKEN"));
++}
++
++/// Every name of the list, for each family.
++#[test]
++fn every_family_is_started_without_every_name() {
++    let own = acpmux::config::NOT_FOR_AGENTS;
++    let env: Vec<(&str, &str)> = own.iter().map(|name| (*name, "made-up")).collect();
++    let mut daemon = Daemon::with_env("ownall", "approve-all", &env);
++    daemon.sigterm();
++    let families = ["other", "claude", "codex", "gemini", "grok", "opencode"];
++    let harnesses: serde_json::Map<String, Value> = families
++        .iter()
++        .map(|f| match *f {
++            "other" => ("other".to_owned(), json!({"argv": ["python3", FAKE]})),
++            f => (f.to_owned(), json!({"argv": ["python3", FAKE], "family": f})),
++        })
++        .collect();
++    std::fs::write(
++        daemon.home.join("config.json"),
++        json!({"harnesses": harnesses, "defaultHarness": "other"}).to_string(),
++    )
++    .unwrap();
++    daemon.start();
++    let ask = format!("envs: {}", own.join(","));
++    for family in families {
++        let text = shell(&daemon, &[], &["new", "--quiet", "--harness", family, &ask]);
++        let answer: Value = serde_json::from_str(text.trim()).unwrap();
++        let answer = answer.as_object().unwrap();
++        assert_eq!(answer.len(), own.len(), "{family} was not asked for every name");
++        let got: Vec<_> = answer.iter().filter(|(_, v)| *v != "").map(|(k, _)| k).collect();
++        assert!(got.is_empty(), "the {family} agent has {got:?}");
++    }
++}
++
++/// The sign-in a Chief on a Cloud machine gives its own sessions (`_meta.acpmux.credentials`,
++/// optchat-chief `turn_credential.rs`) arrives as before.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn a_chiefs_session_has_the_sign_in_its_chief_gives_it() {
++    use sha2::Digest;
++    const SIGN_IN: &str = "sk-ant-oat01-made-up";
++    let own = acpmux::config::NOT_FOR_AGENTS;
++    let env: Vec<(&str, &str)> = own.iter().map(|name| (*name, "made-up")).collect();
++    let mut daemon = Daemon::with_env("chiefenv", "approve-all", &env);
++    daemon.sigterm();
++    harnesses(&daemon);
++    daemon.start();
++    for name in ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] {
++        let created = daemon
++            .rpc()
++            .await
++            .call(
++                "session/new",
++                json!({"cwd": work(&daemon), "mcpServers": [],
++                       "_meta": {"acpmux": {"tags": {"cmux.chief": "1"},
++                                             "credentials": {"env": {name: SIGN_IN}}}}}),
++            )
++            .await;
++        let session = created["sessionId"].as_str().unwrap_or_else(|| panic!("{created}"));
++        // The agent says only the digest: acpmux takes the value out of what an agent says.
++        let digest: String =
++            sha2::Sha256::digest(SIGN_IN).iter().map(|byte| format!("{byte:02x}")).collect();
++        let said = said(&daemon, session, &format!("env-sha256: {name}")).await;
++        assert!(said.contains(&format!("{name}={digest}")), "{name}: {said}");
++        none_of_ours("a Chief's session", "claude", &seen_in(&daemon, session).await);
++    }
++}
+diff --git a/cmux-tui/crates/cmux-process/src/agent_env.rs b/cmux-tui/crates/cmux-process/src/agent_env.rs
+new file mode 100644
+index 000000000000..ed53ac0200b6
+--- /dev/null
++++ b/cmux-tui/crates/cmux-process/src/agent_env.rs
+@@ -0,0 +1,81 @@
++//! The variables an agent is started without: cmux's own.
++//!
++//! acpmux reads the list for a chat, cmux-tui-core for `cmux agent start` in a terminal. A
++//! terminal a person opens keeps its environment, and a person's keys for their agents
++//! (`ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, ...) are not listed.
++//!
++//! `cmux-tui`'s `credential_env_tests.rs` reads the sources for such names: a new one is listed
++//! here, or allowed there with its reason, else that test fails.
++
++/// Left out of every agent's environment. A profile, preset or session that sets one of them wins:
++/// its environment is applied afterwards.
++pub const NOT_FOR_AGENTS: &[&str] = &[
++    // Read by cmux commands.
++    "CMUX_CLOUD_ACCESS_TOKEN",
++    "CMUX_CLOUD_SESSION_TOKEN",
++    "CMUX_ACCESS_TOKEN",
++    "CMUX_API_TOKEN",
++    "CMUX_TOKEN",
++    "CMUX_VM_API_KEY",
++    "CMUX_AGENT_HOME_TOKEN",
++    "CMUX_SESSION_CLOUD_TOKEN",
++    // Files cmux reads.
++    "CMUX_AUTH_CREDENTIALS_FILE",
++    "CMUX_CI_PROFILE_TOKEN_FILE",
++    "CMUX_HOLDER_TOKEN_FILE",
++    "CMUX_NEXT_COOKIE_BACKUP_KEY_FILE",
++    "CMUX_NEXT_RD_DEBUG_TOKEN_FILE",
++    "CMUX_NEXT_VNC_DEBUG_CREDENTIALS_FILE",
++    "CMUX_PROJECTION_CACHE_TOKEN_FILE",
++    "CMUX_PROJECTION_SEED_TOKEN_FILE",
++    "CMUX_TAILNET_AUTHKEY_FILE",
++    // Read when a machine joins.
++    "CMUX_JOIN",
++    "CMUX_JOIN_TOKEN",
++    "CMUX_MACHINE_CREDENTIAL",
++    "CMUX_MACHINE_PROVIDER_TOKEN",
++    "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
++    // Read by the Cloud bridge, which acpmux starts with them (`agent/command.rs`). The seed is
++    // set by `cmux move` on the bridge it starts itself, so no daemon has a use for it.
++    "CMUX_CLOUD_V2_TOKEN",
++    "CMUX_CLOUD_V2_TOKEN_SEED",
++    // Read by the daemon, which posts for its agents.
++    "CMUX_FORUM_KEY",
++    // Set per session for the agent of that plan.
++    "CMUX_GROK_PLAN_ACCESS_TOKEN",
++    "CMUX_COPILOT_GITHUB_TOKEN",
++    "CMUX_CLAUDE_TEAM_API_KEY",
++    // Read by the app, servers and tools.
++    "CMUX_GITHUB_CLONE_TOKEN",
++    "CMUX_PANE_APP_CREDENTIAL",
++    "CMUX_PRO_KEY",
++    "CMUX_PROJECTION_R2_ACCESS_KEY_ID",
++    "CMUX_PROJECTION_R2_SECRET_ACCESS_KEY",
++    "CMUX_PROJECTION_S3_ACCESS_KEY_ID",
++    "CMUX_PROJECTION_S3_SECRET_ACCESS_KEY",
++    "CMUX_PROJECTION_S3_SESSION_TOKEN",
++    "CMUX_RD_SURFACE_EVAL_TOKEN",
++    "CMUX_RELAY_HMAC_SECRET",
++    "CMUX_RELAY_TICKET_KEY",
++    "CMUX_UITEST_STACK_ACCESS_TOKEN",
++    "CMUX_UITEST_STACK_REFRESH_TOKEN",
++    "CMUX_WEBHOOK_SECRET",
++    "CMUX_WORKFLOW_RUNNER_TOKEN",
++];
++
++/// Those of [`NOT_FOR_AGENTS`] the daemon reads from its own environment.
++pub const READ_BY_DAEMON: &[&str] = &[
++    // The embedded tailnet node's first sign-in (`tailnet/embedded.rs`).
++    "CMUX_TAILNET_AUTHKEY_FILE",
++    // The `cloud-v2` profile and its bridge (`discover.rs`).
++    "CMUX_CLOUD_V2_TOKEN",
++    // The hosted forum (`hub/forum_hosted.rs`, cmux-tui-core `forum_owner.rs`).
++    "CMUX_FORUM_KEY",
++    // The store of sessions in Cloud (cmux-session-cloud `config.rs`).
++    "CMUX_SESSION_CLOUD_TOKEN",
++];
++
++/// The variables a daemon is started without: those of [`NOT_FOR_AGENTS`] it does not read.
++pub fn not_for_daemon() -> impl Iterator<Item = &'static str> {
++    NOT_FOR_AGENTS.iter().copied().filter(|name| !READ_BY_DAEMON.contains(name))
++}
+diff --git a/cmux-tui/crates/cmux-process/src/lib.rs b/cmux-tui/crates/cmux-process/src/lib.rs
+index ad66448ad67c..3cdda6f3b30c 100644
+--- a/cmux-tui/crates/cmux-process/src/lib.rs
++++ b/cmux-tui/crates/cmux-process/src/lib.rs
+@@ -57,6 +57,7 @@
+ //! [`pid`] answers whether a process runs, a zombie counted as exited: every
+ //! liveness check in the cmux crates goes through it, never a bare `kill(pid, 0)`.
+ 
++pub mod agent_env;
+ mod child;
+ mod command;
+ #[cfg(unix)]
+diff --git a/cmux-tui/crates/cmux-tui-core/src/agent_start_launch.rs b/cmux-tui/crates/cmux-tui-core/src/agent_start_launch.rs
+index 2cbd17006201..f7e08a052b73 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/agent_start_launch.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/agent_start_launch.rs
+@@ -7,6 +7,8 @@
+ //! terminal `extra.agent_start` in `session.snapshot`, so agent start can tell
+ //! its own panes from a person's without reading any process from the OS.
+ 
++use cmux_process::agent_env::NOT_FOR_AGENTS;
++
+ /// The `$0` of the launch script: the word that marks an agent start launch.
+ pub const ARG0: &str = "cmux-agent";
+ 
+@@ -18,6 +20,16 @@ pub fn is_agent_start_argv(argv: &[String]) -> bool {
+     matches!(argv, [_, flag, _, arg0, ..] if flag == SHELL_FLAG && arg0 == ARG0)
+ }
+ 
++/// The variables a terminal running `argv` is started without: [`NOT_FOR_AGENTS`], less those its
++/// own `env` sets, for an agent start launch; none for any other `argv`, such as a person's shell.
++pub fn names_left_out(
++    argv: &[String],
++    env: &[(String, String)],
++) -> impl Iterator<Item = &'static str> {
++    let names = if is_agent_start_argv(argv) { NOT_FOR_AGENTS } else { &[] };
++    names.iter().copied().filter(|name| !env.iter().any(|(key, _)| key == name))
++}
++
+ #[cfg(test)]
+ #[path = "agent_start_launch_tests.rs"]
+ mod tests;
+diff --git a/cmux-tui/crates/cmux-tui-core/src/shell_integration.rs b/cmux-tui/crates/cmux-tui-core/src/shell_integration.rs
+index dcd468bc7cdf..4dae6159657e 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/shell_integration.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/shell_integration.rs
+@@ -232,10 +232,12 @@ fn shell_launch_in(
+     }
+ }
+ 
+-/// The keys every terminal child launch removes after applying its
+-/// environment `env` (every launch path, Unix and Windows).
+-pub fn keys_to_unset_in_child(env: &[(String, String)]) -> Vec<&'static str> {
+-    keys_to_unset_in_child_from(env, &|key| std::env::var(key).ok())
++/// The keys every launch of a terminal child running `command` removes after
++/// applying its environment `env` (every launch path, Unix and Windows).
++pub fn keys_to_unset_in_child(command: &[String], env: &[(String, String)]) -> Vec<&'static str> {
++    let mut keys = keys_to_unset_in_child_from(env, &|key| std::env::var(key).ok());
++    keys.extend(crate::agent_start_launch::names_left_out(command, env));
++    keys
+ }
+ 
+ /// A tool call's bound: `CMUX_DEADLINE=<epoch s>` and the tool that set it.
+diff --git a/cmux-tui/crates/cmux-tui-core/src/surface/construct.rs b/cmux-tui/crates/cmux-tui-core/src/surface/construct.rs
+index 39805a71cbf2..708238d1728c 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/surface/construct.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/surface/construct.rs
+@@ -315,7 +315,7 @@ impl Surface {
+             }
+         }
+         cmd.terminal_identity();
+-        for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
++        for key in crate::shell_integration::keys_to_unset_in_child(&argv, &launch.env) {
+             cmd.env_remove(key);
+         }
+         let cwd = opts.cwd.clone().or_else(platform::default_terminal_cwd);
+diff --git a/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn.rs b/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn.rs
+index 26db32ff593c..5c2142ef34b0 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn.rs
+@@ -323,7 +323,7 @@ fn holder_environment(
+     for (key, value) in cmux_pty::TERMINAL_IDENTITY {
+         env.insert(key.into(), value.into());
+     }
+-    for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
++    for key in crate::shell_integration::keys_to_unset_in_child(&launch.command, &launch.env) {
+         env.remove(OsStr::new(key));
+     }
+     env
+diff --git a/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn_tests.rs b/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn_tests.rs
+index 01c1f8dbf244..b5038fd7ecbb 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn_tests.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/surface/holder_spawn_tests.rs
+@@ -60,6 +60,32 @@ fn holder_children_identify_as_cmux() {
+     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
+ }
+ 
++/// `cmux agent start` in a terminal: without cmux's own variables, unless its launch sets one. A
++/// terminal a person opens is unchanged.
++#[test]
++fn an_agent_start_leaves_cmuxs_own_variables_out_and_a_persons_shell_is_unchanged() {
++    use crate::agent_start_launch::{ARG0, SHELL_FLAG};
++    let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
++    let has = |command: Vec<String>, env: &[(&str, &str)]| {
++        let env = env.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect();
++        let launch = crate::shell_integration::ShellLaunch { command, env };
++        let inherited = ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]
++            .map(|name| (OsString::from(name), OsString::from("made-up")));
++        let child = holder_environment(&launch, &SurfaceOptions::default(), inherited.into());
++        ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]
++            .into_iter()
++            .filter(|name| child.contains_key(OsStr::new(name)))
++            .collect::<Vec<_>>()
++    };
++    let agent = words(&["/bin/zsh", SHELL_FLAG, "claude \"$@\"", ARG0, "--resume", "id"]);
++    assert_eq!(has(agent.clone(), &[]), ["GITHUB_TOKEN"]);
++    assert_eq!(has(agent, &[("CMUX_TOKEN", "on purpose")]), ["CMUX_TOKEN", "GITHUB_TOKEN"]);
++    for person in [words(&["/bin/zsh"]), words(&["claude"]), words(&["/bin/zsh", "-lc", "claude"])]
++    {
++        assert_eq!(has(person, &[]), ["CMUX_TOKEN", "CMUX_FORUM_KEY", "GITHUB_TOKEN"]);
++    }
++}
++
+ /// Reattaching a holder terminal replays its prologue and ring tail through
+ /// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
+ /// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies
+diff --git a/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime.rs b/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime.rs
+index 074e19dec14e..ae2aa6a239a6 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime.rs
+@@ -595,7 +595,9 @@ mod unix {
+             }
+         }
+         command.terminal_identity();
+-        for key in crate::shell_integration::keys_to_unset_in_child(&launch.extra_env) {
++        for key in
++            crate::shell_integration::keys_to_unset_in_child(&launch.command, &launch.extra_env)
++        {
+             command.env_remove(key);
+         }
+         if let Some(cwd) = launch.cwd.as_deref() {
+diff --git a/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/host_runtime.rs b/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/host_runtime.rs
+index 537e9cb92186..d39565a62767 100644
+--- a/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/host_runtime.rs
++++ b/cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/sys/windows/host_runtime.rs
+@@ -223,7 +223,9 @@ pub(crate) mod adopt_launch {
+             command.env(key, value);
+         }
+         command.terminal_identity();
+-        for key in crate::shell_integration::keys_to_unset_in_child(&launch.extra_env) {
++        for key in
++            crate::shell_integration::keys_to_unset_in_child(&launch.command, &launch.extra_env)
++        {
+             command.env_remove(key);
+         }
+         if let Some(cwd) = launch.cwd.as_deref() {
+diff --git a/cmux-tui/crates/cmux-tui/src/cli/chat_start/joined.rs b/cmux-tui/crates/cmux-tui/src/cli/chat_start/joined.rs
+index 1923ab212328..d54a2e925f20 100644
+--- a/cmux-tui/crates/cmux-tui/src/cli/chat_start/joined.rs
++++ b/cmux-tui/crates/cmux-tui/src/cli/chat_start/joined.rs
+@@ -904,7 +904,7 @@ pub(in crate::cli) fn acp_json(
+ 
+ /// `command` (this binary, in production) as `… acp WORDS`, with no cmux credential in its
+ /// environment: an acpmux daemon `cmux acp` auto-starts, and the harnesses it runs, would keep
+-/// them for their lifetime ([`crate::devices::CREDENTIAL_ENV`], the list every `cmux` child
++/// them for their lifetime ([`crate::devices::credential_env`], the list every `cmux` child
+ /// is started without).
+ ///
+ /// `socket` is the acpmux it reaches: a chat verb passes the app's own (`chat::app_acpmux`), as
+@@ -920,7 +920,7 @@ pub(in crate::cli) fn acp_command(
+     if let Some(socket) = socket {
+         command.env("ACPMUX_SOCKET", socket);
+     }
+-    for name in crate::devices::CREDENTIAL_ENV {
++    for name in crate::devices::credential_env() {
+         command.env_remove(name);
+     }
+     command
+diff --git a/cmux-tui/crates/cmux-tui/src/cli/chat_start/tests.rs b/cmux-tui/crates/cmux-tui/src/cli/chat_start/tests.rs
+index c856fce5e054..a2ffbf1a9394 100644
+--- a/cmux-tui/crates/cmux-tui/src/cli/chat_start/tests.rs
++++ b/cmux-tui/crates/cmux-tui/src/cli/chat_start/tests.rs
+@@ -1233,8 +1233,8 @@ fn a_joined_machine_named_in_another_case_starts_under_its_own_name() {
+ /// every `cmux` child is started without), whatever this process has; other variables pass.
+ #[test]
+ fn cmux_acp_starts_without_the_cmux_credentials() {
+-    assert!(crate::devices::CREDENTIAL_ENV.contains(&"CMUX_JOIN"));
+-    assert!(crate::devices::CREDENTIAL_ENV.contains(&"CMUX_CLOUD_ACCESS_TOKEN"));
++    assert!(crate::devices::credential_env().any(|name| name == "CMUX_JOIN"));
++    assert!(crate::devices::credential_env().any(|name| name == "CMUX_CLOUD_ACCESS_TOKEN"));
+     let mut shell = cmux_process::Command::new("/bin/sh");
+     shell
+         .args([
+diff --git a/cmux-tui/crates/cmux-tui/src/devices/credential_env_tests.rs b/cmux-tui/crates/cmux-tui/src/devices/credential_env_tests.rs
+index dafb2f5824c0..70309be72f68 100644
+--- a/cmux-tui/crates/cmux-tui/src/devices/credential_env_tests.rs
++++ b/cmux-tui/crates/cmux-tui/src/devices/credential_env_tests.rs
+@@ -1,6 +1,8 @@
+-//! Every credential-like environment variable name in cmux-tui's Rust sources is either one no
+-//! `cmux` child inherits ([`super::CREDENTIAL_ENV`]) or one [`ALLOWED`] lets through on purpose,
+-//! with its reason. A new name that is neither fails here, so it is decided, not missed.
++//! Every credential-like environment variable name in cmux-tui's Rust sources, and every such
++//! `CMUX_`/`ACPMUX_` name in the app's, the Chief's and the Cloud bridge's, is either one no `cmux`
++//! child inherits ([`super::credential_env`]), one no agent is started with (`NOT_FOR_AGENTS`), or
++//! one [`ALLOWED`] lets through on purpose, with its reason. A new name that is none of them fails
++//! here, so it is decided, not missed.
+ 
+ use std::collections::BTreeSet;
+ use std::path::{Path, PathBuf};
+@@ -175,6 +177,65 @@ const ALLOWED: &[&str] = &[
+     "PASSKEY_AUTHENTICATION_FAILED",
+     "PASSKEY_WEBAUTHN_ERROR",
+     "UNAUTHORIZED",
++    // More logins of the agents' own, or where they are kept (acpmux harness_health/agent_files.rs,
++    // provider_cloud_auth.rs, agent/command/grok_key.rs, agent_login.rs).
++    "ANTHROPIC_OAUTH_TOKEN",
++    "ANTHROPIC_TOKEN",
++    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
++    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
++    "AWS_WEB_IDENTITY_TOKEN_FILE",
++    "GOOGLE_APPLICATION_CREDENTIALS",
++    "GROK_AUTH",
++    "GROK_AUTH_PATH",
++    "GROK_AUTH_PROVIDER_COMMAND",
++    "GROK_BUILD_API_KEY",
++    "GROK_DEPLOYMENT_KEY",
++    "KIRO_API_KEY",
++    "MUSE_AUTH_PATH",
++    "OMP_AUTH_BROKER",
++    "PRIME_API_KEY",
++    // A hook's token, which acpmux gives a Claude Code session on purpose when the person named
++    // its file (acpmux agent/command.rs).
++    "HOOK_DAEMON_TOKEN",
++    // One terminal's own resume mark, made for that terminal (cmux-tui-core program_resume).
++    "OSC7577_TOKEN",
++    // The words of a command that prints a login, not the login (acpmux discover.rs).
++    "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
++    "CMUX_CLOUD_V2_TOKEN_COMMAND",
++    // Switches, addresses, numbers and names of files that hold no secret.
++    "ACPMUX_BOT_COAUTHORS_FILE",
++    "ACPMUX_CACHE_COMPACT_MIN_CONTEXT_TOKENS",
++    "ACPMUX_CLI_JOIN_TRACE",
++    "ACPMUX_COLD_COMPACT_ABOVE_TOKENS",
++    "ACPMUX_HOOK_TOKEN_FILE",
++    "ACPMUX_LOCAL_CREDENTIAL_REDACTION",
++    "ACPMUX_TEST_KEYRING",
++    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
++    "AZURE_AUTHORITY_HOST",
++    "BOT_COAUTHORS",
++    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
++    "CMUX_ANTIGRAVITY_AUTH",
++    "CMUX_BRAID_KEY_ROTATION",
++    "CMUX_BRAID_NETWORK_KEY",
++    "CMUX_JOIN_HUB",
++    "CMUX_KEYS_PLANETSCALE",
++    "GEMINI_CLI_AUTH_OVERRIDE",
++    "GIT_CONFIG_KEY_0",
++    "GIT_CONFIG_KEY_1",
++    "MAX_MCP_OUTPUT_TOKENS",
++    "OPTCHAT_CHIEF_TURN_CREDENTIALS",
++    // The app's own switches for tests and DEV builds (CmuxNextBrowser, CmuxNextBrowserImport,
++    // CmuxNextApp): "1", a word, or a fixture's made-up key.
++    "CMUX_MOCK_KEYCHAIN",
++    "CMUX_NEXT_AUTH_CAPTURE_FIXTURE",
++    "CMUX_NEXT_BROWSER_IMPORT_KEYS",
++    "CMUX_NEXT_PASSWORD_IMPORT_MOCK_KEY",
++    "CMUX_NEXT_REAL_KEYCHAIN",
++    // No environment variable: a notification kind, an error code, a suffix, a fixture.
++    "FEED_PASSKEY",
++    "OWNER_SECRET",
++    "SECRET_KEY",
++    "UNAUTHENTICATED",
+ ];
+ 
+ /// cmux-tui's whole tree: its crates, relays, bindings and build support (not vendored code).
+@@ -182,19 +243,24 @@ fn cmux_tui_root() -> PathBuf {
+     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+ }
+ 
+-/// Every `*.rs` under `dir`, without build output, vendored code and test files (their names
++/// Every file under `dir` with one of `endings`, without build output, vendored code and test files (their names
+ /// are fixtures).
+-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
++fn sources(dir: &Path, endings: &[&str], out: &mut Vec<PathBuf>) {
+     let Ok(entries) = std::fs::read_dir(dir) else { return };
+     for entry in entries.flatten() {
+         let path = entry.path();
+         let name = entry.file_name().to_string_lossy().into_owned();
+         if path.is_dir() {
+-            let skipped = ["target", "vendor", "tests", "node_modules"].contains(&name.as_str());
++            let skipped =
++                ["target", "vendor", "tests", "Tests", "node_modules"].contains(&name.as_str());
+             if !skipped && !name.starts_with('.') {
+-                sources(&path, out);
++                sources(&path, endings, out);
+             }
+-        } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
++        } else if endings.iter().any(|ending| name.ends_with(ending))
++            && name != "tests.rs"
++            && !name.ends_with("_tests.rs")
++            && !name.ends_with(".test.ts")
++        {
+             out.push(path);
+         }
+     }
+@@ -207,7 +273,7 @@ fn credential_names() -> BTreeSet<String> {
+     )
+     .unwrap();
+     let mut files = Vec::new();
+-    sources(&cmux_tui_root(), &mut files);
++    sources(&cmux_tui_root(), &[".rs"], &mut files);
+     assert!(files.len() > 100, "found only {} sources under {:?}", files.len(), cmux_tui_root());
+     let mut names = BTreeSet::new();
+     for file in files {
+@@ -216,26 +282,43 @@ fn credential_names() -> BTreeSet<String> {
+             names.insert(found[1].to_owned());
+         }
+     }
++    // Outside cmux-tui only cmux's own names: there the pattern also meets other words. A checkout
++    // without these folders has nothing to read.
++    let mut elsewhere = Vec::new();
++    for folder in ["Native", "Packages/macOS", "cloud-ts/apps/cmux-bridge/src"] {
++        let folder = cmux_tui_root().join("..").join(folder);
++        sources(&folder, &[".rs", ".swift", ".ts"], &mut elsewhere);
++    }
++    for file in elsewhere {
++        let Ok(text) = std::fs::read_to_string(&file) else { continue };
++        let found = pattern.captures_iter(&text).map(|found| found[1].to_owned());
++        names.extend(found.filter(|n| n.starts_with("CMUX_") || n.starts_with("ACPMUX_")));
++    }
+     names
+ }
+ 
++/// Every name no agent or no `cmux` child gets.
++fn stripped() -> BTreeSet<&'static str> {
++    acpmux::config::NOT_FOR_AGENTS.iter().copied().chain(super::credential_env()).collect()
++}
++
+ /// #38355 review: `CREDENTIAL_ENV` named two cmux credentials while cmux reads more, so a
+ /// `cmux acp` this process starts (and the daemon and agents it may start) could inherit one.
+ /// Each name is decided: stripped, or allowed with its reason.
+ #[test]
+ fn every_credential_env_name_is_stripped_or_allowed() {
++    let stripped = stripped();
+     let undecided: Vec<String> = credential_names()
+         .into_iter()
+-        .filter(|name| {
+-            !super::CREDENTIAL_ENV.contains(&name.as_str()) && !ALLOWED.contains(&name.as_str())
+-        })
++        .filter(|name| !stripped.contains(name.as_str()) && !ALLOWED.contains(&name.as_str()))
+         .collect();
+     assert!(
+         undecided.is_empty(),
+-        "credential-like env names neither in devices::CREDENTIAL_ENV nor in \
++        "credential-like env names neither in cmux_process NOT_FOR_AGENTS (cmux's own) or \
++         devices::OTHER_CREDENTIAL_ENV nor in \
+          credential_env_tests.rs ALLOWED (strip it, or allow it with a reason): {undecided:?}"
+     );
+-    for name in super::CREDENTIAL_ENV {
++    for name in &stripped {
+         assert!(!ALLOWED.contains(name), "{name} is both stripped and allowed");
+     }
+ }
+@@ -255,9 +338,9 @@ fn the_cmux_credentials_no_child_needs_are_stripped() {
+         "CMUX_RELAY_TICKET_KEY",
+         "CMUX_WORKFLOW_RUNNER_TOKEN",
+     ] {
+-        assert!(super::CREDENTIAL_ENV.contains(&name), "{name}");
++        assert!(super::credential_env().any(|n| n == name), "{name}");
+     }
+     for name in ["CMUX_CLAUDE_AUTH", "ACPMUX_SESSION_TOKEN", "ANTHROPIC_API_KEY"] {
+-        assert!(!super::CREDENTIAL_ENV.contains(&name), "{name}");
++        assert!(!super::credential_env().any(|n| n == name), "{name}");
+     }
+ }
+diff --git a/cmux-tui/crates/cmux-tui/src/devices/mod.rs b/cmux-tui/crates/cmux-tui/src/devices/mod.rs
+index 3dd9e869b73c..d5ba74629ad1 100644
+--- a/cmux-tui/crates/cmux-tui/src/devices/mod.rs
++++ b/cmux-tui/crates/cmux-tui/src/devices/mod.rs
+@@ -299,30 +299,8 @@ impl Flags {
+ /// `ACPMUX_SESSION_TOKEN` with `ACPMUX_SESSION_TOKEN_SOCKET` (an agent's proof of its own
+ /// session, which `cmux acp send` shows only to the daemon that issued it; that daemon never
+ /// passes it on, acpmux client.rs). `credential_env_tests.rs` holds every other name.
+-pub(crate) const CREDENTIAL_ENV: &[&str] = &[
+-    // A join token (`cmux machine add`): one machine's enrollment.
+-    "CMUX_JOIN",
+-    // The account's bearer token.
+-    "CMUX_CLOUD_ACCESS_TOKEN",
+-    // Names a person's shell may export for the account's token (`cmux auth token`).
+-    "CMUX_ACCESS_TOKEN",
+-    "CMUX_API_TOKEN",
+-    "CMUX_TOKEN",
+-    // `cmux vm`'s API key: the VM commands read it, not acpmux.
+-    "CMUX_VM_API_KEY",
+-    // The machine provider's token: the app's own transport reads it and drops it at start.
+-    "CMUX_MACHINE_PROVIDER_TOKEN",
+-    // The debug sign-in's credentials file: the app's sign-in reads it, never a child.
+-    "CMUX_AUTH_CREDENTIALS_FILE",
+-    // The relay Worker's ticket key: a Worker secret, never a process's.
+-    "CMUX_RELAY_TICKET_KEY",
+-    // A workflow run's token: acpmux mints it for its runner, which needs no inherited one.
+-    "CMUX_WORKFLOW_RUNNER_TOKEN",
+-    // The machine provider's workspace grant, dropped with its token (config/ghostty_helper.rs).
+-    "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
+-    // Other programs' secrets (the relay, a pane provider, weft): no cmux child reads them.
+-    "CMUX_RELAY_HMAC_SECRET",
+-    "CMUX_PANE_APP_CREDENTIAL",
++const OTHER_CREDENTIAL_ENV: &[&str] = &[
++    // Weft's own secrets: no cmux child reads them.
+     "WEFT_ADMIN_TOKEN",
+     "WEFT_TICKET_SEED",
+     // Cloud VM providers' credentials (the private pool tool's): `cmux vm` reads them in
+@@ -330,20 +308,22 @@ pub(crate) const CREDENTIAL_ENV: &[&str] = &[
+     "CLOUDSDK_AUTH_ACCESS_TOKEN",
+     "GOOGLE_OAUTH_ACCESS_TOKEN",
+     "FREESTYLE_API_KEY",
+-    // This machine's hub credential: acpmux reads it from its own store, never from the environment
+-    // (joined_model_plane.rs), so an inherited copy is only a leak.
+-    "CMUX_MACHINE_CREDENTIAL",
+-    // Automation secrets' example names (cli/automation_secret.rs): a value under them is a secret.
+-    "CMUX_PRO_KEY",
++    // An automation secret's example name (cli/automation_secret.rs): its value is a secret.
+     "MODELS_CATALOG_TOKEN",
+ ];
+ 
++/// The names no `cmux` child inherits: cmux's own that an acpmux daemon does not read
++/// (`cmux_process::agent_env`), and [`OTHER_CREDENTIAL_ENV`].
++pub(crate) fn credential_env() -> impl Iterator<Item = &'static str> {
++    acpmux::config::not_for_daemon().chain(OTHER_CREDENTIAL_ENV.iter().copied())
++}
++
+ /// This program as `cmux` (argv[0]), so the `host` verbs, which exist only on the `cmux`
+ /// surface, run too when this is `cmux-tui` (the app runs its bundled `cmux-tui device …`).
+ fn cmux() -> anyhow::Result<Command> {
+     let mut command = Command::new(self_exe()?);
+     // The credential was read once (`JoinAuth`) and a revoke step gets it on its stdin.
+-    for name in CREDENTIAL_ENV {
++    for name in credential_env() {
+         command.env_remove(name);
+     }
+     #[cfg(unix)]
+diff --git a/cmux-tui/crates/cmux-tui/src/local_owner/carried_launch_tests.rs b/cmux-tui/crates/cmux-tui/src/local_owner/carried_launch_tests.rs
+index 19fce4b32284..daab868dae4a 100644
+--- a/cmux-tui/crates/cmux-tui/src/local_owner/carried_launch_tests.rs
++++ b/cmux-tui/crates/cmux-tui/src/local_owner/carried_launch_tests.rs
+@@ -125,3 +125,12 @@ fn a_bad_color_is_left_out() {
+     );
+     assert_eq!(launch.flags(), ["--owner-host-bg", "#000000"]);
+ }
++
++/// A restart hands the next owner a fixed list of keys, none of them one an agent is started
++/// without.
++#[test]
++fn a_restart_carries_none_of_the_variables_an_agent_is_started_without() {
++    for key in CARRIED_ENV {
++        assert!(!cmux_process::agent_env::NOT_FOR_AGENTS.contains(&key), "{key}");
++    }
++}
+diff --git a/cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/program_resume.rs b/cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/program_resume.rs
+index 90a606b94359..8561d4ee4d87 100644
+--- a/cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/program_resume.rs
++++ b/cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/program_resume.rs
+@@ -1308,3 +1308,25 @@ fn a_cursor_session_is_in_the_ledger_and_resumes_with_cursor_agent_resume() {
+ 
+ #[path = "program_resume_model.rs"]
+ mod model;
++
++/// A shell the daemon starts anew has that daemon's environment: nothing of the environment an
++/// earlier daemon had comes back with the terminal.
++#[test]
++fn a_restored_shell_has_the_environment_of_the_daemon_that_restores_it() {
++    const NAMES: [&str; 2] = ["CMUX_TOKEN", "FROM_THE_FIRST_DAEMON"];
++    let mut harness = resume_harness("restored-env", None, None);
++    harness.extra_env.extend(NAMES.map(|name| (name.to_string(), "first".to_string())));
++    harness.restart();
++    let pane = new_pane(&harness, "restored-env");
++    let ask = "${CMUX_TOKEN:-none}-${FROM_THE_FIRST_DAEMON:-none}";
++    assert_eq!(shell_value(&harness, pane.surface, "before", ask), "first-first");
++
++    harness.extra_env.retain(|(name, _)| !NAMES.contains(&name.as_str()));
++    harness.restart();
++    // The shell itself goes on across the restart, with its own environment; a lost one is new.
++    kill_pane_shell_and_host(&harness, &pane.terminal_id);
++    wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
++    let surface = new_surface_of(&harness, &pane.terminal_id);
++    wait_for_screen(&harness.socket, surface, "");
++    assert_eq!(shell_value(&harness, surface, "after", ask), "none-none");
++}

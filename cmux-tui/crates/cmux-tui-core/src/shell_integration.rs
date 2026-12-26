@@ -236,7 +236,7 @@ fn shell_launch_in(
 /// applying its environment `env` (every launch path, Unix and Windows).
 pub fn keys_to_unset_in_child(command: &[String], env: &[(String, String)]) -> Vec<&'static str> {
     let mut keys = keys_to_unset_in_child_from(env, &|key| std::env::var(key).ok());
-    keys.extend(crate::agent_start_launch::credentials_to_unset(command, env));
+    keys.extend(crate::agent_start_launch::names_left_out(command, env));
     keys
 }
 

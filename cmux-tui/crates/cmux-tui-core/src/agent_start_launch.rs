@@ -7,7 +7,7 @@
 //! terminal `extra.agent_start` in `session.snapshot`, so agent start can tell
 //! its own panes from a person's without reading any process from the OS.
 
-use cmux_process::own_credentials::OWN_CREDENTIAL_ENV;
+use cmux_process::agent_env::NOT_FOR_AGENTS;
 
 /// The `$0` of the launch script: the word that marks an agent start launch.
 pub const ARG0: &str = "cmux-agent";
@@ -20,14 +20,13 @@ pub fn is_agent_start_argv(argv: &[String]) -> bool {
     matches!(argv, [_, flag, _, arg0, ..] if flag == SHELL_FLAG && arg0 == ARG0)
 }
 
-/// cmux's own credentials ([`OWN_CREDENTIAL_ENV`]) that `argv`'s terminal does not inherit from
-/// the daemon: all of them for an agent start launch, less those its own `env` sets. A terminal a
-/// person opens keeps what they exported, so none for any other `argv`.
-pub fn credentials_to_unset(
+/// The variables a terminal running `argv` is started without: [`NOT_FOR_AGENTS`], less those its
+/// own `env` sets, for an agent start launch; none for any other `argv`, such as a person's shell.
+pub fn names_left_out(
     argv: &[String],
     env: &[(String, String)],
 ) -> impl Iterator<Item = &'static str> {
-    let names = if is_agent_start_argv(argv) { OWN_CREDENTIAL_ENV } else { &[] };
+    let names = if is_agent_start_argv(argv) { NOT_FOR_AGENTS } else { &[] };
     names.iter().copied().filter(|name| !env.iter().any(|(key, _)| key == name))
 }
 
