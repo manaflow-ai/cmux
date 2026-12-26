@@ -123,6 +123,7 @@ describe("cmux-vm.yml", () => {
     const holding = job.steps.filter((s: any) => text(s).includes("secrets."))
     expect(holding.length).toBe(1)
     expect(holding[0].run).toContain('wrangler rollback "$PREVIOUS" --name cmux-vm-production')
-    expect(holding[0].run).not.toMatch(/deploy|secret|versions/)
+    // the one wrangler call of the whole job
+    expect(text(job).match(/\bwrangler [a-z]+/g)).toEqual(["wrangler rollback"])
   })
 })
