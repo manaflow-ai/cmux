@@ -35,6 +35,13 @@ class HotVerifyCheckoutBoundedTest(unittest.TestCase):
                                         f"{job_name}: its timeout-minutes leaves no time for the (again) checkout")
         self.assertGreaterEqual(seen, 4)
 
+    def test_plan_failure_uses_the_actionable_error_summary(self) -> None:
+        doc = yaml.safe_load(WORKFLOW.read_text())
+        plan = doc["jobs"]["plan"]
+        run = next(step["run"] for step in plan["steps"] if step.get("name") == "Plan")
+        self.assertIn('summarize-error "$RUNNER_TEMP/plan.err"', run)
+        self.assertNotIn('tail -c 300 "$RUNNER_TEMP/plan.err"', run)
+
 
 if __name__ == "__main__":
     unittest.main()
