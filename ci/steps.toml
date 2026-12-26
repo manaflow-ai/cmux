@@ -3306,7 +3306,7 @@ timeout = 1800
 # After the other web-browser steps: its engine installs take apt's lock, and its daemon build every core.
 alone = true
 title = "Agent pane on real acpmux"
-about = "the agent pane's new-chat and picks-hold browser tests against a freshly built acpmux daemon"
+about = "the agent pane's new-chat and picks-hold browser tests, and cloud-ts's moves to Cloud and back, against a freshly built acpmux daemon"
 needs = ["bun", "node", "rust"]
 # ci/steps.d/agent-pane-real-acpmux.reads (`inputs_from`): every path its cargo build reads, from the crate graph affected_jobs
 # routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
@@ -3468,13 +3468,25 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
+  # cloud-ts's tests that drive a real acpmux (cloud-ts/scripts/run-tests.sh --with-acpmux): the bridge that moves a chat, the
+  # machine and the control plane it moves to. cloud-ts-tests runs the rest of cloud-ts, and has no acpmux.
+  "cloud-ts/apps/cmux-bridge/**",
+  "cloud-ts/apps/machine/**",
+  "cloud-ts/packages/**",
+  "cloud-ts/server/control/**",
+  "cloud-ts/scripts/run-tests.sh",
+  "cloud-ts/test/*.ts",
+  "cloud-ts/package.json",
+  "cloud-ts/bun.lock",
 ]
 run = '''
-python3 -I scripts/ci/web_subareas.py has agent_pane || exit 0
+pane=true
+python3 -I scripts/ci/web_subareas.py has agent_pane || pane=false
+# A change to cloud-ts alone needs the daemon and no browser.
+"$pane" || grep -q '^cloud-ts/' "$CI_PATHS_FILE" || exit 0
 root="$PWD"
 export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-(cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile)
 cd cmux-tui
 # The last feat-cmux-next push's daemon-tests build (read only; a miss builds cold): its dependencies are acpmux's.
 set -o pipefail
@@ -3491,7 +3503,11 @@ fi
 # CARGO_TARGET_DIR (a fleet runner's shared target) moves the binary out of cmux-tui/target.
 target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 export ACPMUX_BIN="$target_dir/debug/acpmux"
+status=0
+CMUX_ACPMUX_BIN="$ACPMUX_BIN" "$root/cloud-ts/scripts/run-tests.sh" --with-acpmux || status=1
+"$pane" || exit "$status"
 cd "$root/webviews"
+flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
 "$root/scripts/ci/apt-no-service-restarts.sh"
 # --with-deps only when WebKit's libraries are missing: it runs apt under sudo, which some fleet runners refuse
 # without a password ("sudo: a terminal is required", run 48195422107), though their image holds
@@ -3506,7 +3522,6 @@ bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
 case "$chrome" in CMUX_CHROME_HEADLESS_SHELL=*) export "$chrome" ;; esac
 export CMUX_REAL_ACPMUX=1 CMUX_BROWSER_TESTS=1 FAST_CHECKS_OUT="${RUNNER_TEMP:-$root/.ci-tmp}/agent-pane-real-acpmux"
-status=0
 for file in test/agent-pane-new-chat-settles.test.ts test/agent-pane-picks-hold.test.ts; do
   echo "== $file"
   bun test "$file" || status=1

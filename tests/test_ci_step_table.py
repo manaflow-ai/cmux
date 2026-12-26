@@ -3985,7 +3985,22 @@ class WebBrowserStepsTest(unittest.TestCase):
                     continue
                 with self.subTest(step=name, path=path):
                     self.assertTrue(ci_steps.routed(steps[name], [path]))
-            self.assertTrue(steps[name].run.lstrip().startswith(f"python3 -I scripts/ci/web_subareas.py has {subarea} || exit 0"))
+            gate = f"python3 -I scripts/ci/web_subareas.py has {subarea} || "
+            if name == "agent-pane-real-acpmux":  # cloud-ts's tests want its daemon too, without the browser
+                self.assertTrue(steps[name].run.lstrip().startswith(f"pane=true\n{gate}pane=false\n"))
+            else:
+                self.assertTrue(steps[name].run.lstrip().startswith(f"{gate}exit 0"))
+
+    def test_the_cloud_tests_that_need_acpmux_run_where_it_is_built(self) -> None:
+        """cloud-ts-tests has no acpmux: cloud-ts's daemon tests skip there, and nothing ran them."""
+        step = ci_steps.load().steps["agent-pane-real-acpmux"]
+        self.assertIn("cloud-ts/scripts/run-tests.sh\" --with-acpmux", step.run)
+        for path in ("cloud-ts/apps/cmux-bridge/src/cli.ts", "cloud-ts/apps/machine/src/main.ts",
+                     "cloud-ts/server/control/src/main.ts", "cloud-ts/packages/client/src/auth.ts",
+                     "cloud-ts/test/cmux-daemon-moves.test.ts"):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertTrue(ci_steps.routed(step, [path]))
 
     def test_has_answers_from_the_listed_paths(self) -> None:
         # In process, through main(), as the step's `python3 -I scripts/ci/web_subareas.py has ...` line calls it.

@@ -3,6 +3,8 @@
 #   red: cloud-ts: FILE: NAME    fails the run; scripts/ci/new_red_only.sh compares these lines with the base's
 #   unsteady: FILE: NAME         red once, green when its file ran again by itself: said, and fails nothing
 #   not required: FILE: NAME     on the list test/not-required.txt: said, and fails nothing
+# --with-acpmux: only the files that drive a real cmux agent daemon, with the binary CMUX_ACPMUX_BIN names. Without one
+# those files skip every test: a plain run says so, and this one is red when a test skips.
 # Needs bun on PATH.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -14,6 +16,16 @@ unset GH_TOKEN $(compgen -e GITHUB_)
 lock="${CI_TOOLS:-${TMPDIR:-/tmp}}/bun-install.lock"
 if command -v flock >/dev/null; then flock "$lock" bun install --frozen-lockfile; else bun install --frozen-lockfile; fi ||
   { echo "red: cloud-ts: bun install"; exit 1; }
+with_acpmux=0
+if [[ "${1:-}" == --with-acpmux ]]; then
+  with_acpmux=1
+  [[ -f "${CMUX_ACPMUX_BIN:-}" && -x "$CMUX_ACPMUX_BIN" ]] || { echo "red: cloud-ts: CMUX_ACPMUX_BIN names no acpmux binary"; exit 1; }
+  # shellcheck disable=SC2046 # one word per file
+  set -- $(grep -lF 'test.skipIf(!BIN)(' test/*.test.ts)
+  (( $# )) || { echo "red: cloud-ts: no test drives a real acpmux"; exit 1; }
+elif [[ -z "${CMUX_ACPMUX_BIN:-}" ]]; then
+  echo 'skipped: needs `acpmux`, runs in `agent-pane-real-acpmux`:' $(grep -lF 'test.skipIf(!BIN)(' test/*.test.ts)
+fi
 tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cloud-ts-tests.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 # No test acts as root. A machine of a test is a process on this computer, and where sudo asks for no password it mounted
@@ -63,6 +75,9 @@ if ! counted "$files"; then
   echo "== no count of $files files (exit $rc): once more"
   everything "$@"; rc=$?
   counted "$files" || { echo "red: cloud-ts: the run did not say that it ran all $files files"; exit 1; }
+fi
+if (( with_acpmux )) && sed $'s/\x1b\\[[0-9;]*m//g' "$tmp/all" | grep -E '^ *[1-9][0-9]* skip$|^\(skip\) '; then
+  echo "red: cloud-ts: a test that needs acpmux skipped itself where there is one"; exit 1
 fi
 (( rc == 0 )) && exit 0
 echo
