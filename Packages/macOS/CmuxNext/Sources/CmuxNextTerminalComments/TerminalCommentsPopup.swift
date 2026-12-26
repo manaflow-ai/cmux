@@ -13,7 +13,7 @@ import SwiftUI
 @MainActor
 final class TerminalCommentsPopup {
     private let popup = NativePopupHost(panel: NativePopupPanel(identifier: "cmux.terminal.comments"))
-    private let state = TerminalCommentsPopupState()
+    let state = TerminalCommentsPopupState()
     private var content: FirstMouseHostingView<TerminalCommentsPopupView>?
     private weak var anchor: NSView?
     /// Resizes the card while it shows and a thread changes (the reply came, one resolved).

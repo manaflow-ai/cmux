@@ -17,7 +17,7 @@ final class NotificationsPanelController {
     static let argument = "notification"
 
     private let context: AppActionContext
-    private var panel: NotificationsPanel?
+    private(set) var panel: NotificationsPanel?
     private let motion = CornerPanelMotion()
     /// The panel's view, made on first open (REOPEN-F7: building it in AppActions.bind cost 13 ms before the first frame).
     private var card: NotificationsPanelView {
@@ -38,7 +38,7 @@ final class NotificationsPanelController {
     private var selection = NotificationsPanelSelection()
     private var watch: Task<Void, Never>?
     /// Bumped per reload, so a slow reply never replaces a newer one.
-    private var generation = 0
+    private(set) var generation = 0
 
     init(context: AppActionContext) { self.context = context }
 
@@ -60,6 +60,10 @@ final class NotificationsPanelController {
 
     private func show() {
         guard let window = context.services.windows.active?.window else { return }
+        show(in: window)
+    }
+
+    func show(in window: NSWindow) {
         let panel = panel ?? makePanel()
         self.panel = panel
         selection = NotificationsPanelSelection()
@@ -153,7 +157,7 @@ final class NotificationsPanelController {
         }
     }
 
-    private func apply(_ entries: [ListNotificationsRequest.Entry], generation: Int) {
+    func apply(_ entries: [ListNotificationsRequest.Entry], generation: Int) {
         guard generation == self.generation, isShown else { return }
         let store = context.daemon.store
         let notifications = context.services.notifications

@@ -2,8 +2,11 @@ import CmuxNextAgentPane
 import CmuxNextSettings
 import Foundation
 import Testing
+import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDiff
+@testable import CmuxNextTerminalComments
+import CmuxNextTestSupport
 
 /// Comment… on a terminal selection (`terminal.sendSelectionToChat`, diff-comments-threads-v1): the
 /// comment is saved on the session host as a terminal comment, sent to the workspace's chat in a
@@ -204,5 +207,75 @@ struct TerminalCommentThreadsTests {
         #expect(model.threads.isEmpty)
         #expect(host.deleted == ["c1"])
         #expect(!model.isPolling)
+    }
+
+    @Test func terminalCommentsPopupIgnoresStaleCrossTerminalResolveAndClosesWhenEmptiedExternally() async throws {
+        final class GatedHost: ThreadingHost {
+            var releaseDelete: CheckedContinuation<Void, Never>?
+            var deleteStarted: CheckedContinuation<Void, Never>?
+            override func deleteComments(root: String, ids: [String], versions: [String: JSONValue], key: String) async throws(AgentPaneGitFailure) -> JSONValue {
+                deleteStarted?.resume()
+                deleteStarted = nil
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    releaseDelete = cont
+                }
+                return try await super.deleteComments(root: root, ids: ids, versions: versions, key: key)
+            }
+        }
+        _ = NSApplication.shared
+        let host = GatedHost()
+        let model = CommentThreadsModel(root: Self.root, store: host, interval: .seconds(60))
+        let termA = CommentedTerminal(id: "tab-A", title: "zsh", cwd: Self.root)
+        let termB = CommentedTerminal(id: "tab-B", title: "zsh", cwd: Self.root)
+        let threadA = try await model.comment(on: termA, quote: "a", message: "msgA", acpSession: "acp-1", key: "op-a")
+        _ = try await model.comment(on: termB, quote: "b", message: "msgB", acpSession: "acp-1", key: "op-b")
+        model.stopPolling()
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView?.addSubview(anchor)
+        window.orderFrontRegardless()
+        defer { window.closeAfterTest() }
+
+        let popup = TerminalCommentsPopup()
+        defer { popup.close() }
+        popup.show(model, terminalID: "tab-A", anchor: anchor, makeKey: false, reveal: { _ in })
+        #expect(popup.isShown)
+
+        // Start resolving tab-A's only thread, then switch the popup to tab-B before resolve finishes.
+        let started = Task { @MainActor in
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                host.deleteStarted = cont
+            }
+        }
+        popup.state.onResolve(threadA.id)
+        await started.value
+
+        popup.show(model, terminalID: "tab-B", anchor: anchor, makeKey: false, reveal: { _ in })
+        #expect(popup.isShown)
+        #expect(popup.state.terminalID == "tab-B")
+
+        // Finish tab-A's resolve and drain main-actor turns: tab-B's popup must stay open.
+        host.releaseDelete?.resume()
+        host.releaseDelete = nil
+        for _ in 0..<40 where !model.threads(onTerminal: "tab-A").isEmpty {
+            await Task.yield()
+        }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(model.threads(onTerminal: "tab-A").isEmpty)
+        #expect(popup.isShown, "stale resolve from tab-A must not close tab-B's popup")
+        #expect(popup.state.terminalID == "tab-B")
+
+        // External resolution empties tab-B's threads: popup must auto-close via follow/resize.
+        host.comments[Self.root] = []
+        await model.refresh()
+        for _ in 0..<40 where popup.isShown {
+            await Task.yield()
+        }
+        #expect(!popup.isShown, "popup must auto-close when its terminal's last thread disappears externally")
     }
 }
