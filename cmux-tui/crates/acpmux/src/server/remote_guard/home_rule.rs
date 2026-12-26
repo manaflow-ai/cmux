@@ -74,7 +74,7 @@ pub(super) fn before_roots(origin: Origin, auth: ConnAuth, params: &Value) -> bo
 }
 
 /// Whether an `acp.trust.set` from `origin`, proven by `auth`, is held to the rule.
-fn held(origin: Origin, auth: ConnAuth) -> bool {
+pub(in crate::server) fn held(origin: Origin, auth: ConnAuth) -> bool {
     origin != Origin::Local && !(origin == Origin::LocalApp && auth == ConnAuth::LocalApp)
 }
 
@@ -116,7 +116,7 @@ pub(super) async fn check(
 
 /// The home folder the rule compares with, in the filesystem's spelling (as `canonical_dir`
 /// spells the folder); None when none is known, and then the rule fails closed.
-async fn home(hub: &Hub) -> Option<PathBuf> {
+pub(in crate::server) async fn home(hub: &Hub) -> Option<PathBuf> {
     let named = hub.trust_here.lock_or_recover().home.clone();
     let home = named.or_else(dirs::home_dir)?;
     super::fs_spelling(&home.to_string_lossy()).await

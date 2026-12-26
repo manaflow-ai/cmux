@@ -443,9 +443,11 @@ impl Store {
     }
 
     /// Records that another computer wants `folder` trusted here; one ask per folder.
+    /// None while the person's Not Now holds ([`Self::trust_quiet`]).
     pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) {
         self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
-        if self.trust_asked(folder, now) {
+        self.trust_declined.retain(|d| now < d.at.saturating_add(TRUST_QUIET));
+        if self.trust_quiet(folder, now) || self.trust_asked(folder, now) {
             return;
         }
         if self.trust_asks.len() >= MAX_ASKS {
@@ -470,9 +472,26 @@ impl Store {
         self.trust_asks.iter().any(|a| a.folder == folder && now < a.at.saturating_add(ASK_TTL))
     }
 
-    /// The person's Not Now to the trust ask with this `id`.
-    pub fn decline_trust(&mut self, id: &str, _now: u64) -> Option<Ask> {
-        self.take_trust_ask(id)
+    /// Whether a Not Now still holds for `folder`: that folder's own, or [`TRUST_DECLINES`] of
+    /// them for every folder.
+    pub fn trust_quiet(&self, folder: &Path, now: u64) -> bool {
+        let live = || {
+            let live = |d: &&Declined| now < d.at.saturating_add(TRUST_QUIET);
+            self.trust_declined.iter().filter(live)
+        };
+        live().any(|d| d.folder == folder) || live().count() >= TRUST_DECLINES
+    }
+
+    /// The person's Not Now to the trust ask with this `id`: the folder is not asked about for
+    /// [`TRUST_QUIET`]. With [`TRUST_DECLINES`] of them, the other trust asks go too.
+    pub fn decline_trust(&mut self, id: &str, now: u64) -> Option<Ask> {
+        let ask = self.take_trust_ask(id)?;
+        self.trust_declined.push(Declined { folder: ask.folder.clone(), at: now });
+        self.trust_asks.retain(|a| a.folder != ask.folder);
+        if self.trust_quiet(Path::new(""), now) {
+            self.trust_asks.clear();
+        }
+        Some(ask)
     }
 
     /// Takes the trust ask with this `id`, when there is one.

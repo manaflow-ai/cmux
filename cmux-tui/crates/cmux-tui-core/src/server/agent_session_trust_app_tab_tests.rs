@@ -224,20 +224,31 @@ fn trust_from_another_mac_asks_here_and_records_nothing() {
     assert_eq!(methods, [json!("acp.trust.get"), json!("acp.trust.set")]);
 }
 
-/// Where nobody can be asked (a server, a Mac with no app, an older acpmux) the answer is
-/// recorded.
+/// A server has no card to show: the answer is recorded.
 #[test]
-fn trust_is_recorded_where_nobody_can_be_asked() {
-    for (label, asked) in [("trust-noask", Some(false)), ("trust-oldask", None)] {
-        let mut mac = asking_mac(label, asked);
-        let store = store_host(&mac.mux);
-        let surface = mac.tab(&store, None);
-        let cwd = folder(label);
-        let set = mac.trust(json!({"surface": surface, "cwd": cwd, "level": "trusted"}));
-        assert_eq!(set["ok"], json!(true), "{set}");
-        assert!(set["data"]["asked"].is_null(), "{set}");
-        assert_eq!(mac.trust_calls().len(), 1);
-    }
+fn trust_is_recorded_where_there_is_no_card_to_show() {
+    let mut mac = asking_mac("trust-noask", Some(false));
+    let store = store_host(&mac.mux);
+    let surface = mac.tab(&store, None);
+    let set = json!({"surface": surface, "cwd": folder("trust-noask"), "level": "trusted"});
+    let set = mac.trust(set);
+    assert_eq!(set["ok"], json!(true), "{set}");
+    assert!(set["data"]["asked"].is_null(), "{set}");
+    assert_eq!(mac.trust_calls().len(), 1);
+}
+
+/// An acpmux from before the question asks nobody: a Mac refuses the answer then, a server
+/// records it.
+#[test]
+fn an_older_acpmux_on_a_mac_takes_no_trust_from_elsewhere() {
+    let mut mac = asking_mac("trust-oldask", None);
+    let store = store_host(&mac.mux);
+    let surface = mac.tab(&store, None);
+    let set = json!({"surface": surface, "cwd": folder("trust-oldask"), "level": "trusted"});
+    let set = mac.trust(set);
+    let here = cfg!(target_os = "macos");
+    assert_eq!(set["ok"], json!(!here), "{set}");
+    assert_eq!(mac.trust_calls().len(), usize::from(!here));
 }
 
 /// Only a proof says the answer was given here or on a paired phone: naming the app's tab does

@@ -32,11 +32,14 @@
 //! into a folder by that person there. So before a set that trusts, the daemon asks its acpmux to
 //! show the folder at this Mac (`_acpmux/trust_ask`). When it does, nothing is recorded and the
 //! answer is `{cwd, level: "unknown", asked: true}`; a read then has `asked: true` until the
-//! person here answered. With nobody to ask (a server, a Mac with no cmux app, an older acpmux)
-//! the set records the trust. Not asked for, each by proof ([`answered_elsewhere`]): this
+//! person here answered. A Mac never takes the answer at once: with no app running the question
+//! waits until the person opens it, and with an acpmux from before the question the set is refused.
+//! A server has no card to show, so there the set records the trust. After a Not Now the set is
+//! refused for a while (`trust.declined`). Not asked for, each by proof ([`answered_elsewhere`]): this
 //! machine's own app, the lane of a paired phone (it has its own Full access rule) and the
-//! owner's own Cloud VM. `untrusted` and `unknown` only narrow, so they record at once. A program that runs as this user can still set the trust
-//! in acpmux itself; this stops an honest app's click elsewhere, not such a program.
+//! owner's own Cloud VM. `untrusted` and `unknown` record at once. A program that runs as this user
+//! can still set the trust in acpmux itself; this stops an honest app's click elsewhere, not such a
+//! program.
 //!
 //! Folder rule, as for a chat on the Mac (`workspace.agent_start.get`): a
 //! trust answer for `/` or a folder above this user's home folder is refused
@@ -377,17 +380,30 @@ pub(super) fn answered_elsewhere(mux: &Mux, client: u64, vm_kind: &Option<Option
         && !crate::server::origin_gate::is_mobile_host_lane(mux, client)
 }
 
-/// Asks the person at this machine to trust `cwd` (with `peek`, only whether that ask waits):
-/// false when nobody can be asked here, also with an acpmux from before the method.
-pub(super) fn ask_here(link: &AcpmuxLink, cwd: &str, peek: bool) -> Result<bool, LinkError> {
+/// What acpmux did with a trust answer given at another computer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    /// The question waits for the person at this machine.
+    Waits,
+    /// The folder is trusted here already: there is nothing to ask or record.
+    Trusted,
+    /// This machine is no Mac, so it has no card to show.
+    NoCard,
+}
+
+/// Asks the person at this machine to trust `cwd` (with `peek`, only whether that ask waits). An
+/// acpmux from before the method asks nobody: a Mac then takes no answer from elsewhere.
+pub(super) fn ask_here(link: &AcpmuxLink, cwd: &str, peek: bool) -> Result<Asked, LinkError> {
     let mut params = json!({"cwd": cwd});
     if peek {
         params["peek"] = json!(true);
     }
     // timeout: `CALL_TIMEOUT`, as each acpmux call of this verb.
     match link.call("_acpmux/trust_ask", params, CALL_TIMEOUT) {
-        Ok(answer) => Ok(answer.get("asked").and_then(Value::as_bool) == Some(true)),
-        Err(LinkError::MethodNotFound(_)) => Ok(false),
+        Ok(answer) if answer["asked"] == true => Ok(Asked::Waits),
+        Ok(answer) if answer["trusted"] == true => Ok(Asked::Trusted),
+        Ok(_) => Ok(Asked::NoCard),
+        Err(LinkError::MethodNotFound(_)) if !cfg!(target_os = "macos") => Ok(Asked::NoCard),
         Err(error) => Err(error),
     }
 }
@@ -396,7 +412,7 @@ pub(super) fn ask_here(link: &AcpmuxLink, cwd: &str, peek: bool) -> Result<bool,
 fn with_ask(link: &AcpmuxLink, cwd: &str, mut answer: Value) -> Value {
     let trusted = answer.get("level").and_then(Value::as_str) == Some("trusted");
     if !trusted
-        && ask_here(link, cwd, true) == Ok(true)
+        && matches!(ask_here(link, cwd, true), Ok(Asked::Waits))
         && let Some(fields) = answer.as_object_mut()
     {
         fields.insert("asked".into(), json!(true));
@@ -422,11 +438,12 @@ fn run(
             .map(|answer| if elsewhere { with_ask(&link, &params.cwd, answer) } else { answer }),
         Some(level) => match elsewhere && level == "trusted" {
             true => ask_here(&link, &params.cwd, false),
-            false => Ok(false),
+            false => Ok(Asked::NoCard),
         }
         .and_then(|asked| match asked {
-            true => Ok(json!({"cwd": params.cwd, "level": "unknown", "asked": true})),
-            false => {
+            Asked::Waits => Ok(json!({"cwd": params.cwd, "level": "unknown", "asked": true})),
+            Asked::Trusted => link.call("acp.trust.get", json!({"cwd": params.cwd}), CALL_TIMEOUT),
+            Asked::NoCard => {
                 link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
             }
         }),

@@ -490,13 +490,6 @@ pub(crate) fn joined_from_another_device() -> bool {
     })
 }
 
-/// Whether someone signed in to cmux on this machine itself: a live join that sign-in made.
-pub(crate) fn signed_in_here() -> bool {
-    machine_credential().ok().flatten().is_some_and(|record| {
-        !record.revoked && record.joined_by.as_deref() == Some(JOINED_BY_SIGN_IN)
-    })
-}
-
 /// `joined_by` of a join signing in made.
 pub(crate) const JOINED_BY_SIGN_IN: &str = "sign-in";
 

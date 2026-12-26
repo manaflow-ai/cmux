@@ -25,6 +25,7 @@
 //! start. It changes no tab and binds nothing; acpmux's hidden session ends by itself when no
 //! start takes it (`pool.idleMinutes`).
 
+use super::super::agent_session_trust::{Asked, ask_here};
 use super::*;
 
 pub const AGENT_SESSION_PREWARM_CAPABILITY: &str = "agent-session-prewarm-v1";
@@ -331,15 +332,21 @@ fn hint(
     // `prewarm`, on this same folder): the check below then reads it, and endpoint/unbound starts
     // still save the trust RPC even though they do not warm.
     if params.trust_copied {
-        // On a Mac somebody uses, that person answers first: no `trusted`, so the app sends
+        // On a Mac its person answers first: no `trusted`, so the app sends
         // `agent-session-trust`, which says the same and lets the chat wait.
-        if elsewhere
-            && super::super::agent_session_trust::ask_here(link, cwd, false).map_err(Refusal::of)?
-        {
-            return Ok(json!({"accepted": false}));
+        let asked = match elsewhere {
+            true => ask_here(link, cwd, false).map_err(Refusal::of)?,
+            false => Asked::NoCard,
+        };
+        match asked {
+            Asked::Waits => return Ok(json!({"accepted": false})),
+            // Nothing to record: the check below reads it.
+            Asked::Trusted => {}
+            Asked::NoCard => {
+                let trusted = json!({"cwd": cwd, "level": "trusted"});
+                link.call("acp.trust.set", trusted, PREWARM_PATIENCE).map_err(Refusal::of)?;
+            }
         }
-        link.call("acp.trust.set", json!({"cwd": cwd, "level": "trusted"}), PREWARM_PATIENCE)
-            .map_err(Refusal::of)?;
         if skip_warm {
             return Ok(json!({"accepted": false, "trusted": true}));
         }
