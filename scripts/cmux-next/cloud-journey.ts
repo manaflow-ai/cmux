@@ -7525,7 +7525,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     throw new Error("--v2-standby-size requires a fresh Cloud v2 Claude stub journey with --preclaim-login");
   }
   const v2LabRounds = argv.includes("--v2-pause-lab") ? parseLabRounds(argValue("--v2-pause-lab", argv) ?? "") : 0;
-  if (v2LabRounds && (!v2Eligible || preclaim || backend !== "staging")) throw new Error("--v2-pause-lab requires a fresh Cloud v2 Claude stub journey on staging");
+  if (v2LabRounds && (!v2Eligible || preclaim || backendName !== "staging")) throw new Error("--v2-pause-lab requires a fresh Cloud v2 Claude stub journey on staging");
   const v2WakeCounts = argv.includes("--v2-wakes") ? parseV2Wakes(argValue("--v2-wakes", argv) ?? "") : null;
   const v2WakePauses = argv.includes("--v2-wake-pauses") ? parseV2WakePauses(argValue("--v2-wake-pauses", argv) ?? "") : 1;
   if (v2WakePauses > 1 && !v2WakeCounts) throw new Error("--v2-wake-pauses requires --v2-wakes");
