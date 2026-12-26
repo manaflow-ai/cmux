@@ -19,17 +19,24 @@ mod transfer_duress;
 
 /// The `text` of every record of `kind` in a session's log.
 pub(super) async fn texts(c: &mut TestClient, id: &str, kind: &str) -> Vec<String> {
-    let page = c
-        .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": 0, "limit": 5000}))
-        .await
-        .unwrap();
-    page["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == kind)
-        .filter_map(|e| e["msg"]["text"].as_str().map(str::to_owned))
-        .collect()
+    let (mut after, mut found) = (0, vec![]);
+    loop {
+        let page = c
+            .request(method::MUX_EVENTS, json!({"sessionId": id, "afterSeq": after, "limit": 5000}))
+            .await
+            .unwrap();
+        let events = page["events"].as_array().unwrap();
+        found.extend(
+            events
+                .iter()
+                .filter(|e| e["kind"] == kind)
+                .filter_map(|e| e["msg"]["text"].as_str().map(str::to_owned)),
+        );
+        match events.last().and_then(|e| e["seq"].as_u64()) {
+            Some(last) if page["hasMore"] == true => after = last,
+            _ => return found,
+        }
+    }
 }
 
 /// Pages every file of the bundle `begin` describes from `src` into the target's `receive_id`.
@@ -1228,9 +1235,9 @@ async fn a_stale_move_is_ended_now_on_asking_and_a_live_one_is_not() {
 
 /// A daemon taken over mid-copy (`acpmux daemon run --take-over`, 2026-11-22: the move died on
 /// `transfer_read` and its abort died the same way) never leaves the chat frozen: a bundle not
-/// read to its end cannot have landed, so the new daemon gives the chat back at once (RFD 0063
-/// item 3, #54328), the old copy's reads are refused, and a move begun anew commits with every
-/// prompt once on the target.
+/// read to its end cannot have landed, so the new daemon gives the chat back once the lease its
+/// client may read on in ends (#58512), the old copy's reads are refused, and a move begun anew
+/// commits with every prompt once on the target.
 #[tokio::test]
 async fn a_move_whose_source_daemon_is_taken_over_mid_copy_is_given_back_and_moves_anew() {
     let dir = std::env::temp_dir().join(format!("acpmux-takeover-{}", uuid::Uuid::now_v7()));
@@ -1265,6 +1272,7 @@ async fn a_move_whose_source_daemon_is_taken_over_mid_copy_is_given_back_and_mov
     drop(hub);
     let hub = local_hub(&dir);
     let mut src = connect(&hub).await;
+    hub.set_transfer_lease(Duration::from_secs(2));
     let started = std::time::Instant::now();
     let aborted = loop {
         let aborted = records(&mut src, &id, "transfer_aborted").await;
