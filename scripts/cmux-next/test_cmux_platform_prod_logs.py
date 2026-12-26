@@ -2097,6 +2097,70 @@ class CountTests(unittest.TestCase):
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
 
+    def after(self, lines, without="", days_since=3):
+        """What `after` publishes for `lines`: (minute, team, message and fields)."""
+        evs = []
+        for i, (minute, team, log) in enumerate(lines):
+            e = event({**log, "team": team}, status=200)
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"a{i}"
+            evs.append(e)
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "after", "needles": "after", "days": "3", "without_teams": without,
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.object(logs.time, "time", return_value=self.T0 / 1000 + days_since * 86_400), \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                self.assertEqual(logs.main(), 0)
+        finally:
+            os.unlink(path)
+        _, header, rows = up.call_args.args
+        return header, rows
+
+    def test_after_says_how_many_teams_with_no_account_had_a_machine_later_and_names_none(self):
+        no = {"msg": "vm api tenant not ready", "code": "platform.machines_off"}
+        slow = {"msg": "vm api tenant not ready", "code": "timeout"}
+        made = {"msg": "workspace_machine.ensure", "machine": VM, "state": "running"}
+        create = {"msg": "platform machine call", "op": "create"}
+        soon, day, late, never, before, new = (f"team_{c * 20}" for c in "abcdef")
+        header, rows = self.after([
+            (60, soon, no), (65, soon, made),
+            (60, day, no), (61, day, no), (60 + 600, day, {**create, "ok": True, "id": VM}),
+            (60, late, no), (60 + 1_500, late, made),
+            # A refused create, or another call that worked, is no machine.
+            (60, never, no), (62, never, {**create, "ok": False, "code": "cloud.platform.provision_failed"}),
+            (63, never, {"msg": "platform machine call", "op": "destroy", "ok": True}),
+            (10, before, made), (60, before, slow), (3 * 1_440 - 60, new, no)])
+        self.assertEqual((header["id_kind"], header["teams"]), ("after", 6))
+        self.assertEqual(rows, [
+            {"first_day": "2026-11-23", "cause": "no_account", "teams": 4, "had_one_before": 0, "tried_once": 3,
+             "within_10_min": 1, "within_a_day": 1, "later": 1, "never": 1},
+            {"first_day": "2026-11-23", "cause": "timeout", "teams": 1, "had_one_before": 1, "tried_once": 1, "never": 1},
+            {"first_day": "2026-11-25", "cause": "no_account", "teams": 1, "had_one_before": 0, "tried_once": 1,
+             "not_yet": 1}])
+        self.assertEqual(header["by_hour"], [
+            {"hour": "2026-11-23T01Z", "cause": "no_account", "lines": 5, "teams": 4},
+            {"hour": "2026-11-23T01Z", "cause": "timeout", "lines": 1, "teams": 1},
+            {"hour": "2026-11-25T23Z", "cause": "no_account", "lines": 1, "teams": 1}])
+        said = json.dumps(rows) + json.dumps(header)
+        for team in (soon, day, late, never, before, new, VM):
+            self.assertNotIn(team, said)
+            self.assertNotIn(logs.base.tag(team), said)
+
+    def test_after_groups_by_the_lines_own_reason_and_leaves_our_own_teams_out(self):
+        theirs, ours = "team_" + "a" * 20, "team_" + "b" * 20
+        line = {"msg": "vm api tenant not ready", "code": "platform.machines_off", "reason": "no_record"}
+        header, rows = self.after([(60, theirs, line), (61, ours, line)], without=ours)
+        self.assertEqual([(r["cause"], r["teams"], r["never"]) for r in rows], [("no_record", 1, 1)])
+        self.assertEqual((header["without_teams"], header["events_left_out"]), (1, 1))
+
     def unasked(self, lines, without=""):
         """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
         told, woke = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger"
