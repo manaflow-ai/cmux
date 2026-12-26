@@ -16,4 +16,4 @@ inputs = [
   "scripts/ci/fleet_config.py",
   "tests/test_ci_steps_own_copy_loads.py",
 ]
-run = 'python3 tests/test_ci_steps_own_copy_loads.py'
+run = 'scripts/ci/new_red_only.sh "Step table loads" -- python3 tests/test_ci_steps_own_copy_loads.py'
