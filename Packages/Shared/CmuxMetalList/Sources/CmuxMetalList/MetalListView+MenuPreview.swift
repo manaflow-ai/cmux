@@ -73,7 +73,7 @@ extension MetalListView {
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                        animator: (any UIContextMenuInteractionAnimating)?) {
-        ListRenderTrace.event("menu-will-display")
+        ListRenderTracing.event("menu-will-display")
         guard let id = Self.rowID(configuration.identifier), menusShown.insert(id).inserted else { return }
         menuPreview(of: id, shown: true)
         drawWithCommit()
@@ -84,7 +84,7 @@ extension MetalListView {
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        willEndFor configuration: UIContextMenuConfiguration,
                                        animator: (any UIContextMenuInteractionAnimating)?) {
-        ListRenderTrace.event("menu-will-end")
+        ListRenderTracing.event("menu-will-end")
         guard let id = Self.rowID(configuration.identifier), menusShown.contains(id) else { return }
         let done = { [weak self] in
             guard let self, self.menusShown.remove(id) != nil else { return }

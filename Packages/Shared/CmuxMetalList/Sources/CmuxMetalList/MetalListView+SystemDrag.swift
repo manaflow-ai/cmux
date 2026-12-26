@@ -34,7 +34,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
 
     public func dragInteraction(_ interaction: UIDragInteraction,
                                 itemsForBeginning session: UIDragSession) -> [UIDragItem] {
-        ListRenderTrace.event("drag-items")
+        ListRenderTracing.event("drag-items")
         let point = session.location(in: self)
         guard let id = systemDragRow(at: point) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
@@ -49,7 +49,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// clip each run (d6ef20ba, 6816e940), where the UIKit list's preview went on.
     public func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
                                 session: UIDragSession) -> UITargetedDragPreview? {
-        ListRenderTrace.event("drag-lift-preview")
+        ListRenderTracing.event("drag-lift-preview")
         guard let id = item.localObject as? String, let preview = rowPreview(id) else { return nil }
         return UITargetedDragPreview(view: preview.view, parameters: Self.rowPreviewParameters(preview.view.bounds),
                                      target: UIDragPreviewTarget(container: self, center: preview.center))
@@ -116,7 +116,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// the system draws the lifted row (`dragPreviewIsSystems`), nothing is missing under the finger until then.
     public func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating,
                                 session: UIDragSession) {
-        ListRenderTrace.event("drag-will-lift")
+        ListRenderTracing.event("drag-will-lift")
         if let id = systemDragStart?.rowID, menuPreviewsShown[id] != nil || menusShown.contains(id) { return }
         beginSystemDrag(at: session.location(in: self))
         animator.addCompletion { [weak self] position in
@@ -128,7 +128,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
-        ListRenderTrace.event("drag-session-begin")
+        ListRenderTracing.event("drag-session-begin")
         beginSystemDrag(at: session.location(in: self))
     }
 
