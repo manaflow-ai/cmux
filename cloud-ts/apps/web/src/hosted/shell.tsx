@@ -9,7 +9,8 @@ import { ago, Dot, RefusalNote, type Slots, SlotsContext } from "../ui.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { NewChatPage } from "./new-chat.tsx";
 import { ShareButton } from "./share-button.tsx";
-import { useMembers, useSharedWithMe, useSharing } from "./shares.ts";
+import { signInUrl } from "./account.ts";
+import { SIGN_IN_AGAIN, useMembers, useSharedWithMe, useSharing } from "./shares.ts";
 import { useLink, useSession } from "./state.ts";
 
 // The hosted app's shell, close to cmux on the Mac: a sidebar of chats and one page beside it. On
@@ -135,7 +136,12 @@ function SharedWithMe({ path }: { path: string }) {
         </Link>
       ))}
       {shared.data && !threads.length && <div className="side-empty muted">Nothing yet.</div>}
-      {(shared.data?.incomplete || shared.error) && <div className="side-empty muted">Some shared chats could not be loaded.</div>}
+      {shared.code === SIGN_IN_AGAIN && (
+        <div className="side-empty muted">
+          Your team asks you to sign in again. <a href={signInUrl(location)}>Sign in</a>
+        </div>
+      )}
+      {(shared.data?.incomplete || (shared.error && shared.code !== SIGN_IN_AGAIN)) && <div className="side-empty muted">Some shared chats could not be loaded.</div>}
     </>
   );
 }

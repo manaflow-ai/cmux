@@ -552,15 +552,24 @@ test("a share that ended, or a team that was left, closes for good and leaves no
   }
 });
 
-test("an SSO that ran out is not told as a team that was left: the chat dials again", async () => {
-  const { chat, ws } = openShared();
-  reply = REFUSED.sso;
-  ws().onclose?.({ code: 1006 });
-  await settle();
-  expect(Socket.all).toHaveLength(2);
-  expect(chat.state).toBe("closed");
-  chat.close();
-  app.session.end();
+test("an SSO that ran out asks for the sign-in, at a dial and at a message, and does not dial again", async () => {
+  for (const at of ["dial", "message"]) {
+    const { session, chat, ws } = openShared();
+    ws().onopen?.();
+    ws().say({ op: "snapshot", threadId: "shr_1", thread: shared("prompt"), events: [stored(1, { t: "text", text: "x" })] });
+    reply = REFUSED.sso;
+    if (at === "dial") ws().onclose?.({ code: 4403 });
+    else expect(await chat.prompt("hello")).toMatchObject({ code: app.shares.SIGN_IN_AGAIN });
+    await settle();
+    expect(Socket.all).toHaveLength(1);
+    expect(chat).toMatchObject({ state: "sign-in", thread: null });
+    expect(chat.transcript.items).toEqual([]);
+    stub("location", { origin: ORIGIN, pathname: "/s/shr_1", search: "" });
+    const html = show(session, app.createElement(app.SignInAgain));
+    expect(html).toContain("Sign in again");
+    expect(html).toContain('href="/auth/sign-in?return_to=%2Fs%2Fshr_1"');
+    app.session.end();
+  }
 });
 
 test("a socket that is refused without a word asks over HTTP: gone ends it, anything else tries again", async () => {

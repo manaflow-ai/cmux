@@ -46,7 +46,9 @@ export type SharedState =
   /** The creator stopped sharing, or the chat is gone. */
   | "ended"
   /** This person is no longer in the team. */
-  | "left";
+  | "left"
+  /** The team asks for its own sign-in again (SSO). The rest of the page may still work. */
+  | "sign-in";
 
 type Said =
   | { op: "snapshot"; thread: SharedThread; events: StoredEvent[] }
@@ -58,7 +60,9 @@ type Said =
 const ENDED = 4404;
 /** This person left the team, or the chat's creator did: the socket does not say which. */
 const SOMEBODY_LEFT = 4403;
-/** A 403 that says this person is not in the team, or has no role in it that opens a chat. An SSO that ran out is another. */
+/** A team's SSO that ran out. It is a 403: a 401 ends the page's whole session (main.tsx). */
+export const SIGN_IN_AGAIN = "not_signed_in";
+/** A 403 that says this person is not in the team, or has no role in it that opens a chat. */
 const NOT_IN_TEAM = ["cloud_team_switching", "auth.forbidden"];
 const PING_MS = 30_000;
 /** Two pings without an answer: the network went away without a word. */
@@ -151,6 +155,7 @@ export class SharedChat {
       const r = await get(this.path);
       if (this.done) return;
       if (!r.ok && r.status === 404) return this.stop("ended");
+      if (!r.ok && r.code === SIGN_IN_AGAIN) return this.stop("sign-in");
       if (!r.ok && r.status === 403 && NOT_IN_TEAM.includes(r.code ?? "")) return this.stop("left");
     }
     this.timer = setTimeout(() => this.dial(), this.retryMs(++this.closes));
@@ -177,7 +182,8 @@ export class SharedChat {
       this.transcript.items.splice(at, 1);
       for (const [id, i] of this.transcript.tools) if (i > at) this.transcript.tools.set(id, i - 1);
     }
-    if (!this.done) this.changed();
+    if (!this.done && r.code === SIGN_IN_AGAIN) this.stop("sign-in");
+    else if (!this.done) this.changed();
     return { error: r.error, code: r.code };
   }
 

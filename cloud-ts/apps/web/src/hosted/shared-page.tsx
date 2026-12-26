@@ -1,12 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { invalidate } from "../api/http.ts";
 import { harnessName } from "../catalog.ts";
-import { Composer } from "../composer.tsx";
+import { Composer, draft } from "../composer.tsx";
 import { Timeline } from "../pages/thread.tsx";
 import { retryMs } from "../retry.ts";
 import { Link } from "../router.tsx";
 import { Dot, Empty } from "../ui.tsx";
-import { SharedChat, useMembers } from "./shares.ts";
+import { signInUrl } from "./account.ts";
+import { SharedChat, SIGN_IN_AGAIN, useMembers } from "./shares.ts";
 
 // A teammate's chat, shared with this person. It has no terminal, files, machine or settings:
 // those stay the creator's. What waits for an approval waits for the creator.
@@ -43,6 +44,7 @@ export default function SharedPage({ params }: { params: Record<string, string> 
 
   const c = chat.current?.share === id ? chat.current : null;
   const thread = c?.thread;
+  const signIn = c?.state === "sign-in";
   const over = c?.state === "ended" || c?.state === "left";
   useEffect(() => {
     if (over) invalidate("shared");
@@ -51,6 +53,7 @@ export default function SharedPage({ params }: { params: Record<string, string> 
     document.title = `${thread?.title ?? "Shared chat"} · cmux`;
   }, [thread?.title]);
 
+  if (signIn) return <SignInAgain />;
   if (over)
     return (
       <div className="page">
@@ -101,12 +104,35 @@ export default function SharedPage({ params }: { params: Record<string, string> 
             attach={false}
             onSend={(text) => {
               setError("");
-              void c?.prompt(text).then((bad) => bad && setError(`The message was not sent: ${bad.error}`));
+              void c?.prompt(text).then((bad) => {
+                if (!bad) return;
+                // The page goes to the sign-in and comes back here: the message waits in the composer.
+                if (bad.code === SIGN_IN_AGAIN) draft(`shared.${id}`, text);
+                setError(`The message was not sent: ${bad.error}`);
+              });
             }}
           />
         ) : (
           thread && <p className="muted small">You can read this chat. {owner} can let you send prompts.</p>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** The team's SSO ran out. The chat is still shared, so this is not the end of it. */
+export function SignInAgain() {
+  return (
+    <div className="page">
+      <div className="page-inner">
+        <Empty title="Sign in again to see this chat">
+          Your team asks you to sign in again with its single sign-on.
+          <p>
+            <a className="btn primary" href={signInUrl(location)}>
+              Sign in
+            </a>
+          </p>
+        </Empty>
       </div>
     </div>
   );

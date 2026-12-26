@@ -33,7 +33,7 @@ export async function readAttachment(f: File): Promise<PromptPart | string> {
   return { type: "file", name, mimeType: f.type || "application/octet-stream", data: base64(bytes) };
 }
 
-function draft(key: string | undefined, set?: string): string {
+export function draft(key: string | undefined, set?: string): string {
   if (!key) return "";
   try {
     if (set === undefined) return sessionKv.getItem(`cloud-ts.draft.${key}`) ?? "";

@@ -7,6 +7,7 @@ export * as shares from "../../apps/web/src/hosted/shares.ts";
 export { SessionContext } from "../../apps/web/src/hosted/state.ts";
 export { Shell } from "../../apps/web/src/hosted/shell.tsx";
 export { ConfirmPrompt, PrivacyTag, ShareButton, ShareForm } from "../../apps/web/src/hosted/share-button.tsx";
+export { SignInAgain } from "../../apps/web/src/hosted/shared-page.tsx";
 export { NewChatPage } from "../../apps/web/src/hosted/new-chat.tsx";
 export { default as SettingsPage } from "../../apps/web/src/hosted/settings.tsx";
 export { default as ThreadPage, Timeline } from "../../apps/web/src/pages/thread.tsx";
