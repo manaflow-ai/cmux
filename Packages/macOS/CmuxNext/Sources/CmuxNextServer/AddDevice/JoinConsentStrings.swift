@@ -19,6 +19,7 @@ public nonisolated struct JoinConsentStrings {
         case .screen: s("devices.join.screen", "Screen sharing")
         case .control: s("devices.join.control", "Control")
         case .signedInMachines: s("devices.join.signedInMachines", "Your other Macs")
+        case .signedInBrowsers: s("devices.join.signedInBrowsers", "Allow my signed-in browsers")
         }
     }
     static func switchHelp(_ surface: JoinConsentSurface) -> String {
@@ -26,6 +27,9 @@ public nonisolated struct JoinConsentStrings {
         case .screen: s("devices.join.screenHelp", "Your team's machines can see this screen")
         case .control: s("devices.join.controlHelp", "Your team's machines can move the pointer and type here")
         case .signedInMachines: s("devices.join.signedInMachinesHelp", "Your other Macs signed in to this account can open workspaces and terminals here")
+        case .signedInBrowsers:
+            s("devices.join.signedInBrowsersHelp",
+              "A browser signed in to your account can type in terminals here. It can do everything you can do on this Mac: read and delete your files, run programs and use your keys.")
         }
     }
     /// Settings search's words for a switch, beside its title and help: the localized ones, then the English
@@ -42,6 +46,9 @@ public nonisolated struct JoinConsentStrings {
         case .signedInMachines:
             localized = s("devices.join.signedInMachinesSearch", "other macs, open workspaces, remote workspaces, same account")
             english = "other macs, open workspaces, remote workspaces, same account"
+        case .signedInBrowsers:
+            localized = s("devices.join.signedInBrowsersSearch", "browser access, web access, open this mac in a browser, remote terminal, signed-in browsers")
+            english = "browser access, web access, open this mac in a browser, remote terminal, signed-in browsers"
         }
         var words: [String] = []
         for word in (localized + "," + english).split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces).lowercased() })
@@ -60,6 +67,8 @@ public nonisolated struct JoinConsentStrings {
         case .screen: s("devices.join.confirm.screen", "allow your team's machines to see this Mac's screen")
         case .control: s("devices.join.confirm.control", "allow your team's machines to control this Mac")
         case .signedInMachines: s("devices.join.confirm.signedInMachines", "allow your other Macs signed in to this account to open workspaces on this Mac")
+        case .signedInBrowsers:
+            s("devices.join.confirm.signedInBrowsers", "allow browsers signed in to your cmux account to type in terminals on this Mac")
         }
     }
     static var offFailed: String { s("devices.join.offFailed", "It could not be turned off. Try again.") }
@@ -105,6 +114,30 @@ public nonisolated struct JoinConsentStrings {
     /// Who asked for a workspace, when acpmux did not record which Mac.
     static var otherMac: String { s("devices.join.ask.otherMac", "One of your other Macs") }
 
+    // The browsers' group.
+    static var browsersSection: String { s("devices.browsers.section", "Your Browsers") }
+    static var browsersHelp: String {
+        s("devices.browsers.help", "Off until you turn it on. Turning it off disconnects those browsers in about a second. Programs they already started keep running.")
+    }
+    static func browsersAccount(_ email: String) -> String {
+        String(format: s("devices.browsers.account", "For browsers signed in as %@"), email)
+    }
+    /// `account` is the platform id of the account this Mac is joined with.
+    static func browsersOtherAccount(_ account: String) -> String {
+        String(format: s("devices.browsers.otherAccount", "This Mac is joined with a different cmux account (%@) than the one signed in here, so this can't be turned on."), account)
+    }
+    static var browsersUnknownAccount: String {
+        s("devices.browsers.unknownAccount", "cmux can't tell which account this Mac is joined with, so this can't be turned on.")
+    }
+    static var browsersSignedOut: String { s("devices.browsers.signedOut", "Sign in to cmux on this Mac to turn this on.") }
+    static var browsersNotJoined: String {
+        s("devices.browsers.notJoined", "This Mac is not joined to your cmux account, so browsers can't reach it. Signing in to cmux on this Mac joins it.")
+    }
+    static var browsersUnread: String {
+        s("devices.browsers.unread", "cmux could not read this setting from its background service, so it can't change here. Quit and reopen cmux to try again.")
+    }
+    static var browsersTurnOff: String { s("devices.browsers.turnOff", "Turn Off") }
+
     // The one-time sheet.
     static func askTitle(_ refusal: JoinConsentRefusal) -> String {
         switch refusal.surface {
@@ -112,6 +145,8 @@ public nonisolated struct JoinConsentStrings {
         case .control: String(format: s("devices.join.ask.control", "%@ asked to control this Mac."), refusal.requester)
         case .signedInMachines:
             String(format: s("devices.join.ask.signedInMachines", "%@ asked to open a workspace on this Mac."), refusal.requester)
+        // Never asked (``JoinConsentModel/refused(_:)``).
+        case .signedInBrowsers: title(refusal.surface)
         }
     }
     static func askQuestion(_ surface: JoinConsentSurface) -> String {
@@ -119,6 +154,7 @@ public nonisolated struct JoinConsentStrings {
         case .screen: s("devices.join.ask.screenQuestion", "Allow screen sharing from your team's machines?")
         case .control: s("devices.join.ask.controlQuestion", "Allow control from your team's machines?")
         case .signedInMachines: s("devices.join.ask.signedInMachinesQuestion", "Allow your other Macs signed in to this account to open workspaces here?")
+        case .signedInBrowsers: switchHelp(surface)
         }
     }
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
@@ -136,14 +172,14 @@ public nonisolated struct JoinConsentStrings {
 /// `debug.join_consent`'s line (the app's DebugJoinConsent): one acpmux proved as the person, over a fixture record.
 @MainActor
 public final class JoinConsentFixtureLine: JoinConsentLine {
-    public var record = JoinConsentRecord()
+    public var record = JoinConsentRecord(signedInBrowsers: false)
     public var isPerson: Bool { true }
     public var supportsConsent: Bool { true }
     public init() {}
     public func read() async -> JoinConsentRecord? { record }
     public func set(_ surface: JoinConsentSurface, granted: Bool, ticket: JoinConsentGrantTicket?) async -> JoinConsentRecord? {
         guard ticket?.write({}) ?? true else { return nil }
-        if surface == .screen { record.screen = granted } else { record.control = granted }
+        record.set(surface, granted)
         return record
     }
     public func close() {}

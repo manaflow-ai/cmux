@@ -51,6 +51,7 @@ public final class JoinConsentModel {
     /// app's Mac Screen gate never authorizes a live session. Always false in a Release build.
     @ObservationIgnored public var fixtureActive: @MainActor () -> Bool = { false }
     @ObservationIgnored let services: JoinConsentServices
+    @ObservationIgnored let surfaces: [JoinConsentSurface] // the group's switches: the team's, or the browsers' alone
     /// Invalidated by ``featureSwitched()`` and, in the app, by every settings load as it happens.
     public nonisolated let grantGate = JoinConsentGrantGate()
     /// The newest request's generation; only its result is applied.
@@ -67,8 +68,9 @@ public final class JoinConsentModel {
         willSet { following?.cancel() }
     }
 
-    public init(services: JoinConsentServices) {
+    public init(services: JoinConsentServices, surfaces: [JoinConsentSurface] = JoinConsentSurface.team) {
         self.services = services
+        self.surfaces = surfaces
     }
 
     nonisolated deinit { following?.cancel() }
@@ -89,9 +91,7 @@ public final class JoinConsentModel {
 
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "join-consent")
 
-    public func refresh() async {
-        _ = await read()
-    }
+    public func refresh() async { _ = await read() }
 
     /// Reads this Mac's join status now for Share This Mac's join default, with the Labs switch on or off;
     /// what the page shows is unchanged. Nil when not joined, the read failed, or a capture fixture stands
@@ -176,7 +176,7 @@ public final class JoinConsentModel {
         // (acpmux keeps the answer), naming the Mac when acpmux recorded it, unless the sheet already
         // showed that ask here.
         // Not for another install's record (gating nil): its Allow can never take there.
-        if shown, let record = reading.gating, let surface = record.lastRefusal, !record.allows(surface) {
+        if shown, let record = reading.gating, let surface = record.lastRefusal, surfaces.contains(surface), !record.allows(surface) {
             if surface == .signedInMachines {
                 if record.signedInMachinesAskOpen, record.lastRefusalAt != shownSignedInAsk,
                    refused(JoinConsentRefusal(requester: record.lastRefusalFrom ?? JoinConsentStrings.otherMac, surface: surface)) {
@@ -234,11 +234,7 @@ public final class JoinConsentModel {
 
     private static func narrowed(_ record: JoinConsentRecord, _ surface: JoinConsentSurface) -> JoinConsentRecord {
         var record = record
-        switch surface {
-        case .screen: record.screen = false
-        case .control: record.control = false
-        case .signedInMachines: record.signedInMachines = false
-        }
+        record.set(surface, false)
         record.consentRequired = nil
         return record
     }
@@ -252,6 +248,7 @@ public final class JoinConsentModel {
             Self.logger.error("join consent: \(surface.rawValue, privacy: .public) \(on ? "on" : "off", privacy: .public) not written: \(why, privacy: .public)")
             return (text, nil)
         }
+        var joined: JoinStatus?
         if on {
             // An on only for a joined, unrevoked Mac with the Labs switch on, as this read finds it (acpmux
             // checks the person itself; this keeps a grant off a Mac that shows no switches).
@@ -262,6 +259,8 @@ public final class JoinConsentModel {
             guard joinStatus.credentialPresent, !joinStatus.revoked else {
                 return refuse(JoinConsentStrings.notJoined, joinStatus.revoked ? "this Mac's join was revoked" : "this Mac is not joined")
             }
+            joined = joinStatus
+            if let why = accountRefusal(surface, joinStatus) { return refuse(why, "this Mac is not joined with the account signed in here") }
             // SECURITY: the device owner confirms every grant (Touch ID or the login password), whatever the
             // input that asked for it: an event's source fields can be forged by a process allowed to post
             // events, and a posted event can't pass this. The person-input checks before it only refuse
@@ -276,14 +275,14 @@ public final class JoinConsentModel {
         let line: any JoinConsentLine
         switch await services.open() {
         case .line(let opened): line = opened
-        case .failed(let why): return refuse(why.pageText, "no line to acpmux: \(why.description)")
+        case .failed(let why): return refuse(why.pageText(for: surface), "no line to acpmux: \(why.description)")
         }
         defer { line.close() }
         // SECURITY: only the person at this Mac turns a surface on (acpmux also takes a revoke only from
         // the person's connection; the page asks no gesture for one, since it narrows).
         if on, !line.isPerson {
             let why = line.notProven ?? .notProven(foreignPath: nil, why: "not the person's")
-            return refuse(why.pageText, why.description)
+            return refuse(why.pageText(for: surface), why.description)
         }
         guard line.supportsConsent else { return refuse(on ? JoinConsentStrings.unsupported : failed, JoinConsentUnread.unsupported.description) }
         // The Labs switch may have turned off (and on again) while the line opened: a grant is sent only
@@ -292,6 +291,7 @@ public final class JoinConsentModel {
         if on, !enabled || generation != mine || services.settingsEpoch() != epoch {
             return refuse(JoinConsentStrings.changedMeanwhile, "the Labs switch or the settings changed while it was asked")
         }
+        if on, let joined, let why = accountRefusal(surface, joined) { return refuse(why, "the signed-in account changed while it was asked") }
         guard let written = await line.set(surface, granted: on, ticket: on ? ticket : nil) else {
             let said = line.readError
             return refuse(said.map(JoinConsentStrings.acpmuxRefused) ?? failed, "machine_consent_set failed: \(said ?? "no answer, or the settings changed as it was sent")")
@@ -351,7 +351,8 @@ public final class JoinConsentModel {
     @discardableResult
     public func refused(_ refusal: JoinConsentRefusal) -> Bool {
         let once = refusal.surface != .signedInMachines
-        guard services.enabled(), ask == nil, !once || !services.askShown() else { return false }
+        // SECURITY: no sheet ever offers the browsers' grant.
+        guard refusal.surface != .signedInBrowsers, services.enabled(), ask == nil, !once || !services.askShown() else { return false }
         if once { services.markAskShown() }
         ask = refusal
         askError = nil

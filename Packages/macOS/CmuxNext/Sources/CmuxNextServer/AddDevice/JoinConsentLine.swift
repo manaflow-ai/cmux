@@ -33,6 +33,15 @@ public nonisolated enum JoinConsentUnread: Equatable, Sendable, CustomStringConv
         }
     }
 
+    /// The line for `surface`'s group: the shared ones say Mac Screen is refused, which is not the browsers' news.
+    func pageText(for surface: JoinConsentSurface) -> String {
+        guard surface == .signedInBrowsers else { return pageText }
+        return switch self {
+        case .notRunning, .refused, .noAnswer, .readFailed: JoinConsentStrings.browsersUnread
+        case .olderDaemon, .unsupported, .notProven: pageText
+        }
+    }
+
     /// The page's line for it.
     var pageText: String {
         switch self {

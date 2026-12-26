@@ -36,7 +36,7 @@ extension PageFactory {
         provider.setDeviceFullAccess = { [weak services] id, on in await services?.devices.setFullAccess(id: id, on: on) }
         provider.setJoinConsent = { [weak services] surface, on in
             guard let services, let surface = JoinConsentSurface(rawValue: surface) else { return nil }
-            return await services.joinConsent.set(surface, on: on)
+            return await (surface == .signedInBrowsers ? services.settingsWindow.browserConsent : services.joinConsent).set(surface, on: on)
         }
         provider.personBacksGesture = { [weak services] uptime in services?.personInput.backs(uptime) ?? false }
         provider.sounds = NotificationSoundImport(host: services, gate: services.notifications.soundGate)
@@ -94,7 +94,10 @@ extension PageFactory {
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
         provider.devicesState = { (try? await Self.json(devices.state)) ?? .null }
         provider.devicesWatch = { onEvent in SettingsPageProvider.watch({ devices.state }, encode: { (try? await Self.json($0)) ?? .null }, onEvent: onEvent) }
-        provider.devicesRun = { params in
+        provider.devicesRun = { [weak services] params in
+            // The card came up: the browsers' switch reads acpmux again too (Settings may have been open a while).
+            // task-owner: one read per card shown
+            if params["action"]?.stringValue == "refresh" { Task { [browsers = services?.settingsWindow.browserConsent] in await browsers?.refresh() } }
             let run: MacScreenDevicesSettings.Run
             do {
                 run = try await Self.decodeJSON(MacScreenDevicesSettings.Run.self, from: try await Self.encodeJSON(params))

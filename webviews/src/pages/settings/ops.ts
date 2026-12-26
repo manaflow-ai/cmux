@@ -217,8 +217,8 @@ export type DevicesHostState = {
   activity: Array<{ time: string; what: string; subject: string }>;
 };
 
-/** A consent this joined Mac keeps (acpmux machine consent); `signedInMachines` lets the person's other signed-in Macs open workspaces here. */
-export type JoinConsentSurface = "screen" | "control" | "signedInMachines";
+/** A consent this joined Mac keeps (acpmux machine consent); `signedInMachines` lets the person's other signed-in Macs open workspaces here, `signedInBrowsers` their signed-in browsers. */
+export type JoinConsentSurface = "screen" | "control" | "signedInMachines" | "signedInBrowsers";
 
 /** This Mac joined to a team via the one-line join: consent switches, all off until turned on. */
 export type DevicesJoinState = {
@@ -285,6 +285,9 @@ export type HostLists = {
   devices?: DevicesHostState | null;
   /** Settings > Devices: this joined Mac's Screen sharing and Control consent (labs.machineJoin); null unless joined. */
   devices_join?: DevicesJoinState | null;
+  /** Settings > Devices: "Allow my signed-in browsers", in the join group's shape. `joined` names the account it
+   * applies to, or why there is none (not joined, signed out). Null before the host's first read. */
+  devices_browsers?: DevicesJoinState | null;
   /** Settings › Import suggestion cards, host-localized (ui/ImportCards.tsx parses it). */
   import_suggestions?: unknown;
   /** Updates > Web UI: web UI served between app updates; null unless the bundle takes them (NIGHTLY). */

@@ -183,7 +183,7 @@ function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchMode
 
   // 2. Exact page-place match (curated custom rows like Keyboard shortcuts and Devices join switches).
   const customPlaces = phase1CustomPlaces();
-  const joinPlaces = joinConsentPlaces(state.host?.devices_join);
+  const joinPlaces = joinConsentPlaces(state.host?.devices_join, state.host?.devices_browsers);
   const allPlaces = [...joinPlaces, ...customPlaces];
   const exactJoin = exactPlace(trimmed, allPlaces);
   const matchedCustom = filterPlaces(trimmed, customPlaces);

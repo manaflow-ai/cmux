@@ -42,11 +42,7 @@ import Testing
             guard ticket.map({ $0.write(write) }) ?? { write(); return true }() else { return nil }
             // acpmux takes a grant and a revoke only from the person's connection.
             guard takes, isPerson else { return nil }
-            switch surface {
-            case .screen: owner.record.screen = granted
-            case .control: owner.record.control = granted
-            case .signedInMachines: owner.record.signedInMachines = granted
-            }
+            owner.record.set(surface, granted)
             return owner.record
         }
         var readError: String? { takes ? nil : owner.refusal }
@@ -58,7 +54,9 @@ import Testing
     }
 
     final class Fake {
-        var status: JoinStatus? = JoinStatus(credentialPresent: true, machineId: "m_1", teamId: "t_1", teamName: "Example Team", name: "studio")
+        var status: JoinStatus? = JoinStatus(credentialPresent: true, machineId: "m_1", teamId: "t_1", teamName: "Example Team", name: "studio", userId: "user_ada")
+        /// The person signed in to cmux in the app.
+        var signedIn: JoinConsentAccount? = JoinConsentAccount(id: "user_ada", email: "ada@example.com")
         var person = true
         /// acpmux announces `machine-consent-v1`.
         var capable = true
@@ -94,7 +92,8 @@ import Testing
                     return confirm
                 },
                 askShown: { [self] in askShown },
-                markAskShown: { [self] in askShown = true })
+                markAskShown: { [self] in askShown = true },
+                signedIn: { [self] in signedIn })
         }
 
         var writes: [String] { lines.flatMap(\.writes) }

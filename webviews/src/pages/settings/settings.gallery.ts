@@ -17,7 +17,14 @@ import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironm
 import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState, mockDomains, mockGitHub, withGitHubIdentities, mockWebKitSites } from "./mockProvider";
+import {
+  mockDevicesBrowsers,
+  mockDevicesState,
+  mockDomains,
+  mockGitHub,
+  withGitHubIdentities,
+  mockWebKitSites,
+} from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -2261,6 +2268,23 @@ variants["devices-screen-sharing-remote"] = variant("devices", {
     ),
   },
   note: "An online Mac has a direct View screen action; phones retain their access picker.",
+});
+variants["devices-signed-in-browsers"] = variant("devices", {
+  devices: screenSharingDevices,
+  host: { devices_browsers: mockDevicesBrowsers },
+  note: "Allow my signed-in browsers, off: the account it applies to and what a browser can do here.",
+});
+variants["devices-signed-in-browsers-not-joined"] = variant("devices", {
+  devices: screenSharingDevices,
+  host: {
+    devices_browsers: {
+      ...mockDevicesBrowsers,
+      joined:
+        "This Mac is not joined to your cmux account, so browsers can't reach it. Signing in to cmux on this Mac joins it.",
+      known: false,
+    },
+  },
+  note: "The same switch on a Mac that is not joined: it says so and cannot be pressed.",
 });
 variants["devices-screen-sharing-offline"] = variant("devices", {
   devices: screenSharingDevices,

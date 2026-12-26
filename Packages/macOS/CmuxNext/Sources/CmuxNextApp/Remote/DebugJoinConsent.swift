@@ -19,13 +19,14 @@ enum DebugJoinConsent {
         } else if fixtures.joinStatus?.credentialPresent != true {
             fixtures.joinStatus = JoinStatus(credentialPresent: true, machineId: "m_fixture", teamId: "team_fixture",
                                               teamName: params["team"]?.stringValue ?? "Example Team",
-                                              name: params["name"]?.stringValue ?? "studio")
+                                              name: params["name"]?.stringValue ?? "studio", userId: "user_fixture")
         }
         let model = services.joinConsent
         if params["settings"]?.boolValue ?? true { try? services.settingsWindow.show(section: nil, route: "#/settings/devices") }
         // task-owner: one status read per call; the sheet shows after it
         Task { @MainActor in
             await model.refresh()
+            await services.settingsWindow.browserConsent.refresh()
             if let requester = params["ask"]?.stringValue {
                 UserDefaults.standard.removeObject(forKey: JoinConsentServices.askShownKey)  // captures show the sheet again
                 model.refused(JoinConsentRefusal(requester: requester, surface: params["surface"]?.stringValue == "control" ? .control : .screen))

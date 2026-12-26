@@ -18,7 +18,8 @@ import Foundation
 extension JoinConsentServices {
     static let askShownKey = "cmux.join.consentAskShown"
 
-    static func app(_ services: AppServices) -> JoinConsentServices {
+    /// `browsers`: the browsers' switch, which no Labs switch gates (so no settings load drops its grant).
+    static func app(_ services: AppServices, browsers: Bool = false) -> JoinConsentServices {
         let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment), session = AcpmuxPersonSession()
         #if DEBUG
         let fixtures = services.debugFixtures
@@ -30,8 +31,8 @@ extension JoinConsentServices {
                 #endif
                 return (await cli?.json(["acp", "host", "join", "--status", "--json"], deadline: .seconds(10), label: "join status")).flatMap(JoinStatus.parse)
             },
-            enabled: { [weak services] in services?.settings?.snapshot.machineJoin == true },
-            settingsEpoch: { [weak services] in services?.settings?.loadCount ?? -1 },
+            enabled: { [weak services] in browsers || services?.settings?.snapshot.machineJoin == true },
+            settingsEpoch: { [weak services] in browsers ? 0 : services?.settings?.loadCount ?? -1 },
             confirmOwner: { surface in
                 // Touch ID or the login password, every grant (LocalDeviceOwnerAuthenticator, as the
                 // password store's reveal); a Mac that can't ask grants nothing.
@@ -39,6 +40,13 @@ extension JoinConsentServices {
             },
             askShown: { UserDefaults.standard.bool(forKey: askShownKey) },
             markAskShown: { UserDefaults.standard.set(true, forKey: askShownKey) },
+            signedIn: { [weak services] in
+                #if DEBUG
+                if let fixture = fixtures.joinStatus { return fixture.userId.map { JoinConsentAccount(id: $0, email: "you@example.com") } }
+                #endif
+                guard let auth = services?.cloud.auth, auth.isSignedIn, let id = auth.platformUserID else { return nil }
+                return JoinConsentAccount(id: id, email: auth.user?.primaryEmail)
+            },
             open: { [weak services] in
                 #if DEBUG
                 if fixtures.joinStatus != nil { return .line(fixtures.joinLine) }
@@ -96,38 +104,15 @@ extension JoinConsentModel {
         #if DEBUG
         model.fixtureActive = { [fixtures = services.debugFixtures] in fixtures.joinStatus != nil }
         #endif
-        var panel: JoinConsentAskPanel?
         let person = PersonInputCheck(sources: services.personInput.sources)
-        model.present = { [weak model] shown in
-            guard let model else { return }
-            if shown, panel == nil {
-                let made = JoinConsentAskPanel(model: model)
-                made.isPersonEvent = { person.isPerson($0) }
-                panel = made
-            }
-            panel?.setShown(shown)
-        }
+        model.attachAskPanel { person.isPerson($0) }
         model.openSettings = { [weak services] in try? services?.settingsWindow.show(section: nil, setting: "devices.join.\($0.rawValue)") }
-        model.redraw = { [weak model] in
-            guard let model, model.ask != nil else { return }
-            panel?.setShown(true)
-        }
         return model
     }
 
-    /// Mac Screen's gate (``MacScreenHubHost/consentGate``): a fresh read, then what it allows.
-    func macScreenGate(_ ticket: SessionTicket) async -> Bool {
-        guard enabled else { return true }
-        // SECURITY: a capture fixture (debug.join_consent) never authorizes a live session.
-        // Checked again after the read: a fixture set while it ran never authorizes either.
-        if fixtureActive() { return false }
-        let allowed = await allowsMacScreen(control: ticket.scope == .full, requester: ticket.peer.name)
-        return allowed && !fixtureActive()
-    }
+    /// Mac Screen's gate (``MacScreenHubHost/consentGate``) for a ticket.
+    func macScreenGate(_ ticket: SessionTicket) async -> Bool { await macScreenGate(control: ticket.scope == .full, requester: ticket.peer.name) }
 
     /// What the last read allows a running Mac Screen session of `scope`.
-    func macScreenPermits(_ scope: SessionScope) -> Bool {
-        guard enabled else { return true }
-        return !fixtureActive() && permitsMacScreen(control: scope == .full)
-    }
+    func macScreenPermits(_ scope: SessionScope) -> Bool { macScreenPermits(control: scope == .full) }
 }

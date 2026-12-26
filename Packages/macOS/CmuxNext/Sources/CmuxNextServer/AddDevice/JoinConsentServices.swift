@@ -27,6 +27,9 @@ public struct JoinConsentServices {
     /// SECURITY: the device owner confirms a grant of `surface` (LocalAuthentication
     /// `deviceOwnerAuthentication`) before it is sent. Default: unavailable, so nothing is granted.
     public var confirmOwner: @MainActor (JoinConsentSurface) async -> JoinConsentConfirm
+    /// The person signed in to cmux in this app (nil: nobody): `signedInBrowsers` is granted only while this Mac
+    /// is joined with that same account.
+    public var signedIn: @MainActor () -> JoinConsentAccount?
     /// The one-time sheet already showed on this Mac (kept across launches).
     public var askShown: @MainActor () -> Bool
     public var markAskShown: @MainActor () -> Void
@@ -35,6 +38,7 @@ public struct JoinConsentServices {
                 enabled: @escaping @MainActor () -> Bool, settingsEpoch: @escaping @MainActor () -> Int = { 0 },
                 confirmOwner: @escaping @MainActor (JoinConsentSurface) async -> JoinConsentConfirm = JoinConsentServices.cannotConfirm,
                 askShown: @escaping @MainActor () -> Bool, markAskShown: @escaping @MainActor () -> Void,
+                signedIn: @escaping @MainActor () -> JoinConsentAccount? = { nil },
                 open: (@MainActor () async -> JoinConsentOpen)? = nil) {
         self.status = status
         // One of the two, the other made from it: a nil line without `open` is ``JoinConsentUnread/noAnswer``.
@@ -47,6 +51,7 @@ public struct JoinConsentServices {
         self.enabled = enabled
         self.settingsEpoch = settingsEpoch
         self.confirmOwner = confirmOwner
+        self.signedIn = signedIn
         self.askShown = askShown
         self.markAskShown = markAskShown
     }

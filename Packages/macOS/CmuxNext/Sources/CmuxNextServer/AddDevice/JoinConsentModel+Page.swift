@@ -23,6 +23,22 @@ extension JoinConsentModel {
         await refresh()
     }
 
+    /// Mac Screen's gate: a fresh read, then what it allows.
+    public func macScreenGate(control: Bool, requester: String) async -> Bool {
+        guard enabled else { return true }
+        // SECURITY: a capture fixture (debug.join_consent) never authorizes a live session.
+        // Checked again after the read: a fixture set while it ran never authorizes either.
+        if fixtureActive() { return false }
+        let allowed = await allowsMacScreen(control: control, requester: requester)
+        return allowed && !fixtureActive()
+    }
+
+    /// What the last read allows a running Mac Screen session.
+    public func macScreenPermits(control: Bool) -> Bool {
+        guard enabled else { return true }
+        return !fixtureActive() && permitsMacScreen(control: control)
+    }
+
     /// The sheet's Settings…: Settings > Devices opens at the switch the sheet asks about, so the person
     /// finds where it lives. It answers nothing: the sheet stays up, nothing is written, and any press
     /// (a click, a key, Accessibility) may open it, since only the person's own click on Allow or on the
@@ -65,22 +81,27 @@ extension JoinConsentModel {
             busy: writing,
             known: known,
             revokeAll: known || !proven ? nil : JoinConsentStrings.revokeAll,
-            switches: JoinConsentSurface.allCases.map {
-                JoinConsentPage.Switch(surface: $0.rawValue, title: JoinConsentStrings.title($0), help: JoinConsentStrings.switchHelp($0),
-                                       keywords: JoinConsentStrings.searchWords($0), on: consent?.allows($0) == true)
-            })
+            switches: surfaces.map { JoinConsentPage.Switch($0, on: consent?.allows($0) == true) })
         return try? JSONCoders.encodeSnakeCase(page)
     }
 }
 
-/// The JSON shape of ``JoinConsentModel/pageData()``.
-private nonisolated struct JoinConsentPage: Encodable {
+/// The JSON shape of ``JoinConsentModel/pageData()`` and ``JoinConsentModel/browsersPageData()``.
+nonisolated struct JoinConsentPage: Encodable {
     struct Switch: Encodable {
         var surface, title, help: String
         /// What Settings search also finds the switch by, beside its title and help: the page's language
         /// and English.
         var keywords: [String]
         var on: Bool
+
+        init(_ surface: JoinConsentSurface, on: Bool) {
+            self.surface = surface.rawValue
+            title = JoinConsentStrings.title(surface)
+            help = JoinConsentStrings.switchHelp(surface)
+            keywords = JoinConsentStrings.searchWords(surface)
+            self.on = on
+        }
     }
 
     var title, joined, help: String
