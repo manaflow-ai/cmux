@@ -117,20 +117,24 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let openedAt: { cols: number; rows: number } | undefined;
   const resized = () => {
     const size = io.size();
-    send({ op: "term.resize", termId, ...size });
+    send({ op: "term.resize", termId, ...size, wake: false });
     openedAt = size;
-    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW));
+    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW), false);
   };
-  const keys = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") });
+  // `wake`: a person typed them. What this program sends by itself leaves a paused machine asleep.
+  const keys = (d: Uint8Array, wake = true) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), ...(wake ? {} : { wake: false }) });
   const joined = () => {
     rejoin = undefined;
-    send({ op: "term.resize", termId, ...io.size() });
+    send({ op: "term.resize", termId, ...io.size(), wake: false });
     for (const d of ahead.splice(0)) keys(d);
   };
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
+  let asleep = false;
   const open = () => {
     openedAt = io.size();
-    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}) });
+    // Back after a lost connection with nothing typed meanwhile: that is nobody asking, and a paused machine sleeps on.
+    asleep = rejoin !== undefined && !ahead.length;
+    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}), ...(asleep ? { wake: false } : {}) });
   };
   let wipe = o.wipe === true;
   const ahead: Uint8Array[] = [];
@@ -195,7 +199,12 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     input(d) {
       if (failed) return io.exit(1);
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
-      if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
+      if (lost !== undefined || rejoin !== undefined) {
+        ahead.push(d);
+        // Asked for as nobody's until now: it is somebody's, and its machine may have to wake.
+        if (rejoin !== undefined && asleep) open();
+        return;
+      }
       if (answered) {
         pristine = false;
         return keys(d);
@@ -221,8 +230,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
         if (waitedMs - rejoin >= TERM_REJOIN_QUIET_MS) joined();
         else if (waitedMs > rejoin) {
           const { cols, rows } = io.size();
-          send({ op: "term.resize", termId, cols, rows: Math.max(1, rows - 1) });
-          send({ op: "term.resize", termId, cols, rows });
+          send({ op: "term.resize", termId, cols, rows: Math.max(1, rows - 1), wake: false });
+          send({ op: "term.resize", termId, cols, rows, wake: false });
         }
       }
       if (answered) return;

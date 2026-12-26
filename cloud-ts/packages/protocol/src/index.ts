@@ -249,8 +249,11 @@ export type ToControl =
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
-  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom }
-  | { op: "term.input"; termId: string; data: string; typed?: TypedAt }
+  // `wake: false`: its client is back after a lost connection and nobody typed. A machine asleep is not woken for it: it
+  // is asked for the terminal when it links next.
+  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom; wake?: false }
+  // `wake: false`: a program's own keys (the redraw after a new size), not a person's.
+  | { op: "term.input"; termId: string; data: string; typed?: TypedAt; wake?: false }
   // `wake: false`: a window that changed size is nobody typing. A machine asleep is not woken for it, and has it when it links next.
   | { op: "term.resize"; termId: string; cols: number; rows: number; wake?: false }
   | { op: "term.close"; termId: string }
