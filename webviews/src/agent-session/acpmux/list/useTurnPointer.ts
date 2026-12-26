@@ -27,7 +27,8 @@ export function useTurnPointer(
   const markTurns = useCallback(() => {
     const id = pointedTurn.current;
     const now = marked.current;
-    if (now ? now.isConnected && now.dataset.rowId === id : id === undefined) return;
+    if (now ? now.isConnected && now.dataset.rowId === id && now.hasAttribute("data-turn-revealed") : id === undefined)
+      return;
     now?.removeAttribute("data-turn-revealed");
     marked.current = null;
     const host = thread.current;
@@ -36,8 +37,8 @@ export function useTurnPointer(
     row?.setAttribute("data-turn-revealed", "");
     marked.current = row;
   }, [thread]);
-  // Marked again only when the rows or the mounted window change: no other commit moves the mark.
-  useLayoutEffect(markTurns, [markTurns, rows, mounted]);
+  // Check the one cached node after every commit: repairing one dropped attribute is constant work, not a row scan.
+  useLayoutEffect(markTurns);
   return useCommittedEvent((target: EventTarget | null) => {
     const row = target instanceof Element ? target.closest<HTMLElement>(".acpmux-row") : null;
     const rowId = row?.dataset.rowId;
