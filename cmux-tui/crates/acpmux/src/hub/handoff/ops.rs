@@ -633,6 +633,7 @@ impl Hub {
                 crate::prompt_provenance::unverified(&target.id, s.transport, Default::default())
             }),
             human_authenticated: false,
+            persons_own: false,
             unproven_owner: false,
             agent: None,
             class: None,

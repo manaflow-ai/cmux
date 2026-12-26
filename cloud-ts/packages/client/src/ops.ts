@@ -223,6 +223,7 @@ class Turn {
   folder: { mode: string; transport?: string | null } | undefined;
   prompted = false;
   private over = false; // a turn ended and another follows from the queue
+  private begun = false; // the agent took the prompt (`turn_start`), or it was steered into the running turn
   lastSeq: number;
   firstTextAt: number | undefined;
   constructor(since: number) {
@@ -240,8 +241,10 @@ class Turn {
         this.ended = false;
         this.stop = this.error = this.permission = this.question = undefined;
         this.prompted = true;
+        this.begun = ev.steer === true;
         return;
       case "turn_start":
+        this.begun = true;
         if (this.over) {
           this.over = false;
           this.reply = "";
@@ -275,6 +278,9 @@ class Turn {
         this.options = ev.options;
         return;
       case "turn_end":
+        // The end of the turn before: an error is on the chat a moment before its turn ends, and the next prompt can
+        // come in between. (A prompt stopped before the agent took it ends with no start.)
+        if (this.prompted && !this.begun && !this.queue.length && ev.stop !== "cancelled") return;
         this.stop = ev.stop;
         this.permission = this.question = undefined;
         if (this.queue.length) this.over = true;

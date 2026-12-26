@@ -160,7 +160,10 @@ import Testing
         #expect(arrowLeft <= iconLeft + pixel || OmnibarStyle.toolbarInset == 0,
                 "\(preset): back arrow ink starts at \(arrowLeft), first tab icon box at \(iconLeft)")
         // The back arrow's keyline fills ~0.6 of the shared 45%-ink toolbar box (`OmnibarMetrics.current.toolbarIconSize`).
-        let arrowWidth = arrowInk.upperBound - arrowInk.lowerBound
+        // Its width as a Retina screen draws it: a 1x display's whole pixels widen Spacious's 15.9 pt arrow to 17.
+        let retina = try #require(back.drawnGlyph.flatMap { InkCenteredGlyphView.centered($0, in: back.bounds.size, scale: 2) })
+        let retinaInk = try #require(inkSpan(retina))
+        let arrowWidth = retinaInk.upperBound - retinaInk.lowerBound
         let box = OmnibarMetrics.current.toolbarIconSize
         let ink = box * DensityTokens.toolbarGlyphInkRatio
         #expect(abs(arrowWidth - ink) <= 1, "\(preset): back arrow ink \(arrowWidth) wide, want \(ink)")

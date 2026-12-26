@@ -73,11 +73,29 @@ DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh", "one-job.sh\" paths")
 LEASE_SCRIPT = "publish-lease.sh lock"
 
 
-def load_yaml(path: Path) -> dict:
-    sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
-    import yaml  # noqa: PLC0415
+_YAML_LOADER = None
+_YAML_MOD = None
 
-    return yaml.load(path.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+def _get_yaml():
+    global _YAML_MOD, _YAML_LOADER
+    if _YAML_MOD is None:
+        vendor = str(REPO / "scripts" / "ci" / "_vendor")
+        if vendor not in sys.path:
+            sys.path.insert(0, vendor)
+        import yaml  # noqa: PLC0415
+        _YAML_MOD = yaml
+        _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return _YAML_MOD, _YAML_LOADER
+
+
+def load_yaml_text(text: str) -> dict:
+    yaml_mod, loader = _get_yaml()
+    return yaml_mod.load(text, Loader=loader)
+
+
+def load_yaml(path: Path) -> dict:
+    return load_yaml_text(path.read_text())
 
 
 def deep_merge(base: Any, over: Any) -> Any:
@@ -90,11 +108,13 @@ def deep_merge(base: Any, over: Any) -> Any:
 
 
 def load_scenario(path: Path) -> dict:
-    data = json.loads(path.read_text())
+    raw = json.loads(path.read_text())
+    own_name = raw.get("name", path.stem)
+    data = dict(raw)
     parent = data.pop("extends", "_baseline.json" if path.name != "_baseline.json" else None)
     if parent:
         data = deep_merge(load_scenario(path.parent / parent), data)
-    data["name"] = json.loads(path.read_text()).get("name", path.stem)
+    data["name"] = own_name
     return data
 
 

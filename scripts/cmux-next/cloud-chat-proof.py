@@ -1335,6 +1335,7 @@ if CODEX_IMPORTS:
     ENV["ACPMUX_HOME"] = imported["home"]
     launch.extend(["--env", f"ACPMUX_HOME={imported['home']}"])
     if args.moved_chat:
+        ENV = cloud_moved_chat.app_env(ENV)
         MOVED_CHAT = cloud_moved_chat.MovedChat(cmux=cmux, bridge=bridge, record=record, why=failure_text, tag=args.tag,
                                                 work=Path(CONFIG_DIR), home=Path.home())
         atexit.register(MOVED_CHAT.close)

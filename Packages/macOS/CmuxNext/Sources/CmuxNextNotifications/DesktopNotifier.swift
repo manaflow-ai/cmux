@@ -1,9 +1,7 @@
 package import AppKit
-import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDesign
-import CmuxNextMobileHost
 import CmuxNextWakeups
 import os
 package import UserNotifications
@@ -24,6 +22,8 @@ package import UserNotifications
 /// automation mode.
 @MainActor
 package final class DesktopNotifier: NSObject {
+    private let extraCategories: (() -> [UNNotificationCategory])?
+    package init(extraCategories: (() -> [UNNotificationCategory])? = nil) { self.extraCategories = extraCategories; super.init() }
     /// A banner the app asked for (for `debug.notifications`).
     package struct Posted: Hashable {
         package var id: String
@@ -150,7 +150,7 @@ package final class DesktopNotifier: NSObject {
         // An incognito window's banner names nothing of it (DesktopNotifier+Incognito); `posted` records what it shows.
         let title = incognito ? Self.incognitoTitle : title, subtitle = incognito ? nil : subtitle, body = incognito ? Self.incognitoBody : body
         let attachment = incognito ? nil : attachment, approval = approval && !incognito
-        let approvalCategory = alwaysAllow ? AgentApprovalBanners.alwaysCategory : AgentApprovalBanners.category
+        let approvalCategory = alwaysAllow ? NotificationBannerIdentifiers.approvalAlwaysCategory : NotificationBannerIdentifiers.approvalCategory
         let category = category ?? (approval ? approvalCategory : reply ? Self.replyCategory : Self.defaultCategory)
         let postedThisLaunch = posted.contains { $0.id == id }
         posted.append(Posted(id: id, title: title, subtitle: subtitle, body: body, surface: surface,
@@ -384,8 +384,7 @@ package final class DesktopNotifier: NSObject {
         center.delegate = self
         // No blanket clear here: a relaunch's first use of the center (a click on a banner the earlier launch posted)
         // would race it and find nothing. A reused id is cleared at its own post (`replacesReusedBannerIDs`).
-        center.setNotificationCategories(Set([Self.defaultBannerCategory(), Self.replyBannerCategory(), Self.attentionBannerCategory(),
-                                              IPhonePairNotices.notificationCategory()] + AgentApprovalBanners.notificationCategories()))
+        center.setNotificationCategories(Set([Self.defaultBannerCategory(), Self.replyBannerCategory(), Self.attentionBannerCategory()] + (extraCategories?() ?? [])))
         self.center = center
         return center
     }
@@ -457,11 +456,11 @@ extension DesktopNotifier: UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let id = info["notification"] as? String ?? response.notification.request.identifier
         let surface = (info["surface"] as? NSNumber)?.uint64Value
-        let isDefault = [UNNotificationDefaultActionIdentifier, IPhonePairNotices.reviewAction, Self.openAction, Self.showAction].contains(response.actionIdentifier)
+        let isDefault = [UNNotificationDefaultActionIdentifier, NotificationBannerIdentifiers.iphonePairReviewAction, Self.openAction, Self.showAction].contains(response.actionIdentifier)
         let markRead = response.actionIdentifier == Self.markReadAction
         let replied = response.actionIdentifier == Self.replyAction ? (response as? UNTextInputNotificationResponse)?.userText : nil
-        let approved = AgentApprovalBanners.decision(response.actionIdentifier)
-        let always = AgentApprovalBanners.isAlways(response.actionIdentifier)
+        let approved = NotificationBannerIdentifiers.approvalDecision(response.actionIdentifier)
+        let always = NotificationBannerIdentifiers.isApprovalAlways(response.actionIdentifier)
         let handle: @MainActor () -> Void = { [weak self] in
             if isDefault { self?.open(id: id, surface: surface) }
             if let replied { self?.reply(id: id, surface: surface, text: replied) }
