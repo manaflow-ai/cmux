@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Conn, Origin};
 use crate::hub::Hub;
+use crate::no_panic::JsonExt as _;
 use crate::rpc::{RpcError, method};
 
 /// The route methods: `None` for every other method.
@@ -28,16 +29,39 @@ pub(super) async fn dispatch(
         return Some(Err(RpcError::method_not_found(&format!("{m} (local socket only)"))));
     }
     Some(match m {
-        method::MUX_MACHINE_ROUTES => Ok(routes(hub).await),
+        method::MUX_MACHINE_ROUTES => {
+            Ok(routes(hub, params.get("machine").and_then(Value::as_str)).await)
+        }
         method::MUX_MACHINE_ECHO => echo(hub, params).await,
         _ => probe(hub, params).await,
     })
 }
 
-async fn routes(hub: &Arc<Hub>) -> Value {
-    let machines = hub.mesh_book_route_machines();
+/// Every route, and with `asked` (a `daemonId`, a host, or a saved peer's name) the ones it
+/// names that an ssh peer of the same name hides from the app's list too. A saved peer names a
+/// machine only by the hub id that machine reported (`hubId`), and the row says so (`savedAs`).
+async fn routes(hub: &Arc<Hub>, asked: Option<&str>) -> Value {
+    let all = hub.mesh_book_machines();
+    let mut machines = hub.mesh_book_route_machines();
+    let saved: Vec<(String, String)> =
+        asked.into_iter().flat_map(|asked| hub.hub_ids_of_peers_named(asked)).collect();
+    if let Some(asked) = asked {
+        for row in named(&all, &saved, asked) {
+            if !machines.contains(&row) {
+                machines.push(row);
+            }
+        }
+    }
     let daemon_socket = crate::config::socket_path();
-    let listed = hub.machine_routes.reconcile(hub, &daemon_socket, &machines).await;
+    let mut listed = hub.machine_routes.reconcile(hub, &daemon_socket, &machines, &all).await;
+    for row in &mut listed {
+        let key = row.get("daemonId").and_then(Value::as_str).unwrap_or_default();
+        let names: Vec<&String> =
+            saved.iter().filter(|(_, id)| id == key).map(|(name, _)| name).collect();
+        if !names.is_empty() {
+            row.set("savedAs", json!(names));
+        }
+    }
     let carrier = hub.hub_carrier.get();
     // Why this machine is unreachable through the carrier while it cannot heal on its own
     // (`credential-unavailable`), and the action; null while it registers or is registered.
@@ -48,6 +72,24 @@ async fn routes(hub: &Arc<Hub>) -> Value {
         "carrierReason": reason,
         "carrierAction": reason.map(crate::protocol::peer_state::OfflineReason::action),
     })
+}
+
+/// The rows of `listed` (`(daemonId, host)`) `asked` names: its id, its host (any case), or a
+/// saved peer (`(name, hub id)`) that proved to be it.
+fn named(
+    listed: &[(String, String)],
+    saved: &[(String, String)],
+    asked: &str,
+) -> Vec<(String, String)> {
+    listed
+        .iter()
+        .filter(|(key, host)| {
+            key == asked
+                || host.eq_ignore_ascii_case(asked)
+                || saved.iter().any(|(_, id)| id == key)
+        })
+        .cloned()
+        .collect()
 }
 
 async fn probe(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {

@@ -998,3 +998,71 @@ fn an_ssh_linux_desktop_is_shared_through_the_screen_host_the_hub_lists() {
             .is_none()
     );
 }
+
+/// `cmux device list` showed one Mac as two: connected through the hub, and offline as its old
+/// ssh entry. It is one row once the entry proved to be that Mac, and two while nothing does.
+#[test]
+fn a_mac_with_an_old_ssh_entry_is_one_row_only_with_proof() {
+    let list = |old_name: &str, id: Value| {
+        let mut peers = vec![json!({"name": old_name, "url": format!("ssh://{old_name}"),
+            "hubId": id, "connected": false, "error": "Handshake not finished"})];
+        if old_name != "studio" {
+            peers.push(json!({"name": "studio", "via": "hub", "where": "device",
+                              "connected": true}));
+        }
+        let src = Sources {
+            peers: json!({"peers": peers, "hubMachines":
+                [{"daemonId": "key-studio", "host": "studio", "where": "device"}]}),
+            joined: json!([{"kind": "joined", "id": "m_1", "name": "studio", "state": "offline",
+                            "meshPeerId": "key-studio", "platform": "darwin"}]),
+            ..Sources::default()
+        };
+        model::merge(&src, tailscale_up(), &[])
+    };
+    let rows = |listing: &model::Listing| -> Vec<(String, State)> {
+        listing.devices.iter().map(|d| (d.id.clone(), d.state)).collect()
+    };
+    for old_name in ["old-studio", "studio"] {
+        let one = list(old_name, json!("key-studio"));
+        assert_eq!(rows(&one), [("peer:studio".to_owned(), State::Connected)], "{old_name}");
+        let d = &one.devices[0];
+        assert!(d.via.contains(&Via::Peer { name: old_name.into() }), "{:?}", d.via);
+        assert!(d.via.contains(&Via::Joined { machine_id: "m_1".into() }), "{:?}", d.via);
+        assert_eq!(d.os.as_deref(), Some("darwin"));
+        // Each record is still found by its own id, and is then the only one meant.
+        for key in ["peer:old-studio", "old-studio", "joined:m_1"] {
+            let found = model::find(&one, key);
+            if old_name == "studio" && key != "joined:m_1" {
+                assert!(found.is_none(), "{key}");
+                continue;
+            }
+            let only = match key {
+                "joined:m_1" => Via::Joined { machine_id: "m_1".into() },
+                _ => Via::Peer { name: "old-studio".into() },
+            };
+            assert_eq!(model::record(found.unwrap(), key), Some(&only), "{key}");
+        }
+        assert_eq!(model::record(d, "studio"), None, "the row's own name means all of it");
+    }
+    let two = list("old-studio", Value::Null);
+    assert_eq!(
+        rows(&two),
+        [
+            ("peer:old-studio".to_owned(), State::Error),
+            ("peer:studio".to_owned(), State::Connected)
+        ]
+    );
+    // One name, no proof: two rows with two ids, and removing the live one leaves the user's
+    // ssh entry alone.
+    let twins = list("studio", Value::Null);
+    assert_eq!(
+        rows(&twins),
+        [("peer:studio".to_owned(), State::Error), ("hub:key-studio".to_owned(), State::Connected)]
+    );
+    let live = device(&twins, "hub:key-studio");
+    assert!(
+        removal::plan(live).iter().all(|step| !step.args.contains(&"rm".to_owned())),
+        "{:?}",
+        removal::plan(live)
+    );
+}

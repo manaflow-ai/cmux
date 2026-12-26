@@ -11,14 +11,18 @@
 //!
 //! A VM is named as everywhere else: `vm:ID`, its `vm_…` id, `machine:ID`, or its one title in
 //! the app's list. `vm:ID` is a VM whatever the app says; any other word is one only when the
-//! app lists it, so a paired device's name still goes to the local daemon as before.
+//! app lists it. Every other word may name one of the person's Macs (hub_route.rs), else it goes
+//! to the local daemon as before.
 
 use serde_json::{Value, json};
+
+#[path = "hub_route.rs"]
+mod hub_route;
 
 /// Where a request with `--machine` goes.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Route {
-    /// No Cloud VM named: the local daemon, as before.
+    /// No Cloud VM named.
     Local,
     /// The VM's daemon, through the app's link socket.
     Link { machine_id: String, socket: String },
@@ -137,6 +141,13 @@ pub(super) fn route(
     let lists_workspaces =
         matches!(plan.operation, WireOperation::Typed(ResourceOperation::WorkspaceList));
     match route_for(global)? {
+        // No Cloud VM: one of the person's Macs, when the hub reaches one of that name.
+        Route::Local => {
+            hub_route::route(global, global.machine.as_deref()?).map(|found| match found {
+                Ok((machine_id, socket)) => Route::Link { machine_id, socket },
+                Err(error) => Route::Refused(error),
+            })
+        }
         Route::Refused(error)
             if lists_workspaces
                 && error.get("code").and_then(Value::as_str) == Some("machine.unreachable") =>
@@ -152,12 +163,11 @@ fn route_for(global: &super::GlobalArgs) -> Option<Route> {
     if global.socket.is_some() {
         return None;
     }
-    let route = decide(
+    Some(decide(
         selector,
         || super::cloud_workspaces::read_reply(global),
         |machine| link_socket(global, machine),
-    );
-    (route != Route::Local).then_some(route)
+    ))
 }
 
 /// The app's link socket to Cloud machine `machine` (`cloud.machine_stream`).

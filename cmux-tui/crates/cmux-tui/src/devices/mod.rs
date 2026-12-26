@@ -1062,7 +1062,7 @@ fn remove(args: &[String]) -> anyhow::Result<()> {
         }
         bail!("no device {key:?} here (cmux device list shows them)");
     };
-    let steps = removal::plan(&device);
+    let (device, steps) = removal::plan_for(device, key)?;
     if !flags.has("yes") {
         let what: Vec<&str> = steps.iter().map(|s| s.what.as_str()).collect();
         println!("Removing {} will:\n  - {}", device.name, what.join("\n  - "));

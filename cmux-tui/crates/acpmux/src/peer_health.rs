@@ -58,6 +58,8 @@ impl Peer {
                     // Where both ends run the WireGuard transport, a route beside ssh
                     // (`peer_wg_learn.rs`).
                     me.learn_wireguard(&v);
+                    // Which machine of the hub it is, kept for when this link is down.
+                    me.learn_hub_machine(&v);
                     Some(trim(v))
                 }
                 // It answered with an error while still connected: a build

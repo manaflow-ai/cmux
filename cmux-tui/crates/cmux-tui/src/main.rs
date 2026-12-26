@@ -64,6 +64,7 @@ mod headless;
 mod heap_profile;
 #[cfg(unix)]
 mod host_orphan_policy;
+mod hub_rows;
 mod local_actor;
 #[cfg(unix)]
 mod machine_identity;

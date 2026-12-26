@@ -26,6 +26,9 @@ pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_s
 #[cfg(feature = "hub-carrier")]
 pub(crate) const DROPPED_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
+#[path = "hub_machines.rs"]
+mod hub_machines;
+
 #[derive(Default)]
 pub(crate) struct MeshBook {
     /// `HOST/ID` to the hub's fields of it (`row_of`) and its row.
@@ -460,7 +463,8 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
-        let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        // An ssh peer's machine too: `mesh_book_machine_rows` says where it runs.
+        let cloud = cloud_hosts(&book, own_user, own_daemon, &|_| false);
         {
             let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             held.beats = beats;
