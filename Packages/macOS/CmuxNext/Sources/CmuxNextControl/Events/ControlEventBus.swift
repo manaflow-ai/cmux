@@ -50,6 +50,7 @@ public final class ControlEventBus: Sendable {
     }
 
     public var latestSequence: Int64 { state.withLock { $0.nextSequence - 1 } }
+    var subscriberCount: Int { state.withLock { $0.subscribers.count } }
 
     /// Appends one event and delivers it to matching subscribers.
     @discardableResult
@@ -66,9 +67,12 @@ public final class ControlEventBus: Sendable {
             ])
             state.retained.append(event)
             if state.retained.count > retainLimit { state.retained.removeFirst(state.retained.count - retainLimit) }
-            for subscriber in state.subscribers.values where Self.matches(event, subscriber.names, subscriber.categories) {
-                subscriber.continuation.yield(event)
+            var terminated: [UUID] = []
+            for (id, subscriber) in state.subscribers
+                where Self.matches(event, subscriber.names, subscriber.categories) {
+                if case .terminated = subscriber.continuation.yield(event) { terminated.append(id) }
             }
+            for id in terminated { state.subscribers.removeValue(forKey: id) }
             return sequence
         }
     }
@@ -103,7 +107,14 @@ public final class ControlEventBus: Sendable {
             ])
             return (ack, replay)
         }
-        continuation.onTermination = { [weak self] _ in self?.unsubscribe(id) }
+        continuation.onTermination = { [weak self] termination in
+            guard case .cancelled = termination else { return }
+            // Never take `state` here: Swift runs `onTermination` under the consumer
+            // task's status-record lock during cancellation while `publish` yields
+            // under `state` and resumes the consumer under that same task lock.
+            // task-owner: one removal; ends at once
+            Task { [weak self] in self?.removeSubscriber(id) }
+        }
         return Subscription(ack: ack, replay: replay, events: stream, bus: self, id: id)
     }
 
@@ -118,6 +129,10 @@ public final class ControlEventBus: Sendable {
     func unsubscribe(_ id: UUID) {
         let subscriber = state.withLock { $0.subscribers.removeValue(forKey: id) }
         subscriber?.continuation.finish()
+    }
+
+    private func removeSubscriber(_ id: UUID) {
+        _ = state.withLock { $0.subscribers.removeValue(forKey: id) }
     }
 
     static func matches(_ event: JSONValue, _ names: Set<String>, _ categories: Set<String>) -> Bool {
