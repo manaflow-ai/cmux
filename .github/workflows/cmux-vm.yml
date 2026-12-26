@@ -155,14 +155,13 @@ on:
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      # Not the Cloud journey's own scripts: this push deploys production, and an edit to the journey changes nothing the
+      # Worker serves (run 51865075355 deployed for one, over a newer image roll). The next deploy runs the new journey.
       - images/cmux-vm/auto-roll.ts
       - images/cmux-vm/image-roll-push.sh
       - images/cmux-vm/image-roll-record.sh
       - scripts/ci/job-own-home.sh
       - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/release/db-connections.ts
       - scripts/cmux-next/release/db-release.ts
       - scripts/cmux-next/release/lint.ts

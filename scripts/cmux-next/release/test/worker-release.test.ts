@@ -282,6 +282,16 @@ describe("backend deployment lock wiring", () => {
   })
 })
 
+describe("cmux-vm push trigger", () => {
+  const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+  it("a push that changes only the Cloud journey's scripts deploys nothing (run 51865075355 did, over a newer image roll)", () => {
+    const admitted = (file: string) => workflow.on.push.paths.some((p: string) => globRegex(p).test(file))
+    for (const file of ["cloud-journey.ts", "cloud-journey-ci.sh", "cloud-journey-proof-record.sh", "cloud-journey-asleep.ts"])
+      expect({ file, deploys: admitted(`scripts/cmux-next/${file}`) }).toEqual({ file, deploys: false })
+    expect(admitted("workers/cmux-vm/src/index.ts")).toBe(true)
+  })
+})
+
 describe("verify", () => {
   it("green: no rollback", async () => {
     state.broken = false
