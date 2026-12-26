@@ -276,6 +276,7 @@ PLATFORM_MSGS = frozenset({
     # A Cloud machine's refused edge sign-in: why, and whether its install key is refused too (MachineEdgeSigninRoute.ts).
     "cloud.edge_signin.refused",
     "machines.sweep.intent_refused",
+    "machines.sweep.intent_ended",
     # Why the platform made no Cloud v2 machine, for a chat or for a spare (platform.ts createRefused): fixed words.
     "cloud.v2.create_refused",
     "cloud.v2.idle_pause",
@@ -422,6 +423,8 @@ PLATFORM_MSGS = frozenset({
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
+    # Mesh.ts: a control message its sender may not send, by `code` and the operation's fixed name (`op`).
+    "mesh.send.refused",
     "native network target",
     "outbox dead letters replayed",
     "outbox delivery failed",
@@ -742,7 +745,16 @@ START_BEFORE = frozenset({"paused", "stopped", "pausing", "starting", "running",
 # A create trace's `kind`, why the create ran (cmux-platform#2507 CloudCore.ts createKind): an unclaimed spare's, a
 # restore's or fork's, else a start kind. cmux-vm's create queue is 3 slots, shared by development and staging, and
 # 2026-11-28 01:36-01:48Z it refused 61 of 69 creates; only this says who filled it. Fixed words only, as above.
-CREATE_KINDS = START_KINDS | {"spare", "restore"}
+# `chat_spare` is a Cloud v2 standby, made ahead of a chat that has not come: nobody waits for it, so it is no person's.
+CREATE_KINDS = START_KINDS | {"spare", "restore", "chat_spare"}
+# A line's `team_tag` (cmux-platform TeamTag.ts): already one way, so a count reads how many teams and never which.
+TEAM_TAG_OK = re.compile(r"t[0-9a-f]{10}")
+
+
+def team_tag(j):
+    """{"team_tag": tag} when the line carries a well-formed one, else {}."""
+    v = j.get("team_tag")
+    return {"team_tag": v} if isinstance(v, str) and TEAM_TAG_OK.fullmatch(v) else {}
 
 
 # cloud.start.first_reply (cmux-platform StartTrace.ts firstReplyOf): `steps`, each hop's ms of one real chat's start
@@ -1793,11 +1805,19 @@ def create_conflict(j):
     return out
 
 
-def sweep_refused(j):
-    """machines.sweep.intent_refused's typed projection: the refusal's code from a fixed list, and how many in a row."""
-    code = j.get("code")
-    out = {"msg": "machines.sweep.intent_refused",
-           "code": code if isinstance(code, str) and code in CREATE_REFUSED_CODES else "other"}
+# The sweep's own codes beside a refusal's (SpareFill.ts spareFillError, Scaler.ts sweepEach), and what it read that the
+# lost create left (CreateLeft.ts).
+SWEEP_CODES = CREATE_REFUSED_CODES | {"create.indeterminate", "create.failed", "read.failed", "none"}
+SWEEP_LEFT = ("none", "deleted", "running", "present", "unknown")
+
+
+def sweep_intent(j):
+    """machines.sweep.intent_refused's and intent_ended's typed projection: the code and what the create left, each from
+    a fixed list, how many refusals in a row, and the one-way team tag."""
+    code, left = j.get("code"), j.get("left")
+    out = {"msg": j["msg"], "code": code if isinstance(code, str) and code in SWEEP_CODES else "other", **team_tag(j)}
+    if "left" in j:
+        out["left"] = left if isinstance(left, str) and left in SWEEP_LEFT else "other"
     if type(j.get("refusals")) is int and 0 < j["refusals"] < 100_000:
         out["refusals"] = j["refusals"]
     return out
@@ -1832,8 +1852,8 @@ def public_log(j):
         return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
         return create_conflict(j), None
-    if msg == "machines.sweep.intent_refused":
-        return sweep_refused(j), None
+    if msg in ("machines.sweep.intent_refused", "machines.sweep.intent_ended"):
+        return sweep_intent(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1873,6 +1893,7 @@ def public_log(j):
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
             out["kind"] = j["kind"]
+        out.update(team_tag(j))
     if msg == "cloud.start.trace":
         out.pop("kind", None)
         if j.get("kind") in START_KINDS:
