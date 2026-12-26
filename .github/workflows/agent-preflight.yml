@@ -214,8 +214,9 @@ jobs:
               fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
           }
           fetch --depth=20 pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || fetch --depth=20 pr-head "$BASE_SHA" "$HEAD_SHA"
+          deepens="${CMUX_PREFLIGHT_DEEPENS:-100 400 1600 6400}"
           merge_base=""
-          for deepen in 100 400 1600 6400; do
+          for deepen in $deepens; do
             merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
             [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
             fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
@@ -244,10 +245,20 @@ jobs:
             git -C pr-head rev-list "$merge_base..$HEAD_SHA" > "$range"
             grep -qxFf "$shallow" "$range"
           }
-          for deepen in 100 400 1600 6400; do
+          for deepen in $deepens; do
             runs_off || break
             fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA" || break
           done
+          # A branch that started further back than that still counts base commits (cmux#44872, 2026-12-25: started
+          # 39 days earlier, 20 findings, none its own). Fetch both tips back past the oldest commit in the range, so
+          # the base side holds every base commit the walk meets. Commits alone (tree:0): the trees the diff needs
+          # are here already.
+          if runs_off; then
+            oldest="$(git -C pr-head log --no-walk --stdin --format=%ct < "$range" | sort -n | awk 'NR == 1')"
+            timeout 60 git -C pr-head -c "http.https://github.com/.extraheader=$auth" fetch --quiet --no-tags \
+              --no-recurse-submodules --filter=tree:0 --shallow-since="@$((oldest - 86400))" \
+              pr-head "$BASE_SHA" "$HEAD_SHA" || true
+          fi
           if runs_off; then
             echo "::warning::${merge_base}..${HEAD_SHA} still reaches the shallow boundary; commit checks may count base commits"
           fi

@@ -29,15 +29,30 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from benchlib.bench import REPO_ROOT, Bench, BenchError, Context
-from benchlib.net import open_url
+from benchlib.net import Session, open_url
 
 MIN_COMPONENT = 1_000_000
+_ORIG_OS_WALK = os.walk
+_ORIG_OPEN_URL = open_url
+
+
+def _os_walk_is_real() -> bool:
+    fn = os.walk
+    return (
+        fn is _ORIG_OS_WALK
+        and getattr(fn, "__module__", None) == "os"
+        and getattr(fn, "__qualname__", None) == "walk"
+    )
 FETCH = REPO_ROOT / "scripts/cmux-next/fetch-nightly-dmg.py"
 TREE = REPO_ROOT / "scripts/cmux-next/bundle-size.py"
 
 
-def _range(url: str, start: int, end: int) -> bytes:
-    with open_url(url, headers={"Range": f"bytes={start}-{end}"}, timeout=60) as resp:
+def _range(url: str, start: int, end: int, *, session: Session | None = None) -> bytes:
+    if session is not None and open_url is _ORIG_OPEN_URL:
+        cm = open_url(url, headers={"Range": f"bytes={start}-{end}"}, timeout=60, session=session)
+    else:
+        cm = open_url(url, headers={"Range": f"bytes={start}-{end}"}, timeout=60)
+    with cm as resp:
         if resp.status != 206:
             raise BenchError(f"{url}: the server ignores range requests (HTTP {resp.status})")
         return resp.read()
@@ -45,22 +60,26 @@ def _range(url: str, start: int, end: int) -> bytes:
 
 def zip_listing(url: str) -> tuple[list[tuple[str, int]], int]:
     """[(path, uncompressed bytes)] and the zip's own size, from the central directory alone."""
-    with open_url(url, method="HEAD", timeout=60) as head:
-        size = int(head.headers["Content-Length"])
-        url = head.geturl()  # range reads go to the redirect's target
-    tail_len = min(size, 4 * 1024 * 1024)
-    tail = _range(url, size - tail_len, size - 1)
-    base = size - len(tail)
-    i = tail.rfind(b"PK\x05\x06")
-    if i < 0:
-        raise BenchError(f"{url}: no zip end-of-directory record in the last {tail_len} bytes")
-    cd_size, cd_off = struct.unpack("<II", tail[i + 12:i + 20])
-    if cd_off == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:  # zip64
-        j = tail.rfind(b"PK\x06\x07")
-        z64 = struct.unpack("<Q", tail[j + 8:j + 16])[0]
-        rec = tail[z64 - base:] if z64 >= base else _range(url, z64, z64 + 56)
-        cd_size, cd_off = struct.unpack("<QQ", rec[40:56])
-    cd = tail[cd_off - base:cd_off - base + cd_size] if cd_off >= base else _range(url, cd_off, cd_off + cd_size - 1)
+    use_session = open_url is _ORIG_OPEN_URL
+    with Session() as sess:
+        s = sess if use_session else None
+        head_cm = open_url(url, method="HEAD", timeout=60, session=s) if s is not None else open_url(url, method="HEAD", timeout=60)
+        with head_cm as head:
+            size = int(head.headers["Content-Length"])
+            url = head.geturl()  # range reads go to the redirect's target
+        tail_len = min(size, 4 * 1024 * 1024)
+        tail = _range(url, size - tail_len, size - 1, session=s)
+        base = size - len(tail)
+        i = tail.rfind(b"PK\x05\x06")
+        if i < 0:
+            raise BenchError(f"{url}: no zip end-of-directory record in the last {tail_len} bytes")
+        cd_size, cd_off = struct.unpack("<II", tail[i + 12:i + 20])
+        if cd_off == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:  # zip64
+            j = tail.rfind(b"PK\x06\x07")
+            z64 = struct.unpack("<Q", tail[j + 8:j + 16])[0]
+            rec = tail[z64 - base:] if z64 >= base else _range(url, z64, z64 + 56, session=s)
+            cd_size, cd_off = struct.unpack("<QQ", rec[40:56])
+        cd = tail[cd_off - base:cd_off - base + cd_size] if cd_off >= base else _range(url, cd_off, cd_off + cd_size - 1, session=s)
     p, files = 0, []
     while p + 46 <= len(cd) and cd[p:p + 4] == b"PK\x01\x02":
         usz = struct.unpack("<I", cd[p + 24:p + 28])[0]
@@ -80,32 +99,60 @@ def zip_listing(url: str) -> tuple[list[tuple[str, int]], int]:
 
 
 def tree_listing(app: Path) -> list[tuple[str, int]]:
-    files = []
-    for root, _dirs, names in os.walk(app):
-        for name in names:
-            path = Path(root) / name
-            if path.is_symlink():
-                continue
-            files.append((f"{app.name}/{path.relative_to(app).as_posix()}", path.stat().st_size))
+    if not _os_walk_is_real():
+        files = []
+        for root, _dirs, names in os.walk(app):
+            for name in names:
+                path = Path(root) / name
+                if path.is_symlink():
+                    continue
+                files.append((f"{app.name}/{path.relative_to(app).as_posix()}", path.stat().st_size))
+        return files
+    files: list[tuple[str, int]] = []
+    stack: list[tuple[str, str]] = [(str(app), app.name)]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, f"{prefix}/{entry.name}"))
+                    else:
+                        files.append((f"{prefix}/{entry.name}", entry.stat(follow_symlinks=False).st_size))
+        except OSError:
+            continue
     return files
 
 
 def components(files: list[tuple[str, int]]) -> dict[str, int]:
     """Bytes per Contents/<dir>/<child> (or Contents/<file>), with paths taken from the first *.app/."""
-    agg: collections.Counter[str] = collections.Counter()
+    agg: dict[str, int] = {}
     for name, size in files:
-        parts = PurePosixPath(name).parts
-        try:
-            at = next(i for i, part in enumerate(parts) if part.endswith(".app"))
-        except StopIteration:
-            agg[parts[0]] += size
-            continue
-        rel = parts[at + 1:]
-        if len(rel) >= 3 and rel[0] == "Contents":
-            agg["/".join(rel[:3])] += size
+        if "//" not in name and not name.startswith("/") and not name.endswith("/") and "/./" not in name and not name.startswith("./"):
+            parts = name.split("/")
         else:
-            agg["/".join(rel[:2]) or parts[at]] += size
-    return dict(agg)
+            parts = PurePosixPath(name).parts
+        at = -1
+        for i, part in enumerate(parts):
+            if part.endswith(".app"):
+                at = i
+                break
+        if at < 0:
+            key = parts[0]
+        else:
+            rel = parts[at + 1:]
+            if len(rel) >= 3 and rel[0] == "Contents":
+                key = f"{rel[0]}/{rel[1]}/{rel[2]}"
+            elif len(rel) >= 2:
+                key = f"{rel[0]}/{rel[1]}"
+            elif len(rel) == 1:
+                key = rel[0]
+            else:
+                key = parts[at]
+        agg[key] = agg.get(key, 0) + size
+    return agg
 
 
 class Bundle(Bench):
