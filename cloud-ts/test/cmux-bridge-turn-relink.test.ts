@@ -159,6 +159,78 @@ test("the chat is loaded again after its turn ended unseen: the turn's end comes
   expect(said.endsWith("two")).toBe(true);
 }, 60_000);
 
+/** Runs `f` with Cloud's side of a prompt replaced: what else happens around it, and when its answer goes out. */
+async function withPrompt(way: (real: Prompt, ...a: Parameters<Prompt>) => ReturnType<Prompt>, f: () => Promise<void>) {
+  const control = app.control as { prompt: Prompt };
+  const real = control.prompt.bind(app.control) as Prompt;
+  control.prompt = ((...a: Parameters<Prompt>) => (a[2]?.steer ? real(...a) : way(real, ...a))) as Prompt;
+  try {
+    await f();
+  } finally {
+    control.prompt = real;
+  }
+}
+type Prompt = typeof app.control.prompt;
+
+test("another client's prompt is logged first: the prompt ends with its own turn", async () => {
+  const c = await chat();
+  await withPrompt(
+    async (real, ...a) => {
+      await real(a[0], "Reply with exactly: other");
+      return real(...a);
+    },
+    async () => {
+      expect((await c.send("two")).stopReason).toBe("end_turn");
+      expect(said).toBe("oneothertwo");
+    },
+  );
+}, 60_000);
+
+test("both turns end before Cloud's answer to the prompt is there", async () => {
+  const c = await chat();
+  await withPrompt(
+    async (real, ...a) => {
+      await real(a[0], "Reply with exactly: other");
+      const answer = await real(...a);
+      await until("both ends", () => c.count("turn_end") === 3);
+      await Bun.sleep(200); // the bridge has heard of them
+      return answer;
+    },
+    async () => {
+      expect((await c.send("two")).stopReason).toBe("end_turn");
+      expect(said).toBe("oneothertwo");
+      expect((await c.send("three")).stopReason).toBe("end_turn");
+      expect(said).toBe("oneothertwothree");
+    },
+  );
+}, 60_000);
+
+/** A steer sent while the prompt's turn runs, and Cloud's answer to the prompt held back until `held` says so. */
+async function steered(held: (c: Awaited<ReturnType<typeof chat>>) => boolean) {
+  const c = await chat();
+  await withPrompt(
+    async (real, ...a) => {
+      const answer = await real(...a);
+      await until("what the answer waits for", () => held(c));
+      await Bun.sleep(200); // the bridge has heard of it
+      return answer;
+    },
+    async () => {
+      const second = c.send(words);
+      await until("the second turn", () => c.count("turn_start") === 2);
+      const steer = within("the steer", peer.request<Answer>("session/prompt", { sessionId: c.sessionId, prompt: [{ type: "text", text: `Reply with exactly: ${words} left` }], _meta: { acpmux: { steer: true } } }));
+      expect((await second).stopReason).toBe("end_turn");
+      expect((await steer).stopReason).toBe("end_turn");
+      expect(c.count("turn_end")).toBe(3);
+      expect(said.endsWith(`${words} left`)).toBe(true);
+    },
+  );
+}
+
+test("a steer takes over before Cloud's answer to the prompt is there: the prompt ends with the steer's turn", () => steered((c) => c.count("turn_start") === 3), 60_000);
+
+test("the steer's turn ends before Cloud's answer to the prompt is there", () => steered((c) => c.count("turn_end") === 3), 60_000);
+
 test("a new chat is loaded again while its first turn runs", async () => {
   const { sessionId } = await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
   const first = peer.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text: `Reply with exactly: ${words}` }] });
