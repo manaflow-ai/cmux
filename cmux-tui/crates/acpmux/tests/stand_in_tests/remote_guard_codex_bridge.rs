@@ -55,7 +55,7 @@ fn hub_with(d: &Path, extra: Value) -> Arc<Hub> {
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut config = json!({
         "harnesses": {
-            "bridge": {"argv": [codex.clone(), "app-server"]},
+            "bridge": {"argv": [codex.clone(), "app-server"], "env": {"FAKE_CODEX_SEEN": d.join("seen")}},
             "bridge-held": {"argv": [codex.clone(), "app-server"],
                             "env": {"FAKE_CODEX_HOLD_SUGGESTIONS": "1"}},
             "bridge-placeholder": {"argv": [d.join("missing/codex"), "app-server"]},
@@ -890,4 +890,57 @@ async fn the_start_levels_full_access_is_the_phones_only_with_its_setting() {
     assert!(r.get("error").is_none(), "on: {r}");
     assert_eq!(mode_now(&hub, &mac), "agent-full-access");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[tokio::test]
+async fn start_table() {
+    for policy in [None, Some("ask"), Some("deny-all")] {
+        for who in [
+            "local",
+            "own machine",
+            "own machine via web",
+            "own machine via device",
+            "web",
+            "paired device",
+        ] {
+            let d = dir("start-table");
+            let _ = std::fs::remove_file(d.join("seen"));
+            let hub = hub(&d);
+            let mut c = match who {
+                "local" => Client::new(&hub, Origin::Local, ConnAuth::LocalSocket),
+                "web" => Client::new(&hub, Origin::Web, ConnAuth::ListenerToken),
+                "paired device" => Client::paired(&hub, "laptop", false).1,
+                _ => Client::new(&hub, Origin::Peer, ConnAuth::PeerToken),
+            };
+            c.3 = match who {
+                "own machine via web" => Some("web"),
+                "own machine via device" => Some("device"),
+                _ => None,
+            };
+            let mut p = json!({"cwd": d.join("work"), "mcpServers": [], "_meta": {"acpmux": {"harness": "bridge"}}});
+            if let Some(v) = policy {
+                p["policy"] = json!(v);
+            }
+            let r = c.call("session/new", p).await;
+            let Some(s) = r["result"]["sessionId"].as_str().map(str::to_owned) else {
+                eprintln!(
+                    "ROW policy={policy:?} from={who} REFUSED {}",
+                    r["error"]["data"]["reason"]
+                );
+                continue;
+            };
+            let a = c.call("session/prompt", prompt(&s)).await;
+            let m = hub.resolve(&s).unwrap().meta();
+            let seen =
+                std::fs::read_to_string(d.join("seen")).unwrap_or_default().replace('\n', " ");
+            eprintln!(
+                "ROW policy={policy:?} from={who} mode={} stored_policy={:?} boundary={} remote={} turn={} agent_got={seen}",
+                mode_now(&hub, &s),
+                m.permission_policy,
+                m.vm_boundary,
+                m.remote_origin,
+                a["result"]["stopReason"]
+            );
+        }
+    }
 }

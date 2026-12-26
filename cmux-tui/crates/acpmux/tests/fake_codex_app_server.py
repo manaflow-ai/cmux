@@ -112,6 +112,13 @@ threads_made = 0
 asked = {}
 
 
+def _seen(m, params):
+    f = os.environ.get("FAKE_CODEX_SEEN")
+    if f and m in ("thread/start", "thread/resume", "turn/start", "thread/settings/update"):
+        s = params.get("sandboxPolicy") or params.get("sandbox")
+        with open(f, "a") as h:
+            h.write(json.dumps([m, params.get("approvalPolicy"), s.get("type") if isinstance(s, dict) else s]) + "\n")
+
 def keep_policy(params):
     thread = params.get("threadId")
     if thread and params.get("approvalPolicy"):
@@ -209,6 +216,7 @@ for line in sys.stdin:
     if "id" not in message or mode == "hang":
         continue
     method, rid = message.get("method"), message["id"]
+    _seen(method, message.get("params") or {})
     # FAKE_CODEX_APPROVALS: the answer to a "perm-probe" approval ends that turn.
     if APPROVALS and method is None and rid in asked:
         thread, turn = asked.pop(rid)
