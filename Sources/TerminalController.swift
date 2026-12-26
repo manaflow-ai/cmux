@@ -16993,7 +16993,19 @@ class TerminalController {
             }
             return currentMobileViewportGrid(surfaceID: surfaceID)
         case .drop:
-            return currentMobileViewportGrid(surfaceID: surfaceID)
+            let live = currentMobileViewportGrid(surfaceID: surfaceID)
+            if case .cap(let columns, let rows) = target,
+               governor.staged == nil,
+               let live,
+               (live.columns != max(1, columns) || live.rows != max(1, rows))
+            {
+                // The governor dropped a repeat of `applied`, but Ghostty's
+                // live grid drifted away from that cap. Forward it so
+                // `applyMobileViewportLimit` can re-sync without running
+                // font/pixel fitting when the live grid already matches `fit`.
+                return performMobileViewportTarget(surfaceID: surfaceID, target: target, reason: reason)
+            }
+            return live
         }
     }
 

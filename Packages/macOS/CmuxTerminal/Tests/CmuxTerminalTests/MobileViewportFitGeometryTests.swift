@@ -22,6 +22,23 @@ struct MobileViewportFitGeometryTests {
         ))
     }
 
+    @Test func staleLiveGridPreventsCoalescingRepeatLimitApply() {
+        #expect(TerminalSurface.shouldSkipMobileViewportLimitApply(
+            currentLimit: (columns: 80, rows: 39),
+            liveGrid: (columns: 80, rows: 39),
+            requestedColumns: 80,
+            requestedRows: 39
+        ))
+        // If Ghostty's live grid drifted (e.g. 81x33 while size_state/limit says 80x39),
+        // repeating the same requested limit must re-apply instead of returning stale cells.
+        #expect(!TerminalSurface.shouldSkipMobileViewportLimitApply(
+            currentLimit: (columns: 80, rows: 39),
+            liveGrid: (columns: 81, rows: 33),
+            requestedColumns: 80,
+            requestedRows: 39
+        ))
+    }
+
     @Test func fitNotNeededKeepsBaseFontAndGrantBox() {
         let geometry = geometry(paneWidthPx: 1000, paneHeightPx: 600, cellWidthPx: 10, cellHeightPx: 20)
         let font = geometry.targetFontPointSize(
