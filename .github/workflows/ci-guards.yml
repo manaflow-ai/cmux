@@ -1604,6 +1604,7 @@ jobs:
         run: |
           python3 tests/test_ci_release_per_arch_stable.py
           python3 tests/test_compose_stable_appcast.py
+          python3 -B tests/test_restore_stable_appcast.py
           python3 -IB tests/test_stable_candidate_preview.py
           python3 -IB tests/test_public_release_publish.py
           python3 -IB tests/test_public_release_feeds.py

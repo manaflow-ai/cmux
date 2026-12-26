@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>cmux</title>
+        <item>
+            <title>2.0.0</title>
+            <pubDate>Wed, 16 Dec 2026 17:54:13 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/manaflow-ai/cmux/releases/tag/v2.0.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>117</sparkle:version>
+            <sparkle:shortVersionString>2.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/manaflow-ai/cmux/releases/download/v2.0.0/cmux-macos-arm64.dmg" length="336085440" type="application/octet-stream" sparkle:edSignature="ouM8DLsUjzm/7dSBGrryA6RL4urtFZz9tjHLUEWW9CwCYA1N0k2X3UBuiQ18PzAfnPN7votAcEIyqj7VgUnrBA==" />
+        </item>
+    </channel>
+</rss>
