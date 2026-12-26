@@ -10,7 +10,7 @@ its artifact, and takes yesterday's from the last good run's. Both run in turn o
 through infinite-items.py, and memory_gate.py judges. The published (musl) binaries are no use here: one of them
 against itself spread 0.29 to 1.09 MB an item, the glibc build 0.06. 200 items, not the step's 100: most of the number
 at 100 is what the daemons take once, whatever the count (2.09 MB an item at 50, 1.19 at 100, 0.71 at 200), and one
-build against itself spread 0.07 there and 0.02 at 200, in the same time.
+build against itself spread 0.07 there and 0.02 to 0.03 at 200, in the same time.
 
     memory_item_nightly.py --after DIR [--before DIR] [--repeat 3] [--counts 200] [--enforce]
 
