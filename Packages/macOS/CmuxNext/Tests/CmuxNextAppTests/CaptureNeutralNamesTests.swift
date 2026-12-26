@@ -41,6 +41,15 @@ struct CaptureNeutralNamesTests {
         #expect(ServerReachService.thisMac(captureOverride: MacName.captureName) == nil)
     }
 
+    /// The brain on this Mac is the shipped builds': a DEV build beside them never opens its socket.
+    @Test func aDevBuildNeverOpensThisMacsBrain() {
+        func opens(_ bundleID: String) -> Bool {
+            ServerReachService.thisMac(captureOverride: nil, build: BuildIdentity(bundleID: bundleID, bundledTag: nil), exists: { _ in true }) != nil
+        }
+        for bundleID in ["com.cmuxterm.app.debug", "com.cmuxterm.app.debug.openmac", "com.cmuxterm.app.staging.a", "com.cmuxterm.app.nightly.side-a-0a1b2c"] { #expect(!opens(bundleID), "\(bundleID)") }
+        for bundleID in ["com.cmuxterm.app", "com.cmuxterm.app.rc", "com.cmuxterm.app.nightly", "com.cmuxterm.app.nightly.cmux-next"] { #expect(opens(bundleID), "\(bundleID)") }
+    }
+
     /// A media tour (scripts/cmux-next/media/tour.py) launches a DEBUG build with the shell home in its environment,
     /// not in the bundle's `LSEnvironment`. Before: the launch strip dropped it as an inherited `CMUX*` variable, so
     /// the tour's shots showed the CI Mac's prompt and name and pr-media's privacy check published none of them.
