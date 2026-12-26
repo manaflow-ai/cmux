@@ -176,15 +176,20 @@ on:
       - scripts/cmux-next/private-bun.sh
       - scripts/install-zig-ci.sh
       - scripts/select-ci-xcode.sh
+  # The exports run: a push run starts it at the newest tip (mac-exports-deferred).
+  workflow_dispatch:
 
-# At most one run in flight and one waiting per branch, with no GitHub read: a newer push replaces the waiting run,
+# A push run makes the quick repairs and lands them; the exports get a run of their own (a dispatch, in a group of its
+# own), because they wait up to 45 minutes for a pack and can then hold a Mac as long. While one group held both, a
+# quick repair landed 65 to 116 minutes after its run started (2026-12-25, 6 runs), ready after 17 to 31.
+# At most one run in flight and one waiting per branch and kind, with no GitHub read: a newer push replaces the waiting run,
 # and the run that starts diffs from the last successful one (base-autofix-since.sh), so it covers every replaced
 # push. The window job's 120-minute hold reads the runs list and fails open when every token's hour is spent;
 # 2026-11-26 20:00-23:30Z it failed open on all but a few reads and 37 repairs ran in 3 h, each about 27 min and red
 # on a base red (about 8.7k runner-min/day, plus the Mac exports each one started). This bound holds either way.
 # Its group name differs from the autofix job's own (cmux-next-base-autofix-<ref>[-exports-<run>]).
 concurrency:
-  group: cmux-next-base-autofix-run-${{ github.ref_name }}
+  group: cmux-next-base-autofix-run-${{ github.ref_name }}${{ github.event_name == 'workflow_dispatch' && '-exports' || '' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -198,8 +203,12 @@ jobs:
   # other job needs this one's run output, so a cancel that fails still skips them.
   window:
     name: batch window
+    # A dispatchable job that holds keys names an environment (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     if: >-
-      ${{ github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
+      ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 3
     permissions:
@@ -249,6 +258,9 @@ jobs:
   # The repair jobs read it under !cancelled(), so a preflight job that fails (no JIT runner) repairs as before too.
   push-preflight:
     name: push preflight
+    environment:
+      name: ci-routing-agent
+      deployment: false
     needs: window
     if: >-
       ${{ needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
@@ -392,12 +404,19 @@ jobs:
             scripts/cmux-next/autofix-areas.sh <<<"$changed" | grep -E '^(actions|settings)=' | tee -a "$GITHUB_OUTPUT"
           fi
 
+      # A push run always leaves them to the exports run; vars.CMUX_NEXT_BASE_EXPORTS_COALESCE=0 makes them here.
       - name: Mac exports already queued or running
         id: busy
         if: steps.areas.outputs.actions == 'true' || steps.areas.outputs.settings == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/cmux-next/base-autofix-mac-busy.sh "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
+          COALESCE: ${{ vars.CMUX_NEXT_BASE_EXPORTS_COALESCE }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$COALESCE" != '0' ]]; then
+            echo "mac_busy=true" | tee -a "$GITHUB_OUTPUT"
+          else
+            scripts/cmux-next/base-autofix-mac-busy.sh "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
+          fi
 
   # The exports from the cmux-next generated-files job (or daemon-test, when it checks the generated
   # files) that already built the package on a Mac for this commit or a newer one, and packs them
@@ -543,9 +562,19 @@ jobs:
           (needs.action-areas.outputs.mac_busy == 'true' || needs.pushed-exports.outputs.deferred == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      actions: write # start this workflow's exports run
     steps:
+      # No exports run, no exports: a refused start is red, and the next push starts one that covers this one too.
+      - name: Start the exports run
+        if: github.event_name == 'push' && needs.action-areas.outputs.mac_busy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run cmux-next-base-autofix.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          echo "Exports left to the exports run (a dispatch of this workflow at the newest tip); this run lands the quick repairs." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Name the run that carries the exports
+        if: github.event_name != 'push' || needs.action-areas.outputs.mac_busy != 'true'
         env:
           BUSY_RUN: ${{ needs.action-areas.outputs.mac_busy_run || needs.pushed-exports.outputs.deferred_run }}
           SERVER: ${{ github.server_url }}/${{ github.repository }}
@@ -1411,6 +1440,9 @@ jobs:
   # still makes the graph too; whichever lands second finds it current.
   target-graph:
     name: CI target graph
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     needs: [window, push-preflight, package-dump]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
@@ -1563,6 +1595,9 @@ jobs:
 
   autofix:
     name: autofix feat-cmux-next
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     # The other repairs still run when the webviews formatting or the Mac
     # action exports job fails or is skipped.
     needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix, cargo-repairs, action-exports-linux, settings-exports-linux, action-exports, pushed-exports, objc-probe, package-dump]
@@ -2050,10 +2085,14 @@ jobs:
           fi
           echo "::add-mask::$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           remote="https://github.com/$GITHUB_REPOSITORY.git"
-          # timeout-minutes (65) less 8 for the last round's push and the steps after it.
-          if [[ -n "${AUTOFIX_JOB_STARTED:-}" ]]; then
-            export CMUX_BASE_AUTOFIX_AGAIN_DEADLINE=$((AUTOFIX_JOB_STARTED + (65 - 8) * 60))
+          # The rounds on a moved tip end 20 minutes after this step starts; what they have not made is left to the
+          # next run by name (CMUX_BASE_AUTOFIX_LEFT). Never past timeout-minutes (65) less 8 for the last push and
+          # the steps after it.
+          again_deadline=$(($(date +%s) + 20 * 60))
+          if [[ -n "${AUTOFIX_JOB_STARTED:-}" ]] && ((AUTOFIX_JOB_STARTED + (65 - 8) * 60 < again_deadline)); then
+            again_deadline=$((AUTOFIX_JOB_STARTED + (65 - 8) * 60))
           fi
+          export CMUX_BASE_AUTOFIX_AGAIN_DEADLINE="$again_deadline"
           # Lands the repair on the newest tip file by file (base-autofix-push.sh): a file whose input areas
           # the tip changed, or that a newer commit wrote, waits (with its export and what is built from it).
           # A held file this job makes itself (the CI target graph, say) is made again on the new tip and
@@ -2145,6 +2184,9 @@ jobs:
   # cancels a wait in progress; a queued run is replaced by the newest push.
   ghosttykit-checksum:
     name: pin the GhosttyKit checksum
+    environment:
+      name: cmux-pr-autofix
+      deployment: false
     needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && needs.push-preflight.outputs.push != 'refused' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}

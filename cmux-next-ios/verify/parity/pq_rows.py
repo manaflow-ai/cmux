@@ -19,6 +19,7 @@ Run ON the rig mini (PQ_HOST=local), one flow at a time, each recorded to PQ_RAW
 import json
 import os
 import shlex
+import sys
 import time
 
 import pq
@@ -37,6 +38,13 @@ def v2(operation, params=None):
     fields.setdefault("session", "current")
     line = json.dumps({"protocol": "cmux.protocol/2", "type": "request", "id": "1", "operation": operation, "params": fields,
                        "idempotency_key": f"pq-rows-{operation}-{time.time_ns()}"})
+    if pq.can_local_rsh():
+        try:
+            reply = pq.local_daemon_rpc(t.TAG, line, "1", "pq_tabs", timeout=60)
+        except Exception as exc:
+            check(False, f"daemon {operation}: {str(exc)[:300]}")
+        check(reply.get("ok", True), f"daemon {operation}: {reply.get('error')}")
+        return reply
     r = pq.rsh(f"python3 -c {shlex.quote(_V2)} {shlex.quote(t.TAG)} {shlex.quote(line)}", timeout=60)
     check(r.returncode == 0, f"daemon {operation}: {r.stderr.strip()[:300]}")
     reply = json.loads(r.stdout)
@@ -438,6 +446,11 @@ while True:
 def acpmux(method, params=None, timeout=60):
     glob_ = os.environ.get("PQ_ACPMUX_SOCK", "")
     check(glob_, "PQ_ACPMUX_SOCK is not set")
+    if pq.can_local_rsh():
+        try:
+            return pq.local_acpmux_rpc(glob_, method, params, client_name="pq_rows", timeout=timeout)
+        except Exception as exc:
+            check(False, f"acpmux {method}: {str(exc)[:300]}")
     r = pq.rsh(f"python3 -c {shlex.quote(_ACPMUX)} {shlex.quote(glob_)} {shlex.quote(method)} {shlex.quote(json.dumps(params or {}))}",
                timeout=timeout)
     check(r.returncode == 0, f"acpmux {method}: {r.stderr.strip()[:300]}")
@@ -465,8 +478,11 @@ def chat_seed():
            "In notes.txt, replace the line 'line 5' with 'line five' and the line 'line 30' with 'line thirty'. Use your edit tool, then reply done."}]},
            timeout=400)
     pane = t.ws_tabs(t.mac_workspace(key=ws["key"]))[0][0]
-    host = pq.rsh("ps eww -o command -p $(pgrep -f 'menu-rows-parity.app/Contents/Resources/bin/cmux-mobile-host') "
-                  "| tr ' ' '\\n' | sed -n 's/^CMUX_MOBILE_AGENT_TAB_HOST=//p'").stdout.strip()
+    if pq.can_local_rsh() and sys.platform == "linux":
+        host = pq.local_agent_tab_host("menu-rows-parity.app/Contents/Resources/bin/cmux-mobile-host")
+    else:
+        host = pq.rsh("ps eww -o command -p $(pgrep -f 'menu-rows-parity.app/Contents/Resources/bin/cmux-mobile-host') "
+                      "| tr ' ' '\\n' | sed -n 's/^CMUX_MOBILE_AGENT_TAB_HOST=//p'").stdout.strip()
     check(host, "the rig Mac's agent tab host")
     t.mac_raw({"cmd": "new-conversation-tab", "pane": pane, "agent_session": {"host": host, "harness": "claude", "session": sid}})
     st = {"name": ws["name"], "key": ws["key"], "session": sid}
