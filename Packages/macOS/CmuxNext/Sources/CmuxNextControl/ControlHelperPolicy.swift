@@ -107,6 +107,9 @@ enum ControlHelperPolicy {
         "action.list": .see,
         "action.run": .control,
         "agent.acpmux": .control,
+        "agent.chat.memory": .never,
+        "agent.chat.perf": .never,
+        "app.hangs": .never,
         "apps.views": .control,
         // The CLI's sign-in probe (answered before the router): it grants nothing.
         "auth.login": .see,
@@ -142,7 +145,9 @@ enum ControlHelperPolicy {
         "browser.popups": .control,
         // A page's own permission prompts (camera, location): the person answers them.
         "browser.prompts": .never,
+        "chat.capture.toChat": .never,
         "chat.composer.get": .control,
+        "children.launches": .never,
         "cloud.environment.apply": .control,
         "cloud.machine_stream": .control,
         "cloud.machines": .control,
@@ -163,7 +168,9 @@ enum ControlHelperPolicy {
         "feed.request": .control,
         "feedback.submit": .control,
         "file.open": .control,
+        "ghostty.diagnostics": .never,
         "history.list": .control,
+        "input.clicks": .never,
         "keybinding.list": .see,
         "keybinding.resolve": .see,
         // A key request.
@@ -177,6 +184,7 @@ enum ControlHelperPolicy {
         // A palette row runs any action, named by its row and not by the action: a helper runs actions by name.
         "palette.run": .never,
         "palette.scopes": .control,
+        "perf.probes.enable": .never,
         // macOS privacy permissions are asked for in cmux's name: the person starts that.
         "permissions.request": .never,
         "permissions.status": .control,
@@ -237,5 +245,6 @@ enum ControlHelperPolicy {
         "video.frames": .control,
         // A machine agent key.
         "vm.agent_key.create": .never,
+        "window.record": .never,
     ]
 }

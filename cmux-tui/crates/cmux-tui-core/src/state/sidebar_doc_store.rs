@@ -16,6 +16,11 @@ use super::store::{state_delete, state_upsert};
 
 /// `sidebar.*`, `extra.state.sidebar` and the sidebar change resources.
 pub const CAPABILITY: &str = "sidebar-doc-v1";
+/// A machine section's list may hold other machines' loose workspaces
+/// (`takes_workspace` in cmux-layout-reducer), so `sidebar.move` puts a remote
+/// workspace among this machine's rows. A daemon without it refuses the move
+/// with `cross_machine`.
+pub const MIXED_MACHINES_CAPABILITY: &str = "sidebar-doc-mixed-machines-v1";
 /// The section patch field that preserves an explicit Remove Remote Group
 /// choice when false `host_group` values are omitted on the wire.
 pub const HOST_GROUP_OPTOUT_CAPABILITY: &str = "sidebar-host-group-opt-out-v1";

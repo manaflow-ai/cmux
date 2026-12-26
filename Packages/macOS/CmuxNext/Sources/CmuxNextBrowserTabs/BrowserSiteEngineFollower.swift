@@ -1,4 +1,5 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
+public import CmuxNextCompat
 public import CmuxNextSettings
 public import Foundation
 
@@ -61,7 +62,7 @@ public final class BrowserSiteEngineFollower {
 
     /// Follows `page` (a Chromium page) through `state`, its tab's chrome state; call it again when the
     /// page moves to another tab. The page's current page, or a move that waited for a tab, is checked now.
-    public func follow(_ state: BrowserChromeTabState, page: any BrowserTab) {
+    public func follow(_ state: any BrowserPageCommitObserving, page: any BrowserTab) {
         guard page.engineKind == .cef else { return }
         state.onPageCommitted = { [weak self, weak page] url in
             guard let self, let page else { return }

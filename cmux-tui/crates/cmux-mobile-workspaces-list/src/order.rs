@@ -84,40 +84,105 @@ pub struct MacOrder {
 /// The phone's folds of one Mac: group item id -> folded.
 pub type Folds = HashMap<String, bool>;
 
-/// Finder-like order of two titles: case-insensitive, digit runs by value.
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+#[inline]
+fn compare_digit_runs(ab: &[u8], i: &mut usize, bb: &[u8], j: &mut usize) -> std::cmp::Ordering {
+    let i_start = *i;
+    *i += 1;
+    while ab.get(*i).is_some_and(u8::is_ascii_digit) {
+        *i += 1;
+    }
+    let j_start = *j;
+    *j += 1;
+    while bb.get(*j).is_some_and(u8::is_ascii_digit) {
+        *j += 1;
+    }
+    let mut li = i_start;
+    while li < *i && ab.get(li) == Some(&b'0') {
+        li += 1;
+    }
+    let mut rj = j_start;
+    while rj < *j && bb.get(rj) == Some(&b'0') {
+        rj += 1;
+    }
+    let l = ab.get(li..*i).unwrap_or_default();
+    let r = bb.get(rj..*j).unwrap_or_default();
+    l.len().cmp(&r.len()).then_with(|| l.cmp(r))
+}
+
+#[cold]
+fn natural_cmp_unicode(
+    full_a: &str,
+    full_b: &str,
+    mut i: usize,
+    mut j: usize,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (ab, bb) = (full_a.as_bytes(), full_b.as_bytes());
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
+        match (ab.get(i).copied(), bb.get(j).copied()) {
+            (None, None) => return full_a.cmp(full_b),
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let mut left = String::new();
-                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
-                    left.push(c);
-                    x.next();
-                }
-                let mut right = String::new();
-                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
-                    right.push(d);
-                    y.next();
-                }
-                let (l, r) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
-                let by_value = l.len().cmp(&r.len()).then_with(|| l.cmp(r));
+            (Some(cb), Some(db)) if cb.is_ascii_digit() && db.is_ascii_digit() => {
+                let by_value = compare_digit_runs(ab, &mut i, bb, &mut j);
                 if by_value != Ordering::Equal {
                     return by_value;
                 }
             }
-            (Some(c), Some(d)) => {
+            (Some(cb), Some(db)) if cb < 0x80 && db < 0x80 => {
+                let by_char = cb.to_ascii_lowercase().cmp(&db.to_ascii_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                i += 1;
+                j += 1;
+            }
+            _ => {
+                let Some(c) = full_a.get(i..).and_then(|tail| tail.chars().next()) else {
+                    return Ordering::Less;
+                };
+                let Some(d) = full_b.get(j..).and_then(|tail| tail.chars().next()) else {
+                    return Ordering::Greater;
+                };
                 let by_char = c.to_lowercase().cmp(d.to_lowercase());
                 if by_char != Ordering::Equal {
                     return by_char;
                 }
-                x.next();
-                y.next();
+                i += c.len_utf8();
+                j += d.len_utf8();
             }
+        }
+    }
+}
+
+/// Finder-like order of two titles: case-insensitive, digit runs by value.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len() {
+        return Ordering::Equal;
+    }
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0usize, 0usize);
+    loop {
+        match (ab.get(i).copied(), bb.get(j).copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(cb), Some(db)) if cb.is_ascii_digit() && db.is_ascii_digit() => {
+                let by_value = compare_digit_runs(ab, &mut i, bb, &mut j);
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+            }
+            (Some(cb), Some(db)) if cb < 0x80 && db < 0x80 => {
+                let by_char = cb.to_ascii_lowercase().cmp(&db.to_ascii_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                i += 1;
+                j += 1;
+            }
+            _ => return natural_cmp_unicode(a, b, i, j),
         }
     }
 }
@@ -238,18 +303,27 @@ const MAX_DEPTH: usize = 16;
 
 /// `members` in a group's `sort` (`sidebar_doc_listing::ordered`); equal titles share a name rank.
 fn sorted(sort: Sort, mut members: Vec<(&LiveRow, SortMember)>) -> Vec<(&LiveRow, SortMember)> {
+    if members.len() <= 1 {
+        return members;
+    }
     if sort == Sort::Name {
-        let mut by_name: Vec<&mut (&LiveRow, SortMember)> = members.iter_mut().collect();
-        by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
+        let mut by_name: Vec<usize> = (0..members.len()).collect();
+        by_name.sort_by(|&a, &b| {
+            let ta = members.get(a).map_or("", |(r, _)| r.title.as_ref());
+            let tb = members.get(b).map_or("", |(r, _)| r.title.as_ref());
+            natural_cmp(ta, tb)
+        });
         let mut rank = 0i64;
         let mut previous: Option<&str> = None;
-        for member in by_name {
-            let title = member.0.title.as_ref();
-            if previous.is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal) {
-                rank += 1;
+        for idx in by_name {
+            if let Some((row, key)) = members.get_mut(idx) {
+                let title = row.title.as_ref();
+                if previous.is_some_and(|p| natural_cmp(p, title) != std::cmp::Ordering::Equal) {
+                    rank += 1;
+                }
+                key.name_rank = rank;
+                previous = Some(title);
             }
-            member.1.name_rank = rank;
-            previous = Some(title);
         }
     }
     let keys: Vec<SortMember> = members.iter().map(|(_, key)| key.clone()).collect();
@@ -289,7 +363,8 @@ pub fn mac_order<'a>(
                 })
             })
             .collect(),
-        window: WindowFilter { room: None, sessions: Some(vec![session.to_owned()]) },
+        // Every section: another machine's list may hold a workspace of this Mac (Elsewhere below).
+        window: WindowFilter { room: None, sessions: None },
         filter: None,
         // Every group open: the phone folds its own.
         collapsed: Some(Vec::new()),

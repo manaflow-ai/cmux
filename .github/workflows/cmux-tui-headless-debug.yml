@@ -70,6 +70,9 @@ jobs:
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       GHOSTTY_ZIG_SOURCE: ghostty-next
+      # The saved build keeps no crate of ours (cargo-build-r2 strips them), so nothing ever reads incremental files:
+      # they only fill the disk (tests/test_r2_cargo_key_cargo_home.py StrippedSavesBuildWithoutIncremental).
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20

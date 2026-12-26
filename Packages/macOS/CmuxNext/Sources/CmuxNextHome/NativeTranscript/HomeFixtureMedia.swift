@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// `HomeStore` prepares and sends them through the mock owner.
 nonisolated enum HomeFixtureMedia {
     /// A generated photo, a two-second video and a one-page PDF in a fresh temporary folder.
-    static func make() async throws -> [URL] {
+    @concurrent static func make() async throws -> [URL] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-home-fixture-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let photo = dir.appendingPathComponent("Harbor at dusk.png")
@@ -26,7 +26,7 @@ nonisolated enum HomeFixtureMedia {
 
     /// The Chief's media message of 2026-11-16 (msg 36844) and my wide picture: a 1760 x 880 PNG, two 1280 x 720
     /// MP4s and a 2256 x 454 PNG, in a fresh temporary folder.
-    static func chiefMedia() async throws -> (shot: URL, videos: [URL], wide: URL) {
+    @concurrent static func chiefMedia() async throws -> (shot: URL, videos: [URL], wide: URL) {
         let dir = FileManager.default.temporaryDirectory.appending(path: "cmux-home-media-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.checked.createDirectory(at: dir, withIntermediateDirectories: true)
         let shot = dir.appending(path: "compare-exit-frames.png", directoryHint: .notDirectory)

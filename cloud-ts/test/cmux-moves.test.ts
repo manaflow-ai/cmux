@@ -17,6 +17,9 @@ import { SessionStore } from "../apps/cmux-bridge/src/state.ts";
 import { AcpHost } from "../apps/machine/src/agents/acp.ts";
 import { authorizeHostCall } from "../packages/client/src/host.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
+import { listChats } from "../packages/client/src/move.ts";
+import { Ops } from "../packages/client/src/ops.ts";
+import { StreamClient, TermSession, type TermSessionOpts } from "../packages/client/src/streams.ts";
 import { FEATURES } from "../server/control/src/features/index.ts";
 import { githubFeature } from "../server/control/src/features/github.ts";
 import { moveFeature } from "../server/control/src/features/move.ts";
@@ -232,7 +235,7 @@ function bridge(local: Local, name: string, env: Record<string, string> = {}, to
       .filter((u) => u.sessionUpdate === "session_info_update")
       .map((u) => ((u as { _meta?: Record<string, Meta> })._meta?.["cmux.cloud"] ?? {}) as Meta)
       .filter((m) => m.move);
-  return { cmux, open, option, moved, told, text, prompt, deps, statePath };
+  return { cmux, open, option, moved, told, text, prompt, deps, statePath, disconnect: () => peer.closed() };
 }
 
 async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
@@ -312,6 +315,104 @@ test("the composer's Move to Cloud uses a spare as the signed-in person, and a s
   local.close();
 }, 400_000);
 
+function terminal(streams: StreamClient, options: TermSessionOpts) {
+  let output = "";
+  const session = new TermSession(streams, options, {
+    data(bytes, done) {
+      output += Buffer.from(bytes).toString();
+      done();
+    },
+    reset() {
+      output = "";
+    },
+  });
+  return { session, output: () => output };
+}
+
+test("a second client finds the moved chat, its acknowledged turn and the running shell after the first disconnects", async () => {
+  const local = new Local();
+  const mac = bridge(local, "handoff-bridge");
+  const repo = makeRepo("handoff");
+  const chat = await local.start(repo);
+  const agentSessionId = local.chats.get(chat)!.agentSessionId;
+  const macOps = new Ops(client);
+  const machinesBefore = new Set((await macOps.machines()).map((m) => m.id));
+  const threadsBefore = new Set((await client.threads()).map((t) => t.id));
+  const streams = new StreamClient({ baseUrl: app.url });
+  let second: StreamClient | undefined;
+  try {
+    expect(await local.say(chat, "from here")).toBe("turn 1: from here");
+    const page = await mac.open(repo);
+    await mac.option(page, CLOUD.moveFrom, chat);
+    const moved = await mac.moved(page);
+    expect(moved.move).toMatchObject({ state: "done", to: "cloud" });
+    expect(local.chats.get(chat)!.session).toBeNull();
+    const thread = await client.thread(moved.threadId!);
+    const machineId = thread.machineId;
+    if (!machineId || !thread.cwd) throw new Error("the moved chat has no machine or working folder");
+
+    // The first client starts a shell in the moved folder. Only the chat and files move.
+    const termId = newId("t");
+    const first = terminal(streams, { machineId, termId, create: { cmd: ["/bin/sh"], cwd: thread.cwd } });
+    first.session.write('read kept < new.txt; echo "ready-$$-$kept"\n');
+    first.session.write('while [ ! -s signal ]; do sleep 0.05; done; echo "away-$$-$(cat signal)"; touch printed\n');
+    const pid = await until(() => /ready-(\d+)-untracked/.exec(first.output())?.[1], 15_000);
+    const ack = await macOps.chatSend({ thread: thread.id, text: "before disconnect" });
+    expect(ack).toMatchObject({ sent: true, thread_id: thread.id });
+    if (typeof ack.prompt_id !== "string" || !ack.prompt_id) throw new Error("send returned no prompt id");
+    mac.disconnect();
+    streams.close();
+
+    // No bridge files, cached thread, terminal id or scrollback on this client.
+    const phone = new Ops(new CloudClient({ baseUrl: app.url }));
+    const chats = (await listChats(phone.client)).filter((c) => c.localCwd?.endsWith("/handoff"));
+    expect(chats).toHaveLength(1);
+    expect(chats[0]).toMatchObject({ place: "cloud", agentSessionId, threadId: thread.id });
+    const id = chats[0]!.threadId!;
+    const found = await phone.client.thread(id);
+    expect(found).toMatchObject({ sessionId: thread.sessionId, machineId, cwd: thread.cwd });
+    const machine = found.machineId!;
+    const terminals = async () => (await phone.terminalList({ machine })).terminals;
+    const detached = await until(async () => {
+      const terms = await terminals();
+      return terms[0]?.viewers === 0 && terms;
+    }, 15_000);
+    expect(detached).toHaveLength(1);
+    expect(detached[0]).toMatchObject({ terminal_id: termId, exited: false });
+
+    // Release the shell from the chat while nobody is watching. The marker follows the output.
+    await until(async () => {
+      const { status, events } = await phone.chatRead({ thread: id });
+      return status === "idle" && events.some((e) => e.t === "text" && e.text === "turn 2: before disconnect");
+    }, 15_000);
+    const reply = await phone.chatSend({ thread: id, text: "write signal back", wait: true, timeout_s: 15 });
+    expect(reply).toMatchObject({ machine_id: machineId, session_id: thread.sessionId, reply: "wrote signal" });
+    await until(async () => (await phone.client.exec(machine, ["test", "-f", "printed"], found.cwd!)).code === 0, 15_000);
+    second = new StreamClient({ baseUrl: app.url });
+    const resumed = terminal(second, { machineId: machine, termId: detached[0]!.terminal_id, create: false });
+    await until(() => resumed.output().includes(`away-${pid}-back`), 15_000);
+    resumed.session.write('echo "live-$$-$kept"\n');
+    await until(() => resumed.output().includes(`live-${pid}-untracked`), 15_000);
+    expect(resumed.output()).toContain(`ready-${pid}-untracked`);
+
+    const { events } = await phone.chatRead({ thread: id });
+    const prompts = events.filter((e) => e.t === "user");
+    expect(prompts.map((e) => e.text)).toEqual(["from here", "before disconnect", "write signal back"]);
+    expect(prompts[1]?.id).toBe(ack.prompt_id);
+    expect(events.filter((e) => e.t === "text").map((e) => e.text)).toEqual(["turn 1: from here", "turn 2: before disconnect", "wrote signal"]);
+    // The local turn replays as text. Only the two turns on the machine emit turn_end.
+    expect(events.filter((e) => e.t === "turn_end")).toHaveLength(2);
+    expect((await phone.client.threads()).map((t) => t.id).filter((id) => !threadsBefore.has(id))).toEqual([thread.id]);
+    expect((await phone.machines()).map((m) => m.id).filter((id) => !machinesBefore.has(id))).toEqual([machineId]);
+    expect(await terminals()).toHaveLength(1);
+    await resumed.session.kill();
+  } finally {
+    streams.close();
+    second?.close();
+    local.close();
+  }
+}, 120_000);
+
 test("a move's start and end are said to the chat unasked, stamped as that move: the page may ask only on a press", async () => {
   const local = new Local();
   const b = bridge(local, "told-bridge");
@@ -360,8 +461,12 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   expect(await b.prompt(cloud, "while away")).toBe("turn 3: while away");
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", policy: "auto", session: cloud });
 
-  // Wake: the idle chat comes home and the local harness resumes with the Cloud turn.
-  expect(await auto.tick("awake")).toEqual([{ action: "bring_back", chatId: set.chatId }]);
+  // Wake: the chat comes home once it is idle, and the local harness resumes with the Cloud turn.
+  const home = await until(async () => {
+    const did = await auto.tick("awake");
+    return did.length ? did : undefined;
+  });
+  expect(home).toEqual([{ action: "bring_back", chatId: set.chatId }]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", policy: "auto" });
   expect(await local.say(chat, "awake again")).toBe("turn 4: awake again");
 
@@ -614,4 +719,26 @@ test("the daemon holds the chat from its stop on, by the thread once there is on
   }
   expect(local.told).toEqual([[chat, "stop", { list }], [chat, "resume"]]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", held: false });
+});
+
+test("a move whose Cloud machine never answers stops nothing here: the chat goes on, and is known as no moved chat", async () => {
+  const local = new Local();
+  const b = bridge(local, "no-machine");
+  const chat = await local.start(makeRepo("no-machine"));
+  expect(await local.say(chat, "before")).toBe("turn 1: before");
+  const session = local.chats.get(chat)!.session;
+  const asked: string[] = [];
+  const silent = new CloudClient({
+    baseUrl: app.url,
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      asked.push(path.split("/").at(-1)!);
+      return path.endsWith("/ready") ? Response.json({ error: "Your Cloud machine did not answer.", code: "ready_failed" }, { status: 502 }) : fetch(url, init);
+    }) as typeof fetch,
+  });
+  await expect(place({ ...b.deps, client: silent }, chat, "cloud")).rejects.toThrow("did not answer");
+  expect(asked.at(-1)).toBe("ready"); // nothing went up
+  expect(local.chats.get(chat)!.session).toBe(session); // the same harness, never stopped
+  expect(await local.say(chat, "after")).toBe("turn 2: after");
+  expect(b.deps.registry.find(chat)).toBeUndefined();
 });
