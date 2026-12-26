@@ -7,6 +7,40 @@ import { rangeDrag } from "../../ui/rangeRelease";
 
 type BridgeMessage = { id?: string; method?: string; params?: Record<string, unknown> };
 
+const DARK_THEME = {
+  isDark: true,
+  pageBackground: "#171717",
+  surfaceBackground: "#202020",
+  surfaceElevatedBackground: "#292929",
+  inputBackground: "#111",
+  border: "#3a3a3a",
+  borderStrong: "#555",
+  text: "#f2f2f2",
+  mutedText: "#a1a1a1",
+  softText: "#c4c4c4",
+  accent: "#7c9cff",
+  accentSoft: "#263866",
+  danger: "#d55",
+  shadow: "#0008",
+} as const;
+
+const LIGHT_THEME = {
+  isDark: false,
+  pageBackground: "#f6f6f6",
+  surfaceBackground: "#fff",
+  surfaceElevatedBackground: "#fff",
+  inputBackground: "#fafafa",
+  border: "#ddd",
+  borderStrong: "#bbb",
+  text: "#202020",
+  mutedText: "#6b6b6b",
+  softText: "#484848",
+  accent: "#315dcc",
+  accentSoft: "#e8efff",
+  danger: "#d55",
+  shadow: "#0002",
+} as const;
+
 class MockBridge {
   private snapshot: AcpmuxSnapshot;
   private replayTimer: number | undefined;
@@ -130,21 +164,44 @@ class MockBridge {
   }
 }
 
+const SLIM_DIRECT_SCENARIOS = [
+  { id: "steer-send", label: "Steer send (mid-turn)" },
+  { id: "markdown-emphasis", label: "Markdown emphasis" },
+  { id: "annotation-newlines", label: "Annotation newlines" },
+  { id: "narrow-hat", label: "Narrow composer hat (390px)" },
+  { id: "subagent-stream", label: "Subagent stream" },
+] as const;
+
+const searchParams = new URLSearchParams(window.location.search);
 /// `?fixture=<id>` opens a fixture directly, so a headless browser can capture it.
 const initialFixture =
-  previewFixtures.find((candidate) => candidate.id === new URLSearchParams(window.location.search).get("fixture")) ??
-  previewFixtures[0];
+  previewFixtures.find((candidate) => candidate.id === searchParams.get("fixture")) ?? previewFixtures[0];
+const initialDark = searchParams.get("theme") !== "light";
+const initialWidth = Math.min(1280, Math.max(320, Number(searchParams.get("width")) || 900));
+const hideChrome = searchParams.get("chrome") === "0" || searchParams.get("slim") === "1";
 
-function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture: (fixture: PreviewFixture) => void }) {
-  const [fixtureId, setFixtureId] = useState(initialFixture.id);
-  const [dark, setDark] = useState(true);
-  const [width, setWidth] = useState(900);
+function PreviewControls({
+  bridge,
+  directHost,
+  width,
+  onWidth,
+  onFixture,
+}: {
+  bridge?: MockBridge;
+  directHost: boolean;
+  width: number;
+  onWidth: (next: number) => void;
+  onFixture: (fixture: PreviewFixture) => void;
+}) {
+  const [fixtureId, setFixtureId] = useState(searchParams.get("fixture") ?? initialFixture.id);
+  const [dark, setDark] = useState(initialDark);
   const [fps, setFps] = useState("—");
   const frameTimes = useRef<number[]>([]);
   const previousFrame = useRef(performance.now());
   const fixture = previewFixtures.find((candidate) => candidate.id === fixtureId) ?? previewFixtures[0];
   useEffect(() => {
     let frame = 0;
+    let rafId = 0;
     const tick = (now: number) => {
       frameTimes.current.push(now - previousFrame.current);
       previousFrame.current = now;
@@ -153,10 +210,10 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
         const average = values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
         setFps(`${(1000 / average).toFixed(0)} FPS · ${average.toFixed(2)} ms`);
       }
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     };
-    const id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, []);
   const applyThemeFile = (css: string) => {
     let style = document.getElementById("acpmux-user-theme") as HTMLStyleElement | null;
@@ -169,25 +226,43 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
   };
   return (
     <aside className="acpmux-preview-controls">
-      <strong>React pane preview</strong>
+      <strong>{directHost ? "Slim UI preview (direct)" : "React pane preview"}</strong>
       <label>
         Fixture
         <select
           value={fixtureId}
           onChange={(event) => {
-            const next = previewFixtures.find((candidate) => candidate.id === event.target.value) ?? previewFixtures[0];
-            setFixtureId(next.id);
+            const value = event.target.value;
+            setFixtureId(value);
+            if (directHost) {
+              void fetch(`/__slim-ui/select?fixture=${encodeURIComponent(value)}`, { method: "POST" }).then(
+                (response) => {
+                  if (response.ok) window.location.reload();
+                },
+              );
+              return;
+            }
+            const next = previewFixtures.find((candidate) => candidate.id === value) ?? previewFixtures[0];
             onFixture(next);
           }}
         >
-          {previewFixtures.map((candidate) => (
+          {(directHost ? SLIM_DIRECT_SCENARIOS : previewFixtures).map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
               {candidate.label}
             </option>
           ))}
         </select>
       </label>
-      <button type="button" onClick={() => bridge.replay()}>
+      <button
+        type="button"
+        onClick={() => {
+          if (directHost) {
+            void fetch("/__slim-ui/replay", { method: "POST" });
+            return;
+          }
+          bridge?.replay();
+        }}
+      >
         Replay stream
       </button>
       <label>
@@ -197,10 +272,10 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
           // Ends a drag whose release the page never hears (rangeRelease.ts).
           {...rangeDrag()}
           aria-label="Preview width"
-          min="420"
+          min="320"
           max="1280"
           value={width}
-          onChange={(event) => setWidth(Number(event.target.value))}
+          onChange={(event) => onWidth(Number(event.target.value))}
         />{" "}
         {width}px
       </label>
@@ -209,22 +284,7 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
         onClick={() => {
           const next = !dark;
           setDark(next);
-          applyAgentTheme({
-            isDark: next,
-            pageBackground: next ? "#171717" : "#f6f6f6",
-            surfaceBackground: next ? "#202020" : "#fff",
-            surfaceElevatedBackground: next ? "#292929" : "#fff",
-            inputBackground: next ? "#111" : "#fafafa",
-            border: next ? "#3a3a3a" : "#ddd",
-            borderStrong: next ? "#555" : "#bbb",
-            text: next ? "#f2f2f2" : "#202020",
-            mutedText: next ? "#a1a1a1" : "#6b6b6b",
-            softText: next ? "#c4c4c4" : "#484848",
-            accent: next ? "#7c9cff" : "#315dcc",
-            accentSoft: next ? "#263866" : "#e8efff",
-            danger: "#d55",
-            shadow: next ? "#0008" : "#0002",
-          });
+          applyAgentTheme(next ? DARK_THEME : LIGHT_THEME);
         }}
       >
         Toggle {dark ? "light" : "dark"}
@@ -257,42 +317,39 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
   );
 }
 
-export function PreviewApp() {
+export function PreviewApp({ directHost = false }: { directHost?: boolean }) {
   const bridge = useMemo(() => {
+    if (directHost) return undefined;
     const next = new MockBridge(initialFixture);
     next.install();
     return next;
-  }, []);
+  }, [directHost]);
   const [fixture, setFixture] = useState(initialFixture);
+  const [width, setWidth] = useState(initialWidth);
   useEffect(() => {
-    applyAgentTheme({
-      isDark: true,
-      pageBackground: "#171717",
-      surfaceBackground: "#202020",
-      surfaceElevatedBackground: "#292929",
-      inputBackground: "#111",
-      border: "#3a3a3a",
-      borderStrong: "#555",
-      text: "#f2f2f2",
-      mutedText: "#a1a1a1",
-      softText: "#c4c4c4",
-      accent: "#7c9cff",
-      accentSoft: "#263866",
-      danger: "#d55",
-      shadow: "#0008",
-    });
-  }, [bridge]);
+    applyAgentTheme(initialDark ? DARK_THEME : LIGHT_THEME);
+  }, []);
   void fixture;
+  if (hideChrome) {
+    return (
+      <div style={{ width: "100%", height: "100%", overflow: "hidden", background: "var(--agent-page-bg)" }}>
+        <AcpmuxApp />
+      </div>
+    );
+  }
   return (
     <main className="acpmux-preview-page">
       <PreviewControls
         bridge={bridge}
+        directHost={directHost}
+        width={width}
+        onWidth={setWidth}
         onFixture={(next) => {
           setFixture(next);
-          bridge.select(next);
+          bridge?.select(next);
         }}
       />
-      <div className="acpmux-preview-frame">
+      <div className="acpmux-preview-frame" style={{ width: `min(100%, ${width}px)` }}>
         <AcpmuxApp />
       </div>
     </main>
