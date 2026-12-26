@@ -109,6 +109,7 @@ browser-frame-presented
 browser-activate
 create-workspace
 create-terminal
+restart-tab
 new-screen
 set-screen-metadata
 set-screen-pinned
