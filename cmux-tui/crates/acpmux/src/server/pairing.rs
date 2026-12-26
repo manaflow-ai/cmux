@@ -15,8 +15,11 @@
 //!   (`crate::pairing` module docs). Off, like a machine's revoke, puts
 //!   every chat out of its policy's mode back at once.
 //!
-//! All five are the unix socket's only. `_acpmux/pair_redeem` is served only
-//! on a connection that presented an open ticket, and nothing else is.
+//! All five are the unix socket's only. Where a person sits at a cmux app, only the person makes a
+//! ticket or a credential ([`person_makes_them`]): another machine let in for its workspaces has a
+//! terminal here too, and what it made would let it in after that access ended.
+//! `_acpmux/pair_redeem` is served only on a connection that presented an open ticket, and nothing
+//! else is.
 
 use crate::no_panic::JsonExt;
 use std::net::SocketAddr;
@@ -371,6 +374,11 @@ pub(super) async fn dispatch(
         return Some(Err(RpcError::method_not_found(&format!("{m} (local socket only)"))));
     }
     Some(match m {
+        method::MUX_PAIR_TICKET_NEW | method::MUX_PAIR_ISSUE
+            if !conn.is_person() && person_makes_them(hub).await =>
+        {
+            Err(conn.person_only("pairing another machine with this one"))
+        }
         method::MUX_PAIR_TICKET_NEW => mint(hub, params).await,
         method::MUX_PAIR_LIST => Ok(hub.pairing.list()),
         method::MUX_PAIR_REVOKE => revoke(hub, params).await,
@@ -405,6 +413,17 @@ pub(super) async fn dispatch(
         method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
+}
+
+/// Whether only the person makes a ticket or a credential here: a cmux app gave this daemon its
+/// key, or this is a Mac someone signed in on, whose app may just not run now. A server, and a
+/// machine joined from another device, has nobody to prove; its terminal pairs it.
+async fn person_makes_them(hub: &Hub) -> bool {
+    if hub.person.has_key() {
+        return true;
+    }
+    let joined = tokio::task::spawn_blocking(crate::machine_record::joined_from_another_device);
+    cfg!(target_os = "macos") && !joined.await.unwrap_or(false)
 }
 
 /// A same-user shell/PTY cannot prove the app's person key. Both grants and
