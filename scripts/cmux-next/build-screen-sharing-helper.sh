@@ -90,7 +90,8 @@ done < <(
   printf 'HEAD:%s\n' "${keyed[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
   printf 'missing\n%.0s' "${keyed[@]}"
 )
-key_material+="$(git -C "$repo_root" diff HEAD -- "${keyed[@]}" 2>/dev/null || true)"
+# --full-index: git abbreviates object names by the repository's size, so a shallow checkout keyed otherwise.
+key_material+="$(git -C "$repo_root" diff --full-index HEAD -- "${keyed[@]}" 2>/dev/null || true)"
 # Untracked files by content, not only by name: editing a new, uncommitted module must change the key.
 untracked_files=()
 while IFS= read -r untracked; do

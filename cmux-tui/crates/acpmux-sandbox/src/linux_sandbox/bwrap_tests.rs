@@ -590,6 +590,48 @@ async fn regression_real_bwrap_hides_credentials_created_during_session() {
     eprintln!("passed: credentials created during a session stay hidden");
 }
 
+/// Runs `script` with the HOME as `$1` in a sandbox planned now, after `meanwhile` changed the
+/// HOME between the plan and the start.
+async fn run_after(p: &Paths, script: &str, meanwhile: impl FnOnce()) -> std::process::Output {
+    let command = strings(&["/bin/sh", "-c", script, "late", p.home.to_str().unwrap()]);
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let (args, fds) = plan(p, &[p.home.join(".ssh")], &mounts, &command).unwrap();
+    meanwhile();
+    let mut command = tokio::process::Command::new("/usr/bin/bwrap");
+    inherit_fds(&mut command, &fds);
+    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(20), command.output()).await.unwrap().unwrap()
+}
+
+/// A protected file that appears while the sandbox starts, new or by rename, is out of the
+/// chat's reach under every name, in the first plan and in the one the keeper makes again.
+#[tokio::test]
+async fn regression_real_bwrap_hides_protected_files_that_appear_before_the_start() {
+    if !real_probe() {
+        return;
+    }
+    let look = "echo ran; ls \"$1/.claude\" >&2; if grep -rqs late-secret \"$1\"; then exit 49; fi";
+    let f = Fixture::real();
+    let p = f.create_paths();
+    let (login, key) = (p.home.join(".claude/.credentials.json"), p.home.join(".ssh/id"));
+    let out = run_after(&p, look, || {
+        fs::write(&login, "late-secret").unwrap();
+        fs::create_dir(p.home.join(".ssh")).unwrap();
+        fs::write(&key, "late-secret").unwrap();
+    })
+    .await;
+    assert!(out.status.success(), "new: {out:?}");
+    assert_eq!(out.stdout, b"ran\n");
+
+    // A save under a longer name, then the rename: hidden before it and after it.
+    fs::remove_file(&login).unwrap();
+    let part = p.home.join(".claude/.credentials.json.tmp.1");
+    fs::write(&part, "late-secret").unwrap();
+    let out = run_after(&p, look, || fs::rename(&part, &login).unwrap()).await;
+    assert!(out.status.success(), "renamed: {out:?}");
+    assert_eq!(out.stdout, b"ran\n");
+}
+
 /// Names that start with the name of a file of [`HIDDEN_BY_NAME_START`].
 const SAME_START: [&str; 11] = [
     ".claude/.credentials.json.tmp.0a1b2c3d",

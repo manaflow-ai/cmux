@@ -10,11 +10,14 @@
 //! reads them even while startup runs.
 
 pub mod carrier;
+mod watch_rest;
 
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+pub(crate) use watch_rest::unpark_hook;
+use watch_rest::{wake_resting_watch, workers_running};
 
 /// The daemon's gauges: one per process, as a daemon is.
 pub fn global() -> &'static Gauges {
@@ -962,7 +965,7 @@ async fn canary_from(
 /// the waking worker's own LIFO slot, which no other worker takes, so a task that blocks that
 /// worker also holds the canary and its lag is never seen; and every other wake would cost the
 /// canary one more. The 4 s look stays, off the runtime and only while a worker is awake: with
-/// every worker parked it sleeps until the runtime's unpark hook ([`runtime_unparked`]) says one
+/// every worker parked it sleeps until the runtime's unpark hook ([`unpark_hook`]) says one
 /// woke, so an idle daemon's watch wakes no thread at all.
 struct IdleWatch {
     state: Mutex<WatchState>,
@@ -1060,67 +1063,12 @@ impl IdleWatch {
                 // times a second (cmux20-bench 2026-12-02); it now waits for the runtime's next
                 // unpark, then looks `every` later as before.
                 drop(state);
-                Self::rest(metrics);
+                watch_rest::rest(metrics);
                 last_busy = busy();
                 state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             }
         }
     }
-
-    /// Sleeps while every worker of the runtime is parked, until one unparks (at most
-    /// [`WATCH_REST_BOUND`]). Without the hook (a runtime built elsewhere) it does not sleep.
-    fn rest(metrics: &tokio::runtime::RuntimeMetrics) {
-        if !WATCH_HOOKED.load(Ordering::Relaxed) {
-            return;
-        }
-        let turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // Set before the look: an unpark after it ends the sleep.
-        WATCH_RESTING.store(true, Ordering::SeqCst);
-        if workers_running(metrics) {
-            WATCH_RESTING.store(false, Ordering::SeqCst);
-            return;
-        }
-        let _turn = WATCH_REST
-            .1
-            .wait_timeout_while(turn, WATCH_REST_BOUND, |_| WATCH_RESTING.load(Ordering::SeqCst))
-            .unwrap_or_else(PoisonError::into_inner);
-        WATCH_RESTING.store(false, Ordering::SeqCst);
-    }
-}
-
-/// The canary's watch sleeps on a runtime whose workers all sleep ([`IdleWatch::rest`]); the first
-/// worker that unparks ends the sleep ([`runtime_unparked`]).
-static WATCH_RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Set at the first unpark the hook sees: only a runtime that runs the hook may rest the watch.
-static WATCH_HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static WATCH_REST: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
-/// The longest the watch rests before it looks again, in case a runtime's hook is not this one.
-const WATCH_REST_BOUND: Duration = Duration::from_secs(600);
-
-/// The runtime's unpark hook (`cli/entry.rs`, beside `runtime_stall::unparked`): a worker woke, so
-/// a resting canary watch looks again. One atomic load per unpark otherwise.
-pub(crate) fn runtime_unparked() {
-    if !WATCH_HOOKED.load(Ordering::Relaxed) {
-        WATCH_HOOKED.store(true, Ordering::Relaxed);
-    }
-    if WATCH_RESTING.load(Ordering::SeqCst) {
-        let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
-        WATCH_RESTING.store(false, Ordering::SeqCst);
-        WATCH_REST.1.notify_all();
-    }
-}
-
-/// Ends a resting watch's sleep (its canary is gone).
-fn wake_resting_watch() {
-    let _turn = WATCH_REST.0.lock().unwrap_or_else(PoisonError::into_inner);
-    WATCH_RESTING.store(false, Ordering::SeqCst);
-    WATCH_REST.1.notify_all();
-}
-
-/// Whether any worker of the runtime is unparked now: tokio counts each park and each unpark of a
-/// worker, from 0 for a worker that starts awake, so an even count is a worker awake.
-fn workers_running(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
-    (0..metrics.num_workers()).any(|w| metrics.worker_park_unpark_count(w).is_multiple_of(2))
 }
 
 /// This process's resident bytes now and at its peak, null where unknown, and what the

@@ -136,8 +136,10 @@ pub fn read_keyset(value: &Value) -> Result<Keyset, KeysetRefused> {
             return Err(KeysetRefused::BadKey);
         }
         let x = field("x").filter(|x| x.len() == 43).ok_or(KeysetRefused::BadKey)?;
-        let bytes = URL_SAFE_NO_PAD.decode(x).map_err(|_| KeysetRefused::BadKey)?;
-        let public: [u8; 32] = bytes.try_into().map_err(|_| KeysetRefused::BadKey)?;
+        let mut public = [0u8; 32];
+        if URL_SAFE_NO_PAD.decode_slice(x, &mut public) != Ok(32) {
+            return Err(KeysetRefused::BadKey);
+        }
         keys.insert(kid.clone(), public);
     }
     Ok(Keyset { version: version.to_string(), keys })
@@ -146,7 +148,9 @@ pub fn read_keyset(value: &Value) -> Result<Keyset, KeysetRefused> {
 /// A kid of 1 to 64 characters from `A-Z a-z 0-9 . _ -`.
 fn valid_kid(kid: &str) -> bool {
     (1..=64).contains(&kid.len())
-        && kid.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        && kid
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 /// The time of day of a host's daily refresh: a stable offset in
@@ -155,8 +159,7 @@ fn valid_kid(kid: &str) -> bool {
 pub fn daily_jitter(host: &str) -> Duration {
     use sha2::Digest as _;
     let digest = sha2::Sha256::digest(host.as_bytes());
-    let mut first = [0u8; 8];
-    first.copy_from_slice(&digest[..8]);
+    let first = digest.split_first_chunk::<8>().map_or([0u8; 8], |(head, _)| *head);
     Duration::from_secs(u64::from_be_bytes(first) % REFRESH_PERIOD.as_secs())
 }
 

@@ -20,6 +20,7 @@
 //! and draws it (`src/ffi.rs`, include/cmux_chat_markdown.h).
 
 mod block;
+mod block_table;
 mod chars;
 #[cfg(test)]
 mod differential_tests;
@@ -27,6 +28,8 @@ pub mod encode;
 pub mod ffi;
 mod inline;
 mod inline_fast;
+mod inline_flatten;
+mod inline_pieces;
 /// The parser before #84256, kept as the differential oracle (tests and the fuzz crate).
 #[cfg(any(test, feature = "reference"))]
 #[doc(hidden)]
@@ -147,20 +150,33 @@ pub struct DefaultPolicy;
 
 impl LinkPolicy for DefaultPolicy {
     fn allows(&self, url: &str) -> bool {
-        if url.chars().any(chars::is_edge) || url.chars().count() > 8192 {
-            return false;
+        if url.is_ascii() {
+            if url.len() > 8192 || url.as_bytes().iter().any(|&b| chars::is_ascii_edge_byte(b)) {
+                return false;
+            }
+        } else {
+            let mut count = 0usize;
+            for c in url.chars() {
+                if chars::is_edge(c) {
+                    return false;
+                }
+                count = count.saturating_add(1);
+                if count > 8192 {
+                    return false;
+                }
+            }
         }
         let Some((scheme, rest)) = url.split_once(':') else { return false };
-        match scheme.to_ascii_lowercase().as_str() {
-            "http" | "https" => {
-                let Some(after) = rest.strip_prefix("//") else { return false };
-                let host = after.split(['/', '?', '#']).next().unwrap_or_default();
-                let host = host.rsplit('@').next().unwrap_or_default();
-                let host = host.split(':').next().unwrap_or_default();
-                !host.is_empty()
-            }
-            "mailto" => !rest.is_empty(),
-            _ => false,
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            let Some(after) = rest.strip_prefix("//") else { return false };
+            let host = after.split(['/', '?', '#']).next().unwrap_or_default();
+            let host = host.rsplit('@').next().unwrap_or_default();
+            let host = host.split(':').next().unwrap_or_default();
+            !host.is_empty()
+        } else if scheme.eq_ignore_ascii_case("mailto") {
+            !rest.is_empty()
+        } else {
+            false
         }
     }
 
@@ -197,15 +213,22 @@ pub fn placeholder_from_templates(empty: &str, template: &str, alt: &str) -> Str
     out
 }
 
+/// Borrowed URL sanitization: trims edge whitespace/controls, validates scheme and policy
+/// without allocating.
+#[inline]
+pub(crate) fn sanitize_str<'a>(policy: &dyn LinkPolicy, raw: &'a str) -> Option<&'a str> {
+    let t = chars::trim_edges(raw);
+    if t.is_empty() || !chars::has_scheme(t) {
+        return None;
+    }
+    policy.allows(t).then_some(t)
+}
+
 /// The URL string a link destination becomes, or None (not a link): leading and trailing
 /// whitespace and control characters removed, then the scheme checked here and the rest by the
 /// host's policy.
 pub fn sanitize(policy: &dyn LinkPolicy, raw: &str) -> Option<String> {
-    let t = raw.trim_matches(chars::is_edge);
-    if t.is_empty() || !chars::has_scheme(t) {
-        return None;
-    }
-    policy.allows(t).then(|| t.to_owned())
+    sanitize_str(policy, raw).map(str::to_owned)
 }
 
 /// Link reference definitions: normalized label to (destination, title).
@@ -229,6 +252,22 @@ impl Refs {
 
     /// Whitespace runs (space, tab, newline) become one space; lowercased; canonical form.
     pub(crate) fn normalize(label: &str) -> String {
+        if label.is_ascii() && !label.as_bytes().contains(&b'\r') {
+            let mut out = String::with_capacity(label.len());
+            let mut pending = false;
+            for &b in label.as_bytes() {
+                if matches!(b, b' ' | b'\t' | b'\n') {
+                    pending = !out.is_empty();
+                    continue;
+                }
+                if pending {
+                    out.push(' ');
+                    pending = false;
+                }
+                out.push(char::from(b.to_ascii_lowercase()));
+            }
+            return out;
+        }
         use unicode_normalization::UnicodeNormalization;
         use unicode_segmentation::UnicodeSegmentation;
         let mut out = String::with_capacity(label.len());
@@ -250,30 +289,95 @@ impl Refs {
     }
 }
 
+/// 256-byte LUT for `might_contain`:
+/// - bit 0 (1): always markdown trigger (`*`, `_`, `` ` ``, `~`, `|`, `[`, `\`, `&`, `<`)
+/// - bit 1 (2): line-start markdown trigger (`#`, `>`, `+`, `-`, `=`, `0..=9`)
+/// - bit 2 (4): line terminator (`\n`, `\r`)
+const fn might_contain_entry(b: u8) -> u8 {
+    match b {
+        b'*' | b'_' | b'`' | b'~' | b'|' | b'[' | b'\\' | b'&' | b'<' => 1,
+        b'#' | b'>' | b'+' | b'-' | b'=' | b'0'..=b'9' => 2,
+        b'\n' | b'\r' => 4,
+        _ => 0,
+    }
+}
+
+const MIGHT_CONTAIN_LUT: [u8; 256] = chars::lut256!(might_contain_entry);
+
+#[inline]
+fn might_class(b: u8) -> u8 {
+    MIGHT_CONTAIN_LUT.get(usize::from(b)).copied().unwrap_or(0)
+}
+
 /// Cheap pre-check (no allocation): could this text contain markdown syntax? False means the
 /// plain path for sure.
 pub fn might_contain(text: &[u8]) -> bool {
+    let mut i = 0usize;
     let mut line_start = true;
     let mut indent = 0u32;
-    for &b in text {
-        if b == 10 || b == 13 {
-            line_start = true;
-            indent = 0;
-            continue;
-        }
-        if line_start && (b == 32 || b == 9) {
-            indent = indent.saturating_add(if b == 9 { 4 } else { 1 });
-            if indent >= 4 {
-                return true; // indented code
+    while let Some(&b) = text.get(i) {
+        if line_start {
+            if b == b'\n' || b == b'\r' {
+                indent = 0;
+                i = i.saturating_add(1);
+                continue;
             }
-            continue;
+            if b == b' ' || b == b'\t' {
+                indent = indent.saturating_add(if b == b'\t' { 4 } else { 1 });
+                if indent >= 4 {
+                    return true; // indented code
+                }
+                i = i.saturating_add(1);
+                continue;
+            }
+            if (might_class(b) & 3) != 0 {
+                return true;
+            }
+            line_start = false;
+            i = i.saturating_add(1);
+        } else {
+            let tail = text.get(i..).unwrap_or_default();
+            let (chunks, rem) = tail.as_chunks::<4>();
+            let mut hit_nl = false;
+            for &[c0, c1, c2, c3] in chunks {
+                let m = (might_class(c0) | might_class(c1) | might_class(c2) | might_class(c3)) & 5;
+                if m == 0 {
+                    i = i.saturating_add(4);
+                    continue;
+                }
+                for c in [c0, c1, c2, c3] {
+                    let cls = might_class(c);
+                    i = i.saturating_add(1);
+                    if (cls & 1) != 0 {
+                        return true;
+                    }
+                    if (cls & 4) != 0 {
+                        line_start = true;
+                        indent = 0;
+                        hit_nl = true;
+                        break;
+                    }
+                }
+                if hit_nl {
+                    break;
+                }
+            }
+            if hit_nl {
+                continue;
+            }
+            for &c in rem {
+                let cls = might_class(c);
+                i = i.saturating_add(1);
+                if (cls & 1) != 0 {
+                    return true;
+                }
+                if (cls & 4) != 0 {
+                    line_start = true;
+                    indent = 0;
+                    break;
+                }
+            }
         }
-        match b {
-            b'*' | b'_' | b'`' | b'~' | b'|' | b'[' | b'\\' | b'&' | b'<' => return true,
-            b'#' | b'>' | b'+' | b'-' | b'=' | b'0'..=b'9' if line_start => return true,
-            _ => {}
-        }
-        line_start = false;
     }
     false
 }

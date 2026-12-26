@@ -82,7 +82,7 @@ import Testing
         func event(_ type: CGEventType, _ point: CGPoint) throws -> NSEvent {
             let height = try #require(NSScreen.screens.first?.frame.height, "no screen")
             let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: point.x, y: height - point.y),
-                                          mouseButton: .left))
+                                          mouseButton: .left)?.withoutHeldKeys())
             return try #require(NSEvent(cgEvent: cg))
         }
     }

@@ -11,6 +11,7 @@ about = "a change to a wire protocol regenerates cmux-tui/spec/wire/*.json and t
 needs = ["rust"]
 land_gate = true
 inputs = [
+  "scripts/ci/cmux-tui-test-target.sh",
   "cmux-tui/spec/wire/**",
   "cmux-tui/spec/*.json",
   "cmux-tui/crates/*/spec/*.json",
