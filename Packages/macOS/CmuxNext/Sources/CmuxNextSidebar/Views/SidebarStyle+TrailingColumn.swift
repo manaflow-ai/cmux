@@ -2,9 +2,9 @@ import AppKit
 import CmuxNextDesign
 
 /// AppKit adapters for the pure grid, measured from the highlight's left edge. The trailing column's
-/// line is `trailingCenterInset` inside the fill, and it never comes nearer the fill edge than the largest trailing hit target at
-/// the current density (footer Search included) allows, so every row state stays clear of the
-/// sidebar resize band.
+/// line is `trailingCenterInset` inside the fill, so a row's marks end as far in as its text starts. Footer Search, the
+/// largest hit target on that line, takes the room there is (`widestTrailingSide`), so nothing on it reaches the sidebar
+/// resize band.
 extension SidebarStyle {
     /// The one column source every sidebar row kind reads, in its highlight's coordinates.
     /// `lead` sits `contentInset` inside the highlight, the padding the row's text has above and below it (Lawrence
@@ -43,11 +43,10 @@ extension SidebarStyle {
     /// column's distance from the sidebar's edge less half the button, never under the row's old `space3` inset.
     static var titlebarPlusTrailingInset: CGFloat { max(Metrics.space3, trailingCenterFromEdge - toolbarButtonSize / 2) }
 
-    /// The Default control's 3 pt trailing inset on its 20 pt square, scaled with the control.
-    static var trailingControlInset: CGFloat { trailingSlotSide * 3 / 20 }
-
-    /// Every trailing mark and control shares the same center line.
-    static var trailingCenterInset: CGFloat { trailingControlInset + trailingSlotSide / 2 }
+    /// The one center line of every trailing mark and control: a status mark's box ends as far before the fill's end as a
+    /// text-only title starts after its start (Lawrence 2026-11-05: "padding on left/right of every workspace needs to be
+    /// even"; 2026-11-09: on all densities). The hover controls and footer Search are wider and center on it too.
+    static var trailingCenterInset: CGFloat { contentInset + statusGlyphSize / 2 }
 
     /// The trailing column center's distance from the sidebar's edge, past the row's gap; the resize clearance
     /// below still wins if a larger control needs more room.
@@ -60,14 +59,12 @@ extension SidebarStyle {
         trailingColumnInset + max(trailingSlotSide, searchHeight) / 2
     }
 
-    /// The resize band's minimum clearance from the row fill's trailing edge.
-    static var trailingColumnInset: CGFloat {
-        trailingClearanceEdge + SidebarResizeBand.contentInset - rowEdgeGap
-    }
+    /// The nearest a control on the column comes to the row fill's trailing edge: what the resize band takes of the
+    /// sidebar (#27954: a trailing click must not grab the resize edge), less the row's gap.
+    static var trailingColumnInset: CGFloat { SidebarResizeBand.contentInset - rowEdgeGap }
 
-    /// How far in from the sidebar's edge the trailing clearance above is measured: where a row's fill ended
-    /// until 2026-11-02 (1.5 pt, Leo 2026-10-27), kept so the slot's distance from the sidebar's edge is unchanged.
-    static let trailingClearanceEdge: CGFloat = 1.5
+    /// The widest square that centers on the column and stays clear of the resize band.
+    static var widestTrailingSide: CGFloat { 2 * (trailingCenterInset - trailingColumnInset) }
 
     /// The x every trailing indicator centers on, in a row (or header) of `rowWidth`: the grid's
     /// trailing line in the row's fill. Each caller passes the width of its actual fill, so no view
@@ -90,11 +87,10 @@ extension SidebarStyle {
     }
 
     /// A `side`-square frame centered on trailing slot `slot` (0 is the column) and on `centerY`, never
-    /// past the resize band's reach. The reach is measured from the sidebar's edge (the fill's end plus
-    /// `rowEdgeGap`), from `trailingClearanceEdge` as the column's clearance is, so the row gap moves no slot.
+    /// past the resize band's reach, which is measured from the sidebar's edge (the fill's end plus `rowEdgeGap`).
     static func trailingColumnFrame(rowWidth: CGFloat, centerY: CGFloat, side: CGFloat, slot: Int = 0) -> CGRect {
         let frame = columns(rowWidth: rowWidth).trailingFrame(index: slot, centerY: centerY, side: side)
-        let end = rowWidth + rowEdgeGap - trailingClearanceEdge - SidebarResizeBand.contentInset
+        let end = rowWidth - trailingColumnInset
         return CGRect(x: min(frame.minX, end - side), y: frame.minY, width: side, height: side)
     }
 
