@@ -9,8 +9,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Serialize;
 
 use super::{
-    BLOB_THRESHOLD, BlobResponse, Change, RepoResponse, SaveRequest, SaveResponse, Trailers,
-    ensure_success, http_client, with_query,
+    BLOB_THRESHOLD, BlobResponse, CONNECT_TIMEOUT, Change, READ_TIMEOUT, RepoResponse, SaveRequest,
+    SaveResponse, Trailers, ensure_success, with_query,
 };
 use crate::config::{ArtifactsSyncConfig, Config};
 
