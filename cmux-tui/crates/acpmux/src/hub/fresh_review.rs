@@ -16,7 +16,8 @@
 //! `agents.harnessMagic.freshReview.command` (an argv array), else `claude -p` that may only read
 //! files in that folder: no command, no write, no MCP server ([`command_with`]). It runs as its
 //! own process group, bounded by [`REVIEW_BOUND`]; past it, or on any failure, nothing is sent.
-//! Every run logs a `fresh_review` event: its verdict, findings, time and diff size.
+//! Every run logs a `fresh_review` event: its verdict, findings, time and diff size, and for one
+//! that ended without a review (`no_review`) why ([`outcome`]).
 //!
 //! Off unless `agents.harnessMagic.freshReview.enabled` is `true` (it spends a model call on
 //! every reviewed task); `ACPMUX_HM_FRESHREVIEW=0` turns it off.
@@ -179,7 +180,37 @@ pub(crate) fn steer_text(found: &[String]) -> String {
 struct Ran {
     ok: bool,
     text: String,
+    /// What it wrote on stderr.
+    err: String,
     slow: bool,
+}
+
+/// What a reviewer's run came to: the logged verdict, its findings, and why there was no review.
+/// A reason is one of these fixed texts, never the command's own output.
+fn outcome(ran: Option<&Ran>) -> (&'static str, Vec<String>, Option<&'static str>) {
+    let none = |why| ("no_review", Vec::new(), Some(why));
+    let Some(r) = ran else { return none("the reviewer's command did not start") };
+    if r.slow {
+        return none("the reviewer took too long");
+    }
+    if r.ok
+        && let Some(found) = findings(&r.text)
+    {
+        return (if found.is_empty() { "clean" } else { "blocking" }, found, None);
+    }
+    let said = format!("{}\n{}", r.err, r.text).to_ascii_lowercase();
+    none(if said.contains("unknown option") || said.contains("unexpected argument") {
+        "the reviewer's command does not know an option it was started with; a newer version may"
+    } else if ["not logged in", "/login", "invalid api key", "authentication_error"]
+        .iter()
+        .any(|w| said.contains(w))
+    {
+        "the reviewer is not signed in"
+    } else if r.ok {
+        "the reviewer's answer could not be read"
+    } else {
+        "the reviewer's command failed"
+    })
 }
 
 /// `argv` in `dir`, `stdin` on its stdin, its output in a file, as its own process group killed
@@ -190,6 +221,7 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
     input.write_all(stdin.as_bytes()).ok()?;
     input.rewind().ok()?;
     let out = tempfile::NamedTempFile::new().ok()?;
+    let err = tempfile::NamedTempFile::new().ok()?;
     let mut child = cmux_process::Command::new(prog)
         .args(args)
         .current_dir(dir)
@@ -197,14 +229,16 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
         .env(KILL_ENV, "0")
         .stdin(input)
         .stdout(out.reopen().ok()?)
-        .stderr(cmux_process::Stdio::null())
+        .stderr(err.reopen().ok()?)
         .process_group(0)
         .spawn()
         .ok()?;
     match child.wait_timeout(bound) {
         Ok(Some(status)) => {
-            let text = String::from_utf8_lossy(&std::fs::read(out.path()).ok()?).into_owned();
-            Some(Ran { ok: status.success(), text, slow: false })
+            let read = |f: &tempfile::NamedTempFile| {
+                Some(String::from_utf8_lossy(&std::fs::read(f.path()).ok()?).into_owned())
+            };
+            Some(Ran { ok: status.success(), text: read(&out)?, err: read(&err)?, slow: false })
         }
         Ok(None) => {
             // SAFETY: signals the process group this call made (`process_group(0)`); its pid is
@@ -216,7 +250,7 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
             #[cfg(not(unix))]
             let _ = child.kill();
             let _ = child.wait();
-            Some(Ran { ok: false, text: String::new(), slow: true })
+            Some(Ran { ok: false, text: String::new(), err: String::new(), slow: true })
         }
         Err(_) => None,
     }
@@ -319,23 +353,17 @@ impl Hub {
         let started = Instant::now();
         let ran = run(&task.cwd, argv, brief(&task.ask, &diff), REVIEW_BOUND).await;
         let ms = started.elapsed().as_millis() as u64;
-        let (verdict, found) = match &ran {
-            None => ("failed", Vec::new()),
-            Some(r) if r.slow => ("slow", Vec::new()),
-            Some(r) if !r.ok => ("failed", Vec::new()),
-            Some(r) => match findings(&r.text) {
-                None => ("unread", Vec::new()),
-                Some(f) if f.is_empty() => ("clean", f),
-                Some(f) => ("blocking", f),
-            },
-        };
+        let (verdict, found, why) = outcome(ran.as_ref());
+        if let Some(why) = why {
+            tracing::info!(session = %session.id, reason = why, "no fresh review");
+        }
         self.append(
             session,
             "mux",
             "fresh_review",
             json!({
                 "turnId": turn_id, "verdict": verdict, "findings": found, "ms": ms,
-                "diffChars": diff.chars().count(),
+                "diffChars": diff.chars().count(), "reason": why,
             }),
         );
         if found.is_empty() {

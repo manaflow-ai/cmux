@@ -136,3 +136,46 @@ fn a_diff_against_the_base_takes_commits_and_uncommitted_edits() {
     assert!(diff.ok);
     assert!(diff.text.contains("+one") && diff.text.contains("+two"), "{}", diff.text);
 }
+
+/// What a reviewer that prints `out` and `err` and exits with `code` comes to.
+#[cfg(unix)]
+fn ends(out: &str, err: &str, code: u8) -> (&'static str, Vec<String>, Option<&'static str>) {
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"printf '%s\n' "$1"; printf '%s\n' "$2" >&2; exit "$3""#;
+    let argv = ["sh", "-c", script, "claude", out, err, &code.to_string()].map(str::to_owned);
+    outcome(run_blocking(dir.path(), &argv, "the brief", Duration::from_secs(10)).as_ref())
+}
+
+/// An older `claude` refuses `--restricted` and exits: no review, never one without the limits.
+#[cfg(unix)]
+#[test]
+fn a_claude_that_does_not_know_the_limits_gives_no_review() {
+    let (verdict, found, why) = ends("", "error: unknown option '--restricted'", 1);
+    assert_eq!((verdict, found.len()), ("no_review", 0));
+    assert!(why.is_some_and(|w| w.contains("does not know an option")), "{why:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reviewer_with_no_login_gives_no_review() {
+    // `claude -p` says it on stdout; one that ends well with that text has not reviewed either.
+    for code in [1, 0] {
+        let (verdict, found, why) = ends("Not logged in · Please run /login", "", code);
+        assert_eq!((verdict, found.len()), ("no_review", 0), "{code}");
+        assert_eq!(why, Some("the reviewer is not signed in"), "{code}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_review_has_no_reason_and_any_other_end_names_one() {
+    assert_eq!(ends(CLEAN, "a warning", 0), ("clean", vec![], None));
+    assert_eq!(ends("BLOCKING: a.rs:1 bad", "", 0).0, "blocking");
+    // Findings of a run that failed are not a review.
+    assert_eq!(ends("BLOCKING: a.rs:1 bad", "", 1).2, Some("the reviewer's command failed"));
+    assert_eq!(ends("Looks good!", "", 0).2, Some("the reviewer's answer could not be read"));
+    let dir = tempfile::tempdir().unwrap();
+    let gone = ["/nonexistent/claude".to_owned()];
+    let ran = run_blocking(dir.path(), &gone, "", Duration::from_secs(1));
+    assert_eq!(outcome(ran.as_ref()).2, Some("the reviewer's command did not start"));
+}
