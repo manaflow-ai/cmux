@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const SESSION: &[u8] = b"\0cmux-circuit/1\n{\"service\":\"cmux-tui\",\"target\":\"session\"}";
+/// What marks the notification that a new browser opened the machine.
+const NOTICE: &str = "notification.create";
 const SLOT: &str = "own-machine-slot";
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -286,11 +288,34 @@ fn quick() -> WebTimings {
 async fn an_allowed_browser_reaches_the_session_as_a_remote_device() {
     let mac = mac(Daemon::Marks, quick()).await;
     let _link = mac.live().await;
-    let heard = mac.session.lock().unwrap().clone();
+    let mut heard = mac.session.lock().unwrap().clone();
+    heard.retain(|line| !line.contains(NOTICE));
     let mark: Value = serde_json::from_str(&heard[0]).unwrap();
     assert_eq!((&mark["cmd"], &mark["remote"]), (&json!("set-client-info"), &json!(true)));
     assert_eq!(heard[1], "ls", "the browser's bytes came first");
     assert_eq!(*mac.listener.lock().unwrap(), 0, "a browser touched the acpmux listener");
+}
+
+/// The same request for the same browser each time: the session daemon posts one key once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_person_here_is_told_of_the_browser() {
+    let mac = mac(Daemon::Marks, quick()).await;
+    let _links = (mac.live().await, mac.live().await);
+    let notices = || -> Vec<Value> {
+        let heard = mac.session.lock().unwrap();
+        let notices = heard.iter().filter(|line| line.contains(NOTICE));
+        notices.map(|line| serde_json::from_str(line).unwrap()).collect()
+    };
+    let started = Instant::now();
+    while notices().len() < 2 {
+        assert!(started.elapsed() < WAIT, "nobody was told");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let notices = notices();
+    assert_eq!(notices[0], notices[1]);
+    let key = notices[0]["idempotency_key"].as_str().unwrap();
+    assert!(key.starts_with("web-browser:") && key.len() > 20, "{key}");
+    assert_eq!(notices[0]["params"]["level"], "warning");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

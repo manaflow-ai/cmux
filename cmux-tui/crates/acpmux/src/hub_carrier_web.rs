@@ -15,12 +15,18 @@
 //!    undone on the connection. It is not a sandbox: a browser that may type in a terminal may do
 //!    what the person's shell may.
 //!
+//! The first circuit of each browser posts a notification here ([`notice`]): a browser is added by a
+//! sign-in alone, so the person at this machine is told when one that is new to it opens it.
+//!
 //! What ends a live circuit ([`HubCarrier::browser_ended`]): the consent turned off or the account
 //! left (within [`WebTimings::gate_check`]); the key gone from `web_peers`, asked again every
 //! [`WebTimings::ask_every`]; no Register answer for [`WebTimings::lapse`]. What was started in the
 //! session (a shell, an agent) goes on, as it does when a phone disconnects.
 
 use super::*;
+
+#[path = "hub_carrier_web_notice.rs"]
+mod notice;
 
 /// Whether this machine lets the person's browsers reach its cmux-tui session daemon.
 #[async_trait]
@@ -122,7 +128,7 @@ impl Incoming {
                 "a browser reaches this machine's cmux session only",
             )),
         };
-        let (session, gate, timings) = match admitted {
+        let (session, socket, gate, timings) = match admitted {
             Ok(admitted) => admitted,
             Err(refusal) => {
                 tracing::info!(target: "audit", browser = %id, "browser circuit refused: {refusal}");
@@ -141,14 +147,21 @@ impl Incoming {
             let why = self.carrier.browser_ended(&key, gate.as_ref(), timings).await;
             tracing::info!(target: "audit", browser = %id, "browser circuit ended: {why}");
         };
-        pump_until(link, session, &self.carrier.stats, ended).await;
+        // Beside the circuit, which does not wait for it: one request, bounded.
+        let told = notice::tell(socket, id.clone());
+        tokio::join!(pump_until(link, session, &self.carrier.stats, ended), told);
     }
 
     /// The session daemon's connection for a browser, already marked a remote device's.
     async fn admit_browser(
         &self,
     ) -> Result<
-        (impl AsyncRead + AsyncWrite + Send + Unpin + use<>, Arc<dyn WebSessionGate>, WebTimings),
+        (
+            impl AsyncRead + AsyncWrite + Send + Unpin + use<>,
+            std::path::PathBuf,
+            Arc<dyn WebSessionGate>,
+            WebTimings,
+        ),
         ServiceRefusal,
     > {
         let (gate, timings) =
@@ -167,7 +180,7 @@ impl Incoming {
             .await
             .map_err(|_| unreachable("it did not answer".into()))?
             .map_err(unreachable)?;
-        Ok((session, gate, timings))
+        Ok((session, socket, gate, timings))
     }
 }
 
