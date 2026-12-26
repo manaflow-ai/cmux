@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "build": "5189936383901",
+  "notes": "notes/5189936383901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89486,
+      "title": "cloud-ts: the typed-once test waits for the last confirmation",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89343,
+      "title": "ios-live: a build somebody waits for runs at normal priority and is not ended while it is quiet",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89505,
+      "title": "perf(chief-measure): scandir walks, pre-filtered JSONL/log scans, /proc lock_holders, and keep-alive HTTP",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89506,
+      "title": "prod logs: read the lease store's size and a failed alarm",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89510,
+      "title": "perf(swift): accelerate CmuxNextBrowserCore URL filter, verification autofill, cookies, and DER parsing (wave 18d)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89510/hv-26a2dd390bbd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89483,
+      "title": "cmux-host: a turn cut while an update restarts the agent service counts as lost",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
