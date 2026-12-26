@@ -17,7 +17,8 @@
 //! - a network change made before the watch is forwarded still reaches the link;
 //! - the link's own socket answers its state, and a wait by the caller's deadline;
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
-//! - every failed redial, a gone session too, is the reason the link reports.
+//! - every failed redial, a gone session too, is the reason the link reports;
+//! - a redial says whether somebody uses the session, so only that starts a paused machine.
 //!
 //! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test redial_budget_e2e`.
 
@@ -31,7 +32,7 @@ use bytes::Bytes;
 use cmux_remote::admin::{AdminRequest, LinkStatus, call_admin, serve_link_admin};
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
-    ReconnectPolicy, StandbyGroup,
+    ReconnectPolicy, SleepGate, StandbyGroup,
 };
 use cmux_remote::crypto::{ClientAuthMode, NetworkPeer, StaticIdentity};
 use cmux_remote::daemon::{DaemonSessionPolicy, InboundLink, RemoteDaemon};
@@ -315,10 +316,16 @@ struct TestSource {
     /// Other routes, handed out in order before `group` (a source with several routes).
     others: Mutex<Vec<Arc<TestGroup>>>,
     took_standby: AtomicBool,
+    /// Every redial the connection told of: the generation it lost, and whether it is in use.
+    redials: Mutex<Vec<(u64, bool)>>,
 }
 
 #[async_trait]
 impl ReconnectGroupSource for TestSource {
+    fn redialing(&self, generation: u64, in_use: bool) {
+        lock(&self.redials).push((generation, in_use));
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         self.calls.fetch_add(1, Ordering::AcqRel);
         // A pass in flight in the silence answers once the network is back, as a dial does.
@@ -413,6 +420,7 @@ async fn harness_leased(
             standby: Mutex::new(None),
             others: Mutex::new(Vec::new()),
             took_standby: AtomicBool::new(false),
+            redials: Mutex::new(Vec::new()),
         })
     });
     let client = ClientConnection::connect_with_reconnect_groups(
@@ -1217,4 +1225,83 @@ async fn one_route_is_not_raced_against_itself() {
     assert_eq!(h.group.dials_since(start), 1, "one hung dial, inside its attempt timeout");
     let source = h.source.as_ref().unwrap();
     assert_eq!(source.calls.load(Ordering::Acquire), 0, "a source with one route was asked");
+}
+
+/// A machine's state as the test sets it, read every 10 s as the carrier's gate does.
+struct TestGate(Arc<AtomicBool>);
+
+#[async_trait]
+impl SleepGate for TestGate {
+    fn look(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+
+    async fn asleep(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+async fn type_something(client: &ClientConnection) {
+    let payload = Bytes::from_static(b"ls");
+    client.send(Lane::Control, 1, payload, FrameFlags::empty()).await.unwrap();
+}
+
+/// A redial tells its source whether somebody uses the session: an idle link that rebuilds
+/// itself does not count, a link that dropped within the look of the last send does, and a
+/// link held quiet through a pause does from the send that ends the hold.
+#[tokio::test(start_paused = true)]
+async fn a_redial_says_whether_the_session_is_in_use() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.clone().unwrap();
+    let asleep = Arc::new(AtomicBool::new(false));
+    h.client.set_sleep_gate(Arc::new(TestGate(asleep.clone())));
+    let generation = |h: &Harness| *h.client.subscribe_generation().borrow();
+
+    // Idle for a minute, awake: the link rebuilds itself.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let lost = generation(&h);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(std::mem::take(&mut *lock(&source.redials)), [(lost, false)]);
+
+    // Dropped three seconds after a send.
+    type_something(&h.client).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let lost = generation(&h);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(std::mem::take(&mut *lock(&source.redials)), [(lost, true)]);
+
+    // Paused: no redial at all until somebody types, and that one counts.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let lost = generation(&h);
+    asleep.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    assert!(lock(&source.redials).is_empty(), "a paused machine's link redialed by itself");
+    let typed = Instant::now();
+    type_something(&h.client).await;
+    assert!(typed.elapsed() < Duration::from_secs(1), "took {:?}", typed.elapsed());
+    assert_eq!(std::mem::take(&mut *lock(&source.redials)), [(lost, true)]);
+}
+
+/// A link that lost its network while idle keeps redialing; what is typed meanwhile makes the
+/// next redial count as in use, without waiting for the link.
+#[tokio::test(start_paused = true)]
+async fn typing_during_an_outage_makes_the_next_redial_count() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.clone().unwrap();
+    h.client.set_sleep_gate(Arc::new(TestGate(Arc::new(AtomicBool::new(false)))));
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let lost = *h.client.subscribe_generation().borrow();
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let idle = std::mem::take(&mut *lock(&source.redials));
+    assert!(!idle.is_empty() && idle.iter().all(|redial| *redial == (lost, false)), "{idle:?}");
+    let client = h.client.clone();
+    tokio::spawn(async move { type_something(&client).await });
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let used = std::mem::take(&mut *lock(&source.redials));
+    assert!(used.contains(&(lost, true)), "{used:?}");
 }

@@ -234,6 +234,12 @@ pub trait ReconnectGroupSource: Send + Sync {
     /// here, rather than once per route attempt.
     async fn begin_resolution(&self) {}
 
+    /// Called before every redial of the link that carried `generation`. `in_use`: something was
+    /// sent on the session within its [`SleepGate::look`] or since the link dropped, or a caller
+    /// waits on this redial; a session with no gate always counts as in use. `false` is a link
+    /// that only rebuilds itself. The redial does not wait for this.
+    fn redialing(&self, _generation: u64, _in_use: bool) {}
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError>;
 
     /// How many routes other than a link's own this source can hand a redial (`None`: it does
@@ -1317,6 +1323,9 @@ impl ClientConnection {
         if let Some(source) = &self.reconnect_groups {
             source.begin_resolution().await;
         }
+        let lost = *self.generation.borrow();
+        let recovery_started = Instant::now();
+        let mut in_use = caller_deadline.is_some() || self.idle_look().is_none();
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
@@ -1329,6 +1338,10 @@ impl ClientConnection {
             self.spend_redial_token(effective_recovery_deadline(), attempt, close_state).await?;
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
+            in_use |= self.last_action_at() >= recovery_started;
+            if let Some(source) = &self.reconnect_groups {
+                source.redialing(lost, in_use);
+            }
             self.set_diagnostics_state(ConnectionState::Reconnecting);
             // A warm standby goes first, on a short bound, with the source's pass started
             // behind it: the group that just failed is not redialed while one is held.

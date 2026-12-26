@@ -44,6 +44,7 @@ use cmux_remote_protocol::{LanePolicy, SessionId};
 use super::answer::CarrierAnswer;
 use super::fault::Route;
 use super::ssh::SshRoute;
+use super::ticket_cache::TicketCache;
 use crate::remote_runtime::{ReconnectRouteAttempt, ResolvedRouteCandidate, next_reconnect_route};
 
 /// How a carrier session authenticates: the platform's grant, on every route.
@@ -294,6 +295,8 @@ pub(super) struct CarrierRoutes {
     /// drops that error and resumes on the carrier it had, so this is the only
     /// place it is seen ([`Self::reporting_discovery`]).
     discovery: Option<DiscoveryReport>,
+    /// The session's tickets, asked for again when its link drops in use ([`Self::asking_again`]).
+    tickets: Option<Arc<TicketCache>>,
 }
 
 /// How often [`CarrierRoutes::ssh_ready`] looks at the ssh route's key.
@@ -328,7 +331,15 @@ impl CarrierRoutes {
             current,
             moved: Mutex::new(false),
             discovery: None,
+            tickets: None,
         }
+    }
+
+    /// These routes, asking the platform again beside the redial of a link that dropped in use: a
+    /// held ticket reaches a paused machine's slot but never starts the machine.
+    pub(super) fn asking_again(mut self, tickets: Arc<TicketCache>) -> Self {
+        self.tickets = Some(tickets);
+        self
     }
 
     /// These routes, telling `report` of every next route they could not find.
@@ -421,6 +432,12 @@ impl CarrierRoutes {
 
 #[async_trait]
 impl ReconnectGroupSource for CarrierRoutes {
+    fn redialing(&self, generation: u64, in_use: bool) {
+        if in_use && let Some(tickets) = &self.tickets {
+            tickets.link_dropped(generation);
+        }
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         let next = next_reconnect_route(
             &self.next,
