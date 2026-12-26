@@ -24,13 +24,18 @@ public struct HalfMadeWorkspace {
     /// Its id and the daemon process that has it now, for a later launch's ``closeUntouched(windows:)``.
     public var recorded: String { daemon.identity.map { "\(id)@\($0.pid)" } ?? id }
 
-    /// Closes it with its terminals, unless a command or an agent runs in one of them.
+    /// Closes it with its terminals, unless a command or an agent runs in one of them or someone typed in one (an older
+    /// daemon does not say).
     ///
     /// The store may not show yet what was started a moment ago, or while the connection was down, so it first catches
     /// up with the daemon. When it cannot within five seconds the workspace stays open: a spare workspace is better
     /// than a lost command, and the import makes the workspace again beside it.
     public func closeUnlessUsed() async {
-        guard let (_, key, connection) = await idle() else { return }
+        guard let (workspace, key, connection) = await idle() else { return }
+        for terminal in workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter({ $0.kind == .pty }).compactMap(\.terminalResourceID) {
+            if (try? await TerminalInputFact(terminal, on: connection).typed()) == true { return }
+        }
+        guard !workspace.runsCommandOrAgent else { return } // read again after those replies
         _ = try? await connection.closeWorkspace(key, endTerminals: true)
     }
 
