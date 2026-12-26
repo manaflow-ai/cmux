@@ -121,6 +121,9 @@ async fn a_move_from_the_copy_lands_as_a_chat_with_its_transcript_and_name() {
     assert_eq!(moved["name"], "fix-the-login", "{moved}");
     let session = hub.resolve(&new_id).unwrap();
     assert_eq!(session.meta().cwd, cwd);
+    // The copy is the other machine's word: it asks here and waits for the person.
+    assert_eq!(session.meta().permission_policy.as_deref(), Some("ask"));
+    assert!(hub.session_held(&session));
     let events = hub.events(&new_id, 0, 100).unwrap();
     let texts: Vec<&str> = events.iter().filter_map(|e| e.msg["text"].as_str()).collect();
     assert_eq!(texts, ["the question", "the answer"], "{events:?}");
