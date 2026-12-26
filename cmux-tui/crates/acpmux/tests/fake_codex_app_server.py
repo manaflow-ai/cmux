@@ -38,6 +38,7 @@ thread keeps the `approvalPolicy` that `thread/start`, `thread/resume`, `turn/st
 (not refused as unknown), and each `thread/start` makes a thread of its own (fake-thread-PID-N). A
 "perm-probe" turn runs `npm test`: under "never" it runs unasked, under any other policy it
 sends `item/commandExecution/requestApproval` and ends the turn with the decision it gets.
+"perm-probe COMMAND" does the same with COMMAND, "perm-probe edit" with a file edit.
 
 A prompt with "codex-hold" starts its turn, says "holding " and never ends it: the turn is at
 work until something ends the process. FAKE_CODEX_PID=<path> gets a line with the pid of the
@@ -110,6 +111,8 @@ APPROVALS = os.environ.get("FAKE_CODEX_APPROVALS") == "1"
 policies = {}
 threads_made = 0
 asked = {}
+# What each of those requests is about: a command, or "edit".
+asked_for = {}
 
 
 def keep_policy(params):
@@ -136,6 +139,11 @@ def exec_item(item_id, command, process_id, cwd, status="inProgress", exit_code=
         "exitCode": exit_code,
         "durationMs": None,
     }
+
+
+def edit_item(status="inProgress"):
+    return {"type": "fileChange", "id": "c1", "status": status,
+            "changes": [{"path": os.path.join(os.getcwd(), "note.txt"), "kind": {"type": "add"}, "diff": "made up\n"}]}
 
 
 def item_event(kind, thread, turn, item):
@@ -213,10 +221,15 @@ for line in sys.stdin:
     if APPROVALS and method is None and rid in asked:
         thread, turn = asked.pop(rid)
         decision = (message.get("result") or {}).get("decision")
-        said = "perm-probe ran npm test" if decision in ("accept", "acceptForSession") else "perm-probe %s" % decision
+        what = asked_for.pop(rid)
+        said = "perm-probe ran %s" % what if decision in ("accept", "acceptForSession") else "perm-probe %s" % decision
         ran = decision in ("accept", "acceptForSession")
-        item_event("completed", thread, turn, dict(exec_item("c1", "npm test", None, os.getcwd()), source="agent",
-                   status="completed" if ran else "declined", exitCode=0 if ran else None))
+        status = "completed" if ran else "declined"
+        if what == "edit":
+            item_event("completed", thread, turn, edit_item(status))
+        else:
+            item_event("completed", thread, turn, dict(exec_item("c1", what, None, os.getcwd()), source="agent",
+                       status=status, exitCode=0 if ran else None))
         reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": said}})
         reply({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": "completed", "items": []}}})
         continue
@@ -289,19 +302,31 @@ for line in sys.stdin:
                     f.write("%d\n" % os.getpid())
             reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "holding "}})
             continue
-        if APPROVALS and text.strip() == "perm-probe":
+        # Another machine's or device's message may come wrapped, in one text or in two: its own
+        # line is the probe.
+        lines = [l.strip() for i in params.get("input") or [] if isinstance(i, dict)
+                 for l in (i.get("text") or "").splitlines()]
+        probe = next((l for l in lines if l.split(" ")[0] == "perm-probe"), None)
+        if APPROVALS and probe:
+            what = probe[len("perm-probe"):].strip() or "npm test"
             policy = policies.get(thread, "on-request")
             if policy == "never":
                 reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1",
-                       "delta": "perm-probe ran npm test unasked (approval %s)" % policy}})
+                       "delta": "perm-probe ran %s unasked (approval %s)" % (what, policy)}})
                 reply({"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": turn, "status": "completed", "items": []}}})
             else:
                 ask_id = "perm-%s" % rid
                 asked[ask_id] = (thread, turn)
-                # As Codex: the command's item starts, then its approval is asked.
-                item_event("started", thread, turn, dict(exec_item("c1", "npm test", None, os.getcwd()), source="agent"))
+                asked_for[ask_id] = what
+                # As Codex: the item starts, then its approval is asked.
+                if what == "edit":
+                    item_event("started", thread, turn, edit_item())
+                    reply({"id": ask_id, "method": "item/fileChange/requestApproval",
+                           "params": {"threadId": thread, "turnId": turn, "itemId": "c1", "reason": "write the note"}})
+                    continue
+                item_event("started", thread, turn, dict(exec_item("c1", what, None, os.getcwd()), source="agent"))
                 reply({"id": ask_id, "method": "item/commandExecution/requestApproval",
-                       "params": {"threadId": thread, "turnId": turn, "itemId": "c1", "command": "npm test",
+                       "params": {"threadId": thread, "turnId": turn, "itemId": "c1", "command": what,
                                   "cwd": os.getcwd(), "reason": "run the tests"}})
             continue
         if "bg-codex" in text:
