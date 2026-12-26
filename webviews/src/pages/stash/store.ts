@@ -5,7 +5,7 @@
 import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
-import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
+import { LINK_CLOSED, PageChangeStream, subscribePageStreams } from "../shared/pageStreams";
 import { keepUnchanged, memberKey, normalized, parseOneTab, visibleGroups } from "./model";
 import {
   StashOps,
@@ -48,14 +48,7 @@ export class StashStore {
   private lifetime = 0;
   private stops: Array<() => void> = [];
   private starting = false;
-  /** The `stash-changed` subscription, apart from `stops` so a reconnect can renew it. */
-  private changes?: () => void;
-  private subscribingChanges = false;
-  /** A reconnect came while a subscribe was pending: follow again once it settles. */
-  private refollowQueued = false;
-  /** Counts the owner link's returns; a subscribe from before the last one is for the lost link. */
-  private linkEpoch = 0;
-  private changesUnsupported = false;
+  private readonly changes: PageChangeStream;
   /** A list read the owner refused while the link was up is asked again on its own (a lost link
    *  re-reads when it comes back); a good read clears the notice. */
   private readRetry?: AutoRetryLoop;
@@ -69,6 +62,7 @@ export class StashStore {
     private readonly client: PageClient | null,
     options: { importOpen?: boolean; newKey?: () => string } = {},
   ) {
+    this.changes = new PageChangeStream(client, StashOps.changed);
     this.newKey = options.newKey ?? (() => crypto.randomUUID());
     this.snapshot = {
       groups: [],
@@ -129,11 +123,7 @@ export class StashStore {
     ++this.lifetime;
     ++this.generation;
     this.starting = false;
-    this.subscribingChanges = false;
-    this.refollowQueued = false;
-    this.changesUnsupported = false;
-    this.changes?.();
-    this.changes = undefined;
+    this.changes.stop();
     this.readRetry?.dispose();
     this.readRetry = undefined;
     this.unwake?.();
@@ -156,51 +146,13 @@ export class StashStore {
     this.unwake = () => document.removeEventListener("visibilitychange", wake);
   }
 
-  /** Subscribes to `stash-changed` unless it already is; true when the page may read (subscribed,
-   * or an owner without the stream). A failure shows the disconnected state; the next reconnect
-   * asks again. */
-  private async followChanges(alive: () => boolean): Promise<boolean> {
-    if (!this.client) return false;
-    if (this.changes || this.changesUnsupported) return true;
-    if (this.subscribingChanges) {
-      this.refollowQueued = true;
-      return false;
-    }
-    this.subscribingChanges = true;
-    const epoch = this.linkEpoch;
-    try {
-      const stop = await this.client.subscribe(StashOps.changed, () => alive() && void this.reload());
-      if (!alive()) {
-        stop();
-        return false;
-      }
-      // The link went down and came back while this was pending: the queued follow asks again.
-      if (epoch !== this.linkEpoch) {
-        stop();
-        return false;
-      }
-      this.changes = stop;
-      return true;
-    } catch (error) {
-      if (!alive() || epoch !== this.linkEpoch) return false;
-      // An owner without the change stream still answers reads.
-      if (isPageError(error) && error.code === "cmux.protocol.unknown_op") {
-        this.changesUnsupported = true;
-        return true;
-      }
-      this.set({ connection: "disconnected", loading: false });
-      return false;
-    } finally {
-      if (alive()) {
-        this.subscribingChanges = false;
-        // A reconnect that came while this was pending asked for a fresh stream; if this one
-        // failed (or belonged to the lost link), nothing else would ask again.
-        if (this.refollowQueued) {
-          this.refollowQueued = false;
-          queueMicrotask(() => this.refollow(alive));
-        }
-      }
-    }
+  private followChanges(alive: () => boolean): Promise<boolean> {
+    return this.changes.follow(
+      alive,
+      () => void this.reload(),
+      () => this.set({ connection: "disconnected", loading: false }),
+      () => this.refollow(alive),
+    );
   }
 
   /** Follows the changes, then re-reads. */
@@ -219,15 +171,9 @@ export class StashStore {
       return;
     }
     const wasDown = this.snapshot.connection === "disconnected";
-    if (!wasDown && (this.changes || this.changesUnsupported || this.subscribingChanges || this.starting)) return;
+    if (!wasDown && (this.changes.following || this.starting)) return;
     if (wasDown) {
-      this.linkEpoch += 1;
-      // The owner may have been replaced (an upgraded daemon): ask for the change stream again
-      // even when the old one did not have it.
-      this.changesUnsupported = false;
-      // The old stream ended with the link; ask for a fresh one.
-      this.changes?.();
-      this.changes = undefined;
+      this.changes.reconnect();
       this.set({ connection: "connecting" });
     }
     this.refollow(alive);
