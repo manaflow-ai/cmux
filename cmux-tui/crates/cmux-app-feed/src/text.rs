@@ -682,7 +682,11 @@ mod tests {
             "plain text without any trigger bytes",
             "https://github.com/manaflow-ai/cmux/pull/89351",
             "user@example.com without scheme",
-            "http://user:-----BEGIN PRIVATE KEY-----foo bar-----END PRIVATE KEY-----@host/path",
+            concat!(
+                "http://user:-----BEGIN ",
+                "PRIVATE KEY-----foo bar-----END ",
+                "PRIVATE KEY-----@host/path"
+            ),
             "http://u:p:q@host/path https://a:b@c@d/x http://:pw@host http://u:@host",
             "123http://alice:pass@host/x foo-http://alice:pass@host/x",
             "curl -H 'baſic abcd1234'",

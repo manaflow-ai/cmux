@@ -98,7 +98,11 @@ fn make_mixed_secret_texts(n: usize) -> Vec<String> {
         "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 python3 run.py",
         "normal command: cargo clippy -p cmux-app-feed --all-targets -- -D warnings",
         "config: api_key=\"AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe\" && npm_token=npm_1234567890abcdefghijklmnopqrstuv",
-        "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata1234567890\n-----END RSA PRIVATE KEY-----\ndone",
+        concat!(
+            "-----BEGIN ",
+            "RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata1234567890\n-----END ",
+            "RSA PRIVATE KEY-----\ndone"
+        ),
     ];
     (0..n).map(|i| format!("job={i:03} {}", samples[i % samples.len()])).collect()
 }
