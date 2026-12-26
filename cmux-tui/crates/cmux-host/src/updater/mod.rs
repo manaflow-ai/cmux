@@ -61,6 +61,7 @@ mod resolve;
 mod resolve_tests;
 #[cfg(target_os = "linux")]
 pub mod role;
+pub mod stop_turns;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
