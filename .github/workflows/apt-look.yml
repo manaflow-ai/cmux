@@ -1,0 +1,39 @@
+# Throwaway look on a lane branch, never landed: why the package install failed in the Swift step.
+name: apt look
+on:
+  push:
+    branches: [lane/apt-look]
+permissions:
+  contents: read
+jobs:
+  look:
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [alone, alone2, together, together2]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Look
+        env:
+          HOW: ${{ matrix.how }}
+        run: |
+          set +e
+          dpkg -l | grep -E "libcurl|zsh |fish " ; apt-cache policy libcurl4t64 libcurl4-openssl-dev | head -20
+          case "$HOW" in together*)
+            (bash scripts/ci/apt-retry.sh -y zsh fish > /tmp/other.log 2>&1; echo "other exit $?" >> /tmp/other.log) & ;;
+          esac
+          bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends libcurl4-openssl-dev > /tmp/swift.log 2>&1; echo "swift deps exit $?"
+          tail -40 /tmp/swift.log; wait; echo "--- other"; tail -15 /tmp/other.log 2>/dev/null
+          apt-cache policy libcurl4t64 libcurl4-openssl-dev | head -20
+          exit 0
