@@ -1901,8 +1901,11 @@ function policyCases(): PolicyCase[] {
   add("claude-sr prefers a real sr claude proxy over a claude profile pointed at the team subrouter", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl, mine: sr } } }, {
     admitted: { profile: "mine", kind: "claude-stdio", argv0: "/Users/me/bin/sr", family: "claude" },
   });
-  add("claude-sr takes a claude profile pointed at the team subrouter when no sr runs", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
-    admitted: { profile: "z-url", kind: "claude-stdio", argv0: "claude", family: "claude" },
+  // The shared rule goes by the command alone (#80491): a host that has such a route admits it in its own gate,
+  // as optchat-chief does (harness_gate.rs, tests/corpus.rs HOST_ADMITS).
+  add("claude-sr refuses a claude profile that only points at the team subrouter: the shared rule goes by the command", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
+    refused:
+      "the Chief runs Claude only through acpmux's own Claude Code adapter (kind claude-stdio), and claude-sr asks for one running `sr claude proxy`; acpmux has none: acpmux has no harness named claude-sr",
   });
   add("claude routes to the direct claude login", "harness_admit", { requested: "claude", answer: { harnesses: { claude: direct, "claude-sr": sr } } }, {
     admitted: { profile: "claude", kind: "claude-stdio", argv0: "/Users/me/.local/bin/claude", family: "claude" },

@@ -453,7 +453,7 @@
    }
   },
   {
-   "name": "claude-sr takes a claude profile pointed at the team subrouter when no sr runs",
+   "name": "claude-sr refuses a claude profile that only points at the team subrouter: the shared rule goes by the command",
    "fn": "harness_admit",
    "args": {
     "requested": "claude-sr",
@@ -473,12 +473,7 @@
     }
    },
    "result": {
-    "admitted": {
-     "profile": "z-url",
-     "kind": "claude-stdio",
-     "argv0": "claude",
-     "family": "claude"
-    }
+    "refused": "the Chief runs Claude only through acpmux's own Claude Code adapter (kind claude-stdio), and claude-sr asks for one running `sr claude proxy`; acpmux has none: acpmux has no harness named claude-sr"
    }
   },
   {
