@@ -204,7 +204,9 @@ def _subprocess_run_is_real():
 
 
 def _pkill_int_matching(needle):
-    if sys.platform == "linux" and _subprocess_run_is_real() and shutil.which("pkill") in ("/usr/bin/pkill", "/bin/pkill"):
+    cmd = ["pkill", "-INT", "-f", needle]
+    exe = shutil.which(cmd[0])
+    if sys.platform == "linux" and _subprocess_run_is_real() and exe is not None and os.path.dirname(exe) in ("/usr/bin", "/bin"):
         needle_b = needle.encode("utf-8", "surrogateescape")
         try:
             with os.scandir("/proc") as it:
@@ -228,7 +230,7 @@ def _pkill_int_matching(needle):
             return
         except OSError:
             pass
-    subprocess.run(["pkill", "-INT", "-f", needle], capture_output=True, timeout=15)
+    subprocess.run(cmd, capture_output=True, timeout=15)
 
 
 def rec_start(name):
