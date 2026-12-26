@@ -148,7 +148,8 @@ for (const [name, typer] of Object.entries({ "the app's terminal": appTyper, "a 
     expect(t.at.slice(1)).toEqual([L, L, L]);
     t.send("v", L, line(2) + line(3));
     await until(() => ran().length >= 3, "three lines");
-    expect(t.at.at(-1)).toBe(3 * L);
+    // Its own way back: the line has run before it is confirmed here.
+    await until(() => t.at.at(-1) === 3 * L, "the confirmation of the filled gap");
     expect(ran()).toEqual(["line-1", "line-2", "line-3"]);
     // Under a new name; the old one's last words arrive late.
     await t.open({ w: "v2", from: 9 * L, instead: "v" });
