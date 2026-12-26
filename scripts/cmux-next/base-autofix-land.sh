@@ -323,6 +323,7 @@ none" >/dev/null; then
     : > "$work/held"
     : > "$work/compile_held"
     split_sources "$1" || return 0
+    git diff --name-only "$1" HEAD > "$work/made"
     if [[ -n "$token" ]]; then
       auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
       env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
@@ -351,8 +352,10 @@ none" >/dev/null; then
         # A base that keeps moving is no red: every push to it starts a run (cancel-in-progress: false keeps
         # the newest pending one), and that run repairs these (Leo, 2026-11-20: "Why is lint even stopping
         # stuff instead of just being oops").
+        # Nothing this round made landed, so all of it is left: a marker would start the next run after it.
         echo "$branch kept moving under every push; the run its newest push started repairs it."
-        finish
+        waits+="$(cat "$work/made")"$'\n'
+        hand_off
       fi
       exit "$status"  # not a hold: a rejected push, a conflict, an unreadable history
     fi
@@ -402,7 +405,7 @@ none" >/dev/null; then
       # No red: the run the newest of those pushes started repairs them.
       echo "::warning title=Base autofix::$branch kept moving the inputs of these through $rounds rounds; the next run repairs them:" >&2
       printf '%s' "$again" | sed 's/^/  /' >&2
-      finish
+      hand_off
     fi
     left_s=""
     if [[ -n "$again_deadline" ]]; then
