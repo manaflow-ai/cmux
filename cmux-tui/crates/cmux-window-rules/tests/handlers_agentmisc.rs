@@ -1,5 +1,5 @@
 //! `handlers_agentmisc`: the Swift handlers' decisions (LiveWebHandlers, BrowserToolbarHandlers'
-//! Go Back or Forward to…, TerminalHandlers' Comment…, ChiefInspectorHandlers, GlobalSearchHandlers),
+//! Go Back or Forward To…, TerminalHandlers' Comment…, ChiefInspectorHandlers, GlobalSearchHandlers),
 //! case for case with the Swift they replace and its tests (HandBuiltMenuPaletteRowsTests'
 //! history entries, GlobalSearchTabTitleTests).
 
