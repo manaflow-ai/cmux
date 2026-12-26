@@ -61,7 +61,8 @@ def measure(arms: dict[str, Path], repeat: int, counts: str, days: int, extra: l
                     print(f"::warning title=memory per item::{arm} r{i} ended {proc.returncode}", flush=True)
 
 
-def report(log: Path, before: str, after: str, tolerance: float, floor: float, enforce: bool, itself: bool) -> int:
+def report(log: Path, before: str, after: str, tolerance: float, floor: float, enforce: bool, itself: bool,
+           counts: str) -> int:
     with log.open(errors="replace") as lines:
         state, judged = memory_gate.verdict(memory_gate.parse(lines), METRIC, tolerance, floor)
     text = memory_gate.render(state, judged, True)
@@ -75,7 +76,8 @@ def report(log: Path, before: str, after: str, tolerance: float, floor: float, e
     if state == "grew" and not itself:
         level = "error" if enforce else "warning"
         print(f"::{level} title=memory per item grew::a hibernated item costs more at {after[:12]} than at {before[:12]}; find "
-              f"the commit with python3 scripts/measure/memory_bisect.py --good {before} --bad {after}")
+              f"the commit with python3 scripts/measure/memory_bisect.py --good {before} --bad {after} "
+              f"--counts {counts} --metric infinite_items.n{counts}.mb_per_item")
         return 1 if enforce else 0
     return 0
 
@@ -107,7 +109,7 @@ def main(argv=None) -> int:
         log = Path(tmp) / "log"
         measure({"BEFORE": args.after if itself else args.before, "AFTER": args.after}, args.repeat, args.counts, args.days,
                 args.extra, log)
-        return report(log, base or head, head, args.tolerance, args.floor_mb, args.enforce, itself)
+        return report(log, base or head, head, args.tolerance, args.floor_mb, args.enforce, itself, args.counts)
 
 
 if __name__ == "__main__":
