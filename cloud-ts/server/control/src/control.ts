@@ -49,6 +49,8 @@ type Link = {
   makesRoom?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
+  /** This side closed it, for a newer link of the same machine (`onMachineReplaced`). */
+  replaced?: boolean;
 };
 
 /**
@@ -1579,6 +1581,8 @@ export class Control {
     }
     switch (msg.op) {
       case "hello": {
+        // It was on its way when this side closed the link: the next one says its own.
+        if (link.replaced) return;
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
@@ -1735,6 +1739,12 @@ export class Control {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** This side closed the link, for a newer one that has not said hello yet. What it still says is heard, but nothing goes on it. */
+  onMachineReplaced(machineId: string, link: Link) {
+    link.replaced = true;
+    this.onMachineClose(machineId, link);
   }
 
   onMachineClose(machineId: string, link: Link) {

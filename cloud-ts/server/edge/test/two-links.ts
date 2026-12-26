@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { Typing } from "../../../packages/client/src/typing.ts";
 import { apiOf, textOf, until } from "../../../test/control-suite.ts";
 import { removeDir, tempDir } from "../../../test/tmp.ts";
 import { type EdgeStack, freePort, startEdge } from "../scripts/stack.ts";
@@ -30,6 +31,9 @@ export const reset = (next: Mode[], rest: Mode = "pass") => {
 
 /** How the next connections behave, the links still counted from the last `reset`. */
 export const nextModes = (next: Mode[]) => void (modes = next);
+/** Where the machine's agent dialed last, past the proxy: what a second dial of it asks the control plane for. */
+let dialed: string;
+export const secondDial = () => new WebSocket(`${rt.url.replace("http", "ws")}${dialed}`);
 /** How every connection past the list behaves from now on; `reset` counts the links anew, this does not. */
 export const passAs = (rest: Mode) => void (always = rest);
 
@@ -44,6 +48,7 @@ const proxyTo = (port: number): Server =>
     c.once("data", (head: Buffer) => {
       up.write(head);
       const link: (typeof links)[number] = { socket: c, open: true };
+      dialed = /^GET (\/v1\/machine[/?]\S*)/.exec(head.toString("latin1"))?.[1] ?? dialed;
       const mode = /^GET \/v1\/machine[/?]/.test(head.toString("latin1")) ? (links.push(link), (lastLink = link), modes.shift() ?? always) : "pass";
       c.on("close", () => (link.open = false));
       if (mode === "dead") {
@@ -119,6 +124,35 @@ export async function holder() {
       return {
         out: () => live.got.flatMap((x) => (x.op === "term.data" && x.termId === termId ? [Buffer.from(x.data, "base64").toString()] : [])).join(""),
         type: (s: string) => live.send({ op: "term.input", termId, data: Buffer.from(s).toString("base64") }),
+      };
+    },
+    /** The same, typed as cmux's own terminal does: numbered, and sent again until the machine has confirmed it. */
+    openNumbered(termId: string) {
+      let asked = false;
+      let read = 0;
+      const open = () => {
+        asked = true;
+        live.send({ op: "term.open", machineId: m.id, termId, cols: 80, rows: 24, typed: typing.from });
+      };
+      const typing = new Typing({
+        send: (d, typed) => (live.send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), typed, ...(typed.again ? { wake: false } : {}) }), true),
+        reopen: open,
+        note: () => {},
+      });
+      setInterval(() => {
+        for (; read < live.got.length; read++) {
+          const x = live.got[read]!;
+          if (x.op !== "term.typed" || x.termId !== termId) continue;
+          if (asked && x.w === typing.from.w) typing.opened(x.at);
+          else typing.typed(x.at, x.w);
+          asked = false;
+        }
+        typing.tick();
+      }, 50).unref();
+      open();
+      return {
+        out: () => live.got.flatMap((x) => (x.op === "term.data" && x.termId === termId ? [Buffer.from(x.data, "base64").toString()] : [])).join(""),
+        type: (s: string) => typing.type(Buffer.from(s)),
       };
     },
   };
