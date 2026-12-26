@@ -529,7 +529,10 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
+        // The machine the move got, which the chat keeps for its next try: whoever asked can look at it, or delete it.
+        const machineId = code === "moving" || !r.thread_id ? undefined : ctx.control.getThread(r.thread_id)?.machineId;
+        const details = { ...refusalFields(e).details, ...(machineId ? { machineId } : {}) };
+        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, Object.keys(details).length ? details : undefined);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
