@@ -548,3 +548,75 @@ fn the_configured_sync_origin_passes_the_egress_gate_and_nothing_else_does() {
     assert!(cmux_egress::check("artifacts-sync-named-test.org", "test").is_ok());
     assert!(cmux_egress::check("unrelated-artifacts-sync-test.org", "test").is_err());
 }
+
+/// The machine is about to pause during a pass: an upload already sent ends by itself, a pull does
+/// not wait for its answer, and the next pass does what this one left.
+#[test]
+fn a_pause_ends_a_pull_and_lets_an_upload_end() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "a_pause_ends_a_pull_and_lets_an_upload_end",
+        a_pause_ends_a_pull_and_lets_an_upload_end_body,
+    );
+}
+
+async fn a_pause_ends_a_pull_and_lets_an_upload_end_body() {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("memories");
+    std::fs::create_dir(&root).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut sync = sync_at(format!("http://{}", listener.local_addr().unwrap()), &root);
+    // Takes one request; its answer is the caller's to send.
+    let take = async || {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = vec![0; 16 * 1024];
+        let size = stream.read(&mut head).await.unwrap();
+        head.truncate(size);
+        (stream, String::from_utf8_lossy(&head).lines().next().unwrap().to_owned())
+    };
+    let token = |_| async { Ok("fixture-token".to_owned()) };
+    let bound = Duration::from_secs(10);
+
+    // Nothing to upload: the pass is at its pull, which the server never answers.
+    let trailers = Trailers::default();
+    let (refused, _held) = tokio::time::timeout(bound, async {
+        tokio::join!(sync_tick(&mut sync, token, false, &trailers), async {
+            let (stream, line) = take().await;
+            assert!(line.starts_with("GET /v1/artifacts"), "{line}");
+            crate::pause_quiet::enter();
+            stream
+        })
+    })
+    .await
+    .expect("the pull waits for its answer into the pause");
+    assert!(!refused);
+
+    // An upload under way as the pause comes is answered, and nothing follows it.
+    crate::pause_quiet::end_for_test();
+    std::fs::write(root.join("a.md"), "a note").unwrap();
+    tokio::time::timeout(bound, async {
+        tokio::join!(sync_tick(&mut sync, token, false, &trailers), async {
+            let (mut stream, line) = take().await;
+            assert!(line.starts_with("POST /v1/artifacts/save"), "{line}");
+            crate::pause_quiet::enter();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let body = r#"{"headSha":"h1","commit":{"sha":"c1"}}"#;
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            let answer = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        })
+    })
+    .await
+    .expect("the pass does not end");
+    assert!(sync.synced_digest("memory/codex/a.md").is_some(), "the upload's answer is lost");
+
+    // A pass that starts now sends nothing.
+    std::fs::write(root.join("b.md"), "another").unwrap();
+    let pass = sync_tick(&mut sync, token, false, &trailers);
+    tokio::time::timeout(bound, pass).await.expect("a pass asks before the pause");
+    let asked = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+    assert!(asked.is_err(), "asked before the pause");
+}
