@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51936456111",
+  "recorded_at": "2026-12-26T10:54:55Z",
+  "reason": "cmux-tui d054b0a8900d changes the image's cmux-tui (pinned 3df536b80a6f)",
+  "dry_run": false,
+  "cmux_tui": "d054b0a8900d321893cd8b673ede48653493eee3",
+  "fixes": [
+    {
+      "sha": "d054b0a8900d321893cd8b673ede48653493eee3",
+      "mergedAt": "2026-12-26T10:32:49Z",
+      "subject": "acpmux tests: keep the scratch folder out of a folder another user owns (#89421)"
+    },
+    {
+      "sha": "2e40572479f47b28e0445dd641754445b3f4a8d8",
+      "mergedAt": "2026-12-26T10:12:36Z",
+      "subject": "Closing a pane focuses the right one when the layout gains columns (#89585)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T10:54:55Z",
+    "snapshot_id": "sh-12a89f1db42346eaae2de16c5c5985a0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51936456111): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ad127a0285e8faff204bb2f8a01b35fc4b13d831",
+    "image": "cloud-native-auto-d054b0a8-51936456111-1",
+    "revision": "ci-51936456111-1",
+    "at": "2026-12-26T10:54:55Z"
+  },
+  "rolled_back": false
+}
