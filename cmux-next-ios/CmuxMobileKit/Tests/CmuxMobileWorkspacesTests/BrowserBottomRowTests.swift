@@ -100,5 +100,23 @@ import Testing
         let controls = BrowserBottomRow.controls(TabsKitTheme.mobile.metrics)
         #expect(controls.size == 48 && controls.side == 34)
     }
+
+    /// Aziz, iPhone Duo unfolded upright (2026-12-21): the row sat on the safe area's edge, against
+    /// the floating tab bar, below the Workspaces list's + button and New task bar beside it. On a
+    /// wide window it rides their center line: the + (56 pt) rests 12 pt over the edge, center 40 pt
+    /// up; the 48 pt row's center is there too, and the page ends 8 pt above the row.
+    @Test func aWideWindowLinesTheRowUpWithTheComposeButton() {
+        let m = TabsKitTheme.mobile.metrics
+        for safeBottom: CGFloat in [0, 20, 34, 90] {
+            let wide = BrowserBottomRow.Metrics(m, safeBottom: safeBottom, wide: true)
+            #expect(wide.bottom + wide.control / 2 == WorkspaceComposeButton.gap + WorkspaceComposeButton.size / 2)
+            let insets = BrowserBottomRow.pageInsets(EdgeInsets(top: 0, leading: 0, bottom: safeBottom, trailing: 0), metrics: m, wide: true)
+            #expect(insets.bottom == safeBottom + wide.bottom + wide.control + 8)
+        }
+        // A phone's row is unchanged: 20 pt over the screen's bottom at most.
+        #expect(BrowserBottomRow.Metrics(m, safeBottom: 0).bottom == 20)
+        #expect(BrowserBottomRow.Metrics(m, safeBottom: 34).bottom == 0)
+        #expect(BrowserBottomRow.pageInsets(EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0), metrics: m).bottom == 34 + 48 + 8)
+    }
 }
 #endif

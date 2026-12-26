@@ -19,6 +19,8 @@ struct WorkspaceTabAccessory: View {
     let tabID: String
     let context: TabsKitContentContext
 
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
+
     var body: some View {
         row.modifier(AccessoryFloor(context: context))
     }
@@ -45,7 +47,8 @@ struct WorkspaceTabAccessory: View {
                                  onBack: { source.goBackInPage(tabID) }, onForward: { source.goForward(tabID) },
                                  onAddress: { context.beginAddressEditing() },
                                  onMenu: { context.openPageMenu(from: $0) }, onReload: { source.reloadOrStop(tabID) },
-                                 menuOpen: context.isPageMenuOpen, safeBottom: context.safeAreaInsets.bottom)
+                                 menuOpen: context.isPageMenuOpen, safeBottom: context.safeAreaInsets.bottom,
+                                 wide: layoutClass == .wide)
             case .browser:
                 EmptyView()
             case .simulator:
