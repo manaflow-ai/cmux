@@ -3,8 +3,8 @@
 // The frame is an origin of its own, sandboxed without same-origin, so the HTML cannot reach the
 // pane, its bridge or acpmux; its policy allows no network connection. The frame asks for the HTML
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
-// Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
-// loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
+// The page starts as soon as the card draws, so the reader sees the demo live without a command or a
+// click; Replay restarts it from the top in the same message. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { readRenderPage } from "../chips/host";
@@ -13,10 +13,10 @@ import { artifactGallery } from "./artifactSandbox";
 import { InlinePreview } from "./InlinePreview";
 import { CopyButton } from "./CopyButton";
 import { ArtifactContext } from "./artifactPreview";
-import { ChevronDown, Expand, PlayTriangle } from "./icons";
+import { ChevronDown, Expand, PlayTriangle, Retry } from "./icons";
 import "./cardFit.css";
 import type { AcpmuxActivity } from "../model";
-import { ranRenders, rememberRanRender, renderRunKey, RenderActionContext, useRenderFrame } from "./renderFrame";
+import { RenderActionContext, useRenderFrame } from "./renderFrame";
 import { RenderPages, renderCall, type RenderCall } from "./renderCall";
 import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
@@ -27,27 +27,30 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const t = useT();
   const endpoint = renderFrameURL();
   const open = useContext(ArtifactContext);
-  const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
-  const runKey = renderRunKey(sessionId, contentKey);
+  const { onAction } = useContext(RenderActionContext);
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
-  const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
+  // The demo starts when the card draws (run 1). Replay replaces only the sandbox and keeps the
+  // loaded page, the card's size and any pending confirmation. 0 means a file page failed to load.
+  const [runId, setRunId] = useState(() => Number(!!endpoint));
+  const running = runId > 0;
+  const { frame, height } = useRenderFrame(effectiveHtml, { onAction, frameKey: runId });
   const [expanded, setExpanded] = useState(false);
-  const [running, setRunning] = useState(() => ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
   useEffect(() => {
-    setRunning(ranRenders.has(runKey));
+    setRunId(Number(!!endpoint));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
     loads.current = 0;
-  }, [runKey, call.html]);
+  }, [endpoint, call.path, call.html]);
   useEffect(() => {
     if (!endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
     void readRenderPage(call.path).then((html) => {
-      if (!cancelled && html) setLoadedHtml(html);
+      if (cancelled) return;
+      if (html) setLoadedHtml(html);
+      else setRunId(0);
     });
     return () => {
       cancelled = true;
@@ -68,14 +71,15 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   };
   const run = () => {
     if (!endpoint) return;
-    rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
-    setRunning(true);
+    setRunId((id) => id + 1);
   };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;
   const active = !!endpoint && running && !left;
+  const replay = !!endpoint && running && !!effectiveHtml;
+  const runLabel = replay ? t("render.replay") : t("render.run");
   // Only the gallery supports passive HTML outside the native pane. Other replays
   // keep the original card and escaped source without granting Run or reading files.
   if (!endpoint && call.html && artifactGallery())
@@ -92,19 +96,17 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
         </span>
         {/* The buttons wrap under the title in a narrow card and shrink to icons (cardFit.css). */}
         <span className="cv-fit-actions">
-          {(!endpoint || !running) && (
-            <button
-              type="button"
-              className="acpmux-review-changes acpmux-render-card-run"
-              title={t("render.run")}
-              aria-label={t("render.run")}
-              disabled={!endpoint}
-              onClick={run}
-            >
-              <PlayTriangle size={10} />
-              <span className="cv-fit-label">{t("render.run")}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={replay ? "acpmux-review-changes" : "acpmux-review-changes acpmux-render-card-run"}
+            title={runLabel}
+            aria-label={runLabel}
+            disabled={!endpoint || (running && !effectiveHtml)}
+            onClick={run}
+          >
+            {replay ? <Retry size={12} /> : <PlayTriangle size={12} />}
+            <span className="cv-fit-label">{runLabel}</span>
+          </button>
           {active && tall && (
             <button
               type="button"
@@ -141,6 +143,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       {active && endpoint && effectiveHtml && (
         <div className="acpmux-render-card-well">
           <iframe
+            key={runId}
             ref={frame}
             className="acpmux-render-card-frame"
             src={endpoint}
@@ -164,7 +167,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
 
 /// A render tool call's card (renderCall.ts `renderPages`). A call that starts a card draws it with the
 /// card's latest page (cx-ncc.94); an update that joined an earlier card draws nothing of its own. Each
-/// page is its own card instance, so a new page waits for Run like any other.
+/// page is its own card instance, so a new page starts live like any other.
 export function RenderToolCard({ tool }: { tool: NonNullable<AcpmuxActivity["tool"]> }) {
   const pages = useContext(RenderPages);
   const { sessionId } = useContext(RenderActionContext);

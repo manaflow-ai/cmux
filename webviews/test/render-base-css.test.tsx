@@ -90,7 +90,6 @@ async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: 
   act(() => root?.unmount());
   root = createRoot(host);
   act(() => root!.render(<RenderCard call={{ html, title: "Report" }} />));
-  act(() => [...host.querySelectorAll("button")].find((element) => element.textContent === "Run")!.click());
   const frame = host.querySelector("iframe")!.contentWindow!;
   const sent: unknown[] = [];
   frame.postMessage = ((message: unknown) => sent.push(message)) as never;
