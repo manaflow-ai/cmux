@@ -29,6 +29,11 @@ import Testing
     @Test func theActionsMenuShowsWholeWhereItCannotAnimate() {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
+        // Off every screen: a view in no window counts as one that can animate.
+        let window = NSWindow(contentRect: content.frame.offsetBy(dx: -30_000, dy: -30_000), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = content
+        defer { window.closeAfterTest() }
         content.animateActionsMenu(appearing: true)
 
         #expect(!content.actionsMenuView.isHidden)
