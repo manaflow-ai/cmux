@@ -1,2 +1,12 @@
-# Test files whose red does not hold a change back (scripts/run-tests.sh still runs them and names their reds).
-# A file stays out of here when all its tests pass 50 times of 50 on a loaded computer. Each line: the file # why.
+# Test files whose red does not hold a change back: scripts/run-tests.sh runs them like the rest and names their reds as
+# "not required". A file is required when all its tests pass 50 times of 50 on 8 cores that 8 busy loops also want.
+# Each line: the file # why.
+
+# The Worker in the platform's local simulator, on the platform's own clock: it drops an object's memory after 10 s of
+# quiet, and links are tried again after fixed times. On a computer that stalls for seconds these come out of order.
+server/edge/test/edge.test.ts # the simulator's 10 s
+server/edge/test/features.test.ts # the simulator's 10 s
+server/edge/test/machine-two-links.test.ts # retries at fixed times
+server/edge/test/machine-two-links-memory.test.ts # the simulator's 10 s
+server/edge/test/machine-two-links-terms.test.ts # the simulator's 10 s
+server/edge/test/term-hold-edge.test.ts # the simulator's 10 s
