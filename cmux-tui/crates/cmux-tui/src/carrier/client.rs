@@ -491,14 +491,13 @@ async fn attempt(
         &plan.ssh_refusal,
     );
     step.mark(|marks| marks.ssh = Some(ssh.as_ref().map_or_else(|absent| absent.code(), |_| "on")));
-    let set = carrier_routes(&answer, provider, ssh.ok());
+    let set = carrier_routes(&answer, provider, ssh.ok()).asking_again(tickets);
     let route = RouteAttempt {
         plan,
         step,
         resume,
         current,
         answer: &answer,
-        tickets: &tickets,
         grant,
         session,
         set: &set,
@@ -533,7 +532,6 @@ struct RouteAttempt<'a> {
     resume: &'a Arc<Resume>,
     current: &'a Arc<CurrentRoute>,
     answer: &'a CarrierAnswer,
-    tickets: &'a Arc<TicketCache>,
     grant: Zeroizing<String>,
     session: SessionId,
     set: &'a RouteSet,
@@ -695,29 +693,22 @@ impl RouteAttempt<'_> {
             },
         };
         let carrier_routes = Arc::new(
-            CarrierRoutes::new(
-                RouteSet { routes: self.set.routes.clone(), dialers: self.set.dialers.clone() },
-                index,
-                cached,
-                self.session,
-                self.current.clone(),
-            )
-            .asking_again(self.tickets.clone())
-            .reporting_discovery({
-                let (machine, phases) = (self.plan.machine.clone(), self.plan.phases.clone());
-                Arc::new(move |error: &ProviderError| {
-                    let detail = error.to_string();
-                    let line = routes_line(
-                        &machine,
-                        Phase::Discover,
-                        None,
-                        None,
-                        Some(Step::Relay),
-                        Some(&detail),
-                    );
-                    phases(line);
-                })
-            }),
+            CarrierRoutes::new(self.set.clone(), index, cached, self.session, self.current.clone())
+                .reporting_discovery({
+                    let (machine, phases) = (self.plan.machine.clone(), self.plan.phases.clone());
+                    Arc::new(move |error: &ProviderError| {
+                        let detail = error.to_string();
+                        let line = routes_line(
+                            &machine,
+                            Phase::Discover,
+                            None,
+                            None,
+                            Some(Step::Relay),
+                            Some(&detail),
+                        );
+                        phases(line);
+                    })
+                }),
         );
         let routes: Arc<dyn ReconnectGroupSource> = carrier_routes.clone();
         let connecting =

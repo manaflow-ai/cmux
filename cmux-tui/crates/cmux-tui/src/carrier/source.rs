@@ -102,9 +102,22 @@ impl RouteDialer {
 
 /// One answer's routes in the order a dial attempt tries them, with what
 /// dials each.
+#[derive(Clone)]
 pub(super) struct RouteSet {
     pub routes: Vec<ResolvedRouteCandidate>,
     pub dialers: Vec<RouteDialer>,
+    /// The session's tickets, asked for again when its link drops while a person uses it
+    /// ([`Self::asking_again`]).
+    tickets: Option<Arc<TicketCache>>,
+}
+
+impl RouteSet {
+    /// These routes, asking the platform again beside the redial of a link that dropped in use: a
+    /// held ticket reaches a paused machine's slot but never starts the machine.
+    pub(super) fn asking_again(mut self, tickets: Arc<TicketCache>) -> Self {
+        self.tickets = Some(tickets);
+        self
+    }
 }
 
 /// The routes one answer names: the relay slot, dialed by `relay`, then
@@ -120,7 +133,7 @@ pub(super) fn carrier_routes(
         routes.push(ssh.candidate());
         dialers.push(RouteDialer::Ssh(ssh));
     }
-    RouteSet { routes, dialers }
+    RouteSet { routes, dialers, tickets: None }
 }
 
 /// The carrier a session is on now, for the resume's log line.
@@ -295,7 +308,7 @@ pub(super) struct CarrierRoutes {
     /// drops that error and resumes on the carrier it had, so this is the only
     /// place it is seen ([`Self::reporting_discovery`]).
     discovery: Option<DiscoveryReport>,
-    /// The session's tickets, asked for again when its link drops in use ([`Self::asking_again`]).
+    /// [`RouteSet::asking_again`].
     tickets: Option<Arc<TicketCache>>,
 }
 
@@ -315,7 +328,7 @@ impl CarrierRoutes {
         session: SessionId,
         current: Arc<CurrentRoute>,
     ) -> Self {
-        let RouteSet { routes, dialers } = set;
+        let RouteSet { routes, dialers, tickets } = set;
         let groups =
             (0..routes.len()).map(|index| (index == selected).then(|| group.clone())).collect();
         let killed = vec![false; routes.len()];
@@ -331,15 +344,8 @@ impl CarrierRoutes {
             current,
             moved: Mutex::new(false),
             discovery: None,
-            tickets: None,
+            tickets,
         }
-    }
-
-    /// These routes, asking the platform again beside the redial of a link that dropped in use: a
-    /// held ticket reaches a paused machine's slot but never starts the machine.
-    pub(super) fn asking_again(mut self, tickets: Arc<TicketCache>) -> Self {
-        self.tickets = Some(tickets);
-        self
     }
 
     /// These routes, telling `report` of every next route they could not find.
