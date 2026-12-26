@@ -1,8 +1,7 @@
-// The sidebar search's buttons (the field's clear button, each result's section and row) are ui/Button
-// with `bare`: Base UI's button behind them, and the same element, classes and attributes a plain
-// <button> drew, so nothing looks or acts differently. Base UI sets tabindex="0" on a button by
-// default, which would put each result in WebKit's Tab order; a result is reached with the arrows
-// from the field, so it carries no tabindex, and the clear button keeps its -1.
+// The sidebar search's controls. Each result's section and row is a ui/DrivenRow option in a
+// ui/DrivenList listbox: the search field keeps the keyboard and the focus (its arrows move the
+// active result), a result stays out of the Tab order, and a press picks it without taking focus
+// from the field. The field's clear button is a ui/Button with `bare` and tabindex -1.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { installDom } from "./testDom";
@@ -23,18 +22,17 @@ const results = (page: Rendered) => [
   ...page.container.querySelectorAll<HTMLElement>("[data-sidebar-search-results] .sidebar-search-item"),
 ];
 
-test("each result is a plain button: its classes, role and marks, and no tabindex", async () => {
+test("each result is a ui/DrivenRow option in a ui/DrivenList listbox, out of the Tab order", async () => {
   page = await renderPage({ path: "/settings/general" });
   await changeValue(search(page), "font");
+  const list = page.container.querySelector<HTMLElement>("[data-sidebar-search-results]")!;
+  expect(list.getAttribute("role")).toBe("listbox");
+  expect(list.getAttribute("aria-label")).not.toBe("");
   const items = results(page);
   expect(items.length).toBeGreaterThan(1);
   for (const item of items) {
-    expect(item.tagName).toBe("BUTTON");
-    expect(item.getAttribute("type")).toBe("button");
-    expect(item.hasAttribute("tabindex")).toBe(false);
     expect(item.getAttribute("role")).toBe("option");
-    expect(item.hasAttribute("disabled")).toBe(false);
-    expect(item.hasAttribute("data-disabled")).toBe(false);
+    expect(item.getAttribute("tabindex")).toBe("-1");
     expect(["sidebar-search-item sidebar-search-section", "sidebar-search-item sidebar-search-row"]).toContain(
       item.className,
     );
@@ -45,10 +43,23 @@ test("each result is a plain button: its classes, role and marks, and no tabinde
     expect(section.hasAttribute("data-page-hit")).toBe(true);
     expect(section.querySelector(":scope > .sidebar-search-icon > svg.icon")).not.toBeNull();
   }
-  // One result is the active one, as before: aria-selected and data-active on the same button.
+  // One result is the active one, as before: aria-selected and data-active on the same row.
   const active = items.filter((item) => item.hasAttribute("data-active"));
   expect(active.length).toBe(1);
   expect(active[0]!.getAttribute("aria-selected")).toBe("true");
+});
+
+test("a press on a result keeps the field's focus", async () => {
+  page = await renderPage({ path: "/settings/general" });
+  await changeValue(search(page), "font");
+  search(page).focus();
+  const row = results(page)[1]!;
+  const press = new window.MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+  await act(async () => {
+    row.dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(search(page));
 });
 
 test("the pointer moving onto a result makes it the active one, and a click opens it", async () => {
