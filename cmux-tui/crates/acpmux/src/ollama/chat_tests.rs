@@ -80,13 +80,17 @@ fn a_refusal_is_told_in_plain_words() {
     );
 }
 
-/// A busy server is asked again without the person; one that refuses for good is asked once.
+/// A busy server is asked again without the person, within the request's bound; one that refuses
+/// for good is asked once.
 #[tokio::test]
 async fn a_busy_server_is_asked_again() {
     use std::io::{Read as _, Write as _};
-    for (statuses, asked, answered) in
-        [(&["503 Busy", "200 OK"][..], 2, true), (&["404 None"][..], 1, false)]
-    {
+    let short = Some(Duration::from_millis(400));
+    for (statuses, bound, answered) in [
+        (&["503 Busy", "200 OK"][..], None, true),
+        (&["503 Busy"][..], short, false),
+        (&["404 None"][..], None, false),
+    ] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -99,11 +103,15 @@ async fn a_busy_server_is_asked_again() {
                 )
                 .unwrap();
             }
-            statuses.len()
         });
         let route = Route::new(&Survey { base, ..survey(true) }, None, "small:1b");
-        let sent = route.post("/api/chat", &json!({}), None).unwrap().send().await;
+        let sent = route.post("/api/chat", &json!({}), bound).unwrap().send().await;
         assert_eq!(sent.is_ok(), answered);
-        assert_eq!(server.join().unwrap(), asked);
+        // Every answer was asked for; one more try would have found nobody there.
+        server.join().unwrap();
+        assert!(
+            !sent.is_err_and(|(_, said)| said.starts_with("No Ollama")),
+            "asked once too often"
+        );
     }
 }

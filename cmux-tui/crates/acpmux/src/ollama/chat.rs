@@ -3,7 +3,7 @@
 //! `OLLAMA_API_KEY` for a cloud model that server does not run.
 
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::store::{Message, ToolCall};
 use super::{CLOUD, SERVER_TIMEOUT, Survey, is_loopback};
@@ -69,15 +69,12 @@ impl Route {
         if is_loopback(&self.base) {
             client = client.no_proxy();
         }
-        if let Some(bound) = bound {
-            client = client.timeout(bound);
-        }
         let mut request =
             client.build().map_err(failed)?.post(format!("{}{path}", self.base)).json(body);
         if let Some(key) = &self.key {
             request = request.bearer_auth(key);
         }
-        Ok(Post { request, route: self.clone() })
+        Ok(Post { request, bound, route: self.clone() })
     }
 
     /// The model's thinking levels and context, as the server tells them now.
@@ -216,6 +213,8 @@ impl Route {
 
 struct Post {
     request: reqwest::RequestBuilder,
+    /// How long all of it may take: every try, the pauses between them and the answer's body.
+    bound: Option<Duration>,
     route: Route,
 }
 
@@ -223,9 +222,13 @@ impl Post {
     /// Asks again by itself while the server says it is busy, which ran nothing yet.
     async fn send(self) -> Result<reqwest::Response, Failure> {
         let mut waits = BUSY_WAITS.iter();
+        let ends = self.bound.map(|bound| Instant::now() + bound);
         loop {
             let again = self.request.try_clone();
-            let request = again.ok_or_else(|| (INTERNAL, UNSENT.to_owned()))?;
+            let mut request = again.ok_or_else(|| (INTERNAL, UNSENT.to_owned()))?;
+            if let Some(ends) = ends {
+                request = request.timeout(ends.saturating_duration_since(Instant::now()));
+            }
             let response = request
                 .send()
                 .await
@@ -234,11 +237,14 @@ impl Post {
             if response.status().is_success() {
                 return Ok(response);
             }
-            if matches!(status, 502 | 503)
-                && let Some(wait) = waits.next()
+            // Chats refused together do not all come back at once.
+            let wait =
+                waits.next().map(|wait| wait.mul_f64(1.0 + crate::peer_link::jitter() / 2.0));
+            if let Some(wait) = wait
+                && matches!(status, 502 | 503)
+                && ends.is_none_or(|ends| Instant::now() + wait < ends)
             {
-                // Chats refused together do not all come back at once.
-                tokio::time::sleep(wait.mul_f64(1.0 + crate::peer_link::jitter() / 2.0)).await;
+                tokio::time::sleep(wait).await;
                 continue;
             }
             let said = response.json::<Value>().await.unwrap_or_default();
