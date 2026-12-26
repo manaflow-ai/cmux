@@ -26,6 +26,8 @@ export type StartOptions = {
   wakeLimitMs?: number;
   /** The agent the driver installs at every wake (Control `agentBuild`). */
   agentBuild?: string;
+  agentBeside?: boolean;
+  onAgent?: ControlOpts["onAgent"];
   /** ControlOpts `olderClock` (the tests'). */
   olderClock?: ControlOpts["olderClock"];
   /** How long a spare is held for a chat about to move here (Control `spareHoldMs`). */
@@ -86,6 +88,8 @@ export async function start(o: StartOptions = {}) {
     linkWaitMs: o.linkWaitMs,
     wakeLimitMs: o.wakeLimitMs,
     agentBuild: o.agentBuild,
+    agentBeside: o.agentBeside,
+    onAgent: o.onAgent,
     olderClock: o.olderClock,
     spareHoldMs: o.spareHoldMs,
     spareClock: o.spareClock,

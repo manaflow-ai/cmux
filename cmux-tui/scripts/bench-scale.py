@@ -103,6 +103,23 @@ def must(resp, what):
 # ---------------------------------------------------------- process sampling
 
 
+_ORIG_CHECK_OUTPUT = subprocess.check_output
+_SYSTEM_BIN_DIRS = ("/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/")
+
+
+def _read_proc_raw(path, limit=16384):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def _ps_is_system():
+    resolved = shutil.which("ps")
+    return resolved is not None and resolved.startswith(_SYSTEM_BIN_DIRS)
+
+
 class LinuxProcs:
     clk = os.sysconf("SC_CLK_TCK")
     page = os.sysconf("SC_PAGE_SIZE")
@@ -110,46 +127,59 @@ class LinuxProcs:
     @staticmethod
     def children_map():
         kids = {}
-        for name in os.listdir("/proc"):
-            if not name.isdigit():
-                continue
-            try:
-                with open(f"/proc/{name}/stat", "rb") as f:
-                    data = f.read()
-            except OSError:
-                continue
-            rest = data[data.rfind(b")") + 2 :].split()
-            kids.setdefault(int(rest[1]), []).append(int(name))
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    data = _read_proc_raw(f"/proc/{name}/stat", 4096)
+                except OSError:
+                    continue
+                rparen = data.rfind(b")")
+                if rparen < 0:
+                    continue
+                rest = data[rparen + 2 :].split(None, 3)
+                if len(rest) >= 2:
+                    kids.setdefault(int(rest[1]), []).append(int(name))
         return kids
 
     def sample(self, pid, detail):
         out = {}
         try:
-            with open(f"/proc/{pid}/stat", "rb") as f:
-                data = f.read()
+            data = _read_proc_raw(f"/proc/{pid}/stat", 4096)
             rest = data[data.rfind(b")") + 2 :].split()
             out["cpu_s"] = (int(rest[11]) + int(rest[12])) / self.clk
             out["threads"] = int(rest[17])
             out["rss"] = int(rest[21]) * self.page
-            with open(f"/proc/{pid}/status") as f:
-                for line in f:
-                    if line.startswith("FDSize:"):
-                        out["fdsize"] = int(line.split()[1])
-            out["fds"] = len(os.listdir(f"/proc/{pid}/fd"))
+            status_raw = _read_proc_raw(f"/proc/{pid}/status", 16384)
+            fd_pos = status_raw.find(b"FDSize:")
+            if fd_pos >= 0:
+                line_end = status_raw.find(b"\n", fd_pos)
+                out["fdsize"] = int(status_raw[fd_pos + 7 : line_end if line_end >= 0 else None].strip())
+            with os.scandir(f"/proc/{pid}/fd") as fd_it:
+                out["fds"] = sum(1 for _ in fd_it)
             if detail:
-                with open(f"/proc/{pid}/smaps_rollup") as f:
-                    for line in f:
-                        if line.startswith("Pss:"):
-                            out["pss"] = int(line.split()[1]) * 1024
+                rollup_raw = _read_proc_raw(f"/proc/{pid}/smaps_rollup", 8192)
+                pss_pos = rollup_raw.find(b"\nPss:")
+                if pss_pos < 0 and rollup_raw.startswith(b"Pss:"):
+                    pss_pos = -1
+                if pss_pos >= 0:
+                    start = pss_pos + 5
+                    line_end = rollup_raw.find(b"\n", start)
+                    out["pss"] = int(rollup_raw[start : line_end if line_end >= 0 else None].split()[0]) * 1024
                 csw = 0
-                for tid in os.listdir(f"/proc/{pid}/task"):
-                    try:
-                        with open(f"/proc/{pid}/task/{tid}/status") as f:
-                            for line in f:
-                                if line.startswith(("voluntary_ctxt", "nonvoluntary_ctxt")):
-                                    csw += int(line.split()[1])
-                    except OSError:
-                        pass
+                with os.scandir(f"/proc/{pid}/task") as task_it:
+                    for tid_entry in task_it:
+                        try:
+                            t_raw = _read_proc_raw(f"/proc/{pid}/task/{tid_entry.name}/status", 16384)
+                            for key in (b"voluntary_ctxt_switches:", b"nonvoluntary_ctxt_switches:"):
+                                kpos = t_raw.find(key)
+                                if kpos >= 0:
+                                    kend = t_raw.find(b"\n", kpos + len(key))
+                                    csw += int(t_raw[kpos + len(key) : kend if kend >= 0 else None].strip())
+                        except (OSError, ValueError):
+                            pass
                 out["wakeups"] = csw
         except (OSError, ValueError, IndexError):
             return None
@@ -299,6 +329,26 @@ class MacProcs:
 
 
 def user_process_count():
+    if (
+        sys.platform.startswith("linux")
+        and subprocess.check_output is _ORIG_CHECK_OUTPUT
+        and _ps_is_system()
+    ):
+        uid = os.getuid()
+        count = 0
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    if not entry.name.isdigit():
+                        continue
+                    try:
+                        if entry.stat(follow_symlinks=False).st_uid == uid:
+                            count += 1
+                    except OSError:
+                        continue
+            return count
+        except OSError:
+            pass
     out = subprocess.check_output(["ps", "-U", str(os.getuid()), "-o", "pid="], text=True)
     return len(out.split())
 

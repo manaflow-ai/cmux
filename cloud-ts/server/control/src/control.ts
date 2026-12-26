@@ -18,7 +18,7 @@ import type {
   TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { TYPED_MS, newId } from "@cloud-ts/protocol";
+import { TYPED_MS, newId, PROTOCOL_VERSION } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
@@ -44,6 +44,8 @@ type Link = {
   typesOnce?: boolean;
   /** Which agent is on it (`hello.build`): the SHA-256 of its file. None from an agent of before it was said. */
   build?: string;
+  /** It makes room for a next agent by itself (`hello.makesRoom`) and speaks this plane's protocol. */
+  makesRoom?: boolean;
   /** Close the socket (a link gone silent). */
   close?(): void;
 };
@@ -246,6 +248,13 @@ export type ControlOpts = {
    * older one gets nothing on that agent's link while the install may still end it (`driverResume`).
    */
   agentBuild?: string;
+  /**
+   * The driver lays that agent beside a running one that makes room by itself (`hello.makesRoom`) and does not end it,
+   * unless it speaks another protocol. Such an agent is used like the current one.
+   */
+  agentBeside?: boolean;
+  /** Which agent a machine linked with, against the one the driver installs. No id: for a count. */
+  onAgent?: (what: { is: "current" | "older" | "refused"; makesRoom: boolean; waitedMs?: number }) => void;
   /** The clock an older agent's link is held back by (the tests'). */
   olderClock?: Pick<PoolClock, "after" | "now">;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
@@ -717,7 +726,7 @@ export class Control {
     if (!this.o.agentBuild) return this.o.driver.resume(m.providerId, boot, this.ownerOf(m), hooks);
     this.installing.set(m.id, { n: (this.installing.get(m.id)?.n ?? 0) + 1, since: this.olderClock.now() });
     const l = this.links.get(m.id);
-    if (l && l.build !== this.o.agentBuild) {
+    if (l && this.endsWithInstall(l)) {
       this.links.delete(m.id);
       this.holdOlder(m.id, l);
     }
@@ -732,6 +741,21 @@ export class Control {
         o.drop = this.olderClock.after(OLDER_AFTER_INSTALL_MS, () => this.useOlder(m.id, o.link));
       }
     }
+  }
+
+  private agentSeen(msg: Extract<FromMachine, { op: "hello" }>) {
+    if (!this.o.agentBuild || !this.o.onAgent) return;
+    const is = msg.build === this.o.agentBuild ? "current" : msg.refused && this.o.agentBuild.startsWith(msg.refused) ? "refused" : "older";
+    try {
+      this.o.onAgent({ is, makesRoom: msg.makesRoom === true, ...(typeof msg.nextWaitsMs === "number" ? { waitedMs: Math.round(msg.nextWaitsMs) } : {}) });
+    } catch (e) {
+      this.log(`onAgent threw: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** Whether an install ends the agent on this link. */
+  private endsWithInstall(l: Link): boolean {
+    return this.o.agentBuild !== undefined && l.build !== this.o.agentBuild && !(this.o.agentBeside && l.makesRoom);
   }
 
   private holdOlder(machineId: string, link: Link, hello?: Extract<FromMachine, { op: "hello" }>) {
@@ -1537,7 +1561,9 @@ export class Control {
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
         link.build = msg.build;
-        if (this.o.agentBuild && msg.build !== this.o.agentBuild && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
+        link.makesRoom = msg.makesRoom === true && msg.version === PROTOCOL_VERSION;
+        this.agentSeen(msg);
+        if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
         this.dropOlder(machineId);
         this.linkUp(machineId, link, msg);
         return;
@@ -1699,9 +1725,10 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string, makesRoom = false) {
     link.warm = warm;
     link.build = build;
+    link.makesRoom = makesRoom;
     link.takesOnce = takesOnce;
     link.typesOnce = typesOnce;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
