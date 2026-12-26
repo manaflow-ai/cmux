@@ -22,7 +22,7 @@ import { isDeniedPath, pathName } from "./paths";
 import { useReplyFolders } from "./replyFolders";
 import { LinkHoverCard } from "./LinkHoverCard";
 import { githubItemRef } from "./pullRequestCardModel";
-import { useHoverCard } from "./useHoverCard";
+import { useLinkHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
 import { githubRefLabel, githubRefTitle } from "./linkChipsModel";
@@ -166,7 +166,7 @@ export function UrlChip({
     <img className="cv-chip__icon cv-chip__favicon" src={site.icon} alt="" width={14} height={14} />
   ) : undefined;
   const cardMark = mark ?? favicon ?? <Globe size={16} className="cv-chip__icon" />;
-  const hover = useHoverCard();
+  const hover = useLinkHoverCard();
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   // A pull request or an issue gets the card (Leo 2026-11-08). Its mark keeps the link's colour,
   // as any link does: no state colour that turned it purple once a hover read the pull request

@@ -26,7 +26,7 @@ import { useT } from "../i18n";
 import { useSessionHover } from "../started/useSessionHover";
 import { SessionHoverContext } from "../started/sessionHoverCardModel";
 import { chatUnderHoverCard, hoverCardGlass } from "../chatUnderGlass";
-import { useHoverCard, type HoverCard } from "./useHoverCard";
+import { useLinkHoverCard, type HoverCard } from "./useHoverCard";
 import { CMUX_LINK_ICONS, useCmuxLink, type CmuxLinkInfo } from "./cmuxLinkResolve";
 import { useKindWord } from "./cmuxLinkKindWord";
 import { namesChat, type CmuxLinkTarget } from "../conversation/cmuxLinks";
@@ -194,7 +194,7 @@ function ChatLinkChip({
   const hoverStore = useContext(SessionHoverContext)?.store;
   const readListed = () => Boolean(hoverStore && info.sessionId && hoverStore.get(info.sessionId));
   const listed = useSyncExternalStore(hoverStore?.subscribe ?? noStore, readListed, readListed);
-  const peer = useHoverCard();
+  const peer = useLinkHoverCard();
   const trigger = listed ? sessionTrigger : peer.trigger;
   // The list naming the chat later swaps the link card for its session card: the link card's open
   // state goes with it, so the chat leaving the list again does not bring it back unasked.
@@ -247,7 +247,7 @@ function PlaceLinkChip({
   look: CmuxLinkLook;
   label?: ReactNode;
 }) {
-  const hover = useHoverCard();
+  const hover = useLinkHoverCard();
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   return (
     <>
@@ -285,9 +285,10 @@ function LinkCard({
   const line = usePlaceLine(info);
   return (
     <AnchoredCard
-      anchor={hover.open ? anchor : null}
+      // The one link card motion (LinkHoverCard.tsx, linkCard.css): it fades in and out where it is.
+      anchor={anchor}
+      open={hover.open && anchor !== null}
       className="ui-glass ui-glass-floats cv-link-preview cv-cmux-link-card"
-      instant
       interactive
       hoverBridgeId={hover.card["data-cmux-hover-bridge"]}
       under={chatUnderHoverCard}

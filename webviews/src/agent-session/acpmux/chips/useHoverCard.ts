@@ -5,7 +5,7 @@
 // touchpad scroll puts the card away at once, and a link sliding under a still pointer opens
 // nothing until the pointer moves on it (ui/scrollHover.ts).
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
-import { HOVER_INTENT, HoverBridge, type Point } from "../../../ui/hoverIntent";
+import { HOVER_INTENT, HoverBridge, LINK_CARD_DWELL, type Point } from "../../../ui/hoverIntent";
 import {
   movedFrom,
   onWheel,
@@ -62,6 +62,12 @@ function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => vo
     document.removeEventListener("pointerout", onOut, true);
     view?.removeEventListener("blur", end);
   };
+}
+
+/// Every link's card (LinkHoverCard.tsx, a cmux link's card): one hover path, which waits the link
+/// card dwell (`LINK_CARD_DWELL`, the tooltip delay) instead of the rows' Chrome delay.
+export function useLinkHoverCard() {
+  return useHoverCard(LINK_CARD_DWELL);
 }
 
 /// `dwell`: the pointer rest before it opens (the hover-card dwell; an icon-only control whose

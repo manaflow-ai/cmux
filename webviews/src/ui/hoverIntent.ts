@@ -34,6 +34,16 @@ export const HOVER_INTENT = {
 /** Pointer rest before an inline media preview starts. Kept separate from the native parity map. */
 export const MEDIA_PREVIEW_DWELL = 250;
 
+/**
+ * Pointer rest before a link's hover card shows (a reply's web, pull request, issue or commit link, a
+ * cmux link; chips/useHoverCard.ts `useLinkHoverCard`): the tooltip delay, not the rows' and tabs'
+ * Chrome delay (`cardDwell`). A link is read where it sits in a sentence, so its card answers a
+ * deliberate rest as fast as a tooltip does (Leo, 2026-11-01: "i need these hover previews to
+ * appear a hell of a lot faster than they do now"; Leo, 2026-12-16: \"help! our hover previews for links and such are slower + dont have animation\").
+ * Kept out of the native parity map, as `MEDIA_PREVIEW_DWELL` is.
+ */
+export const LINK_CARD_DWELL: number = HOVER_INTENT.tooltipDelay;
+
 /** The timers the intent runs on; tests pass a fake one. */
 export interface HoverClock {
   set(run: () => void, ms: number): unknown;

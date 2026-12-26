@@ -7,12 +7,13 @@
 // (linkDisplay.ts), sits under its title when it says more than the host already does; a pull
 // request has no address line, and adds its author, checks and files (PullRequestCard.tsx). Tight
 // spacing, no dividers, on the liquid glass (.ui-glass; styles.css .cv-link-preview; Leo
-// 2026-10-21: "the styling/layout/spacing could be a bit better"). It shows in the frame it opens
-// in, with no fade and no rise (`instant`; Leo 2026-11-06: "it plays this really laggy, slow
-// animation for the GitHub ones"): its in-place blur over the chat (chatUnderGlass.ts) follows the
-// card's rect, so a 2 px rise rewrote the transcript's blur filter on every frame of the fade, and
-// the display compositor redrew the whole filtered transcript each time. It leaves with the
-// tooltip's short fade, which moves nothing. A menu opens on the click with no fade either.
+// 2026-10-21: "the styling/layout/spacing could be a bit better"). It opens after the link card
+// dwell (useLinkHoverCard, the tooltip delay) and fades in and out, opacity only (linkCard.css;
+// Leo, 2026-12-16: "help! our hover previews for links and such are slower + dont have animation"). Nothing
+// moves: a 2 px rise rewrote the transcript's blur filter on every frame (Leo 2026-11-06: "it plays
+// this really laggy, slow animation for the GitHub ones"), while the blur follows only the card's
+// rect, never its opacity (glass/seeThroughBlur.ts). It keeps its anchor while it fades out, so it
+// fades where it was. A menu opens on the click with no fade.
 // A pull request's head also has a quiet Review left of Open (review from link, prReview.ts): a side
 // chat reviews it in its own worktree and leaves drafts in the diff viewer for the person to post.
 // Open keeps its place at the row's end.
@@ -127,14 +128,14 @@ export function LinkHoverCard({
   return (
     <AnchoredCard
       id={id}
-      anchor={hover.open ? anchor : null}
+      anchor={anchor}
+      open={hover.open && anchor !== null}
       className={
         pullRequest
           ? "ui-glass ui-glass-floats cv-link-preview acpmux-pr-card"
           : "ui-glass ui-glass-floats cv-link-preview"
       }
       side={side}
-      instant
       interactive
       hoverBridgeId={hover.card["data-cmux-hover-bridge"]}
       under={chatUnderHoverCard}
