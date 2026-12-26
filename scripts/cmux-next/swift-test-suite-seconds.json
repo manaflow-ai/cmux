@@ -6,7 +6,7 @@
  "CmuxNextAgentPaneTests.AgentPaneTransportCloseTests": 60,
  "CmuxNextAgentPaneTests.AgentPaneVideoInfoTests": 30,
  "CmuxNextAppTests.CloudFileRoutingTests": 16,
- "CmuxNextAppTests.CloudKeychainDeadlineTests": 10,
+ "CmuxNextDaemonServiceTests.CloudKeychainDeadlineTests": 10,
  "CmuxNextAppTests.ForkPlacementOpeningTests": 22,
  "CmuxNextAppTests.GooeyTabsSettingTests": 20,
  "CmuxNextAppTests.HiddenPageHibernationTests": 32,
