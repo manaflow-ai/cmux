@@ -135,6 +135,24 @@ export function selectionCandidate(doc: Document): SelectionCandidate | undefine
   return { text, source: { messageId: rowIdOf(targetRow), startOffset, endOffset }, rect: unionOf(rects) };
 }
 
+/** WebKit accessibility click-through can deliver a triple click without creating its native
+ * paragraph selection. Keep the interaction equivalent to a real triple click for transcript
+ * text, so the annotation toolbar still appears on that selected paragraph. */
+export function selectTripleClickTarget(doc: Document, target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const row = target.closest(ANNOTATABLE_ROW);
+  if (!row || target.closest(EXCLUDED) || target.closest(SKIPPED)) return false;
+  if (!target.textContent?.trim()) return false;
+  const selection = doc.getSelection();
+  if (!selection || !selection.isCollapsed) return false;
+  const range = doc.createRange();
+  range.selectNodeContents(target);
+  if (!visibleRects(range).length) return false;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
 /** The mounted row an annotation's text is in, or null while the transcript has not drawn it. */
 export function rowOf(doc: Document, messageId: string): HTMLElement | null {
   for (const row of doc.querySelectorAll<HTMLElement>(ANNOTATABLE_ROW)) if (rowIdOf(row) === messageId) return row;
