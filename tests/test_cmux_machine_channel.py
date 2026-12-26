@@ -1671,21 +1671,13 @@ class CloudMachineRolloutStep(unittest.TestCase):
                              capture_output=True, text=True)
         return run.returncode, out, run.stderr
 
-    def ring_build(self, customer, internal):
-        """The build at both shares, published a minute ago: too young for the timed step."""
-        path = self.build(pct=customer, published_ago=60)
-        value = json.loads(path.read_bytes())
-        value["rollout"]["rings"] = {"internal": {"pct": internal}}
-        path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
-        return path
-
     def counted(self, internal, customer=0, **over):
         return {"commit": self.BUILD, "updated": internal + customer, "update_failed": 0,
                 "rings": {"internal": {"updated": internal, "update_failed": 0},
                           "customer": {"updated": customer, "update_failed": 0}}} | over
 
     def test_a_person_takes_a_named_build_straight_to_a_share(self):
-        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.ring_build(0, 10, published_ago=60)))
         for n, (to, inventory, want) in enumerate((
                 ("internal-100", self.counted(1), {"pct": 0, "rings": {"internal": {"pct": 100}}}),
                 ("customer-50", self.counted(20), {"pct": 50, "rings": {"internal": {"pct": 100}}}),
@@ -1697,7 +1689,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
             self.assertEqual((value["commit"], value["rollout"]), (self.BUILD, want))
 
     def test_a_share_asked_for_by_hand_passes_no_other_check(self):
-        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.ring_build(0, 10, published_ago=60)))
         failed = {"internal": {"updated": 20, "update_failed": 1}, "customer": {"updated": 0, "update_failed": 0}}
         for to, inventory, commit, message in (
                 ("internal-100", self.counted(20), "b" * 40, "the channel names " + "a" * 40),
@@ -1717,7 +1709,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
                 self.assertFalse(out.exists())
 
     def test_customers_move_by_hand_only_on_twenty_updated_machines(self):
-        self.assert_ok(self.point(self.ring_build(0, 100)))
+        self.assert_ok(self.point(self.ring_build(0, 100, published_ago=60)))
         code, out, err = self.step_to("customer-50", self.counted(19))
         self.assertEqual((code, out.exists()), (1, False))
         self.assertIn("19 of the 20 internal", err)
@@ -1823,7 +1815,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertIn("every machine", err)
 
     def test_the_customer_ring_holds_on_any_ring_failing_or_too_few_machines(self):
-        self.assert_ok(self.point(self.ring_build(0, 100)))
+        self.assert_ok(self.point(self.ring_build(0, 100, published_ago=60)))
         for inventory, flags, message in (
                 (self.rings(internal=(3, 1)), {}, "1 update-failed"),
                 (self.rings(customer=(0, 2)), {}, "2 update-failed"),
@@ -1946,7 +1938,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
     def test_turning_the_ring_off_lets_the_next_build_reach_every_machine(self):
         """Rollback: with the variables unset the next build signs no rollout field; it replaces a ringed file at
         0% customer, and every machine, ours and customers', reads 100%."""
-        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.ring_build(0, 10, published_ago=60)))
         self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
                                              pct=None), run_id="70"))
         value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
