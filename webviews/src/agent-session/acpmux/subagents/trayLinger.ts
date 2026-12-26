@@ -30,13 +30,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trayItemKey, type TrayItem } from "./runningTray";
 
-/// How long a finished line stays in the hat, counting only seen, unheld time: three minutes (two
-/// before Leo's 2026-11-08 ask).
+/// How long a finished subagent, session or turn stays in the hat, counting only seen, unheld time:
+/// three minutes (two before Leo's 2026-11-08 ask).
 export const TRAY_LINGER_MS = 180_000;
+/// How long a finished background command stays in the hat, counting only seen, unheld time: 20 s
+/// (Leo, 2026-12-17: "if a bg task is done should it dissipate faster than it does now? on the
+/// composer hat.").
+export const TRAY_COMMAND_LINGER_MS = 20_000;
 /// After a look ends (pointer or focus leaves, or the hat folds), nothing goes for at least this long.
 export const TRAY_LOOK_COOLDOWN_MS = 30_000;
+/// After a look ends on a finished background command, it stays at least this long.
+export const TRAY_COMMAND_LOOK_COOLDOWN_MS = 10_000;
 /// Lines due within this long of the first one due leave with it, in one change.
 export const TRAY_LEAVE_TOGETHER_MS = 20_000;
+/// Finished background commands due within this window leave together, without sweeping a command
+/// that just ended.
+export const TRAY_COMMAND_LEAVE_TOGETHER_MS = 5_000;
+
+const isCommandKey = (key: string) => key.startsWith("command:");
 
 export type LingerCandidate = { readonly key: string; readonly endedAt?: number };
 
@@ -97,9 +108,11 @@ export function stepLinger(
   },
 ): LingerStep {
   const { live, ended, hold, now } = input;
-  const grace = input.grace ?? TRAY_LINGER_MS;
-  const cooldown = input.cooldown ?? TRAY_LOOK_COOLDOWN_MS;
-  const together = input.together ?? TRAY_LEAVE_TOGETHER_MS;
+  const graceFor = (key: string) => input.grace ?? (isCommandKey(key) ? TRAY_COMMAND_LINGER_MS : TRAY_LINGER_MS);
+  const cooldownFor = (key: string) =>
+    input.cooldown ?? (isCommandKey(key) ? TRAY_COMMAND_LOOK_COOLDOWN_MS : TRAY_LOOK_COOLDOWN_MS);
+  const togetherFor = (key: string) =>
+    input.together ?? (isCommandKey(key) ? TRAY_COMMAND_LEAVE_TOGETHER_MS : TRAY_LEAVE_TOGETHER_MS);
   const paused = hold || input.seen === false;
   if (paused && state.pausedSince === undefined) state.pausedSince = now;
   else if (!paused && state.pausedSince !== undefined) {
@@ -126,7 +139,8 @@ export function stepLinger(
     if (state.expired.has(key)) continue;
     let record = state.lingering.get(key);
     if (!record) {
-      const watched = state.seenLive.has(key) || (endedAt !== undefined && now - endedAt < grace);
+      const itemGrace = graceFor(key);
+      const watched = state.seenLive.has(key) || (endedAt !== undefined && now - endedAt < itemGrace);
       if (!watched) {
         state.expired.add(key);
         continue;
@@ -134,19 +148,19 @@ export function stepLinger(
       // An end stamped after now (another clock) counts from now. One seen running counts from its
       // arrival: earlier time was not visible to the person.
       const end = Math.min(endedAt ?? now, now);
-      record = { due: active + grace - (state.seenLive.has(key) ? 0 : now - end), end };
+      record = { due: active + itemGrace - (state.seenLive.has(key) ? 0 : now - end), end };
       state.lingering.set(key, record);
       state.ends.set(key, end);
     }
-    if (looked) record.due = Math.max(record.due, active + cooldown);
+    if (looked) record.due = Math.max(record.due, active + cooldownFor(key));
     shown.push({ key, record });
   }
-  // When one is due, every line due within `together` leaves with it.
+  // When one is due, every line due within its `together` window leaves with it.
   const dueNow = shown.some(({ record }) => record.due <= active);
   const kept = new Map<string, number>();
   let next: number | undefined;
   for (const { key, record } of shown) {
-    if (record.due <= active || (dueNow && record.due - active <= together)) {
+    if (record.due <= active || (dueNow && record.due - active <= togetherFor(key))) {
       state.lingering.delete(key);
       state.expired.add(key);
       continue;
@@ -197,14 +211,7 @@ export function useTrayLinger(
   live: readonly string[],
   ended: readonly LingerCandidate[],
   hold: boolean,
-  {
-    grace = TRAY_LINGER_MS,
-    cooldown = TRAY_LOOK_COOLDOWN_MS,
-    together = TRAY_LEAVE_TOGETHER_MS,
-    seen = true,
-    offsetMs = 0,
-    clock: localClock = Date.now,
-  }: LingerOptions = {},
+  { grace, cooldown, together, seen = true, offsetMs = 0, clock: localClock = Date.now }: LingerOptions = {},
 ): Lingering {
   const clock = useCallback(() => localClock() - offsetMs, [localClock, offsetMs]);
   const state = useRef<{ chat: string | undefined; linger: Linger; shown: Lingering }>(undefined);

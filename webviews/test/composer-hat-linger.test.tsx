@@ -286,6 +286,31 @@ describe("composer hat: review follow-ups", () => {
     }
   });
 
+  test("useTrayLinger app defaults expire finished background commands at 20 s while keeping finished subagents", async () => {
+    let nowMs = 1_000_000;
+    let kept: ReadonlyMap<string, number> = new Map();
+    function Probe({ live, ended }: { live: readonly string[]; ended: readonly { key: string; endedAt?: number }[] }) {
+      kept = useTrayLinger("chat-cmd-ttl", live, ended, false, { seen: true, clock: () => nowMs }).kept;
+      return null;
+    }
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(Probe, { live: ["command:c1", "agent:a1"], ended: [] })));
+      await act(async () =>
+        root.render(createElement(Probe, { live: [], ended: [{ key: "command:c1" }, { key: "agent:a1" }] })),
+      );
+      expect([...kept.keys()]).toEqual(["command:c1", "agent:a1"]);
+      nowMs += 20_000;
+      await act(async () =>
+        root.render(createElement(Probe, { live: [], ended: [{ key: "command:c1" }, { key: "agent:a1" }] })),
+      );
+      expect([...kept.keys()]).toEqual(["agent:a1"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   test("F3: the gallery stage stamps a command's end when it finishes, not when the stage mounted", async () => {
     motion(false);
     const realNow = Date.now;
