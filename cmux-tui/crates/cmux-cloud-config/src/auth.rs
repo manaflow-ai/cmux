@@ -403,6 +403,46 @@ pub fn team_rows(
         .collect()
 }
 
+/// Who is signed in, and how many sign-outs finished before: a sign-out followed by a sign-in of the
+/// same person is a change here, though the account reads the same before and after.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountMoment {
+    /// The person and the team as the app keys them; none signed out.
+    pub account: Option<String>,
+    pub sign_outs: u64,
+}
+
+/// What the app does when the account it follows changed: end the old sign-in first, then begin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSteps {
+    pub ends: bool,
+    pub begins: bool,
+    /// `begins` for another account with no sign-out between.
+    pub switched: bool,
+}
+
+/// The steps from `before` (none: the app just started following) to `now`. The app sees only the
+/// latest account: while it works on a slow sign-in, a sign-out and a sign-in of the same person
+/// leave the same account, and without the count the old sign-in would never be ended, so Cloud
+/// stayed signed out until the app started again (cmux#82252).
+pub fn account_steps(before: Option<&AccountMoment>, now: &AccountMoment) -> AccountSteps {
+    let was_in = before.filter(|b| b.account.is_some());
+    if now.account.is_none() {
+        return AccountSteps {
+            ends: before.is_none() || was_in.is_some(),
+            ..AccountSteps::default()
+        };
+    }
+    let missed_sign_out = was_in.is_some_and(|b| b.sign_outs != now.sign_outs);
+    AccountSteps {
+        ends: missed_sign_out,
+        begins: true,
+        switched: !missed_sign_out && was_in.is_some_and(|b| b.account != now.account),
+    }
+}
+
 /// The build facts [`launch_sign_in`] reads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
