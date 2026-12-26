@@ -183,6 +183,21 @@ const POLL_LIMIT = 1200;
 /// state (the bridge keeps it under a backup ref), as the refusal's words say.
 const conflicted = new Set<string>();
 
+/// Shows `sessionId` in the pane and tells the app, whose tab is that chat's from then on. Without the second half the
+/// tab stayed the empty Cloud chat's after a move that did not happen: its name, its cloud, and it again on reopening.
+export async function cloudV2ShowChat(
+  client: { select(sessionId: string): Promise<string | undefined> } | null | undefined,
+  sessionId: string,
+  persist: (sessionId: string) => Promise<unknown>,
+): Promise<void> {
+  try {
+    const shown = await client?.select(sessionId);
+    if (shown) await persist(shown);
+  } catch {
+    // The chat did not open: the pane says so itself, and the tab stays as it is.
+  }
+}
+
 /// What is said for a move that did not happen and gave no reason: the row's own title for it.
 const notMoved = () => translate("place.move.failed");
 

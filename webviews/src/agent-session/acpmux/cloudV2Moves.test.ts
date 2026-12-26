@@ -12,6 +12,7 @@ import {
   type CloudV2Meta,
   type CloudV2MovePort,
   cloudV2SetPolicy,
+  cloudV2ShowChat,
 } from "./cloudV2Moves";
 
 /// A pane on `chat`, whose bridge answers each option set from `answers` (a status asked past the list: the last).
@@ -477,4 +478,20 @@ test("an ask the bridge answers as already over is the move's end: nothing is re
   expect(await cloudV2Offload("move", p.port)).toBe(true);
   expect(p.reads()).toBe(0);
   expect(notices).toEqual(["no local chat to move"]);
+});
+
+test("the chat shown again is the tab's chat too, once it opened", async () => {
+  const kept: string[] = [];
+  const persist = async (sessionId: string) => void kept.push(sessionId);
+  let open: (sessionId: string | undefined) => void = () => undefined;
+  const showing = cloudV2ShowChat({ select: () => new Promise((resolve) => (open = resolve)) }, "local-1", persist);
+  expect(kept).toEqual([]);
+  open("local-1");
+  await showing;
+  expect(kept).toEqual(["local-1"]);
+  // The person went elsewhere meanwhile, or it did not open: the tab stays as it is.
+  await cloudV2ShowChat({ select: async () => undefined }, "local-1", persist);
+  await cloudV2ShowChat({ select: () => Promise.reject(new Error("gone")) }, "local-1", persist);
+  await cloudV2ShowChat(undefined, "local-1", persist);
+  expect(kept).toEqual(["local-1"]);
 });
