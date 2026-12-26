@@ -28,6 +28,9 @@ const ALLOWED: &[&str] = &[
     "CLAUDE_CODE_MESSAGING_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CMUX_BYO_API_KEY",
+    // The team's model key, which a Cloud image's shell sets aside for its `claude` launcher; the
+    // launcher reads it when it starts (web/services/vms/images/devbox/agent-auth.sh).
+    "CMUX_CLAUDE_TEAM_API_KEY",
     "CODEX_API_KEY",
     // Codex's ChatGPT-plan logins: acpmux's machine auth (cli/machine_auth.rs) and its credentialed
     // spawns (agent_credentials.rs) read them, like CODEX_API_KEY. A daemon a `cmux` child starts
