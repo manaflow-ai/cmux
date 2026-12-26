@@ -156,8 +156,9 @@ struct ChatPickerMenu: View, Equatable {
         }
     }
 
-    /// The chat's own provider: its logo with a check (a submenu row has no checkmark of its own
-    /// on iOS), the model in force under its name, and its models inside, that one checked.
+    /// The chat's own provider: its plain logo, the model in force under its name, and its models
+    /// inside, that one checked. No check drawn beside the logo (Aziz, 2026-12-21: not the system's
+    /// checkmark); the selection is the first row's own checkmark (`currentModelRow`).
     private var ownProviderMenu: some View {
         // Named as the row it is when another chat's agent ("Claude Code", not "Claude").
         let title = AgentPickerList.title(family: model.family) ?? model.harnessName
@@ -169,11 +170,7 @@ struct ChatPickerMenu: View, Equatable {
                 Text(title)
                 if let name = model.currentModelName ?? model.currentModelID { Text(name) }
             } icon: {
-                if let mark = AgentPickerList.mark(model.family, dark: model.dark, checked: true) {
-                    mark
-                } else {
-                    Image(systemName: "checkmark")
-                }
+                if let mark = AgentPickerList.mark(model.family, dark: model.dark) { mark }
             }
         }
         .menuOrder(.fixed)
