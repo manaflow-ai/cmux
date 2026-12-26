@@ -1,5 +1,5 @@
 //! Who a circuit to the hub carrier may come from: this person's other live machines, per the
-//! platform's Register answer, asked again when an unlisted key arrives (`HubCarrier::admits`).
+//! platform's Register answer, asked for again as each circuit arrives (`HubCarrier::admits`).
 
 use std::time::SystemTime;
 
@@ -12,6 +12,10 @@ const PEER_REFRESH_EVERY: Duration = Duration::from_secs(5);
 /// The longest such an ask is waited for (capped at half the handshake's own bound).
 // timeout: capped at half the handshake's own bound; past it the circuit is refused as before the refresh.
 const PEER_REFRESH_WAIT: Duration = Duration::from_secs(5);
+/// The longest a listed key's circuit waits for a new answer before the last one decides.
+// timeout: under a direct dialer's whole handshake bound (`direct::HANDSHAKE_BOUND`, 2 s), so a slow platform does not push every direct circuit to the relay.
+const LISTED_WAIT: Duration = Duration::from_millis(1_500);
+
 /// When the platform was asked for an answer: before the ask, so a removal it does not show
 /// happened later. By both clocks, as the monotonic one stands still while a Mac sleeps.
 #[derive(Clone, Copy, Debug)]
@@ -74,26 +78,41 @@ impl Allowed {
 }
 
 impl HubCarrier {
-    /// The answer that lets a circuit from `key` in, or None: the last one, or when that does
-    /// not list the key, one asked for now (at most once per [`PEER_REFRESH_EVERY`]).
+    /// The answer that lets a circuit from `key` in, or None. The platform is asked now. While
+    /// it does not answer, its last answer decides, at most [`Timings::lapse`] old. A key that
+    /// answer does not list asks at most once per [`PEER_REFRESH_EVERY`], and is refused
+    /// between.
     pub(super) async fn admits(&self, key: &[u8; 32]) -> Option<Asked> {
-        if !self.allowed.held().keys.contains(key) {
-            let wait = PEER_REFRESH_WAIT.min(self.timings.handshake / 2);
-            // timeout: `wait`, above; the circuit is refused then.
-            if tokio::time::timeout(wait, self.refresh_peers()).await.is_err() {
-                tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
-            }
+        let came = Asked::now();
+        let listed = self.allowed.held().keys.contains(key);
+        let wait = if listed { LISTED_WAIT } else { PEER_REFRESH_WAIT };
+        let wait = wait.min(self.timings.handshake / 2);
+        // timeout: `wait`, above; the last answer decides then.
+        if tokio::time::timeout(wait, self.ask_since(came, listed)).await.is_err() {
+            tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
         }
         let held = self.allowed.held();
-        held.asked.filter(|_| held.keys.contains(key))
+        let asked = held.asked.filter(|_| held.keys.contains(key))?;
+        let new = !came.after(&asked);
+        (new || self.lapse().is_none_or(|lapse| asked.age() <= lapse)).then_some(asked)
     }
 
-    async fn refresh_peers(&self) {
-        let mut last = self.peer_refresh.lock().await;
-        if last.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY) {
+    /// Ask the platform for this machine's peers, unless an answer asked for since `came` is
+    /// held: circuits that arrive together share one ask.
+    async fn ask_since(&self, came: Asked, listed: bool) {
+        // A pausing machine makes no call (`pause_quiet.rs`).
+        if crate::pause_quiet::quiet() {
             return;
         }
-        *last = Some(Instant::now());
+        let mut last = self.peer_refresh.lock().await;
+        if self.allowed.held().asked.is_some_and(|asked| !came.after(&asked))
+            || (!listed && last.is_some_and(|at| at.elapsed() < PEER_REFRESH_EVERY))
+        {
+            return;
+        }
+        if !listed {
+            *last = Some(Instant::now());
+        }
         self.ask().await;
     }
 
@@ -120,13 +139,13 @@ impl HubCarrier {
         }
     }
 
-    /// How old the platform's last answer may be while it holds a circuit open; None when any age
-    /// does ([`Self::keep_through_outages`]).
+    /// How old the platform's last answer may be while it stands in for a new one; None when any
+    /// age does ([`Self::keep_through_outages`]).
     pub(super) fn lapse(&self) -> Option<Duration> {
         (!self.outages_kept.load(Ordering::SeqCst)).then_some(self.timings.lapse)
     }
 
-    /// With `on`, a time the platform does not answer ends no circuit of a machine
+    /// With `on`, a time the platform does not answer ends and refuses no circuit of a machine
     /// its last answer listed, however long: for a machine nobody sits at, whose circuits are
     /// the only way to it. A removal the platform does answer with counts as everywhere.
     pub fn keep_through_outages(&self, on: bool) {
