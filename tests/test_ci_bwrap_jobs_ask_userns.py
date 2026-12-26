@@ -42,6 +42,7 @@ VM_JOBS = {
     "screen-share-drop-gate.yml#drop-gate": "tc netem in a network namespace",
     "cmux-tui.yml#test": "bwrap, and a build that takes 40 min on cmux-need-l and 21 to 25 here: its limit is 90",
     "backend.yml#test": FALLBACK,
+    "cmux-tui-sdks.yml#code-mode": FALLBACK,
     "ci-web.yml#web-db-migrations": FALLBACK,
     "cloud-vm-guest-install.yml#guest-install": FALLBACK,
     "cmux-next-base-autofix.yml#package-dump": FALLBACK,
@@ -49,6 +50,8 @@ VM_JOBS = {
     "release-rails.yml#rails": FALLBACK,
     "web-validation.yml#database": FALLBACK,
 }
+# The overflow runner allows user namespaces; the owned route after it asks for a VM that does.
+OVERFLOWS = re.compile(r"\|\| vars\.CI_OVERFLOW_LINUX \|\| fromJSON\('\[\"cmux-linux\",\"cmux-has-netem\"\]'\) }}$")
 BWRAP = re.compile(r"(^|[\s;&|(`$])bwrap\s")
 
 
@@ -72,7 +75,7 @@ def violations(directory: Path) -> list[str]:
                 text = " ".join(cell)
                 # A label list is one cell; a string runs-on is one expression whose literal branches are the routes.
                 labels, _ = workflow_jobs.runs_on_values({"runs-on": text}, name, tree)
-                if OWNED in labels:
+                if OWNED in labels and not OVERFLOWS.search(text):
                     out.append(f"{name}#{job_id}")
                     break
     return out
@@ -117,14 +120,19 @@ class BwrapJobsAskUserns(unittest.TestCase):
                 "  shared:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                 "fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}\n"
                 "    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
+                "  overflows:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                "vars.CI_OVERFLOW_LINUX || fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}\n"
+                "    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
+                "  overflows_to_any:\n    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}\n"
+                "    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
                 "  vm:\n    runs-on: cmux-has-netem\n    steps:\n      - run: bwrap --unshare-all --ro-bind / / true\n"
                 "  matrix:\n    strategy:\n      matrix:\n        include:\n          - runner: cmux-linux\n"
                 "    runs-on: ${{ matrix.runner }}\n    steps:\n      - run: |\n          set -e\n"
                 "          bwrap --ro-bind / / true\n"
                 "  nobwrap:\n    runs-on: cmux-linux\n    steps:\n      - run: sudo apt-get install -y bubblewrap\n",
                 encoding="utf-8")
-            self.assertEqual(violations(root), ["a.yml#bare", "a.yml#shared", "a.yml#matrix"])
-            self.assertEqual(vm_jobs(root), {"a.yml#shared", "a.yml#vm"})
+            self.assertEqual(violations(root), ["a.yml#bare", "a.yml#shared", "a.yml#overflows_to_any", "a.yml#matrix"])
+            self.assertEqual(vm_jobs(root), {"a.yml#shared", "a.yml#overflows", "a.yml#vm"})
 
 
 if __name__ == "__main__":
