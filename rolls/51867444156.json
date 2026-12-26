@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51867444156",
+  "recorded_at": "2026-12-26T00:09:45Z",
+  "reason": "cmux-tui 65e2cdbdfdba changes the image's cmux-tui (pinned 62df26c0c56e)",
+  "dry_run": false,
+  "cmux_tui": "65e2cdbdfdbab1be6a9a8bcb1173d9117ecf3f4f",
+  "fixes": [
+    {
+      "sha": "906921c0da2c1df10a2eb2a5aef01e5671b9850c",
+      "mergedAt": "2026-12-25T15:34:51-08:00",
+      "subject": "acpmux: the sandbox hides files by the start of their name (#89297)"
+    },
+    {
+      "sha": "d89dbb267d9c7db3b9b9787fa3d45816b6df71f5",
+      "mergedAt": "2026-12-25T23:27:38Z",
+      "subject": "perf(cmux-window-rules): zero-alloc URL/page match & approval scanner, O(N) closed dedup & tab normalization (#89139)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T00:09:45Z",
+    "snapshot_id": "sh-b350f9a7e48a44cd90aefe039b8fb085",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51867444156): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e6888d361ef022760816832d89c8ccbe441a106b",
+    "image": "cloud-native-auto-65e2cdbd-51867444156-1",
+    "revision": "ci-51867444156-1",
+    "at": "2026-12-26T00:09:45Z"
+  },
+  "rolled_back": false
+}
