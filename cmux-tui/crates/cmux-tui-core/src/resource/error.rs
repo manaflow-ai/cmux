@@ -279,10 +279,8 @@ fn collect_type_refs(value: &Value, names: &mut Vec<String>) {
 }
 
 fn parse_error_catalog() -> ErrorCatalog {
-    serde_json::from_str::<ErrorCatalog>(include_str!(
-        "../../../../spec/resource-operations-v2.json"
-    ))
-    .expect("checked-in resource operation catalog")
+    serde_json::from_str::<ErrorCatalog>(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
+        .expect("checked-in resource operation catalog")
 }
 
 pub(super) fn error_catalog() -> &'static ErrorCatalog {
