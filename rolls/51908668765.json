@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51908668765",
+  "recorded_at": "2026-12-26T06:35:26Z",
+  "reason": "cmux-tui ccfcc4d35b2c changes the image's cmux-tui (pinned f5e25359c296)",
+  "dry_run": false,
+  "cmux_tui": "ccfcc4d35b2c12c0de2a5b275e28ad462a283d80",
+  "fixes": [
+    {
+      "sha": "57b994d64fcd006412468ab88e3bad14390f8ca1",
+      "mergedAt": "2026-12-26T05:53:11Z",
+      "subject": "perf(cmux-tui/scripts): cut PR gate latency and proc forks in Wave 1 (#89551)"
+    },
+    {
+      "sha": "7450f15ea2eabca521768c876e1fbf109cb87c13",
+      "mergedAt": "2026-12-26T05:53:08Z",
+      "subject": "Cloud v3: daemon calls for a person's own machines (#89444)"
+    },
+    {
+      "sha": "df8534045d08a62ac97e720880591e07c0c6992f",
+      "mergedAt": "2026-12-25T21:48:08-08:00",
+      "subject": "acpmux: a watch a Cloud machine may not read ends and tells its owner (#89393)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-26T06:35:26Z",
+    "smoke_failure": "Error: Error: resize-probe: FreestyleApiError: Internal server error\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51908668765#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
