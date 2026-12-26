@@ -33,6 +33,17 @@ enum ThemeScopeRegistry {
         return resolve(window)
     }
 
+    /// The scope that a view inside `view` inherits, nil while its place is not known yet: no ancestor roots a scope
+    /// and no window shows it.
+    static func placement(of view: NSView) -> ThemeScope? {
+        var current: NSView? = view
+        while let candidate = current {
+            if let scope = views.object(forKey: candidate) { return scope }
+            current = candidate.superview
+        }
+        return view.window.map { resolve($0) }
+    }
+
     static func resolve(_ window: NSWindow) -> ThemeScope {
         guard windows.count > 0 else { return .app }
         var current: NSWindow? = window
@@ -74,10 +85,12 @@ extension NSView {
 
     /// When this view roots a scope (a workspace's content, a terminal
     /// surface), makes the scope inherit from wherever the view now sits.
-    /// Call after installing the view.
+    /// Call after installing the view. In a container that is itself in no scope and no window yet (a pane's host
+    /// before the layout takes it) the scope keeps the parent it has, never the app's fallback.
     public func reparentRootedThemeScope() {
-        guard let scope = ThemeScopeRegistry.scope(of: self), let superview else { return }
-        scope.setParent(superview.themeScope)
+        guard let scope = ThemeScopeRegistry.scope(of: self), let superview,
+              let parent = ThemeScopeRegistry.placement(of: superview) else { return }
+        scope.setParent(parent)
     }
 
     /// This view's scope colors, for code that reads tokens directly.
