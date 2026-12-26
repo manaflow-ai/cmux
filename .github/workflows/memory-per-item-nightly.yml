@@ -1,0 +1,90 @@
+name: memory per item nightly
+
+# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: the newest published
+# build against the one of the day before, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo,
+# 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and
+# s*** without getting starved of cpu/ram".
+# It was a step of every base leg and post-merge batch (memory-per-item in ci/steps.toml). On 2026-12-25 that ran 97
+# times for one verdict: it built both sides and was cut in the middle of its rounds. Here nothing is built.
+# Growth is a warning for now and no red; a run that could not measure is red, so it never goes quiet.
+#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next [-f base=SHA] [-f head=SHA]
+#   gh workflow run memory-per-item-nightly.yml --ref feat-cmux-next -f itself=true    one build against itself
+
+# Once a day the perf cron starts it (scripts/cmux-next/perf-cron.py memory_item_due, from cmux-next-perf-budgets.yml):
+# a schedule here would fire only on main.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/memory-per-item-nightly.yml
+      - scripts/measure/memory_item_nightly.py
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "ISO time: the base is the newest published commit up to then (empty: a day ago)"
+        required: false
+        default: ""
+        type: string
+      base:
+        description: "commit to compare with, instead of since"
+        required: false
+        default: ""
+        type: string
+      head:
+        description: "commit to measure (empty: the newest published one)"
+        required: false
+        default: ""
+        type: string
+      repeat:
+        description: "rounds of each build"
+        required: false
+        default: "3"
+        type: string
+      itself:
+        description: "measure the head against itself: the spread a verdict has to beat"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-per-item-nightly
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing). RFD 0107.
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  measure:
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/measure/
+            /cmux-tui/crates/acpmux/tests/fake_agent.py
+          sparse-checkout-cone-mode: false
+      - name: Measure today's build against yesterday's
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+          BASE: ${{ inputs.base }}
+          HEAD: ${{ inputs.head }}
+          REPEAT: ${{ inputs.repeat || '3' }}
+          ITSELF: ${{ inputs.itself }}
+        run: |
+          set -euo pipefail
+          ulimit -n 65536 2>/dev/null || true
+          args=(--repeat "$REPEAT")
+          if [ -n "$SINCE" ]; then args+=(--since "$SINCE"); fi
+          if [ -n "$BASE" ]; then args+=(--base "$BASE"); fi
+          if [ -n "$HEAD" ]; then args+=(--head "$HEAD"); fi
+          if [ "$ITSELF" = true ]; then args+=(--self); fi
+          python3 scripts/measure/memory_item_nightly.py "${args[@]}"
