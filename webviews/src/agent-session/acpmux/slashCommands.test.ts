@@ -7,6 +7,8 @@ import {
   fenceOpening,
   matchCommands,
   shownName,
+  skillsFirst,
+  noteCommandPick,
   pickedSkillsOf,
   returnPicks,
   slashMatches,
@@ -83,6 +85,44 @@ describe("slashMatches: what the menu lists", () => {
     expect(names({ query: "mo", length: 3, leading: false })).toEqual([]);
     expect(names({ query: "comp", length: 5, leading: false })).toEqual([]);
     expect(names({ query: "re", length: 3, leading: false })).toEqual(["review-pr", "release", "refactor"]);
+  });
+});
+
+describe("a Codex skill named like a built-in", () => {
+  const skill: SlashCommand = { name: "$goal", description: "Run a separate session", source: "skill" };
+  const native: SlashCommand = { name: "goal", description: "Set this session's goal", source: "agent" };
+  const menu = skillsFirst([skill, native]);
+  const list = (word: string) => slashMatches(menu, slashTrigger(word, 0)!);
+
+  test("a leading slash offers the native command first and marks only its skill twin", () => {
+    for (const word of ["/", "/go", "/goal"]) {
+      const [first, second] = list(word);
+      expect(first.command).toEqual(native);
+      expect(second.command.name).toBe("$goal");
+      expect(second.command.explicitSkill).toBe(true);
+    }
+    expect(list("/$goal").map((row) => row.command.name)).toEqual(["$goal"]);
+    expect(list("$goal").map((row) => row.command.name)).toEqual(["$goal"]);
+    expect(list("then /goal").map((row) => row.command.name)).toEqual(["$goal"]);
+  });
+
+  test("a deliberate skill pick survives Return and a later native pick clears an old skill choice", () => {
+    const [first, second] = list("/goal");
+    expect(returnPicks(first, "goal")).toBe(false);
+    expect(returnPicks(second, "goal", true)).toBe(true);
+    const picks = new Set(["goal"]);
+    const picked = applyCommand("/goal", 5, second.command).text;
+    expect(withSkillDollars(picked, menu, picks)).toBe("/$goal ");
+    noteCommandPick(picks, first.command);
+    expect(withSkillDollars("/goal do it", menu, picks)).toBe("/goal do it");
+  });
+
+  test("a skill on its own keeps the usual spelling and dispatch", () => {
+    const [only] = skillsFirst([skill]);
+    expect(only).toEqual(skill);
+    const picked = applyCommand("/go", 3, only).text;
+    expect(picked).toBe("/goal ");
+    expect(withSkillDollars(picked, [skill])).toBe("/$goal ");
   });
 });
 

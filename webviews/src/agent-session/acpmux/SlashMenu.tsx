@@ -203,7 +203,7 @@ export function SlashMenu({
                 )
               ) : (
                 <>
-                  {mark}
+                  {mark === "/" && match.command.explicitSkill ? "/$" : mark}
                   <Highlighted name={shownName(match.command)} ranges={match.ranges} />
                 </>
               )}
