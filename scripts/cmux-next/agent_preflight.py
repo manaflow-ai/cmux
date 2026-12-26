@@ -470,6 +470,41 @@ def check_workflow_yaml(repo: Path, changed: list[str]) -> dict[str, Any]:
     }
 
 
+# The rule of tests/test_ci_workflow_file_size.py, which only a landing head runs: a workflow file stays under the budget,
+# and one past nine tenths of it may only shrink.
+WORKFLOW_SIZE_BUDGET = 480_000
+
+
+def check_workflow_size(repo: Path, base: str, changed: list[str]) -> dict[str, Any]:
+    start = _now_ms()
+    files = [p for p in changed if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", p) and (repo / p).is_file()]
+    diagnostics: list[dict[str, Any]] = []
+    for rel in files:
+        size = (repo / rel).stat().st_size
+        if size <= WORKFLOW_SIZE_BUDGET * 9 // 10:
+            continue
+        before = git_blob_text(repo, base, rel)
+        was = len(before.encode("utf-8")) if before is not None else 0
+        if size <= was:
+            continue
+        diagnostics.append({
+            "check": "workflow-size",
+            "severity": "error",
+            "file": rel,
+            "line": 1,
+            "message": f"grew from {was:,} to {size:,} bytes, past nine tenths of its {WORKFLOW_SIZE_BUDGET:,} byte budget; "
+                       f"such a file may only shrink, and the landing checks refuse it",
+            "fix_hint": "Move a long run: block into a script or a job into its own workflow, or shorten the file elsewhere.",
+            "autofixable": False,
+        })
+    return {
+        "name": "workflow-size",
+        "status": "fail" if diagnostics else "pass" if files else "skip",
+        "duration_ms": _now_ms() - start,
+        "diagnostics": diagnostics,
+    }
+
+
 def _parse_toml_text(text: str) -> tuple[bool, int, str]:
     try:
         import tomllib  # type: ignore[import-not-found]
@@ -1324,6 +1359,7 @@ def run_preflight(
         ("profanity", lambda: check_profanity(repo, trusted, base, head, changed, pr_title, pr_body)),
         ("pr-metadata", lambda: check_pr_metadata_and_hygiene(repo, base, head, changed, pr_title, pr_body, is_draft)),
         ("workflow-yaml", lambda: check_workflow_yaml(repo, changed)),
+        ("workflow-size", lambda: check_workflow_size(repo, base, changed)),
         ("cargo-toml", lambda: check_cargo_toml(repo, changed)),
         ("no-godfiles", lambda: check_no_godfiles(repo, trusted, base, changed)),
         ("arch-ratchet", lambda: check_arch_ratchet(repo, trusted, base, head, changed)),

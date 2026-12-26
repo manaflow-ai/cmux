@@ -127,6 +127,23 @@ git -C "$tmp/remote.git" log -1 --format=%s feat | grep -qE "^chore\(next\): bas
 [[ "$(wc -l < "$tmp/again" | tr -d ' ')" == 1 ]] || fail "the repair was made again $(wc -l < "$tmp/again" | tr -d ' ') times, not once"
 grep -q "again on ${moved:0:12}" "$tmp/out" || fail "the run does not say it made the repair again on the tip: $(cat "$tmp/out")"
 
+# One repair fails on the moved tip (status 3) and the graph is made: the graph lands and the failed one is named for
+# the job's last step. Without the file nobody would name it, so the run fails.
+printf '#!/usr/bin/env bash\n"%s" "$@" || exit 1\necho "failed: cargo fmt in cmux-tui: broke"\nexit 3\n' "$tmp/fake-repair.sh" > "$tmp/fake-repair-some.sh"
+chmod +x "$tmp/fake-repair-some.sh"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+rm -f "$tmp/failed"
+run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" CMUX_BASE_AUTOFIX_FAILED="$tmp/failed" > "$tmp/out" 2>&1 \
+  || fail "a failed repair held back the others on a moved tip: $(cat "$tmp/out")"
+[[ "$(remote_show "$graph")" == "graph for manifest v2" ]] || fail "the graph did not land beside a failed repair: $(remote_show "$graph")"
+[[ "$(cat "$tmp/failed")" == "cargo fmt in cmux-tui: broke" ]] || fail "the failed repair is not named: $(cat "$tmp/failed" 2>/dev/null)"
+setup
+first_repair
+lane_commit "lane edits the manifest" "$manifest" "manifest v2"
+if run CMUX_BASE_AUTOFIX_REPAIR="$tmp/fake-repair-some.sh" > "$tmp/out" 2>&1; then fail "a failed repair passed with nobody to name it"; fi
+
 # The source-derived capability export is also remade on a moved tip.
 setup cap
 first_repair
@@ -235,6 +252,29 @@ fi
 rm -f "$tmp/remote.git/hooks/pre-receive"
 [[ ! -s "$tmp/again" ]] || fail "a push that never got through was taken for a hold and made again: $(cat "$tmp/out")"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "the settings exports landed: $(remote_show "$schema")"
+
+# 7b2. The branch moved under every push (base-autofix-push.sh exits 75: another run of this workflow, or merges,
+#      pushed each time). Nothing of the repair landed and the run ends green, so it names every file it made in
+#      CMUX_BASE_AUTOFIX_LEFT: with the own-exports marker the next run's "since" would start after them.
+setup
+first_repair settings
+printf '#!/usr/bin/env bash\nexit 75\n' > "$tmp/push-moved.sh"
+chmod +x "$tmp/push-moved.sh"
+rm -f "$tmp/left"
+run CMUX_BASE_AUTOFIX_PUSH="$tmp/push-moved.sh" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a branch that moved under every push failed the run: $(cat "$tmp/out")"
+for file in "$schema" "$graph"; do
+  grep -qxF "$file" "$tmp/left" 2>/dev/null || fail "$file never landed and is not left to the next run: $(cat "$tmp/left" 2>/dev/null)"
+done
+
+# 7b3. The graph's inputs move in every round while the settings exports wait: the exports are left to the next run too.
+setup
+first_repair settings
+lane_commit "lane edits a setting and the manifest" "$setting" "setting v2" "$manifest" "manifest v2"
+rm -f "$tmp/left"
+run FAKE_MOVE=always CMUX_BASE_AUTOFIX_ROUNDS=3 CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a base that kept moving failed the run: $(cat "$tmp/out")"
+grep -qxF "$schema" "$tmp/left" 2>/dev/null || fail "the waiting settings export is not left to the next run: $(cat "$tmp/out")"
 
 # 7c. A held Chief inspector page comes only from the webviews formatting job's patch, which a round
 #     on the tip does not apply: it waits for the next run (left), and the run passes.
