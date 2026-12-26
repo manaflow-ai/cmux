@@ -63,6 +63,8 @@ export type TermRun = {
   message(m: FromControl): void;
   /** The live socket opened or closed. */
   socket(state: "open" | "closed"): void;
+  /** The live socket is silent (keys wait here), or it answered after all (they go). Nothing is said on the screen. */
+  silent(silent: boolean): void;
   /** Keys from this terminal. */
   input(d: Uint8Array): void;
   /** This terminal changed size. */
@@ -107,6 +109,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   // A running terminal whose socket closed: `lost` until the next socket, `rejoin` until the terminal is back.
   let lost: number | undefined;
   let rejoin: number | undefined;
+  // The socket took keys and answers nothing: what is typed from now on waits, so that a dead one takes no more.
+  let silent = false;
   let now = 0;
   // The shell shows nothing but its own prompt: it answered and nobody has typed into it. Never with `run`. Such a
   // shell is asked to redraw (`TERM_REDRAW`) after every change of size, however late: bash redraws a prompt that
@@ -179,6 +183,7 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
           lost ??= now;
           rejoin = undefined;
         } else if (opened) dropped = true;
+        silent = false;
         return;
       }
       opened = true;
@@ -192,10 +197,15 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       termId = o.newTermId();
       open();
     },
+    silent(is) {
+      silent = is;
+      if (!is && answered && lost === undefined && rejoin === undefined) for (const d of ahead.splice(0)) keys(d);
+    },
     input(d) {
       if (failed) return io.exit(1);
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
-      if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
+      // A silent socket may be a dead one: it gets nothing more until it answers.
+      if (lost !== undefined || rejoin !== undefined || (silent && answered)) return void ahead.push(d);
       if (answered) {
         pristine = false;
         return keys(d);
