@@ -34,7 +34,8 @@ sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Two names swapped in one step, and a rename that only takes a free name (`names`).
-rustix = { version = "1", features = ["fs"] }
+# And whether the process a temporary file names still runs.
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 tempfile = "3"

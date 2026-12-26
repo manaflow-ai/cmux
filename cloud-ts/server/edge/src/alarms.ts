@@ -27,7 +27,13 @@ export class EdgeRuntime implements Runtime {
 
   constructor(private readonly storage: DurableObjectStorage) {
     // The keep-alive: while work is held, a heartbeat alarm counts as activity for the object.
-    this.tasks.add({ ms: KEEPALIVE_MS, fn: () => {}, when: () => this.pending > 0, lastRun: 0, since: Date.now() });
+    this.tasks.add({ ms: KEEPALIVE_MS, fn: () => this.hold(), when: () => this.pending > 0, lastRun: 0, since: Date.now() });
+  }
+
+  /** While work is pending, each heartbeat starts a new timer. */
+  private hold() {
+    if (this.keepTimer) clearInterval(this.keepTimer);
+    this.keepTimer = this.pending > 0 ? setInterval(() => {}, 10_000) : null;
   }
 
   readonly timers: Timers = {
@@ -45,7 +51,7 @@ export class EdgeRuntime implements Runtime {
     this.pending++;
     // A pending timer keeps the object from hibernating; the heartbeat alarm keeps it from
     // being evicted as idle while it waits (for a machine to boot and dial in, say).
-    this.keepTimer ??= setInterval(() => {}, 10_000);
+    if (!this.keepTimer) this.hold();
     this.rearm();
     void p
       .catch(() => {})
@@ -71,10 +77,11 @@ export class EdgeRuntime implements Runtime {
     return due;
   }
 
-  /** Call after every event: arms the alarm when a task became needed. Cheap when one is armed. */
+  /** Call after every event: arms the alarm when a task became needed, or is due before the alarm that is armed. */
   poke() {
-    if (typeof this.armed === "number") return; // its handler re-evaluates
-    if (this.nextDue() === null && this.armed === null) return;
+    const due = this.nextDue();
+    // An alarm in time re-evaluates in its handler. A later one (the keep-alive's, 20 s away) would hold the task up.
+    if (this.armed !== undefined && (due === null || (this.armed !== null && this.armed <= due))) return;
     this.rearm();
   }
 
@@ -82,18 +89,35 @@ export class EdgeRuntime implements Runtime {
     this.chain = this.chain.then(() => this.arm()).catch(() => {});
   }
 
+  // `armed` is written before each call to storage, never after it: an alarm whose time has passed can fire while the
+  // call is still awaited. Written afterwards, `armed` named an alarm that had already fired, so nothing armed one
+  // again and an idle machine kept running.
   private async arm() {
-    if (this.armed === undefined) this.armed = await this.storage.getAlarm();
+    if (this.armed === undefined) {
+      const at = await this.storage.getAlarm();
+      if (this.armed === undefined) this.armed = at;
+    }
     const due = this.nextDue();
     if (due === null) {
-      if (this.armed !== null) await this.storage.deleteAlarm();
+      const was = this.armed;
       this.armed = null;
+      if (was !== null) await this.write(() => this.storage.deleteAlarm());
       return;
     }
     // An earlier alarm stays: it runs the sweep early and re-arms. A later one is pulled in.
     if (this.armed !== null && this.armed <= due) return;
-    await this.storage.setAlarm(due);
     this.armed = due;
+    await this.write(() => this.storage.setAlarm(due));
+  }
+
+  /** A write that failed leaves the stored alarm unknown: the next event reads it again. */
+  private async write(op: () => Promise<void>) {
+    try {
+      await op();
+    } catch (e) {
+      this.armed = undefined;
+      throw e;
+    }
   }
 
   /** The object's alarm handler. Runs what is due (or never ran since the wake-up), then re-arms. */

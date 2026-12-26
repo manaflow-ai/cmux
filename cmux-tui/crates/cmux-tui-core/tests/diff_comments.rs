@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! `diff.comments.*` over a real session socket: the diff page's review
 //! comments are saved, edited, listed and deleted per worktree root, the
 //! daemon stamps ids and times, and they are kept on disk.

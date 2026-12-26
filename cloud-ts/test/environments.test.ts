@@ -197,6 +197,38 @@ test("fetchOnStart and a ref on the request bring newer commits into a thread fr
   expect(readFileSync(join(u.cwd!, "deps.txt"), "utf8")).toBe("deps for mint\n");
 });
 
+test("a thread whose snapshot is replaced while its machine boots fetches the repo", async () => {
+  const repo = makeRepo(join(root, "src"), "acme", "swapped");
+  const made = await api<EnvBody>(app, "POST", "/v1/environments", { name: "swapped", repo: { url: repo.url }, setup: SETUP, env: { FLAVOR: "vanilla" } });
+  const id = made.body.environment.id;
+  const first = (await ready(id)).build!.id;
+  const newer = repo.commit("newer.txt", "newer\n");
+
+  // The whole rebuild runs between the boot from the old snapshot and the start of the session.
+  const control = app.control as { createMachine: typeof app.control.createMachine };
+  const real = control.createMachine;
+  let replaced = false;
+  control.createMachine = async (o) => {
+    const m = await real.call(app.control, o);
+    if (o.snapshot && o.environmentId === id && !replaced) {
+      replaced = true;
+      await api(app, "PATCH", `/v1/environments/${id}`, { env: { FLAVOR: "mint" } });
+      await ready(id, first);
+    }
+    return m;
+  };
+  try {
+    const t = await startThread(app, { environmentId: id });
+    expect(replaced).toBe(true);
+    expect(errorOf(app, t.id)).toBe("");
+    expect(readFileSync(join(t.cwd!, "deps.txt"), "utf8")).toBe("deps for vanilla\n"); // the old snapshot's machine
+    expect(git(t.cwd!, "rev-parse", "HEAD")).toBe(newer);
+  } finally {
+    control.createMachine = real;
+  }
+  await api(app, "DELETE", `/v1/environments/${id}`);
+});
+
 test("an old snapshot is stale by age and rebuilt in the background on the next thread", async () => {
   const before = await getEnv(envId);
   await api(app, "PATCH", `/v1/environments/${envId}`, { maxAgeMs: 1, fetchOnStart: false });

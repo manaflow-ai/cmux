@@ -6,12 +6,19 @@ Worker and reads the Mac's signed outcome.
     python3 replay_run.py replay|tamper|rebind|expired
 Results: ~/richpush-verify/evidence/replay-results.json.
 """
+import atexit
 import base64
+import http.client
 import json
 import os
+import socket
+import ssl
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -20,14 +27,133 @@ BASE = os.environ.get("PUSHRIG_UPSTREAM", "http://127.0.0.1:8788")
 CAPTURE = os.path.join(ROOT, "rig", "notify-capture-mailbox.jsonl")
 RESULTS = os.path.join(ROOT, "evidence", "replay-results.json")
 STACK_PROJECT = "454ecd03-1db2-4050-845e-4ce5b0cd9895"
+_STDLIB_URLOPEN = urllib.request.urlopen
+_PROXY_ENV_KEYS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+_TCP_QUICKACK = getattr(socket, "TCP_QUICKACK", None)
+
+
+def _urlopen_is_real():
+    fn = urllib.request.urlopen
+    return (
+        fn is _STDLIB_URLOPEN
+        and getattr(fn, "__module__", None) == "urllib.request"
+        and getattr(fn, "__qualname__", None) == "urlopen"
+        and not any(os.environ.get(k) for k in _PROXY_ENV_KEYS)
+    )
+
+
+def _tune_socket(sock):
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if _TCP_QUICKACK is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, _TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+class _KeepAlivePool:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._conns = {}
+        self._ssl_ctx = None
+
+    def _get_ssl_ctx(self):
+        if self._ssl_ctx is None:
+            self._ssl_ctx = ssl.create_default_context()
+        return self._ssl_ctx
+
+    def request_json(self, method, url, headers, body=None, timeout=30):
+        parsed = urllib.parse.urlsplit(url)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https") or not parsed.hostname:
+            req = urllib.request.Request(url, method=method, data=body, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+        host = parsed.hostname
+        port = parsed.port or (443 if scheme == "https" else 80)
+        target = parsed.path or "/"
+        if parsed.query:
+            target = f"{target}?{parsed.query}"
+        key = (scheme, host, port)
+        req_hdrs = dict(headers)
+        req_hdrs.setdefault("Connection", "keep-alive")
+        with self._lock:
+            for attempt in range(2):
+                conn = self._conns.get(key)
+                reused = conn is not None and conn.sock is not None
+                if conn is None:
+                    if scheme == "https":
+                        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=self._get_ssl_ctx())
+                    else:
+                        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+                    self._conns[key] = conn
+                else:
+                    conn.timeout = timeout
+                    if conn.sock is not None:
+                        try:
+                            conn.sock.settimeout(timeout)
+                        except OSError:
+                            pass
+                        _tune_socket(conn.sock)
+                try:
+                    if not reused:
+                        conn.connect()
+                        _tune_socket(conn.sock)
+                    conn.request(method, target, body=body, headers=req_hdrs)
+                    resp = conn.getresponse()
+                    _tune_socket(conn.sock)
+                    raw = resp.read()
+                    status = resp.status
+                    if resp.will_close:
+                        self._drop(key, conn)
+                    return status, json.loads(raw or b"{}")
+                except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError):
+                    self._drop(key, conn)
+                    if reused and attempt == 0:
+                        continue
+                    raise
+                except Exception:
+                    self._drop(key, conn)
+                    raise
+        raise urllib.error.URLError("request failed")
+
+    def _drop(self, key, conn):
+        if self._conns.get(key) is conn:
+            self._conns.pop(key, None)
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    def close(self):
+        with self._lock:
+            for conn in list(self._conns.values()):
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            self._conns.clear()
+
+
+_HTTP_POOL = _KeepAlivePool()
+atexit.register(_HTTP_POOL.close)
 
 
 def env_file(path):
     out = {}
-    for line in open(path):
-        if "=" in line:
-            k, v = line.rstrip("\n").split("=", 1)
-            out[k] = v
+    with open(path) as fh:
+        for line in fh:
+            if "=" in line:
+                k, v = line.rstrip("\n").split("=", 1)
+                out[k] = v
     return out
 
 
@@ -42,18 +168,32 @@ def token():
 
 
 def call(method, path, tok, body=None):
-    req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"authorization": f"Bearer {tok}", "content-type": "application/json"})
+    payload = json.dumps(body).encode() if body is not None else None
+    headers = {"authorization": f"Bearer {tok}", "content-type": "application/json"}
+    url = BASE + path
+    if _urlopen_is_real():
+        return _HTTP_POOL.request_json(method, url, headers, body=payload, timeout=30)
+    req = urllib.request.Request(url, method=method, data=payload, headers=headers)
     try:
-        r = urllib.request.urlopen(req, timeout=30)
-        return r.status, json.load(r)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.load(r)
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
 
 
 def captured():
-    rows = [json.loads(l) for l in open(CAPTURE)] if os.path.exists(CAPTURE) else []
-    return [r for r in rows if r.get("status") == 200 and r.get("item")]
+    if not os.path.exists(CAPTURE):
+        return []
+    out = []
+    loads = json.loads
+    with open(CAPTURE) as fh:
+        for line in fh:
+            if '"status"' not in line or '"item"' not in line:
+                continue
+            r = loads(line)
+            if r.get("status") == 200 and r.get("item"):
+                out.append(r)
+    return out
 
 
 def outcome(tok, mac, rid, wait=60):

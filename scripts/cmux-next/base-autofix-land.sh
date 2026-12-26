@@ -7,6 +7,7 @@
 # graph, the SDK layers, the namespace ratchet, the cloud clients, cargo fmt), this checks out the
 # new tip, makes the repair again there (CMUX_BASE_AUTOFIX_REPAIR with CMUX_BASE_AUTOFIX_AGAIN=1),
 # commits it as made at that tip, and pushes that, up to CMUX_BASE_AUTOFIX_ROUNDS rounds in all (3).
+# A round runs only the repairs that make the held files (round_areas), and none that needs a large cargo build.
 # Any Packages/ change moves the graph's inputs, and feat-cmux-next takes one every minute or two,
 # so a held graph waiting for the next run was held again there (every run from 08:58 to 10:00 on
 # 2026-10-21).
@@ -119,12 +120,25 @@ main() {
     compile_gate="$work/compile-gate.sh"
   fi
   : > "$work/compiled"
+  git log -1 --format=%B HEAD > "$work/first-message"
+  # The live scripts/ci the job laid over its checkout (RFD 0284): a round's checkout of the tip would put the branch's
+  # own older copies back, and the repairs that call them fail as they did before the live ones were laid.
+  live_ci=""
+  if [[ -n "$(git status --porcelain -- scripts/ci 2>/dev/null)" ]]; then
+    live_ci="$work/live-ci"
+    cp -R scripts/ci "$live_ci"
+  fi
   repair_script="${CMUX_BASE_AUTOFIX_REPAIR:-$root/scripts/cmux-next/base-autofix-repair.sh}"
 
   # A held file a round on the tip makes again (base-autofix-push.sh's output areas graph, sdk,
   # ratchets, cloud and fmt; what is built from the exports when they are current on the tip). The
   # rest needs the Mac job or an artifact made at an older commit.
+  #
+  # Only repairs that need no large cargo build: clippy, the acpmux protocol, the phone API contract and the iPhone's uniffi
+  # bindings are made by the next run, whose clippy-fix and cargo-repairs jobs hold a warm target. Made here they built
+  # cold and ran past their budgets, 48 to 54 minutes for one held file (run 51859240125, 2026-12-25).
   remade() {
+    ! clippy_made "$1" || return 1
     case "$1" in
       Packages/macOS/CmuxNext/ci-target-graph.json | plans/cmux-next/daemon-capabilities.json | cmux-tui/bindings/* | scripts/lint-namespace-types-ratchet.txt \
         | clients/ts/cloud/* | cmux-tui/crates/cmux-cloud-wire/src/generated/*) return 0 ;;
@@ -133,16 +147,40 @@ main() {
       web/data/next-docs/*.generated.json) ((actions_current)) ;;
       # The namespace lint's safe rewrites (base-autofix.sh 1f', with --ratchets).
       Packages/*.swift | ios/cmux/*.swift) return 0 ;;
-      # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a), from the tip's own crate.
-      cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) return 0 ;;
       web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
         | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) ((actions_current)) ;;
       schemas/defaults/cmux-next.json) ((actions_current && settings_current)) ;;
       # The Chief inspector page comes from the webviews patch.
       Native/OptChat/optchat-chief/inspector/*) return 1 ;;
-      cmux-tui/* | Native/OptChat/*) return 0 ;;
+      Cargo.lock | */Cargo.lock) return 0 ;;
+      # The daemon ABI surface follows the SDK (base-autofix.sh 5c): one small crate, and a break refused on the tip is red.
+      cmux-tui/spec/api-compat.surface.json) return 0 ;;
+      # A settled action marker's deletion (base-autofix.sh 1a): no build.
+      cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) return 0 ;;
+      cmux-tui/*.rs | Native/OptChat/*.rs) return 0 ;;
       *) return 1 ;;
     esac
+  }
+  clippy_made() { # <path>: this run's cargo clippy --fix wrote it (autofix-clippy.sh's "fixed:" line, in the commit)
+    grep -qxF -- "- cargo clippy --fix $1" "$work/first-message"
+  }
+  # The areas (base-autofix-repair.sh) that make the held files again, one NAME=true|false a line: a round runs these
+  # repairs and no other. The files built from the exports follow the *_EXPORTS_CURRENT answers there.
+  round_areas() { # <held paths, one a line>
+    local path graph=false capabilities=false sdk=false ratchets=false cloud=false locks=false fmt=false
+    while IFS= read -r path; do
+      case "$path" in
+        Packages/macOS/CmuxNext/ci-target-graph.json) graph=true ;;
+        plans/cmux-next/daemon-capabilities.json) capabilities=true ;;
+        cmux-tui/bindings/* | cmux-tui/spec/api-compat.surface.json) sdk=true ;;
+        scripts/lint-namespace-types-ratchet.txt | Packages/*.swift | ios/cmux/*.swift) ratchets=true ;;
+        clients/ts/cloud/* | cmux-tui/crates/cmux-cloud-wire/src/generated/*) cloud=true ;;
+        Cargo.lock | */Cargo.lock) locks=true ;;
+      esac
+      [[ "$path" != *.rs ]] || fmt=true
+    done < <(printf '%s' "$1")
+    printf '%s\n' GRAPH="$graph" CAPABILITIES="$capabilities" SDK="$sdk" RATCHETS="$ratchets" CLOUD="$cloud" LOCKS="$locks" \
+      FMT="$fmt" CLIPPY=false ACPMUXIR=false PHONEAPI=false IOSFFI=false
   }
 
   # The tip's action exports are this run's or a newer commit's own: this run made them
@@ -323,6 +361,7 @@ none" >/dev/null; then
     : > "$work/held"
     : > "$work/compile_held"
     split_sources "$1" || return 0
+    git diff --name-only "$1" HEAD > "$work/made"
     if [[ -n "$token" ]]; then
       auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
       env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
@@ -351,8 +390,10 @@ none" >/dev/null; then
         # A base that keeps moving is no red: every push to it starts a run (cancel-in-progress: false keeps
         # the newest pending one), and that run repairs these (Leo, 2026-11-20: "Why is lint even stopping
         # stuff instead of just being oops").
+        # Nothing this round made landed, so all of it is left: a marker would start the next run after it.
         echo "$branch kept moving under every push; the run its newest push started repairs it."
-        finish
+        waits+="$(cat "$work/made")"$'\n'
+        hand_off
       fi
       exit "$status"  # not a hold: a rejected push, a conflict, an unreadable history
     fi
@@ -363,6 +404,7 @@ none" >/dev/null; then
     tip="$(git rev-parse FETCH_HEAD)"
     git checkout --quiet --force --detach "$tip"
     git clean --quiet -fd
+    if [[ -n "$live_ci" ]]; then mkdir -p scripts/ci && cp -R "$live_ci/." scripts/ci/; fi
     # ghostty-next, when this job initialized it for cargo clippy --fix, follows the tip's gitlink, so
     # the remade clippy repair builds against that tip's libghostty-vt. A failed update leaves the
     # remade clippy repair to report "left:"; it never stops the other repairs.
@@ -402,7 +444,8 @@ none" >/dev/null; then
       # No red: the run the newest of those pushes started repairs them.
       echo "::warning title=Base autofix::$branch kept moving the inputs of these through $rounds rounds; the next run repairs them:" >&2
       printf '%s' "$again" | sed 's/^/  /' >&2
-      finish
+      waits+="$again"
+      hand_off
     fi
     left_s=""
     if [[ -n "$again_deadline" ]]; then
@@ -411,18 +454,20 @@ none" >/dev/null; then
         # No red: the tip moved, so its push started a run, and that run repairs these.
         echo "::warning title=Base autofix::${left_s}s of this job's time left, under the ${again_min_s}s a round on ${tip:0:12} needs; the run $branch's move started repairs these:" >&2
         printf '%s' "$again" | sed 's/^/  /' >&2
+        waits+="$again"
         hand_off
       fi
     fi
     round=$((round + 1))
     echo "Making the repair again on ${tip:0:12} (round $round of $rounds${left_s:+, ${left_s}s left}): $branch moved the inputs of $(printf '%s' "$again" | tr '\n' ' ')"
     repair_status=0
+    mapfile -t areas < <(round_areas "$again")
     if [[ -n "$left_s" ]]; then
-      CMUX_BASE_AUTOFIX_AGAIN=1 CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT="$actions_current" \
+      env "${areas[@]}" CMUX_BASE_AUTOFIX_AGAIN=1 CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT="$actions_current" \
         CMUX_BASE_AUTOFIX_SETTINGS_EXPORTS_CURRENT="$settings_current" \
         timeout --kill-after=20 "$left_s" "$repair_script" "$root" | tee "$work/repair.txt" || repair_status=$?
     else
-      CMUX_BASE_AUTOFIX_AGAIN=1 CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT="$actions_current" \
+      env "${areas[@]}" CMUX_BASE_AUTOFIX_AGAIN=1 CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT="$actions_current" \
         CMUX_BASE_AUTOFIX_SETTINGS_EXPORTS_CURRENT="$settings_current" "$repair_script" "$root" | tee "$work/repair.txt" || repair_status=$?
     fi
     if ((repair_status == 124 || repair_status == 137)) && [[ -n "$left_s" ]]; then
@@ -430,6 +475,7 @@ none" >/dev/null; then
       printf '%s' "$again" | sed 's/^/  /' >&2
       git checkout --quiet --force --detach "$tip"
       git clean --quiet -fd
+      waits+="$again"
       hand_off
     fi
     if ((repair_status == 3)); then
@@ -456,7 +502,8 @@ none" >/dev/null; then
     # A submodule the job initialized (ghostty-next, for cargo clippy --fix) stays at the commit it
     # was checked out at, so a tip that moved its gitlink shows it modified: a repair never writes a
     # gitlink, and staging it would undo that move on the branch.
-    git add -A
+    # The live scripts/ci is no repair either (tests/test_ci_overlay_not_committed.py).
+    git add -A -- . ':(exclude)scripts/ci'
     while IFS= read -r -d '' gitlink; do
       git reset --quiet -- "$gitlink"
     done < <(git diff --cached --raw -z --no-renames | python3 -I -c '

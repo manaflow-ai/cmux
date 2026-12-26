@@ -120,10 +120,8 @@ import Testing
         #expect(abs(back.height - button) <= 0.5, "\(label), back button \(back.height)")
         #expect(abs(back.width - button) <= 0.5, "\(label), back button is square: \(back.width)")
         #expect(abs(bar.height - omnibar) <= 0.5, "\(label), omnibar \(bar.height)")
-        // Compact's tab is 2 pt over its row: the user's tuning (2026-11-19) keeps Helium's 28 pt tab over a 24 pt sidebar
-        // row token (26 pt with the row fill), as `TabsFollowRowsTests` holds.
-        let lift: CGFloat = preset == .compact ? 2 : 0
-        #expect(abs(pill.height - (row + lift)) <= 0.5, "\(label): the tab follows the visible row")
+        // At Compact too: #47810 took back the tuned Compact whose tab was 2 pt over its row, as `TabsFollowRowsTests` holds.
+        #expect(abs(pill.height - row) <= 0.5, "\(label): the tab follows the visible row")
         #expect(abs(bar.height - pill.height) <= 0.5, "\(label): the bar is \(bar.height) pt, the tab above it \(pill.height)")
     }
 
