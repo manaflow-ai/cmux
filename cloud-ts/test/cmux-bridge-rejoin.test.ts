@@ -175,3 +175,41 @@ test("an explicitly bound chat (_meta.acpmux.chatId) rejoins its original thread
   });
   expect(threadOf(await prompt(d, fork.sessionId, [{ type: "text", text: "forked" }]))).not.toBe(threadId);
 });
+
+// Two bridges opened the same draft before either sent a prompt. One starts it and disconnects.
+// A second start under the same clientRef returns the old thread without delivering the new prompt.
+for (const method of ["session/load", "session/resume"]) {
+  test(`${method}: a draft started by the other bridge answers the next prompt exactly once`, async () => {
+    const original = bridge();
+    const reopened = bridge();
+    await Promise.all([init(original), init(reopened)]);
+    const args = { cwd: "/tmp", mcpServers: [] };
+    const { sessionId } = await original.peer.request<{ sessionId: string }>("session/new", args);
+    await reopened.peer.request(method, { sessionId, ...args });
+
+    const [first, second] = method === "session/load" ? [reopened, original] : [original, reopened];
+    const threadId = threadOf(await prompt(first, sessionId, [{ type: "text", text: "one" }]));
+    const machineId = app.control.getThread(threadId)!.machineId;
+    expect(machineId).toBeTruthy();
+    first.stop();
+    const threads = app.control.listThreads().length;
+    // cmux repeats the mode when opening a chat. Saving it must not erase the other bridge's binding.
+    if (method === "session/load") await second.peer.request("session/set_mode", { sessionId, modeId: "default" });
+    let reply = "";
+    second.peer.onNotify = (name, params) => {
+      const update = params.update as { sessionUpdate: string; content?: { text?: string } };
+      if (name === "session/update" && update.sessionUpdate === "agent_message_chunk") reply += update.content?.text ?? "";
+    };
+    const answer = await prompt(second, sessionId, [{ type: "text", text: "two" }]);
+    expect(answer.stopReason).toBe("end_turn");
+    expect(threadOf(answer)).toBe(threadId);
+    expect(reply).toBe("echo: two");
+    expect(said(threadId)).toEqual(["one", "two"]);
+    expect(app.control.events(threadId).filter((e) => e.ev.t === "turn_end")).toHaveLength(2);
+    expect(app.control.getThread(threadId)!.machineId).toBe(machineId);
+    expect(app.control.listThreads()).toHaveLength(threads);
+    const meta = answer._meta["cmux.cloud"] as { terminalArgv: string[] };
+    expect(meta.terminalArgv.slice(-4)).toEqual(["--thread", threadId, "--machine", machineId]);
+    second.stop();
+  }, 30_000);
+}
