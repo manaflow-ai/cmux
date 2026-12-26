@@ -47,9 +47,9 @@ env:
 jobs:
   measure:
     if: github.repository == 'manaflow-ai/cmux'
-    # A VM of its own cores. cmux-need-quiet-m shares its host's: on 2026-12-26 one of its VMs stopped answering 47 minutes
-    # into this build, another built for 40, and here it takes 16. The spread the verdict rests on was measured here.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # owned-pool-unfit: a bench needs its VM to itself
+    # Eight cores and 32 GiB held for this job (.github/runner-vocabulary.json, cmux-l), for the build; what is measured is
+    # memory, both builds in turns on one machine.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-l"]') }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -77,7 +77,7 @@ jobs:
           name: memory-item-build
           path: ${{ runner.temp }}/after
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3 # retention-class: report
       - name: Take the last good run's build
         if: ${{ inputs.base_run }}
         continue-on-error: true # gone: today's build runs against itself
