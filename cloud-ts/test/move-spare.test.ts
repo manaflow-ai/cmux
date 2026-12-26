@@ -69,7 +69,9 @@ async function plane(pool: { sm?: number }, features: Feature[] = [], spareHoldM
     await session.prompt("hello");
     await session.close();
     const s = { cwd, agent: "claude" as const, agentSessionId: session.agentSessionId!, title: name };
-    return { ready: () => readyForMove(client, s), move: async (machineId: string) => (await moveToCloud(client, s, { home, machineId })).thread! };
+    /** `signal`: whoever asks goes away. */
+    const asking = (signal?: AbortSignal) => (signal ? new CloudClient({ ...client.o, fetch: ((u: string, i?: RequestInit) => fetch(u, { ...i, signal })) as typeof fetch }) : client);
+    return { ready: (signal?: AbortSignal) => readyForMove(asking(signal), s), move: async (machineId: string) => (await moveToCloud(client, s, { home, machineId })).thread! };
   };
   const ready = () => readyForMove(client, { cwd: dataDir, agent: "claude", agentSessionId: newId("s"), title: "move" });
   const pooled = () => app.control.listMachines(null).find((m) => m.pooled);
@@ -279,6 +281,23 @@ test("a move whose spare never connects goes on to another machine", async () =>
   expect(r.machineId).not.toBe(silent.id);
   expect(await c.move(r.machineId)).toMatchObject({ machineId: r.machineId });
   expect(app.control.getMachine(r.machineId)!.pooled).toBe(false);
+}, 60_000);
+
+test("a move given up while its machine is made finds that machine at the next try", async () => {
+  const { app, driver, chat, pooled } = await plane({ sm: 1 }, [], undefined, 1);
+  const c = await chat("one");
+  const silent = await until(() => pooled()?.state === "booting" && pooled());
+  const gone = new AbortController();
+  const first = c.ready(gone.signal).catch((e: Error) => e);
+  await until(() => app.control.listMachines(null).some((m) => !m.pooled));
+  gone.abort();
+  expect(await first).toBeInstanceOf(Error);
+  const own = app.control.listMachines(null).find((m) => !m.pooled)!;
+  expect(own.id).not.toBe(silent.id);
+  const r = await c.ready();
+  expect(r.machineId).toBe(own.id);
+  expect(app.control.listMachines(null).filter((m) => !m.pooled)).toHaveLength(1);
+  expect(await c.move(r.machineId)).toMatchObject({ machineId: own.id });
 }, 60_000);
 
 test("no machine connects: the move says so in words, and the chat keeps none of them", async () => {
