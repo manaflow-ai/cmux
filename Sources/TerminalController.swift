@@ -165,7 +165,14 @@ class TerminalController {
     /// through `v2MainSync`; it never exposes Stack credentials to the socket.
     @MainActor private(set) var codeRouterHandoffService: (any CodeRouterHandoffMinting)?
     @MainActor private(set) var caffeineController: CaffeineController?
-    @MainActor var agentChatTranscriptService: AgentChatTranscriptService?
+    @MainActor var agentChatTranscriptService: AgentChatTranscriptService? {
+        didSet {
+            guard oldValue !== agentChatTranscriptService else { return }
+            NotificationCenter.default.post(
+                name: .customSidebarAgentServiceDidChange, object: self
+            )
+        }
+    }
     /// App-lifetime automation engine, attached by the composition root after
     /// the initial TabManager and notification store are ready.
     @MainActor var automationEngine: AutomationEngine?

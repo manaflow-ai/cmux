@@ -1,0 +1,2 @@
+import CmuxMobileHost
+typealias CustomSidebarAgentBindingIndex = CmuxMobileHost.CustomSidebarAgentBindingIndex

@@ -3,12 +3,12 @@ import AppKit
 import Bonsplit
 import CMUXAgentLaunch
 import CmuxAppKitSupportUI
+import CmuxNotifications
 import CmuxFoundation
 import CmuxSettings
 import CmuxSettingsUI
 import CmuxSidebarInterpreterClient
 import CmuxSidebarRemoteRender
-import CmuxSwiftRender
 import CmuxSwiftRenderUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -76,9 +76,7 @@ struct RightSidebarPanelView: View {
     let onClose: () -> Void
     let cloudActivationCoordinator: CloudActivationCoordinator = AppDelegate.shared?.cloudActivationCoordinator
         ?? CloudActivationCoordinator.unconfigured()
-    /// Live data context for the Custom mode's JS/Swift sidebar (built by the
-    /// window's ContentView, which owns the unread model this view never sees).
-    let customSidebarDataContext: (Date) -> [String: SwiftValue]
+    let sidebarUnread: SidebarUnreadModel
 
     @State private var modeShortcutHintMonitor = WindowScopedShortcutHintModifierMonitor(activation: .commandOrControl) { window in
         guard let responder = window.firstResponder else { return false }
@@ -503,10 +501,10 @@ struct RightSidebarPanelView: View {
     private var customSidebarPanel: some View {
         if let name = fileExplorerState.customSidebarName,
            let fileURL = CmuxExtensionSidebarSelection.customSidebarFileURL(forName: name) {
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            CustomSidebarDataContextReader(tabManager: tabManager, sidebarUnread: sidebarUnread) { store in
                 CustomSidebarSurface(
                     fileURL: fileURL,
-                    dataContext: customSidebarDataContext(timeline.date),
+                    dataContext: store.dataContext,
                     dispatch: makeCmuxSidebarActionDispatch(),
                     contentInsets: CustomSidebarContentInsets(top: 8, bottom: 8),
                     rendersInProcess: customSidebarRenderer == .inProcess,
