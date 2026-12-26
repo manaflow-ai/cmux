@@ -2076,12 +2076,12 @@ fn run_main() {
     // new terminals default to it (not $HOME) for the daemon's lifetime.
     cmux_tui_core::platform::capture_launch_cwd();
     let mut raw_args = std::env::args().skip(1).collect::<Vec<_>>();
-    let refused = cli::machine_gate::refuse_here_only(&raw_args);
-    if let Some(code) = refused.or_else(|| private_mode::run(&raw_args)) {
+    if let Some(code) = private_mode::run(&raw_args) {
         client_log::exit(code);
     }
     cli::normalize_args(&mut raw_args);
-    if let Some(code) = cli::machine_gate::run_if_leading(&raw_args) {
+    // Before every scope below: a new one cannot run a command meant for another machine here.
+    if let Some(code) = cli::machine_gate::run_first(&raw_args) {
         client_log::exit(code);
     }
     // The daemon's private mode for one durable terminal host per PTY: before the signal handlers,

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use serde_json::{Value, json};
 
 use super::super::known_names::KnownNames;
-use super::{decide, macs_named};
+use super::{Account, decide, macs_named};
 use crate::remote_cli::Refusal;
 
 type Answer = Result<Value, Refusal>;
@@ -19,9 +19,16 @@ fn routes() -> Value {
     json!({"carrier": true, "machines": [studio, row("k1", "twin"), row("k2", "twin")]})
 }
 
-fn account() -> Result<Vec<Value>, String> {
+/// Every list was read, for a command that changes something.
+const ALL_READ: (Option<&str>, bool) = (None, false);
+
+fn full(rows: Vec<Value>) -> Account {
+    Account { rows, unread: None }
+}
+
+fn account() -> Account {
     let joined = |id: &str, name: &str, key: &str, state: &str| json!({"kind": "joined", "id": id, "name": name, "meshPeerId": key, "state": state});
-    Ok(vec![
+    full(vec![
         joined("m_1", "My Studio", "key-studio", "online"),
         joined("m_2", "laptop", "key-asleep", "offline"),
         joined("m_3", "sold", "key-sold", "revoked"),
@@ -36,7 +43,7 @@ fn ask(selector: &str, probe: Answer) -> (Option<Result<(String, String), Value>
         if method.ends_with("probe") { probe.clone() } else { Ok(routes()) }
     };
     let dir = tempfile::tempdir().unwrap();
-    let found = decide(selector, call, account, &KnownNames::at(dir.path()));
+    let found = decide(selector, call, account, &KnownNames::at(dir.path()), ALL_READ);
     (found, calls.into_inner())
 }
 
@@ -102,7 +109,7 @@ fn what_is_no_mac_of_the_hub_has_no_route() {
     let off = |_: &str, _: Value| Err(Refusal::new("acpmux.off", "no acpmux runs here"));
     let dir = tempfile::tempdir().unwrap();
     let known = KnownNames::at(dir.path());
-    assert_eq!(decide("studio", off, || panic!("no account read"), &known), None);
+    assert_eq!(decide("studio", off, || panic!("no account read"), &known, ALL_READ), None);
 }
 
 #[test]
@@ -119,7 +126,7 @@ fn a_mac_with_no_route_here_is_refused_with_the_reason() {
             Ok(answer.clone())
         };
         let dir = tempfile::tempdir().unwrap();
-        let found = decide("studio", call, account, &KnownNames::at(dir.path()));
+        let found = decide("studio", call, account, &KnownNames::at(dir.path()), ALL_READ);
         assert_eq!(found.unwrap().unwrap_err()["details"]["reason"], reason);
     }
 }
@@ -139,7 +146,7 @@ fn reach(
         let routes = json!({"carrier": true, "machines": machines});
         Ok(if method.ends_with("probe") { json!({"ok": true}) } else { routes })
     };
-    decide(selector, call, || Ok(rows.to_vec()), known)
+    decide(selector, call, || full(rows.to_vec()), known, ALL_READ)
 }
 
 /// Two of the account's Macs are named `laptop` and one sleeps, so the hub lists only the other:
@@ -197,7 +204,7 @@ fn a_name_is_kept_only_after_the_machine_took_a_command() {
         true => Err(Refusal::new("consent_declined", "no")),
         false => Ok(json!({"carrier": true, "machines": [row("key-a", "studio")]})),
     };
-    assert!(decide("studio", call, || Ok(vec![]), &known).unwrap().is_err());
+    assert!(decide("studio", call, || full(vec![]), &known, ALL_READ).unwrap().is_err());
     assert!(!known.knows("studio"));
 }
 
@@ -213,4 +220,44 @@ fn a_mac_with_the_title_of_a_cloud_vm_is_found_beside_it() {
     let asleep = [joined("m_1", "dev", Some("key-b"), "offline")];
     assert_eq!(macs_named("dev", &json!({"machines": [vm]}), &asleep), ["key-b"]);
     assert!(macs_named("dev", &Value::Null, &[]).is_empty());
+}
+
+/// With a list unread, another `studio` may be missing from it: a command that changes something
+/// is refused until the machine is named by its id, or a full check found the name before. One
+/// that reads goes on. Only a full check keeps the name.
+#[test]
+fn a_name_checked_against_only_some_lists_changes_nothing() {
+    let awake = [row("key-a", "studio")];
+    let no_account = || Account { rows: vec![], unread: Some("not signed in".to_owned()) };
+    let ask = |known: &KnownNames, selector: &str, vms: Option<&str>, account: Account, reads| {
+        let call = |method: &str, _: Value| {
+            let routes = json!({"carrier": true, "machines": awake});
+            Ok(if method.ends_with("probe") { json!({"ok": true}) } else { routes })
+        };
+        decide(selector, call, || account, known, (vms, reads)).unwrap()
+    };
+    let no_vms = Some("no app");
+    for (vms, account) in [(no_vms, full(vec![])), (None, no_account()), (no_vms, no_account())] {
+        let dir = tempfile::tempdir().unwrap();
+        let known = KnownNames::at(dir.path());
+        let copy = || Account { rows: vec![], unread: account.unread.clone() };
+        assert!(ask(&known, "studio", vms, copy(), true).is_ok(), "a read goes on");
+        assert!(!known.knows("studio"), "it was no full check");
+        let error = ask(&known, "studio", vms, copy(), false).unwrap_err();
+        assert_eq!(error["code"], "machine.unverified", "{error}");
+        assert!(error["message"].as_str().unwrap().contains("--machine key-a"), "{error}");
+        assert!(ask(&known, "key-a", vms, copy(), false).is_ok(), "the id is one machine");
+        assert!(ask(&known, "studio", vms, copy(), false).is_err(), "an id checks no name");
+        assert!(ask(&known, "studio", None, full(vec![]), false).is_ok());
+        assert!(ask(&known, "studio", vms, copy(), false).is_ok(), "checked in full before");
+    }
+}
+
+/// A Cloud VM titled with a Mac's id does not take that Mac's commands.
+#[test]
+fn the_id_of_a_mac_as_the_title_of_a_vm_is_that_mac_too() {
+    let mut mac = row("key-a", "dev");
+    mac["where"] = json!("device");
+    assert_eq!(macs_named("key-a", &json!({"machines": [mac]}), &[]), ["key-a"]);
+    assert_eq!(macs_named("m_1", &Value::Null, &[joined("m_1", "x", None, "offline")]), ["m_1"]);
 }

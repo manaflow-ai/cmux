@@ -625,6 +625,7 @@ const VM_OWN_WORDS: &[&str] = &[
     "runner",
     "file",
     "tailnet",
+    "logout",
 ];
 
 /// `cmux cloud …` typed at a terminal: one line on stderr with its new name. A script (no

@@ -222,12 +222,18 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
     }
     assert_eq!(*gate.admitted.lock().unwrap(), 0);
 
+    // This Mac's app and account cannot be read, so a command that changes something names the far
+    // Mac by its id.
+    let studio = public(&far_key);
+    let studio = studio.as_str();
+
     // Refused there, or named nowhere: nothing runs on this Mac instead, whatever protocol the
     // command speaks.
     let raw = r#"{"id":1,"cmd":"new-workspace","name":"ran-here"}"#;
-    let commands: [(&[&str], &str); 4] = [
-        (&["--machine", "studio", "raw", "command", "--request-json", raw], "consent_declined"),
-        (&["--machine", "studio", "tab", "group", "g1", "unsave"], "consent_declined"),
+    let commands: [(&[&str], &str); 5] = [
+        (&["--machine", "studio", "raw", "command", "--request-json", raw], "machine.unverified"),
+        (&["--machine", studio, "raw", "command", "--request-json", raw], "consent_declined"),
+        (&["--machine", studio, "tab", "group", "g1", "unsave"], "consent_declined"),
         (&["--machine", "studio", "search", "x"], "machine.unsupported_command"),
         (&["workspace", "create", "--name", "ran-here", "--machine", "nowhere"], "not_found"),
     ];
@@ -250,7 +256,7 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
 
     // The private protocol goes there too, and only there.
     let raw = r#"{"id":1,"cmd":"new-workspace","name":"by-raw"}"#;
-    let made = cmux(&here, &["--machine", "studio", "raw", "command", "--request-json", raw]).await;
+    let made = cmux(&here, &["--machine", studio, "raw", "command", "--request-json", raw]).await;
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     assert!(rows(&cmux(&far, &["workspace", "list"]).await).to_string().contains("by-raw"));
     let own = rows(&cmux(&here, &["workspace", "list"]).await);
@@ -260,7 +266,7 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
     let mut watch = here.command();
     watch
         .env("CMUX_TUI_SOCKET", &here.socket)
-        .args(["--machine", "studio", "session", "current", "events"])
+        .args(["--machine", studio, "session", "current", "events"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut running = watch.spawn().unwrap();
@@ -289,9 +295,8 @@ async fn a_named_mac_lists_its_own_workspaces_only_while_its_person_allows_it() 
     let said = String::from_utf8_lossy(&ended.stderr);
     assert_eq!(ended.status.code(), Some(3), "{said}");
     assert_eq!(said.trim().lines().count(), 1, "{said}");
-    assert!(said.contains("studio ended this command") && said.contains("not allowed"), "{said}");
-    let after =
-        cmux(&here, &["--machine", "studio", "workspace", "create", "--name", "late"]).await;
+    assert!(said.contains("ended this command") && said.contains("not allowed"), "{said}");
+    let after = cmux(&here, &["--machine", studio, "workspace", "create", "--name", "late"]).await;
     assert!(!after.status.success());
     let own = rows(&cmux(&here, &["workspace", "list"]).await);
     assert!(!own.to_string().contains("late"), "{own}");

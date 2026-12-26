@@ -350,7 +350,7 @@ pub(in crate::cli) fn account_rows(global: &GlobalArgs) -> Result<Vec<Value>, St
 
 /// The joined machines in the cmux app's Machines list (`machine.list`, `cmux app machines`),
 /// as account rows ([`rows_from_app_list`]).
-fn app_joined_rows(global: &GlobalArgs) -> Result<Vec<Value>, String> {
+pub(in crate::cli) fn app_joined_rows(global: &GlobalArgs) -> Result<Vec<Value>, String> {
     const TIMEOUT: Duration = Duration::from_secs(50);
     let mut stream = super::super::app::connect_command(global)
         .map_err(|_| "no cmux app to read the machines from".to_owned())?;

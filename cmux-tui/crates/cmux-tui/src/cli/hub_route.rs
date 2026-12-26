@@ -12,6 +12,10 @@
 //! behind a name is kept after its first use, and the name is refused once it means another
 //! machine (known_names.rs).
 //!
+//! When the account or the Cloud VMs cannot be read, a machine of that name may be missing from
+//! what is known. A command that changes something then needs the machine's id, unless a full
+//! check found the name before; one that only reads goes on, and says so each time.
+//!
 //! The target decides: `_acpmux/machine_route_probe` opens and closes one circuit first, and that
 //! Mac admits it only while its person allows their other machines there. A refusal is printed
 //! with its reason and nothing is sent. Until that person answered, the refused circuit is also
@@ -37,13 +41,14 @@ fn is_elsewhere(selector: &str) -> bool {
 /// The socket and hub id `selector`'s requests go to, the error that says why they cannot, or
 /// `None` when it names no machine of the hub's or the account's.
 ///
-/// `call`: one acpmux request. `account`: the account's machines (`kind: "joined"` rows), read
-/// for everything but a hub id.
-pub(super) fn decide(
+/// `call`: one acpmux request. `account`: read for everything but a hub id. `vms_unread`: why the
+/// Cloud VMs could not be read. `reads`: the command changes nothing there.
+fn decide(
     selector: &str,
     call: impl Fn(&str, Value) -> Result<Value, Refusal>,
-    account: impl FnOnce() -> Result<Vec<Value>, String>,
+    account: impl FnOnce() -> Account,
     known: &KnownNames,
+    (vms_unread, reads): (Option<&str>, bool),
 ) -> Option<Result<(String, String), Value>> {
     if is_elsewhere(selector) {
         return None;
@@ -66,11 +71,7 @@ pub(super) fn decide(
         }
         return Some(opened);
     }
-    let rows = match (account(), by_id) {
-        (Ok(rows), _) => rows,
-        (Err(reason), Some(id)) => return Some(Err(account_unread(id, &reason))),
-        (Err(_), None) => Vec::new(),
-    };
+    let Account { rows, unread } = account();
     let own_id = |row: &&Value| row.get_str("id") == Some(by_id.unwrap_or(selector));
     let (key, by_name) = if let Some(row) = joined(&rows).find(own_id) {
         if row.get_str("state") == Some("revoked") {
@@ -80,8 +81,8 @@ pub(super) fn decide(
             Some(key) => (key.to_owned(), false),
             None => return Some(Err(offline(selector))),
         }
-    } else if by_id.is_some() {
-        return None;
+    } else if let Some(id) = by_id {
+        return unread.map(|why| Err(account_unread(id, &why)));
     } else {
         match candidates(selector, &answer, &rows).as_slice() {
             [] if joined(&rows).any(|row| is_named(row, selector)) => {
@@ -92,8 +93,14 @@ pub(super) fn decide(
             ids => return Some(Err(ambiguous(selector, ids))),
         }
     };
-    if by_name && let Err(error) = known.check(selector, &key) {
-        return Some(Err(error));
+    let unread = vms_unread.or(unread.as_deref()).filter(|_| by_name);
+    if by_name {
+        let checked = known.check(selector, &key).and_then(|()| {
+            unread.map_or(Ok(()), |why| unchecked(selector, &key, why, reads, known))
+        });
+        if let Err(error) = checked {
+            return Some(Err(error));
+        }
     }
     let found = with_id(&answer, &key).map(|row| (answer, row));
     let (answer, row) = match found {
@@ -107,10 +114,43 @@ pub(super) fn decide(
         },
     };
     let opened = open(selector, &answer, &row, call);
-    if opened.is_ok() && by_name {
+    if opened.is_ok() && by_name && unread.is_none() {
         known.remember([selector], &key);
     }
     Some(opened)
+}
+
+/// The machines of the account (`kind: "joined"` rows), and why a machine may be missing there.
+#[derive(Default)]
+struct Account {
+    rows: Vec<Value>,
+    unread: Option<String>,
+}
+
+/// `name` seems to be `id`, but another machine of that name may be one nobody could read (`why`).
+/// A command that changes something is refused, unless a full check found the name before.
+fn unchecked(
+    name: &str,
+    id: &str,
+    why: &str,
+    reads: bool,
+    known: &KnownNames,
+) -> Result<(), Value> {
+    let why = acpmux::shown_name::clean(why);
+    if reads || known.knows(name) {
+        eprintln!("cmux: can't check for another machine named {name}: {why}");
+        return Ok(());
+    }
+    Err(error(
+        "machine.unverified",
+        format!(
+            "can't check that {name} is one machine only ({why}), and this command can change \
+             something, so nothing was sent; name the machine by its id: `--machine {id}` is the \
+             {name} seen from here, and `cmux machine list` shows the ids"
+        ),
+        json!({"machine": name, "id": id}),
+        true,
+    ))
 }
 
 /// The route of `row` once its machine admitted a circuit.
@@ -201,7 +241,7 @@ fn error(code: &str, message: String, details: Value, retryable: bool) -> Value 
     json!({"code": code, "message": message, "details": details, "retryable": retryable})
 }
 
-pub(super) fn ambiguous(selector: &str, ids: &[String]) -> Value {
+fn ambiguous(selector: &str, ids: &[String]) -> Value {
     error(
         "selector.ambiguous",
         format!("{} machines are named {selector}; use an id: {}", ids.len(), ids.join(", ")),
@@ -254,50 +294,81 @@ fn unreachable(selector: &str, id: Option<&str>, refusal: &Refusal) -> Value {
     )
 }
 
+/// One command's `--machine`.
+pub(super) struct Ask<'a> {
+    pub(super) global: &'a super::super::GlobalArgs,
+    pub(super) selector: &'a str,
+    /// It changes nothing there.
+    pub(super) reads: bool,
+    /// Why the Cloud VMs could not be read.
+    pub(super) vms_unread: Option<String>,
+}
+
 /// [`decide`] against the acpmux and the account of this machine.
-pub(super) fn route(
-    global: &super::super::GlobalArgs,
-    selector: &str,
-) -> Option<Result<(String, String), Value>> {
+pub(super) fn route(ask: &Ask) -> Option<Result<(String, String), Value>> {
+    let account = || account(ask.global);
+    let lists = (ask.vms_unread.as_deref(), ask.reads);
     let known = KnownNames::of_this_user();
-    decide(selector, crate::remote_cli::acpmux_call, || account(global, selector, &known), &known)
+    decide(ask.selector, crate::remote_cli::acpmux_call, account, &known, lists)
 }
 
-/// The account's machines. That they could not be read is said once per name, on its first use:
-/// a machine of that name may sleep there.
-fn account(
-    global: &super::super::GlobalArgs,
-    selector: &str,
-    known: &KnownNames,
-) -> Result<Vec<Value>, String> {
-    let rows = super::super::chat_start::joined::account_rows(global);
-    if let Err(reason) = &rows
-        && !known.knows(selector)
-    {
-        let reason = acpmux::shown_name::clean(reason);
-        eprintln!("cmux: can't check your account for another machine named {selector}: {reason}");
+/// The account's machines as the platform lists them now. The app's own list says nothing about
+/// a read that failed, so it is used only when the platform does not answer, and is no full one.
+fn account(global: &super::super::GlobalArgs) -> Account {
+    use super::super::chat_start::joined::{app_joined_rows, app_token};
+    use crate::cli::{joined_machine_credential, joined_machine_rows};
+    let credential = match joined_machine_credential(None, false) {
+        Ok(Some(credential)) => Ok(credential),
+        Ok(None) => app_token(global),
+        Err(why) => Err(why),
+    };
+    let rows = credential.and_then(|credential| {
+        let rows = joined_machine_rows(None, Some(credential));
+        rows.unwrap_or_else(|| Err("not signed in".to_owned()))
+    });
+    match rows {
+        Ok(rows) => Account { rows, unread: None },
+        Err(why) => {
+            Account { rows: app_joined_rows(global).unwrap_or_default(), unread: Some(why) }
+        }
     }
-    rows
 }
 
-/// The ids of the person's Macs named `name`, the title of the Cloud VM `vm`, and the error when
-/// the name meant another machine before. A Cloud machine the hub lists too is that VM or
-/// another VM, which the app's list answers.
-pub(super) fn also_named(
-    global: &super::super::GlobalArgs,
-    name: &str,
-    vm: &str,
-) -> Result<Vec<String>, Value> {
+/// Whether `ask`'s name, the title of the Cloud VM `vm`, may stand for that VM: Err when one of
+/// the person's Macs has it too, when it meant another machine before, or when that cannot be
+/// checked. A Cloud machine the hub lists too is that VM or another VM, which the app's list
+/// answers.
+pub(super) fn also_named(ask: &Ask, vm: &str) -> Result<(), Value> {
+    let name = ask.selector;
+    let vm = format!("vm:{vm}");
     let known = KnownNames::of_this_user();
-    known.check(name, vm)?;
-    let answer = crate::remote_cli::acpmux_call(ROUTES, json!({"machine": name}));
-    let answer = answer.unwrap_or(Value::Null);
-    let account = account(global, name, &known).unwrap_or_default();
-    Ok(macs_named(name, &answer, &account))
+    known.check(name, &vm)?;
+    let (answer, no_routes) = match crate::remote_cli::acpmux_call(ROUTES, json!({"machine": name}))
+    {
+        Ok(answer) => (answer, None),
+        Err(refusal) => (Value::Null, (!refusal.is_quiet()).then_some(refusal.error)),
+    };
+    let Account { rows, unread } = account(ask.global);
+    let macs = macs_named(name, &answer, &rows);
+    if !macs.is_empty() {
+        let ids: Vec<String> = std::iter::once(vm).chain(macs).collect();
+        return Err(ambiguous(name, &ids));
+    }
+    match ask.vms_unread.clone().or(unread).or(no_routes) {
+        Some(why) => unchecked(name, &vm, &why, ask.reads, &known),
+        None => Ok(()),
+    }
 }
 
+/// The Macs that `name` names, or whose id it is.
 fn macs_named(name: &str, answer: &Value, account: &[Value]) -> Vec<String> {
     let mut ids = candidates(name, answer, account);
+    let own = with_id(answer, name).is_some()
+        || joined(account)
+            .any(|row| [row.get_str("id"), row.get_str("meshPeerId")].contains(&Some(name)));
+    if own && !ids.iter().any(|id| id == name) {
+        ids.push(name.to_owned());
+    }
     ids.retain(|id| with_id(answer, id).is_none_or(|row| row.get_str("where") == Some("device")));
     ids
 }

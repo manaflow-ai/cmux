@@ -1,5 +1,5 @@
 use super::super::command::cases::safe_operation_cases;
-use super::{Way, leads, routed, way};
+use super::{First, Way, first, only_reads, routed, way};
 use crate::cli::Surface;
 
 fn words(words: &[&str]) -> Vec<String> {
@@ -66,6 +66,7 @@ fn no_other_command_runs_here_with_a_machine() {
         let command: Vec<&str> = command.split(' ').collect();
         for (args, place) in both_places(&command).into_iter().zip(["before", "after"]) {
             if way_of(&args) == Way::Own {
+                assert_eq!(way_of(&spelled(&args)), Way::Own, "{args:?} as {:?}", spelled(&args));
                 own.insert(format!("{place}: {}", command.join(" ")));
             }
         }
@@ -86,6 +87,12 @@ const OWN: &[&str] = &[
     "before: cloud move",
 ];
 
+/// `args` as the command that runs, after every rewrite of its spelling.
+fn spelled(args: &[String]) -> Vec<String> {
+    let args = crate::cli::aliases::of_devices(args).expect("no device spelling refuses it");
+    crate::cli::aliases::of_cloud(&args).expect("no Cloud spelling loses its machine")
+}
+
 /// Commands with a target of their own that no catalog lists, and their verbs that have none.
 #[test]
 fn a_command_with_its_own_machine_keeps_it() {
@@ -95,13 +102,18 @@ fn a_command_with_its_own_machine_keeps_it() {
         "chat move",
         "move alpha",
         "vm logout",
+        "machine logout --provider claude",
         "cloud machine-auth",
+        "vm machine-auth",
         "vm move .",
     ] {
         for args in both_places(&own.split(' ').collect::<Vec<_>>()) {
             assert_eq!(way_of(&args), Way::Own, "{args:?}");
+            assert_eq!(way_of(&spelled(&args)), Way::Own, "{args:?} as {:?}", spelled(&args));
         }
     }
+    let after = words(&["vm", "computer-control", "--machine", "vm_1", "--action", "status"]);
+    assert_eq!((way_of(&after), way_of(&spelled(&after))), (Way::Own, Way::Own));
     for after in
         ["inference setup", "inference route", "automation create", "workspace new-on-machine"]
     {
@@ -116,20 +128,96 @@ fn a_command_with_its_own_machine_keeps_it() {
     }
 }
 
-/// main.rs runs its own scopes by their first word: a `--machine` before that word is seen first.
+/// main.rs runs its own scopes by their first word: a `--machine` anywhere is seen first.
 #[test]
-fn a_machine_before_the_command_is_seen_before_any_scope() {
+fn a_machine_is_seen_before_any_scope() {
+    let several = |machines: &[&str]| First::Several(words(machines));
     for (args, expected) in [
-        (vec!["--machine", "studio", "chats", "list"], true),
-        (vec!["--json", "--machine=studio", "--session", "s", "link", "status"], true),
-        (vec!["--machine", "current", "chats", "list"], false),
-        (vec!["chats", "list", "--machine", "studio"], false),
-        (vec!["--machine", "studio"], false),
-        (vec!["--machine", "studio", "attach"], false),
-        (vec!["--machine", "studio", "--headless"], false),
-        (vec!["--session", "--machine", "list"], false),
+        ("--machine studio chats list", First::Gate),
+        ("--json --machine=studio --session s link status", First::Gate),
+        ("ssh x --machine studio", First::Gate),
+        ("ssh --tui x --machine=studio", First::Gate),
+        ("-q device remove peer:x --machine studio", First::Gate),
+        ("--verbose workspace create --machine studio", First::Gate),
+        ("link status --machine studio", First::Gate),
+        ("workspace create --machine studio --machine current", several(&["studio", "current"])),
+        ("--machine current chats list", First::NotMeant),
+        ("chats list --machine studio", First::NotMeant),
+        ("carrier serve --machine vm_1", First::NotMeant),
+        ("link start-chat pin --machine vm_1", First::NotMeant),
+        ("run -- x --machine studio", First::NotMeant),
+        ("__mode --machine studio", First::NotMeant),
+        ("--machine-provider-command x y --machine studio", First::NotMeant),
+        ("--machine studio", First::NotMeant),
+        ("--machine studio attach", First::NotMeant),
+        ("--machine studio --headless", First::NotMeant),
+        // The session's name here: the gate reads it as the CLI does, and lets it through.
+        ("--session --machine list", First::Gate),
     ] {
-        assert_eq!(leads(&words(&args)), expected, "{args:?}");
+        assert_eq!(first(&words(&args.split(' ').collect::<Vec<_>>())), expected, "{args}");
+    }
+}
+
+/// Nothing in main.rs runs a command before the gate, but what is no command of the CLI: a new
+/// dispatcher goes below it.
+#[test]
+fn no_scope_of_main_runs_before_the_gate() {
+    let main = include_str!("../main.rs");
+    let run = main.split_once("\nfn run_main() {").expect("run_main").1;
+    let (before, _) = run.split_once("machine_gate::run_first(").expect("the gate");
+    let ends: Vec<&str> = before
+        .lines()
+        .zip(before.lines().skip(1))
+        .filter(|(_, line)| line.contains("client_log::exit(") || line.contains("return"))
+        .map(|(above, _)| above.trim())
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            "if let Some(code) = cli::refuse_in_help_reader() {",
+            "if let Some(wrapper_args) = claude_wrapper::invocation(&args) {",
+            "if let Some(wrapper_args) = codex_wrapper::invocation(&args) {",
+            "if agent_session_context::invocation(&args) {",
+            "if let Some(code) = private_mode::run(&raw_args) {",
+        ]
+    );
+}
+
+/// A name that cannot be checked is good enough only for a command known to read.
+#[test]
+fn a_command_counts_as_a_change_unless_it_is_known_to_read() {
+    let reads =
+        |line: &str| only_reads(&words(&line.split(' ').collect::<Vec<_>>()), Surface::CmuxTui);
+    for line in [
+        "workspace list",
+        "session current events",
+        "terminal list --agents",
+        "status list",
+        "raw operation workspace.list",
+        "agent inbox",
+    ] {
+        assert!(reads(line), "{line}");
+    }
+    for line in [
+        "workspace create --name x",
+        "status set --state working",
+        "terminal term_1 attach",
+        "terminal alpha send --text ls",
+        "agent message term_1 hi",
+        "agent inbox --ack",
+        "raw command --request-json {\"id\":1,\"cmd\":\"identify\"}",
+        "raw operation no.such.operation",
+        "no such command",
+    ] {
+        assert!(!reads(line), "{line}");
+    }
+    for (command, operation) in safe_operation_cases() {
+        use cmux_tui_core::resource::{OperationClass, ResourceOperation};
+        let operation: ResourceOperation =
+            serde_json::from_value(serde_json::json!(operation)).unwrap();
+        if operation.class() == OperationClass::Mutation {
+            assert!(!only_reads(&words(&command), Surface::CmuxTui), "{command:?}");
+        }
     }
 }
 
@@ -142,6 +230,20 @@ fn the_daemon_there_is_named_by_its_socket_alone() {
     let payload = ["status", "run", "--", "x", "--machine", "studio"];
     assert_eq!(sent(&payload)[2..], words(&payload), "after `--` nothing is an option");
 }
+
+/// The code that connects by itself and never runs a command of the CLI's gate: servers,
+/// supervisors and the scopes that [`first`] sends to their own parsers.
+const OTHER_PROGRAMS: &[&str] = &[
+    "agent_browser_provider.rs",
+    "carrier/",
+    "headless/",
+    "link/",
+    "machine_provider_transport.rs",
+    "remote_cli.rs",
+    "remote_cli/",
+    "remote_runtime/",
+    "scroll_probe.rs",
+];
 
 /// Every connect of the CLI asks the gate (`cmux_unix_socket::selected_machine`): a plain one
 /// would reach this machine's daemon or app whatever `--machine` says.
@@ -157,14 +259,15 @@ fn no_code_of_the_cli_connects_around_the_gate() {
             }
         }
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cmux-tui/src/cli");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cmux-tui/src");
     let mut files = Vec::new();
     sources(&root, &mut files);
-    assert!(files.len() > 200, "the sources are read");
+    assert!(files.len() > 400, "the sources are read");
     let mut around = Vec::new();
     for file in files {
         let shown = file.strip_prefix(&root).unwrap().display().to_string();
-        if shown.contains("test") || shown.contains("mock") {
+        let other = OTHER_PROGRAMS.iter().any(|path| shown.starts_with(path));
+        if other || shown.contains("test") || shown.contains("mock") {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -183,4 +286,15 @@ fn no_code_of_the_cli_connects_around_the_gate() {
         }
     }
     assert!(around.is_empty(), "use selected_machine::connect: {around:?}");
+    // The shared connects ask it themselves.
+    for (name, source) in [
+        ("cmux-unix-socket", include_str!("../../../cmux-unix-socket/src/lib.rs")),
+        ("platform", include_str!("../../../cmux-tui-platform/src/platform/transport.rs")),
+        ("acpmux", include_str!("../../../acpmux/src/local_stream.rs")),
+    ] {
+        let connects = source.matches("UnixStream::connect(").count();
+        let asks = source.matches("selected_machine::check(").count()
+            + source.matches("selected_machine::connect(").count();
+        assert!(asks > 0 && asks >= connects, "{name}: {connects} connects, {asks} asks");
+    }
 }

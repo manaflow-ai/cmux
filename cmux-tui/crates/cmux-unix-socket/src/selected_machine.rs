@@ -77,6 +77,10 @@ mod tests {
         let refused = check(own).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
         assert!(refused.to_string().contains("runs on studio"), "{refused}");
+        #[cfg(unix)]
+        for connect in [crate::connect(own), connect(own)] {
+            assert_eq!(connect.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
         assert!(while_routing(|| check(own)).is_ok());
         assert!(check(own).is_err(), "closed again after the read");
         select("studio", None);

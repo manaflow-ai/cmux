@@ -132,33 +132,44 @@ fn error(code: &str, message: String, details: Value) -> Value {
 }
 
 /// Where `--machine selector` goes, read from the app and from acpmux here: a Cloud VM, else one
-/// of the person's Macs. A name both have is refused with the ids.
-pub(super) fn route(global: &super::GlobalArgs, selector: &str) -> Route {
+/// of the person's Macs. A name both have is refused with the ids. `reads`: the command changes
+/// nothing there, so it may go to a name that only some of the lists could be asked about.
+pub(super) fn route(global: &super::GlobalArgs, selector: &str, reads: bool) -> Route {
+    let vms_unread = std::cell::RefCell::new(None);
     let found = decide(
         selector,
-        || super::cloud_workspaces::read_reply(global),
+        || {
+            let listed = super::cloud_workspaces::read_reply(global);
+            vms_unread.replace(vms_unread_why(listed.as_ref()));
+            listed
+        },
         |machine| link_socket(global, machine),
     );
+    let ask = hub_route::Ask { global, selector, reads, vms_unread: vms_unread.into_inner() };
     match found {
-        Route::Local => match hub_route::route(global, selector) {
+        Route::Local => match hub_route::route(&ask) {
             Some(Ok((machine_id, socket))) => Route::Link { machine_id, socket, mac: true },
             Some(Err(error)) => Route::Refused(error),
             None => Route::Local,
         },
         Route::Link { machine_id, socket, mac }
-            if !vm_shaped(selector) && machine_id != selector =>
+            if super::vm_words::bare_id(selector) != machine_id =>
         {
-            let vm = format!("vm:{machine_id}");
-            match hub_route::also_named(global, selector, &vm) {
-                Ok(ids) if ids.is_empty() => Route::Link { machine_id, socket, mac },
-                Ok(ids) => {
-                    let ids: Vec<String> = std::iter::once(vm).chain(ids).collect();
-                    Route::Refused(hub_route::ambiguous(selector, &ids))
-                }
+            match hub_route::also_named(&ask, &machine_id) {
+                Ok(()) => Route::Link { machine_id, socket, mac },
                 Err(error) => Route::Refused(error),
             }
         }
         found => found,
+    }
+}
+
+/// Why the app's list of Cloud VMs cannot say that none has a name.
+fn vms_unread_why(listed: Option<&Result<Value, String>>) -> Option<String> {
+    match listed {
+        None => Some("no cmux app to read your Cloud VMs from".to_owned()),
+        Some(Err(why)) => Some(why.clone()),
+        Some(Ok(listed)) => super::cloud_machines::unread_why(listed),
     }
 }
 

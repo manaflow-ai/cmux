@@ -100,10 +100,11 @@ pub fn bind(path: &Path) -> io::Result<std::os::unix::net::UnixListener> {
     std::os::unix::net::UnixListener::bind(path)
 }
 
-/// `UnixStream::connect` after [`check_path`].
+/// `UnixStream::connect` after [`check_path`] and [`selected_machine::check`].
 #[cfg(unix)]
 pub fn connect(path: &Path) -> io::Result<std::os::unix::net::UnixStream> {
     check_path(path)?;
+    selected_machine::check(path)?;
     std::os::unix::net::UnixStream::connect(path)
 }
 

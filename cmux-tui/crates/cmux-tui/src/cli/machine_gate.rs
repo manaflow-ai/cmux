@@ -30,39 +30,124 @@ fn is_here(selector: &str) -> bool {
     matches!(selector, "current" | "local")
 }
 
-/// Runs `args` as a CLI command when it [`leads`] with another machine: before main.rs looks at
-/// any scope word, because the scopes it runs itself (`chats`, `link`, …) read their own words
-/// only.
-pub(crate) fn run_if_leading(args: &[String]) -> Option<i32> {
-    if !leads(args) {
-        return None;
+/// Runs `args` as a CLI command when a `--machine` in it names another machine: main.rs asks this
+/// before it looks at any scope word, because the scopes it runs itself (`ssh`, `sessions`,
+/// `device`, …) read only their own words and would run here.
+pub(crate) fn run_first(args: &[String]) -> Option<i32> {
+    match first(args) {
+        First::NotMeant => None,
+        First::Several(machines) => {
+            let message = format!("one --machine at a time: {}", machines.join(", "));
+            let error = json!({"code": "usage.invalid", "message": message, "details": {}, "retryable": false});
+            Some(super::wire::print_local_error(&error, raw_output(args), 2))
+        }
+        First::Gate => {
+            crate::discard_provider_secret_environment();
+            if let Err(error) = crate::install_signal_handlers() {
+                let messages = &crate::localization::catalog().runtime;
+                eprintln!("cmux: {}", messages.signal_handlers_failed(&error.to_string()));
+                return Some(1);
+            }
+            Some(super::run(args, &crate::usage()))
+        }
     }
-    crate::discard_provider_secret_environment();
-    if let Err(error) = crate::install_signal_handlers() {
-        let message =
-            crate::localization::catalog().runtime.signal_handlers_failed(&error.to_string());
-        eprintln!("cmux: {message}");
-        return Some(1);
-    }
-    Some(super::run(args, &crate::usage()))
 }
 
-/// Scopes that main.rs runs itself on this machine and that ignore a `--machine` in their words
-/// (the others own the flag or refuse one they do not know).
-const HERE_ONLY: &[&str] = &["hooks", "remote-probe", "sessions"];
+/// Where a command line goes before any scope of main.rs.
+#[derive(Debug, PartialEq, Eq)]
+enum First {
+    /// No command for another machine, or a scope that reads its own `--machine`.
+    NotMeant,
+    /// To the gate ([`run_if_selected`]).
+    Gate,
+    /// It names more than one machine.
+    Several(Vec<String>),
+}
 
-/// Refuses a [`HERE_ONLY`] scope with a `--machine` of another machine, before main.rs runs it.
-pub(crate) fn refuse_here_only(args: &[String]) -> Option<i32> {
-    let command: Vec<String> =
-        args.iter().skip_while(|word| word.starts_with("--json")).cloned().collect();
-    let scope = command.first()?;
-    if !HERE_ONLY.contains(&scope.as_str()) || super::has_help_option(&command) {
+fn first(args: &[String]) -> First {
+    // The daemon's private modes, and a machine provider's own command line.
+    let private = args.first().is_some_and(|word| word.starts_with("__"));
+    if private || args.iter().any(|word| word.starts_with("--machine-provider-command")) {
+        return First::NotMeant;
+    }
+    let mut named: Vec<&str> = Vec::new();
+    let mut words = args.iter().take_while(|word| *word != "--");
+    while let Some(word) = words.next() {
+        let machine = match word.strip_prefix("--machine") {
+            Some("") => words.next().map(String::as_str),
+            Some(inline) => inline.strip_prefix('='),
+            None => None,
+        };
+        if let Some(machine) = machine.filter(|machine| !named.contains(machine)) {
+            named.push(machine);
+        }
+    }
+    if named.iter().all(|machine| is_here(machine)) {
+        return First::NotMeant;
+    }
+    // With no command, or `attach`, the interface starts there.
+    if command_word(args).is_none_or(|word| word == "attach") || reads_its_own(args) {
+        return First::NotMeant;
+    }
+    if named.len() > 1 {
+        return First::Several(named.into_iter().map(str::to_owned).collect());
+    }
+    First::Gate
+}
+
+/// The first word of `args` that is no option and no option's value.
+fn command_word(args: &[String]) -> Option<&str> {
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if !word.starts_with('-') {
+            return Some(word);
+        }
+        if super::startup_value_option(word)
+            || matches!(word.as_str(), "--app-socket" | "--idempotency-key")
+        {
+            words.next();
+        }
+    }
+    None
+}
+
+/// The scopes main.rs runs itself whose own words hold a `--machine`, and that refuse one where
+/// they have none: acpmux's commands, a Cloud machine's carrier, and the link's records of a
+/// machine. Typed before the scope, the flag is the CLI's.
+fn reads_its_own(args: &[String]) -> bool {
+    let Some(scope) = args.first() else { return false };
+    #[cfg(unix)]
+    if super::agent_acp_scope_args(args).is_some() {
+        return true;
+    }
+    match scope.as_str() {
+        "acp" | "harness" | "chats" | "board" | "care" | "carrier" => true,
+        "link" => {
+            let action = args.iter().skip(1).find(|word| !word.starts_with("--json"));
+            matches!(action.map(String::as_str), Some("start-chat" | "access" | "sync"))
+        }
+        scope => {
+            super::TOP_LEVEL_ENGINE_VERBS.contains(&scope) || super::agent_engine_requested(args)
+        }
+    }
+}
+
+/// How `args` wants an error, for a command line no parser took.
+fn raw_output(args: &[String]) -> super::OutputMode {
+    let json = args.iter().take_while(|word| *word != "--").any(|word| word.starts_with("--json"));
+    if json { super::OutputMode::Json } else { super::OutputMode::Human }
+}
+
+/// The exit code of the refusal when `args` names its own machine and `rewritten`, another
+/// spelling of it, does not any more.
+#[cfg(unix)]
+pub(super) fn lost_its_machine(args: &[String], rewritten: &[String]) -> Option<i32> {
+    if !names_its_target(args) || names_its_target(rewritten) {
         return None;
     }
-    let selector = taken_as_a_value(&command).filter(|selector| !is_here(selector))?;
-    let json = args.iter().any(|word| word == "--json");
-    let output = if json { super::OutputMode::Json } else { super::OutputMode::Human };
-    Some(super::wire::print_local_error(&unsupported(&command, selector, None), output, 2))
+    let (global, command) = super::parse_globals(args).ok()?;
+    let error = unsupported(&command, global.machine.as_deref()?, None);
+    Some(super::wire::print_local_error(&error, global.output, 2))
 }
 
 /// The words of an app command, and its global options. The `--machine` of an action that takes
@@ -73,34 +158,6 @@ pub(super) fn app_words(args: &[String]) -> Option<(GlobalArgs, Vec<String>)> {
         return super::parse_action_globals(args).ok();
     }
     super::parse_globals(args).ok()
-}
-
-/// Whether `args` starts with a `--machine` of another machine and a command follows. `cmux
-/// --machine NAME` with no command starts the interface there.
-fn leads(args: &[String]) -> bool {
-    let mut machine = None;
-    let mut rest = args.iter();
-    while let Some(word) = rest.next() {
-        let (flag, inline) = match word.split_once('=') {
-            Some((flag, value)) => (flag, Some(value.to_owned())),
-            None => (word.as_str(), None),
-        };
-        match flag {
-            "--json" | "--jsonl" | "--quiet" | "--all-sessions" => {}
-            "--machine" => machine = inline.or_else(|| rest.next().cloned()),
-            "--socket" | "--session" | "--app-socket" | "--idempotency-key" => {
-                if inline.is_none() {
-                    rest.next();
-                }
-            }
-            command => {
-                return !command.starts_with('-')
-                    && command != "attach"
-                    && machine.is_some_and(|machine| !is_here(&machine));
-            }
-        }
-    }
-    false
 }
 
 /// What a command with `--machine` does.
@@ -201,9 +258,14 @@ fn is_app_action(words: &[&str]) -> bool {
 fn is_app_action_with_machine(words: &[&str]) -> bool {
     use super::action_hint::{action_takes_argument, offered_app_action};
     let count = words.iter().take_while(|word| !word.starts_with('-')).count();
+    // `vm VERB` is `cloud VERB`.
+    let spelled = |words: &[&str]| match words {
+        ["vm", rest @ ..] => [&["cloud"], rest].concat().join(" "),
+        _ => words.join(" "),
+    };
     (1..=count)
         .rev()
-        .filter_map(|count| Some(words.get(..count)?.join(" ")))
+        .filter_map(|count| Some(spelled(words.get(..count)?)))
         .find(|name| offered_app_action(name))
         .is_some_and(|name| action_takes_argument(&name, "machine"))
 }
@@ -265,12 +327,60 @@ pub(super) fn run_if_selected(args: &[String], surface: Surface) -> Option<i32> 
     }
 }
 
+/// Whether the command of `args` only reads, whatever its words say: a name that cannot be
+/// checked may then stand for the machine. What is not known here to read counts as a change.
+#[cfg(unix)]
+pub(super) fn only_reads(args: &[String], surface: Surface) -> bool {
+    use super::command::WireOperation;
+    use cmux_tui_core::resource::{OperationClass, ResourceOperation as Operation};
+    let Ok((_, command)) = super::parse_globals(args) else { return false };
+    let words: Vec<&str> = command.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["status", verb, ..] => return matches!(*verb, "list" | "wait"),
+        [scope, "list", flags @ ..]
+            if canonical_scope(scope) == "terminal" && flags.contains(&"--agents") =>
+        {
+            return true;
+        }
+        [scope, _, "send" | "run" | "wait", ..] if canonical_scope(scope) == "terminal" => {
+            return false;
+        }
+        _ => {}
+    }
+    match super::parse(args, surface) {
+        Ok(ParsedCommand::Command { plan: CommandPlan::Protocol(plan), .. }) => {
+            // A raw operation this build does not know has only the class its caller gave it.
+            let WireOperation::Typed(operation) = plan.operation else { return false };
+            match operation.class() {
+                // In the catalog as reads, but they make or fetch something.
+                OperationClass::Read => !matches!(
+                    operation,
+                    Operation::CredentialMint
+                        | Operation::LanguagePacksEnsure
+                        | Operation::GitWorktreeSetup
+                        | Operation::CloudOwnerHarnessLoginCopy
+                ),
+                // An attach also types.
+                OperationClass::StreamOpen => matches!(
+                    operation,
+                    Operation::SessionEvents
+                        | Operation::SessionJournalSubscribe
+                        | Operation::ConversationEvents
+                ),
+                _ => false,
+            }
+        }
+        Ok(ParsedCommand::Command { plan: CommandPlan::AgentInbox(plan), .. }) => !plan.ack,
+        _ => false,
+    }
+}
+
 /// The command of `args` on the machine `selector`, over the route to it.
 #[cfg(unix)]
 fn there(args: &[String], global: &GlobalArgs, selector: &str, surface: Surface) -> i32 {
     use super::cloud_route::{Route, route};
     let refused = |error: &Value| super::wire::print_local_error(error, global.output, 1);
-    match route(global, selector) {
+    match route(global, selector, only_reads(args, surface)) {
         Route::Link { machine_id, socket, mac } => {
             let socket = Path::new(&socket);
             selected_machine::select(selector, Some(socket));
