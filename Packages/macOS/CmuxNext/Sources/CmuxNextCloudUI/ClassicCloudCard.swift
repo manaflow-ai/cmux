@@ -113,12 +113,13 @@ class ClassicCloudCard: NSView {
             stack.leadingAnchor.constraint(equalTo: holder.leadingAnchor), stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
             stack.topAnchor.constraint(equalTo: holder.topAnchor), stack.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
         ])
-        let surface = Glass.makeSurface(.sheet, content: holder, cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius)
+        let surface = CmuxDialogCardSurface(content: holder, cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius)
         surface.translatesAutoresizingMaskIntoConstraints = true
         surface.frame = NSRect(origin: .zero, size: size)
         surface.autoresizingMask = [.width, .height]
-        addSubview(surface)
+        // Sized first: a surface added before would grow by the whole size again.
         setFrameSize(size)
+        addSubview(surface)
     }
 
     // MARK: Showing
@@ -129,7 +130,7 @@ class ClassicCloudCard: NSView {
     /// Shows the card over `window` until it is accepted (true) or closed any other way.
     func ask(over window: NSWindow) async -> Bool {
         let handle = WindowOverlayHost.host(for: window).present(self, options: .dialog())
-        if let firstField { self.window?.makeFirstResponder(firstField) }
+        if let firstField { FocusRoute(.person, "the person opened a Cloud v1 dialog: type its first field").moveKeyboard(in: self.window, to: firstField) }
         return await withCheckedContinuation { answer in
             var accepted = false
             end = { [weak handle] accepts in

@@ -21,6 +21,14 @@ import Testing
         #expect(listing.limits?.poolFits(vcpus: 17, memoryMb: 0) == false)
     }
 
+    /// Classic's rule for a server that does not name a verb, and for a fork made from a snapshot.
+    @Test func aVerbNobodyNamedIsOfferedExceptRestart() {
+        let old = ClassicCloudMachineDetails()
+        #expect(old.canCheckpoint && old.canResize && old.canFork && !old.canRestart)
+        #expect(ClassicCloudMachineDetails(capabilities: .init(snapshot: true, restore: true, fork: false)).canFork)
+        #expect(!ClassicCloudMachineDetails(capabilities: .init(snapshot: true, restore: false, fork: false)).canFork)
+    }
+
     @Test func theFormOffersThePlansSizesAndNamesThePlanOfLockedOnes() throws {
         let plan = try limits(#"{"memoryOptionsMb":[4096,8192],"lockedMemoryOptionsMb":[32768],"memoryUpgradePlansByMb":{"32768":"max"}}"#)
         var form = ClassicCloudMachineForm(name: " box ", limits: plan, machines: [.init(id: "a", name: "old")])

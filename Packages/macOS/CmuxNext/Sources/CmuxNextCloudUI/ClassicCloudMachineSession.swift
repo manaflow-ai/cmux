@@ -64,6 +64,16 @@ public final class ClassicCloudMachineSession {
         }
     }
 
+    /// The sidebar header's word: this Mac's link, else Classic's own state of a machine it has not connected to.
+    public var headerStatus: String {
+        guard status == "offline" else { return status }
+        return switch stage {
+        case "paused", "failed": stage
+        case "creating", "resuming": "connecting"
+        default: "ready"
+        }
+    }
+
     public nonisolated enum State: Sendable, Equatable { case connected, connecting, ready, paused, starting, failed, unreachable }
 
     /// Ends this Mac's link and keeps the machine listed (it was paused); the next open connects again.

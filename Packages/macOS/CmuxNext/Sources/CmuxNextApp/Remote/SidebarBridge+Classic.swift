@@ -8,7 +8,7 @@ import CmuxNextSidebar
     let machines: MachineRegistry
     func sidebarRemotes() -> [(DaemonService, SidebarMachine, Bool, String?)] {
         let rows = machines.classic.map { ($0.daemon,
-            SidebarBridge.machine(for: $0.daemon, name: $0.name, kind: .cloud).classicHeader(status: $0.status), true, String?.none) }
+            SidebarBridge.machine(for: $0.daemon, name: $0.name, kind: .cloud).classicHeader(status: $0.headerStatus), true, String?.none) }
         return rows + machines.ssh.map { ($0.daemon, SidebarBridge.sshMachine($0, machines: machines), true, String?.none) }
     }
 

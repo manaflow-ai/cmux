@@ -3,7 +3,7 @@ import AppKit
 /// A machine's menu and a port's, in classic cmux's order. Each row sends the action its click in the pane would.
 extension ClassicCloudMachineRow {
     func contextMenu() -> NSMenu {
-        let menu = NSMenu(), details = machine.details, can = details.capabilities
+        let menu = NSMenu(), details = machine.details
         menu.autoenablesItems = false
         add(machine.isPinned ? ClassicCloudStrings.unpin : ClassicCloudStrings.pin, .pin(!machine.isPinned), to: menu)
         if machine.moves.up { add(ClassicCloudStrings.moveUp, .move(-1), to: menu) }
@@ -16,7 +16,7 @@ extension ClassicCloudMachineRow {
         add(ClassicCloudStrings.openFullClient, .fullClient, to: menu)
         menu.addItem(.separator())
 
-        if can?.sizing == true { menu.addItem(resizeItem()) }
+        if details.canResize { menu.addItem(resizeItem()) }
         add(ClassicCloudStrings.networkMenu, .network, to: menu)
         // Only when the server reports the setting: an older one has no route for it.
         if let updates = details.agentUpdates {
@@ -30,12 +30,12 @@ extension ClassicCloudMachineRow {
             add(ClassicCloudStrings.resume, .open, to: menu)
         } else {
             add(ClassicCloudStrings.pause, .pause, to: menu)
-            if can?.restart == true { add(ClassicCloudStrings.restart, .restart, to: menu) }
+            if details.canRestart { add(ClassicCloudStrings.restart, .restart, to: menu) }
         }
         if let address = details.privateAddress { add(ClassicCloudStrings.copyAddress, .copy(address), to: menu) }
         add(ClassicCloudStrings.status, .status, to: menu)
-        if can?.snapshot == true { add(ClassicCloudStrings.checkpoint, .checkpoint, to: menu) }
-        if can?.fork == true { add(ClassicCloudStrings.fork, .fork, to: menu) }
+        if details.canCheckpoint { add(ClassicCloudStrings.checkpoint, .checkpoint, to: menu) }
+        if details.canFork { add(ClassicCloudStrings.fork, .fork, to: menu) }
         menu.addItem(.separator())
         add(ClassicCloudStrings.deleteMenu, .delete, to: menu)
         return menu

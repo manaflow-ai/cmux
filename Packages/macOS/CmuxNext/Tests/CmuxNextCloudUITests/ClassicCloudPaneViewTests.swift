@@ -45,7 +45,7 @@ import Testing
         sent = []
         let menu = row.contextMenu()
         for index in menu.items.indices where !menu.items[index].isSeparatorItem { menu.performActionForItem(at: index) }
-        #expect(sent == [.pin(true), .open, .newWorkspace, .fullClient, .network, .refresh, .rename, .pause, .status, .delete])
+        #expect(sent == [.pin(true), .open, .newWorkspace, .fullClient, .network, .refresh, .rename, .pause, .status, .checkpoint, .fork, .delete])
     }
 
     /// What Classic says the machine can do decides the rest of the menu.

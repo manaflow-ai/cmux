@@ -4,7 +4,7 @@ public import Foundation
 public nonisolated struct ClassicCloudMachineDetails: Decodable, Equatable, Sendable {
     /// The verbs the machine's provider honors.
     public nonisolated struct Capabilities: Decodable, Equatable, Sendable {
-        public var snapshot, fork, restart, sizing: Bool?
+        public var snapshot, restore, fork, restart, sizing: Bool?
     }
 
     public nonisolated struct Address: Decodable, Equatable, Sendable { public var ipv4, ipv6: String? }
@@ -21,6 +21,13 @@ public nonisolated struct ClassicCloudMachineDetails: Decodable, Equatable, Send
     public init(kind: String? = nil, address: Address? = nil, capabilities: Capabilities? = nil, agentUpdates: String? = nil, resources: Shape? = nil) {
         (self.kind, self.address, self.capabilities, self.agentUpdates, self.resources) = (kind, address, capabilities, agentUpdates, resources)
     }
+
+    // A server too old to name a verb supports it; restart alone must be named (classic `VMCapabilities`).
+    var canCheckpoint: Bool { capabilities?.snapshot ?? true }
+    var canResize: Bool { capabilities?.sizing ?? true }
+    var canRestart: Bool { capabilities?.restart ?? false }
+    /// Without a fork of the provider's own, Classic makes one from a snapshot.
+    var canFork: Bool { capabilities?.fork ?? true || canCheckpoint && capabilities?.restore ?? true }
 
     var isDesktop: Bool { kind == "desktop" }
     var privateAddress: String? { address?.ipv4 ?? address?.ipv6 }

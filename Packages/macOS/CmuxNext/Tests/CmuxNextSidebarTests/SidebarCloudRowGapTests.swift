@@ -90,6 +90,15 @@ import Testing
         #expect(snapshot.sections.compactMap(\.machineID) == ["other"])
     }
 
+    /// A Classic machine this Mac has not connected to says Classic's own state, never that it is down.
+    @Test func aClassicMachineNotYetOpenedIsNotShownAsDown() {
+        let machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
+        #expect(machine.classicHeader(status: "ready").isUnopened)
+        #expect(machine.classicHeader(status: "paused").status == .paused)
+        #expect(machine.classicHeader(status: "failed").status == .failed)
+        #expect(!machine.classicHeader(status: "connecting").isUnopened)
+    }
+
     /// A Cloud machine with no workspace, between this Mac and one that has some, takes no room.
     @Test func anEmptyCloudMachineBetweenLeavesNoBand() {
         for status: SidebarMachine.Status in [.connected, .connecting, .paused, .disconnected, .failed] {

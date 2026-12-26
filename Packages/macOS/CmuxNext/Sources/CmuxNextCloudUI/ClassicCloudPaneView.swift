@@ -139,7 +139,7 @@ public final class ClassicCloudPaneView: NSView {
         }
         let shown = inventory.sessions.map(\.machineID), limits = inventory.limits ?? .init(), order = inventory.order
         let machines = inventory.sessions.map { session in
-            var machine = machine(session, tab: tabs.open[session.machineID])
+            var machine = machine(session, tab: tabs.open[session.machineID], name: controller.host.workspaceName)
             machine.limits = limits
             machine.isPinned = order.pinned.contains(machine.id)
             machine.moves = (order.canMove(machine.id, by: -1, in: shown), order.canMove(machine.id, by: 1, in: shown))
@@ -150,15 +150,15 @@ public final class ClassicCloudPaneView: NSView {
                        usage: [limits.machinesText, limits.poolText].compactMap(\.self).joined(separator: " · "))
     }
 
-    private static func machine(_ session: ClassicCloudMachineSession, tab: ClassicCloudDetailsView.Tab?) -> ClassicCloudMachineRow.Machine {
+    private static func machine(_ session: ClassicCloudMachineSession, tab: ClassicCloudDetailsView.Tab?, name: (WorkspaceModel) -> String) -> ClassicCloudMachineRow.Machine {
         let state = session.state, workspaces = state == .connected ? ClassicCloudController.workspaces(of: session) : []
-        var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { .init(id: $0.id, name: $0.displayName) })
+        var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { .init(id: $0.id, name: name($0)) })
         machine.details = session.details
         guard state == .connected else { return machine }
         let inspection = session.inspection
         machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: workspaces.flatMap { workspace in
             workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty }.map {
-                .init(id: $0.id, name: $0.name ?? $0.titleText, workspace: workspace.displayName)
+                .init(id: $0.id, name: $0.name ?? $0.titleText, workspace: name(workspace))
             }
         }, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
         return machine

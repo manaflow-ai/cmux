@@ -108,7 +108,7 @@ extension ClassicCloudController {
         _ = try await session.open()
         let socket = try await session.inspection.clientSocket()
         let command = [session.binary.path, "--socket", socket, "attach"].map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-        try await host.runLocally(command, session.name)
+        try await host.runLocally?(command, session.name)
     }
 
     // MARK: Network and status

@@ -59,7 +59,7 @@ nonisolated struct ClassicCloudMachineForm: Equatable, Sendable {
     func title(memoryMb: Int) -> String {
         let title = limits.sizeTitle(memoryMb: memoryMb)
         guard lockedSizes.contains(memoryMb), let plan = limits.upgradePlan(memoryMb: memoryMb) else { return title }
-        return ClassicCloudStrings.requires(title, plan: plan.capitalized)
+        return "\(title) · cmux \(plan.capitalized)"
     }
 
     /// The line under the choices, and whether it warns.

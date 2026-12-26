@@ -96,6 +96,8 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
     public var status: Status
     /// A Classic VM's header is also its entry point before it has a live workspace.
     public var isClassicCloud = false
+    /// A machine that runs and that this Mac has not connected to: its header draws its name alone, never as down.
+    public var isUnopened = false
     /// A verified macOS device in the device hub; nil for Linux or an unresolved machine.
     public var screenDeviceID: String?
     /// A known Mac stays visible while offline, with its screen action disabled.

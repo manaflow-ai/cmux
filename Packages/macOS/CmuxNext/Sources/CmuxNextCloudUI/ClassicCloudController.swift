@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCompat
-import CmuxNextDaemon
+public import CmuxNextDaemon
 public import CmuxNextDaemonService
 import CmuxNextDesign
 public import CmuxNextSettings
@@ -29,19 +29,22 @@ public struct ClassicCloudController {
         /// Opens a page in the window's browser.
         public var openURL: (URL) -> Void
         /// Runs a command in a new terminal workspace of this Mac.
-        public var runLocally: (_ command: String, _ name: String) async throws -> Void
+        public var runLocally: ((_ command: String, _ name: String) async throws -> Void)?
         /// The app's own menu of a workspace, and of a tab.
         public var workspaceMenu: (_ id: String, _ machine: String) -> NSMenu?
         public var tabMenu: (_ id: String, _ machine: String) -> NSMenu?
+        /// A workspace's name as the sidebar shows it.
+        public var workspaceName: (WorkspaceModel) -> String
 
         public init(window: @escaping () -> NSWindow?, currentMachine: @escaping () -> String?, show: @escaping (String) -> Void,
                     createWorkspace: @escaping (DaemonService) async throws -> String, errorText: @escaping (any Error) -> String,
                     nextCloudOpen: @escaping () -> Bool, showTab: @escaping (String, String) -> Void = { _, _ in },
-                    openURL: @escaping (URL) -> Void = { _ = LinkRouter.shared.open($0) }, runLocally: @escaping (String, String) async throws -> Void = { _, _ in },
-                    workspaceMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }, tabMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }) {
+                    openURL: @escaping (URL) -> Void = { _ = LinkRouter.shared.open($0) }, runLocally: ((String, String) async throws -> Void)? = nil,
+                    workspaceMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }, tabMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil },
+                    workspaceName: @escaping (WorkspaceModel) -> String = { $0.displayName }) {
             (self.window, self.currentMachine, self.show) = (window, currentMachine, show)
             (self.createWorkspace, self.errorText, self.nextCloudOpen) = (createWorkspace, errorText, nextCloudOpen)
-            (self.showTab, self.openURL, self.runLocally, self.workspaceMenu, self.tabMenu) = (showTab, openURL, runLocally, workspaceMenu, tabMenu)
+            (self.showTab, self.openURL, self.runLocally, self.workspaceMenu, self.tabMenu, self.workspaceName) = (showTab, openURL, runLocally, workspaceMenu, tabMenu, workspaceName)
         }
     }
 
@@ -105,7 +108,7 @@ public struct ClassicCloudController {
 
     private func askNewMachine(name: String, memoryMb: Int?) async -> ClassicCloudCreateRequest? {
         guard let window = host.window() else { return nil }
-        let sources = { inventory.sessions.map { ClassicCloudCreateRequest.Source(id: $0.machineID, name: $0.name) } }
+        let sources = { inventory.sessions.filter(\.details.canFork).map { ClassicCloudCreateRequest.Source(id: $0.machineID, name: $0.name) } }
         let keepsUpdated = UserDefaults.standard.object(forKey: Self.keepsAgentsUpdatedKey) as? Bool ?? true
         let form = ClassicCloudMachineForm(name: name, memoryMb: memoryMb, keepsAgentsUpdated: keepsUpdated, limits: inventory.limits, machines: sources())
         let sheet = ClassicCloudMachineSheet(form: form, actions: .init(
@@ -119,13 +122,13 @@ public struct ClassicCloudController {
                 let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog)
                 return await card.ask(over: window) ? card.policy : nil
             },
-            upgrade: { host.openURL(Self.plans) }))
+            upgrade: { Self.plans.map(host.openURL) }))
         guard await sheet.ask(over: window) else { return nil }
         if !sheet.form.isFork { UserDefaults.standard.set(sheet.form.keepsAgentsUpdated, forKey: Self.keepsAgentsUpdatedKey) }
         return sheet.form.request
     }
 
-    private static let plans = URL(string: "https://cmux.com/pricing")! // force-allow: a literal URL
+    private static let plans = URL(string: "https://cmux.com/pricing")
 
     // MARK: Pause, rename, delete
 

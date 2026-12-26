@@ -82,7 +82,6 @@ nonisolated extension ClassicCloudStrings {
     static func invalidRange(_ entry: String) -> String { String(format: String(localized: "cloud.classic.invalidRange", defaultValue: "“%@” is not a valid IP range.", table: "Cloud", bundle: .localizedModule), entry) }
     static func networkFor(_ name: String) -> String { String(format: String(localized: "cloud.classic.networkFor", defaultValue: "Network for %@", table: "Cloud", bundle: .localizedModule), name) }
     static func portFailed(_ port: Int) -> String { String(format: String(localized: "cloud.classic.portFailed", defaultValue: "Couldn't open port %@.", table: "Cloud", bundle: .localizedModule), String(port)) }
-    static func requires(_ size: String, plan: String) -> String { String(format: String(localized: "cloud.classic.requires", defaultValue: "%1$@ machines need cmux %2$@.", table: "Cloud", bundle: .localizedModule), size, plan) }
     static func sizeTitle(vcpus: Int, memoryGB: Int, diskGB: Int) -> String { String(format: String(localized: "cloud.classic.sizeTitle", defaultValue: "%1$d GB RAM · %2$d vCPU · %3$d GB disk", table: "Cloud", bundle: .localizedModule), memoryGB, vcpus, diskGB) }
     static func used(_ amount: String, of: String) -> String { String(format: String(localized: "cloud.classic.used", defaultValue: "%1$@ of %2$@ GB", table: "Cloud", bundle: .localizedModule), amount, of) }
     static func vcpus(_ count: Int) -> String { String(format: String(localized: "cloud.classic.vcpus", defaultValue: "%d vCPU", table: "Cloud", bundle: .localizedModule), count) }

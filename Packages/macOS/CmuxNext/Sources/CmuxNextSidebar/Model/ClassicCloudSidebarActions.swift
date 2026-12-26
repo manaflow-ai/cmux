@@ -8,6 +8,8 @@ extension SidebarMachine {
         switch status {
         case "failed": machine.status = .failed
         case "offline": machine.status = .offline
+        case "paused": machine.status = .paused
+        case "ready": machine.isUnopened = true
         case "connecting": machine.status = .connecting
         default: break
         }
