@@ -1,26 +1,16 @@
-//! Date-pinned API versions on top of numbered revisions.
+//! Dated API versions (`YYYY-MM-DD`): the client-facing names for revisions.
 //!
-//! A client pins the API it was written against by a date, `YYYY-MM-DD`
-//! (`2026-11-24`). Each revision in the compat file carries the date it
-//! shipped (`base_date` for `base`, `date` for every later one). A pin
-//! resolves to the newest revision dated on or before it, so a client keeps
-//! the shape it was written against, and the existing rules translate every
-//! message to and from that revision. The server answers with the dated
-//! version it served ([`Schema::served_version`]).
-//!
-//! - A pin before `base_date` is refused: that shape is no longer served.
-//! - A pin after the newest date gets the newest revision; the answer names
-//!   the older date, so the client knows what it got.
-//! - A client that pins nothing keeps the protocol's existing default.
-//!
-//! The promise (`cmux-tui/spec/api-versioning.md`): no breaking change ships
-//! without a new dated version, and every dated version stays served for at
-//! least 12 months after the version that replaced it.
+//! Revisions are consecutive integers (`12`, `13`, `14`, ...) so the wire and
+//! change chains stay compact. A client pinning a version passes a date
+//! (`"2026-11-24"`), which resolves to the newest revision dated on or before
+//! that date: asking for `"2027-01-15"` gets the `"2026-11-24"` revision if no
+//! breaking change landed between them, and the server replies with the date
+//! it actually served.
 
 use crate::CompatError;
 use crate::schema::Schema;
 
-/// A validated `YYYY-MM-DD` date. Ordering is calendar order because the
+/// A calendar date (`YYYY-MM-DD`). Ordering is calendar order because the
 /// fields are fixed width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ApiDate {
@@ -32,32 +22,48 @@ pub struct ApiDate {
 impl ApiDate {
     /// Parses `YYYY-MM-DD` (four digit year, two digit month and day, a
     /// day that exists in that month).
+    #[inline]
     pub fn parse(text: &str) -> Result<Self, CompatError> {
-        let bad = || CompatError::BadVersion(text.to_owned());
         let bytes = text.as_bytes();
-        if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
-            return Err(bad());
-        }
-        let number = |range: std::ops::Range<usize>| -> Result<u16, CompatError> {
-            let digits = text.get(range).ok_or_else(bad)?;
-            if !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(bad());
-            }
-            digits.parse().map_err(|_| bad())
+        let &[y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1] = bytes else {
+            return Err(CompatError::BadVersion(text.to_owned()));
         };
-        let year = number(0..4)?;
-        let month = u8::try_from(number(5..7)?).map_err(|_| bad())?;
-        let day = u8::try_from(number(8..10)?).map_err(|_| bad())?;
-        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        let y0 = y0.wrapping_sub(b'0');
+        let y1 = y1.wrapping_sub(b'0');
+        let y2 = y2.wrapping_sub(b'0');
+        let y3 = y3.wrapping_sub(b'0');
+        let m0 = m0.wrapping_sub(b'0');
+        let m1 = m1.wrapping_sub(b'0');
+        let d0 = d0.wrapping_sub(b'0');
+        let d1 = d1.wrapping_sub(b'0');
+        if y0 >= 10
+            || y1 >= 10
+            || y2 >= 10
+            || y3 >= 10
+            || m0 >= 10
+            || m1 >= 10
+            || d0 >= 10
+            || d1 >= 10
+        {
+            return Err(CompatError::BadVersion(text.to_owned()));
+        }
+        let year = u16::from(y0) * 1000 + u16::from(y1) * 100 + u16::from(y2) * 10 + u16::from(y3);
+        let month = m0 * 10 + m1;
+        let day = d0 * 10 + d1;
         let days = match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            2 if leap => 29,
-            2 => 28,
-            _ => return Err(bad()),
+            2 => {
+                if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => return Err(CompatError::BadVersion(text.to_owned())),
         };
         if day == 0 || day > days {
-            return Err(bad());
+            return Err(CompatError::BadVersion(text.to_owned()));
         }
         Ok(Self { year, month, day })
     }
@@ -84,6 +90,12 @@ impl Schema {
         if revision == self.base {
             return self.base_date.as_deref();
         }
+        if let Some(idx) = revision.checked_sub(self.base.saturating_add(1))
+            && let Some(r) = self.revisions.get(idx as usize)
+            && r.rev == revision
+        {
+            return r.date.as_deref();
+        }
         self.revisions.iter().find(|r| r.rev == revision).and_then(|r| r.date.as_deref())
     }
 
@@ -106,23 +118,24 @@ impl Schema {
                 self.protocol
             )));
         };
-        let unsupported = || CompatError::UnsupportedVersion {
-            version: pin.to_owned(),
-            oldest: base_date.to_owned(),
-            newest: self.current_version().unwrap_or(base_date).to_owned(),
-        };
         if wanted < ApiDate::parse(base_date)? {
-            return Err(unsupported());
+            return Err(CompatError::UnsupportedVersion {
+                version: pin.to_owned(),
+                oldest: base_date.to_owned(),
+                newest: self.current_version().unwrap_or(base_date).to_owned(),
+            });
         }
-        let mut resolved = Resolved { revision: self.base, served: base_date.to_owned() };
+        let mut best_rev = self.base;
+        let mut best_date = base_date;
         for revision in &self.revisions {
             let Some(date) = revision.date.as_deref() else { break };
             if ApiDate::parse(date)? > wanted {
                 break;
             }
-            resolved = Resolved { revision: revision.rev, served: date.to_owned() };
+            best_rev = revision.rev;
+            best_date = date;
         }
-        Ok(resolved)
+        Ok(Resolved { revision: best_rev, served: best_date.to_owned() })
     }
 }
 
