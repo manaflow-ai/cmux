@@ -1,8 +1,11 @@
-//! The circuits other machines hold open on this one, and what ends them while they run: the
+//! The circuits open between this machine and the person's others, and what ends them while
+//! they run: the
 //! hub's address book or the platform no longer lists the machine, the platform has said nothing for a whole
 //! [`Timings::lapse`], or the consent behind a session circuit went off
 //! (`SessionGate::still_admits`). Every incoming circuit, over the relay, a direct connection or
-//! iroh, holds one [`Seat`] from its handshake to its end ([`HubCarrier::seat`]).
+//! iroh, holds one [`Seat`] from its handshake to its end ([`HubCarrier::seat`]). So does every
+//! circuit this machine dialed ([`HubCarrier::dialed`]), which ends with its machine's removal
+//! alone.
 //!
 //! [`Timings::lapse`]: super::Timings::lapse
 
@@ -40,9 +43,11 @@ fn scope() -> &'static cmux_scope::Scope {
     SCOPE.get_or_init(|| cmux_scope::Scope::new("hub carrier live circuits"))
 }
 
-/// One live circuit of another machine.
+/// One live circuit with another machine.
 pub(crate) struct Seat {
     key: [u8; 32],
+    /// This machine opened it.
+    dialed: bool,
     /// The last answer of the platform that listed the machine.
     listed: Mutex<Asked>,
     heard: Mutex<Instant>,
@@ -51,6 +56,17 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
+    fn new(key: [u8; 32], dialed: bool, listed: Asked) -> Arc<Self> {
+        Arc::new(Self {
+            key,
+            dialed,
+            listed: Mutex::new(listed),
+            heard: Mutex::new(Instant::now()),
+            streams: AtomicUsize::new(0),
+            ended: watch::channel(None).0,
+        })
+    }
+
     /// Waits until the circuit must end, and says why.
     pub(crate) async fn ended(&self) -> &'static str {
         let mut ended = self.ended.subscribe();
@@ -83,10 +99,17 @@ impl Seat {
 }
 
 /// The circuits and session streams open now, and whether each one's watch runs.
-#[derive(Default)]
 pub(super) struct Live {
+    /// The carrier this is of, for the watches and the places.
+    carrier: Weak<HubCarrier>,
     circuits: Mutex<Table<Arc<Seat>>>,
     sessions: Mutex<Table<watch::Sender<bool>>>,
+}
+
+impl Live {
+    pub(super) fn new(carrier: Weak<HubCarrier>) -> Self {
+        Self { carrier, circuits: Mutex::default(), sessions: Mutex::default() }
+    }
 }
 
 struct Table<T> {
@@ -117,8 +140,8 @@ impl<T> Table<T> {
     }
 }
 
-/// A circuit's place in [`Live`], and its link: every read of it marks the circuit heard. The
-/// place is free once the last copy goes.
+/// A circuit's place in [`Live`], and its link: every read of it marks the circuit heard, and an
+/// ended circuit reads as closed. The place is free once the link closes or its last copy goes.
 #[derive(Clone)]
 pub(crate) struct SeatedLink {
     link: Arc<dyn FrameLink>,
@@ -133,6 +156,12 @@ struct Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
+        self.free();
+    }
+}
+
+impl Place {
+    fn free(&self) {
         if let Some(carrier) = self.carrier.upgrade() {
             let mut circuits = carrier.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
             circuits.rows.remove(&self.id);
@@ -164,14 +193,22 @@ impl FrameLink for SeatedLink {
         self.link.closed_by()
     }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
+        if self.place.seat.ended.borrow().is_some() {
+            return Err(LinkError::Closed);
+        }
         self.link.send(frame).await
     }
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
-        let received = self.link.receive().await;
+        let received = tokio::select! {
+            biased;
+            _ = self.place.seat.ended() => return Err(LinkError::Closed),
+            received = self.link.receive() => received,
+        };
         *self.place.seat.heard.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         received
     }
     async fn close(&self) -> Result<(), LinkError> {
+        self.place.free();
         self.link.close().await
     }
 }
@@ -216,24 +253,19 @@ impl HubCarrier {
     /// on the platform's answer `listed`; the link back when the machine holds
     /// [`CIRCUITS_PER_MACHINE`] already.
     pub(super) fn seat(
-        self: &Arc<Self>,
+        &self,
         link: Arc<dyn FrameLink>,
         key: [u8; 32],
         listed: Asked,
     ) -> Result<SeatedLink, Arc<dyn FrameLink>> {
-        let seat = Arc::new(Seat {
-            key,
-            listed: Mutex::new(listed),
-            heard: Mutex::new(Instant::now()),
-            streams: AtomicUsize::new(0),
-            ended: watch::channel(None).0,
-        });
+        let seat = Seat::new(key, false, listed);
         let (id, watch) = {
             let mut circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
             let held: Vec<&Arc<Seat>> = circuits
                 .rows
                 .values()
-                .filter(|other| other.key == key && other.ended.borrow().is_none())
+                .filter(|other| other.key == key && !other.dialed)
+                .filter(|other| other.ended.borrow().is_none())
                 .collect();
             if held.len() >= CIRCUITS_PER_MACHINE {
                 match held.iter().max_by_key(|other| other.silent_for()) {
@@ -245,16 +277,50 @@ impl HubCarrier {
             }
             circuits.add(seat.clone())
         };
+        Ok(self.placed(link, id, seat, watch))
+    }
+
+    /// The link of a circuit this machine just opened to `daemon`, with its place: it ends once
+    /// `daemon` is no longer one of this person's machines. How long the platform has said
+    /// nothing never ends it: the far machine decides that for the circuits it admitted.
+    pub(super) fn dialed(&self, daemon: &str, link: impl FrameLink + 'static) -> SeatedLink {
+        // A dial pins its machine's key, so `daemon` is one.
+        let key = super::key_bytes(daemon).unwrap_or_default();
+        let seat = Seat::new(key, true, Asked::now());
+        let (id, watch) = {
+            let mut circuits = self.live.circuits.lock().unwrap_or_else(|e| e.into_inner());
+            circuits.add(seat.clone())
+        };
+        self.placed(Arc::new(link), id, seat, watch)
+    }
+
+    /// Why `daemon` is not dialed now, when it was removed from this person's account.
+    pub(super) fn refuse_removed(&self, daemon: &str) -> Result<(), String> {
+        let removed = super::key_bytes(daemon).is_some_and(|key| self.allowed.held().removed(&key));
+        if removed {
+            return Err("machine.not_found: the machine was removed from this account".into());
+        }
+        Ok(())
+    }
+
+    fn placed(
+        &self,
+        link: Arc<dyn FrameLink>,
+        id: u64,
+        seat: Arc<Seat>,
+        watch: bool,
+    ) -> SeatedLink {
+        let carrier = self.live.carrier.clone();
         if watch {
             scope().spawn_named(
                 "hub carrier live circuits",
-                watch_circuits(Arc::downgrade(self), self.allowed.clone()),
+                watch_circuits(carrier.clone(), self.allowed.clone()),
             );
         } else {
-            // An answer that came between the admission and this place is looked at now.
+            // An answer that came between the circuit's opening and this place is looked at now.
             self.allowed.changed.notify_one();
         }
-        Ok(SeatedLink { link, place: Arc::new(Place { carrier: Arc::downgrade(self), id, seat }) })
+        SeatedLink { link, place: Arc::new(Place { carrier, id, seat }) }
     }
 
     /// A place for one more stream on `seat`'s circuit, unless its machine holds
@@ -275,7 +341,7 @@ impl HubCarrier {
     }
 
     /// The place of a session circuit the session gate just admitted.
-    pub(super) fn session_place(self: &Arc<Self>) -> SessionPlace {
+    pub(super) fn session_place(&self) -> SessionPlace {
         let (sender, off) = watch::channel(false);
         let mut sessions = self.live.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let (id, watch) = sessions.add(sender);
@@ -283,10 +349,10 @@ impl HubCarrier {
         if watch {
             scope().spawn_named(
                 "hub carrier session consent",
-                watch_consent(Arc::downgrade(self), self.timings.consent_check),
+                watch_consent(self.live.carrier.clone(), self.timings.consent_check),
             );
         }
-        SessionPlace { carrier: Arc::downgrade(self), id, off }
+        SessionPlace { carrier: self.live.carrier.clone(), id, off }
     }
 
     /// Ends the circuits of each machine a newer answer does not list, and of each one no answer
@@ -308,7 +374,7 @@ impl HubCarrier {
                     continue;
                 }
             }
-            if self.lapse().is_some_and(|lapse| seat.listed().age() > lapse) {
+            if !seat.dialed && self.lapse().is_some_and(|lapse| seat.listed().age() > lapse) {
                 seat.end(
                     "the platform has not said for too long that the machine is this person's",
                 );

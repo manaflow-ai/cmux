@@ -820,7 +820,7 @@ pub struct HubCarrier {
     /// The keys the last Register ticket let in (`peers`): the machines that reach this one
     /// under its current key.
     allowed: Arc<peers::Allowed>,
-    /// The circuits those machines hold open here (`hub_carrier_live.rs`).
+    /// The circuits open here with those machines (`hub_carrier_live.rs`).
     live: live::Live,
     /// [`Self::keep_through_outages`].
     outages_kept: std::sync::atomic::AtomicBool,
@@ -892,8 +892,17 @@ pub type HubStream = tokio::io::DuplexStream;
 impl HubCarrier {
     /// A carrier with `private_key` (the node key) as its Noise static key.
     pub fn new(tickets: Arc<dyn Tickets>, private_key: [u8; 32], timings: Timings) -> Arc<Self> {
+        Self::build(tickets, private_key, timings, None)
+    }
+
+    fn build(
+        tickets: Arc<dyn Tickets>,
+        private_key: [u8; 32],
+        timings: Timings,
+        key_check: Option<KeyCheck>,
+    ) -> Arc<Self> {
         let ticket_cache = tickets::TicketCache::new(tickets);
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             tickets: Arc::new(tickets::CachedTickets(ticket_cache.clone())),
             ticket_cache,
             preminting: std::sync::atomic::AtomicBool::new(false),
@@ -902,13 +911,13 @@ impl HubCarrier {
             rekeyed: tokio::sync::Notify::new(),
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
-            live: live::Live::default(),
+            live: live::Live::new(me.clone()),
             outages_kept: std::sync::atomic::AtomicBool::new(false),
             peer_services: Arc::default(),
             peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
-            key_check: None,
+            key_check,
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
             consent: RwLock::new(None),
@@ -941,11 +950,7 @@ impl HubCarrier {
         timings: Timings,
         check: KeyCheck,
     ) -> Arc<Self> {
-        let mut carrier = Self::new(tickets, private_key, timings);
-        if let Some(inner) = Arc::get_mut(&mut carrier) {
-            inner.key_check = Some(check);
-        }
-        carrier
+        Self::build(tickets, private_key, timings, Some(check))
     }
 
     /// False once the machine's node key is no longer this carrier's. Checked under the key's
