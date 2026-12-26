@@ -1,0 +1,154 @@
+#!/usr/bin/env bun
+/**
+ * Whether production goes back to the version it served before a deploy, from the Cloud journeys before and after it
+ * (cmux-vm.yml: journey-baseline-production, journey-production, journey-rollback-decision, journey-rollback-production).
+ *
+ *   journey-rollback.ts record --dir RUNNER_TEMP/cloud-journey [--phase baseline] [--commit SHA]
+ *       one line of JSON for a job output: each run's steps by name and result, never their details
+ *   journey-rollback.ts decide
+ *       reads BASELINE, AFTER, REPLACED_COMMIT, PREVIOUS_VERSION, DEPLOYED_COMMIT, SERVING_COMMIT and MIGRATIONS from
+ *       the environment, says why, and writes action=rollback|report to GITHUB_OUTPUT
+ *
+ * It decides only. The one job that can act has no input but this decision and runs one fixed command.
+ */
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
+import { capacityOnly, type Step } from "./cloud-journey.ts"
+
+/** A step's result in one run. `capacity`: red because the platform had no room, which no version causes. */
+export type Result = "pass" | "fail" | "skip" | "capacity"
+/** A team's runs of the journey in order: the first, and the second when the first one failed. */
+export type Runs = Record<string, Result>[]
+export type Journeys = { commit: string; teams: Record<string, Runs> }
+
+const SHA = /^[0-9a-f]{40}$/
+const VERSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * Steps about a machine that pauses, sleeps or wakes. They go red in production with no deploy at all ("the machine
+ * did not stay paused"), so a green one before the deploy proves nothing about a red one after it.
+ */
+export const NEVER_ROLLS_BACK = /pause|resume|wake|asleep|idle/i
+
+const worst: Result[] = ["skip", "pass", "capacity", "fail"]
+
+/** One run's steps. A name recorded twice counts as its worst result. */
+export function results(steps: Step[]): Record<string, Result> {
+  const out: Record<string, Result> = {}
+  for (const s of steps) {
+    const now: Result = s.status === "fail" ? (capacityOnly([s]) ? "capacity" : "fail") : s.status === "pass" ? "pass" : "skip"
+    const before = out[s.step]
+    out[s.step] = before && worst.indexOf(before) > worst.indexOf(now) ? before : now
+  }
+  return out
+}
+
+/** The runs under cloud-journey-ci.sh's output folder: LABEL.first is the failed first run, LABEL the last one. */
+export function record(dir: string, phase: string, commit: string): Journeys {
+  const teams: Record<string, Runs> = {}
+  const prefix = phase ? `${phase}-` : ""
+  for (const label of ["test-team", "product-team"]) {
+    const runs: Runs = []
+    for (const name of [`${prefix}${label}.first`, `${prefix}${label}`]) {
+      const file = join(dir, name, "journey.json")
+      if (!existsSync(file)) continue
+      try {
+        const steps = JSON.parse(readFileSync(file, "utf8")).steps
+        if (Array.isArray(steps) && steps.length) runs.push(results(steps))
+      } catch {} // an unread run is no run: it can only keep a rollback from happening
+    }
+    if (runs.length) teams[label] = runs
+  }
+  return { commit: SHA.test(commit) ? commit : "", teams }
+}
+
+/** Steps green in every run before the deploy and red in both runs after it. */
+export function brokenByDeploy(before: Journeys, after: Journeys): { broken: string[]; ignored: string[] } {
+  const broken: string[] = []
+  const ignored: string[] = []
+  for (const [team, runs] of Object.entries(after.teams)) {
+    const baseline = before.teams[team]
+    if (!baseline?.length || runs.length < 2) continue
+    for (const step of Object.keys(runs[0]!)) {
+      if (!runs.every((r) => r[step] === "fail") || !baseline.every((r) => r[step] === "pass")) continue
+      ;(NEVER_ROLLS_BACK.test(step) ? ignored : broken).push(`${team}: ${step}`)
+    }
+  }
+  return { broken, ignored }
+}
+
+export type Facts = {
+  before: Journeys | null
+  after: Journeys | null
+  /** The commit production served when the deploy replaced it, and the Worker version it was. */
+  replacedCommit: string
+  previousVersion: string
+  deployedCommit: string
+  servingCommit: string
+  /** Migration files that differ between the replaced commit and the branch's tip; null when that could not be read. */
+  migrations: string[] | null
+}
+export type Decision = { action: "rollback" | "report"; reason: string }
+
+const short = (sha: string) => sha.slice(0, 10) || "unknown"
+
+/** Rolls back only when every fact is known and says so; anything unread is a report. */
+export function decide(f: Facts): Decision {
+  const report = (reason: string): Decision => ({ action: "report", reason })
+  if (!f.before || !Object.keys(f.before.teams).length) {
+    return report("no rollback: the journey before the deploy did not run, so nothing shows what was green before it")
+  }
+  if (!f.after || !Object.keys(f.after.teams).length) return report("no rollback: the journey after the deploy left no steps to compare")
+  const { broken, ignored } = brokenByDeploy(f.before, f.after)
+  if (!broken.length) {
+    const also = ignored.length ? `; never a reason for a rollback: ${ignored.join(", ")}` : ""
+    return report(`no rollback: no step was green before the deploy and red in both runs after it${also}`)
+  }
+  const what = `green before the deploy, red twice after it: ${broken.join(", ")}`
+  if (!SHA.test(f.before.commit) || !SHA.test(f.replacedCommit) || f.before.commit !== f.replacedCommit) {
+    return report(`no rollback: the journey before ran on ${short(f.before.commit)}, but the deploy replaced ${short(f.replacedCommit)}. ${what}`)
+  }
+  if (f.migrations === null) return report(`no rollback: whether a database migration came with it could not be read. ${what}`)
+  if (f.migrations.length) {
+    return report(`no rollback: a database migration lies between (${f.migrations.join(", ")}); the older version may not fit the database. Fix forward. ${what}`)
+  }
+  if (!SHA.test(f.deployedCommit) || f.servingCommit !== f.deployedCommit) {
+    return report(`no rollback: production serves ${short(f.servingCommit)}, no longer this deploy (${short(f.deployedCommit)}). ${what}`)
+  }
+  if (!VERSION.test(f.previousVersion)) return report(`no rollback: the version before this deploy is not recorded. ${what}`)
+  return { action: "rollback", reason: `rolling back to ${short(f.replacedCommit)} (${f.previousVersion}). ${what}` }
+}
+
+const parse = (text: string | undefined): Journeys | null => {
+  try {
+    const j = JSON.parse(text || "null")
+    return j && typeof j.commit === "string" && j.teams && typeof j.teams === "object" ? j : null
+  } catch {
+    return null
+  }
+}
+
+export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
+  const value = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] ?? "" : "")
+  if (argv[0] === "record") {
+    const dir = value("--dir")
+    console.log(JSON.stringify(record(dir, value("--phase"), value("--commit"))))
+    if (!existsSync(dir) || !readdirSync(dir).length) console.error(`journey-rollback: no journey under ${dir}`)
+    return 0
+  }
+  if (argv[0] === "decide") {
+    const decision = decide({
+      before: parse(env.BASELINE), after: parse(env.AFTER), replacedCommit: env.REPLACED_COMMIT ?? "", previousVersion: env.PREVIOUS_VERSION ?? "",
+      deployedCommit: env.DEPLOYED_COMMIT ?? "", servingCommit: env.SERVING_COMMIT ?? "",
+      migrations: env.MIGRATIONS === undefined || env.MIGRATIONS === "unread" ? null : env.MIGRATIONS.split("\n").filter(Boolean),
+    })
+    const level = decision.action === "rollback" || decision.reason.includes("red twice") ? "error" : "notice"
+    console.log(`::${level} title=Production journey rollback::${decision.reason.replace(/%/g, "%25").replace(/\r?\n/g, " ")}`)
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `action=${decision.action}\n`)
+    return 0
+  }
+  console.error("journey-rollback.ts record --dir DIR [--phase baseline] [--commit SHA] | decide")
+  return 2
+}
+
+if (import.meta.main) process.exit(main(process.argv.slice(2)))
