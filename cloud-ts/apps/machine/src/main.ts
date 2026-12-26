@@ -1002,8 +1002,13 @@ setInterval(() => {
     linkLog("silent", `${Math.round(silentMs / 1000)} s${linkAsked === ws ? ", asked and not answered" : ""}, dialing again`);
     dial();
   } else if (!parked && ws && pinged && linkAsked !== ws && silentMs > LINK_SILENT_MS - LINK_ASK_MS) {
+    // One on its way down has nothing to answer with, and is dialed again by its close, or at the limit as before.
     linkAsked = ws;
-    (ws as WebSocket & { ping(): void }).ping();
+    try {
+      if (ws.readyState === WebSocket.OPEN) (ws as WebSocket & { ping(): void }).ping();
+    } catch (e) {
+      linkLog("silent", `not asked, ${(e as Error).name}`);
+    }
   }
   // More turns than seconds: the first comes anywhere in the second after the hello.
   if (!parked && ws && helloAt !== null && ++helloTurns * 1000 >= HELLO_WAIT_MS * 2 ** Math.min(helloTries, HELLO_TRIES) + 1000) {
