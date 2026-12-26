@@ -459,9 +459,22 @@ jobs:
           if [ "$AGENT" = claude ] && [ "$MODEL" = stub ]; then home_chat_args+=(--stub-retries); fi
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
+          # What served this journey: the platform's and the VM API's commit, read before and after it. A journey a deploy
+          # landed in says `unknown`. NOW's cloud_deploy_gate reads both annotations (cloud-journey-ci.sh writes the same).
+          served() { curl -s -m 10 -o /dev/null -D - "$1" | tr -d '\r' | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }'; }
+          platform_url=https://cmux-platform-production.debussy.workers.dev/v1/health vm_url=https://vm.cmux.dev/healthz
+          platform_before="$(served "$platform_url")" vm_before="$(served "$vm_url")"
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
             --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
+          verdict=red
+          if [ "$code" = 0 ]; then verdict=pass
+          elif bun scripts/cmux-next/cloud-journey.ts --model stub --capacity-only "$out/journey.json"; then verdict=not-run; fi
+          platform=unknown vm=unknown
+          if [ -n "$platform_before" ] && [ "$platform_before" = "$(served "$platform_url")" ]; then platform="$platform_before"; fi
+          if [ -n "$vm_before" ] && [ "$vm_before" = "$(served "$vm_url")" ]; then vm="$vm_before"; fi
+          echo "::notice title=Cloud journey verdict::target=prod result=$verdict"
+          echo "::notice title=Cloud journey live commit::target=prod commit=$platform vm_commit=$vm"
           { echo "### Production, $AGENT, $MODEL model"; echo; echo "cmux-tui: $TUI_SOURCE $TUI_COMMIT"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
       - name: Journey not run

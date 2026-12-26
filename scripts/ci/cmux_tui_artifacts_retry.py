@@ -31,6 +31,10 @@ failed or cancelled), and a run whose build leg failed on a Rust compile error
 heal and tree requests hold the same way). An unreadable newest run or log is
 no evidence, and the run is retried as before.
 
+One exception to "superseded" and "published": a feat-cmux-next push whose daemon gate gave no result (cancelled, refused
+for low disk, ended before its test step) is repeated once, and red here when the repeat gives none either. A newer push
+stands in for it only when that push's own gate has a result or is still running (gate_without_result).
+
 usage: cmux_tui_artifacts_retry.py --repo OWNER/NAME --run-id ID [--dry-run]
 Needs GH_TOKEN with actions: write and checks: read.
 
@@ -122,7 +126,7 @@ def missing_checkout_path_failure(jobs: list[dict], log_of) -> list[str]:
 
 @dataclass(frozen=True)
 class Decision:
-    action: str  # "rerun-failed-jobs", "rerun-job", "refuse" or "skip"
+    action: str  # "rerun-failed-jobs", "rerun-job", "refuse", "no-result" or "skip"
     reason: str
     job_id: int | None = None
 
@@ -141,6 +145,51 @@ def daemon_runner_lost(job: dict, annotations: list[dict]) -> bool:
     return any(re.match(r"The runner has received a shutdown signal\b|"
                         r"The (?:self-)?hosted runner.* lost communication with the server\b",
                         note.get("message") or "", re.IGNORECASE) for note in annotations)
+
+
+DAEMON_JOB = "cmux_next_ daemon tests"
+DAEMON_STEP = "cargo test cmux_next_"
+NEWER_RUNS_READ = 12  # newer pushes whose jobs are read, oldest first; past them the gate is repeated
+
+
+def gate_state(jobs: list[dict]) -> str:
+    """The daemon gate of one run: "result", "running", "none" (it ended without one), "skipped" or "absent"."""
+    gate = next((job for job in jobs if job.get("name") == DAEMON_JOB), None)
+    if gate is None:
+        return "absent"
+    if gate.get("status", "completed") != "completed":
+        return "running"
+    if gate.get("conclusion") == "skipped":
+        # The preflight's own answer (tree tested, red known, another run has it), unless the preflight never gave one.
+        ok = any(job.get("name") == TREE_PREFLIGHT_JOB and job.get("conclusion") == "success" for job in jobs)
+        return "skipped" if ok else "none"
+    # A green job that skipped its test step found the tree already tested.
+    tested = any(step.get("name") == DAEMON_STEP and step.get("conclusion") in ("success", "failure")
+                 for step in gate.get("steps") or [])
+    return "result" if tested or gate.get("conclusion") == "success" else "none"
+
+
+def gate_without_result(run: dict, jobs: list[dict], newer) -> Decision | None:
+    """What to do about a feat-cmux-next push whose daemon gate ended without a result; None when it has one.
+
+    NEWER yields (run id, jobs) of the newer pushes. One that is still running stands in for this run: if it ends without
+    a result too, this script decides about it then. One whose gate was skipped does not: it tested nothing.
+    """
+    if (run.get("status") != "completed" or run.get("event") != "push" or run.get("head_branch") != "feat-cmux-next"
+            or gate_state(jobs) != "none" or not any(job.get("name") == TREE_PREFLIGHT_JOB for job in jobs)):
+        return None
+    for run_id, other in newer:
+        state = gate_state(other)
+        if state in ("result", "running"):
+            return Decision("skip", f"its daemon gate gave no result; newer run {run_id} stands in for it (gate: {state})")
+    if int(run.get("run_attempt") or 1) > 1:
+        return Decision("no-result", "the daemon gate gave no result on two attempts, and no newer push has one: "
+                                     "this commit is untested")
+    gate = next(job for job in jobs if job.get("name") == DAEMON_JOB)
+    reason = "the daemon gate gave no result, and no newer push has one"
+    if gate.get("conclusion") == "skipped":
+        return Decision("rerun-failed-jobs", reason)
+    return Decision("rerun-job", reason, gate["id"])
 
 
 def never_started(job: dict) -> bool:
@@ -422,9 +471,21 @@ def main(argv: list[str]) -> int:
                               missing_checkout_red=missing_checkout_red)
         elif compile_error_failure(jobs, log_of):
             decision = decide(run, jobs, annotations, newest, previous, compile_red=True)
+    if decision.action == "skip":
+        def newer_gates():
+            listed = _api("GET", f"{base}/actions/workflows/{run['workflow_id']}/runs?branch=feat-cmux-next"
+                                 "&event=push&per_page=50", token)
+            ids = sorted(int(r["id"]) for r in (listed or {}).get("workflow_runs") or [] if int(r["id"]) > int(run["id"]))
+            for run_id in ids[:NEWER_RUNS_READ]:
+                yield run_id, _api("GET", f"{base}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", token)["jobs"]
+
+        decision = gate_without_result(run, jobs, newer_gates()) or decision
     print(f"run {args.run_id} attempt {run.get('run_attempt')}: {decision.action} ({decision.reason})")
     if decision.action == "refuse":
         print(f"::error title=cmux-tui publish not retried::run {args.run_id}: {decision.reason}")
+        return 1
+    if decision.action == "no-result":
+        print(f"::error title=daemon gate without a result::run {args.run_id} at {str(run.get('head_sha'))[:12]}: {decision.reason}")
         return 1
     if decision.action == "rerun-failed-jobs" and not args.dry_run:
         _api("POST", f"{base}/actions/runs/{args.run_id}/rerun-failed-jobs", token)
