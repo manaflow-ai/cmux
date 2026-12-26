@@ -9,6 +9,7 @@
 // What a call holds is read once per tool-call snapshot (`execView`, a WeakMap on the immutable
 // tool object), never per render or per streamed token; a title is that summary put into words.
 import type { StringKey, Translate } from "../i18n";
+import { createStringLru } from "./jsonParseCache";
 import type { AcpmuxActivity } from "../model";
 import type { McpCall, McpNames } from "./mcpCalls";
 import { losesNumbers } from "./toolResult";
@@ -476,6 +477,8 @@ export function cmuxTitle(
   return title;
 }
 
+const parsedExecJsonCache = createStringLru<unknown>(256);
+
 function parse(text: string): unknown {
   let i = 0;
   const len = text.length;
@@ -498,11 +501,13 @@ function parse(text: string): unknown {
   ) {
     return undefined;
   }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parsedExecJsonCache.getOrCompute(text, (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
