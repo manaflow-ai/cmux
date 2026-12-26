@@ -352,8 +352,12 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   expect(await b.prompt(cloud, "while away")).toBe("turn 3: while away");
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", policy: "auto", session: cloud });
 
-  // Wake: the idle chat comes home and the local harness resumes with the Cloud turn.
-  expect(await auto.tick("awake")).toEqual([{ action: "bring_back", chatId: set.chatId }]);
+  // Wake: the chat comes home once it is idle, and the local harness resumes with the Cloud turn.
+  const home = await until(async () => {
+    const did = await auto.tick("awake");
+    return did.length ? did : undefined;
+  });
+  expect(home).toEqual([{ action: "bring_back", chatId: set.chatId }]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", policy: "auto" });
   expect(await local.say(chat, "awake again")).toBe("turn 4: awake again");
 
