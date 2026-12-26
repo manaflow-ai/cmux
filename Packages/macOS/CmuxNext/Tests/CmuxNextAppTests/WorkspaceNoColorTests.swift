@@ -6,6 +6,7 @@ import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextSettings
 @testable import CmuxNextSidebar
+import CmuxNextSidebarActions
 import Testing
 
 /// Lawrence 2026-10-22: "need to be able to remove all workspace colors", over a group's menu

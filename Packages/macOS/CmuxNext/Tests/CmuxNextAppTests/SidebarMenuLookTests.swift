@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextSidebarActions
 import Testing
 
 /// The sidebar's workspace and group menus as the app builds them (`SidebarContextMenus`), not
