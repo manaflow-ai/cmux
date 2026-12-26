@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Behavior of scripts/check-backend-migration-flow.py in a scratch Git repository."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,18 @@ class BackendMigrationFlowTests(unittest.TestCase):
     def test_ci_skips(self):
         (self.repo / "backend/db/migrations/0002_add.sql").write_text("x")
         self.assertEqual(self.run_check(CI="true").returncode, 0)
+
+
+class ContractAfterDeployTests(unittest.TestCase):
+    def test_contract_files_wait_longer_than_old_code_may_run(self):
+        """Durable Objects may run the version before a deploy for 5 minutes after it."""
+        waits = {}
+        for f in sorted((SCRIPT.parent.parent / ".github/workflows").glob("*.yml")):
+            for call in re.findall(r"^ *(bun migrate-mysql\.ts .*--phase all.*)$", f.read_text(), re.M):
+                wait = re.search(r"--settle-seconds (\d+)", call)
+                waits[f.name] = int(wait.group(1)) if wait else 0
+        self.assertLessEqual({"backend.yml", "mobile-worker-dev-deploy.yml"}, set(waits))
+        self.assertEqual({}, {name: s for name, s in waits.items() if s <= 300})
 
 
 if __name__ == "__main__":
