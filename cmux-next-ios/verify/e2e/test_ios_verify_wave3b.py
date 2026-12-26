@@ -16,8 +16,9 @@ from unittest import mock
 
 VERIFY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 E2E_DIR = os.path.join(VERIFY_DIR, "e2e")
-if E2E_DIR not in sys.path:
+if VERIFY_DIR not in sys.path:
     sys.path.insert(0, VERIFY_DIR)
+if E2E_DIR not in sys.path:
     sys.path.insert(0, E2E_DIR)
 
 
