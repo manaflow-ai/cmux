@@ -83,6 +83,9 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// Written by `cmux chief shutdown` (cmux-tui `cli/chief/shutdown.rs`):
     /// while it is there the app starts no brain on its own, only when asked.
     var shutdownMarker: URL { root.appendingPathComponent("state/shutdown") }
+    /// Whether `cmux chief shutdown` left its marker (`state/shutdown`): the Chief is off on purpose.
+    /// The app starts no owner, brain or daemon for this home at launch while it is there.
+    public var isShutDown: Bool { FileManager.default.fileExists(atPath: shutdownMarker.path) }
     /// The host's memory (optchat-chief `paths.rs`): only a host creates it (or a migration copies
     /// one from an old Chief), so it says a Chief ran here. Not `state/host.lock`: the app creates
     /// that one itself (ChiefAdoption, ChiefMigration) before any host starts.
