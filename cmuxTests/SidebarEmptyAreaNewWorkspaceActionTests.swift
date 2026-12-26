@@ -154,6 +154,8 @@ struct SidebarEmptyAreaNewWorkspaceActionTests {
             self.store = store
         }
 
+        var rootPath: String { root.path }
+
         func cleanUp() {
             try? FileManager.default.removeItem(at: root)
         }
@@ -349,5 +351,153 @@ extension SidebarEmptyAreaNewWorkspaceActionTests {
         let created = try createdWorkspace(in: manager, knownIds: knownIds)
 
         #expect(created.customTitle == nil)
+    }
+}
+
+// MARK: - Group header `+`
+
+/// The `+` on a group header and its "New Workspace in Group" menu items
+/// opened a blank terminal with a `ui.newWorkspace.action` configured, while
+/// Cmd+N inside the same group ran it.
+/// https://github.com/manaflow-ai/cmux/issues/73844
+extension SidebarEmptyAreaNewWorkspaceActionTests {
+    private static let groupPlusLayoutJSON = """
+    {
+      "actions": {
+        "group-plus-layout": {
+          "type": "workspace",
+          "title": "Group Plus Layout",
+          "workspace": { "name": "GroupPlusLayout" }
+        }
+      },
+      "ui": { "newWorkspace": { "action": "group-plus-layout" } }
+    }
+    """
+
+    @Test func groupPlusAppliesConfiguredNewWorkspaceLayoutInsideTheGroup() throws {
+        let appDelegate = try #require(AppDelegate.shared)
+        let fixture = try ConfigFixture(globalJSON: Self.groupPlusLayoutJSON)
+        defer { fixture.cleanUp() }
+
+        let windowId = appDelegate.createMainWindow()
+        defer { closeWindow(withId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let context = try #require(
+            appDelegate.mainWindowContexts.values.first { $0.windowId == windowId }
+        )
+        context.cmuxConfigStore = fixture.store
+
+        let member = try #require(manager.tabs.first)
+        let groupId = try #require(
+            manager.createWorkspaceGroup(name: "Group Plus", childWorkspaceIds: [member.id])
+        )
+        // A second member, so the end of the group and the default slot right
+        // after the anchor are different rows.
+        try #require(manager.createWorkspaceInGroup(groupId: groupId, placement: .end) != nil)
+        let anchor = try #require(manager.workspaceGroupAnchor(for: groupId))
+        anchor.currentDirectory = fixture.rootPath
+        // Select a workspace outside the group, in another folder: the `+`
+        // names its group itself, so neither the group nor the folder may
+        // come from what is selected.
+        let outside = manager.addWorkspace(placementOverride: .end)
+        manager.selectWorkspace(outside)
+        #expect(outside.groupId == nil)
+        try #require(outside.currentDirectory != fixture.rootPath)
+        let knownIds = Set(manager.tabs.map(\.id))
+
+        #expect(appDelegate.performWorkspaceGroupNewWorkspaceAction(
+            tabManager: manager,
+            groupId: groupId,
+            placement: .end
+        ))
+        let created = try createdWorkspace(in: manager, knownIds: knownIds)
+        waitUntil { created.customTitle != nil }
+
+        #expect(
+            created.customTitle == "GroupPlusLayout",
+            Comment(
+                rawValue: "The group + must honor ui.newWorkspace.action, got title "
+                    + "\(created.customTitle ?? "<none>")"
+            )
+        )
+        #expect(created.groupId == groupId, "The configured workspace still joins the group")
+        #expect(
+            manager.tabs.last(where: { $0.groupId == groupId })?.id == created.id,
+            "The requested end placement puts it after the group's last member"
+        )
+        #expect(created.id == manager.selectedTabId, "The new workspace is the selected one")
+        #expect(
+            created.currentDirectory == fixture.rootPath,
+            "The configured workspace starts in the anchor's folder"
+        )
+    }
+
+    @Test func groupPlusWithoutConfiguredActionCreatesPlainWorkspaceInTheGroup() throws {
+        let appDelegate = try #require(AppDelegate.shared)
+        let fixture = try ConfigFixture(globalJSON: "{}")
+        defer { fixture.cleanUp() }
+
+        let windowId = appDelegate.createMainWindow()
+        defer { closeWindow(withId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let context = try #require(
+            appDelegate.mainWindowContexts.values.first { $0.windowId == windowId }
+        )
+        context.cmuxConfigStore = fixture.store
+
+        let member = try #require(manager.tabs.first)
+        let groupId = try #require(
+            manager.createWorkspaceGroup(name: "Group Plus", childWorkspaceIds: [member.id])
+        )
+        let knownIds = Set(manager.tabs.map(\.id))
+
+        #expect(appDelegate.performWorkspaceGroupNewWorkspaceAction(
+            tabManager: manager,
+            groupId: groupId,
+            placement: .end
+        ))
+        let created = try createdWorkspace(in: manager, knownIds: knownIds)
+
+        #expect(created.customTitle == nil)
+        #expect(created.groupId == groupId)
+        #expect(created.id == manager.selectedTabId)
+    }
+
+    /// Naming the built-in New Workspace as the default is the same as having
+    /// no default: the `+` keeps its plain in-group workspace.
+    @Test func groupPlusWithBuiltInNewWorkspaceDefaultCreatesPlainWorkspaceInTheGroup() throws {
+        let appDelegate = try #require(AppDelegate.shared)
+        let fixture = try ConfigFixture(globalJSON: """
+        { "ui": { "newWorkspace": { "action": "cmux.newWorkspace" } } }
+        """)
+        defer { fixture.cleanUp() }
+
+        let windowId = appDelegate.createMainWindow()
+        defer { closeWindow(withId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let context = try #require(
+            appDelegate.mainWindowContexts.values.first { $0.windowId == windowId }
+        )
+        context.cmuxConfigStore = fixture.store
+
+        let member = try #require(manager.tabs.first)
+        let groupId = try #require(
+            manager.createWorkspaceGroup(name: "Group Plus", childWorkspaceIds: [member.id])
+        )
+        // A second member, so the end of the group and the default slot right
+        // after the anchor are different rows.
+        try #require(manager.createWorkspaceInGroup(groupId: groupId, placement: .end) != nil)
+        let knownIds = Set(manager.tabs.map(\.id))
+
+        #expect(appDelegate.performWorkspaceGroupNewWorkspaceAction(
+            tabManager: manager,
+            groupId: groupId,
+            placement: .end
+        ))
+        let created = try createdWorkspace(in: manager, knownIds: knownIds)
+
+        #expect(created.customTitle == nil)
+        #expect(created.groupId == groupId)
+        #expect(manager.tabs.last(where: { $0.groupId == groupId })?.id == created.id)
     }
 }
