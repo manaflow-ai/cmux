@@ -597,7 +597,7 @@ test("the daemon holds the chat from its stop on, by the thread once there is on
   const up = await toCloud(b.deps, chat);
   const at = { chatId: up.entry.chatId, threadId: up.thread.id };
   // The list named the thread before the daemon was told: a move that ends in between is found there.
-  expect(local.told).toEqual([[chat, "stop", { list }], [chat, at]]);
+  expect(local.told).toEqual([[chat, "stop", { list, move: expect.any(String) }], [chat, at]]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", held: true });
   local.told = [];
   await comeBack(b.deps, b.deps.registry.find(chat)!, { force: true });
@@ -612,6 +612,6 @@ test("the daemon holds the chat from its stop on, by the thread once there is on
   } finally {
     (client as { call: unknown }).call = call;
   }
-  expect(local.told).toEqual([[chat, "stop", { list }], [chat, "resume"]]);
+  expect(local.told).toEqual([[chat, "stop", { list, move: expect.any(String) }], [chat, "resume"]]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", held: false });
 });
