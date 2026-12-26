@@ -30,7 +30,12 @@ struct ClassicManagedKeysTests {
         #expect(ManagedPreferences.disabledFeatures(in: policy).features == [.apps, .cloud])
     }
 
-    @Test func theKeysReadAreTheOnesWithARule() throws {
+    /// Mac tests link the published Rust library, which has `managed.classic` only once a release with it is pinned.
+    /// Until then the two tests that compare with Rust are skipped, never passed on the fallback alone.
+    static let rustHasTheRule = (try? SettingsRust.call("managed.classic", ["forced": [:], "classic": [:]])) != nil
+
+    @Test(.enabled(if: rustHasTheRule, "the pinned Rust library has no managed.classic yet"))
+    func theKeysReadAreTheOnesWithARule() {
         let answer = SettingsRust.answer("managed.classic", ["forced": [:], "classic": [:]])
         guard case .array(let keys)? = answer["keys"] else {
             Issue.record("no keys: \(answer)")
@@ -59,7 +64,8 @@ struct ClassicManagedKeysTests {
         }
     }
 
-    @Test func theLocksAreTheSameWithAndWithoutRust() {
+    @Test(.enabled(if: rustHasTheRule, "the pinned Rust library has no managed.classic yet"))
+    func theLocksAreTheSameWithAndWithoutRust() {
         let owns: [[String: JSONValue]] = [
             [:],
             ["DisabledFeatures": ["apps", "cloud"], "DisableAutoUpdate": false, "mobile.allowIPhoneConnections": false],
