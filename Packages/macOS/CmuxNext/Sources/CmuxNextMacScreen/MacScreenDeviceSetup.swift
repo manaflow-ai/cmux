@@ -150,6 +150,8 @@ public nonisolated struct MacScreenDeviceRun: Equatable, Sendable {
     public var steps: [MacScreenDeviceStep] = []
     public var summary: MacScreenDeviceSummary?
     public var phase: Phase = .running
+    /// The daemon's own lines are shown under the ones a person reads.
+    public var showsDetails = false
 
     public init(verb: MacScreenDeviceVerb, steps: [MacScreenDeviceStep] = [], summary: MacScreenDeviceSummary? = nil, phase: Phase = .running) {
         self.verb = verb
@@ -326,6 +328,9 @@ public final class MacScreenDeviceSetup {
             if runs[id]?.phase == .succeeded { succeeded(id, verb) }
         }
     }
+
+    /// Shows or hides the daemon's own lines of device `id`'s run.
+    public func toggleDetails(id: String) { runs[id]?.showsDetails.toggle() }
 
     /// Hides device `id`'s finished run (Done), or stops watching one in flight.
     public func dismiss(id: String) {

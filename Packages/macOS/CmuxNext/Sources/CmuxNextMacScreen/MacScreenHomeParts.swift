@@ -251,7 +251,7 @@ enum MacScreenHomeParts {
         MacScreenStack.addFullWidth(row(line, insets: insets, minHeight: offline ? 52 : rowMinHeight, insetFill: offline), to: body)
         if let checklist {
             let inset = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading, [checklist],
-                                            insets: NSEdgeInsets(top: 0, left: 58, bottom: 12, right: 16))
+                                            insets: NSEdgeInsets(top: 8, left: 58, bottom: 12, right: 16))
             checklist.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -74).isActive = true
             MacScreenStack.addFullWidth(inset, to: body)
         }

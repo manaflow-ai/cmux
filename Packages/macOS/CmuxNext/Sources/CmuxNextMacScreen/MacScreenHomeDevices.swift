@@ -287,7 +287,7 @@ extension MacScreenHomeView {
         case blocked
         /// Online, and a screen this Mac cannot open yet (a Windows PC): one word, no buttons.
         case notViewable
-        /// Offline: the name alone, dim.
+        /// Offline: the name, dim, and one button, the only thing the row can do then: Start cmux on NAME, when the daemon can.
         case offline
     }
 
@@ -304,7 +304,7 @@ extension MacScreenHomeView {
     private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
         let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
         let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
-            MacScreenLazyRows.Item(kind: "\(state)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
+            MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
         }
         var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
@@ -361,7 +361,7 @@ extension MacScreenHomeView {
         case .notViewable:
             (subtitle, subtitleInk, subtitleId, trailing) = (nil, \.tertiary, nil, notViewableWord(device))
         case .offline:
-            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil, nil)
+            (subtitle, subtitleInk, subtitleId, trailing) = (L.t("macScreen.home.offline", "Offline"), \.tertiary, nil, setup.showsStart ? startButton(device, compact: true) : nil)
         }
         return MacScreenHomeParts.deviceRow(
             glyph: device.glyph, name: device.name, subtitle: subtitle, subtitleInk: subtitleInk, subtitleId: subtitleId,
@@ -548,12 +548,12 @@ extension MacScreenHomeView {
 
     // MARK: Set up cmux, Start cmux
 
-    /// Start cmux on NAME: the row's default button while the Mac is offline (and while it starts).
+    /// Start cmux: an offline Mac's default button (and while it starts). The row has the name; VoiceOver says it here too.
     private func startButton(_ device: MacScreenHomeSnapshot.Device, compact: Bool) -> MacScreenButton {
-        let button = MacScreenButton(MacScreenSetupChecklist.startTitle(device.name), role: .primary, compact: compact,
-                                     id: "macScreen.home.start.\(device.name)") { [weak self] in
+        let button = MacScreenButton(MacScreenSetupChecklist.startShort, role: .primary, compact: compact, id: "macScreen.home.start.\(device.name)") { [weak self] in
             self?.devices?.setup.run(.start, id: device.id, name: device.name)
         }
+        button.setAccessibilityLabel(MacScreenSetupChecklist.startTitle(device.name))
         button.isEnabled = device.setup.canRun(.start)
         return button
     }
@@ -569,7 +569,7 @@ extension MacScreenHomeView {
     }
 
     private func setupChecklist(_ run: MacScreenDeviceRun, device: MacScreenHomeSnapshot.Device) -> NSView {
-        MacScreenSetupChecklist.make(run, name: device.name, id: "macScreen.home.setupSteps.\(device.name)") { [weak self] in
+        MacScreenSetupChecklist.make(run, name: device.name, id: "macScreen.home.setupSteps.\(device.name)", details: { [weak self] in self?.devices?.setup.toggleDetails(id: device.id) }) { [weak self] in
             self?.devices?.setup.dismiss(id: device.id)
         }
     }
