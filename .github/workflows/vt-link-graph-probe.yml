@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [blacksmith-4vcpu-ubuntu-2404, blacksmith-8vcpu-ubuntu-2404]
-        n: [4]
+        n: [5]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -42,28 +42,28 @@ jobs:
           ( while :; do awk -v t="$(date +%s)" '/^(MemTotal|MemAvailable|SwapFree)/{printf "%s=%d ",$1,$2/1024} END{print "t=" t}' /proc/meminfo
               ps -eo rss=,args= --sort=-rss | head -4 | cut -c1-150 | sed 's/^/   /'; sleep 1; done ) > "$out/memory.txt" &
           sampler=$!
-          real="$(command -v zig)"; mkdir -p /tmp/shim; echo "PROBE zig $real"
-          cat > /tmp/gdb.cmds <<'G'
-          set pagination off
-          set confirm off
-          set follow-fork-mode parent
-          set detach-on-fork on
-          handle SIGSEGV stop print nopass
-          handle SIGPIPE SIGCHLD nostop noprint pass
-          run
-          info inferiors
-          bt 40
-          info registers
-          x/8i $pc
-          info sharedlibrary
-          thread apply all bt 12
-          G
-          sed -i 's/^          //' /tmp/gdb.cmds
-          printf '#!/usr/bin/env bash\nif [ "$1" = build ]; then gdb -q -batch -x /tmp/gdb.cmds --args "%s" "$@" > "%s/gdb-$$.txt" 2>&1; grep -q "received signal" "%s/gdb-$$.txt" && exit 134; exit 0; fi\nexec "%s" "$@"\n' "$real" "$out" "$out" "$real" > /tmp/shim/zig
-          chmod +x /tmp/shim/zig; export PATH="/tmp/shim:$PATH"
+          lib="$(dirname "$(readlink -f "$(command -v zig)")")/lib"; echo "PROBE lib $lib"
+          python3 - "$lib/compiler/Maker/Fetch.zig" <<'Z'
+          import sys
+          p = sys.argv[1]; t = open(p).read()
+          old = "            if (!promoted_existing_to_eager) {\n                f.job_queue.all_fetches.appendAssumeCapacity(new_fetch);\n            }\n"
+          assert t.count(old) == 1
+          t = t.replace(old, "            f.job_queue.all_fetches.appendAssumeCapacity(new_fetch);\n")
+          open(p, "w").write(t)
+          print("PROBE patched", p)
+          Z
           ulimit -c unlimited
           start=$(date +%s); status=0
           python3 scripts/cmux-next/notices/vt_link_graph.py generate --out "$out/graph.json" --keep || status=$?
+          # every package address of the tree and of the packages it did fetch, asked from this runner
+          for w in /tmp/vt-link-graph-*; do find "$w" -name build.zig.zon -path '*src-aarch64-macos*' -print0 | xargs -0 grep -HoE '"(git\+)?https?://[^"]+"' ; done 2>/dev/null | sed -E 's#^/tmp/vt-link-graph-[^/]+/src-aarch64-macos/##' | tr -d '"' | sort -u -t: -k2 > "$out/urls.txt"
+          echo "PROBE urls $(wc -l < "$out/urls.txt")"
+          while IFS= read -r line; do u="${line#*:}"; from="${line%%:*}"
+            case "$u" in git+*) r="${u#git+}"; r="${r%%#*}"; r="${r%%\?*}"; GIT_TERMINAL_PROMPT=0 timeout 25 git ls-remote -q "$r" HEAD >/dev/null 2>&1 && c=200 || c=git-failed ;; *) c=$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' --max-time 25 "$u") ;; esac
+            echo "$c $from $u" >> "$out/url-status.txt"; case "$c" in 200|206) ;; *) echo "PROBE url $c $from $u" ;; esac
+          done < "$out/urls.txt"
+          for w in /tmp/vt-link-graph-*; do ls "$w"/src-aarch64-macos/zig-pkg > "$out/zig-pkg.txt" 2>/dev/null; done; echo "PROBE packages $(wc -l < "$out/zig-pkg.txt")"
+          if [ "$status" != 0 ]; then echo "PROBE second try"; python3 scripts/cmux-next/notices/vt_link_graph.py generate --out "$out/graph2.json" > "$out/second.txt" 2>&1; echo "PROBE second exit=$?"; tail -c 3000 "$out/second.txt"; fi
           kill "$sampler"
           echo "PROBE exit=$status seconds=$(( $(date +%s) - start ))"
           awk -F'[= ]+' '/MemAvailable/{for(i=1;i<NF;i++) if($i=="MemAvailable:") v=$(i+1); if(min==""||v<min) min=v} END{print "PROBE lowest MemAvailable MiB: " min}' "$out/memory.txt"
