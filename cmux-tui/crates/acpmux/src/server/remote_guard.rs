@@ -1475,18 +1475,27 @@ pub(crate) fn cloud_chat_folder_under(
         RpcError::invalid_params(format!("the Cloud chat folder could not be made: {why}"))
             .with_data(serde_json::json!({"reason": CHAT_FOLDER_REASON}))
     };
+    let usable = |path: &PathBuf, metadata: &std::fs::Metadata| match chat_folder_fault(metadata) {
+        None => Ok(()),
+        Some(ChatFolderFault::Writable(_)) if repair_writable(path) => Ok(()),
+        Some(fault) => Err(failed(fault.describe(path))),
+    };
     for path in [&chats, &dir] {
         match std::fs::symlink_metadata(path) {
-            Ok(metadata) => match chat_folder_fault(&metadata) {
-                None => {}
-                Some(ChatFolderFault::Writable(_)) if repair_writable(path) => {}
-                Some(fault) => return Err(failed(fault.describe(path))),
-            },
+            Ok(metadata) => usable(path, &metadata)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let mut builder = std::fs::DirBuilder::new();
                 #[cfg(unix)]
                 std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                builder.create(path).map_err(|e| failed(e.to_string()))?;
+                match builder.create(path) {
+                    // Another first chat made it since the look above: it is held to the same rules.
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let metadata = std::fs::symlink_metadata(path)
+                            .map_err(|error| failed(error.to_string()))?;
+                        usable(path, &metadata)?;
+                    }
+                    made => made.map_err(|error| failed(error.to_string()))?,
+                }
             }
             Err(error) => return Err(failed(error.to_string())),
         }
