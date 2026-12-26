@@ -234,6 +234,14 @@ fn exchange(
     }
     let reply: Value = serde_json::from_str(&line)
         .map_err(|_| broke(format!("The Cloud machine's reply was not valid JSON.{after_send}")))?;
+    if super::resolve::is_refusal(&reply) {
+        // Closed before the request was read, so also a change is sent again.
+        return Err(Attempt::Retry(fail(
+            FailureKind::NotRun,
+            "repo.unavailable",
+            format!("The Cloud machine's cmux daemon: {}", super::resolve::REFUSED),
+        )));
+    }
     if reply.get("id").and_then(Value::as_str) != Some("cloud-repo") {
         return Err(broke(format!("The Cloud machine answered another request.{after_send}")));
     }

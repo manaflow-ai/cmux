@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! RFD 0164 A6, no dead view: after a drop, how long from the link's return
 //! to a correct screen, at 1x, 10x and 100x missed output.
 //!

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::wire::{self, In, Kind, Out};
+use crate::wire::{self, In, Kind};
 use crate::{ExitStatus, Listed, SpawnRequest};
 
 /// Something the holder sent about a terminal.
@@ -252,7 +252,8 @@ impl HolderClient {
 
     /// Tell the holder this client parsed `chan`'s output before `offset`.
     pub fn ack(&mut self, chan: u32, offset: u64) -> io::Result<()> {
-        self.send(Kind::Ack, chan, &Out::default().u64(offset).0, None)
+        let offset_b = offset.to_le_bytes();
+        self.send_parts(Kind::Ack, 0, chan, &[&offset_b], &[])
     }
 
     /// Start `request` on channel `chan`. Returns the child's pid and the
@@ -266,19 +267,23 @@ impl HolderClient {
     pub fn spawn_with_ring(&mut self, chan: u32, request: &SpawnRequest) -> io::Result<Spawned> {
         self.send(Kind::Spawn, chan, &request.encode(), None)?;
         let deadline = Instant::now() + Duration::from_secs(10);
+        let left = || deadline.saturating_duration_since(Instant::now());
         loop {
-            let frame = self.frame(deadline)?;
-            match Kind::from_u16(frame.kind) {
-                Some(Kind::Spawned) if frame.chan == chan => {
-                    let pid = In(&frame.payload).i32()?;
-                    let mut fds = frame.fds.into_iter();
-                    let master = fds.next().ok_or_else(|| io::Error::other("no master fd"))?;
-                    return Ok(Spawned { pid, master, ring: fds.next() });
+            if let Some(frame) = self.reader.next_frame_ref()? {
+                match Kind::from_u16(frame.kind) {
+                    Some(Kind::Spawned) if frame.chan == chan => {
+                        let pid = In(frame.payload).i32()?;
+                        let mut fds = frame.fds.into_iter();
+                        let master = fds.next().ok_or_else(|| io::Error::other("no master fd"))?;
+                        return Ok(Spawned { pid, master, ring: fds.next() });
+                    }
+                    Some(Kind::Error) if frame.chan == chan => {
+                        return Err(io::Error::other(error_message(frame.payload)));
+                    }
+                    _ => keep_event(&mut self.pending, frame)?,
                 }
-                Some(Kind::Error) if frame.chan == chan => {
-                    return Err(io::Error::other(error_message(&frame.payload)));
-                }
-                _ => self.keep(frame)?,
+            } else {
+                self.fill_while(&left)?;
             }
         }
     }
@@ -293,8 +298,10 @@ impl HolderClient {
         base: u64,
         master: &OwnedFd,
     ) -> io::Result<()> {
-        let payload = Out::default().i32(pid).u64(base).bytes(id).0;
-        self.send(Kind::Adopt, chan, &payload, Some(master))
+        let pid_b = pid.to_le_bytes();
+        let base_b = base.to_le_bytes();
+        let fds = [master.as_raw_fd()];
+        self.send_parts(Kind::Adopt, 0, chan, &[&pid_b, &base_b, id], &fds)
     }
 
     /// Hand a running terminal and its ring segment to this holder (wire
@@ -311,14 +318,15 @@ impl HolderClient {
         ring: &OwnedFd,
         prologue: &[u8],
     ) -> io::Result<()> {
-        let payload = Out::default().i32(pid).u64(base).bytes(id).u64(resume).bytes(prologue).0;
+        let pid_b = pid.to_le_bytes();
+        let base_b = base.to_le_bytes();
+        let resume_b = resume.to_le_bytes();
         let fds = [master.as_raw_fd(), ring.as_raw_fd()];
-        wire::send_frame(
-            self.stream.as_raw_fd(),
+        self.send_parts(
             Kind::Adopt,
             wire::FLAG_RING,
             chan,
-            &payload,
+            &[&pid_b, &base_b, id, &resume_b, prologue],
             &fds,
         )
     }
@@ -329,13 +337,16 @@ impl HolderClient {
     }
 
     pub fn attach(&mut self, chan: u32, from: u64) -> io::Result<()> {
-        self.send(Kind::Attach, chan, &Out::default().u64(from).0, None)
+        let from_b = from.to_le_bytes();
+        self.send_parts(Kind::Attach, 0, chan, &[&from_b], &[])
     }
 
     /// [`Self::attach`] for a daemon that received up to `from` but parsed
     /// only up to `parsed` (wire version 5): the credit counts from `parsed`.
     pub fn attach_parsed(&mut self, chan: u32, from: u64, parsed: u64) -> io::Result<()> {
-        self.send(Kind::Attach, chan, &Out::default().u64(from).u64(parsed).0, None)
+        let from_b = from.to_le_bytes();
+        let parsed_b = parsed.to_le_bytes();
+        self.send_parts(Kind::Attach, 0, chan, &[&from_b, &parsed_b], &[])
     }
 
     /// The holder's answer to an ADOPT of `chan` (wire version 5): the ring
@@ -343,55 +354,64 @@ impl HolderClient {
     /// [`Self::next_event`].
     pub fn adopted(&mut self, chan: u32) -> io::Result<Adopted> {
         let deadline = Instant::now() + Duration::from_secs(10);
+        let left = || deadline.saturating_duration_since(Instant::now());
         loop {
-            let frame = self.frame(deadline)?;
-            match Kind::from_u16(frame.kind) {
-                Some(Kind::Adopted) if frame.chan == chan => {
-                    let mut input = In(&frame.payload);
-                    let (oldest, end) = (input.u64()?, input.u64()?);
-                    return Ok(Adopted { oldest, end, ring: frame.fds.into_iter().next() });
+            if let Some(frame) = self.reader.next_frame_ref()? {
+                match Kind::from_u16(frame.kind) {
+                    Some(Kind::Adopted) if frame.chan == chan => {
+                        let mut input = In(frame.payload);
+                        let (oldest, end) = (input.u64()?, input.u64()?);
+                        return Ok(Adopted { oldest, end, ring: frame.fds.into_iter().next() });
+                    }
+                    Some(Kind::Error) if frame.chan == chan => {
+                        return Err(io::Error::other(error_message(frame.payload)));
+                    }
+                    _ => keep_event(&mut self.pending, frame)?,
                 }
-                Some(Kind::Error) if frame.chan == chan => {
-                    return Err(io::Error::other(error_message(&frame.payload)));
-                }
-                _ => self.keep(frame)?,
+            } else {
+                self.fill_while(&left)?;
             }
         }
     }
 
     /// [`Self::attach`] as a restarted daemon does: the prologue first.
     pub fn reattach(&mut self, chan: u32, from: u64) -> io::Result<()> {
-        let payload = Out::default().u64(from).0;
-        let flags = wire::FLAG_WITH_PROLOGUE;
-        wire::send_frame(self.stream.as_raw_fd(), Kind::Attach, flags, chan, &payload, &[])
+        let from_b = from.to_le_bytes();
+        self.send_parts(Kind::Attach, wire::FLAG_WITH_PROLOGUE, chan, &[&from_b], &[])
     }
 
     /// Hand the holder a VT replay of `chan`'s screen at offset `base`.
     pub fn snapshot(&mut self, chan: u32, base: u64, replay: &[u8]) -> io::Result<()> {
-        self.send(Kind::Snapshot, chan, &Out::default().u64(base).bytes(replay).0, None)
+        let base_b = base.to_le_bytes();
+        self.send_parts(Kind::Snapshot, 0, chan, &[&base_b, replay], &[])
     }
 
     /// Leave `chan` on purpose (a daemon shutdown).
     pub fn detach(&mut self, chan: u32) -> io::Result<()> {
-        self.send(Kind::Detach, chan, &[], None)
+        self.send_parts(Kind::Detach, 0, chan, &[], &[])
     }
 
     pub fn write(&mut self, chan: u32, bytes: &[u8]) -> io::Result<()> {
-        self.send(Kind::Write, chan, bytes, None)
+        self.send_parts(Kind::Write, 0, chan, &[bytes], &[])
     }
 
     pub fn resize(&mut self, chan: u32, cols: u16, rows: u16) -> io::Result<()> {
-        self.send(Kind::Resize, chan, &Out::default().u16(cols).u16(rows).u16(0).u16(0).0, None)
+        let c = cols.to_le_bytes();
+        let r = rows.to_le_bytes();
+        let z = 0u16.to_le_bytes();
+        self.send_parts(Kind::Resize, 0, chan, &[&c, &r, &z, &z], &[])
     }
 
     pub fn close(&mut self, chan: u32, grace_ms: u32) -> io::Result<()> {
-        self.send(Kind::Close, chan, &Out::default().u32(grace_ms).0, None)
+        let grace_b = grace_ms.to_le_bytes();
+        self.send_parts(Kind::Close, 0, chan, &[&grace_b], &[])
     }
 
     /// Ask for an [`Event::Pong`] with `nonce`. The holder handles frames in
     /// order, so the PONG shows it finished every request sent before.
     pub fn ping(&mut self, nonce: u64) -> io::Result<()> {
-        self.send(Kind::Ping, 0, &Out::default().u64(nonce).0, None)
+        let nonce_b = nonce.to_le_bytes();
+        self.send_parts(Kind::Ping, 0, 0, &[&nonce_b], &[])
     }
 
     /// The next event, waiting at most until `deadline`.
@@ -399,49 +419,17 @@ impl HolderClient {
         if let Some(event) = self.pending.pop_front() {
             return Ok(event);
         }
+        let left = || deadline.saturating_duration_since(Instant::now());
         loop {
-            let frame = self.frame(deadline)?;
-            self.keep(frame)?;
-            if let Some(event) = self.pending.pop_front() {
-                return Ok(event);
+            if let Some(frame) = self.reader.next_frame_ref()? {
+                keep_event(&mut self.pending, frame)?;
+                if let Some(event) = self.pending.pop_front() {
+                    return Ok(event);
+                }
+            } else {
+                self.fill_while(&left)?;
             }
         }
-    }
-
-    fn keep(&mut self, frame: wire::Frame) -> io::Result<()> {
-        let chan = frame.chan;
-        let mut input = In(&frame.payload);
-        let event = match Kind::from_u16(frame.kind) {
-            Some(Kind::Data) if frame.flags & wire::FLAG_PROLOGUE != 0 => {
-                let base = input.u64()?;
-                Event::Prologue { chan, base, bytes: input.rest().to_vec() }
-            }
-            Some(Kind::Data) => {
-                let offset = input.u64()?;
-                Event::Data { chan, offset, bytes: input.rest().to_vec() }
-            }
-            Some(Kind::Gap) => Event::Gap { chan, requested: input.u64()?, oldest: input.u64()? },
-            Some(Kind::Exit) => {
-                let (kind, code, end) = (input.u8()?, input.i32()?, input.u64()?);
-                Event::Exit { chan, status: ExitStatus::decode(kind, code), end }
-            }
-            Some(Kind::Error) => Event::Error {
-                chan,
-                request_kind: input.u16()?,
-                code: input.u16()?,
-                message: String::from_utf8_lossy(input.rest()).into_owned(),
-            },
-            Some(Kind::Pong) => Event::Pong { nonce: input.u64()? },
-            Some(Kind::Adopted) => Event::Adopted {
-                chan,
-                oldest: input.u64()?,
-                end: input.u64()?,
-                ring: !frame.fds.is_empty(),
-            },
-            _ => return Ok(()),
-        };
-        self.pending.push_back(event);
-        Ok(())
     }
 
     fn send(
@@ -451,22 +439,26 @@ impl HolderClient {
         payload: &[u8],
         fd: Option<&OwnedFd>,
     ) -> io::Result<()> {
-        let fds: Vec<_> = fd.map(AsRawFd::as_raw_fd).into_iter().collect();
-        wire::send_frame(self.stream.as_raw_fd(), kind, 0, chan, payload, &fds)
+        let raw_fd = fd.map(AsRawFd::as_raw_fd);
+        let fds = raw_fd.as_slice();
+        self.send_parts(kind, 0, chan, &[payload], fds)
     }
 
-    fn frame(&mut self, deadline: Instant) -> io::Result<wire::Frame> {
-        self.frame_while(&|| deadline.saturating_duration_since(Instant::now()))
+    fn send_parts(
+        &mut self,
+        kind: Kind,
+        flags: u16,
+        chan: u32,
+        parts: &[&[u8]],
+        fds: &[std::os::fd::RawFd],
+    ) -> io::Result<()> {
+        wire::send_frame_parts(self.stream.as_raw_fd(), kind, flags, chan, parts, fds)
     }
 
-    /// The next frame, waiting for it while `left` is not zero. `left` is
-    /// asked before each read and bounds that read. A `TimedOut` keeps every
-    /// byte read so far in the reader: a later call goes on from there.
-    fn frame_while(&mut self, left: &dyn Fn() -> Duration) -> io::Result<wire::Frame> {
+    /// Read more bytes while `left` is not zero. A `TimedOut` keeps every byte
+    /// read so far in the reader: a later call goes on from there.
+    fn fill_while(&mut self, left: &dyn Fn() -> Duration) -> io::Result<()> {
         loop {
-            if let Some(frame) = self.reader.next_frame()? {
-                return Ok(frame);
-            }
             let left = left();
             if left.is_zero() {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "holder did not answer"));
@@ -480,7 +472,7 @@ impl HolderClient {
                 Err(error) => return Err(error),
             }
             match self.reader.fill(self.stream.as_raw_fd()) {
-                Ok(true) => {}
+                Ok(true) => return Ok(()),
                 Ok(false) => {
                     return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "holder link closed"));
                 }
@@ -489,6 +481,42 @@ impl HolderClient {
             }
         }
     }
+}
+
+fn keep_event(pending: &mut VecDeque<Event>, frame: wire::FrameRef<'_>) -> io::Result<()> {
+    let chan = frame.chan;
+    let mut input = In(frame.payload);
+    let event = match Kind::from_u16(frame.kind) {
+        Some(Kind::Data) if frame.flags & wire::FLAG_PROLOGUE != 0 => {
+            let base = input.u64()?;
+            Event::Prologue { chan, base, bytes: input.rest().to_vec() }
+        }
+        Some(Kind::Data) => {
+            let offset = input.u64()?;
+            Event::Data { chan, offset, bytes: input.rest().to_vec() }
+        }
+        Some(Kind::Gap) => Event::Gap { chan, requested: input.u64()?, oldest: input.u64()? },
+        Some(Kind::Exit) => {
+            let (kind, code, end) = (input.u8()?, input.i32()?, input.u64()?);
+            Event::Exit { chan, status: ExitStatus::decode(kind, code), end }
+        }
+        Some(Kind::Error) => Event::Error {
+            chan,
+            request_kind: input.u16()?,
+            code: input.u16()?,
+            message: String::from_utf8_lossy(input.rest()).into_owned(),
+        },
+        Some(Kind::Pong) => Event::Pong { nonce: input.u64()? },
+        Some(Kind::Adopted) => Event::Adopted {
+            chan,
+            oldest: input.u64()?,
+            end: input.u64()?,
+            ring: !frame.fds.is_empty(),
+        },
+        _ => return Ok(()),
+    };
+    pending.push_back(event);
+    Ok(())
 }
 
 fn error_message(payload: &[u8]) -> String {
@@ -519,7 +547,8 @@ impl PendingClient {
             pending: VecDeque::new(),
             version: wire::MIN_VERSION,
         };
-        client.send(Kind::Hello, 0, &Out::default().u16(version).bytes(token).0, None)?;
+        let ver_b = version.to_le_bytes();
+        client.send_parts(Kind::Hello, 0, 0, &[&ver_b, token], &[])?;
         Ok(Self { client, count: None, listed: Vec::new() })
     }
 
@@ -531,29 +560,35 @@ impl PendingClient {
         let count = match self.count {
             Some(count) => count,
             None => loop {
-                let frame = self.client.frame_while(left)?;
-                match Kind::from_u16(frame.kind) {
-                    Some(Kind::Welcome) => {
-                        let mut input = In(&frame.payload);
-                        self.client.version = input.u16()?;
-                        let count = input.u32()?;
-                        self.count = Some(count);
-                        break count;
+                if let Some(frame) = self.client.reader.next_frame_ref()? {
+                    match Kind::from_u16(frame.kind) {
+                        Some(Kind::Welcome) => {
+                            let mut input = In(frame.payload);
+                            self.client.version = input.u16()?;
+                            let count = input.u32()?;
+                            self.count = Some(count);
+                            break count;
+                        }
+                        Some(Kind::Error) => return Err(refusal(frame.payload)),
+                        _ => continue,
                     }
-                    Some(Kind::Error) => return Err(refusal(&frame.payload)),
-                    _ => continue,
+                } else {
+                    self.client.fill_while(left)?;
                 }
             },
         };
         while self.listed.len() < count as usize {
-            let frame = self.client.frame_while(left)?;
-            if frame.kind == Kind::Listed as u16 {
-                self.listed.push(Listed::decode(
-                    frame.chan,
-                    frame.flags,
-                    &frame.payload,
-                    frame.fds,
-                )?);
+            if let Some(frame) = self.client.reader.next_frame_ref()? {
+                if frame.kind == Kind::Listed as u16 {
+                    self.listed.push(Listed::decode(
+                        frame.chan,
+                        frame.flags,
+                        frame.payload,
+                        frame.fds,
+                    )?);
+                }
+            } else {
+                self.client.fill_while(left)?;
             }
         }
         Ok(())

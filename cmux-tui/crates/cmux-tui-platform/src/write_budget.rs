@@ -78,7 +78,11 @@ impl WriteBudget {
         fingerprint(payload, &mut hasher);
         let hash = hasher.finish();
         let mut kinds = self.kinds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let window = kinds.entry(kind.to_owned()).or_default();
+        let window = if let Some(window) = kinds.get_mut(kind) {
+            window
+        } else {
+            kinds.entry(kind.to_owned()).or_default()
+        };
         if now_ms.saturating_sub(window.start_ms) >= WINDOW_MS {
             *window = Window { start_ms: now_ms, last: window.last, ..Window::default() };
         }
@@ -87,7 +91,8 @@ impl WriteBudget {
         if window.last.contains(&Some(hash)) {
             window.repeats += 1;
         }
-        window.last = [window.last[1], Some(hash)];
+        let [_, prev] = window.last;
+        window.last = [prev, Some(hash)];
         if window.warned {
             return None;
         }
@@ -131,13 +136,45 @@ fn fingerprint(value: &serde_json::Value, hasher: &mut DefaultHasher) {
     use serde_json::Value;
     match value {
         Value::Object(fields) => {
-            let mut keys: Vec<&String> = fields.keys().filter(|k| !volatile(k)).collect();
-            keys.sort();
             b'{'.hash(hasher);
-            keys.len().hash(hasher);
-            for key in keys {
-                key.hash(hasher);
-                fingerprint(&fields[key.as_str()], hasher);
+            // Workspace serde_json keeps Map sorted (BTreeMap, no preserve_order);
+            // verify ascending order in O(N) zero-alloc so we stay order-independent
+            // even if a downstream crate ever enables preserve_order.
+            let mut sorted = true;
+            let mut prev: Option<&str> = None;
+            let mut count = 0usize;
+            for key in fields.keys() {
+                if !volatile(key) {
+                    if let Some(last) = prev
+                        && key.as_str() < last
+                    {
+                        sorted = false;
+                        break;
+                    }
+                    prev = Some(key.as_str());
+                    count += 1;
+                }
+            }
+            if sorted {
+                count.hash(hasher);
+                for (key, val) in fields {
+                    if !volatile(key) {
+                        key.hash(hasher);
+                        fingerprint(val, hasher);
+                    }
+                }
+            } else {
+                let mut entries: Vec<(&str, &Value)> = fields
+                    .iter()
+                    .filter(|(k, _)| !volatile(k))
+                    .map(|(k, v)| (k.as_str(), v))
+                    .collect();
+                entries.sort_unstable_by_key(|(k, _)| *k);
+                entries.len().hash(hasher);
+                for (key, val) in entries {
+                    key.hash(hasher);
+                    fingerprint(val, hasher);
+                }
             }
             b'}'.hash(hasher);
         }
@@ -148,7 +185,31 @@ fn fingerprint(value: &serde_json::Value, hasher: &mut DefaultHasher) {
                 fingerprint(item, hasher);
             }
         }
-        other => other.to_string().hash(hasher),
+        Value::Null => 0u8.hash(hasher),
+        Value::Bool(b) => {
+            1u8.hash(hasher);
+            b.hash(hasher);
+        }
+        Value::Number(n) => {
+            2u8.hash(hasher);
+            if let Some(v) = n.as_u64() {
+                0u8.hash(hasher);
+                v.hash(hasher);
+            } else if let Some(v) = n.as_i64() {
+                1u8.hash(hasher);
+                v.hash(hasher);
+            } else if let Some(v) = n.as_f64() {
+                2u8.hash(hasher);
+                v.to_bits().hash(hasher);
+            } else {
+                3u8.hash(hasher);
+                n.to_string().hash(hasher);
+            }
+        }
+        Value::String(s) => {
+            3u8.hash(hasher);
+            s.hash(hasher);
+        }
     }
 }
 

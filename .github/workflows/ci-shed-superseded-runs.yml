@@ -46,7 +46,7 @@ jobs:
     permissions:
       actions: write
       contents: read
-    runs-on: cmux-need-gate-control
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}
     timeout-minutes: 30
     steps:
       - name: Check out the shed script
@@ -69,11 +69,34 @@ jobs:
           permission-actions: write
           permission-contents: read
 
+      # The floor script lives on main, not in this branch's checkout above, nor in the scripts/ci laid below.
+      - name: Check out main's floor script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: main
+          path: .job-floor
+          sparse-checkout: |
+            /.gitmodules
+            scripts/ci/job_token_floor.py
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      # Under its floor the token this sweep spends is left alone, as in main's copy: the next run looks again
+      # (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
+        run: python3 -I .job-floor/scripts/ci/job_token_floor.py ci-shed-superseded-runs/shed
       - name: Cancel queued runs nobody will read
+        if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}

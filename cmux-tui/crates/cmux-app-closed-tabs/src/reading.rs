@@ -34,8 +34,16 @@ pub fn is_blank(tab: &Tab) -> bool {
 /// The tab an item is named by: its first real one, past any New Tab page beside it; else its
 /// first tab; None for an item without tabs.
 pub fn shown_tab(item: &ClosedItem) -> Option<&Tab> {
-    let tabs = item.tabs();
-    tabs.iter().copied().find(|tab| !is_blank(tab)).or_else(|| tabs.first().copied())
+    let mut first = None;
+    for tab in item.tabs_iter() {
+        if !is_blank(tab) {
+            return Some(tab);
+        }
+        if first.is_none() {
+            first = Some(tab);
+        }
+    }
+    first
 }
 
 /// The History kind: a tab by its shown tab's kind (`conversation`, `browser`, else a
@@ -66,9 +74,7 @@ pub fn closed_agent_session(item: &ClosedItem) -> Option<HistoryAgentSession> {
 /// "workspace-35 about:blank" rows). A group or a window always does; a tab, screen or
 /// workspace only with a tab that is not [`is_blank`].
 pub fn is_worth_reopening(item: &ClosedItem) -> bool {
-    item.group.is_some()
-        || item.kind == Kind::Window
-        || item.tabs().iter().any(|tab| !is_blank(tab))
+    item.group.is_some() || item.kind == Kind::Window || item.tabs_iter().any(|tab| !is_blank(tab))
 }
 
 /// A closed name or address worth showing: a chat or New Tab page is kept as a browser tab on

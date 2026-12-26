@@ -152,7 +152,7 @@ extension SessionTransferService {
     /// after `limit` or the caller is cancelled; it is never ended early. Output goes to files
     /// (a daemon it starts cannot hold an end-of-file wait open), which go once it exits.
     /// Throws when it could not start.
-    private nonisolated static func runToEnd(_ executable: URL, _ arguments: [String], environment: [String: String],
+    @concurrent private static func runToEnd(_ executable: URL, _ arguments: [String], environment: [String: String],
                                              limit: Duration) async throws -> (status: Int32, stdout: Data, stderr: Data)? {
         let files = FileManager.default
         let directory = files.temporaryDirectory.appendingPathComponent("cmux-transfer-\(UUID().uuidString)")

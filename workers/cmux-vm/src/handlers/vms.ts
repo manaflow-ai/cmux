@@ -14,6 +14,7 @@
 import { HttpApiBuilder } from "@effect/platform";
 import { creationResult, issueCreation } from "./generated-creation.ts";
 import { cancelCreationAs, continueCancellation } from "./creation-cancellation.ts";
+import { countOverServiceCreations } from "./over-service-creations.ts";
 import { scopedCreationKey, scopedForkSnapshotKey } from "../auth/idempotency-key.ts";
 import { acquireForkSnapshot } from "./fork-capture.ts";
 import { cleanupForkSnapshot } from "./fork-snapshot-cleanup.ts";
@@ -173,6 +174,7 @@ const withCreateSlot = <C, A, E, R>(caller: Named<C, Principal>, k: (proof: Tena
       return yield* Effect.fail(new PaymentRequired({ message: "This team's plan does not include VMs" }));
     }
     if (decision._tag === "over_quota") {
+      yield* countOverServiceCreations(caller, decision.limit);
       return yield* Effect.fail(
         new QuotaExceeded({
           message: `This team already has its limit of ${decision.limit} VMs; delete one first`,
