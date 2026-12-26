@@ -63,6 +63,7 @@ fn handshake(token: Token, received: u64) -> [u8; HANDSHAKE_BYTES] {
 }
 
 /// Why a handshake gave no pipe.
+#[derive(Debug)]
 struct Unshaken {
     why: String,
     /// The transport ended under it, as an update of either daemon ends it: a new one may do. Not
