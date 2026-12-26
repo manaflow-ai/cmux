@@ -1109,6 +1109,28 @@ class ContractRegistryTests(unittest.TestCase):
 
             self.assertEqual(CHECKER.check_contracts(tui), [])
 
+    def test_selector_module_reports_prefix_drift_at_its_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            resource = self.selector_table_contract(tui, CHECKER.EXPECTED_PREFIXES)
+            module = resource.with_suffix("") / "selector.rs"
+            text = resource.read_text(encoding="utf-8")
+            start = text.index("const PUBLIC_ID_PREFIXES")
+            end = text.index("}", start) + 1
+            selector = text[start:end].replace('    ("unscoped", None),\n', "")
+            write(resource, text[:start] + "mod selector;" + text[end:])
+            write(module, selector)
+            self.assertEqual(CHECKER.check_contracts(tui), [])
+
+            write(module, selector.replace('"machine"', '"machinex"'))
+            self.assertEqual(
+                sorted((item.path, item.message) for item in CHECKER.check_contracts(tui)),
+                [
+                    (module, "selector ID registry has unregistered prefix 'machinex'"),
+                    (module, "selector ID registry is missing 'machine'"),
+                ],
+            )
+
     def test_selector_prefix_table_drift_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)

@@ -674,6 +674,13 @@ def _rust_prefixes(path: Path, diagnostics: list[Diagnostic]) -> set[str]:
     # Comments blanked to spaces (same offsets): a commented-out row or a
     # `];` in a comment is not code.
     code = _blank_rust_comments(text)
+    # Public ID declarations stay in resource.rs even when the selector has its own module.
+    if re.search(r"(?m)^\s*mod\s+selector\s*;", code):
+        path = path.with_suffix("") / "selector.rs"
+        text = _read(path, diagnostics)
+        if text is None:
+            return set(actual.values())
+        code = _blank_rust_comments(text)
     selector = _balanced_body(
         code,
         re.compile(r"\bfn\s+is_registered_public_id\s*\([^)]*\)[^{]*\{"),
