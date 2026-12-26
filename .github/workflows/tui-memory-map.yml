@@ -1,4 +1,4 @@
-name: memory map of the daemons at 50 and 200 chats (measurement, not for merge)
+name: cmux-tui allocator variants (measurement, not for merge)
 on:
   push:
     branches: ["lane/tui-memory-map-measure"]
@@ -8,18 +8,40 @@ permissions:
 concurrency:
   group: tui-memory-map
   cancel-in-progress: true
+env:
+  ARMS: >-
+    fixed=fixed= glibc=glibc= mi100=mi=34:100,35:1
+    je2=je=narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:0
+    je2nt=je=narenas:2,tcache:false,dirty_decay_ms:1000,muzzy_decay_ms:0
+    je4s=je=narenas:4,lg_tcache_max:12,dirty_decay_ms:1000,muzzy_decay_ms:0
 jobs:
-  map:
+  build:
     strategy:
-      fail-fast: false
       matrix:
-        seed: [1, 2]
-    name: map ${{ matrix.seed }}
+        arm: [mi, je]
+    name: build ${{ matrix.arm }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: { persist-credentials: false, fetch-depth: 1 }
+      - run: bash scripts/measure/fin_run.sh build ${{ matrix.arm }} x86_64-unknown-linux-musl "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "x86_64-${{ matrix.arm }}", path: "${{ runner.temp }}/out", if-no-files-found: error, retention-days: 3 }
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["mem 1", "mem 2", "mem 3", "speedv 6"]
+    name: ${{ matrix.what }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with: { pattern: "x86_64-*", merge-multiple: true, path: "${{ runner.temp }}/arms" }
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: "x86_64-*"
@@ -27,12 +49,11 @@ jobs:
           path: "${{ runner.temp }}/arms"
           run-id: "51933120057"
           github-token: ${{ github.token }}
-      - run: bash scripts/measure/fin_run.sh mem "$RUNNER_TEMP/arms" ${{ matrix.seed }}
+      - run: |
+          set -- ${{ matrix.what }}
+          bash scripts/measure/fin_run.sh "$1" "$RUNNER_TEMP/arms" "$2"
         env:
           SMAPS_DIR: ${{ runner.temp }}/smaps
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: smaps-${{ matrix.seed }}
-          path: ${{ runner.temp }}/smaps
-          retention-days: 7
+        with: { name: "smaps-${{ matrix.what }}", path: "${{ runner.temp }}/smaps", if-no-files-found: ignore, retention-days: 7 }

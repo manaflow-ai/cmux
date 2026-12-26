@@ -32,6 +32,15 @@ if sys.argv[1]=="harness":
         if s["role"] in ("cmux-tui", "acpmux") and (len(SHOT) in (2, 3, 7, 12, 14, 15, 19, 24) or len(SHOT) > 24):
             with open(f"/proc/{pid}/smaps") as src, open(f"{os.environ['SMAPS']}/{s['role']}-{len(SHOT):02d}", "w") as dst:
                 dst.write(src.read())
+            names = {}
+            for tid in os.listdir(f"/proc/{pid}/task"):
+                try:
+                    c = open(f"/proc/{pid}/task/{tid}/comm").read().strip().rstrip("0123456789")
+                except OSError:
+                    continue
+                names[c] = names.get(c, 0) + 1
+            cpu = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+            print("SELF-THREADS " + json.dumps({"shot": len(SHOT), "role": s["role"], "cpu_s": (int(cpu[11]) + int(cpu[12])) / os.sysconf("SC_CLK_TCK"), "names": dict(sorted(names.items(), key=lambda x: -x[1])[:8])}), flush=True)
     roles = {}
     for pid, s in after.items():
 '''),('''        made = acp.call("session/new",''','''        began = time.monotonic()
@@ -76,6 +85,29 @@ SHOT = []
                 idle_window(run.top, args.window, run.disks)
         if args.open_probe > 0:
             result["open_ms"]'''))
+elif sys.argv[1]=="mi":
+    p="cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"
+    sub(p,("        mi_option_set(MI_OPTION_ARENA_RESERVE, 64 * 1024);\n","""        mi_option_set(MI_OPTION_ARENA_RESERVE, 64 * 1024);
+        for pair in std::env::var("MEASURE_MI").unwrap_or_default().split(',') {
+            if let Some((id, value)) = pair.split_once(':') {
+                mi_option_set(id.parse().unwrap(), value.parse().unwrap());
+            }
+        }
+"""))
+elif sys.argv[1]=="je":
+    p="cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"
+    s=open(p).read(); s,n=re.subn(r"mimalloc::MiMalloc","tikv_jemallocator::Jemalloc",s); assert n>=2,n
+    i=s.index("fn tune_allocator() {"); j=s.index("\n}\n",i); s=s[:i]+"fn tune_allocator() {"+s[j:]
+    open(p,"w").write(s)
+    p="cmux-tui/crates/cmux-tui/src/one_allocator.rs"
+    s=open(p).read(); s,n=re.subn(r"fn in_mimalloc\((\w+): ([^)]*)\)([^{]*)\{.*?\n\}\n",r"fn in_mimalloc(_\1: \2)\3{\n    None\n}\n",s,flags=re.S); assert n>=1,n
+    open(p,"w").write(s)
+    for p in ("cmux-tui/crates/cmux-tui/Cargo.toml","cmux-tui/crates/cmux-tui-lib/Cargo.toml"):
+        s=open(p).read(); a='mimalloc = { version = "0.1", default-features = false, features = ["override"] }\n'
+        assert s.count(a)==1,(p,s.count(a))
+        b='mimalloc = { version = "0.1", default-features = false }\n'
+        if p.endswith("cmux-tui/Cargo.toml"): b+='tikv-jemallocator = { version = "0.6", features = ["unprefixed_malloc_on_supported_platforms"] }\n'
+        open(p,"w").write(s.replace(a,b))
 else:
     THREAD='''    let _ = std::thread::Builder::new().name("je-stats".into()).spawn(|| {
         let Some(at) = std::env::var_os("JE_STATS") else { return };
