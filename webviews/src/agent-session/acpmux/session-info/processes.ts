@@ -393,25 +393,43 @@ export function useProcessRegistry(
         // Read whole: an acpmux without `recent` answered its whole list.
         if (reply?.recent !== PROCESS_LIST_RECENT || !readCalls) return whole(reply);
         // Read the transcript's calls before showing the list, so a shell it names never shows first as
-        // the transcript's and then as the registry's.
+        // the transcript's and then as the registry's. Skip when nothing was omitted or the call is
+        // already present in the recent reply (avoids redundant `_acpmux/process/list {calls}` RPCs).
         const called: SessionInfoProcess[] = [];
-        for (let round = 0; round < 8; round += 1) {
-          const unasked = calls.current.filter((call) => !asked.current.calls.has(call));
-          if (unasked.length === 0) break;
-          let records: readonly unknown[];
-          try {
-            records = await readCalls(sessionId, unasked);
-          } catch {
-            // A host or acpmux that cannot read `calls`: whole list from now on.
-            if (current) setRefused(sessionId);
-            return;
+        const replyOmitted = typeof reply?.omitted === "number" ? reply.omitted : 0;
+        if (replyOmitted > 0) {
+          const replyCallIds = new Set<string>();
+          for (const process of processesOf(reply, sessionId)) {
+            if (process.toolCallId) replyCallIds.add(process.toolCallId);
           }
-          if (!current) return;
-          for (const call of unasked) asked.current.calls.add(call);
-          for (const value of records) {
-            const process = processOf(value, sessionId);
-            if (process) called.push(process);
+          for (let round = 0; round < 8; round += 1) {
+            const unasked: string[] = [];
+            for (const call of calls.current) {
+              if (asked.current.calls.has(call)) continue;
+              if (replyCallIds.has(call)) {
+                asked.current.calls.add(call);
+                continue;
+              }
+              unasked.push(call);
+            }
+            if (unasked.length === 0) break;
+            let records: readonly unknown[];
+            try {
+              records = await readCalls(sessionId, unasked);
+            } catch {
+              // A host or acpmux that cannot read `calls`: whole list from now on.
+              if (current) setRefused(sessionId);
+              return;
+            }
+            if (!current) return;
+            for (const call of unasked) asked.current.calls.add(call);
+            for (const value of records) {
+              const process = processOf(value, sessionId);
+              if (process) called.push(process);
+            }
           }
+        } else {
+          for (const call of calls.current) asked.current.calls.add(call);
         }
         const recent = reply;
         setState((known) => {
@@ -437,9 +455,34 @@ export function useProcessRegistry(
   // what the registry holds.
   const partial = windowed && state.sessionId === sessionId && state.partial === true;
   const shownCalls = window?.calls;
+  const omittedCount = state.sessionId === sessionId ? (state.omitted ?? 0) : 0;
+  const heldToolCalls = useRef<{ sessionId?: string; list?: readonly SessionInfoProcess[]; ids: Set<string> }>({
+    ids: new Set(),
+  });
   useEffect(() => {
     if (!partial || !source?.listProcessCalls || !sessionId || !shownCalls) return;
-    const unasked = shownCalls.filter((call) => !asked.current.calls.has(call));
+    // When nothing was omitted by the daemon, every process is already held (and new ones arrive
+    // over `watchProcesses`), so querying `calls` cannot discover anything missing.
+    if (omittedCount <= 0) {
+      for (const call of shownCalls) asked.current.calls.add(call);
+      return;
+    }
+    if (heldToolCalls.current.sessionId !== sessionId || heldToolCalls.current.list !== state.processes) {
+      const ids = new Set<string>();
+      for (const process of state.processes) {
+        if (process.toolCallId) ids.add(process.toolCallId);
+      }
+      heldToolCalls.current = { sessionId, list: state.processes, ids };
+    }
+    const unasked: string[] = [];
+    for (const call of shownCalls) {
+      if (asked.current.calls.has(call)) continue;
+      if (heldToolCalls.current.ids.has(call)) {
+        asked.current.calls.add(call);
+        continue;
+      }
+      unasked.push(call);
+    }
     if (unasked.length === 0) return;
     const book = asked.current;
     for (const call of unasked) book.calls.add(call);
@@ -456,7 +499,7 @@ export function useProcessRegistry(
         setRefused(sessionId);
       },
     );
-  }, [partial, source, sessionId, shownCalls]);
+  }, [partial, source, sessionId, shownCalls, omittedCount, state.processes]);
   // Progressive newest-first finished-process paging when `omitted > 0`: never drains tens of
   // thousands of finished commands up front; fetches one lightweight page on demand as the user
   // scrolls near the end of the loaded finished list.

@@ -121,7 +121,23 @@ let draftDrain: Promise<void> | undefined;
 // goes when its composer leaves the chat or closes (forgetQueuedDraft), or the draft is cleared, so
 // the map holds at most one entry per open composer.
 const lastQueuedDraft = new Map<string, string>();
+// The newest text known to be held by or queued for acpmux per session (including `""`), so
+// redundant identical `_acpmux/draft_set` writes (e.g. repeated clears or untouched switches) are
+// skipped. Cleared on write failure or when leaving the session (`forgetQueuedDraft`).
+const lastSyncedDraft = new Map<string, string>();
 const pendingDraftWrites = new Map<string, DraftWrite>();
+// Typing writes debounced before hitting `_acpmux/draft_set` (localStorage is already updated
+// synchronously; blur/switch/hide/quit/web-swap flush immediately).
+type ScheduledDraftWrite = {
+  sessionId: string;
+  text: string;
+  timer: ReturnType<typeof setTimeout>;
+  firstAt: number;
+};
+const scheduledDraftWrites = new Map<string, ScheduledDraftWrite>();
+/** Trailing debounce and max-wait cadence for typed `_acpmux/draft_set` writes. */
+export const TYPED_DRAFT_DEBOUNCE_MS = 750;
+export const TYPED_DRAFT_MAX_WAIT_MS = 2_000;
 // The write sent to acpmux and not yet answered, by session: until acpmux says it holds it, its text
 // is newer than any draft a read returns, so a remount's read never merges the older draft into it.
 // An entry goes when its answer comes (or it fails and goes back in `pendingDraftWrites`).
@@ -133,9 +149,12 @@ const sentDraftWrites = new Map<string, number>();
 // after it timed out: a request that never answers cannot hold a web update forever. (A reload
 // then starts a new connection, which takes the queue from the page's own copy.)
 holdWebSwap(() => {
+  if (scheduledDraftWrites.size) flushScheduledDraftWrites();
   if (pendingDraftWrites.size && !flushingDraftWrites) flushPendingDraftWrites();
   if (unansweredWrite && Date.now() - unansweredWrite.since >= draftWriteLimits.lateHoldMs) return null;
-  return pendingDraftWrites.size || flushingDraftWrites || unansweredWrite ? "composer.draft-unsaved" : null;
+  return scheduledDraftWrites.size || pendingDraftWrites.size || flushingDraftWrites || unansweredWrite
+    ? "composer.draft-unsaved"
+    : null;
 });
 
 // l10n-allow: a sentinel matched by identity (writeTimedOut); never shown.
@@ -267,6 +286,7 @@ async function flushDraftWrites(): Promise<void> {
         settleDraftWrite(write);
       } catch (error) {
         if (sentDraftWrites.get(sessionId) === write.sequence) sentDraftWrites.delete(sessionId);
+        if (lastSyncedDraft.get(sessionId) === write.text) lastSyncedDraft.delete(sessionId);
         if (error === WRITE_TIMED_OUT && sent) writeTimedOut(action, sessionId, write.sequence, sent);
         // A disconnect can invalidate the action while it is in flight, or it never answers. Keep
         // the newest value for the next try, while preserving a later keystroke already in the queue.
@@ -300,11 +320,14 @@ export function flushPendingDraftWrites(): void {
  * next connection and resolves this at once.
  */
 export function settlePendingDraftWrites(): Promise<void> {
+  if (scheduledDraftWrites.size) flushScheduledDraftWrites();
   return pendingDraftWrites.size || flushingDraftWrites ? drainDraftWrites() : Promise.resolve();
 }
 
 /** The newest text this page queued for `sessionId`'s acpmux draft, or undefined when none is kept. */
 export function lastQueuedDraftText(sessionId: string): string | undefined {
+  const scheduled = scheduledDraftWrites.get(sessionId);
+  if (scheduled) return scheduled.text || undefined;
   return lastQueuedDraft.get(sessionId);
 }
 
@@ -315,18 +338,31 @@ export function lastQueuedDraftText(sessionId: string): string | undefined {
  * page's older "A" there, so a quit wrote "B" over that pane's later "C". */
 export function noteDraftHeld(sessionId: string, text: string): void {
   if (hasPendingDraftWrite(sessionId)) return;
+  lastSyncedDraft.delete(sessionId);
+  lastSyncedDraft.set(sessionId, text);
+  if (lastSyncedDraft.size > MAX_CHAT_DRAFTS) {
+    for (const candidate of lastSyncedDraft.keys()) {
+      if (lastSyncedDraft.size <= MAX_CHAT_DRAFTS) break;
+      if (candidate !== sessionId && !hasLiveDraftState(candidate)) lastSyncedDraft.delete(candidate);
+    }
+  }
   if (text) lastQueuedDraft.set(sessionId, text);
   else lastQueuedDraft.delete(sessionId);
 }
 
 export function forgetQueuedDraft(sessionId: string | undefined): void {
-  if (sessionId) lastQueuedDraft.delete(sessionId);
+  if (!sessionId) return;
+  lastQueuedDraft.delete(sessionId);
+  lastSyncedDraft.delete(sessionId);
 }
 
-/** Returns whether a write this page made owns the session's newest value: one queued, or one sent
- * that acpmux has not answered yet. Either is newer than the draft a read returns meanwhile. */
+/** Returns whether a write this page made owns the session's newest value: one scheduled, queued, or
+ * sent that acpmux has not answered yet. Any of them is newer than the draft a read returns meanwhile. */
 export function hasPendingDraftWrite(sessionId: string | undefined): boolean {
-  return Boolean(sessionId && (pendingDraftWrites.has(sessionId) || sentDraftWrites.has(sessionId)));
+  return Boolean(
+    sessionId &&
+    (scheduledDraftWrites.has(sessionId) || pendingDraftWrites.has(sessionId) || sentDraftWrites.has(sessionId)),
+  );
 }
 
 /// Reads the last unsent prompt from the page's synchronous remount cache.
@@ -355,10 +391,94 @@ export function cachePersistedDraft(sessionId: string | undefined, text: string)
   }
 }
 
+function cancelScheduledDraftWrite(sessionId: string): void {
+  const scheduled = scheduledDraftWrites.get(sessionId);
+  if (!scheduled) return;
+  clearTimeout(scheduled.timer);
+  scheduledDraftWrites.delete(sessionId);
+}
+
+/// Flushes debounced typed draft writes immediately (all sessions, or one `sessionId`).
+export function flushScheduledDraftWrites(sessionId?: string): void {
+  if (sessionId !== undefined) {
+    const scheduled = scheduledDraftWrites.get(sessionId);
+    if (!scheduled) return;
+    cancelScheduledDraftWrite(sessionId);
+    writePersistedDraft(scheduled.sessionId, scheduled.text);
+    return;
+  }
+  const entries = [...scheduledDraftWrites.values()];
+  for (const scheduled of entries) {
+    cancelScheduledDraftWrite(scheduled.sessionId);
+    writePersistedDraft(scheduled.sessionId, scheduled.text);
+  }
+}
+
+/// Stores typed text in the local remount cache immediately and coalesces `_acpmux/draft_set`
+/// writes over a trailing debounce with a max-wait ceiling so active typing does not flood the daemon.
+export function scheduleTypedDraftWrite(
+  sessionId: string | undefined,
+  text: string,
+  debounceMs = TYPED_DRAFT_DEBOUNCE_MS,
+  maxWaitMs = TYPED_DRAFT_MAX_WAIT_MS,
+): void {
+  if (!sessionId?.trim()) return;
+  cachePersistedDraft(sessionId, text);
+  const existing = scheduledDraftWrites.get(sessionId);
+  // If the user typed back to what acpmux already holds and nothing else is in flight, cancel any
+  // scheduled write instead of sending a redundant `_acpmux/draft_set`.
+  if (
+    !pendingDraftWrites.has(sessionId) &&
+    !sentDraftWrites.has(sessionId) &&
+    lastSyncedDraft.has(sessionId) &&
+    lastSyncedDraft.get(sessionId) === text
+  ) {
+    cancelScheduledDraftWrite(sessionId);
+    if (text) lastQueuedDraft.set(sessionId, text);
+    else lastQueuedDraft.delete(sessionId);
+    return;
+  }
+  const now = Date.now();
+  const firstAt = existing ? existing.firstAt : now;
+  if (existing) clearTimeout(existing.timer);
+  const remaining = Math.max(0, maxWaitMs - (now - firstAt));
+  const wait = Math.min(debounceMs, remaining);
+  if (wait <= 0) {
+    scheduledDraftWrites.delete(sessionId);
+    writePersistedDraft(sessionId, text);
+    return;
+  }
+  if (text) lastQueuedDraft.set(sessionId, text);
+  else lastQueuedDraft.delete(sessionId);
+  const timer = setTimeout(() => {
+    const entry = scheduledDraftWrites.get(sessionId);
+    if (!entry) return;
+    scheduledDraftWrites.delete(sessionId);
+    writePersistedDraft(entry.sessionId, entry.text);
+  }, wait);
+  scheduledDraftWrites.set(sessionId, { sessionId, text, timer, firstAt });
+}
+
 /// Stores or clears an unsent prompt in the remount cache and daemon session state.
 export function writePersistedDraft(sessionId: string | undefined, text: string): void {
   if (!sessionId?.trim()) return;
+  cancelScheduledDraftWrite(sessionId);
   cachePersistedDraft(sessionId, text);
+  const queued = pendingDraftWrites.get(sessionId);
+  if (queued && queued.text === text) {
+    flushPendingDraftWrites();
+    return;
+  }
+  if (
+    !queued &&
+    !sentDraftWrites.has(sessionId) &&
+    lastSyncedDraft.has(sessionId) &&
+    lastSyncedDraft.get(sessionId) === text
+  ) {
+    if (text) lastQueuedDraft.set(sessionId, text);
+    else lastQueuedDraft.delete(sessionId);
+    return;
+  }
   // Keep only the newest value per session. This preserves clear-after-type ordering when a
   // connection is down, without dropping the final clear or sending stale keystrokes on repair.
   pendingDraftWrites.set(sessionId, {
@@ -367,6 +487,8 @@ export function writePersistedDraft(sessionId: string | undefined, text: string)
     sequence: ++draftWriteSequence,
     generation: chatDrafts.get(sessionId)?.generation ?? 0,
   });
+  lastSyncedDraft.delete(sessionId);
+  lastSyncedDraft.set(sessionId, text);
   // A cleared draft is nothing to compare with: its entry goes, so the map holds only live drafts.
   if (text) lastQueuedDraft.set(sessionId, text);
   else lastQueuedDraft.delete(sessionId);
@@ -412,6 +534,7 @@ function pruneChatDrafts(keepSessionId?: string): void {
       if (entry.read) cachePersistedDraft(candidate, "");
       chatDrafts.delete(candidate);
       draftSettles.delete(candidate);
+      lastSyncedDraft.delete(candidate);
     }
   }
   if (draftSettles.size > MAX_CHAT_DRAFTS) {
