@@ -281,8 +281,10 @@ class HandoffContract(unittest.TestCase):
                 return {"hit": True, "lan_peer": "ultra2", "bytes_transferred": archive.stat().st_size, "lan_seconds": 0.2}
 
             fake_peer = types.SimpleNamespace(lan_helper=lambda: Path("/root/glaeda-lan-fetch"), lan_fetch_exact=fetch)
-            with patch.dict(os.environ, env), patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}):
+            with patch.dict(os.environ, env), patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
                 result = pb.stage_direct_archive(root / "downloads", RUN)
+            self.assertIn("direct LAN handoff hit from ultra2", log.getvalue())
             self.assertIsNotNone(result)
             self.assertEqual((result / pb.ARCHIVE_NAME).read_bytes(), archive.read_bytes())
             self.assertEqual(json.loads((result / pb.MANIFEST_NAME).read_text())["source_sha"], self.SOURCE)
@@ -297,6 +299,7 @@ class HandoffContract(unittest.TestCase):
                 patch.object(pb, "stage_direct_archive", return_value=direct),
                 patch.object(pb, "stage_archive") as stage,
                 patch.object(pb, "take_wait", side_effect=AssertionError("direct hit must not poll GitHub")),
+                contextlib.redirect_stdout(io.StringIO()),
             ):
                 self.assertEqual(pb.main(["take"]), 0)
             stage.assert_called_once()
@@ -393,8 +396,11 @@ class StoreSigning(unittest.TestCase):
                 patch.object(pb, "stage_direct_archive", return_value=root / "direct"),
                 patch.object(pb, "stage_archive", side_effect=subprocess.TimeoutExpired("direct", 1)),
                 patch.object(pb, "sign_only", return_value=True),
+                # Printed, this `::error` line reads as a real cut-short download in the job's log (base_red_excuse.py).
+                contextlib.redirect_stdout(io.StringIO()) as log,
             ):
                 self.assertEqual(pb.main(["take", "--workdir", str(root / "work")]), 1)
+            self.assertIn("the signer does not compile", log.getvalue())
             self.assertEqual(output.read_text(), "hit=false\n")
 
     def test_the_signer_signs_the_guests_store_packages(self):
