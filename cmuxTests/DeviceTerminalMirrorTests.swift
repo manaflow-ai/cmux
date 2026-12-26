@@ -182,6 +182,45 @@ struct DeviceTerminalMirrorTests {
         try await Self.waitUntil { session.viewer?.detachment != nil }
     }
 
+    /// The mirror's Ghostty answers the queries in the host's output stream
+    /// and reports its own focus, but the host terminal already answered and
+    /// owns focus; forwarding those typed stray text into live agents
+    /// (https://github.com/manaflow-ai/cmux/issues/21775).
+    @Test("A viewing Mac forwards keystrokes but not its mirror's query replies or focus reports", .timeLimit(.minutes(1)))
+    func mirrorRepliesNeverReachTheHost() async throws {
+        let events = DeviceLinkTerminalEvents()
+        var sent: [String] = []
+        let session = Self.inputRecordingSession(surfaceID: surfaceID, events: events, isConnected: { true }) {
+            sent.append($0)
+        }
+        defer { session.stop(); events.finishAll() }
+        session.start()
+        try await Self.waitUntil { session.phase == .attached }
+        let writes = [
+            "a",
+            "\u{1B}[?62;22c",                     // DA1
+            "\u{1B}[>1;10;0c",                    // DA2
+            "\u{1B}[12;40R",                      // CPR
+            "\u{1B}[?12;40;1R",                   // DECXCPR
+            "\u{1B}[0n",                          // DSR
+            "\u{1B}[?2004;1$y",                   // DECRPM
+            "\u{1B}[8;24;80t",                    // window size report
+            "\u{1B}[?1u",                         // Kitty keyboard flags
+            "\u{1B}]11;rgb:1e1e/1e1e/1e1e\u{1B}\\", // OSC 11 color
+            "\u{1B}]10;rgb:ffff/ffff/ffff\u{07}",   // OSC 10 color
+            "\u{1B}P>|ghostty 1.3\u{1B}\\",        // XTVERSION
+            "\u{1B}_Gi=1;OK\u{1B}\\",                // Kitty graphics
+            "\u{1B}[I",                           // focus in
+            "\u{1B}[O",                           // focus out
+            "\u{1B}[27u",                         // Kitty Escape key
+            "\u{1B}[<0;12;5M",                    // SGR mouse press
+            "b\r",
+        ]
+        for write in writes { session.inputRouter.enqueue(.bytes(Data(write.utf8))) }
+        try await Self.waitUntil { sent.joined().hasSuffix("b\r") }
+        #expect(sent.joined() == "a\u{1B}[27u\u{1B}[<0;12;5Mb\r")
+    }
+
     @Test("A reserved pane delivers what was typed before its Mac attached", .timeLimit(.minutes(1)))
     func adoptedPaneDeliversInputTypedBeforeAttach() async throws {
         let events = DeviceLinkTerminalEvents()
@@ -474,6 +513,70 @@ struct DeviceTerminalMirrorTests {
         try #require(await cancellations.next() != nil)
     }
 
+    @Test("Input router flushes a standalone Escape")
+    func inputRouterFlushesStandaloneEscape() async throws {
+        let sent = AsyncStream<Data>.makeStream()
+        let router = DeviceTerminalInputRouter(send: { data in
+            sent.continuation.yield(data)
+        }, onFailure: { error in
+            Issue.record("Standalone Escape failed to send: \(error)")
+        })
+        defer {
+            router.invalidate()
+            sent.continuation.finish()
+        }
+        router.enqueue(.bytes(Data([0x1B])))
+        var received = sent.stream.makeAsyncIterator()
+        #expect(try await received.next() == Data([0x1B]))
+    }
+
+    @Test("Input router does not flush split mirror replies as typed input")
+    func inputRouterPreservesSplitMirrorRepliesAcrossCallbackGaps() async throws {
+        let recorder = DeviceInputBatchRecorder()
+        let router = DeviceTerminalInputRouter(send: { data in
+            await recorder.append(data)
+        }, onFailure: { error in
+            Issue.record("Split mirror reply failed to filter: \(error)")
+        })
+        defer { router.invalidate() }
+
+        router.enqueue(.bytes(Data("\u{1B}]10;rgb:ffff/ffff".utf8)))
+        try await Task.sleep(for: .milliseconds(60))
+        router.enqueue(.bytes(Data("/ffff\u{07}".utf8)))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.batches.isEmpty)
+    }
+
+    @Test("Re-enabling an input router starts a fresh drain")
+    func reenableStartsFreshDrainAfterCancellation() async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let recorder = DeviceInputBatchRecorder()
+        let router = DeviceTerminalInputRouter(send: { data in
+            await recorder.append(data)
+            if data == Data("first".utf8) {
+                started.continuation.yield(())
+                try await Task.sleep(for: .seconds(300))
+            }
+        }, onFailure: { error in
+            Issue.record("Cancelled reconnect send failed: \(error)")
+        })
+        defer {
+            router.invalidate()
+            started.continuation.finish()
+        }
+
+        router.enqueue(.bytes(Data("first".utf8)))
+        var startedIterator = started.stream.makeAsyncIterator()
+        try #require(await startedIterator.next() != nil)
+        router.enqueue(.bytes(Data("stale".utf8)))
+        router.setEnabled(false)
+        router.setEnabled(true)
+        router.enqueue(.bytes(Data("new".utf8)))
+
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await recorder.batches == [Data("first".utf8), Data("new".utf8)])
+    }
+
     @Test("Host diagnostics never appear in a device error's user-facing description")
     func hostDiagnosticsStayPrivate() {
         let diagnostic = "mobile.terminal.create secret-account@internal.invalid"
@@ -527,4 +630,12 @@ struct DeviceTerminalMirrorTests {
         }
     }
 
+}
+
+private actor DeviceInputBatchRecorder {
+    private(set) var batches: [Data] = []
+
+    func append(_ data: Data) {
+        batches.append(data)
+    }
 }
