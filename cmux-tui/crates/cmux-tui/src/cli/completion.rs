@@ -201,26 +201,21 @@ pub(super) fn candidates(
             topics.extend(HELP_TOPICS.iter().map(|word| (*word).to_owned()));
             topics
         }
-        // Only a help the root help lists is read, and only a verb that help lists: a Tab
-        // never runs words it has not seen in a help.
-        [scope, ..]
-            if !help(&[]).is_some_and(|root| rows(&root).iter().any(|row| row == scope)) =>
-        {
-            Vec::new()
-        }
-        [scope, verb, ..]
-            if !help(&[scope])
-                .is_some_and(|text| verbs(scope, &text).iter().any(|v| v == verb)) =>
-        {
-            help(&[scope]).map(|text| options(&text)).unwrap_or_default()
-        }
-        [scope] if !partial.starts_with('-') => {
-            help(&[scope]).map(|text| verbs(scope, &text)).unwrap_or_default()
-        }
-        [scope] => help(&[scope]).map(|text| options(&text)).unwrap_or_default(),
-        [scope, verb, ..] => {
-            let text = help(&[scope, verb]).or_else(|| help(&[scope]));
-            text.map(|text| options(&text)).unwrap_or_default()
+        // Only read scopes listed in root help, and only probe a verb that
+        // its scope help lists. Reuse the scope help for every fallback.
+        [scope, rest @ ..] => {
+            if !help(&[]).is_some_and(|root| rows(&root).iter().any(|row| row == scope)) {
+                return Vec::new();
+            }
+            let Some(scope_help) = help(&[scope]) else { return Vec::new() };
+            match rest {
+                [] if !partial.starts_with('-') => verbs(scope, &scope_help),
+                [verb, ..] if verbs(scope, &scope_help).iter().any(|v| v == verb) => {
+                    let text = help(&[scope, verb]).unwrap_or(scope_help);
+                    options(&text)
+                }
+                _ => options(&scope_help),
+            }
         }
     };
     found.retain(|word| word.starts_with(partial.as_str()));
