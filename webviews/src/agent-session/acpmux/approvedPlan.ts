@@ -33,25 +33,37 @@ export function approvedPlanOf(raw: unknown): ApprovedPlan | undefined {
 const CLOSED = "cmux.agentPane.approvedPlanClosed";
 const MAX_CLOSED = 200;
 
-function read(): string[] {
+const EMPTY_CLOSED: { list: readonly string[]; set: ReadonlySet<string> } = { list: [], set: new Set() };
+let cachedClosed: { raw: string | null; list: readonly string[]; set: ReadonlySet<string> } | undefined;
+
+function read(): { list: readonly string[]; set: ReadonlySet<string> } {
   try {
-    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(CLOSED) ?? "[]");
-    return Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
+    const raw = globalThis.localStorage?.getItem(CLOSED) ?? null;
+    if (cachedClosed && cachedClosed.raw === raw) return cachedClosed;
+    const value: unknown = JSON.parse(raw ?? "[]");
+    const list = Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
+    cachedClosed = { raw, list, set: new Set(list) };
+    return cachedClosed;
   } catch {
-    return [];
+    return EMPTY_CLOSED;
   }
 }
 
 export const approvedPlanKey = (chat: string, plan: ApprovedPlan) => `${chat}:${plan.permissionId}`;
 
 export function approvedPlanClosed(key: string): boolean {
-  return read().includes(key);
+  return read().set.has(key);
 }
 
 export function rememberApprovedPlanClosed(key: string): void {
   try {
-    const kept = read().filter((other) => other !== key);
-    globalThis.localStorage?.setItem(CLOSED, JSON.stringify([...kept, key].slice(-MAX_CLOSED)));
+    const kept = read().list.filter((other) => other !== key);
+    const next = [...kept, key].slice(-MAX_CLOSED);
+    const raw = JSON.stringify(next);
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    storage.setItem(CLOSED, raw);
+    cachedClosed = { raw, list: next, set: new Set(next) };
   } catch {
     // Storage refused: the plan is closed in this view only.
   }

@@ -1,5 +1,6 @@
 // Completed recorded writes only: never read paths, execute commands, or rebuild edit hunks.
 import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
+import { createStringLru } from "./jsonParseCache";
 import type { Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -26,6 +27,8 @@ type PathIndex = {
 };
 type AddedProvenance = { rawPaths: Set<string>; canonicalKeys: Set<string> };
 
+const parsedArtifactInputCache = createStringLru<RecordedInput | undefined>(256);
+
 function inputRecord(summary: string | undefined): RecordedInput | undefined {
   if (!summary) return undefined;
   let i = 0;
@@ -36,13 +39,15 @@ function inputRecord(summary: string | undefined): RecordedInput | undefined {
     i += 1;
   }
   if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(summary);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as RecordedInput) : undefined;
-  } catch {
-    // Malformed or truncated input cannot supply provenance or a document.
-    return undefined;
-  }
+  return parsedArtifactInputCache.getOrCompute(summary, (raw) => {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as RecordedInput) : undefined;
+    } catch {
+      // Malformed or truncated input cannot supply provenance or a document.
+      return undefined;
+    }
+  });
 }
 
 function pathIndex(tool: Tool, diffs: readonly Diff[]): PathIndex {

@@ -62,11 +62,17 @@ function parse(value: unknown): CloudLastPick | undefined {
 
 type Stored = { pick?: CloudLastPick; picked?: boolean };
 
+let cachedRead: { raw: string | null; stored: Stored } | undefined;
+
 function read(): Stored {
   try {
-    const parsed = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}") as Stored | null;
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedRead && cachedRead.raw === raw) return cachedRead.stored;
+    const parsed = JSON.parse(raw ?? "{}") as Stored | null;
     const pick = parse(parsed?.pick);
-    return { ...(pick ? { pick } : {}), ...(parsed?.picked === true ? { picked: true } : {}) };
+    const stored: Stored = { ...(pick ? { pick } : {}), ...(parsed?.picked === true ? { picked: true } : {}) };
+    cachedRead = { raw, stored };
+    return stored;
   } catch {
     return {};
   }
@@ -74,7 +80,13 @@ function read(): Stored {
 
 function write(stored: Stored): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(stored));
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const raw = JSON.stringify(stored);
+      storage.setItem(STORAGE_KEY, raw);
+      const pick = parse(stored.pick);
+      cachedRead = { raw, stored: { ...(pick ? { pick } : {}), ...(stored.picked === true ? { picked: true } : {}) } };
+    }
   } catch {
     // Storage unavailable: the next Cloud page starts on This Mac's last pick, as before.
   }
@@ -133,6 +145,7 @@ export function rememberCloudPick(
 
 /** Tests only: forgets the pick. */
 export function clearCloudLastPick(): void {
+  cachedRead = undefined;
   try {
     globalThis.localStorage?.removeItem(STORAGE_KEY);
   } catch {

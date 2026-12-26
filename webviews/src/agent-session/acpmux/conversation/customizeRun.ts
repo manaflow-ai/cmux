@@ -143,9 +143,22 @@ const RUNS_STORAGE_KEY = "cmux.agentPane.customizeRuns.v1";
 const RUNS_CAP = 50;
 type PersistedRun = { phase: "tried" | "kept" | "reverted" | "went"; target?: string; pr?: string };
 
+const MAX_MEMORY_RUNS = 200;
+
 let persistedRuns: Record<string, PersistedRun> | undefined;
 const memoryRuns = new Map<string, RunState>();
 const runListeners = new Map<string, Set<() => void>>();
+
+function rememberMemoryRun(key: string, state: RunState): void {
+  memoryRuns.delete(key);
+  memoryRuns.set(key, state);
+  if (memoryRuns.size <= MAX_MEMORY_RUNS) return;
+  for (const [candidateKey, candidateState] of memoryRuns) {
+    if (memoryRuns.size <= MAX_MEMORY_RUNS) break;
+    if (candidateKey === key || candidateState.phase === "running" || runListeners.has(candidateKey)) continue;
+    memoryRuns.delete(candidateKey);
+  }
+}
 
 function isPersistedRun(value: unknown): value is PersistedRun {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -197,7 +210,11 @@ function persistRun(key: string, state: RunState): void {
 
 export function customizeRunState(key: string): RunState {
   const live = memoryRuns.get(key);
-  if (live) return live;
+  if (live) {
+    memoryRuns.delete(key);
+    memoryRuns.set(key, live);
+    return live;
+  }
   const saved = readPersistedRuns()[key];
   if (!saved) return idleRun;
   const hydrated: RunState = {
@@ -207,7 +224,7 @@ export function customizeRunState(key: string): RunState {
     ...(saved.target === undefined ? {} : { target: saved.target }),
     ...(saved.pr === undefined ? {} : { pr: saved.pr }),
   };
-  memoryRuns.set(key, hydrated);
+  rememberMemoryRun(key, hydrated);
   return hydrated;
 }
 
@@ -215,7 +232,7 @@ export function dispatchCustomizeRun(key: string, event: RunEvent): RunState {
   const prev = customizeRunState(key);
   const next = runReducer(prev, event);
   if (next === prev) return prev;
-  memoryRuns.set(key, next);
+  rememberMemoryRun(key, next);
   persistRun(key, next);
   const listeners = runListeners.get(key);
   if (listeners) for (const listener of listeners) listener();

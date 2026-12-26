@@ -503,17 +503,14 @@ export class CloudInferenceStore {
     this.unfollow?.();
     this.unfollow = undefined;
     if (!on || typeof globalThis.addEventListener !== "function") return;
-    const written = (event: Event) => {
-      const { key, newValue } = event as StorageEvent;
-      if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
+    const written = () => {
       const tiers = lastKept();
       if (!tiers || sameJson(tiers, this.tiers)) return;
       this.tiers = tiers;
       this.heardAt = Date.now();
       this.changed();
     };
-    globalThis.addEventListener("storage", written);
-    this.unfollow = () => globalThis.removeEventListener("storage", written);
+    this.unfollow = subscribeSharedInferenceStorage(written);
   }
   /// Takes the status from a bridge answer or `_meta`; true when it carried one.
   hear(answer: unknown): boolean {
@@ -719,9 +716,37 @@ export class CloudInferenceStore {
   }
 }
 
+const inferenceStorageFollowers = new Set<() => void>();
+
+function onSharedInferenceStorage(event: Event): void {
+  const { key, newValue } = event as StorageEvent;
+  if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
+  for (const follower of inferenceStorageFollowers) follower();
+}
+
+function subscribeSharedInferenceStorage(follower: () => void): () => void {
+  if (inferenceStorageFollowers.size === 0 && typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("storage", onSharedInferenceStorage);
+  }
+  inferenceStorageFollowers.add(follower);
+  return () => {
+    if (!inferenceStorageFollowers.delete(follower)) return;
+    if (inferenceStorageFollowers.size === 0 && typeof globalThis.removeEventListener === "function") {
+      globalThis.removeEventListener("storage", onSharedInferenceStorage);
+    }
+  };
+}
+
+let cachedLastKept: { raw: string; tiers: InferenceTiers | undefined } | undefined;
+
 function lastKept(): InferenceTiers | undefined {
   try {
-    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(keptCloudIncluded() ?? "null") } });
+    const raw = keptCloudIncluded();
+    if (raw === null) return undefined;
+    if (cachedLastKept && cachedLastKept.raw === raw) return cachedLastKept.tiers;
+    const tiers = cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(raw) } });
+    cachedLastKept = { raw, tiers };
+    return tiers;
   } catch {
     return undefined;
   }

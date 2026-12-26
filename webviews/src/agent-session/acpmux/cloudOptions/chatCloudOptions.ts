@@ -95,12 +95,19 @@ function remembered(value: CloudOptionsState): CloudOptionsState {
   return kept;
 }
 
-function readAll(): Record<string, CloudOptionsState> {
+let cachedAll: { raw: string | null; value: Readonly<Record<string, CloudOptionsState>> } | undefined;
+
+function readAll(): Readonly<Record<string, CloudOptionsState>> {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, CloudOptionsState>)
-      : {};
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedAll && cachedAll.raw === raw) return cachedAll.value;
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    const value =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, CloudOptionsState>)
+        : {};
+    cachedAll = { raw, value };
+    return value;
   } catch {
     return {};
   }
@@ -118,14 +125,19 @@ export function savedProjectCloudOptions(project: string | undefined): CloudOpti
 export function saveProjectCloudOptions(project: string | undefined, value: CloudOptionsState): void {
   const key = projectKey(project);
   if (!key) return;
-  const all = readAll();
+  const all: Record<string, CloudOptionsState> = { ...readAll() };
   delete all[key];
   const kept = remembered(value);
   if (Object.keys(kept).length > 0) all[key] = kept;
   const keys = Object.keys(all);
   for (const old of keys.slice(0, Math.max(0, keys.length - MAX_REMEMBERED_PROJECTS))) delete all[old];
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(all));
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const raw = JSON.stringify(all);
+      storage.setItem(STORAGE_KEY, raw);
+      cachedAll = { raw, value: all };
+    }
   } catch {
     // Storage unavailable: the pick holds for this chat only.
   }

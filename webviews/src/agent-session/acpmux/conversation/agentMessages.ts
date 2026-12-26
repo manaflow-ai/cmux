@@ -4,6 +4,7 @@
 // server, acpmux_mcp.rs), team_send and inbox_reply. The transcript draws them as message cards (MessageCard.tsx) instead of
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
+import { createStringLru } from "./jsonParseCache";
 import { mcpCall } from "./mcpCalls";
 import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
@@ -162,6 +163,8 @@ function acpmuxTeamMessage(tool: Tool, call: ReturnType<typeof mcpCall>): AgentM
   };
 }
 
+const parsedMessageInputCache = createStringLru<Record<string, unknown> | undefined>(256);
+
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
   let i = 0;
@@ -172,12 +175,14 @@ function parseInput(summary: string | undefined): Record<string, unknown> | unde
     i += 1;
   }
   if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
-  try {
-    const value = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  return parsedMessageInputCache.getOrCompute(summary, (raw) => {
+    try {
+      const value = JSON.parse(raw);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const MAILBOX_RE = /(?:^|\/)coordinator-inbox\/([\w-]+)\.jsonl$/;
@@ -485,13 +490,17 @@ export function notDeliveredReason(tool: Pick<Tool, "output">): NotDelivered {
   return "other";
 }
 
+const parsedMessageOutputCache = createStringLru<unknown>(256);
+
 function parseJson(text: string): unknown {
   if (!text.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parsedMessageOutputCache.getOrCompute(text, (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n/;
