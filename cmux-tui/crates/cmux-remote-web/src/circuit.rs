@@ -7,12 +7,14 @@
 
 use std::collections::VecDeque;
 
+use cmux_remote_protocol::SessionId;
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 use super::{
     HandshakeState, RemoteWebClient, RemoteWebConfig, RemoteWebError, encrypt_record, js_error,
 };
+use crate::outside_key::OutsideKey;
 
 const HELLO_MAGIC: &[u8] = b"\0cmux-circuit/1\n";
 /// What the machine takes as a service hello, its magic included.
@@ -30,8 +32,9 @@ enum ServicePhase {
     Refused(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Circuit {
+    pub(crate) key: OutsideKey,
     service: ServicePhase,
     received: VecDeque<Vec<u8>>,
 }
@@ -44,11 +47,44 @@ struct ServiceAnswer {
 }
 
 impl RemoteWebClient {
-    /// A client for one circuit to an own machine.
-    pub fn circuit_from_config(config: RemoteWebConfig) -> Result<Self, RemoteWebError> {
+    /// A client for one circuit to an own machine. It gets only the public half of this browser's
+    /// device key: the page does the one step that needs the private half (`agree`).
+    pub fn for_circuit(
+        device_public: [u8; 32],
+        daemon_key: [u8; 32],
+        session: SessionId,
+        device_name: impl Into<String>,
+    ) -> Result<Self, RemoteWebError> {
+        let config = RemoteWebConfig::new([0; 32], daemon_key, session, device_name);
         let mut client = Self::from_config(config)?;
-        client.circuit = Some(Circuit::default());
+        client.circuit = Some(Circuit {
+            key: OutsideKey::new(device_public),
+            service: ServicePhase::Idle,
+            received: VecDeque::new(),
+        });
         Ok(client)
+    }
+
+    /// The key that the device key must agree with, once the machine proved it is the pinned one.
+    pub fn machine_ephemeral(&self) -> Option<[u8; 32]> {
+        match &self.state {
+            HandshakeState::AwaitingKey(_, ephemeral) => Some(*ephemeral),
+            _ => None,
+        }
+    }
+
+    /// X25519 of the device key and `machine_ephemeral`: the handshake goes on.
+    pub fn agree(&mut self, shared: [u8; 32]) -> Result<(), RemoteWebError> {
+        match (std::mem::replace(&mut self.state, HandshakeState::Closed), &self.circuit) {
+            (HandshakeState::AwaitingKey(handshake, ephemeral), Some(circuit)) => {
+                circuit.key.agree(ephemeral, shared);
+                self.introduce(handshake)
+            }
+            (state, _) => {
+                self.state = state;
+                Err(self.refuse_operation("agree"))
+            }
+        }
     }
 
     /// Ask the machine for one service, by its hello's JSON. Once per circuit.
@@ -149,17 +185,34 @@ impl RemoteWebClient {
 #[wasm_bindgen]
 impl RemoteWebClient {
     /// A client for one circuit to an own machine: `daemon_key` is that machine's Noise key from
-    /// the signed-in platform answer, and `private_key` is this browser's enrolled device key.
+    /// the signed-in platform answer, and `device_public` the public half of this browser's
+    /// enrolled device key.
     #[wasm_bindgen(js_name = circuit)]
     pub fn wasm_circuit(
-        private_key: &[u8],
+        device_public: &[u8],
         daemon_key: &[u8],
         session_id: &[u8],
         device_name: String,
     ) -> Result<RemoteWebClient, JsValue> {
-        let mut client = Self::new(private_key, daemon_key, session_id, device_name, None)?;
-        client.circuit = Some(Circuit::default());
-        Ok(client)
+        let session = SessionId(bytes(session_id, "session id must contain 16 bytes")?);
+        Self::for_circuit(
+            bytes(device_public, "device key must contain 32 bytes")?,
+            bytes(daemon_key, "daemon key must contain 32 bytes")?,
+            session,
+            device_name,
+        )
+        .map_err(js_error)
+    }
+
+    /// Set while the client waits for `agree`.
+    #[wasm_bindgen(js_name = machineEphemeral)]
+    pub fn wasm_machine_ephemeral(&self) -> Option<Vec<u8>> {
+        self.machine_ephemeral().map(Vec::from)
+    }
+
+    #[wasm_bindgen(js_name = agree)]
+    pub fn wasm_agree(&mut self, shared: &[u8]) -> Result<(), JsValue> {
+        self.agree(bytes(shared, "the agreed secret must contain 32 bytes")?).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = openService)]
@@ -186,6 +239,10 @@ impl RemoteWebClient {
     pub fn wasm_next_bytes(&mut self) -> Option<Vec<u8>> {
         self.next_bytes()
     }
+}
+
+fn bytes<const N: usize>(given: &[u8], refusal: &str) -> Result<[u8; N], JsValue> {
+    given.try_into().map_err(|_| JsValue::from_str(refusal))
 }
 
 #[cfg(test)]

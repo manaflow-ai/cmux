@@ -34,11 +34,24 @@ fn keys(seed: u8) -> ([u8; 32], [u8; 32]) {
     (private, dh.pubkey().try_into().unwrap())
 }
 
+fn agreed(private: [u8; 32], peer: [u8; 32]) -> [u8; 32] {
+    let params: NoiseParams = NOISE_PATTERN.parse().unwrap();
+    let mut dh =
+        snow::resolvers::CryptoResolver::resolve_dh(&snow::resolvers::DefaultResolver, &params.dh)
+            .unwrap();
+    dh.set(&private);
+    let mut shared = [0; 32];
+    dh.dh(&peer, &mut shared).unwrap();
+    shared
+}
+
 fn dialed(pinned: [u8; 32]) -> (RemoteWebClient, Result<Machine, RemoteWebError>) {
-    let (browser, _) = keys(1);
+    let (browser, browser_public) = keys(1);
     let (own, _) = keys(2);
-    let config = RemoteWebConfig::new(browser, pinned, SessionId([3; 16]), "Browser");
-    let mut client = RemoteWebClient::circuit_from_config(config).unwrap();
+    let session = SessionId([3; 16]);
+    let mut client =
+        RemoteWebClient::for_circuit(browser_public, pinned, session, "Browser").unwrap();
+    assert!(client.agree([1; 32]).is_err(), "agreed before the machine spoke");
     client.start().unwrap();
     let prelude = client.next_outbound().unwrap();
     let said: serde_json::Value = serde_json::from_slice(&prelude).unwrap();
@@ -55,7 +68,12 @@ fn dialed(pinned: [u8; 32]) -> (RemoteWebClient, Result<Machine, RemoteWebError>
     if let Err(error) = client.receive(&answer) {
         return (client, Err(error));
     }
+    assert_eq!(client.state(), ClientState::AwaitingKey);
+    assert_eq!(client.next_outbound(), None, "the browser introduced itself without its key");
+    let ephemeral = client.machine_ephemeral().unwrap();
+    client.agree(agreed(browser, ephemeral)).unwrap();
     let hello = read_handshake(&mut machine, &client.next_outbound().unwrap()).unwrap();
+    assert_eq!(machine.get_remote_static(), Some(&browser_public[..]));
     let hello: serde_json::Value = serde_json::from_slice(&hello).unwrap();
     assert_eq!(hello, serde_json::json!({"device_name": "Browser", "resume": {}}));
     let transport = machine.into_stateless_transport_mode().unwrap();
@@ -67,7 +85,6 @@ fn welcomed() -> (RemoteWebClient, Machine) {
     let mut machine = machine.unwrap();
     machine.says(&mut client, br#"{"accepted":true}"#).unwrap();
     assert_eq!(client.state(), ClientState::Circuit);
-    assert_eq!(client.config.private_key, [0; 32], "the key outlived its handshake");
     (client, machine)
 }
 
@@ -103,6 +120,28 @@ fn a_machine_with_another_key_is_never_told_who_calls() {
     assert!(matches!(machine.err(), Some(RemoteWebError::DaemonKeyMismatch)));
     assert_eq!(client.state(), ClientState::Closed);
     assert_eq!(client.next_outbound(), None, "the browser's key went out");
+}
+
+#[test]
+fn a_wrong_agreement_is_not_this_browser() {
+    let (_, browser_public) = keys(1);
+    let (own, own_public) = keys(2);
+    let session = SessionId([3; 16]);
+    let mut client =
+        RemoteWebClient::for_circuit(browser_public, own_public, session, "Browser").unwrap();
+    client.start().unwrap();
+    let prelude = client.next_outbound().unwrap();
+    let mut machine = snow::Builder::new(NOISE_PATTERN.parse().unwrap())
+        .prologue(&prelude)
+        .unwrap()
+        .local_private_key(&own)
+        .unwrap()
+        .build_responder()
+        .unwrap();
+    read_handshake(&mut machine, &client.next_outbound().unwrap()).unwrap();
+    client.receive(&write_handshake(&mut machine, &[]).unwrap()).unwrap();
+    client.agree([5; 32]).unwrap();
+    assert!(read_handshake(&mut machine, &client.next_outbound().unwrap()).is_err());
 }
 
 #[test]
