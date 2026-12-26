@@ -3,8 +3,8 @@ import os
 
 /// The connect handshake's request lines (`DaemonHandshake`).
 enum HandshakeLines {
-    /// The replies of `identify`, `set-client-info` and `subscribe`, in that
-    /// order, and whether the daemon accepts origin `user` on the
+    /// The replies of `identify`, `set-client-info` and the optional `subscribe`,
+    /// in that order, and whether the daemon accepts origin `user` on the
     /// connection: the last `client-hello` reply's `user_origin_allowed`
     /// (false without a hello, from an older daemon, or on any error).
     struct Replies {
@@ -12,18 +12,18 @@ enum HandshakeLines {
         var userOriginAllowed: Bool
     }
 
-    /// Sends the handshake. Without `clientHello` the three lines go out in
+    /// Sends the handshake. Without `clientHello` the lines go out in
     /// one round trip; a supporting daemon then supplies explicit owner metadata.
     /// With `clientHello`, step 1 rides with `identify`,
     /// and its proof (step 2, P8 3b-2) leads the second round trip so it
     /// directly follows step 1.
     static func send(_ transport: LineTransport, configuration: DaemonConnectionConfiguration,
                      logger: Logger) async -> Replies {
-        let setup = [
-            PipelinedLine(SetClientInfoRequest(name: configuration.clientName, kind: "frontend",
-                                               capabilities: configuration.handshakeCapabilities)),
-            PipelinedLine(SubscribeRequest(treeEvents: configuration.treeEvents)),
-        ]
+        var setup = [PipelinedLine(SetClientInfoRequest(name: configuration.clientName, kind: "frontend",
+                                                       capabilities: configuration.handshakeCapabilities))]
+        if configuration.subscribesToEvents {
+            setup.append(PipelinedLine(SubscribeRequest(treeEvents: configuration.treeEvents)))
+        }
         guard let hello = configuration.clientHello else {
             var lines = await transport.pipeline([PipelinedLine(IdentifyRequest())] + setup, timeout: configuration.handshakeDeadline)
             if servesMachineMetadata(lines[0]) {
@@ -55,7 +55,7 @@ enum HandshakeLines {
         } else {
             identity = .failure(DaemonError.malformedResponse("missing owner metadata reply"))
         }
-        return Replies(lines: [identity] + rest.suffix(2), userOriginAllowed: userOriginAllowed)
+        return Replies(lines: [identity] + rest.suffix(setup.count), userOriginAllowed: userOriginAllowed)
     }
 
     private static func servesMachineMetadata(_ reply: Result<LineTransport.Response, any Error>) -> Bool {
