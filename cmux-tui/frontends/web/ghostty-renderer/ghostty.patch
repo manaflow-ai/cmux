@@ -1,0 +1,3370 @@
+diff --git a/build.zig b/build.zig
+index c55effced..25e8c12c5 100644
+--- a/build.zig
++++ b/build.zig
+@@ -35,6 +35,16 @@ pub fn build(b: *std.Build) !void {
+         .lib = lib_version,
+         .lib_file = readVersionFile(b, "LIB_VERSION"),
+     });
++    if (b.option(
++        bool,
++        "emit-web-renderer",
++        "Build only the WebGL2 renderer for web pages",
++    ) orelse false) {
++        const web: buildpkg.GhosttyWeb = try .init(b, &config);
++        b.getInstallStep().dependOn(web.install_step);
++        return;
++    }
++
+     const test_filters = b.option(
+         [][]const u8,
+         "test-filter",
+diff --git a/pkg/freetype/build.zig b/pkg/freetype/build.zig
+index 3a11503f7..fe3cc5ca7 100644
+--- a/pkg/freetype/build.zig
++++ b/pkg/freetype/build.zig
+@@ -43,7 +43,10 @@ pub fn build(b: *std.Build) !void {
+         .optimize = optimize,
+         .link_system_libs = if (lib == .system) &.{"freetype2"} else &.{},
+         .link_libs = if (lib == .static) &.{lib.static} else &.{},
+-        .include_paths = &.{b.path("")},
++        .include_paths = if (target.result.os.tag == .wasi)
++            &.{ b.path(""), b.path("wasm") }
++        else
++            &.{b.path("")},
+         .default_init = true,
+     });
+ }
+@@ -84,6 +87,12 @@ fn buildLib(b: *std.Build, options: anytype) !*std.Build.Step.Compile {
+         });
+     }
+ 
++    if (target.result.os.tag == .wasi) {
++        // See wasm/setjmp.h.
++        lib.root_module.addIncludePath(b.path("wasm"));
++        try flags.append(b.allocator, "-DFT_RENDER_POOL_SIZE=524288");
++    }
++
+     if (target.result.os.tag == .freebsd or target.result.abi.isMusl()) {
+         try flags.append(b.allocator, "-fPIC");
+     }
+diff --git a/pkg/freetype/wasm/setjmp.h b/pkg/freetype/wasm/setjmp.h
+new file mode 100644
+index 000000000..1c5154c1d
+--- /dev/null
++++ b/pkg/freetype/wasm/setjmp.h
+@@ -0,0 +1,16 @@
++/* WASI has setjmp only with WebAssembly exceptions. FreeType uses it for two
++ * things: to split a glyph that does not fit in the render pool, which
++ * build.zig makes large enough for the sizes the web renderer allows, and to
++ * reject a font that is not valid, but the web renderer only loads the fonts
++ * it embeds. So here the first return is the only one. */
++#ifndef GHOSTTY_WASM_SETJMP_H
++#define GHOSTTY_WASM_SETJMP_H
++
++#include <stdlib.h>
++
++typedef int jmp_buf[1];
++
++#define setjmp(buffer) ((void)(buffer), 0)
++#define longjmp(buffer, value) ((void)(buffer), (void)(value), abort())
++
++#endif
+diff --git a/pkg/freetype/wasm/stddef.h b/pkg/freetype/wasm/stddef.h
+new file mode 100644
+index 000000000..a0b2ce53b
+--- /dev/null
++++ b/pkg/freetype/wasm/stddef.h
+@@ -0,0 +1,5 @@
++/* The translate-c headers do not define wchar_t when wasi-libc asks for it. */
++#ifndef __cplusplus
++typedef __WCHAR_TYPE__ wchar_t;
++#endif
++#include_next <stddef.h>
+diff --git a/pkg/harfbuzz/build.zig b/pkg/harfbuzz/build.zig
+index 0016212ad..b40f27634 100644
+--- a/pkg/harfbuzz/build.zig
++++ b/pkg/harfbuzz/build.zig
+@@ -11,10 +11,12 @@ pub fn build(b: *std.Build) !void {
+     const coretext_enabled = b.option(bool, "enable-coretext", "Build coretext") orelse false;
+     const freetype_enabled = b.option(bool, "enable-freetype", "Build freetype") orelse true;
+ 
++    const libpng_enabled = b.option(bool, "enable-libpng", "Build freetype with libpng") orelse true;
++
+     const freetype_dep = b.dependency("freetype", .{
+         .target = target,
+         .optimize = optimize,
+-        .@"enable-libpng" = true,
++        .@"enable-libpng" = libpng_enabled,
+     });
+ 
+     const harfbuzz_c_builder: HarfBuzzC = .{
+@@ -166,10 +168,13 @@ const HarfBuzzC = struct {
+         var len: usize = 0;
+         if (hb_upstream != null) len += 1;
+         if (ft_upstream != null) len += 1;
++        const wasi = if (self.options.target.result.os.tag == .wasi) self.options.freetype else null;
++        if (wasi != null) len += 1;
+         var paths_builder: std.ArrayList(std.Build.LazyPath) = try .initCapacity(self.builder.allocator, len);
+ 
+         if (hb_upstream) |upstream| paths_builder.appendAssumeCapacity(upstream.path("src"));
+         if (ft_upstream) |upstream| paths_builder.appendAssumeCapacity(upstream.path("include"));
++        if (wasi) |ft| paths_builder.appendAssumeCapacity(ft.dependency.path("wasm"));
+ 
+         return paths_builder.items;
+     }
+@@ -192,7 +197,14 @@ const HarfBuzzC = struct {
+                 "-fno-sanitize-trap=undefined",
+             });
+         }
+-        if (self.options.target.result.os.tag != .windows) {
++        // WASI has no memory maps or threads.
++        const os = self.options.target.result.os.tag;
++        if (os == .wasi) {
++            try flag_builder.appendSlice(self.builder.allocator, &.{
++                "-DHAVE_UNISTD_H",
++                "-DHB_NO_MT",
++            });
++        } else if (os != .windows) {
+             try flag_builder.appendSlice(self.builder.allocator, &.{
+                 "-DHAVE_UNISTD_H",
+                 "-DHAVE_SYS_MMAN_H",
+@@ -262,6 +274,8 @@ const HarfBuzzC = struct {
+                 .dynamic => lib.root_module.linkSystemLibrary("freetype2", dynamic_link_opts),
+                 .static => {
+                     lib.root_module.linkLibrary(ft.dependency.artifact("freetype"));
++                    if (target.result.os.tag == .wasi)
++                        lib.root_module.addIncludePath(ft.dependency.path("wasm"));
+                 },
+             }
+         }
+diff --git a/src/apprt/browser.zig b/src/apprt/browser.zig
+index 3b1aa468f..693536c59 100644
+--- a/src/apprt/browser.zig
++++ b/src/apprt/browser.zig
+@@ -2,3 +2,4 @@ const internal_os = @import("../os/main.zig");
+ pub const resourcesDir = internal_os.resourcesDir;
+ pub const App = struct {};
+ pub const Window = struct {};
++pub const Surface = struct {};
+diff --git a/src/apprt/surface.zig b/src/apprt/surface.zig
+index e583ac551..ef25251cc 100644
+--- a/src/apprt/surface.zig
++++ b/src/apprt/surface.zig
+@@ -1,4 +1,5 @@
+ const std = @import("std");
++const builtin = @import("builtin");
+ const Allocator = std.mem.Allocator;
+ 
+ const apprt = @import("../apprt.zig");
+@@ -196,7 +197,13 @@ pub const Message = union(enum) {
+ };
+ 
+ /// A surface mailbox.
+-pub const Mailbox = struct {
++pub const Mailbox = if (builtin.target.cpu.arch.isWasm()) struct {
++    /// A page asks the renderer for what it needs instead.
++    pub fn push(_: @This(), msg: Message, _: anytype) usize {
++        msg.deinit();
++        return 1;
++    }
++} else struct {
+     surface: *Surface,
+     app: App.Mailbox,
+ 
+diff --git a/src/build/GhosttyWeb.zig b/src/build/GhosttyWeb.zig
+new file mode 100644
+index 000000000..4559c59e5
+--- /dev/null
++++ b/src/build/GhosttyWeb.zig
+@@ -0,0 +1,177 @@
++//! The renderer for web pages: Ghostty's terminal, font stack and renderer
++//! with a WebGL2 backend, as one wasm module. See src/main_web_renderer.zig.
++//!
++//!     zig build -Demit-web-renderer -Dtarget=wasm32-wasi -Doptimize=safe
++const GhosttyWeb = @This();
++
++const std = @import("std");
++const Config = @import("Config.zig");
++const UnicodeTables = @import("UnicodeTables.zig");
++const translate_c = @import("translate_c");
++
++install_step: *std.Build.Step,
++
++/// The functions of src/main_web_renderer.zig that the page calls. Without the
++/// list, all functions of the C libraries would be exported too.
++const exports = [_][]const u8{
++    "webAlloc",
++    "webFree",
++    "init",
++    "setColors",
++    "setFontSize",
++    "cellWidth",
++    "cellHeight",
++    "setScreenSize",
++    "cols",
++    "rows",
++    "resize",
++    "feed",
++    "reset",
++    "draw",
++    "endSynchronizedOutput",
++    "animationDelay",
++    "contextLost",
++    "contextRestored",
++    "setFocus",
++    "setBlinkVisible",
++    "cursorBlinks",
++    "setPreedit",
++    "scroll",
++    "scrollToBottom",
++    "viewportRow",
++    "cursorCell",
++    "selectRange",
++    "clearSelection",
++    "selectionText",
++    "outLen",
++    "linkText",
++    "mode",
++    "mouseTracking",
++    "alternateScreen",
++    "encodeKey",
++    "encodeMouse",
++};
++
++pub fn init(b: *std.Build, base: *const Config) !GhosttyWeb {
++    const target = b.resolveTargetQuery(.{
++        .cpu_arch = .wasm32,
++        .os_tag = .wasi,
++        .cpu_features_add = std.Target.wasm.featureSet(&.{
++            .bulk_memory,
++            .nontrapping_fptoint,
++            .sign_ext,
++            .simd128,
++        }),
++    });
++    const optimize = base.optimize;
++
++    var config = base.*;
++    config.target = target;
++    config.renderer = .webgl;
++    config.font_backend = .web_freetype;
++    config.app_runtime = .none;
++    config.simd = false;
++    config.sentry = false;
++    config.i18n = false;
++
++    const module = b.createModule(.{
++        .root_source_file = b.path("src/main_web_renderer.zig"),
++        .target = target,
++        .optimize = optimize,
++        .single_threaded = true,
++        .strip = optimize != .debug,
++        .link_libc = true,
++        .link_libcpp = true,
++    });
++
++    const options = b.addOptions();
++    try config.addOptions(options);
++    module.addOptions("build_options", options);
++    config.terminalOptions(.ghostty, optimize).add(b, module);
++
++    // Unicode data
++    const uucode_config = b.path("src/build/uucode_config.zig");
++    const uucode_tables = b.dependency("uucode", .{
++        .build_config_path = uucode_config,
++    }).namedLazyPath("tables.zig");
++    module.addImport("uucode", b.dependency("uucode", .{
++        .tables_path = uucode_tables,
++        .build_config_path = uucode_config,
++    }).module("uucode"));
++    const unicode: UnicodeTables = try .init(b, uucode_tables);
++
++    // Fonts
++    if (b.lazyDependency("freetype", .{
++        .target = target,
++        .optimize = optimize,
++        .@"enable-libpng" = false,
++    })) |dep| {
++        module.addImport("freetype", dep.module("freetype"));
++        module.linkLibrary(dep.artifact("freetype"));
++    }
++    if (b.lazyDependency("harfbuzz", .{
++        .target = target,
++        .optimize = optimize,
++        .@"enable-freetype" = true,
++        .@"enable-coretext" = false,
++        .@"enable-libpng" = false,
++    })) |dep| {
++        module.addImport("harfbuzz", dep.module("harfbuzz"));
++        module.linkLibrary(dep.artifact("harfbuzz"));
++    }
++    if (b.lazyDependency("jetbrains_mono", .{})) |dep| {
++        module.addAnonymousImport("jetbrains_mono_variable", .{
++            .root_source_file = dep.path("fonts/variable/JetBrainsMono[wght].ttf"),
++        });
++        module.addAnonymousImport("jetbrains_mono_variable_italic", .{
++            .root_source_file = dep.path("fonts/variable/JetBrainsMono-Italic[wght].ttf"),
++        });
++    }
++    if (b.lazyDependency("nerd_fonts_symbols_only", .{})) |dep| {
++        module.addAnonymousImport("nerd_fonts_symbols_only", .{
++            .root_source_file = dep.path("SymbolsNerdFont-Regular.ttf"),
++        });
++    }
++
++    // Images and drawing
++    try translate_c.addImportToModule(b, "stb_c", module, .{
++        .source = .{ .includes = .{ .files = &.{
++            .{ .path = "stb_image.h" },
++            .{ .path = "stb_image_resize.h" },
++        } } },
++        .target = target,
++        .optimize = optimize,
++        .include_paths = &.{ b.path("src/stb"), b.path("pkg/freetype/wasm") },
++    });
++    module.addIncludePath(b.path("src/stb"));
++    module.addCSourceFiles(.{ .files = &.{"src/stb/stb.c"} });
++    inline for (.{ "wuffs", "z2d", "oniguruma" }) |name| {
++        if (b.lazyDependency(name, .{ .target = target, .optimize = optimize })) |dep| {
++            module.addImport(name, dep.module(name));
++            if (comptime std.mem.eql(u8, name, "oniguruma"))
++                module.linkLibrary(dep.artifact(name));
++        }
++    }
++    // Only types of the event loop are used, and its own build does not
++    // support this target.
++    if (b.lazyDependency("libxev", .{})) |dep| module.addImport("xev", b.createModule(.{
++        .root_source_file = dep.path("src/main.zig"),
++    }));
++
++    const exe = b.addExecutable(.{
++        .name = "ghostty-web",
++        .root_module = module,
++        .version = config.version,
++    });
++    unicode.addImport(exe);
++    // The page calls `_initialize` once and then the functions below.
++    exe.wasi_exec_model = .reactor;
++    exe.root_module.export_symbol_names = &exports;
++    // FreeType has its render pool on the stack.
++    exe.stack_size = 2 * 1024 * 1024;
++    // The most memory that one terminal can use.
++    exe.max_memory = 512 * 1024 * 1024;
++
++    const install = b.addInstallArtifact(exe, .{});
++    return .{ .install_step = &install.step };
++}
+diff --git a/src/build/main.zig b/src/build/main.zig
+index e80847700..013b92eb9 100644
+--- a/src/build/main.zig
++++ b/src/build/main.zig
+@@ -18,6 +18,7 @@ pub const GhosttyResources = @import("GhosttyResources.zig");
+ pub const GhosttyI18n = @import("GhosttyI18n.zig");
+ pub const GhosttyXcodebuild = @import("GhosttyXcodebuild.zig");
+ pub const GhosttyXCFramework = @import("GhosttyXCFramework.zig");
++pub const GhosttyWeb = @import("GhosttyWeb.zig");
+ pub const GhosttyWebdata = @import("GhosttyWebdata.zig");
+ pub const GhosttyZig = @import("GhosttyZig.zig");
+ pub const HelpStrings = @import("HelpStrings.zig");
+diff --git a/src/build_config.zig b/src/build_config.zig
+index e4bdd0c67..fbb17b7c4 100644
+--- a/src/build_config.zig
++++ b/src/build_config.zig
+@@ -82,8 +82,9 @@ pub const Artifact = enum {
+ 
+     pub fn detect() Artifact {
+         if (builtin.target.cpu.arch.isWasm()) {
+-            assert(builtin.output_mode == .Obj);
+-            assert(builtin.link_mode == .Static);
++            // The renderer for web pages is an executable with no entry.
++            assert(builtin.output_mode == .Obj or builtin.output_mode == .Exe);
++            assert(builtin.link_mode == .static);
+             return .wasm_module;
+         }
+ 
+diff --git a/src/font/Collection.zig b/src/font/Collection.zig
+index dec64f659..85737170a 100644
+--- a/src/font/Collection.zig
++++ b/src/font/Collection.zig
+@@ -1445,7 +1445,7 @@ test "face metrics" {
+             .coretext_harfbuzz,
+             .coretext_noshape,
+             => 7.3828125,
+-            .web_canvas => unreachable,
++            .web_canvas, .web_freetype => unreachable,
+         },
+         .ascent = 12.3046875,
+         .descent = -3.6953125,
+@@ -1465,7 +1465,7 @@ test "face metrics" {
+             .coretext_harfbuzz,
+             .coretext_noshape,
+             => 16.0,
+-            .web_canvas => unreachable,
++            .web_canvas, .web_freetype => unreachable,
+         },
+     };
+     const wideMetricsExpected = font.Metrics.FaceMetrics{
+@@ -1479,7 +1479,7 @@ test "face metrics" {
+             .coretext_harfbuzz,
+             .coretext_noshape,
+             => 9.6,
+-            .web_canvas => unreachable,
++            .web_canvas, .web_freetype => unreachable,
+         },
+         .ascent = 14.72,
+         .descent = -3.52,
+@@ -1499,7 +1499,7 @@ test "face metrics" {
+             .coretext_harfbuzz,
+             .coretext_noshape,
+             => 15.472000000000001,
+-            .web_canvas => unreachable,
++            .web_canvas, .web_freetype => unreachable,
+         },
+     };
+ 
+diff --git a/src/font/DeferredFace.zig b/src/font/DeferredFace.zig
+index 2d2e2ebd4..d78e58710 100644
+--- a/src/font/DeferredFace.zig
++++ b/src/font/DeferredFace.zig
+@@ -34,6 +34,10 @@ win: if (options.backend == .freetype_windows) ?Windows else void =
+ wc: if (options.backend == .web_canvas) ?WebCanvas else void =
+     if (options.backend == .web_canvas) null else {},
+ 
++/// A font of the browser
++web: if (options.backend == .web_freetype) ?font.face.web.Browser.Descriptor else void =
++    if (options.backend == .web_freetype) null else {},
++
+ /// Fontconfig specific data. This is only present if building with fontconfig.
+ pub const Fontconfig = struct {
+     /// The pattern for this font. This must be the "render prepared" pattern.
+@@ -134,6 +138,7 @@ pub fn deinit(self: *DeferredFace) void {
+         .freetype => {},
+         .freetype_windows => if (self.win) |*w| w.deinit(),
+         .web_canvas => if (self.wc) |*wc| wc.deinit(),
++        .web_freetype => {},
+         .coretext,
+         .coretext_freetype,
+         .coretext_harfbuzz,
+@@ -167,6 +172,8 @@ pub fn familyName(self: DeferredFace, buf: []u8) ![]const u8 {
+         },
+ 
+         .web_canvas => if (self.wc) |wc| return wc.font_str,
++
++        .web_freetype => if (self.web) |web| return web.family,
+     }
+ 
+     return "";
+@@ -201,6 +208,8 @@ pub fn name(self: DeferredFace, buf: []u8) ![]const u8 {
+         },
+ 
+         .web_canvas => if (self.wc) |wc| return wc.font_str,
++
++        .web_freetype => if (self.web) |web| return web.family,
+     }
+ 
+     return "";
+@@ -218,6 +227,7 @@ pub fn load(
+         .coretext, .coretext_harfbuzz, .coretext_noshape => try self.loadCoreText(lib, opts),
+         .coretext_freetype => try self.loadCoreTextFreetype(lib, opts),
+         .web_canvas => try self.loadWebCanvas(opts),
++        .web_freetype => .initBrowser(self.web.?, opts),
+ 
+         // Unreachable because we must be already loaded or have the
+         // proper configuration for one of the other deferred mechanisms.
+@@ -394,6 +404,14 @@ pub fn hasCodepoint(self: DeferredFace, cp: u32, p: ?Presentation) bool {
+             }
+         },
+ 
++        .web_freetype => if (self.web) |web| {
++            if (p) |desired| {
++                const actual: Presentation = if (web.style.emoji) .emoji else .text;
++                if (desired != actual) return false;
++            }
++            return web.hasCodepoint(cp);
++        },
++
+         // Canvas always has the codepoint because we have no way of
+         // really checking and we let the browser handle it.
+         .web_canvas => if (self.wc) |wc| {
+diff --git a/src/font/SharedGridSet.zig b/src/font/SharedGridSet.zig
+index 6383805d8..0de7484c8 100644
+--- a/src/font/SharedGridSet.zig
++++ b/src/font/SharedGridSet.zig
+@@ -373,8 +373,11 @@ fn collection(
+     }
+ 
+     // Emoji fallback. We don't include this on Mac since Mac is expected
+-    // to always have the Apple Emoji available on the system.
+-    if (comptime !builtin.target.os.tag.isDarwin() or Discover == void) {
++    // to always have the Apple Emoji available on the system. A browser has
++    // an emoji font too, and ours would make the module 10 MB larger.
++    if (comptime (!builtin.target.os.tag.isDarwin() and
++        font.options.backend != .web_freetype) or Discover == void)
++    {
+         _ = try c.add(
+             self.alloc,
+             try .init(
+diff --git a/src/font/backend.zig b/src/font/backend.zig
+index 867421de7..c73e81977 100644
+--- a/src/font/backend.zig
++++ b/src/font/backend.zig
+@@ -33,6 +33,10 @@ pub const Backend = enum {
+     /// supports).
+     web_canvas,
+ 
++    /// FreeType and HarfBuzz for the fonts embedded in Ghostty, and the
++    /// browser for the fonts of the device (wasm, WebGL renderer).
++    web_freetype,
++
+     /// Returns the default backend for a build environment. This is
+     /// meant to be called at comptime by the build.zig script. To get the
+     /// backend look at build_options.
+@@ -69,6 +73,7 @@ pub const Backend = enum {
+             .freetype_windows,
+             .fontconfig_freetype,
+             .coretext_freetype,
++            .web_freetype,
+             => true,
+ 
+             .coretext,
+@@ -91,6 +96,7 @@ pub const Backend = enum {
+             .freetype_windows,
+             .fontconfig_freetype,
+             .web_canvas,
++            .web_freetype,
+             => false,
+         };
+     }
+@@ -106,6 +112,7 @@ pub const Backend = enum {
+             .coretext_harfbuzz,
+             .coretext_noshape,
+             .web_canvas,
++            .web_freetype,
+             => false,
+         };
+     }
+@@ -117,6 +124,7 @@ pub const Backend = enum {
+             .fontconfig_freetype,
+             .coretext_freetype,
+             .coretext_harfbuzz,
++            .web_freetype,
+             => true,
+ 
+             .coretext,
+diff --git a/src/font/discovery.zig b/src/font/discovery.zig
+index 3ce45cc27..0d36d9891 100644
+--- a/src/font/discovery.zig
++++ b/src/font/discovery.zig
+@@ -22,6 +22,7 @@ pub const Discover = switch (options.backend) {
+     .freetype_windows => Windows,
+     .fontconfig_freetype => Fontconfig,
+     .web_canvas => void, // no discovery
++    .web_freetype => Web,
+     .coretext,
+     .coretext_freetype,
+     .coretext_harfbuzz,
+@@ -29,6 +30,66 @@ pub const Discover = switch (options.backend) {
+     => CoreText,
+ };
+ 
++/// The fonts that the browser has. There is no list of them, so a search finds
++/// one font: the family itself, or what the browser falls back to.
++pub const Web = struct {
++    const Browser = @import("face/web.zig").Browser;
++
++    pub fn init(lib: Library) !Web {
++        _ = lib;
++        return .{};
++    }
++
++    pub fn deinit(self: *Web) void {
++        _ = self;
++    }
++
++    pub fn discover(self: *const Web, alloc: Allocator, desc: Descriptor) !DiscoverIterator {
++        _ = self;
++        _ = alloc;
++        const face: Browser.Descriptor = .{
++            // The descriptor belongs to the key of the font grid, which
++            // lives as long as the grid.
++            .family = desc.family orelse return .{ .faces = @splat(null) },
++            .style = .{ .bold = desc.bold, .italic = desc.italic },
++        };
++        return .{ .faces = .{ if (face.available()) face else null, null } };
++    }
++
++    pub fn discoverFallback(
++        self: *const Web,
++        alloc: Allocator,
++        collection: *Collection,
++        desc: Descriptor,
++    ) !DiscoverIterator {
++        _ = self;
++        _ = alloc;
++        _ = collection;
++        _ = desc;
++        return .{ .faces = .{
++            .{ .family = "sans-serif", .style = .{ .fallback = true } },
++            .{ .family = "sans-serif", .style = .{ .fallback = true, .emoji = true } },
++        } };
++    }
++
++    pub const DiscoverIterator = struct {
++        faces: [2]?Browser.Descriptor,
++        i: usize = 0,
++
++        pub fn deinit(self: *DiscoverIterator) void {
++            self.* = undefined;
++        }
++
++        pub fn next(self: *DiscoverIterator) !?DeferredFace {
++            while (self.i < self.faces.len) {
++                defer self.i += 1;
++                if (self.faces[self.i]) |face| return .{ .web = face };
++            }
++            return null;
++        }
++    };
++};
++
+ /// Descriptor is used to search for fonts. The only required field
+ /// is "family". The rest are ignored unless they're set to a non-zero
+ /// value.
+diff --git a/src/font/face.zig b/src/font/face.zig
+index f56fe9293..41ff6977c 100644
+--- a/src/font/face.zig
++++ b/src/font/face.zig
+@@ -6,6 +6,7 @@ const config = @import("../config.zig");
+ const freetype = @import("face/freetype.zig");
+ const coretext = @import("face/coretext.zig");
+ pub const web_canvas = @import("face/web_canvas.zig");
++pub const web = @import("face/web.zig");
+ 
+ /// Face implementation for the compile options.
+ pub const Face = switch (options.backend) {
+@@ -21,6 +22,8 @@ pub const Face = switch (options.backend) {
+     => coretext.Face,
+ 
+     .web_canvas => web_canvas.Face,
++
++    .web_freetype => web.Face,
+ };
+ 
+ /// If a DPI can't be calculated, this DPI is used. This is probably
+diff --git a/src/font/face/web.zig b/src/font/face/web.zig
+new file mode 100644
+index 000000000..8a551f08f
+--- /dev/null
++++ b/src/font/face/web.zig
+@@ -0,0 +1,401 @@
++//! Font faces for the browser renderer.
++//!
++//! A page cannot read the font files of the device, so there are two kinds of
++//! face. A face we have the file of (the fonts embedded in Ghostty) is loaded
++//! with FreeType and shaped with HarfBuzz, as on Linux. A face that only the
++//! browser has (Menlo on Apple devices, CJK and emoji fallback) is measured
++//! and rasterized by the browser, one grapheme at a time, and everything
++//! after that is the same: constraints, metrics, the atlas and the shaders.
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const freetype = @import("freetype.zig");
++const harfbuzz = @import("harfbuzz");
++const font = @import("../main.zig");
++const Library = font.Library;
++const Glyph = font.Glyph;
++
++pub const Face = struct {
++    impl: Impl,
++
++    /// These are only valid for an embedded face.
++    hb_font: harfbuzz.Font,
++    quirks_disable_default_font_features: bool,
++
++    size: font.face.DesiredSize,
++
++    const Impl = union(enum) {
++        embedded: freetype.Face,
++        browser: Browser,
++    };
++
++    pub fn init(lib: Library, source: [:0]const u8, opts: font.face.Options) !Face {
++        return wrap(try .init(lib, source, opts));
++    }
++
++    /// A face the browser draws. The family must outlive the face.
++    pub fn initBrowser(desc: Browser.Descriptor, opts: font.face.Options) Face {
++        return .{
++            .impl = .{ .browser = .{
++                .desc = desc,
++                .px = opts.size.pixels(),
++            } },
++            .hb_font = undefined,
++            .quirks_disable_default_font_features = false,
++            .size = opts.size,
++        };
++    }
++
++    fn wrap(face: freetype.Face) Face {
++        return .{
++            .impl = .{ .embedded = face },
++            .hb_font = face.hb_font,
++            .quirks_disable_default_font_features = face.quirks_disable_default_font_features,
++            .size = face.size,
++        };
++    }
++
++    pub fn deinit(self: *Face) void {
++        switch (self.impl) {
++            .embedded => |*f| f.deinit(),
++            .browser => {},
++        }
++        self.* = undefined;
++    }
++
++    pub fn name(self: *const Face, buf: []u8) Allocator.Error![]const u8 {
++        return switch (self.impl) {
++            .embedded => |*f| try f.name(buf),
++            .browser => |f| f.desc.family,
++        };
++    }
++
++    pub fn syntheticBold(self: *const Face, opts: font.face.Options) !Face {
++        return switch (self.impl) {
++            .embedded => |*f| wrap(try f.syntheticBold(opts)),
++            .browser => |f| .initBrowser(f.desc.with(.{ .bold = true }), opts),
++        };
++    }
++
++    pub fn syntheticItalic(self: *const Face, opts: font.face.Options) !Face {
++        return switch (self.impl) {
++            .embedded => |*f| wrap(try f.syntheticItalic(opts)),
++            .browser => |f| .initBrowser(f.desc.with(.{ .italic = true }), opts),
++        };
++    }
++
++    pub fn setSize(self: *Face, opts: font.face.Options) !void {
++        switch (self.impl) {
++            .embedded => |*f| try f.setSize(opts),
++            .browser => |*f| f.px = opts.size.pixels(),
++        }
++        self.size = opts.size;
++    }
++
++    pub fn setVariations(
++        self: *Face,
++        vs: []const font.face.Variation,
++        opts: font.face.Options,
++    ) !void {
++        switch (self.impl) {
++            .embedded => |*f| try f.setVariations(vs, opts),
++            .browser => {},
++        }
++    }
++
++    pub fn glyphIndex(self: Face, cp: u32) ?u32 {
++        return switch (self.impl) {
++            .embedded => |f| f.glyphIndex(cp),
++            .browser => |f| if (f.desc.hasCodepoint(cp)) cp else null,
++        };
++    }
++
++    pub fn hasColor(self: Face) bool {
++        return switch (self.impl) {
++            .embedded => |f| f.hasColor(),
++            .browser => |f| f.desc.style.emoji,
++        };
++    }
++
++    pub fn isColorGlyph(self: *const Face, glyph_id: u32) bool {
++        return switch (self.impl) {
++            .embedded => |*f| f.isColorGlyph(glyph_id),
++            .browser => |f| f.desc.style.emoji,
++        };
++    }
++
++    pub fn getMetrics(self: *Face) font.Metrics.FaceMetrics {
++        return switch (self.impl) {
++            .embedded => |*f| f.getMetrics(),
++            .browser => |f| f.getMetrics(),
++        };
++    }
++
++    pub fn renderGlyph(
++        self: Face,
++        alloc: Allocator,
++        atlas: *font.Atlas,
++        glyph_index: u32,
++        opts: Glyph.RenderOptions,
++    ) !Glyph {
++        return switch (self.impl) {
++            .embedded => |f| try f.renderGlyph(alloc, atlas, glyph_index, opts),
++            .browser => |f| try f.renderGlyph(alloc, atlas, glyph_index, opts),
++        };
++    }
++};
++
++/// What the page does for us. Sizes are in device pixels with +Y up from the
++/// baseline, and text is UTF-8.
++const js = struct {
++    /// Whether the device has this font family.
++    extern "font" fn hasFamily(ptr: [*]const u8, len: usize) bool;
++
++    /// Whether the font draws the text itself. For a named family this is
++    /// false if the browser takes the glyph from another font.
++    extern "font" fn hasText(
++        family: [*]const u8,
++        family_len: usize,
++        style: u32,
++        text: [*]const u8,
++        text_len: usize,
++    ) bool;
++
++    /// Writes the metrics for a size of one pixel. See `Metrics`.
++    extern "font" fn metrics(family: [*]const u8, family_len: usize, style: u32, out: *Metrics) void;
++
++    /// Writes the bounding box of the text.
++    extern "font" fn measure(
++        family: [*]const u8,
++        family_len: usize,
++        style: u32,
++        px: f64,
++        text: [*]const u8,
++        text_len: usize,
++        out: *Rect,
++    ) void;
++
++    /// Draws the text to a bitmap of `width` by `height` pixels, scaled by
++    /// `scale_x` and `scale_y`, with its origin at `x`, `y` from the lower
++    /// left corner. The output is alpha, or premultiplied BGRA for emoji.
++    extern "font" fn rasterize(
++        family: [*]const u8,
++        family_len: usize,
++        style: u32,
++        px: f64,
++        text: [*]const u8,
++        text_len: usize,
++        x: f64,
++        y: f64,
++        scale_x: f64,
++        scale_y: f64,
++        width: u32,
++        height: u32,
++        out: [*]u8,
++    ) void;
++
++    const Rect = extern struct { x: f64, y: f64, width: f64, height: f64 };
++
++    /// Values are negative where the font has no such glyph.
++    const Metrics = extern struct {
++        cell_width: f64,
++        ascent: f64,
++        descent: f64,
++        cap_height: f64,
++        ex_height: f64,
++        ascii_height: f64,
++        ic_width: f64,
++    };
++};
++
++pub const Browser = struct {
++    desc: Descriptor,
++    px: f64,
++
++    pub const FontStyle = packed struct(u32) {
++        bold: bool = false,
++        italic: bool = false,
++        /// Color emoji presentation.
++        emoji: bool = false,
++        /// The browser picks the font, so it is never missing a glyph.
++        fallback: bool = false,
++        _: u28 = 0,
++    };
++
++    /// Everything about the face but its size.
++    pub const Descriptor = struct {
++        /// The value of the CSS font-family property.
++        family: [:0]const u8,
++        style: FontStyle = .{},
++
++        fn with(self: Descriptor, add: FontStyle) Descriptor {
++            var copy = self;
++            copy.style = @bitCast(@as(u32, @bitCast(self.style)) | @as(u32, @bitCast(add)));
++            return copy;
++        }
++
++        pub fn available(self: Descriptor) bool {
++            return js.hasFamily(self.family.ptr, self.family.len);
++        }
++
++        pub fn hasCodepoint(self: Descriptor, cp: u32) bool {
++            var buf: [4]u8 = undefined;
++            const scalar = std.math.cast(u21, cp) orelse return false;
++            const len = std.unicode.utf8Encode(scalar, &buf) catch return false;
++            return js.hasText(
++                self.family.ptr,
++                self.family.len,
++                @bitCast(self.style),
++                &buf,
++                len,
++            );
++        }
++    };
++
++    fn getMetrics(self: Browser) font.Metrics.FaceMetrics {
++        var m: js.Metrics = undefined;
++        js.metrics(self.desc.family.ptr, self.desc.family.len, @bitCast(self.desc.style), &m);
++        return .{
++            .px_per_em = self.px,
++            .cell_width = m.cell_width * self.px,
++            .ascent = m.ascent * self.px,
++            .descent = m.descent * self.px,
++            .line_gap = 0,
++            .cap_height = self.optional(m.cap_height),
++            .ex_height = self.optional(m.ex_height),
++            .ascii_height = self.optional(m.ascii_height),
++            .ic_width = self.optional(m.ic_width),
++        };
++    }
++
++    fn optional(self: Browser, v: f64) ?f64 {
++        return if (v > 0) v * self.px else null;
++    }
++
++    fn renderGlyph(
++        self: Browser,
++        alloc: Allocator,
++        atlas: *font.Atlas,
++        glyph_index: u32,
++        opts: Glyph.RenderOptions,
++    ) !Glyph {
++        const family = self.desc.family;
++        const style: u32 = @bitCast(self.desc.style);
++        var buf: [4]u8 = undefined;
++        const text = Clusters.text(glyph_index, &buf) orelse return error.InvalidGlyphIndex;
++
++        var rect: js.Rect = undefined;
++        js.measure(family.ptr, family.len, style, self.px, text.ptr, text.len, &rect);
++        if (!(rect.width >= 0.25 and rect.height >= 0.25)) return .{
++            .width = 0,
++            .height = 0,
++            .offset_x = 0,
++            .offset_y = 0,
++            .atlas_x = 0,
++            .atlas_y = 0,
++        };
++
++        // This is the same as the CoreText face from here, since the browser
++        // does not hint at the sizes we use either.
++        const metrics = opts.grid_metrics;
++        const cell_width: f64 = @floatFromInt(metrics.cell_width);
++        const cell_baseline: f64 = @floatFromInt(metrics.cell_baseline);
++        const size = opts.constraint.constrain(
++            .{
++                .width = rect.width,
++                .height = rect.height,
++                .x = rect.x,
++                .y = rect.y + cell_baseline,
++            },
++            metrics,
++            opts.constraint_width,
++        );
++        var x = size.x;
++        const y = size.y;
++        if (opts.constraint.size != .stretch) {
++            const dx = (cell_width - metrics.face_width) / 2;
++            x += dx;
++            if (dx < 0) x -= @trunc(dx);
++        }
++
++        // One pixel around the box, because a browser may round it.
++        const pad = 1;
++        const px_x: i32 = @as(i32, @intFromFloat(@floor(x))) - pad;
++        const px_y: i32 = @as(i32, @intFromFloat(@floor(y))) - pad;
++        const frac_x = x - @floor(x);
++        const frac_y = y - @floor(y);
++        const width: u32 = @as(u32, @intFromFloat(@ceil(size.width + frac_x))) + 2 * pad;
++        const height: u32 = @as(u32, @intFromFloat(@ceil(size.height + frac_y))) + 2 * pad;
++
++        const depth: u32 = if (self.desc.style.emoji) 4 else 1;
++        if (atlas.format.depth() != depth) return error.InvalidAtlasFormat;
++
++        const pixels = try alloc.alloc(u8, width * height * depth);
++        defer alloc.free(pixels);
++        const scale_x = size.width / rect.width;
++        const scale_y = size.height / rect.height;
++        js.rasterize(
++            family.ptr,
++            family.len,
++            style,
++            self.px,
++            text.ptr,
++            text.len,
++            pad + frac_x - rect.x * scale_x,
++            pad + frac_y - rect.y * scale_y,
++            scale_x,
++            scale_y,
++            width,
++            height,
++            pixels.ptr,
++        );
++
++        const region = try atlas.reserve(alloc, width, height);
++        atlas.set(region, pixels);
++        return .{
++            .width = width,
++            .height = height,
++            .offset_x = px_x,
++            .offset_y = px_y + @as(i32, @intCast(height)),
++            .atlas_x = region.x,
++            .atlas_y = region.y,
++        };
++    }
++};
++
++/// The glyph index of a browser face is its codepoint. A grapheme of more
++/// than one codepoint gets a number above all codepoints instead. The numbers
++/// live as long as the module, so glyph caches can hold them.
++pub const Clusters = struct {
++    const first = 0x8000_0000;
++
++    var map: std.StringArrayHashMapUnmanaged(void) = .empty;
++
++    pub fn glyph(alloc: Allocator, codepoints: []const u32) !u32 {
++        if (codepoints.len == 1) return codepoints[0];
++
++        var buf: [256]u8 = undefined;
++        var len: usize = 0;
++        for (codepoints) |cp| {
++            if (len + 4 > buf.len) break;
++            const scalar = std.math.cast(u21, cp) orelse continue;
++            len += std.unicode.utf8Encode(scalar, buf[len..]) catch continue;
++        }
++
++        const gop = try map.getOrPut(alloc, buf[0..len]);
++        if (!gop.found_existing) {
++            errdefer _ = map.pop();
++            gop.key_ptr.* = try alloc.dupe(u8, buf[0..len]);
++        }
++        return first + @as(u32, @intCast(gop.index));
++    }
++
++    fn text(index: u32, buf: *[4]u8) ?[]const u8 {
++        if (index >= first) {
++            const i = index - first;
++            return if (i < map.count()) map.keys()[i] else null;
++        }
++        const scalar = std.math.cast(u21, index) orelse return null;
++        const len = std.unicode.utf8Encode(scalar, buf) catch return null;
++        return buf[0..len];
++    }
++};
+diff --git a/src/font/library.zig b/src/font/library.zig
+index 49c2e8808..21e67b99b 100644
+--- a/src/font/library.zig
++++ b/src/font/library.zig
+@@ -13,6 +13,7 @@ pub const Library = switch (options.backend) {
+     .freetype_windows,
+     .fontconfig_freetype,
+     .coretext_freetype,
++    .web_freetype,
+     => FreetypeLibrary,
+ 
+     // Some backends such as CT and Canvas don't have a "library"
+diff --git a/src/font/main.zig b/src/font/main.zig
+index 0c218bbda..9bc5a1d99 100644
+--- a/src/font/main.zig
++++ b/src/font/main.zig
+@@ -32,7 +32,7 @@ pub const Library = library.Library;
+ 
+ // If we're targeting wasm then we export some wasm APIs.
+ comptime {
+-    if (builtin.target.cpu.arch.isWasm()) {
++    if (options.backend == .web_canvas) {
+         _ = Atlas.Wasm;
+         _ = DeferredFace.Wasm;
+         _ = face.web_canvas.Wasm;
+@@ -47,7 +47,8 @@ pub const options: struct {
+     // TODO: we need to modify the build config for wasm builds. the issue
+     // is we're sharing the build config options between all exes in build.zig.
+     // We need to construct it per target.
+-    .backend = if (builtin.target.cpu.arch.isWasm()) .web_canvas else build_config.font_backend,
++    .backend = if (builtin.target.cpu.arch.isWasm() and
++        build_config.font_backend != .web_freetype) .web_canvas else build_config.font_backend,
+ };
+ 
+ /// The styles that a family can take.
+diff --git a/src/font/shape.zig b/src/font/shape.zig
+index 71a7bce09..9216b6078 100644
+--- a/src/font/shape.zig
++++ b/src/font/shape.zig
+@@ -9,6 +9,7 @@ pub const noop = @import("shaper/noop.zig");
+ pub const harfbuzz = @import("shaper/harfbuzz.zig");
+ pub const coretext = @import("shaper/coretext.zig");
+ pub const web_canvas = @import("shaper/web_canvas.zig");
++pub const web = @import("shaper/web.zig");
+ pub const Cache = @import("shaper/Cache.zig");
+ pub const TextRun = run.TextRun;
+ pub const RunIterator = run.RunIterator;
+@@ -33,6 +34,8 @@ pub const Shaper = switch (options.backend) {
+     .coretext_noshape => noop.Shaper,
+ 
+     .web_canvas => web_canvas.Shaper,
++
++    .web_freetype => web.Shaper,
+ };
+ 
+ /// A cell is a single glyph within a terminal that should be rendered
+diff --git a/src/font/shaper/web.zig b/src/font/shaper/web.zig
+new file mode 100644
+index 000000000..5f0745060
+--- /dev/null
++++ b/src/font/shaper/web.zig
+@@ -0,0 +1,56 @@
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const font = @import("../main.zig");
++const harfbuzz = @import("harfbuzz.zig");
++const Clusters = @import("../face/web.zig").Clusters;
++
++/// The shaper for `font/face/web.zig`. HarfBuzz shapes the faces we have the
++/// file of. The browser shapes the others when it draws a grapheme, so those
++/// only need one glyph per grapheme.
++pub const Shaper = struct {
++    hb: harfbuzz.Shaper,
++
++    pub const RunIteratorHook = harfbuzz.Shaper.RunIteratorHook;
++
++    pub fn init(alloc: Allocator, opts: font.shape.Options) !Shaper {
++        return .{ .hb = try .init(alloc, opts) };
++    }
++
++    pub fn deinit(self: *Shaper) void {
++        self.hb.deinit();
++    }
++
++    pub fn endFrame(self: *const Shaper) void {
++        self.hb.endFrame();
++    }
++
++    pub fn runIterator(self: *Shaper, opts: font.shape.RunOptions) font.shape.RunIterator {
++        return .init(.{ .shaper = &self.hb }, opts);
++    }
++
++    pub fn shape(self: *Shaper, run: font.shape.TextRun) ![]const font.shape.Cell {
++        if (run.font_index.special() != null) return try self.hb.shape(run);
++        const face = try run.grid.resolver.collection.getFace(run.font_index);
++        if (face.impl == .embedded) return try self.hb.shape(run);
++
++        const alloc = self.hb.alloc;
++        const codepoints = self.hb.codepoints.items;
++        self.hb.cell_buf.clearRetainingCapacity();
++        var cluster: std.ArrayList(u32) = .empty;
++        defer cluster.deinit(alloc);
++        var i: usize = 0;
++        while (i < codepoints.len) {
++            const x = codepoints[i].cluster;
++            cluster.clearRetainingCapacity();
++            while (i < codepoints.len and codepoints[i].cluster == x) : (i += 1) {
++                try cluster.append(alloc, codepoints[i].codepoint);
++            }
++            if (cluster.items.len == 1 and cluster.items[0] == ' ') continue;
++            try self.hb.cell_buf.append(alloc, .{
++                .x = @intCast(x),
++                .glyph_index = try Clusters.glyph(alloc, cluster.items),
++            });
++        }
++        return self.hb.cell_buf.items;
++    }
++};
+diff --git a/src/global.zig b/src/global.zig
+index 8b0612ee7..1fe8dd03e 100644
+--- a/src/global.zig
++++ b/src/global.zig
+@@ -255,6 +255,7 @@ pub fn deinit() void {
+ /// Asserts that the global state is initialized when not running as as test.
+ pub fn io() std.Io {
+     if (builtin.is_test) return std.testing.io;
++    if (comptime builtin.target.cpu.arch.isWasm()) return @import("os/wasm/io.zig").io;
+ 
+     return state.?.io();
+ }
+@@ -264,6 +265,7 @@ pub fn io() std.Io {
+ /// Asserts that the global state is initialized when not running as as test.
+ pub fn alloc() std.mem.Allocator {
+     if (builtin.is_test) return std.testing.allocator;
++    if (comptime builtin.target.cpu.arch.isWasm()) return std.heap.c_allocator;
+ 
+     return state.?.alloc;
+ }
+diff --git a/src/main_web_renderer.zig b/src/main_web_renderer.zig
+new file mode 100644
+index 000000000..112224eb6
+--- /dev/null
++++ b/src/main_web_renderer.zig
+@@ -0,0 +1,693 @@
++//! Ghostty's renderer for a web page, with the terminal it draws.
++//!
++//! One instance of this module is one terminal and one canvas with a WebGL2
++//! context. The page owns the event loop: it writes the output of the program
++//! with `feed`, then calls `draw` from an animation frame. The terminal only
++//! draws. It never answers the program, never reads or writes a clipboard and
++//! never opens a link, so hostile output can only change what it shows.
++//!
++//! All functions take and return numbers. Text goes through memory from
++//! `alloc`. A function that returns `bool` returns false when it failed and
++//! the terminal is unchanged.
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const ArenaAllocator = std.heap.ArenaAllocator;
++const oni = @import("oniguruma");
++const configpkg = @import("config.zig");
++const font = @import("font/main.zig");
++const input = @import("input.zig");
++const renderer = @import("renderer.zig");
++const terminal = @import("terminal/main.zig");
++const io = @import("os/wasm/io.zig").io;
++
++const alloc = std.heap.c_allocator;
++const Renderer = renderer.Renderer;
++
++const js = struct {
++    extern "env" fn log(level: u32, ptr: [*]const u8, len: usize) void;
++    extern "env" fn panic(ptr: [*]const u8, len: usize) noreturn;
++};
++
++pub const std_options: std.Options = .{
++    .log_level = .err,
++    .logFn = logFn,
++};
++
++fn logFn(
++    comptime level: std.log.Level,
++    comptime scope: @EnumLiteral(),
++    comptime format: []const u8,
++    args: anytype,
++) void {
++    // These are about escape sequences, and a program can write any number of
++    // bad ones.
++    if (scope == .stream or scope == .kitty_gfx) return;
++
++    var buf: [512]u8 = undefined;
++    var writer: std.Io.Writer = .fixed(&buf);
++    writer.print("(" ++ @tagName(scope) ++ ") " ++ format, args) catch {};
++    const text = writer.buffered();
++    js.log(@backingInt(level), text.ptr, text.len);
++}
++
++pub const panic = std.debug.FullPanic(struct {
++    fn panic(message: []const u8, _: ?usize) noreturn {
++        js.panic(message.ptr, message.len);
++    }
++}.panic);
++
++/// The scrollback of one terminal. The Mac app has the same limit.
++const max_scrollback_bytes = 10_000_000;
++
++/// The images of one terminal. The app allows 320 MB, which is too much for
++/// one tab of a phone.
++const kitty_image_storage_limit = 32_000_000;
++
++/// The largest grid, so a bad size cannot use all memory.
++const max_cells = 1000;
++
++const State = struct {
++    term: terminal.Terminal,
++    stream: terminal.TerminalStream,
++
++    grids: font.SharedGridSet,
++    font_config: font.SharedGridSet.DerivedConfig,
++    grid_key: font.SharedGridSet.Key,
++
++    device: renderer.Device,
++    renderer: Renderer,
++    mutex: std.Io.Mutex,
++    render_state: renderer.State,
++    preedit: std.ArrayList(renderer.State.Preedit.Codepoint),
++    blink_visible: bool,
++    colors: Colors,
++
++    /// Compiled for the first `linkText`.
++    url_regex: ?oni.Regex,
++
++    /// Text that the last call returned to the page.
++    out: std.ArrayList(u8),
++};
++
++/// The theme. The page writes it as 24-bit RGB, or `none`.
++const Colors = extern struct {
++    foreground: u32,
++    background: u32,
++    cursor: u32,
++    cursor_text: u32,
++    selection_background: u32,
++    selection_foreground: u32,
++    palette: [16]u32,
++
++    const none = 0xFFFF_FFFF;
++
++    fn rgb(v: u32) ?terminal.color.RGB {
++        if (v == none) return null;
++        return .{ .r = @truncate(v >> 16), .g = @truncate(v >> 8), .b = @truncate(v) };
++    }
++
++    fn config(v: u32) ?configpkg.Config.TerminalColor {
++        const c = rgb(v) orelse return null;
++        return .{ .color = .{ .r = c.r, .g = c.g, .b = c.b } };
++    }
++};
++
++var state: State = undefined;
++var ready = false;
++
++fn failed(comptime what: []const u8, err: anyerror) bool {
++    std.log.err(what ++ " failed err={}", .{err});
++    return false;
++}
++
++/// Memory for text that goes in or comes out.
++export fn webAlloc(len: usize) ?[*]u8 {
++    return (alloc.alloc(u8, len) catch return null).ptr;
++}
++
++export fn webFree(ptr: [*]u8, len: usize) void {
++    alloc.free(ptr[0..len]);
++}
++
++/// Start the terminal. `family` is a list of font families with a newline
++/// between them, in order of preference. JetBrains Mono, which this module
++/// has, comes after them. `size` is in CSS pixels and `scale` is the number
++/// of device pixels in one.
++export fn init(
++    family: [*]const u8,
++    family_len: usize,
++    size: f32,
++    scale: f32,
++    colors: *const Colors,
++    width: u16,
++    height: u16,
++) bool {
++    if (ready) return false;
++    init_(family[0..family_len], size, scale, colors, width, height) catch |err|
++        return failed("init", err);
++    ready = true;
++    return true;
++}
++
++fn init_(
++    family: []const u8,
++    size: f32,
++    scale: f32,
++    colors: *const Colors,
++    width: u16,
++    height: u16,
++) !void {
++    state.out = .empty;
++    state.url_regex = null;
++    state.preedit = .empty;
++    state.blink_visible = true;
++    state.colors = colors.*;
++    state.device = .{};
++    state.mutex = .init;
++
++    state.font_config = try fontConfig(family);
++    state.grids = try .init(alloc);
++    const key, const grid = try state.grids.ref(&state.font_config, fontSize(size, scale));
++    state.grid_key = key;
++
++    state.term = try .init(io, alloc, .{
++        .cols = @min(@max(width, 1), max_cells),
++        .rows = @min(@max(height, 1), max_cells),
++        .max_scrollback_bytes = max_scrollback_bytes,
++        // The default of grapheme-width-method.
++        .default_modes = .{ .grapheme_cluster = true },
++        .default_cursor_style = .bar,
++        .default_cursor_blink = true,
++        .kitty_image_storage_limit = kitty_image_storage_limit,
++    });
++    try setTerminalColors();
++    state.stream = state.term.vtStream();
++
++    state.render_state = .{ .mutex = &state.mutex, .terminal = &state.term };
++    state.renderer = try .init(alloc, .{
++        .device = &state.device,
++        .config = try rendererConfig(),
++        .font_grid = grid,
++        .size = .{
++            .screen = .{ .width = 0, .height = 0 },
++            .cell = grid.cellSize(),
++            .padding = .{},
++        },
++        .surface_mailbox = .{},
++        // A page has neither.
++        .rt_surface = undefined,
++        .thread = undefined,
++    });
++}
++
++fn fontSize(size: f32, scale: f32) font.face.DesiredSize {
++    // The configured size is in points, and a point is a CSS pixel here, as
++    // it is on macOS. The scale goes through the DPI like in the apps.
++    const dpi: u16 = @intFromFloat(@round(std.math.clamp(scale, 0.25, 4) * 72));
++    return .{ .points = std.math.clamp(size, 1, 64), .xdpi = dpi, .ydpi = dpi };
++}
++
++/// The default configuration but for the font family.
++fn fontConfig(families: []const u8) !font.SharedGridSet.DerivedConfig {
++    var arena: ArenaAllocator = .init(alloc);
++    errdefer arena.deinit();
++    const a = arena.allocator();
++
++    var list: configpkg.RepeatableString = .{};
++    var it = std.mem.splitScalar(u8, families, '\n');
++    while (it.next()) |name| {
++        if (name.len == 0) continue;
++        try list.list.append(a, try a.dupeSentinel(u8, name, 0));
++    }
++
++    return .{
++        .arena = arena,
++        .@"font-family" = list,
++        // As in Config.finalize, the styles default to the same family.
++        .@"font-family-bold" = list,
++        .@"font-family-italic" = list,
++        .@"font-family-bold-italic" = list,
++        .@"font-style" = .{ .default = {} },
++        .@"font-style-bold" = .{ .default = {} },
++        .@"font-style-italic" = .{ .default = {} },
++        .@"font-style-bold-italic" = .{ .default = {} },
++        .@"font-variation" = .{},
++        .@"font-variation-bold" = .{},
++        .@"font-variation-italic" = .{},
++        .@"font-variation-bold-italic" = .{},
++        .@"font-codepoint-map" = .{},
++        .@"font-synthetic-style" = .{},
++        .@"adjust-cell-width" = null,
++        .@"adjust-cell-height" = null,
++        .@"adjust-font-baseline" = null,
++        .@"adjust-underline-position" = null,
++        .@"adjust-underline-thickness" = null,
++        .@"adjust-strikethrough-position" = null,
++        .@"adjust-strikethrough-thickness" = null,
++        .@"adjust-overline-position" = null,
++        .@"adjust-overline-thickness" = null,
++        .@"adjust-cursor-thickness" = null,
++        .@"adjust-cursor-height" = null,
++        .@"adjust-box-thickness" = null,
++        .@"adjust-icon-height" = null,
++        // macOS does not hint.
++        .@"freetype-load-flags" = .{ .hinting = false, .autohint = false },
++    };
++}
++
++/// The default configuration but for the colors.
++fn rendererConfig() !Renderer.DerivedConfig {
++    const c = &state.colors;
++    const black: configpkg.Config.TerminalColor = .{ .color = .{ .r = 0, .g = 0, .b = 0 } };
++    return .{
++        .arena = .init(alloc),
++        .font_thicken = false,
++        .font_thicken_strength = 255,
++        .font_features = .empty,
++        .font_styles = .initFill(true),
++        .font_shaping_break = .{},
++        .cursor_color = Colors.config(c.cursor),
++        .cursor_opacity = 1,
++        .cursor_text = Colors.config(c.cursor_text),
++        .background = Colors.rgb(c.background) orelse .{ .r = 0x28, .g = 0x2C, .b = 0x34 },
++        .background_opacity = 1,
++        .background_opacity_cells = false,
++        .foreground = Colors.rgb(c.foreground) orelse .{ .r = 0xFF, .g = 0xFF, .b = 0xFF },
++        .selection_background = Colors.config(c.selection_background),
++        .selection_foreground = Colors.config(c.selection_foreground),
++        .search_background = .{ .color = .{ .r = 0xFF, .g = 0xE0, .b = 0x82 } },
++        .search_foreground = black,
++        .search_selected_background = .{ .color = .{ .r = 0xF2, .g = 0xA5, .b = 0x7E } },
++        .search_selected_foreground = black,
++        .bold_color = null,
++        .faint_opacity = 128,
++        .min_contrast = 1,
++        .padding_color = .background,
++        .custom_shaders = .{},
++        .bg_image = null,
++        .bg_image_opacity = 1,
++        .bg_image_position = .center,
++        .bg_image_fit = .contain,
++        .bg_image_repeat = false,
++        .links = .{ .links = &.{} },
++        .vsync = true,
++        .colorspace = .srgb,
++        .blending = .native,
++        .background_blur = .false,
++        .scroll_to_bottom_on_output = false,
++        .custom_shader_animation = .false,
++    };
++}
++
++fn setTerminalColors() !void {
++    const c = &state.colors;
++    const to = &state.term.colors;
++    to.foreground.default = Colors.rgb(c.foreground);
++    to.background.default = Colors.rgb(c.background);
++    to.cursor.default = Colors.rgb(c.cursor);
++    var palette = terminal.color.default;
++    for (c.palette, palette[0..16]) |v, *slot| if (Colors.rgb(v)) |rgb| {
++        slot.* = rgb;
++    };
++    try to.palette.changeDefault(alloc, palette);
++    state.term.flags.dirty.palette = true;
++}
++
++export fn setColors(colors: *const Colors) bool {
++    if (!ready) return false;
++    state.colors = colors.*;
++    setTerminalColors() catch |err| return failed("setColors", err);
++    var config = rendererConfig() catch |err| return failed("setColors", err);
++    state.renderer.changeConfig(&config) catch |err| return failed("setColors", err);
++    return true;
++}
++
++/// Change the font size or the scale of the display.
++export fn setFontSize(size: f32, scale: f32) bool {
++    if (!ready) return false;
++    const key, const grid = state.grids.ref(&state.font_config, fontSize(size, scale)) catch |err|
++        return failed("setFontSize", err);
++    state.renderer.setFontGrid(grid);
++    state.grids.deref(state.grid_key);
++    state.grid_key = key;
++    setScreenSize(state.device.width, state.device.height);
++    return true;
++}
++
++export fn cellWidth() u32 {
++    return state.renderer.grid_metrics.cell_width;
++}
++
++export fn cellHeight() u32 {
++    return state.renderer.grid_metrics.cell_height;
++}
++
++/// The size of the canvas in device pixels.
++export fn setScreenSize(width: u32, height: u32) void {
++    state.device.width = width;
++    state.device.height = height;
++    state.renderer.setScreenSize(size: {
++        break :size .{
++            .screen = .{ .width = width, .height = height },
++            .cell = .{ .width = cellWidth(), .height = cellHeight() },
++            .padding = .{},
++        };
++    });
++}
++
++export fn cols() u32 {
++    return state.term.cols;
++}
++
++export fn rows() u32 {
++    return state.term.rows;
++}
++
++export fn resize(new_cols: u16, new_rows: u16) bool {
++    state.term.resize(alloc, .{
++        .cols = @min(@max(new_cols, 1), max_cells),
++        .rows = @min(@max(new_rows, 1), max_cells),
++        .cell_size_px = .{ .width = cellWidth(), .height = cellHeight() },
++    }) catch |err| return failed("resize", err);
++    return true;
++}
++
++/// Program output.
++export fn feed(ptr: [*]const u8, len: usize) void {
++    state.stream.nextSlice(ptr[0..len]);
++}
++
++/// Clear everything, for a replay of the whole terminal. This also drops an
++/// escape sequence that is not complete.
++export fn reset() void {
++    state.stream.deinit();
++    state.term.fullReset();
++    state.stream = state.term.vtStream();
++}
++
++/// Draw if something changed. Returns whether the frame drew all there is.
++/// It does not while a program holds back its output (mode 2026).
++export fn draw() bool {
++    state.render_state.preedit = if (state.preedit.items.len > 0)
++        .{ .codepoints = state.preedit.items }
++    else
++        null;
++    state.renderer.updateFrame(&state.render_state, state.blink_visible) catch |err|
++        return failed("updateFrame", err);
++    state.renderer.drawFrame(false) catch |err| return failed("drawFrame", err);
++    return !state.term.modes.get(.synchronized_output);
++}
++
++/// End a synchronized update that the program did not end.
++export fn endSynchronizedOutput() void {
++    state.term.modes.set(.synchronized_output, false);
++}
++
++/// Milliseconds until an animated image needs a frame, or -1.
++export fn animationDelay() i32 {
++    const wake = state.renderer.animationWake() orelse return -1;
++    return std.math.cast(i32, wake.delay_ms) orelse std.math.maxInt(i32);
++}
++
++/// The browser took the WebGL context away. Nothing draws until
++/// `contextRestored`, and no object of the old context is used again.
++export fn contextLost() void {
++    state.renderer.displayUnrealized();
++    state.renderer.threadExit();
++}
++
++export fn contextRestored() bool {
++    state.renderer.displayRealized() catch |err| return failed("contextRestored", err);
++    state.renderer.markDirty();
++    return true;
++}
++
++export fn setFocus(focused: bool) void {
++    if (state.renderer.focused == focused) return;
++    state.renderer.setFocus(focused) catch {};
++    state.renderer.markDirty();
++}
++
++export fn setBlinkVisible(visible: bool) void {
++    state.blink_visible = visible;
++}
++
++/// Whether the cursor blinks now.
++export fn cursorBlinks() bool {
++    return state.term.modes.get(.cursor_visible) and state.term.modes.get(.cursor_blinking);
++}
++
++/// The text that an input method composes at the cursor. Empty ends it.
++export fn setPreedit(ptr: [*]const u8, len: usize) void {
++    state.preedit.clearRetainingCapacity();
++    const view = std.unicode.Utf8View.init(ptr[0..len]) catch return;
++    var it = view.iterator();
++    while (it.nextCodepoint()) |cp| {
++        const width = @import("unicode/main.zig").table.get(cp).width;
++        if (width == 0) continue;
++        state.preedit.append(alloc, .{ .codepoint = cp, .wide = width >= 2 }) catch return;
++    }
++    state.renderer.markDirty();
++}
++
++/// Scroll by rows. Negative is up.
++export fn scroll(delta: i32) void {
++    state.term.scrollViewport(.{ .delta = delta });
++}
++
++export fn scrollToBottom() void {
++    state.term.scrollViewport(.bottom);
++}
++
++/// The row of the scrollback at the top of the screen. `selectRange` takes rows
++/// that count from the oldest one.
++export fn viewportRow() u32 {
++    const pages = &state.term.screens.active.pages;
++    const pin = pages.getTopLeft(.viewport);
++    const pt = pages.pointFromPin(.screen, pin) orelse return 0;
++    return pt.screen.y;
++}
++
++/// Where the cursor is in the viewport, as `row << 16 | column`, or -1.
++export fn cursorCell() i32 {
++    const screen = state.term.screens.active;
++    const pt = screen.pages.pointFromPin(.viewport, screen.cursor.page_pin.*) orelse return -1;
++    if (pt.viewport.y >= state.term.rows) return -1;
++    return @intCast(pt.viewport.y << 16 | pt.viewport.x);
++}
++
++const SelectUnit = enum(u32) { cell, word, line, row, _ };
++
++/// Select from one cell to another, both included, extended to whole units.
++export fn selectRange(unit: SelectUnit, x0: u16, y0: u32, x1: u16, y1: u32) bool {
++    const screen = state.term.screens.active;
++    const max_x = state.term.cols - 1;
++    const a = screen.pages.pin(.{ .screen = .{ .x = @min(x0, max_x), .y = y0 } }) orelse return false;
++    const b = screen.pages.pin(.{ .screen = .{ .x = @min(x1, max_x), .y = y1 } }) orelse return false;
++    const from, const to = if (b.before(a)) .{ b, a } else .{ a, b };
++    const sel: terminal.Selection = switch (unit) {
++        .cell => .init(from, to, false),
++        .word => .init(edge(from, .word, .start), edge(to, .word, .end), false),
++        .line => .init(edge(from, .line, .start), edge(to, .line, .end), false),
++        .row => row: {
++            var start = from;
++            var end = to;
++            start.x = 0;
++            end.x = max_x;
++            break :row .init(start, end, false);
++        },
++        _ => return false,
++    };
++    screen.select(sel) catch |err| return failed("select", err);
++    return true;
++}
++
++fn edge(
++    pin: terminal.Pin,
++    unit: enum { word, line },
++    side: enum { start, end },
++) terminal.Pin {
++    const screen = state.term.screens.active;
++    const sel = switch (unit) {
++        .word => screen.selectWord(pin, &terminal.selection_codepoints.default_word_boundaries),
++        .line => screen.selectLine(.{ .pin = pin }),
++    } orelse return pin;
++    return switch (side) {
++        .start => sel.topLeft(screen),
++        .end => sel.bottomRight(screen),
++    };
++}
++
++export fn clearSelection() void {
++    state.term.screens.active.clearSelection();
++}
++
++/// The selected text. The length comes from `outLen` and the memory is valid
++/// until the next call that returns text.
++export fn selectionText() [*]const u8 {
++    state.out.clearRetainingCapacity();
++    const screen = state.term.screens.active;
++    if (screen.selection) |sel| {
++        const text = screen.selectionString(alloc, .{ .sel = sel }) catch return state.out.items.ptr;
++        defer alloc.free(text);
++        state.out.appendSlice(alloc, text) catch {};
++    }
++    return state.out.items.ptr;
++}
++
++export fn outLen() usize {
++    return state.out.items.len;
++}
++
++/// The link under a cell of the viewport: the target of an OSC 8 link, or a
++/// URL in the text. Returns text like `selectionText`. The page decides
++/// whether to open it, and only when the user asks for it.
++export fn linkText(x: u16, y: u32) [*]const u8 {
++    state.out.clearRetainingCapacity();
++    linkText_(x, y) catch |err| {
++        state.out.clearRetainingCapacity();
++        _ = failed("linkText", err);
++    };
++    return state.out.items.ptr;
++}
++
++fn linkText_(x: u16, y: u32) !void {
++    const screen = state.term.screens.active;
++    const pin = screen.pages.pin(.{ .viewport = .{ .x = x, .y = y } }) orelse return;
++
++    const cell = pin.rowAndCell().cell;
++    if (cell.hyperlink) {
++        const page = pin.node.page();
++        const id = page.lookupHyperlink(cell) orelse return;
++        const entry = page.hyperlink_set.get(page.memory, id);
++        return try state.out.appendSlice(alloc, entry.uri.slice(page.memory));
++    }
++
++    // This is what the apps do for a URL in the text. See Surface.linkAtPin.
++    const line = screen.selectLine(.{
++        .pin = pin,
++        .whitespace = null,
++        .semantic_prompt_boundary = true,
++    }) orelse return;
++    const map = try screen.selectionStringMap(alloc, .{ .sel = line, .trim = false });
++    defer map.deinit(alloc);
++    if (state.url_regex == null) {
++        try oni.init(&.{oni.Encoding.utf8});
++        state.url_regex = try .init(
++            configpkg.url.regex,
++            .{},
++            oni.Encoding.utf8,
++            oni.Syntax.default,
++            null,
++        );
++    }
++    var it = map.searchIterator(state.url_regex.?);
++    while (try it.next()) |match_| {
++        var match = match_;
++        defer match.deinit();
++        const sel = match.selection();
++        if (!sel.contains(screen, pin)) continue;
++        const text = try screen.selectionString(alloc, .{ .sel = sel, .trim = false });
++        defer alloc.free(text);
++        return try state.out.appendSlice(alloc, text);
++    }
++}
++
++/// Whether a DEC mode is set.
++export fn mode(value: u16) bool {
++    const m = terminal.modes.modeFromInt(value, false) orelse return false;
++    return state.term.modes.get(m);
++}
++
++export fn mouseTracking() bool {
++    return state.term.flags.mouse_event != .none;
++}
++
++export fn alternateScreen() bool {
++    return state.term.screens.active_key == .alternate;
++}
++
++/// Encode a key for the program. `code` is the `code` of a KeyboardEvent and
++/// `text` is what the key types. Returns text like `selectionText`.
++export fn encodeKey(
++    action: u32,
++    code: [*]const u8,
++    code_len: usize,
++    text: [*]const u8,
++    text_len: usize,
++    unshifted: u32,
++    mods: u32,
++    option_is_alt: bool,
++) [*]const u8 {
++    state.out.clearRetainingCapacity();
++    var pressed = modifiers(mods);
++    const utf8 = text[0..text_len];
++    var consumed: input.Mods = .{};
++    if (utf8.len > 0) {
++        consumed.shift = pressed.shift;
++        if (!option_is_alt) consumed.alt = pressed.alt;
++    }
++    pressed.caps_lock = mods & 16 != 0;
++
++    var options: input.key_encode.Options = .fromTerminal(&state.term);
++    options.macos_option_as_alt = if (option_is_alt) .true else .false;
++
++    var buf: [256]u8 = undefined;
++    var writer: std.Io.Writer = .fixed(&buf);
++    input.key_encode.encode(&writer, .{
++        .action = switch (action) {
++            0 => .release,
++            2 => .repeat,
++            else => .press,
++        },
++        .key = input.Key.fromW3C(code[0..code_len]) orelse .unidentified,
++        .mods = pressed,
++        .consumed_mods = consumed,
++        .utf8 = utf8,
++        .unshifted_codepoint = std.math.cast(u21, unshifted) orelse 0,
++    }, options) catch return state.out.items.ptr;
++    state.out.appendSlice(alloc, writer.buffered()) catch {};
++    return state.out.items.ptr;
++}
++
++fn modifiers(mods: u32) input.Mods {
++    return .{
++        .shift = mods & 1 != 0,
++        .alt = mods & 2 != 0,
++        .ctrl = mods & 4 != 0,
++        .super = mods & 8 != 0,
++    };
++}
++
++/// Encode a mouse event for a program that asked for the mouse. The position
++/// is in device pixels. Returns text like `selectionText`, empty if the
++/// program did not ask for this event.
++export fn encodeMouse(action: u32, button: i32, x: f32, y: f32, mods: u32, held: bool) [*]const u8 {
++    state.out.clearRetainingCapacity();
++    var options: input.mouse_encode.Options = .fromTerminal(&state.term, state.renderer.size);
++    options.any_button_pressed = held;
++    var buf: [64]u8 = undefined;
++    var writer: std.Io.Writer = .fixed(&buf);
++    input.mouse_encode.encode(&writer, .{
++        .action = switch (action) {
++            0 => .release,
++            2 => .motion,
++            else => .press,
++        },
++        .button = switch (button) {
++            0 => .left,
++            1 => .middle,
++            2 => .right,
++            // Wheel up, down, left and right.
++            4 => .four,
++            5 => .five,
++            6 => .six,
++            7 => .seven,
++            else => null,
++        },
++        .mods = modifiers(mods),
++        .pos = .{ .x = x, .y = y },
++    }, options) catch return state.out.items.ptr;
++    state.out.appendSlice(alloc, writer.buffered()) catch {};
++    return state.out.items.ptr;
++}
+diff --git a/src/os/wasm/io.zig b/src/os/wasm/io.zig
+new file mode 100644
+index 000000000..34ac3a8eb
+--- /dev/null
++++ b/src/os/wasm/io.zig
+@@ -0,0 +1,18 @@
++//! The I/O of a page. It has no threads and no files, so nothing waits and
++//! everything but the clock fails.
++const std = @import("std");
++
++/// Milliseconds since the page loaded.
++extern "env" fn now() f64;
++
++const vtable: std.Io.VTable = vtable: {
++    var v = std.Io.failing.vtable.*;
++    v.now = clock;
++    break :vtable v;
++};
++
++pub const io: std.Io = .{ .userdata = null, .vtable = &vtable };
++
++fn clock(_: ?*anyopaque, _: std.Io.Clock) std.Io.Timestamp {
++    return .fromNanoseconds(@intFromFloat(now() * std.time.ns_per_ms));
++}
+diff --git a/src/quirks.zig b/src/quirks.zig
+index 5be04d405..7c98edcb3 100644
+--- a/src/quirks.zig
++++ b/src/quirks.zig
+@@ -12,7 +12,7 @@ const builtin = @import("builtin");
+ const font = @import("font/main.zig");
+ 
+ /// If true, the default font features should be disabled for the given face.
+-pub fn disableDefaultFontFeatures(face: *const font.Face) bool {
++pub fn disableDefaultFontFeatures(face: anytype) bool {
+     _ = face;
+ 
+     // This function used to do something, but we integrated the logic
+diff --git a/src/renderer.zig b/src/renderer.zig
+index b5ba2c3ef..10d7518c9 100644
+--- a/src/renderer.zig
++++ b/src/renderer.zig
+@@ -17,6 +17,7 @@ pub const Backend = @import("renderer/backend.zig").Backend;
+ pub const GenericRenderer = @import("renderer/generic.zig").Renderer;
+ pub const Metal = @import("renderer/Metal.zig");
+ pub const OpenGL = @import("renderer/OpenGL.zig");
++pub const WebGL = @import("renderer/WebGL.zig");
+ pub const Options = @import("renderer/Options.zig");
+ pub const Overlay = @import("renderer/Overlay.zig");
+ pub const Thread = @import("renderer/Thread.zig");
+@@ -39,6 +40,7 @@ pub const Renderer = GenericRenderer(GraphicsAPI);
+ const GraphicsAPI = switch (build_config.renderer) {
+     .metal => Metal,
+     .opengl => OpenGL,
++    .webgl => WebGL,
+ };
+ 
+ /// The app-scoped render device from which surface renderers are created.
+diff --git a/src/renderer/WebGL.zig b/src/renderer/WebGL.zig
+new file mode 100644
+index 000000000..2b7ba9895
+--- /dev/null
++++ b/src/renderer/WebGL.zig
+@@ -0,0 +1,141 @@
++//! Graphics API wrapper for WebGL2, for the browser renderer.
++//!
++//! It draws straight to a canvas. A canvas has no sRGB framebuffer, so
++//! blending is always in gamma space: `alpha-blending = native`, the default
++//! on macOS. Custom shaders and background images are not supported.
++pub const WebGL = @This();
++
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const shadertoy = @import("shadertoy.zig");
++const font = @import("../font/main.zig");
++const configpkg = @import("../config.zig");
++const rendererpkg = @import("../renderer.zig");
++const Renderer = rendererpkg.GenericRenderer(WebGL);
++pub const Device = @import("webgl/Device.zig");
++
++pub const GraphicsAPI = WebGL;
++pub const Target = @import("webgl/Target.zig");
++pub const Frame = @import("webgl/Frame.zig");
++pub const RenderPass = @import("webgl/RenderPass.zig");
++pub const Pipeline = @import("webgl/Pipeline.zig");
++const bufferpkg = @import("webgl/buffer.zig");
++pub const Buffer = bufferpkg.Buffer;
++pub const Sampler = @import("webgl/Sampler.zig");
++pub const Texture = @import("webgl/Texture.zig");
++pub const shaders = @import("webgl/shaders.zig");
++
++pub const custom_shader_target: shadertoy.Target = .glsl;
++pub const custom_shader_y_is_down = false;
++
++/// WebGL keeps the data of a draw until the GPU is done with it.
++pub const swap_chain_count = 1;
++
++alloc: Allocator,
++blending: configpkg.Config.AlphaBlending,
++device: *const Device,
++
++pub fn init(alloc: Allocator, device: *const Device, opts: rendererpkg.Options) !WebGL {
++    return .{ .alloc = alloc, .blending = opts.config.blending, .device = device };
++}
++
++pub fn deinit(self: *WebGL) void {
++    self.* = undefined;
++}
++
++pub fn surfaceSize(self: *const WebGL) !struct { width: u32, height: u32 } {
++    return .{ .width = self.device.width, .height = self.device.height };
++}
++
++pub fn drawFrameStart(self: *WebGL) void {
++    _ = self;
++}
++
++pub fn drawFrameEnd(self: *WebGL) void {
++    _ = self;
++}
++
++pub fn initShaders(
++    self: *const WebGL,
++    alloc: Allocator,
++    custom_shaders: []const [:0]const u8,
++) !shaders.Shaders {
++    _ = self;
++    _ = custom_shaders;
++    return try .init(alloc);
++}
++
++pub fn initTarget(self: *const WebGL, width: usize, height: usize) !Target {
++    _ = self;
++    return .init(.{ .width = width, .height = height });
++}
++
++pub inline fn bufferOptions(self: WebGL) bufferpkg.Options {
++    _ = self;
++    return .{ .kind = .vertex };
++}
++
++pub inline fn bgBufferOptions(self: WebGL) bufferpkg.Options {
++    _ = self;
++    return .{ .kind = .texels };
++}
++
++pub const instanceBufferOptions = bufferOptions;
++pub const uniformBufferOptions = bufferOptions;
++pub const fgBufferOptions = bufferOptions;
++pub const imageBufferOptions = bufferOptions;
++pub const bgImageBufferOptions = bufferOptions;
++
++pub inline fn textureOptions(self: WebGL) Texture.Options {
++    _ = self;
++    return .{ .format = .srgba, .linear = true };
++}
++
++pub inline fn samplerOptions(self: WebGL) Sampler.Options {
++    _ = self;
++    return .{};
++}
++
++pub const ImageTextureFormat = enum { gray, rgba, bgra };
++
++pub inline fn imageTextureOptions(
++    self: WebGL,
++    format: ImageTextureFormat,
++    srgb: bool,
++) Texture.Options {
++    _ = self;
++    return .{
++        .format = switch (format) {
++            .gray => .red,
++            .rgba => if (srgb) .srgba else .rgba,
++            // WebGL cannot upload BGRA. Nothing asks for it.
++            .bgra => unreachable,
++        },
++        .linear = true,
++    };
++}
++
++pub fn initAtlasTexture(
++    self: *const WebGL,
++    atlas: *const font.Atlas,
++) Texture.Error!Texture {
++    _ = self;
++    return .init(.{
++        .format = switch (atlas.format) {
++            .grayscale => .red,
++            // The bytes are BGRA. The fragment shader swaps them back.
++            .bgra => .rgba,
++            else => @panic("unsupported atlas format for WebGL texture"),
++        },
++        .linear = false,
++    }, atlas.size, atlas.size, null);
++}
++
++pub inline fn beginFrame(
++    self: *const WebGL,
++    renderer: *Renderer,
++    target: *Target,
++) !Frame {
++    _ = self;
++    return try .begin(.{}, renderer, target);
++}
+diff --git a/src/renderer/backend.zig b/src/renderer/backend.zig
+index a35bd04bc..8a086d812 100644
+--- a/src/renderer/backend.zig
++++ b/src/renderer/backend.zig
+@@ -5,12 +5,14 @@ const WasmTarget = @import("../os/wasm/target.zig").Target;
+ pub const Backend = enum {
+     opengl,
+     metal,
++    webgl,
+ 
+     pub fn default(
+         target: std.Target,
+         wasm_target: WasmTarget,
+     ) Backend {
+         _ = wasm_target;
++        if (target.cpu.arch.isWasm()) return .webgl;
+         if (target.os.tag.isDarwin()) return .metal;
+         return .opengl;
+     }
+diff --git a/src/renderer/generic.zig b/src/renderer/generic.zig
+index 8b44ba1af..79343b556 100644
+--- a/src/renderer/generic.zig
++++ b/src/renderer/generic.zig
+@@ -879,7 +879,7 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+             const arena_alloc = arena.allocator();
+ 
+             // Load our custom shaders
+-            const custom_shaders: []const [:0]const u8 = shadertoy.loadFromFiles(
++            const custom_shaders: []const [:0]const u8 = if (comptime builtin.target.cpu.arch.isWasm()) &.{} else shadertoy.loadFromFiles(
+                 arena_alloc,
+                 self.config.custom_shaders,
+                 GraphicsAPI.custom_shader_target,
+@@ -1545,6 +1545,9 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+                 };
+ 
+                 const overlay_features: []const Overlay.Feature = overlay: {
++                    // The inspector is not part of the web renderer.
++                    if (comptime builtin.target.cpu.arch.isWasm()) break :overlay &.{};
++
+                     const insp = state.inspector orelse break :overlay &.{};
+                     const renderer_info = insp.rendererInfo();
+                     break :overlay renderer_info.overlayFeatures(
+@@ -2070,6 +2073,9 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+         ///
+         /// Caller must hold the draw mutex.
+         fn prepBackgroundImage(self: *Self) !void {
++            // A page has no files.
++            if (comptime builtin.target.cpu.arch.isWasm()) return;
++
+             // Then we try to load the background image if we have a path.
+             if (self.config.bg_image) |p| load_background: {
+                 const path = switch (p) {
+diff --git a/src/renderer/shaders/webgl/bg_color.f.glsl b/src/renderer/shaders/webgl/bg_color.f.glsl
+new file mode 100644
+index 000000000..8ba51e58b
+--- /dev/null
++++ b/src/renderer/shaders/webgl/bg_color.f.glsl
+@@ -0,0 +1,10 @@
++layout(location = 0) out vec4 out_FragColor;
++
++void main() {
++    bool use_linear_blending = (bools & USE_LINEAR_BLENDING) != 0u;
++
++    out_FragColor = load_color(
++            unpack4u8(bg_color_packed_4u8),
++            use_linear_blending
++        );
++}
+diff --git a/src/renderer/shaders/webgl/cell_bg.f.glsl b/src/renderer/shaders/webgl/cell_bg.f.glsl
+new file mode 100644
+index 000000000..00533e2f7
+--- /dev/null
++++ b/src/renderer/shaders/webgl/cell_bg.f.glsl
+@@ -0,0 +1,55 @@
++layout(location = 0) out vec4 out_FragColor;
++
++uniform usampler2D bg_cells;
++
++vec4 cell_bg() {
++    ivec2 grid_size = ivec2(unpack2u16(grid_size_packed_2u16));
++    // The canvas has its origin at the lower left.
++    vec2 position = vec2(gl_FragCoord.x, screen_size.y - gl_FragCoord.y);
++    ivec2 grid_pos = ivec2(floor((position - grid_padding.wx) / cell_size));
++    bool use_linear_blending = (bools & USE_LINEAR_BLENDING) != 0u;
++
++    vec4 bg = vec4(0.0);
++
++    // Clamp x position, extends edge bg colors in to padding on sides.
++    if (grid_pos.x < 0) {
++        if ((padding_extend & EXTEND_LEFT) != 0u) {
++            grid_pos.x = 0;
++        } else {
++            return bg;
++        }
++    } else if (grid_pos.x > grid_size.x - 1) {
++        if ((padding_extend & EXTEND_RIGHT) != 0u) {
++            grid_pos.x = grid_size.x - 1;
++        } else {
++            return bg;
++        }
++    }
++
++    // Clamp y position if we should extend, otherwise discard if out of bounds.
++    if (grid_pos.y < 0) {
++        if ((padding_extend & EXTEND_UP) != 0u) {
++            grid_pos.y = 0;
++        } else {
++            return bg;
++        }
++    } else if (grid_pos.y > grid_size.y - 1) {
++        if ((padding_extend & EXTEND_DOWN) != 0u) {
++            grid_pos.y = grid_size.y - 1;
++        } else {
++            return bg;
++        }
++    }
++
++    // Load the color for the cell.
++    vec4 cell_color = load_color(
++            bg_cell(bg_cells, uint(grid_pos.y * grid_size.x + grid_pos.x)),
++            use_linear_blending
++        );
++
++    return cell_color;
++}
++
++void main() {
++    out_FragColor = cell_bg();
++}
+diff --git a/src/renderer/shaders/webgl/cell_text.f.glsl b/src/renderer/shaders/webgl/cell_text.f.glsl
+new file mode 100644
+index 000000000..b50cf796f
+--- /dev/null
++++ b/src/renderer/shaders/webgl/cell_text.f.glsl
+@@ -0,0 +1,92 @@
++uniform sampler2D atlas_grayscale;
++uniform sampler2D atlas_color;
++
++flat in uint v_atlas;
++flat in vec4 v_color;
++flat in vec4 v_bg_color;
++in vec2 v_tex_coord;
++
++// Values `atlas` can take.
++const uint ATLAS_GRAYSCALE = 0u;
++const uint ATLAS_COLOR = 1u;
++
++layout(location = 0) out vec4 out_FragColor;
++
++void main() {
++    bool use_linear_blending = (bools & USE_LINEAR_BLENDING) != 0u;
++    bool use_linear_correction = (bools & USE_LINEAR_CORRECTION) != 0u;
++
++    switch (v_atlas) {
++        default:
++        {
++            // Our input color is always linear.
++            vec4 color = v_color;
++
++            // If we're not doing linear blending, then we need to
++            // re-apply the gamma encoding to our color manually.
++            //
++            // Since the alpha is premultiplied, we need to divide
++            // it out before unlinearizing and re-multiply it after.
++            if (!use_linear_blending) {
++                color.rgb /= vec3(color.a);
++                color = unlinearize(color);
++                color.rgb *= vec3(color.a);
++            }
++
++            // Fetch our alpha mask for this pixel.
++            float a = texelFetch(atlas_grayscale, ivec2(v_tex_coord), 0).r;
++
++            // Linear blending weight correction corrects the alpha value to
++            // produce blending results which match gamma-incorrect blending.
++            if (use_linear_correction) {
++                // Short explanation of how this works:
++                //
++                // We get the luminances of the foreground and background colors,
++                // and then unlinearize them and perform blending on them. This
++                // gives us our desired luminance, which we derive our new alpha
++                // value from by mapping the range [bg_l, fg_l] to [0, 1], since
++                // our final blend will be a linear interpolation from bg to fg.
++                //
++                // This yields virtually identical results for grayscale blending,
++                // and very similar but non-identical results for color blending.
++                vec4 bg = v_bg_color;
++                float fg_l = luminance(color.rgb);
++                float bg_l = luminance(bg.rgb);
++                // To avoid numbers going haywire, we don't apply correction
++                // when the bg and fg luminances are within 0.001 of each other.
++                if (abs(fg_l - bg_l) > 0.001) {
++                    float blend_l = linearize1(unlinearize1(fg_l) * a + unlinearize1(bg_l) * (1.0 - a));
++                    a = clamp((blend_l - bg_l) / (fg_l - bg_l), 0.0, 1.0);
++                }
++            }
++
++            // Multiply our whole color by the alpha mask.
++            // Since we use premultiplied alpha, this is
++            // the correct way to apply the mask.
++            color *= a;
++
++            out_FragColor = color;
++            return;
++        }
++
++        case ATLAS_COLOR:
++        {
++            // The atlas holds BGRA, which WebGL can only upload as RGBA.
++            vec4 color = texelFetch(atlas_color, ivec2(v_tex_coord), 0).bgra;
++
++            // `src/font/face/freetype.zig` has a `renderGlyph()` that requests
++            // sRGB with premultiplied alpha.
++            // This is the FT_PIXEL_MODE_BGRA representation documented at
++            // https://freetype.org/freetype2/docs/reference/ft2-basic_types.html#ft_pixel_mode
++            // To linearly blend, we need to decode this to premultiplied linear RGB
++            if (use_linear_blending && color.a > 0.0) {
++                color.rgb /= color.a;
++                color = linearize(color);
++                color.rgb *= color.a;
++            }
++
++            out_FragColor = color;
++            return;
++        }
++    }
++}
+diff --git a/src/renderer/shaders/webgl/cell_text.v.glsl b/src/renderer/shaders/webgl/cell_text.v.glsl
+new file mode 100644
+index 000000000..a7e76b5d8
+--- /dev/null
++++ b/src/renderer/shaders/webgl/cell_text.v.glsl
+@@ -0,0 +1,140 @@
++// The position of the glyph in the texture (x, y)
++layout(location = 0) in uvec2 glyph_pos;
++
++// The size of the glyph in the texture (w, h)
++layout(location = 1) in uvec2 glyph_size;
++
++// The left and top bearings for the glyph (x, y)
++layout(location = 2) in ivec2 bearings;
++
++// The grid coordinates (x, y) where x < columns and y < rows
++layout(location = 3) in uvec2 grid_pos;
++
++// The color of the rendered text glyph.
++layout(location = 4) in uvec4 color;
++
++// Which atlas this glyph is in.
++layout(location = 5) in uint atlas;
++
++// Misc glyph properties.
++layout(location = 6) in uint glyph_bools;
++
++// Values `atlas` can take.
++const uint ATLAS_GRAYSCALE = 0u;
++const uint ATLAS_COLOR = 1u;
++
++// Masks for the `glyph_bools` attribute
++const uint NO_MIN_CONTRAST = 1u;
++const uint IS_CURSOR_GLYPH = 2u;
++
++flat out uint v_atlas;
++flat out vec4 v_color;
++flat out vec4 v_bg_color;
++out vec2 v_tex_coord;
++
++uniform usampler2D bg_cells;
++
++void main() {
++    uvec2 grid_size = unpack2u16(grid_size_packed_2u16);
++    uvec2 cursor_pos = unpack2u16(cursor_pos_packed_2u16);
++    bool cursor_wide = (bools & CURSOR_WIDE) != 0u;
++    bool use_linear_blending = (bools & USE_LINEAR_BLENDING) != 0u;
++
++    // Convert the grid x, y into world space x, y by accounting for cell size
++    vec2 cell_pos = cell_size * vec2(grid_pos);
++
++    int vid = gl_VertexID;
++
++    // We use a triangle strip with 4 vertices to render quads,
++    // so we determine which corner of the cell this vertex is in
++    // based on the vertex ID.
++    //
++    //   0 --> 1
++    //   |   .'|
++    //   |  /  |
++    //   | L   |
++    //   2 --> 3
++    //
++    // 0 = top-left  (0, 0)
++    // 1 = top-right (1, 0)
++    // 2 = bot-left  (0, 1)
++    // 3 = bot-right (1, 1)
++    vec2 corner;
++    corner.x = float(vid == 1 || vid == 3);
++    corner.y = float(vid == 2 || vid == 3);
++
++    v_atlas = atlas;
++
++    //              === Grid Cell ===
++    //      +X
++    // 0,0--...->
++    //   |
++    //   . offset.x = bearings.x
++    // +Y.               .|.
++    //   .               | |
++    //   |   cell_pos -> +-------+   _.
++    //   v             ._|       |_. _|- offset.y = cell_size.y - bearings.y
++    //                 | | .###. | |
++    //                 | | #...# | |
++    //   glyph_size.y -+ | ##### | |
++    //                 | | #.... | +- bearings.y
++    //                 |_| .#### | |
++    //                   |       |_|
++    //                   +-------+
++    //                     |_._|
++    //                       |
++    //                  glyph_size.x
++    //
++    // In order to get the top left of the glyph, we compute an offset based on
++    // the bearings. The Y bearing is the distance from the bottom of the cell
++    // to the top of the glyph, so we subtract it from the cell height to get
++    // the y offset. The X bearing is the distance from the left of the cell
++    // to the left of the glyph, so it works as the x offset directly.
++
++    vec2 size = vec2(glyph_size);
++    vec2 offset = vec2(bearings);
++
++    offset.y = cell_size.y - offset.y;
++
++    // Calculate the final position of the cell which uses our glyph size
++    // and glyph offset to create the correct bounding box for the glyph.
++    cell_pos = cell_pos + size * corner + offset;
++    gl_Position = projection_matrix * vec4(cell_pos.x, cell_pos.y, 0.0f, 1.0f);
++
++    // Calculate the texture coordinate in pixels. This is NOT normalized
++    // (between 0.0 and 1.0), and does not need to be, since the texture will
++    // be sampled with pixel coordinate mode.
++    v_tex_coord = vec2(glyph_pos) + vec2(glyph_size) * corner;
++
++    // Get our color. We always fetch a linearized version to
++    // make it easier to handle minimum contrast calculations.
++    v_color = load_color(color, true);
++    // Get the BG color
++    v_bg_color = load_color(
++            bg_cell(bg_cells, grid_pos.y * grid_size.x + grid_pos.x),
++            true
++        );
++    // Blend it with the global bg color
++    vec4 global_bg = load_color(
++            unpack4u8(bg_color_packed_4u8),
++            true
++        );
++    v_bg_color += global_bg * vec4(1.0 - v_bg_color.a);
++
++    // If we have a minimum contrast, we need to check if we need to
++    // change the color of the text to ensure it has enough contrast
++    // with the background.
++    if (min_contrast > 1.0f && (glyph_bools & NO_MIN_CONTRAST) == 0u) {
++        // Ensure our minimum contrast
++        v_color = contrasted_color(min_contrast, v_color, v_bg_color);
++    }
++
++    // Check if current position is under cursor (including wide cursor)
++    bool is_cursor_pos = ((grid_pos.x == cursor_pos.x) || (cursor_wide && (grid_pos.x == (cursor_pos.x + 1u)))) && (grid_pos.y == cursor_pos.y);
++
++    // If this cell is the cursor cell, but we're not processing
++    // the cursor glyph itself, then we need to change the color.
++    if ((glyph_bools & IS_CURSOR_GLYPH) == 0u && is_cursor_pos) {
++        v_color = load_color(unpack4u8(cursor_color_packed_4u8), use_linear_blending);
++    }
++}
+diff --git a/src/renderer/shaders/webgl/common.glsl b/src/renderer/shaders/webgl/common.glsl
+new file mode 100644
+index 000000000..7b0fdc708
+--- /dev/null
++++ b/src/renderer/shaders/webgl/common.glsl
+@@ -0,0 +1,165 @@
++#version 300 es
++precision highp float;
++precision highp int;
++precision highp sampler2D;
++precision highp usampler2D;
++
++// The GLSL ES 3.00 version of ../glsl/common.glsl. It starts every WebGL shader.
++//
++// Included in this file are:
++// - The interface block for the global uniforms.
++// - Functions for unpacking values.
++// - Functions for working with colors.
++
++//----------------------------------------------------------------------------//
++// Global Uniforms
++//----------------------------------------------------------------------------//
++layout(std140) uniform Globals {
++    mat4 projection_matrix;
++    vec2 screen_size;
++    vec2 cell_size;
++    uint grid_size_packed_2u16;
++    vec4 grid_padding;
++    uint padding_extend;
++    float min_contrast;
++    uint cursor_pos_packed_2u16;
++    uint cursor_color_packed_4u8;
++    uint bg_color_packed_4u8;
++    uint bools;
++};
++
++// Bools
++const uint CURSOR_WIDE = 1u;
++const uint USE_DISPLAY_P3 = 2u;
++const uint USE_LINEAR_BLENDING = 4u;
++const uint USE_LINEAR_CORRECTION = 8u;
++
++// Padding extend enum
++const uint EXTEND_LEFT = 1u;
++const uint EXTEND_RIGHT = 2u;
++const uint EXTEND_UP = 4u;
++const uint EXTEND_DOWN = 8u;
++
++//----------------------------------------------------------------------------//
++// Functions for Unpacking Values
++//----------------------------------------------------------------------------//
++// NOTE: These unpack functions assume little-endian.
++//       If this ever becomes a problem... oh dear!
++
++uvec4 unpack4u8(uint packed_value) {
++    return uvec4(
++        uint(packed_value >> 0) & uint(0xFF),
++        uint(packed_value >> 8) & uint(0xFF),
++        uint(packed_value >> 16) & uint(0xFF),
++        uint(packed_value >> 24) & uint(0xFF)
++    );
++}
++
++uvec2 unpack2u16(uint packed_value) {
++    return uvec2(
++        uint(packed_value >> 0) & uint(0xFFFF),
++        uint(packed_value >> 16) & uint(0xFFFF)
++    );
++}
++
++ivec2 unpack2i16(int packed_value) {
++    return ivec2(
++        (packed_value << 16) >> 16,
++        (packed_value << 0) >> 16
++    );
++}
++
++//----------------------------------------------------------------------------//
++// Color Functions
++//----------------------------------------------------------------------------//
++
++// Compute the luminance of the provided color.
++//
++// Takes colors in linear RGB space. If your colors are gamma
++// encoded, linearize them before using them with this function.
++float luminance(vec3 color) {
++    return dot(color, vec3(0.2126f, 0.7152f, 0.0722f));
++}
++
++// https://www.w3.org/TR/2008/REC-WCAG20-20081211/#contrast-ratiodef
++//
++// Takes colors in linear RGB space. If your colors are gamma
++// encoded, linearize them before using them with this function.
++float contrast_ratio(vec3 color1, vec3 color2) {
++    float luminance1 = luminance(color1) + 0.05;
++    float luminance2 = luminance(color2) + 0.05;
++    return max(luminance1, luminance2) / min(luminance1, luminance2);
++}
++
++// Return the fg if the contrast ratio is greater than min, otherwise
++// return a color that satisfies the contrast ratio. Currently, the color
++// is always white or black, whichever has the highest contrast ratio.
++//
++// Takes colors in linear RGB space. If your colors are gamma
++// encoded, linearize them before using them with this function.
++vec4 contrasted_color(float min_ratio, vec4 fg, vec4 bg) {
++    float ratio = contrast_ratio(fg.rgb, bg.rgb);
++    if (ratio < min_ratio) {
++        float white_ratio = contrast_ratio(vec3(1.0, 1.0, 1.0), bg.rgb);
++        float black_ratio = contrast_ratio(vec3(0.0, 0.0, 0.0), bg.rgb);
++        if (white_ratio > black_ratio) {
++            return vec4(1.0);
++        } else {
++            return vec4(0.0, 0.0, 0.0, 1.0);
++        }
++    }
++
++    return fg;
++}
++
++// Converts a color from sRGB gamma encoding to linear.
++vec4 linearize(vec4 srgb) {
++    bvec3 cutoff = lessThanEqual(srgb.rgb, vec3(0.04045));
++    vec3 higher = pow((srgb.rgb + vec3(0.055)) / vec3(1.055), vec3(2.4));
++    vec3 lower = srgb.rgb / vec3(12.92);
++
++    return vec4(mix(higher, lower, cutoff), srgb.a);
++}
++float linearize1(float v) {
++    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
++}
++
++// Converts a color from linear to sRGB gamma encoding.
++vec4 unlinearize(vec4 linear) {
++    bvec3 cutoff = lessThanEqual(linear.rgb, vec3(0.0031308));
++    vec3 higher = pow(linear.rgb, vec3(1.0 / 2.4)) * vec3(1.055) - vec3(0.055);
++    vec3 lower = linear.rgb * vec3(12.92);
++
++    return vec4(mix(higher, lower, cutoff), linear.a);
++}
++float unlinearize1(float v) {
++    return v <= 0.0031308 ? v * 12.92 : pow(v, 1.0 / 2.4) * 1.055 - 0.055;
++}
++
++// Load a 4 byte RGBA non-premultiplied color and linearize
++// and convert it as necessary depending on the provided info.
++//
++// `linear` controls whether the returned color is linear or gamma encoded.
++vec4 load_color(
++    uvec4 in_color,
++    bool linear
++) {
++    // 0 .. 255 -> 0.0 .. 1.0
++    vec4 color = vec4(in_color) / vec4(255.0f);
++
++    // Linearize if necessary.
++    if (linear) color = linearize(color);
++
++    // Premultiply our color by its alpha.
++    color.rgb *= color.a;
++
++    return color;
++}
++
++//----------------------------------------------------------------------------//
++
++// WebGL2 has no storage buffers, so the cell backgrounds are a texture, 1024
++// texels wide (webgl/gl.zig `texels_width`).
++uvec4 bg_cell(usampler2D cells, uint i) {
++    return texelFetch(cells, ivec2(int(i & 1023u), int(i >> 10)), 0);
++}
+diff --git a/src/renderer/shaders/webgl/full_screen.v.glsl b/src/renderer/shaders/webgl/full_screen.v.glsl
+new file mode 100644
+index 000000000..87e0497e2
+--- /dev/null
++++ b/src/renderer/shaders/webgl/full_screen.v.glsl
+@@ -0,0 +1,22 @@
++void main() {
++  vec4 position;
++  position.x = (gl_VertexID == 2) ? 3.0 : -1.0;
++  position.y = (gl_VertexID == 0) ? -3.0 : 1.0;
++  position.z = 1.0;
++  position.w = 1.0;
++
++  // Single triangle is clipped to viewport.
++  //
++  // X <- vid == 0: (-1, -3)
++  // |\
++  // | \
++  // |  \
++  // |###\
++  // |#+# \ `+` is (0, 0). `#`s are viewport area.
++  // |###  \
++  // X------X <- vid == 2: (3, 1)
++  // ^
++  // vid == 1: (-1, 1)
++
++  gl_Position = position;
++}
+diff --git a/src/renderer/shaders/webgl/image.f.glsl b/src/renderer/shaders/webgl/image.f.glsl
+new file mode 100644
+index 000000000..58c94ef30
+--- /dev/null
++++ b/src/renderer/shaders/webgl/image.f.glsl
+@@ -0,0 +1,19 @@
++uniform sampler2D image;
++
++in vec2 tex_coord;
++
++layout(location = 0) out vec4 out_FragColor;
++
++void main() {
++    bool use_linear_blending = (bools & USE_LINEAR_BLENDING) != 0u;
++
++    vec4 rgba = texture(image, tex_coord);
++
++    if (!use_linear_blending) {
++        rgba = unlinearize(rgba);
++    }
++
++    rgba.rgb *= vec3(rgba.a);
++
++    out_FragColor = rgba;
++}
+diff --git a/src/renderer/shaders/webgl/image.v.glsl b/src/renderer/shaders/webgl/image.v.glsl
+new file mode 100644
+index 000000000..596e7aaf6
+--- /dev/null
++++ b/src/renderer/shaders/webgl/image.v.glsl
+@@ -0,0 +1,45 @@
++uniform sampler2D image;
++
++layout(location = 0) in vec2 grid_pos;
++layout(location = 1) in vec2 cell_offset;
++layout(location = 2) in vec4 source_rect;
++layout(location = 3) in vec2 dest_size;
++
++out vec2 tex_coord;
++
++void main() {
++    int vid = gl_VertexID;
++
++    // We use a triangle strip with 4 vertices to render quads,
++    // so we determine which corner of the cell this vertex is in
++    // based on the vertex ID.
++    //
++    //   0 --> 1
++    //   |   .'|
++    //   |  /  |
++    //   | L   |
++    //   2 --> 3
++    //
++    // 0 = top-left  (0, 0)
++    // 1 = top-right (1, 0)
++    // 2 = bot-left  (0, 1)
++    // 3 = bot-right (1, 1)
++    vec2 corner;
++    corner.x = float(vid == 1 || vid == 3);
++    corner.y = float(vid == 2 || vid == 3);
++
++    // The texture coordinates start at our source x/y
++    // and add the width/height depending on the corner.
++    tex_coord = source_rect.xy;
++    tex_coord += source_rect.zw * corner;
++
++    // Normalize the coordinates.
++    tex_coord /= vec2(textureSize(image, 0));
++
++    // The position of our image starts at the top-left of the grid cell and
++    // adds the source rect width/height components.
++    vec2 image_pos = (cell_size * grid_pos) + cell_offset;
++    image_pos += dest_size * corner;
++
++    gl_Position = projection_matrix * vec4(image_pos.xy, 1.0, 1.0);
++}
+diff --git a/src/renderer/webgl/Device.zig b/src/renderer/webgl/Device.zig
+new file mode 100644
+index 000000000..9d71fc4a8
+--- /dev/null
++++ b/src/renderer/webgl/Device.zig
+@@ -0,0 +1,22 @@
++//! The canvas that the renderer draws to. A module instance has one canvas,
++//! so this only holds its size in device pixels, which the page sets.
++const Device = @This();
++
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++
++pub const Options = struct {};
++
++width: u32 = 0,
++height: u32 = 0,
++
++pub fn init(alloc: Allocator, options: Options) !*Device {
++    _ = options;
++    const self = try alloc.create(Device);
++    self.* = .{};
++    return self;
++}
++
++pub fn deinit(self: *Device, alloc: Allocator) void {
++    alloc.destroy(self);
++}
+diff --git a/src/renderer/webgl/Frame.zig b/src/renderer/webgl/Frame.zig
+new file mode 100644
+index 000000000..a0aa2f8a3
+--- /dev/null
++++ b/src/renderer/webgl/Frame.zig
+@@ -0,0 +1,31 @@
++//! Wrapper for handling a frame. The browser presents the canvas when the
++//! page's task ends, so there is nothing to wait for.
++const Self = @This();
++
++const Renderer = @import("../generic.zig").Renderer(WebGL);
++const WebGL = @import("../WebGL.zig");
++const Target = @import("Target.zig");
++const RenderPass = @import("RenderPass.zig");
++
++pub const Options = struct {};
++
++renderer: *Renderer,
++
++pub fn begin(opts: Options, renderer: *Renderer, target: *Target) !Self {
++    _ = opts;
++    _ = target;
++    return .{ .renderer = renderer };
++}
++
++pub inline fn renderPass(
++    self: *const Self,
++    attachments: []const RenderPass.Options.Attachment,
++) RenderPass {
++    _ = self;
++    return .begin(.{ .attachments = attachments });
++}
++
++pub fn complete(self: *const Self, sync: bool) void {
++    _ = sync;
++    self.renderer.frameCompleted(.healthy);
++}
+diff --git a/src/renderer/webgl/Pipeline.zig b/src/renderer/webgl/Pipeline.zig
+new file mode 100644
+index 000000000..e91040fa4
+--- /dev/null
++++ b/src/renderer/webgl/Pipeline.zig
+@@ -0,0 +1,75 @@
++//! Wrapper for handling render pipelines.
++const Self = @This();
++
++const std = @import("std");
++const gl = @import("gl.zig");
++
++const log = std.log.scoped(.webgl);
++
++pub const Options = struct {
++    /// GLSL ES 3.00 source of the vertex function
++    vertex_fn: []const u8,
++    /// GLSL ES 3.00 source of the fragment function
++    fragment_fn: []const u8,
++    step_fn: StepFunction = .per_vertex,
++    blending_enabled: bool = true,
++
++    pub const StepFunction = enum { per_vertex, per_instance };
++};
++
++program: u32,
++blending_enabled: bool,
++
++pub fn init(comptime VertexAttributes: ?type, opts: Options) !Self {
++    const program = gl.programCreate(
++        opts.vertex_fn.ptr,
++        opts.vertex_fn.len,
++        opts.fragment_fn.ptr,
++        opts.fragment_fn.len,
++    );
++    if (program == 0) return error.WebGLFailed;
++
++    if (VertexAttributes) |VA| attributes(VA, program, opts.step_fn);
++
++    return .{ .program = program, .blending_enabled = opts.blending_enabled };
++}
++
++pub fn deinit(self: *const Self) void {
++    gl.programDelete(self.program);
++}
++
++fn attributes(comptime T: type, program: u32, step_fn: Options.StepFunction) void {
++    const info = @typeInfo(T).@"struct";
++    inline for (info.field_names, info.field_types, 0..) |field_name, field_type, i| {
++        const FT = switch (@typeInfo(field_type)) {
++            .@"struct" => |s| s.backing_integer.?,
++            .@"enum" => |e| e.tag_type,
++            else => field_type,
++        };
++        const size, const IT = switch (@typeInfo(FT)) {
++            .array => |a| .{ a.len, a.child },
++            else => .{ 1, FT },
++        };
++        gl.programAttribute(
++            program,
++            i,
++            size,
++            switch (IT) {
++                u8 => .u8,
++                i8 => .i8,
++                u16 => .u16,
++                i16 => .i16,
++                u32 => .u32,
++                i32 => .i32,
++                f32 => .f32,
++                else => comptime unreachable,
++            },
++            @offsetOf(T, field_name),
++            @sizeOf(T),
++            switch (step_fn) {
++                .per_vertex => 0,
++                .per_instance => 1,
++            },
++        );
++    }
++}
+diff --git a/src/renderer/webgl/RenderPass.zig b/src/renderer/webgl/RenderPass.zig
+new file mode 100644
+index 000000000..cb4ab9ffb
+--- /dev/null
++++ b/src/renderer/webgl/RenderPass.zig
+@@ -0,0 +1,76 @@
++//! Wrapper for handling render passes.
++const Self = @This();
++
++const gl = @import("gl.zig");
++const Sampler = @import("Sampler.zig");
++const Target = @import("Target.zig");
++const Texture = @import("Texture.zig");
++const Pipeline = @import("Pipeline.zig");
++const Handle = @import("buffer.zig").Handle;
++
++pub const Options = struct {
++    attachments: []const Attachment,
++
++    pub const Attachment = struct {
++        target: union(enum) {
++            texture: Texture,
++            target: Target,
++        },
++        clear_color: ?[4]f32 = null,
++    };
++};
++
++/// Describes a step in a render pass.
++pub const Step = struct {
++    pipeline: Pipeline,
++    uniforms: ?Handle = null,
++    /// The first is the vertex buffer. The second is what a shader indexes.
++    buffers: []const ?Handle = &.{},
++    textures: []const ?Texture = &.{},
++    samplers: []const ?Sampler = &.{},
++    draw: Draw,
++
++    pub const Draw = struct {
++        type: gl.Primitive,
++        vertex_count: usize,
++        instance_count: usize = 1,
++    };
++};
++
++pub fn begin(opts: Options) Self {
++    const c = opts.attachments[0].clear_color orelse .{ 0, 0, 0, 0 };
++    gl.passBegin(c[0], c[1], c[2], c[3]);
++    return .{};
++}
++
++pub fn step(self: *Self, s: Step) void {
++    _ = self;
++    if (s.draw.instance_count == 0) return;
++    gl.draw(
++        s.pipeline.program,
++        handle(s.buffers, 0, .vertex),
++        if (s.uniforms) |u| u.id else 0,
++        handle(s.buffers, 1, .texels),
++        texture(s.textures, 0),
++        texture(s.textures, 1),
++        s.pipeline.blending_enabled,
++        s.draw.type,
++        s.draw.vertex_count,
++        s.draw.instance_count,
++    );
++}
++
++fn handle(buffers: []const ?Handle, i: usize, kind: @FieldType(Handle, "kind")) u32 {
++    if (i >= buffers.len) return 0;
++    const buffer = buffers[i] orelse return 0;
++    return if (buffer.kind == kind) buffer.id else 0;
++}
++
++fn texture(textures: []const ?Texture, i: usize) u32 {
++    if (i >= textures.len) return 0;
++    return if (textures[i]) |t| t.id else 0;
++}
++
++pub fn complete(self: *const Self) void {
++    _ = self;
++}
+diff --git a/src/renderer/webgl/Sampler.zig b/src/renderer/webgl/Sampler.zig
+new file mode 100644
+index 000000000..164601c3d
+--- /dev/null
++++ b/src/renderer/webgl/Sampler.zig
+@@ -0,0 +1,13 @@
++//! Samplers are only used by custom shaders, which this backend does not run.
++const Self = @This();
++
++pub const Options = struct {};
++
++pub fn init(opts: Options) error{WebGLFailed}!Self {
++    _ = opts;
++    return .{};
++}
++
++pub fn deinit(self: Self) void {
++    _ = self;
++}
+diff --git a/src/renderer/webgl/Target.zig b/src/renderer/webgl/Target.zig
+new file mode 100644
+index 000000000..ea19d48cd
+--- /dev/null
++++ b/src/renderer/webgl/Target.zig
+@@ -0,0 +1,18 @@
++//! The render target is always the canvas, so this is only its size.
++const Self = @This();
++
++pub const Options = struct {
++    width: usize,
++    height: usize,
++};
++
++width: usize,
++height: usize,
++
++pub fn init(opts: Options) !Self {
++    return .{ .width = opts.width, .height = opts.height };
++}
++
++pub fn deinit(self: *Self) void {
++    self.* = undefined;
++}
+diff --git a/src/renderer/webgl/Texture.zig b/src/renderer/webgl/Texture.zig
+new file mode 100644
+index 000000000..1c6a49fca
+--- /dev/null
++++ b/src/renderer/webgl/Texture.zig
+@@ -0,0 +1,52 @@
++//! Wrapper for handling textures.
++const Self = @This();
++
++const gl = @import("gl.zig");
++
++pub const Options = struct {
++    format: gl.Format,
++    linear: bool,
++};
++
++id: u32,
++width: usize,
++height: usize,
++format: gl.Format,
++
++pub const Error = error{WebGLFailed};
++
++pub fn init(opts: Options, width: usize, height: usize, data: ?[]const u8) Error!Self {
++    const id = gl.textureCreate(
++        opts.format,
++        @intCast(width),
++        @intCast(height),
++        opts.linear,
++        if (data) |d| d.ptr else null,
++    );
++    if (id == 0) return error.WebGLFailed;
++    return .{ .id = id, .width = width, .height = height, .format = opts.format };
++}
++
++pub fn deinit(self: Self) void {
++    gl.textureDelete(self.id);
++}
++
++/// Replace a region of the texture with the provided data.
++pub fn replaceRegion(
++    self: Self,
++    x: usize,
++    y: usize,
++    width: usize,
++    height: usize,
++    data: []const u8,
++) Error!void {
++    gl.textureWrite(
++        self.id,
++        self.format,
++        @intCast(x),
++        @intCast(y),
++        @intCast(width),
++        @intCast(height),
++        data.ptr,
++    );
++}
+diff --git a/src/renderer/webgl/buffer.zig b/src/renderer/webgl/buffer.zig
+new file mode 100644
+index 000000000..5980c9699
+--- /dev/null
++++ b/src/renderer/webgl/buffer.zig
+@@ -0,0 +1,100 @@
++const std = @import("std");
++const gl = @import("gl.zig");
++
++pub const Options = struct {
++    kind: Kind = .vertex,
++
++    pub const Kind = enum {
++        /// Vertex or uniform data.
++        vertex,
++        /// Data that a shader indexes. See `gl.texels_width`.
++        texels,
++    };
++};
++
++/// A GPU object that holds the contents of a `Buffer`.
++pub const Handle = struct {
++    id: u32,
++    kind: Options.Kind,
++};
++
++/// WebGL data storage for a certain set of equal types.
++pub fn Buffer(comptime T: type) type {
++    return struct {
++        const Self = @This();
++
++        buffer: Handle,
++        opts: Options,
++
++        /// Current allocated length, in `T`s.
++        len: usize,
++
++        pub fn init(opts: Options, len: usize) !Self {
++            const id = switch (opts.kind) {
++                .vertex => gl.bufferCreate(),
++                .texels => gl.texelsCreate(),
++            };
++            if (id == 0) return error.WebGLFailed;
++            if (opts.kind == .vertex) gl.bufferAlloc(id, len * @sizeOf(T));
++            return .{
++                .buffer = .{ .id = id, .kind = opts.kind },
++                .opts = opts,
++                .len = len,
++            };
++        }
++
++        pub fn initFill(opts: Options, data: []const T) !Self {
++            var self = try init(opts, data.len);
++            try self.sync(data);
++            return self;
++        }
++
++        pub fn deinit(self: Self) void {
++            switch (self.opts.kind) {
++                .vertex => gl.bufferDelete(self.buffer.id),
++                .texels => gl.textureDelete(self.buffer.id),
++            }
++        }
++
++        /// Replace the contents, and grow the buffer when they don't fit.
++        pub fn sync(self: *Self, data: []const T) !void {
++            if (self.opts.kind == .texels) {
++                comptime if (@sizeOf(T) != 4 and @sizeOf(T) % 4 != 0) return;
++                gl.texelsWrite(self.buffer.id, @ptrCast(data.ptr), data.len);
++                return;
++            }
++
++            self.reserve(data.len);
++            if (data.len > 0) gl.bufferWrite(
++                self.buffer.id,
++                0,
++                @ptrCast(data.ptr),
++                data.len * @sizeOf(T),
++            );
++        }
++
++        /// Like `sync` but takes data from an array of ArrayLists. Returns
++        /// the number of items synced.
++        pub fn syncFromArrayLists(self: *Self, lists: []const std.ArrayList(T)) !usize {
++            var total: usize = 0;
++            for (lists) |list| total += list.items.len;
++            self.reserve(total);
++
++            var offset: usize = 0;
++            for (lists) |list| {
++                if (list.items.len == 0) continue;
++                const size = list.items.len * @sizeOf(T);
++                gl.bufferWrite(self.buffer.id, offset, @ptrCast(list.items.ptr), size);
++                offset += size;
++            }
++            return total;
++        }
++
++        fn reserve(self: *Self, len: usize) void {
++            if (len <= self.len) return;
++            // Hold double what we require, so a growing screen settles fast.
++            self.len = len * 2;
++            gl.bufferAlloc(self.buffer.id, self.len * @sizeOf(T));
++        }
++    };
++}
+diff --git a/src/renderer/webgl/gl.zig b/src/renderer/webgl/gl.zig
+new file mode 100644
+index 000000000..6391a9c96
+--- /dev/null
++++ b/src/renderer/webgl/gl.zig
+@@ -0,0 +1,67 @@
++//! The WebGL2 calls the renderer needs. The page provides them as wasm
++//! imports. They are a little higher level than WebGL itself, because
++//! every call from wasm to the page has a cost and a frame needs only a few.
++//!
++//! Every object is a number that the page maps to its WebGL object. Zero is
++//! never an object.
++const std = @import("std");
++
++pub const Format = enum(u32) {
++    /// One byte per pixel.
++    red = 0,
++    /// Four bytes per pixel.
++    rgba = 1,
++    /// Four bytes per pixel that the GPU decodes from sRGB when it samples.
++    srgba = 2,
++};
++
++pub const Primitive = enum(u32) {
++    triangle = 0,
++    triangle_strip = 1,
++};
++
++pub const AttributeType = enum(u32) {
++    u8 = 0,
++    i8 = 1,
++    u16 = 2,
++    i16 = 3,
++    u32 = 4,
++    i32 = 5,
++    f32 = 6,
++};
++
++pub extern "gl" fn bufferCreate() u32;
++pub extern "gl" fn bufferDelete(id: u32) void;
++pub extern "gl" fn bufferAlloc(id: u32, size: usize) void;
++pub extern "gl" fn bufferWrite(id: u32, offset: usize, ptr: [*]const u8, len: usize) void;
++
++/// `linear` picks the filter. `ptr` may be null to only allocate.
++pub extern "gl" fn textureCreate(format: Format, width: u32, height: u32, linear: bool, ptr: ?[*]const u8) u32;
++pub extern "gl" fn textureDelete(id: u32) void;
++pub extern "gl" fn textureWrite(id: u32, format: Format, x: u32, y: u32, width: u32, height: u32, ptr: [*]const u8) void;
++
++/// WebGL2 has no storage buffers, so an array of 32-bit values that a shader
++/// indexes is an RGBA8UI texture, `texels_width` texels wide.
++pub const texels_width = 1024;
++pub extern "gl" fn texelsCreate() u32;
++pub extern "gl" fn texelsWrite(id: u32, ptr: [*]const u8, count: usize) void;
++
++/// Returns zero if the program does not compile.
++pub extern "gl" fn programCreate(vertex: [*]const u8, vertex_len: usize, fragment: [*]const u8, fragment_len: usize) u32;
++pub extern "gl" fn programDelete(id: u32) void;
++pub extern "gl" fn programAttribute(id: u32, location: u32, size: u32, kind: AttributeType, offset: usize, stride: usize, divisor: u32) void;
++
++/// Draws to the canvas start here.
++pub extern "gl" fn passBegin(r: f32, g: f32, b: f32, a: f32) void;
++pub extern "gl" fn draw(
++    program: u32,
++    vertices: u32,
++    uniforms: u32,
++    texels: u32,
++    texture0: u32,
++    texture1: u32,
++    blend: bool,
++    primitive: Primitive,
++    vertex_count: usize,
++    instance_count: usize,
++) void;
+diff --git a/src/renderer/webgl/shaders.zig b/src/renderer/webgl/shaders.zig
+new file mode 100644
+index 000000000..c235f1e91
+--- /dev/null
++++ b/src/renderer/webgl/shaders.zig
+@@ -0,0 +1,78 @@
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++const Pipeline = @import("Pipeline.zig");
++const opengl = @import("../opengl/shaders.zig");
++
++// The CPU side of every shader is the same as for OpenGL.
++pub const Uniforms = opengl.Uniforms;
++pub const CellText = opengl.CellText;
++pub const CellBg = opengl.CellBg;
++pub const Image = opengl.Image;
++pub const BgImage = opengl.BgImage;
++
++const common = @embedFile("../shaders/webgl/common.glsl");
++const full_screen = common ++ @embedFile("../shaders/webgl/full_screen.v.glsl");
++
++const Pipelines = struct {
++    bg_color: Pipeline,
++    cell_bg: Pipeline,
++    cell_text: Pipeline,
++    image: Pipeline,
++
++    /// A page has no path to read a background image from, so the renderer
++    /// never draws this.
++    bg_image: Pipeline,
++};
++
++pub const Shaders = struct {
++    pipelines: Pipelines,
++    post_pipelines: []const Pipeline = &.{},
++
++    /// Set to true when deinited, so a second deinit does nothing.
++    defunct: bool = false,
++
++    pub const uninit: Shaders = .{ .pipelines = undefined, .defunct = true };
++
++    pub fn init(alloc: Allocator) !Shaders {
++        _ = alloc;
++        const bg_color: Pipeline = try .init(null, .{
++            .vertex_fn = full_screen,
++            .fragment_fn = common ++ @embedFile("../shaders/webgl/bg_color.f.glsl"),
++            .blending_enabled = false,
++        });
++        errdefer bg_color.deinit();
++        const cell_bg: Pipeline = try .init(null, .{
++            .vertex_fn = full_screen,
++            .fragment_fn = common ++ @embedFile("../shaders/webgl/cell_bg.f.glsl"),
++        });
++        errdefer cell_bg.deinit();
++        const cell_text: Pipeline = try .init(CellText, .{
++            .vertex_fn = common ++ @embedFile("../shaders/webgl/cell_text.v.glsl"),
++            .fragment_fn = common ++ @embedFile("../shaders/webgl/cell_text.f.glsl"),
++            .step_fn = .per_instance,
++        });
++        errdefer cell_text.deinit();
++        const image: Pipeline = try .init(Image, .{
++            .vertex_fn = common ++ @embedFile("../shaders/webgl/image.v.glsl"),
++            .fragment_fn = common ++ @embedFile("../shaders/webgl/image.f.glsl"),
++            .step_fn = .per_instance,
++        });
++        return .{ .pipelines = .{
++            .bg_color = bg_color,
++            .cell_bg = cell_bg,
++            .cell_text = cell_text,
++            .image = image,
++            .bg_image = bg_color,
++        } };
++    }
++
++    pub fn deinit(self: *Shaders, alloc: Allocator) void {
++        _ = alloc;
++        if (self.defunct) return;
++        self.defunct = true;
++        self.pipelines.bg_color.deinit();
++        self.pipelines.cell_bg.deinit();
++        self.pipelines.cell_text.deinit();
++        self.pipelines.image.deinit();
++    }
++};
+diff --git a/src/terminal/kitty/graphics_image.zig b/src/terminal/kitty/graphics_image.zig
+index ec09379ff..a471d87c6 100644
+--- a/src/terminal/kitty/graphics_image.zig
++++ b/src/terminal/kitty/graphics_image.zig
+@@ -209,7 +209,10 @@ pub const LoadingImage = struct {
+     ) !void {
+         // android does not support POSIX shared memory.
+         // windows is currently unsupported, does it support shm?
+-        if (comptime builtin.target.abi.isAndroid() or builtin.target.os.tag == .windows) {
++        if (comptime builtin.target.abi.isAndroid() or
++            builtin.target.os.tag == .windows or
++            builtin.target.os.tag == .wasi)
++        {
+             return error.UnsupportedMedium;
+         }
+ 
+diff --git a/src/terminal/main.zig b/src/terminal/main.zig
+index 5573f4a8b..fabc0b086 100644
+--- a/src/terminal/main.zig
++++ b/src/terminal/main.zig
+@@ -20,6 +20,7 @@ pub const formatter = @import("formatter.zig");
+ pub const highlight = @import("highlight.zig");
+ pub const kitty = @import("kitty.zig");
+ pub const modes = @import("modes.zig");
++pub const selection_codepoints = @import("selection_codepoints.zig");
+ pub const page = @import("page.zig");
+ pub const parse_table = @import("parse_table.zig");
+ pub const paste = @import("paste.zig");
