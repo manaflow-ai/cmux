@@ -52,6 +52,8 @@ async fn run_registration_attempts(
 ) {
     let mut retry = Retry::new();
     let mut log = RegisterLog::new(log, Instant::now());
+    // For as long as the loop runs: a pause is announced once, whatever the loop does then.
+    let mut pausing = listen_for_pausing(&config.slot);
     loop {
         if *shutdown.borrow() {
             return;
@@ -67,6 +69,7 @@ async fn run_registration_attempts(
             &credentials,
             &tls,
             &mut shutdown,
+            &mut pausing,
             &mut first_ready,
             circuits,
             &mut attempt,
@@ -128,14 +131,28 @@ async fn run_registration_attempts(
                 wait.as_millis()
             );
         }
-        match back_off(&mut retry, wait, &mut shutdown, wall_now).await {
-            Waited::Elapsed => {}
-            Waited::Resumed => {
-                if let Some(label) = &log.label {
-                    eprintln!("{label}: resumed during the wait; registering now");
+        let paused = tokio::select! {
+            waited = back_off(&mut retry, wait, &mut shutdown, wall_now) => match waited {
+                Waited::Elapsed => None,
+                Waited::Resumed => {
+                    if let Some(label) = &log.label {
+                        eprintln!("{label}: resumed during the wait; registering now");
+                    }
+                    None
                 }
+                Waited::Shutdown => return,
+            },
+            ack = pause_word(&mut pausing) => Some(ack),
+        };
+        // Nothing is open between two attempts, and the next one waits until the pause is over.
+        if let Some(ack) = paused {
+            let _ = ack.send(());
+            let mut wake = relay_wake::ResumeWake::start();
+            let ended = pause_close::parked(&mut wake, &mut pausing, circuits, &mut shutdown).await;
+            if ended == pause_close::Parked::Outlived {
+                circuits.shutdown().await;
             }
-            Waited::Shutdown => return,
+            retry.ready();
         }
     }
 }
@@ -294,6 +311,18 @@ fn listen_for_pausing(slot: &str) -> mpsc::UnboundedReceiver<PauseWord> {
     receiver
 }
 
+/// Waits until `pausing` says that the VM is about to pause: whom to tell that nothing is open any
+/// more. Passes over an announcement nobody waits for: it is from before the VM paused and ran again.
+async fn pause_word(pausing: &mut mpsc::UnboundedReceiver<PauseWord>) -> oneshot::Sender<()> {
+    loop {
+        match pausing.recv().await {
+            Some(PauseWord::Pausing(ack)) if !ack.is_closed() => return ack,
+            Some(_) => {}
+            None => std::future::pending().await,
+        }
+    }
+}
+
 /// Tell every relay registration this process runs that its VM is about to pause
 /// (`_acpmux/watchdog_hold`, the platform's pausing mark): each closes its connections to the relay,
 /// waits until the relay has closed them too, and registers again once the VM runs again
@@ -350,18 +379,26 @@ async fn run_registration_once(
     credentials: &RelayCredentialSource,
     tls: &RelayTls,
     shutdown: &mut watch::Receiver<bool>,
+    pausing: &mut mpsc::UnboundedReceiver<PauseWord>,
     first_ready: &mut Option<oneshot::Sender<Result<(), ProviderError>>>,
     circuits: &mut IncomingCircuitTasks,
     attempt: &mut Attempt,
     log: &RegisterLog,
     state: &watch::Sender<RegistrationState>,
 ) -> Result<(), ProviderError> {
-    // From before the sign-in: a pause announced during it closes this registration as soon as it stands.
-    let mut pausing = listen_for_pausing(&config.slot);
-    let authentication = authenticate_daemon_control(config, credentials, tls);
-    tokio::pin!(authentication);
+    let mut wake = relay_wake::ResumeWake::start();
+    let mut authentication = Box::pin(authenticate_daemon_control(config, credentials, tls));
     let control = tokio::select! {
         result = &mut authentication => result?,
+        // A sign-in under way ends with its connections: one that hangs would outlast the freeze.
+        ack = pause_word(pausing) => {
+            drop(authentication);
+            let _ = ack.send(());
+            let ended = pause_close::parked(&mut wake, pausing, circuits, shutdown).await;
+            attempt.parked = true;
+            attempt.resumed = ended == pause_close::Parked::Outlived;
+            return Ok(());
+        }
         changed = shutdown.changed() => {
             if changed.is_err() || *shutdown.borrow() {
                 return Ok(());
@@ -393,7 +430,6 @@ async fn run_registration_once(
     let mut renewal: Option<Renewal<'_>> = None;
     let mut retiring: Option<RelaySocket> = None;
     let mut retire_until = Instant::now();
-    let mut wake = relay_wake::ResumeWake::start();
     let mut check_at = liveness.next_check_at();
     let check_sleep = tokio::time::sleep_until(check_at);
     tokio::pin!(check_sleep);
@@ -408,12 +444,7 @@ async fn run_registration_once(
             check_armed = true;
         }
         let message = tokio::select! {
-            Some(word) = pausing.recv() => {
-                // Nobody waits for it any more: an announcement from before the VM paused and ran again.
-                let PauseWord::Pausing(ack) = word else { continue };
-                if ack.is_closed() {
-                    continue;
-                }
+            ack = pause_word(pausing) => {
                 state.send_replace(RegistrationState::Registering);
                 drop(renewal.take());
                 let retired = async {
@@ -440,8 +471,7 @@ async fn run_registration_once(
                 }
                 let _ = ack.send(());
                 let ended =
-                    pause_close::parked(&mut wake, &mut pausing, circuits, shutdown)
-                        .await;
+                    pause_close::parked(&mut wake, pausing, circuits, shutdown).await;
                 attempt.parked = true;
                 attempt.resumed = ended == pause_close::Parked::Outlived;
                 return Ok(());

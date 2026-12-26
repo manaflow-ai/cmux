@@ -353,6 +353,93 @@ async fn a_connect_handed_over_while_the_registration_closes_is_joined() {
     registration.shutdown().await;
 }
 
+/// A relay that ends the first registration it takes, then leaves every sign-in unanswered while
+/// `hangs` is true: it reports each connection (`None`) and the end of each one left unanswered.
+fn ending_relay(
+    listener: TcpListener,
+    hangs: watch::Receiver<bool>,
+) -> (mpsc::UnboundedReceiver<Option<bool>>, JoinHandle<()>) {
+    let (seen, events) = mpsc::unbounded_channel();
+    let relay = tokio::spawn(async move {
+        let (mut socket, _, _) = tests::accept_skipping_standbys(&listener).await;
+        send_test_control(&mut socket, &RelayControl::Registered { lease_seconds: 30 }).await;
+        refuse_standbys(&listener).await;
+        drop(socket);
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = seen.send(None);
+            if *hangs.borrow() {
+                let seen = seen.clone();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncReadExt as _;
+                    let mut asked = Vec::new();
+                    let _ = stream.read_to_end(&mut asked).await;
+                    let _ = seen.send(Some(false));
+                });
+            }
+        }
+    });
+    (events, relay)
+}
+
+/// The mark is written once per pause. A registration that waits between two tries when it comes
+/// has to hear it too: its next try would connect just before the VM freezes, and wake it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_pause_announced_between_two_tries_keeps_the_next_from_connecting() {
+    announced_without_a_registration(false).await;
+}
+
+/// A sign-in under way ends at the mark, and does not wait for a relay that does not answer.
+#[tokio::test(flavor = "current_thread")]
+async fn a_pause_announced_during_a_sign_in_ends_it() {
+    announced_without_a_registration(true).await;
+}
+
+async fn announced_without_a_registration(signing_in: bool) {
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+
+    let still = test_wall::StillClock::start();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (_hang, hangs) = watch::channel(signing_in);
+    let (mut events, relay) = ending_relay(listener, hangs);
+    let directory = tempfile::tempdir().unwrap();
+    let auth = AuthDatabase::load_or_create(directory.path(), "relay-between", true).unwrap();
+    let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let slot = format!("between-tries-{signing_in}");
+    let config = RelayDaemonConfig { slot: slot.clone(), ..test_daemon_config(address) };
+    let credentials = RelayCredentialSource::callback(|| async {
+        Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
+    });
+    let registration =
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
+    // The registration ended, and the clock stands still: the wait before the next try does too.
+    let mut state = registration.state();
+    state.wait_for(|s| matches!(s, RegistrationState::RelayUnavailable { .. })).await.unwrap();
+    if signing_in {
+        still.pass(Duration::from_millis(100)).await;
+        assert_eq!(events.recv().await, Some(None), "no next try");
+    }
+
+    let told = announce_pausing_where(Duration::from_secs(2), |of| of == slot).await;
+    assert_eq!(told, 1, "the registration did not hear that its VM pauses");
+    if signing_in {
+        assert_eq!(events.recv().await, Some(Some(false)), "the sign-in stayed open");
+    }
+    for _ in 0..12 {
+        still.pass(Duration::from_millis(250)).await;
+    }
+    let early = events.try_recv();
+    assert!(early.is_err(), "it connected before the VM paused: {early:?}");
+
+    test_wall::jump(Duration::from_secs(600));
+    still.pass(Duration::from_millis(250)).await;
+    assert_eq!(events.recv().await, Some(None), "it did not come back after the pause");
+    registration.shutdown().await;
+    relay.abort();
+}
+
 /// Runs [`pause_close::parked`] with nothing left to close; how it ended.
 async fn park() -> pause_close::Parked {
     let (_told, mut pausing) = mpsc::unbounded_channel();
