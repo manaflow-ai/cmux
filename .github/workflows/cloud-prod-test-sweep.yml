@@ -95,6 +95,7 @@ jobs:
         run: cat "$RUNNER_TEMP/test-sweep/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no summary written" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
+        continue-on-error: true # a diagnostic upload; a transport failure must not fail the job
         with:
           name: cloud-prod-test-sweep-${{ github.run_id }}
           path: ${{ runner.temp }}/test-sweep/
