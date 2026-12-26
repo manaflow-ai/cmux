@@ -12,6 +12,7 @@ request's own changed tests go unrun while its check is green. This routes each 
     starts for the file on this pull request's base branch; so is one a step of ci/steps.toml runs that way;
   - a file no job runs, in a folder CONFIG["unrun"] lists, is `allowed` with NOT_RUN and a warning, never "routed"
     (2026-12-25: hundreds were credited to a workflow that starts for another base branch or runs another folder);
+  - a file a job runs, but whose red a CONFIG["not_required"] list lets through, is `allowed` with NOT_HELD and a warning;
   - a file in ALLOW (it cannot run on a Linux runner) is `allowed`, reported with its reason;
   - anything else is `unmapped`, and the selection exits 1 naming it: never dropped silently.
 
@@ -44,6 +45,8 @@ CONFIG = {
     "allow": "scripts/ci/changed-tests-allow.txt",
     # Folders whose test files no pull-request job runs yet: reported as a warning. A file outside them fails.
     "unrun": "scripts/ci/changed-tests-unrun.txt",
+    # FOLDER/test/not-required.txt: the tests of FOLDER whose red does not hold a change back (cmux#89415).
+    "not_required": ["cloud-ts/test/not-required.txt"],
     "steps": ["ci/steps.toml", "ci/steps.d/"],
     # Kinds whose runner must also run in the file's folder (or name it); the others count any runner of the kind.
     "in_folder": ("js",),
@@ -260,6 +263,7 @@ def _list(value) -> list:
 
 
 NOT_RUN = "no job runs this changed test file on this pull request: "
+NOT_HELD = "this changed test file runs, but a red does not hold the pull request back in "
 # `cd web`, `cd "$GITHUB_WORKSPACE/web"`: the folder a script's next commands run in.
 CD = re.compile(r"""\bcd +["']?(?:\$\{?GITHUB_WORKSPACE\}?/|\./)?([\w./@-]+)""")
 # `bun run --cwd web`, `npm --prefix web`, `pnpm -C web`: the folder of that one command. git, tar and make take -C too,
@@ -291,6 +295,27 @@ def covers(run: str, cwd: str, runner: str, path: str) -> bool:
                 if word and word != "." and (path == word or path.startswith(word + "/") or _glob_regex(word).match(path)):
                     return True
     return False
+
+
+def not_required(read, lists: list[str], path: str) -> str | None:
+    """What of the test file PATH a list lets be red: the whole file, or the tests it names. A line is `FILE: NAME`, a
+    file, or a folder ending in /, from the list's own FOLDER; then ` # why`."""
+    for listed in lists:
+        folder = listed.rsplit("/", 2)[0] + "/"
+        if not path.startswith(folder):
+            continue
+        rel, names = path[len(folder):], []
+        for line in (read(listed) or "").splitlines():
+            file, _, name = re.split(r"\s# ", line.strip(), maxsplit=1)[0].strip().partition(": ")
+            if not file or file.startswith("#"):
+                continue
+            if name:
+                names += [name] if file == rel else []
+            elif rel == file or (file.endswith("/") and rel.startswith(file)):
+                return f"any of its tests ({listed})"
+        if names:
+            return f"{len(names)} of its tests ({listed}): {'; '.join(names)}"
+    return None
 
 
 @functools.lru_cache(maxsize=1024)
@@ -441,7 +466,9 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             why = next((f"ci/steps.toml: {name} runs it" for name, step in steps.items()
                         if (step.get("tier") != "push" or step.get("land_gate")) and admits(step.get("inputs") or ["**"], path)
                         and covers(str(step.get("run") or ""), "", runner, path)), None)
-        if why:
+        if why and (soft := not_required(read, config.get("not_required", []), path)):
+            r["allowed"][path] = NOT_HELD + soft
+        elif why:
             r["routed"][path] = why
         elif config.get("unrun") and (known := allow_reason(allowed(read(config["unrun"]) or ""), path)) is not None:
             r["allowed"][path] = NOT_RUN + known
@@ -711,6 +738,9 @@ def main(argv: list[str]) -> int:
     for path, why in r["allowed"].items():
         if why.startswith(NOT_RUN):
             print(f"::warning file={path}::{why} ({CONFIG['unrun']})", file=sys.stderr)
+            continue
+        if why.startswith(NOT_HELD):
+            print(f"::warning file={path}::{why}", file=sys.stderr)
             continue
         print(f"changed test file not run here ({CONFIG['allow']}): {path}: {why}", file=sys.stderr)
     for suite, paths in r["suites"].items():
