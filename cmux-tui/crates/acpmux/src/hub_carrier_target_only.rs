@@ -54,3 +54,7 @@ impl HubCarrier {
         self.allowed.held().targets.holds(key)
     }
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "hub_carrier_target_only_tests.rs"]
+pub(crate) mod tests;

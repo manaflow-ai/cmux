@@ -43,3 +43,7 @@ pub(super) async fn reads_allowed_from(hub: &crate::hub::Hub, from: &str) -> boo
     };
     allowed.iter().any(|entry| entry.allows(&sender, own_user.as_deref(), "read"))
 }
+
+#[cfg(test)]
+#[path = "mesh_control_sender_tests.rs"]
+mod tests;

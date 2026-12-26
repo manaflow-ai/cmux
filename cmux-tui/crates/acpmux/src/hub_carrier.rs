@@ -1787,7 +1787,7 @@ mod knocks;
 mod peers;
 use peers::{Asked, PeerKeys};
 #[path = "hub_carrier_target_only.rs"]
-mod target_only;
+pub(crate) mod target_only;
 
 #[path = "hub_carrier_live.rs"]
 mod live;
