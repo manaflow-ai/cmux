@@ -6,8 +6,7 @@
 //! real ranker. So a catalog edit that loses one of these phrases fails here, not in a person's
 //! palette.
 
-#[path = "support/catalog.rs"]
-mod catalog;
+use crate::support_catalog as catalog;
 
 use catalog::{ranked, ranked_rows};
 use cmux_action_catalog::palette;

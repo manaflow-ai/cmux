@@ -213,6 +213,11 @@ export type ModelRouteFeature = Feature & {
   clearCredentials(threadId: string): void;
 };
 
+/** The longest a turn keeps its state in memory. */
+const KEEP_MAX_MS = 24 * 3600_000;
+/** How long a prompt counts as still to begin on a thread at rest. One taken into a running turn never begins its own. */
+const WAITING_MAX_MS = 5 * 60_000;
+
 export function modelRoute(): ModelRouteFeature {
   let ctx!: FeatureCtx;
   let platform: Partial<Record<ModelFamily, Credential>> = {};
@@ -230,6 +235,45 @@ export function modelRoute(): ModelRouteFeature {
   const loginWaiters = new Map<string, Set<() => void>>(); // threadId -> model calls waiting for its login
   const askedAt = new Map<string, number>(); // threadId -> when its login was last asked for on the thread
   const failedAt = new Map<string, number>(); // threadId -> when a turn of it was last ended for want of a login
+
+  // ---------- a login through its turn ----------
+
+  /** threadId -> the hold on this runtime's memory while a turn on the person's own login runs. */
+  const kept = new Map<string, { since: number; release: () => void }>();
+  /**
+   * Keeps the turn's state in memory while a command runs, until the turn ends. Nothing is written. Not for a login
+   * that is also sealed, or that the machine itself holds.
+   */
+  const keep = (threadId: string) => {
+    if (kept.has(threadId) || ownStore?.on || direct.has(threadId) || !own.has(threadId)) return;
+    let release!: () => void;
+    ctx.waitUntil(new Promise<void>((done) => (release = done)));
+    kept.set(threadId, { since: Date.now(), release });
+  };
+  /** threadId -> its prompts whose turn has not begun: on their way, queued, or behind a harness that comes up. */
+  const waiting = new Map<string, { ids: Set<string>; at: number }>();
+  const letGo = (threadId: string) => {
+    kept.get(threadId)?.release();
+    kept.delete(threadId);
+  };
+  /** Lets go of what no turn needs any more. */
+  const letGoOfLeft = (now: number) => {
+    const rests = (t: ThreadInfo) => t.status === "ready" || t.status === "idle";
+    for (const [id, w] of waiting) {
+      const t = ctx.control.getThread(id);
+      if (!t || t.status === "error" || (rests(t) && now - w.at > WAITING_MAX_MS)) waiting.delete(id);
+    }
+    for (const [id, k] of kept) {
+      const t = ctx.control.getThread(id);
+      const m = t?.machineId ? ctx.control.getMachine(t.machineId) : undefined;
+      const until = own.get(id)?.expiresAt ?? Infinity;
+      // A start may be between two machines; a turn is not. A harness that is up with no prompt says no more than that.
+      const starting = t?.status === "starting" && t.marks.session_ready === undefined;
+      const placed = starting || (m && m.state !== "paused" && m.state !== "deleted");
+      const done = t && !waiting.has(id) && (rests(t) || (t.status === "starting" && !starting));
+      if (!t || t.status === "error" || !placed || done || until < now || now - k.since > KEEP_MAX_MS) letGo(id);
+    }
+  };
 
   const mode = () => ctx.env.CLOUD_TS_MODEL_ROUTE ?? "auto";
   const included = () => includedUpstream(ctx.env);
@@ -417,6 +461,7 @@ export function modelRoute(): ModelRouteFeature {
     }
     ctx.sql.run("DELETE FROM model_route_tokens WHERE expires_at < ?", now - 24 * 3600_000);
     for (const id of [...direct]) if (!ctx.control.getThread(id)) unmarkDirect(id);
+    letGoOfLeft(now);
     for (const [id, c] of own)
       if (!ctx.control.getThread(id) || now - c.usedAt > 7 * 24 * 3600_000) {
         own.delete(id);
@@ -446,9 +491,13 @@ export function modelRoute(): ModelRouteFeature {
       markDirect(threadId);
       if (machineId) pushDirect(threadId, machineId);
     }
+    // With a start, whose first turn begins once the harness is up, or sent again under a turn.
+    const status = ctx.control.getThread(threadId)?.status;
+    if (status === "starting" || status === "working" || waiting.has(threadId)) keep(threadId);
     return families;
   };
   const clearCredentials = (threadId: string) => {
+    letGo(threadId);
     own.delete(threadId);
     ownStore?.del(threadId);
     const machineId = ctx.control.getThread(threadId)?.machineId;
@@ -1005,6 +1054,8 @@ export function modelRoute(): ModelRouteFeature {
     shutdown() {
       sweeper?.();
       sweeper = null;
+      for (const id of [...kept.keys()]) letGo(id);
+      waiting.clear();
       own.clear();
       accounts.clear();
       refusedToken.clear();
@@ -1055,6 +1106,22 @@ export function modelRoute(): ModelRouteFeature {
     },
 
     onThreadEvent(thread, e) {
+      const { ev } = e;
+      const status = ev.t === "status" ? ev.status : undefined;
+      if (ev.t === "user") {
+        const w = waiting.get(thread.id) ?? { ids: new Set<string>(), at: 0 };
+        if (ev.id) waiting.set(thread.id, { ids: w.ids.add(ev.id), at: Date.now() });
+        keep(thread.id);
+      } else if (ev.t === "turn_start") {
+        const w = waiting.get(thread.id);
+        if (ev.id) w?.ids.delete(ev.id);
+        if (!ev.id || !w?.ids.size) waiting.delete(thread.id);
+        keep(thread.id);
+      } else if (status === "working") keep(thread.id);
+      else if (status === "error") {
+        waiting.delete(thread.id);
+        letGo(thread.id);
+      } else if ((ev.t === "turn_end" || status === "ready" || status === "idle") && !waiting.has(thread.id)) letGo(thread.id);
       if (!thread.machineId) return;
       if (e.ev.t === "user") active.set(thread.machineId, thread.id);
       renew(thread.machineId);

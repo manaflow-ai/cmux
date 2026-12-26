@@ -1,5 +1,5 @@
 import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine, TermSeq } from "@cloud-ts/protocol";
-import { newId, parse, PROTOCOL_VERSION } from "@cloud-ts/protocol";
+import { newId, parse, speaksProtocol } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
 import { Control, type SentAgain, type Subscriber, type TermAsk, type ControlOpts } from "../../control/src/control.ts";
@@ -160,6 +160,8 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         ...(cfg.signIn ? { signIn: cfg.signIn } : {}),
         ...(cfg.onSentAgain ? { onSentAgain: cfg.onSentAgain } : {}),
         ...(cfg.agentBuild ? { agentBuild: cfg.agentBuild, agentBeside: cfg.agentBeside, onAgent: cfg.onAgent } : {}),
+        // Counted from the platform's log: whom it kept waiting and how long, nobody's name and no machine's.
+        onSpareSilent: (what) => console.log(JSON.stringify({ msg: "cloud.v2.spare_silent", ...what })),
       });
       await this.control.init();
       this.compiled = buildRoutes(this.control, this.control.ctx);
@@ -369,7 +371,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
         if (msg.op === "hello" || msg.op === "warm")
-          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && msg.version === PROTOCOL_VERSION } : {}) } satisfies MachineAtt);
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && speaksProtocol(msg.version) } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
         if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {

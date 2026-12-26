@@ -11646,7 +11646,7 @@
       ],
       "cli" : "offered",
       "cli_name" : "app-pane open",
-      "context_menu" : "undeclared",
+      "context_menu" : "pointerMenuTrim",
       "context_menus" : [
 
       ],

@@ -1,7 +1,7 @@
 //! Property tests for RFD 0170 phase 0: identity, permission intersection, deduplication and
 //! delivery states, plus stable refs and links.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

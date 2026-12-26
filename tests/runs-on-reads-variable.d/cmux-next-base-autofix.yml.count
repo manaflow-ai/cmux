@@ -1,0 +1,3 @@
+# cargo-repairs: its kept cargo target (about 40 GiB) lives on a Blacksmith sticky disk, so it takes the size-matched label
+# (vars.CI_OVERFLOW_LINUX_L) whether the overflow switch is on or not. On an owned runner it builds cold every time.
+1
