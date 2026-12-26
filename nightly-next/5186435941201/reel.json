@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "build": "5186435941201",
+  "notes": "notes/5186435941201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89316,
+      "title": "chief-vm exec exits with its command's own code",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89318,
+      "title": "base autofix: one failed repair no longer holds back the others",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88827,
+      "title": "ci: the batch's daemon tests get a large leg of their own",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88688,
+      "title": "Updater tests: InstalledBuildWatchTests names its frontmost app",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89225,
+      "title": "cloud-ts: terminal output on a lost connection is sent again",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88788,
+      "title": "tests: the sidebar's drop is counted after the held drag's frames",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88974,
+      "title": "live-sync: keep a save made while a round is under way",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88974/hv-1f0198afed5a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89293,
+      "title": "perf(cmux-mobile-workspaces-list): 20x steady diff, 11x reorder/natural_cmp, 5x store prepare & zero-alloc log replay",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89062,
+      "title": "cmux-tui: hand-written routes: count requests, not labels, and list what came in meanwhile",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89312,
+      "title": "Prod log reader: how long a finished Cloud v2 agent install took",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89180,
+      "title": "ci: feat's workflow twins name main's runners",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89304,
+      "title": "An automation step reports its command's own exit code",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 88834,
+      "title": "Sidebar hover card: tall details stay inside the window on a Mac without a display",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/88834/hv-4e77f92c083b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89176,
+      "title": "ci: the clippy job's three test steps share one build",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
