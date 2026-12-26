@@ -191,3 +191,19 @@ test("a logged prompt whose harness fails before turn_start still reports the fa
   c.event(6, { t: "status", status: "idle" });
   expect(await within(ended)).toBe("failed: harness failed");
 }, 20_000);
+
+test("an earlier cancellation seen after resume cannot finish a queued prompt", async () => {
+  const c = await chat("cancel-before", 2, "working", () => c.snapshot("working", []));
+  await c.open("resume");
+  const ended = c.ask();
+  await until(() => c.prompts.length === 1);
+  c.event(3, { t: "user", text: "again", id: "p1" });
+  c.event(4, { t: "queue", items: [{ id: "p1", text: "again" }] });
+  c.event(5, { t: "turn_end", stop: "cancelled" });
+  c.event(6, { t: "status", status: "idle" });
+  c.event(7, { t: "turn_start", id: "p1" });
+  c.event(8, { t: "text", text: "second" });
+  c.event(9, { t: "turn_end", stop: "end_turn" });
+  expect(await within(ended)).toBe("end_turn");
+  expect(c.said.join("")).toBe("second");
+}, 20_000);
