@@ -48,3 +48,7 @@ pub(in crate::cli) fn no_cloud_start_here(mut error: Value) -> Value {
 pub(in crate::cli) fn lists_signed_in(listed: &Value) -> bool {
     listed.pointer("/account/signed_in") != Some(&Value::Bool(false))
 }
+
+#[cfg(test)]
+#[path = "sign_in_tests.rs"]
+mod tests;
