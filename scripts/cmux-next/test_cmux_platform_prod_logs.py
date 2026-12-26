@@ -1763,6 +1763,14 @@ class CountTests(unittest.TestCase):
                          [(False, 2, 139), (True, 1, 61)])
         self.assertNotIn(VM, json.dumps(rows))
 
+    def test_a_hub_call_that_is_tried_again_is_told_from_one_that_failed(self):
+        failed = {"msg": "mesh.hub.unavailable", "kind": "code_updated", "type": "error"}
+        lines = [event({**failed, "retried": True}), event({**failed, "retried": True}), event(failed)]
+        for i, e in enumerate(lines):
+            e["$metadata"]["id"] = f"e{i}"
+        _, rows = logs.count_totals({"mesh.hub.unavailable": (lines, 1, 0)}, 1)
+        self.assertEqual(sorted((r.get("retried", False), r["n"]) for r in rows), [(False, 1), (True, 2)])
+
     def test_a_wake_a_restart_cut_off_is_read_by_state_and_age(self):
         self.assertEqual(logs.window_needle(["cv2.wake.left"]), "cv2.wake.left")
         self.assertTrue(logs.count_needle_ok("cv2.wake.left"))
