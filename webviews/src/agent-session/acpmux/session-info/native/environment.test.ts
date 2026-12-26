@@ -104,6 +104,41 @@ test("the machine row names the machine and says This Mac or Cloud at its end", 
   expect(onCloud?.trailing).toBe(translate("composer.cloud"));
 });
 
+test("Claude Code's resumable session id is shown only for Claude and copies its exact value", async () => {
+  const copied: string[] = [];
+  const actions = new NativeInfoActions();
+  const id = "claude-transcript-123";
+  const section = environmentSection(
+    {
+      summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo", family: "claude", agentSessionId: id },
+      onCopyText: (text) => copied.push(text),
+    },
+    actions,
+    translate,
+  )!;
+  const row = section.rows.find((candidate) => candidate.id === "claude-session-id");
+  expect(row).toMatchObject({
+    detail: id,
+    help: id,
+    title: translate("sessionInfo.environment.claudeSessionId"),
+  });
+  expect(row?.action).toBeDefined();
+  actions.run(row!.action!);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(copied).toEqual([id]);
+
+  const codex = environmentSection(
+    {
+      summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo", family: "codex", agentSessionId: id },
+      onCopyText: (text) => copied.push(text),
+    },
+    new NativeInfoActions(),
+    translate,
+  )!;
+  expect(codex.rows.some((candidate) => candidate.id === "claude-session-id")).toBe(false);
+});
+
 test("a move under way still shows its line with Cancel while the row offers no move", () => {
   const moving = rows({ cloud: cloud({ move: MOVES.moving }) }).find((row) => row.id === "place-move");
   expect(moving?.buttons?.map((button) => button.label)).toEqual([translate("place.move.cancel")]);

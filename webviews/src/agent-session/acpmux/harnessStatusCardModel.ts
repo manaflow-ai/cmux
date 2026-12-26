@@ -7,6 +7,12 @@ export function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+/** Only the Claude family reports a Claude Code transcript ID. Named harnesses inherit their family. */
+export function claudeTranscriptId(summary: AcpmuxSnapshot["summary"]): string | undefined {
+  if ((summary?.family ?? summary?.harness) !== "claude") return undefined;
+  return text(summary?.agentSessionId);
+}
+
 export function info(summary: Summary): Record<string, unknown> {
   return summary.agentInfo && typeof summary.agentInfo === "object" && !Array.isArray(summary.agentInfo)
     ? summary.agentInfo
