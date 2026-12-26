@@ -41,6 +41,10 @@ import Testing
         guard let layer else { return [] }
         return [layer] + (layer.sublayers ?? []).flatMap { layers(under: $0) }
     }
+    /// Draws every node under `view`: a window that is not on screen lays its views out and never draws them.
+    private static func draw(_ view: NSView) {
+        for node in all(in: view).compactMap({ $0 as? AppSceneNodeNSView }) { node.updateLayer() }
+    }
     private static func keys(_ layer: CALayer?) -> [String] { layer?.animationKeys() ?? [] }
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 
@@ -239,6 +243,7 @@ import Testing
         let (window, root) = Self.host(model)
         defer { window.contentView = nil; window.close() }
         let ring = try #require(Self.node("ring", in: root))
+        Self.draw(root)
         let shape = try #require(Self.layers(under: ring.layer).compactMap { $0 as? CAShapeLayer }.first { $0.path != nil })
         #expect(shape.strokeEnd == 0.25)
         #expect(shape.strokeStart == 0)
@@ -299,6 +304,7 @@ import Testing
         #expect(layer.shadowOffset == .zero)
         #expect(!layer.masksToBounds, "a glow is not clipped by the rounded corners")
         let orb = try #require(Self.node("orb", in: root))
+        Self.draw(root)
         let orbFill = try #require(Self.layers(under: orb.layer).compactMap { $0 as? CAGradientLayer }.first)
         #expect(orbFill.mask is CAShapeLayer, "a shape's gradient shows through its outline")
         #expect(Self.layers(under: orb.layer).contains { $0.shadowRadius == 6 && $0.shadowOpacity == 1 })
