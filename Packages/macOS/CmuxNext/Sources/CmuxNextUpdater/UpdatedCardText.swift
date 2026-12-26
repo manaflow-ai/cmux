@@ -67,7 +67,7 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
         shortVersion = Self.cardVersion(highlights.version)
         shortFromVersion = fromVersion.map(Self.cardVersion)
-        let nightly = Self.nightlyVersionRegex?.firstMatch(in: highlights.version, range: NSRange(highlights.version.startIndex..., in: highlights.version)) != nil
+        let nightly = Self.isNightlyVersion(highlights.version)
         name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
         headline = background
             ? UpdaterStrings.format("updater.updatedCard.updatedBehind", "Updated to %@ in the background", name)
@@ -95,16 +95,7 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         versionLine = highlights.date.map { UpdaterStrings.versionFrom(highlights.version, $0) } ?? highlights.version
     }
 
-    private static let nightlyVersionRegex = try? NSRegularExpression(pattern: #"^[^-]+-nightly\.\d+$"#)
-    private static let nightlySuffixRegex = try? NSRegularExpression(pattern: #"-nightly\.(\d+)$"#)
 
-    /// "1.0.0-nightly.3845050428001" reads "nightly 3845050"; any other version reads as itself.
-    public static func cardVersion(_ version: String) -> String {
-        guard let match = Self.nightlySuffixRegex?.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
-              let range = Range(match.range, in: version) else { return version }
-        let suffix = version[range].dropFirst("-nightly.".count)
-        return "nightly \(suffix.prefix(7))"
-    }
 
     /// The language the span's notes are read in (the React card's `strings.language`): the person's
     /// first preferred language, as ``UpdateHighlights`` resolves the host's items.
@@ -173,33 +164,7 @@ nonisolated extension UpdatedCardText {
             .map(\.build)
     }
 
-    /// Orders release versions as the page's `compareVersions` does (store.ts): the dotted numbers first, then a
-    /// prerelease before its release ("2.0.0-nightly.9" < "2.0.0"), its parts numerically when both are numbers.
-    static func compare(_ a: String, _ b: String) -> Int {
-        func split(_ v: String) -> (core: [Int], pre: String?) {
-            let dash = v.firstIndex(of: "-")
-            let core = v[..<(dash ?? v.endIndex)].split(separator: ".", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
-            return (core, dash.map { String(v[v.index(after: $0)...]) })
-        }
-        let x = split(a), y = split(b)
-        for i in 0..<max(x.core.count, y.core.count) {
-            let l = i < x.core.count ? x.core[i] : 0, r = i < y.core.count ? y.core[i] : 0
-            if l != r { return l < r ? -1 : 1 }
-        }
-        guard x.pre != y.pre else { return 0 }
-        guard let xp = x.pre else { return 1 }
-        guard let yp = y.pre else { return -1 }
-        let px = xp.split(separator: ".", omittingEmptySubsequences: false), py = yp.split(separator: ".", omittingEmptySubsequences: false)
-        for i in 0..<max(px.count, py.count) {
-            guard i < px.count else { return -1 }
-            guard i < py.count else { return 1 }
-            let (s, t) = (px[i], py[i])
-            if s == t { continue }
-            if let n = Double(s), let m = Double(t) { return n < m ? -1 : 1 }
-            return s < t ? -1 : 1
-        }
-        return 0
-    }
+
 
     private static func category(of group: String?) -> UpdateHighlights.Category {
         switch group {

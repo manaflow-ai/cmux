@@ -85,7 +85,13 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
 
     /// Non-empty lines of a description, markup and list markers removed.
     static func lines(_ description: String?) -> [String] {
-        guard let description else { return [] }
+        guard let description, !description.isEmpty else { return [] }
+        if let fast = description.utf8.withContiguousStorageIfAvailable({ Self.linesFast($0) }) {
+            if let fast { return fast }
+        } else {
+            let bytes = Array(description.utf8)
+            if let fast = bytes.withUnsafeBufferPointer({ Self.linesFast($0) }) { return fast }
+        }
         let withNewlines = lineBreakTagRegex?.stringByReplacingMatches(
             in: description, range: NSRange(description.startIndex..., in: description), withTemplate: "\n") ?? description
         let plain = htmlTagRegex?.stringByReplacingMatches(
@@ -93,6 +99,127 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
         return plain.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: listMarkerCharacters) }
             .filter { !$0.isEmpty }
+    }
+
+    /// Single-pass UTF-8 HTML break/tag stripper and two-stage line trimmer.
+    /// Returns `nil` to fall back to ICU regexes only on nested `<` inside a tag or non-ASCII whitespace/newlines.
+    private static func linesFast(_ bytes: UnsafeBufferPointer<UInt8>) -> [String]? {
+        let n = bytes.count
+        var hasLT = false
+        for i in 0..<n {
+            let b = bytes[i]
+            if b == 0x3C { hasLT = true }
+            else if b >= 0x80 {
+                // Allow UTF-8 bullet '•' (E2 80 A2); fall back on other non-ASCII bytes that could be Unicode whitespace/newline.
+                if b == 0xE2 && i + 2 < n && bytes[i + 1] == 0x80 && bytes[i + 2] == 0xA2 { continue }
+                if b == 0x80 || b == 0xA2 { continue }
+                // Non-ASCII bytes inside normal text (like curly quotes or emoji) are fine as long as
+                // they are not Unicode whitespace/newline (C2 85, C2 A0, E1 9A 80, E2 80 80..8A/A8/A9/AF, E2 81 9F, E3 80 80).
+                if b == 0xC2 || b == 0xE1 || b == 0xE2 || b == 0xE3 { return nil }
+            }
+        }
+        if !hasLT {
+            return splitAndTrimLines(bytes)
+        }
+        var stripped: [UInt8] = []
+        stripped.reserveCapacity(n)
+        var i = 0
+        while i < n {
+            let b = bytes[i]
+            if b != 0x3C {
+                stripped.append(b)
+                i += 1
+                continue
+            }
+            // Check </p> or </li>
+            if i + 3 < n && bytes[i + 1] == 0x2F && bytes[i + 2] == 0x70 && bytes[i + 3] == 0x3E {
+                stripped.append(0x0A)
+                i += 4
+                continue
+            }
+            if i + 4 < n && bytes[i + 1] == 0x2F && bytes[i + 2] == 0x6C && bytes[i + 3] == 0x69 && bytes[i + 4] == 0x3E {
+                stripped.append(0x0A)
+                i += 5
+                continue
+            }
+            // Check <br\s*/?>
+            if i + 3 < n && bytes[i + 1] == 0x62 && bytes[i + 2] == 0x72 {
+                var k = i + 3
+                while k < n {
+                    let c = bytes[k]
+                    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0B || c == 0x0C { k += 1 }
+                    else { break }
+                }
+                if k < n && bytes[k] == 0x2F { k += 1 }
+                if k < n && bytes[k] == 0x3E {
+                    stripped.append(0x0A)
+                    i = k + 1
+                    continue
+                }
+            }
+            // General <[^>]+> tag: find next '>'
+            var close = i + 1
+            var nestedLT = false
+            while close < n && bytes[close] != 0x3E {
+                if bytes[close] == 0x3C { nestedLT = true }
+                close += 1
+            }
+            if close < n {
+                if close == i + 1 {
+                    // Empty "<>" is not matched by <[^>]+>
+                    stripped.append(0x3C)
+                    stripped.append(0x3E)
+                    i = close + 1
+                } else if nestedLT {
+                    return nil
+                } else {
+                    i = close + 1
+                }
+            } else {
+                stripped.append(0x3C)
+                i += 1
+            }
+        }
+        return stripped.withUnsafeBufferPointer { splitAndTrimLines($0) }
+    }
+
+    private static func splitAndTrimLines(_ bytes: UnsafeBufferPointer<UInt8>) -> [String] {
+        let n = bytes.count
+        var out: [String] = []
+        var lineStart = 0
+        var idx = 0
+        while idx <= n {
+            let isEnd = idx == n
+            let isNL = !isEnd && (bytes[idx] == 0x0A || bytes[idx] == 0x0D || bytes[idx] == 0x0B || bytes[idx] == 0x0C)
+            if isEnd || isNL {
+                if idx > lineStart {
+                    var s = lineStart
+                    var e = idx
+                    // Stage 1: trim ASCII .whitespaces (' ', '\t')
+                    while s < e && (bytes[s] == 0x20 || bytes[s] == 0x09) { s += 1 }
+                    while e > s && (bytes[e - 1] == 0x20 || bytes[e - 1] == 0x09) { e -= 1 }
+                    // Stage 2: trim listMarkerCharacters ('-', '*', ' ', '•' = E2 80 A2)
+                    while s < e {
+                        let c = bytes[s]
+                        if c == 0x2D || c == 0x2A || c == 0x20 { s += 1 }
+                        else if c == 0xE2 && s + 2 < e && bytes[s + 1] == 0x80 && bytes[s + 2] == 0xA2 { s += 3 }
+                        else { break }
+                    }
+                    while e > s {
+                        let c = bytes[e - 1]
+                        if c == 0x2D || c == 0x2A || c == 0x20 { e -= 1 }
+                        else if c == 0xA2 && e >= s + 3 && bytes[e - 3] == 0xE2 && bytes[e - 2] == 0x80 { e -= 3 }
+                        else { break }
+                    }
+                    if s < e, let base = bytes.baseAddress {
+                        out.append(String(decoding: UnsafeBufferPointer(start: base.advanced(by: s), count: e - s), as: UTF8.self))
+                    }
+                }
+                lineStart = idx + 1
+            }
+            idx += 1
+        }
+        return out
     }
 
     static func groupTitle(_ group: String) -> String {
@@ -104,14 +231,7 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
     }
 
     /// "2026-10-10" as a date.
-    private static let makeDayFormatter: @Sendable () -> DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd"; return f
-    }
-
     static func day(_ text: String) -> Date? {
-        let dict = Thread.current.threadDictionary, key = "cmux.UpdateChangelog.day"
-        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeDayFormatter(); dict[key] = f; return f }()
-        return formatter.date(from: text)
+        UpdaterCivilTime.parseUTCDay(text)
     }
 }
