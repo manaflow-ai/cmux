@@ -1,5 +1,13 @@
 #![cfg(acpmux_tests_cli)]
 #[test]
+fn a_no_wait_send_without_a_timeout_is_bounded() {
+    assert_eq!(super::send_deadline_secs(None, true), Some(super::NO_WAIT_HANDOFF_SECS));
+    assert_eq!(super::send_deadline_secs(Some(5), true), Some(5));
+    assert_eq!(super::send_deadline_secs(Some(9), false), Some(9));
+    assert_eq!(super::send_deadline_secs(None, false), None);
+}
+
+#[test]
 fn a_named_start_on_another_machine_keeps_its_name_when_taken() {
     // `--machine HOST` and `--machine auto` keep a taken name, suffixed, never the agent's.
     assert!(super::keeps_name_suffixed(false, Some("far-host"), false));
