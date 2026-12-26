@@ -192,8 +192,10 @@ struct MacScreenAppKitViewTests {
         host.appearance = NSAppearance(named: .darkAqua)
         let button = MacScreenButton("Start cmux on Office", role: .primary, compact: true) {}
         button.isEnabled = enabled
+        // Its own frame: outside a window no layout pass gives the button a size.
+        button.translatesAutoresizingMaskIntoConstraints = true
+        button.frame = NSRect(origin: .zero, size: button.intrinsicContentSize)
         host.addSubview(button)
-        host.layoutSubtreeIfNeeded()
         let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
         button.cacheDisplay(in: button.bounds, to: rep)
         func brightness(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 0 }
