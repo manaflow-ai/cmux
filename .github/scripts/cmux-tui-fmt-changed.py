@@ -68,20 +68,32 @@ def git(repo: Path, *args: str) -> str:
 def it_test_files(repo: Path, package: str) -> list[str]:
     """The tests/*.rs files of PACKAGE when they are modules of its one `it` test binary (tests/it/main.rs,
     #56677): a generated list reaches them, which cargo fmt cannot follow, so they are named to rustfmt."""
-    tests = repo / package / "tests"
-    if not (tests / "it" / "main.rs").is_file():
+    tests = os.path.join(str(repo), package, "tests")
+    if not os.path.isfile(os.path.join(tests, "it", "main.rs")):
         return []
-    return [str(path) for path in sorted(tests.glob("*.rs"))]
+    try:
+        with os.scandir(tests) as it:
+            return sorted(entry.path for entry in it if entry.name.endswith(".rs"))
+    except OSError:
+        return []
 
 
 def packages(repo: Path) -> set[str]:
     """Tracked package directories (a Cargo.toml with a [package] table) under cmux-tui/."""
     found = set()
+    repo_str = str(repo)
     for path in git(repo, "ls-files", "-z", "--", ROOT).split("\0"):
-        if PurePosixPath(path).name != "Cargo.toml" or path.startswith(VENDOR) or not (repo / path).is_file():
+        if not (path.endswith("/Cargo.toml") or path == "Cargo.toml") or path.startswith(VENDOR):
             continue
-        if any(line.strip() == "[package]" for line in (repo / path).read_text(encoding="utf-8").splitlines()):
-            found.add(str(PurePosixPath(path).parent))
+        try:
+            with open(os.path.join(repo_str, path), "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        if b"[package]" not in raw:
+            continue
+        if any(line.strip() == b"[package]" for line in raw.splitlines()):
+            found.add(path[:-11] if len(path) > 10 else ".")
     return found
 
 
@@ -101,17 +113,29 @@ def manifest_dirs(repo: Path, base: str) -> set[str]:
     """Directories with a Cargo.toml at `base` or tracked now: a deleted package's files stop there."""
     listed = git(repo, "ls-tree", "-r", "-z", "--name-only", base, "--", ROOT).split("\0")
     listed += git(repo, "ls-files", "-z", "--", ROOT).split("\0")
-    return {str(PurePosixPath(path).parent) for path in listed if PurePosixPath(path).name == "Cargo.toml"}
+    return {path[:-11] if len(path) > 10 else "." for path in listed
+            if path.endswith("/Cargo.toml") or path == "Cargo.toml"}
 
 
 def touched(paths: list[str], known: set[str], boundaries: set[str]) -> set[str]:
     """The current packages owning changed Rust sources or manifests (the nearest Cargo.toml up)."""
     owners = set()
     for path in paths:
-        pure = PurePosixPath(path)
-        if path.startswith(VENDOR) or (pure.suffix != ".rs" and pure.name != "Cargo.toml"):
+        if path.startswith(VENDOR):
             continue
-        owner = next((str(parent) for parent in pure.parents if str(parent) in boundaries), None)
+        if not ((path.endswith(".rs") and path != ".rs" and not path.endswith("/.rs"))
+                or path.endswith("/Cargo.toml") or path == "Cargo.toml"):
+            continue
+        idx = path.rfind("/")
+        owner = None
+        while True:
+            parent = path[:idx] if idx != -1 else "."
+            if parent in boundaries:
+                owner = parent
+                break
+            if idx == -1:
+                break
+            idx = parent.rfind("/")
         if owner in known:
             owners.add(owner)
     return owners

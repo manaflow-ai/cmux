@@ -70,7 +70,8 @@ beforeAll(async () => {
     port,
     dataDir: `${root}/two`,
     quiet: true,
-    vars: { CLOUD_TS_POOL: "sm:0", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0", CLOUD_TS_PUBLIC_WS: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}/v1/machine` },
+    // A client that leaves here leaves for good: its terminals do not wait for it, which would keep the object in memory.
+    vars: { CLOUD_TS_TERM_HOLD_MS: "0", CLOUD_TS_POOL: "sm:0", CLOUD_TS_WARM: "echo:0", CLOUD_TS_IDLE_PAUSE_MS: "0", CLOUD_TS_PUBLIC_WS: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}/v1/machine` },
     machineEnv: { CLOUD_TS_DIAL_LATE_MS: "400", CLOUD_TS_HELLO_WAIT_MS: "500", ECHO_TOKEN_MS: "20", ECHO_SETTINGS: "1" },
   });
 }, 180_000);

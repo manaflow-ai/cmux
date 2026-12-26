@@ -161,6 +161,15 @@ PULL_REQUEST_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         }),
         "a pull request of plan docs no Swift target names starts no run (tests/test_ci_docs_only_prs.py)",
     ),
+    "cmux-vm.yml": (
+        "paths",
+        frozenset({
+            "scripts/cmux-next/cloud-journey-ci.sh", "scripts/cmux-next/cloud-journey-proof-record.sh",
+            "scripts/cmux-next/cloud-journey.ts",
+        }),
+        "the push deploys production, and the Cloud journey's own scripts change nothing the Worker serves; a pull "
+        "request that edits them still runs the workflow's checks",
+    ),
 }
 
 FILTERS = ("paths", "paths-ignore")
