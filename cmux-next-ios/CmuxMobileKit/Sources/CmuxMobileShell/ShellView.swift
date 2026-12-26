@@ -363,7 +363,13 @@ private struct LinkSettingsObserver: ViewModifier {
             .onChange(of: blockUDPPreference) { _, _ in
                 shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { old, phase in
+                // On the way back in, before the first active frame: the links return now, and what
+                // notifications showed meanwhile goes under the kept transcript.
+                if old == .background, phase != .background {
+                    ChiefBackgroundSync.shared.appReturns()
+                    shell.live?.willEnterForeground()
+                }
                 if phase == .active {
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.
@@ -382,6 +388,7 @@ private struct LinkSettingsObserver: ViewModifier {
                 // The notification preview shows these chats' last messages.
                 if phase == .background {
                     shell.live?.background()
+                    ChiefBackgroundSync.shared.appLeft()
                     Task { await PushSnapshots().save() }
                     // The Share extension's list of chats and terminals, for a share from another app.
                     ShareSnapshots.save(shell: shell)

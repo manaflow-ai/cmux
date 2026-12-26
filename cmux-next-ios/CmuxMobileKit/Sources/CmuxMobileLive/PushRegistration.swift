@@ -36,6 +36,9 @@ public final class PushRegistration {
     /// A cold background reply has no shell, and must never overwrite the
     /// Worker's saved muted-Mac or previews-off choices with defaults.
     private var preferences: Preferences?
+    /// iOS shows none of this phone's notifications (turned off in iOS Settings): only Chief's
+    /// messages are asked for, whose pushes wake the app to read them.
+    private var wakesOnly = false
     /// What the service last accepted, so a repeat sends nothing.
     private var sent: String?
     private var serverStateUncertain = false
@@ -63,8 +66,10 @@ public final class PushRegistration {
         let environment: String
         let topic: String
         let preferences: Preferences
+        /// iOS shows none of its notifications: a Chief push only wakes the app.
+        var wakesOnly = false
 
-        var key: String { [deviceID, token, environment, preferences.key].joined(separator: "|") }
+        var key: String { [deviceID, token, environment, preferences.key, wakesOnly ? "w" : "-"].joined(separator: "|") }
     }
 
     init(topic: String? = Bundle.main.bundleIdentifier,
@@ -72,7 +77,7 @@ public final class PushRegistration {
              try await registration.api.putPush(deviceID: registration.deviceID, token: registration.token,
                                                 environment: registration.environment, topic: registration.topic,
                                                 kinds: registration.preferences.kinds, mutedMacs: registration.preferences.mutedMacs,
-                                                previews: registration.preferences.previews)
+                                                previews: registration.preferences.previews, wakesOnly: registration.wakesOnly)
          },
          delete: @escaping @MainActor (LiveAPI, String) async throws -> Void = { api, deviceID in
              try await api.deletePush(deviceID: deviceID)
@@ -98,6 +103,15 @@ public final class PushRegistration {
 
     public func setPreferences(_ preferences: Preferences) {
         self.preferences = preferences
+        sync()
+    }
+
+    /// Whether iOS shows what this phone is pushed (Settings → Devices).
+    public var showsNotifications: Bool { !wakesOnly }
+
+    public func setWakesOnly(_ on: Bool) {
+        guard wakesOnly != on else { return }
+        wakesOnly = on
         sync()
     }
 
@@ -160,15 +174,16 @@ public final class PushRegistration {
         // The token and API can arrive during a notification's headless
         // background launch. Its server row already has the user's saved
         // preferences; wait for the foreground Settings owner before PUT.
-        guard let api, let deviceID, let token, let topic, let preferences else {
+        guard let api, let deviceID, let token, let topic, var preferences else {
             // Which part the PUT still waits for: the next failure says it (never the token itself).
             let missing = [api == nil ? "service" : nil, deviceID == nil ? "device id" : nil, token == nil ? "APNs token" : nil,
                            topic == nil ? "topic" : nil, preferences == nil ? "preferences" : nil].compactMap { $0 }
             log.info("push registration waits for: \(missing.joined(separator: ", "), privacy: .public)")
             return
         }
+        if wakesOnly { preferences.kinds.removeAll { $0 != "chief" } }
         let registration = Registration(api: api, deviceID: deviceID, token: token, environment: Self.environment,
-                                        topic: topic, preferences: preferences)
+                                        topic: topic, preferences: preferences, wakesOnly: wakesOnly)
         // A write in flight may replace `sent` on the server. Keep the latest
         // desired value even when it matches the previously accepted value.
         if task != nil {

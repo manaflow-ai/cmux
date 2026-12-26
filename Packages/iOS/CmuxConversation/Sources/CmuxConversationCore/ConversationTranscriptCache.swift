@@ -416,6 +416,17 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         }
     }
 
+    /// ``flush()`` for a caller that must not block: returns once every waiting write is on disk
+    /// (a background wake, before iOS suspends the app again).
+    public func flushed() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                for slot in pending.withLock({ Array($0.keys) }) { write(slot) }
+                continuation.resume()
+            }
+        }
+    }
+
     // MARK: Queue
 
     /// Runs `body` on the queue against `scope`'s database; throws `CancellationError` when the

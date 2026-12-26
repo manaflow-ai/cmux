@@ -719,6 +719,8 @@ public struct RootView: View {
         // The incident watch follows the app in front from UIKit, starting with its state now.
         coordinator.followApplicationState()
         PushReplies.shared.attach(live: coordinator)
+        // What Chief's notifications said since the app last ran, under the kept transcript.
+        ChiefBackgroundSync.shared.showNotified()
         // Before the session ends: stop pushes to this phone. The Macs keep
         // their approval of it (verify/persistence.md).
         auth.willSignOut = AccountSignOut().willSignOut { [weak coordinator] in

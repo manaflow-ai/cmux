@@ -899,10 +899,12 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       }
       if (b.previews !== undefined && b.previews !== null && typeof b.previews !== "boolean") throw new HttpError(400, "bad_request", "previews must be true or false")
       const previews = b.previews !== false
+      if (b.wakesOnly !== undefined && b.wakesOnly !== null && typeof b.wakesOnly !== "boolean") throw new HttpError(400, "bad_request", "wakesOnly must be true or false")
+      const wakesOnly = b.wakesOnly === true
       const r = await withStore(env, ctx, (s) =>
-        s.setPush({ deviceId, space, ownerUserId: me, token, environment: b.environment as "sandbox" | "production", topic: b.topic as string, kinds, mutedMacs, previews })
+        s.setPush({ deviceId, space, ownerUserId: me, token, environment: b.environment as "sandbox" | "production", topic: b.topic as string, kinds, mutedMacs, previews, wakesOnly })
       )
-      return json({ push: { environment: r.environment, topic: r.topic, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, updatedAt: r.updatedAt } })
+      return json({ push: { environment: r.environment, topic: r.topic, kinds: r.kinds, mutedMacs: r.mutedMacs, previews: r.previews, wakesOnly: r.wakesOnly ?? false, updatedAt: r.updatedAt } })
     }
     if (sub === "fcm" && (method === "PUT" || method === "DELETE")) {
       const device = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))

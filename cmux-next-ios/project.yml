@@ -444,7 +444,7 @@ targets:
           plutil -replace NSMicrophoneUsageDescription -string "Record audio messages for Chief and your agents." "$plist"
           plutil -replace NSSpeechRecognitionUsageDescription -string "Turn your voice notes for Chief into text on this device. Audio is not sent for recognition." "$plist"
           # The Action Button Chief call keeps recording while the phone is locked.
-          plutil -replace UIBackgroundModes -json '["audio"]' "$plist"
+          plutil -replace UIBackgroundModes -json '["audio","fetch","remote-notification"]' "$plist"
     info:
       path: App/Info.plist
       properties:
@@ -513,6 +513,10 @@ targets:
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
         # audio here: Release builds link no recording or speech API (I56). DEV builds get them
         # from the "Voice purpose strings" phase below.
+        # Chief's new messages are read while the app is away (ChiefBackgroundSync): a push for
+        # each reply wakes it, and an app refresh task is the backup.
+        UIBackgroundModes: [fetch, remote-notification]
+        BGTaskSchedulerPermittedIdentifiers: [dev.cmux.mobile.chief-refresh]
         NSFaceIDUsageDescription: Unlock cmux with Face ID when Require Face ID is on.
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen:

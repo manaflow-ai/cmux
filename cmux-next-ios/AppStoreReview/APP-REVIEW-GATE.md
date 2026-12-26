@@ -107,7 +107,7 @@ APP"):
 | `entitlement.unknown` | 2.5.1 | a shipping entitlement the gate cannot tie to an API (`ENTITLEMENT_APIS`; signing's own keys aside): map it to the API that uses it, or drop it |
 | `privacy.purpose-string-unused` | 5.1.1 | an `NS…UsageDescription` no code a shipping build compiles asks for (`PURPOSE_STRING_APIS`; the microphone and speech keys of a built app follow its binaries): App Review looks for the feature each prompt names |
 | `privacy.purpose-string-unknown` | 5.1.1 | an `NS…UsageDescription` the gate cannot tie to an API: map it, or remove it |
-| `background.unused-mode` | 2.5.4 | a `UIBackgroundModes` value no code a shipping build compiles uses for its purpose, from project.yml or a built app's Info.plist (only DEV builds declare `audio`, in project.yml's "Voice purpose strings" phase) |
+| `background.unused-mode` | 2.5.4 | a `UIBackgroundModes` value no code a shipping build compiles uses for its purpose, from project.yml or a built app's Info.plist (every build declares `fetch` and `remote-notification`, for Chief's messages: ChiefBackgroundSync; only DEV builds add `audio`, in project.yml's "Voice purpose strings" phase) |
 | `api.uiwebview` | 2.5.1 | UIWebView in a linked source or the binary (ITMS-90809) |
 | `ats.exception` (warning) | 2.5.1 | an App Transport Security exception that needs a written reason |
 | `privacy.policy-in-app` | 5.1.1(i) | no linked source opens the listing's privacy policy URL |

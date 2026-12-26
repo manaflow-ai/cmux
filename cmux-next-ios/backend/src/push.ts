@@ -501,6 +501,12 @@ export type MobilePayload = { v: 2; mac: string; macName: string; kind: PushKind
   >
 >
 
+/**
+ * A Chief message wakes the app beside showing its alert: the phone reads the messages before it is opened.
+ * Only Chief's: each wake costs the phone a link, and iOS holds an app that wakes often back.
+ */
+const wakesApp = (e: NotifyEvent): { "content-available"?: 1 } => (e.kind === "chief" ? { "content-available": 1 } : {})
+
 const build = (e: NotifyEvent, previews: boolean): { aps: Record<string, unknown> & { alert: { title: string; subtitle?: string; body: string }; "thread-id": string; category: string }; cmuxMobile: MobilePayload } => {
   const ask = e.kind === "question" || e.kind === "permission"
   const thread = threadId(e)
@@ -510,6 +516,7 @@ const build = (e: NotifyEvent, previews: boolean): { aps: Record<string, unknown
       alert: alert(e, previews),
       sound: "default",
       "mutable-content": 1,
+      ...wakesApp(e),
       "thread-id": thread,
       category: category(e),
       "target-content-id": thread,
@@ -622,22 +629,37 @@ export const wantedKinds = (regs: ReadonlyArray<Pick<PushRegistration, "kinds" |
 /** Interactive requests expire in one day, informational notifications in one hour. */
 export const pushLifetimeSeconds = (kind: PushKind): number => kind === "question" || kind === "permission" ? 86400 : 3600
 
+/**
+ * A phone registered `wakesOnly` shows no notifications (the person turned them off): a Chief push only wakes its
+ * app. APNs wakes an app without an alert for a background push only (its own type, priority 5, no alert or sound).
+ */
+export const onlyWakes = (target: Pick<PushRegistration, "wakesOnly">, kind: PushKind): boolean =>
+  kind === "chief" && target.wakesOnly === true
+
+/** The background push: what names the message, none of its text. */
+export const wakePayload = (e: NotifyEvent) => ({
+  aps: { "content-available": 1 as const },
+  cmuxMobile: { v: 2 as const, mac: e.macId, kind: e.kind, eventId: e.eventId }
+})
+
 export const apnsRequest = (target: PushRegistration, e: NotifyEvent, token: string, now: number): Request => {
+  const wakes = onlyWakes(target, e.kind)
   const host = target.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
   return new Request(`https://${host}/3/device/${target.token}`, {
     method: "POST",
     headers: {
       authorization: `bearer ${token}`,
       "apns-topic": target.topic,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
+      "apns-push-type": wakes ? "background" : "alert",
+      "apns-priority": wakes ? "5" : "10",
       // An ask matters for a day; a finished turn or a terminal notification for an hour.
       "apns-expiration": String(Math.floor(now / 1000) + pushLifetimeSeconds(e.kind)),
       "apns-collapse-id": collapseId(e),
       "content-type": "application/json"
     },
     body: JSON.stringify(
-      sealedFor(e, target) ? sealedPayload(e, sealedFor(e, target)!, { previews: target.previews }) : apnsPayload(e, { previews: target.previews })
+      wakes ? wakePayload(e)
+      : sealedFor(e, target) ? sealedPayload(e, sealedFor(e, target)!, { previews: target.previews }) : apnsPayload(e, { previews: target.previews })
     )
   })
 }
@@ -657,6 +679,7 @@ export const sealedPayload = (e: NotifyEvent, sealed: SealedBox, opts: { preview
       alert: { title: "cmux", body: `New notification from ${e.macName}` },
       sound: "default",
       "mutable-content": 1 as const,
+      ...wakesApp(e),
       "thread-id": thread,
       // No buttons until the extension opened it and set the real category (security review H1).
       category: "CMUX_MOBILE_SEALED",
