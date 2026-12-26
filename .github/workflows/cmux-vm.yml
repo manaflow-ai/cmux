@@ -204,13 +204,13 @@ on:
         description: tail-production and tail-staging only, minutes to stream the Worker's events (at most 25)
         type: string
         default: "10"
-      # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
-      # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
       older_reason:
-        description: deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
+        description: deploy-staging and deploy-production only, why this commit may replace a serving commit that is newer, unrelated or unreadable (written to the log)
         required: false
         type: string
         default: ""
+      # image-roll-settle dispatches these: a rollback whose production deploy was not verified is deployed
+      # again (auto-roll.ts ROLLBACK_DEPLOYS bounds it), and this run's settle checks it the same way.
       image_rollback:
         description: deploy-production only, set by image-roll-settle; the auto-rolled image a rollback took out
         type: string
@@ -722,6 +722,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-staging --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version"
+      # As in deploy-production: an older run can reach this point after a newer one has deployed.
+      - name: Stop if staging serves a newer commit
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          URL: ${{ vars.CMUX_VM_STAGING_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OLDER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.older_reason || '' }}
+        run: |
+          base="${URL:-https://vm-staging.cmux.dev}"
+          bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-staging --serving-url "${base%/}/healthz" \
+            --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON"
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'
