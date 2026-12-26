@@ -24,7 +24,8 @@ compresses DAYS days into minutes; each simulated day is:
     wall clock (the bench before cmux#64135's follow-up: a day lasted seconds and the timer never came due);
   - the acpmux idle timer fast-forwarded (ACPMUX_IDLE_CHILD_SECS, default 2 min in the product), and its
     chat eviction too (ACPMUX_EVICT_IDLE_SECS, default 10 min in the product; --evict-idle-secs=0 is off);
-then it waits for the idle agents to hibernate and samples an idle window.
+then it waits for the idle agents to hibernate, pauses the chats acpmux keeps awake past its idle timer (INFINITE-KEPT,
+Run.rest_chats) and samples an idle window.
 
 Each sample is per process role (acpmux, agent-host, agent, acpmux-child, cmux-tui, terminal-host, holder,
 shell, other): count, threads, RSS, PSS, CPU seconds and context-switch wakeups over the idle window, open
@@ -140,7 +141,8 @@ def sample_proc(pid):
             for line in rollup.splitlines():
                 if line.startswith(b"Pss:"):
                     out["pss"] = int(line.split()[1]) * 1024
-                    break
+                elif line.startswith((b"Pss_Anon:", b"Private_Dirty:", b"Swap:")):
+                    out[line.split(b":")[0].decode().lower()] = int(line.split()[1]) * 1024
             fd_count = 0
             with os.scandir(f"/proc/{pid}/fd") as it:
                 for _ in it:
@@ -544,6 +546,13 @@ def idle_window(top, seconds, disks):
                     wakes[key] = wakes.get(key, 0) + 1
                     if w.group(4):
                         asked.add(w.group(4))
+    parts = {}
+    for s in after.values():
+        p = parts.setdefault(s["role"], {"n": 0, "pss": 0, "pss_anon": 0, "private_dirty": 0, "swap": 0})
+        p["n"] += 1
+        for k in ("pss", "pss_anon", "private_dirty", "swap"):
+            p[k] += round((s.get(k) or 0) / 1048576, 3)
+    print("SELF-PARTS " + json.dumps(parts), flush=True)
     roles = {}
     for pid, s in after.items():
         r = roles.setdefault(s["role"], {"count": 0, "threads": 0, "rss": 0, "pss": 0, "fds": 0, "cpu_s": 0.0,
@@ -722,6 +731,10 @@ class Acp(Lines):
 # ------------------------------------------------------------------ one count
 
 
+# acpmux's SLOW_RESUME_THRESHOLD_MS (hub/idle_governor.rs). A prompt that wakes a chat takes at least as long as the wake.
+SLOW_WAKE_S = 2.0
+
+
 class Run:
     def __init__(self, args, count):
         self.args, self.count = args, count
@@ -736,6 +749,9 @@ class Run:
         self.tui_sock = os.path.join(self.root, "t.sock")
         self.procs = []
         self.errors = {}
+        self.prompt_s = {}  # each chat's slowest prompt since the last rest_chats
+        self.kept = {"paused": 0, "slow_wake": 0, "refused": 0}
+        self.sessions, self.drawn = [], []
         self.stop_working = threading.Event()
 
     def error(self, what, exc):
@@ -925,6 +941,15 @@ class Run:
                     lines += [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in f if "hibernated:" in line]
             except OSError:
                 pass
+        woke = []
+        for name in ("acpmux.out", "acpmux.log"):
+            try:
+                with open(os.path.join(self.root, name), errors="replace") as f:
+                    woke += [int(m.group(1)) for line in f
+                             if "woke" in line and (m := re.search(r"took_ms=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", line)))]
+            except OSError:
+                pass
+        print("SELF-WAKES " + json.dumps({"n": len(woke), "over_2s": sum(w >= 2000 for w in woke), "ms": sorted(woke)}), flush=True)
         if not lines:
             return
         exits = sorted(int(m.group(1)) for line in lines if (m := re.search(r"exit_ms=(\d+)", line)))
@@ -945,8 +970,38 @@ class Run:
         made = acp.call("session/new", {"cwd": self.root, "mcpServers": [],
                                         "_meta": {"acpmux": {"name": f"infinite {index}"}}})
         sid = made["sessionId"]
-        acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": self.turn_text(index, 0)}]})
+        self.prompt(acp, sid, self.turn_text(index, 0))
         return sid
+
+    def prompt(self, acp, sid, text):
+        """One prompt and its answer, timed: rest_chats tells a chat whose agent was slow to wake from one that was not."""
+        began = time.monotonic()
+        acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]})
+        self.prompt_s[sid] = max(self.prompt_s.get(sid, 0.0), time.monotonic() - began)
+
+    def rest_chats(self):
+        """Pauses (`_acpmux/pause`, the idle pass's own hibernation) every chat that still has an agent once the idle
+        timer is over, but the drawn ones. acpmux keeps a chat whose last wake took 2 s awake for 10 minutes more
+        (hub/idle_governor.rs, cmux#86435), and on a loaded runner most wakes take that long: one build read 1.24 MB an
+        item with 1 live agent and its twin 6.50 with 18 (base leg of 2026-12-26). An item here is a hibernated chat.
+        With idle hibernation off (--idle-child-secs=0) the chats are meant to stay awake: none is paused.
+        How many were kept is told apart (INFINITE-KEPT): `slow_wake` is that rule, any more is an agent the idle
+        timer missed, and `refused` one that was still at work."""
+        kept = {"paused": 0, "slow_wake": 0, "refused": 0}
+        chats = [sid for sid in self.sessions if sid and sid not in self.drawn] if self.args.idle_child_secs else []
+        if chats:
+            acp = Acp(self.acp_sock, timeout=120)
+            for sid in chats:
+                try:
+                    if acp.call("_acpmux/pause", {"sessionId": sid}).get("paused"):
+                        kept["paused"] += 1
+                        kept["slow_wake"] += self.prompt_s.get(sid, 0.0) >= SLOW_WAKE_S
+                except (OSError, RuntimeError, ValueError) as exc:
+                    kept["refused"] += 1
+                    self.error("pause", exc)
+            acp.close()
+        self.prompt_s = {}
+        self.kept = kept
 
     def turn_text(self, index, turn):
         # The stand-in agent echoes the prompt: TURN_BYTES of text each way, what a turn adds to the log.
@@ -1139,7 +1194,7 @@ class Run:
         while not self.stop_working.is_set():
             turn += 1
             try:
-                acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "slow" if turn % 4 == 0 else self.turn_text(index, turn)}]})
+                self.prompt(acp, sid, "slow" if turn % 4 == 0 else self.turn_text(index, turn))
             except (OSError, RuntimeError, ValueError) as exc:
                 self.error("working turn", exc)
                 time.sleep(1)  # bench: a failed turn waits before the next
@@ -1179,7 +1234,7 @@ class Run:
             if step < a.revisits and self.idle:
                 sid = rnd.choice(self.idle)
                 try:
-                    acp.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": self.turn_text(step, number)}]})
+                    self.prompt(acp, sid, self.turn_text(step, number))
                     self.turns += 1
                 except (OSError, RuntimeError, ValueError) as exc:
                     self.error("revisit turn", exc)
@@ -1262,13 +1317,14 @@ def mb_per_h_rows(n, samples):
 CPU_FLOOR_PCT, WAKEUPS_FLOOR = 0.1, 1.0
 
 
-def settle(args, top):
+def settle(args, top, rest=lambda: None):
     # Past the (fast-forwarded) idle and reap timers, so idle agents have hibernated and closed terminals ended.
     # --free-idle-seconds: past two freeing periods too (the daemon judges a terminal first seen at a pass one
     # period after it started tracking), so the timer has parked every idle shell before the sample.
     freeing = 2 * args.free_idle_seconds + 1 if args.free_idle_seconds else 0
     # sleep-ok: the product's own timers have to run out; nothing can make them fire sooner
     time.sleep(max(args.idle_child_secs, args.reap_grace_secs, freeing))
+    rest()  # Run.rest_chats: the chats acpmux keeps awake longer than that
     # Then their work: the trees' processes per role (the hibernated agents gone, the reaped terminals' shells gone)
     # hold for --settle s. Bounded: past 6x --settle (at least 30 s) the window is sampled as it is, and logged.
     roles = lambda: sorted((s["role"], s["cmd"]) for s in snapshot(top).values())
@@ -1376,10 +1432,10 @@ def run_count(args, count):
                          "working": len(run.working), "drawn": len(run.drawn), "idle": len(run.idle),
                          "chat_tabs": len(run.chat_tabs), "browser_tabs": len(run.browser_tabs),
                          "workspaces": len(run.workspaces)}
-        settle(args, run.top)
+        settle(args, run.top, run.rest_chats)
         run.report_freed()
         day0 = idle_window(run.top, args.window, run.disks)
-        day0["day"] = 0
+        day0.update(day=0, kept=run.kept)
         result["samples"].append(day0)
         log(f"N={count} opened in {result['open_seconds']} s {json.dumps(result['mix'])}: {json.dumps(day0['total'])}")
         if 0 in args.dhat_mark_days:
@@ -1388,10 +1444,10 @@ def run_count(args, count):
             t0 = time.monotonic()
             turns = run.day(number)
             spent = round(time.monotonic() - t0, 1)
-            settle(args, run.top)
+            settle(args, run.top, run.rest_chats)
             run.report_freed()
             s = idle_window(run.top, args.window, run.disks)
-            s.update(day=number, turns=turns, seconds=spent, freeing_clock_s=run.clock_advanced)
+            s.update(day=number, turns=turns, seconds=spent, freeing_clock_s=run.clock_advanced, kept=run.kept)
             result["samples"].append(s)
             log(f"N={count} day {number} ({spent} s, {turns} turns): {json.dumps(s['total'])}")
             if number in args.dhat_mark_days:
@@ -1434,6 +1490,7 @@ def report(results):
             print(f"INFINITE-DAY {n} day={s['day']} mb={t_['pss_mb']} cpu={t_['cpu_pct']} wk={t_['wakeups_per_s']} "
                   f"procs={t_['procs']} thr={t_.get('threads')} fds={t_['fds']} disk={json.dumps(s['disk'])} "
                   f"settle={s.get('settle')!r}", flush=True)
+            print(f"INFINITE-KEPT {n} day={s['day']} {json.dumps(s.get('kept'))}", flush=True)
             print(f"INFINITE-COMMITS {n} day={s['day']} per_s={round(sum(s.get('commits', {}).values()) / max(1, s.get('window', 1)), 2)} "
                   f"by_thread={json.dumps(dict(sorted(s.get('commits', {}).items(), key=lambda kv: -kv[1])[:12]))}", flush=True)
             print(f"INFINITE-SYNCER {n} day={s['day']} states={len(s.get('syncer', {}))} "
