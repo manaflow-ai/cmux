@@ -123,7 +123,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "cloud.team.reassign",
         group: GROUP,
-        title: t("ActionCatalog", "action.cloud.team.reassign", "Reassign to…"),
+        title: t("ActionCatalog", "action.cloud.team.reassign", "Reassign To…"),
         description: Some("Moves a team Cloud session (--session, else the targeted or focused one) to another member's assigned work (--to USER, a member's user id from cloud team-members or a row's owner). Its owner (who pays for the machine) does not change; followers keep following, and the previous assignee follows it. Only its assignee, its owner or a team admin may; a turn that is running goes on. Returns session. Errors: cloud_session.not_yours, cloud_session.assignee_not_member (a guest or someone outside the team), cloud_session.not_found, auth.forbidden, cloud.signed_out, cloud.unreachable."),
         keywords: &["reassign", "assign", "hand off", "handoff", "transfer", "teammate", "team", "cloud"],
         category: "cloud",
