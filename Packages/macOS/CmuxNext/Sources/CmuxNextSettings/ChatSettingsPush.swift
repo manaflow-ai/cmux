@@ -75,23 +75,22 @@ public final class ChatSettingsPush {
               FileManager.default.fileExists(atPath: socket) else { return }
         let current = AgentActivityLineConnection(path: socket)
         connection = current
-        current.start(send: desired.request, onLine: { [weak self] line in
-            Task { @MainActor in self?.received(line, from: current, value: desired) }
-        }, onClose: { [weak self] in
-            Task { @MainActor in
-                guard let self, self.connection === current else { return }
-                self.connection = nil
-                let refused = self.refused
-                self.refused = false
-                if self.desired != desired {
-                    self.send()
-                } else if refused {
-                    self.sendAgainLater()
-                }
-                // A restarted daemon replaces its socket. Its vnode event retries the latest
-                // settings; a settings change also triggers a new attempt. A daemon that takes
-                // the listener over keeps the socket file, so only `sendAgainLater` reaches it.
+        // The answer and the close arrive in one main-actor drain, in that order.
+        current.start(send: desired.request, decode: Self.answer, onDrain: { [weak self] drain in
+            guard let self else { return }
+            for answer in drain.values { self.received(answer, from: current, value: desired) }
+            guard drain.closed, self.connection === current else { return }
+            self.connection = nil
+            let refused = self.refused
+            self.refused = false
+            if self.desired != desired {
+                self.send()
+            } else if refused {
+                self.sendAgainLater()
             }
+            // A restarted daemon replaces its socket. Its vnode event retries the latest
+            // settings; a settings change also triggers a new attempt. A daemon that takes
+            // the listener over keeps the socket file, so only `sendAgainLater` reaches it.
         })
     }
 
@@ -107,8 +106,14 @@ public final class ChatSettingsPush {
         }
     }
 
-    private func received(_ line: Data, from current: AgentActivityLineConnection, value: ChatSettings) {
-        guard connection === current, let message = try? JSONValue.parse(line), message["id"]?.doubleValue == 2 else { return }
+    /// The answer to the push, read on the connection's queue; nil for every other line.
+    private nonisolated static func answer(_ line: Data) -> JSONValue? {
+        guard let message = try? JSONValue.parse(line), message["id"]?.doubleValue == 2 else { return nil }
+        return message
+    }
+
+    private func received(_ message: JSONValue, from current: AgentActivityLineConnection, value: ChatSettings) {
+        guard connection === current else { return }
         if message["error"]?["data"]?["reason"]?.stringValue == "daemon.restarting" {
             // It closes this connection as it stops.
             refused = true

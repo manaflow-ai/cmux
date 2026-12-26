@@ -212,9 +212,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserTabService+Emulation.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChatSettingsPush.swift": {
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChiefMove/ChiefMoveHandlers.swift": {
   "synchronous file write or file-system change": 2
  },
