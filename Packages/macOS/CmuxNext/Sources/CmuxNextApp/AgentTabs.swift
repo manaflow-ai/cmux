@@ -652,6 +652,10 @@ final class AgentTabStore {
     /// runs, so a page made under a provisional id keeps working under the store's.
     func wire(_ model: AgentPaneModel, key provisional: String, machine: String? = nil) {
         let scoped = AgentTabKey(machine: machine ?? tabKey(provisional).machine, key: provisional)
+        model.cloudPolicyAllows = { [weak self] in
+            guard let self else { return false }
+            return !(self.actionRegistry?.disabledFeatures.contains(.cloud) ?? false)
+        }
         model.onSessionChange = { [weak self] session in
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
