@@ -56,7 +56,7 @@ PATH=/opt/homebrew/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$dir/job-started.sh
 EOF
 if [ ! -f .runner ]; then
-  ./config.sh --unattended --url "https://github.com/${REPO}" --token "$TOKEN" \
+  ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" ./config.sh --unattended --url "https://github.com/${REPO}" \
     --name "$NAME" --labels "$LABELS" --no-default-labels --work _work --replace
 fi
 

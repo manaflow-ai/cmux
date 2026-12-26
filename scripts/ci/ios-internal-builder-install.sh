@@ -52,7 +52,7 @@ ACTIONS_RUNNER_HOOK_JOB_STARTED=$dir/job-started.sh
 CNX_BUILDS_ROOT=$HOME/cnx-ios-builds
 EOF
 if [ ! -f .runner ]; then
-  ./config.sh --unattended --url "https://github.com/${REPO}" --token "$TOKEN" \
+  ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" ./config.sh --unattended --url "https://github.com/${REPO}" \
     --name "$NAME" --labels "$LABELS" --no-default-labels --work _work --replace
 fi
 
