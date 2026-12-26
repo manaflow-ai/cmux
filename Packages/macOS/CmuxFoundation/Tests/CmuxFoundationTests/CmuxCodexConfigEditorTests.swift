@@ -51,6 +51,47 @@ struct CmuxCodexConfigEditorTests {
         #expect(reinstalled.content == crlfConfig)
     }
 
+    @Test("Loose hook trust cleanup preserves standalone comments", arguments: [true, false])
+    func looseHookTrustCleanupPreservesComments(reinstall: Bool) {
+        let roleBlock = """
+         # CONFIG START
+        [agents.example]
+        description = "Example"
+        # CONFIG END
+        """
+        let unrelatedTrust = """
+        [hooks.state."other-hook"]
+        trusted_hash = "sha256:other"
+        """
+        let ownedHeader = """
+        [hooks.state."/tmp/cmux-hooks:pre_tool_use:0:0"]
+        """
+        let installedFeatures = "[features]\n\(Self.featureBegin)\nhooks = true\n\(Self.featureEnd)\n\n"
+        let config = (reinstall ? "" : installedFeatures) + [
+            ownedHeader,
+            "# Keep this comment too",
+            "trusted_hash = \"sha256:stale\" # Remove this inline comment",
+            "notes = \"\"\"",
+            "# This is value content",
+            "\"\"\"",
+            roleBlock,
+            unrelatedTrust,
+        ].joined(separator: "\n") + "\n"
+
+        let result = reinstall
+            ? editor.installingHooks(in: config, trustEntries: Self.trustEntries).content
+            : editor.uninstallingHooks(from: config, removingHookTrustEntries: Self.trustEntries)
+
+        #expect(result.contains("# Keep this comment too\n" + roleBlock))
+        #expect(result.contains(unrelatedTrust))
+        #expect(!result.contains("sha256:stale"))
+        #expect(!result.contains("# Remove this inline comment"))
+        #expect(!result.contains("# This is value content"))
+        #expect(Self.occurrences(of: ownedHeader, in: result) == (reinstall ? 1 : 0))
+        #expect(result.contains("sha256:test-hook") == reinstall)
+        #expect(result.contains("[features]") == reinstall)
+    }
+
     @Test("Uninstall removes the hooks feature setting and its markers")
     func uninstallRemovesFeaturesHooksSetting() {
         let installed = editor.installingHooks(
