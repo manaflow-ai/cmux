@@ -154,7 +154,7 @@ pub(super) fn suspect_after_from_env() -> Option<Duration> {
 }
 
 impl ClientConnection {
-    fn last_action_at(&self) -> Instant {
+    pub(super) fn last_action_at(&self) -> Instant {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
