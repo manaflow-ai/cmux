@@ -2132,6 +2132,7 @@ dependencies = [
  "cmux-config",
  "cmux-embed",
  "cmux-file-lock",
+ "cmux-process",
  "cmux-theme-tokens",
  "fs4",
  "serde",
