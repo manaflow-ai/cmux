@@ -508,6 +508,20 @@ jobs:
           MINT: ${{ steps.read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      # A pool token is already part of the way through its hour when this job takes it, and the wait below is up to
+      # 45 minutes: the lookup turns to this one, made now, only when the pool token answers 401. So the reads stay
+      # on the pool, and the App's own budget pays only after an expiry.
+      - name: Mint a spare read token for the wait
+        id: read-token-spare
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next') && steps.read-token-pool.outputs.token != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-actions: read
+
       # The first admission read uses github.token and fails open. Recheck with the token this
       # job already minted before starting another 45-minute lookup. Only an older carrier counts,
       # so simultaneous candidates cannot all defer to one another. Unknown still takes the fallback.
@@ -533,6 +547,7 @@ jobs:
         timeout-minutes: 50
         env:
           GH_TOKEN: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.read-token-spare.outputs.token }}
           SKIP_REASON: ${{ format('{0}', vars.CMUX_NEXT_BASE_EXPORTS_REUSE) == '0' && 'vars.CMUX_NEXT_BASE_EXPORTS_REUSE is 0' || '' }}
           # Whether pushes leave the generated files to the base tier run (cmux-next-base-tier-kick.yml):
           # then the pack comes from that run, up to 15 minutes after the landing plus its own run.

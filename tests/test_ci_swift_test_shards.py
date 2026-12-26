@@ -75,15 +75,31 @@ class Plan(unittest.TestCase):
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
         cloud = [s for s in plan
                  if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
-        self.assertEqual(len(cloud), 2)
         family = shards.suite_counts(PACKAGE / "Tests" / "CmuxNextAppTests")
-        self.assertEqual(sum(s["tests"] for s in cloud), sum(n for name, n in family.items() if name.startswith("Cloud")))
+        cloud_tests = sum(n for name, n in family.items() if name.startswith("Cloud"))
+        expected_shards = max(1, (cloud_tests + shards.MIN_SHARD_TESTS - 1) // shards.MIN_SHARD_TESTS)
+        self.assertEqual(len(cloud), expected_shards)
+        self.assertEqual(sum(s["tests"] for s in cloud), cloud_tests)
         self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
         for suite in ("CloudCodexDeviceRecoveryTests", "CloudWorkerMachineFilesTests", "CloudStartSessionTests"):
             with self.subTest(suite=suite):
                 self.assertEqual(len(matching(plan, f"CmuxNextAppTests.{suite}/aTest()")), 1)
         self.assertEqual(len(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")), 1)
         self.assertTrue(set(s["name"] for s in cloud).isdisjoint(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")))
+        self.assertEqual([s["skip"] for s in cloud], [[] for _ in cloud])
+
+    def test_large_cloud_family_splits_across_own_shards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Package.swift").write_text('.testTarget(name: "CmuxNextAppTests")')
+            (root / "Tests" / "CmuxNextAppTests").mkdir(parents=True)
+            (root / "Tests" / "CmuxNextAppTests" / "CloudBigTests.swift").write_text(
+                "".join(f"struct Cloud{c}Tests {{\n" + "    @Test func a() {}\n" * 40 + "}\n" for c in "ABCDE")
+                + "struct ClipboardTests {\n    @Test func a() {}\n}\n")
+            plan = shards.plan(root / "Tests", root / "Package.swift", "all", 4, measured={})
+        cloud = [s for s in plan if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
+        self.assertEqual(len(cloud), 2)
+        self.assertEqual(sum(s["tests"] for s in cloud), 200)
         self.assertEqual([s["skip"] for s in cloud], [[], []])
 
     def test_shards_are_balanced_and_the_largest_runs_first(self) -> None:

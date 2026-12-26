@@ -576,7 +576,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextFloatingTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextDesign",
                 "CmuxNextFloating",
+                "CmuxNextTestSupport",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -763,6 +765,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextDesignTokens",
                 "CmuxNextDictation",
+                "CmuxNextHomeEngine",
                 "CmuxNextPages",
                 "CmuxNextPagesTestSupport",
                 "CmuxNextRemoteFetch",
@@ -1343,6 +1346,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextFirstPartyPages",
+                "CmuxNextFocus",
                 "CmuxNextHistoryPages",
                 "CmuxNextPages",
                 "CmuxNextPagesTestSupport",
@@ -1956,7 +1960,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAppsTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
+                "CmuxNextAgentPane",
                 "CmuxNextApps",
+                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
@@ -2084,7 +2090,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextRemoteViewTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextRemoteView",
+                "CmuxNextRemoteViewSessions",
                 "CmuxNextTestSupport",
+                .product(name: "CmuxVNC", package: "CmuxVNC"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2097,8 +2105,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextComputerUse",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
+                "CmuxNextDaemonService",
                 "CmuxNextDesign",
                 "CmuxNextDevices",
+                "CmuxNextFocusUI",
                 "CmuxNextMacScreen",
                 "CmuxNextRemoteView",
                 "CmuxNextSettings",
@@ -2351,9 +2361,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCloud",
                 "CmuxNextCloudUI",
+                "CmuxNextCompat",
+                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextFeedClient",
                 "CmuxNextPages",
+                "CmuxNextRemote",
                 "CmuxNextSettings",
                 "CmuxNextTestSupport",
             ],
@@ -3182,6 +3195,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextBridgeTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextAgentLanes",
+                "CmuxNextAppCore",
                 "CmuxNextBridge",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -3226,13 +3241,16 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAgentPane",
                 "CmuxNextApps",
                 "CmuxNextBridge",
+                "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextHome",
+                "CmuxNextPages",
                 "CmuxNextPalette",
                 "CmuxNextSettings",
                 "CmuxNextSidebar",
                 "CmuxNextTestSupport",
+                "CmuxNextUpdater",
                 "CmuxNextWakeups",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
                 .product(name: "MessagesLabSidebar", package: "CmuxMessagesLab"),
@@ -3248,6 +3266,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
+                "CmuxNextDaemonRecovery",
                 "CmuxNextDaemonService",
                 "CmuxNextLayout",
                 "CmuxNextWakeups",
@@ -3262,6 +3281,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextAgentIntegrations",
                 "CmuxNextBrowserImport",
+                "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextOnboarding",
@@ -3275,11 +3295,14 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAccountsTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAccounts",
+                "CmuxNextActions",
                 "CmuxNextAgentPane",
+                "CmuxNextAppCore",
                 "CmuxNextBrowser",
                 "CmuxNextCloud",
                 "CmuxNextCodeRouter",
                 "CmuxNextDesign",
+                "CmuxNextHomeEngine",
                 "CmuxNextHomeModel",
                 "CmuxNextOnboarding",
                 "CmuxNextPages",
@@ -3304,6 +3327,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextAppCore",
                 "CmuxNextBridge",
                 "CmuxNextDaemon",
+                "CmuxNextLayout",
+                "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3366,6 +3391,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextFocus",
                 "CmuxNextFocusUI",
+                "CmuxNextTestSupport",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3399,8 +3425,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextNotificationsTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextDaemon",
+                "CmuxNextDesign",
                 "CmuxNextNotifications",
                 "CmuxNextSettings",
+                "CmuxNextTestSupport",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3411,7 +3439,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextRemoteLocalhostTests",
-            dependencies: ["CmuxNextRemoteLocalhost"],
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextDaemon",
+                "CmuxNextRemoteLocalhost",
+                "CmuxNextRemoteLocalhostService",
+            ],
             swiftSettings: uiSwiftSettings
         ),
         .testTarget(
@@ -3465,6 +3497,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextBookmarksTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextBookmarks",
+                "CmuxNextBrowser",
                 "CmuxNextPages",
                 "CmuxNextSettings",
                 "CmuxNextTestSupport",
@@ -3476,14 +3509,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
+                "CmuxNextBridge",
                 "CmuxNextBrowser",
                 "CmuxNextDaemonService",
                 "CmuxNextDesign",
+                "CmuxNextDesignTestSupport",
                 "CmuxNextDesignTokens",
                 "CmuxNextFavicons",
                 "CmuxNextHome",
                 "CmuxNextIcons",
                 "CmuxNextLayout",
+                "CmuxNextPages",
                 "CmuxNextPalette",
                 "CmuxNextResources",
                 "CmuxNextSettings",
@@ -3493,6 +3529,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTestSupport",
                 "CmuxNextUpdatedCard",
                 "CmuxNextUpdater",
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3548,9 +3585,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextHomeEngine",
                 "CmuxNextLayout",
                 "CmuxNextScreenshots",
+                "CmuxNextServer",
                 "CmuxNextSettings",
                 "CmuxNextSignposts",
                 "CmuxNextTerminal",
+                "CmuxNextTerminalGeometry",
                 "CmuxNextTestSupport",
                 "CmuxNextWakeupsTestSupport",
                 .product(name: "CmuxTheme", package: "CmuxTheme"),
@@ -3583,6 +3622,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextHomeEngineUITests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCloud",
+                "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextHome",
