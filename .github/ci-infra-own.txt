@@ -1,0 +1,6 @@
+# The scripts/ci files whose copy is this branch's own, one path relative to scripts/ci a line.
+# A fleet step lays the shared CI scripts (ci-infra/stable, which follows feat-cmux-next) over the checkout; the files
+# named here keep this branch's copy.
+
+# Lists main's packages and still runs the Bonsplit tests, which the shared copy no longer has.
+package-test-lane.sh
