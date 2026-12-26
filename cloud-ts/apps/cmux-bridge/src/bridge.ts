@@ -1185,15 +1185,13 @@ export class Bridge {
         await delivered;
         turn.pendingUpdates = [];
         const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
-        turn.asking = false;
-        if (!turn.steered) turn.promptId = promptId;
-        turn.sent = true;
-        if (s.turn === turn) {
-          this.flushUpdates(s, turn, promptId);
-          this.settle(s);
-        }
+        if (!promptId) throw new Error("Cloud did not identify the prompt");
+        if (s.turn === turn) this.acknowledge(s, turn, promptId);
       }
     } catch (e) {
+      // Without an id only a full load can replay the prompts and their replies together.
+      turn.pendingUpdates = undefined;
+      if (turn.timer) clearTimeout(turn.timer);
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
         // The chat's machine was deleted: the chat's answer, in Cloud's words, and the turn ends (the
         // thread's own `error` event may have said it and ended the turn already).
@@ -1205,7 +1203,6 @@ export class Bridge {
         }
         return done;
       }
-      this.flushUpdates(s, turn);
       s.turn = undefined;
       s.stage = undefined;
       const refusal = this.refusalOf(e);
@@ -1220,7 +1217,10 @@ export class Bridge {
         this.endTurn(s, "end_turn");
         return done;
       }
-      throw new RpcError(-32603, this.failure(e));
+      s.steers.clear();
+      const error = new RpcError(-32603, this.failure(e));
+      for (const rider of turn.riders) rider.reject(error);
+      throw error;
     }
     return done.finally(() => {
       if (turn.timer) clearTimeout(turn.timer);
@@ -1260,7 +1260,7 @@ export class Bridge {
     turn.cancelled = true;
     if (s.threadId) void this.client.cancel(s.threadId).catch(() => {});
     // A machine that never answers the cancel must not keep the chat "working" for good.
-    turn.timer = setTimeout(() => this.endTurn(s, "cancelled"), this.o.cancelGraceMs ?? 5000);
+    turn.timer ??= setTimeout(() => this.endTurn(s, "cancelled"), this.o.cancelGraceMs ?? 5000);
   }
 
   /** Whose turn the log's prompts, starts and ends are, also where they come as history. */
@@ -1360,7 +1360,12 @@ export class Bridge {
   private endTurn(s: Session, stop: string) {
     const turn = s.turn;
     if (!turn) return;
-    this.flushUpdates(s, turn);
+    // Stop can finish on the socket before the POST identifies our echo.
+    // Keep the transcript together until the request returns or fails.
+    if (turn.pendingUpdates) {
+      turn.stop ??= stop;
+      return;
+    }
     s.turn = undefined;
     s.steers.clear();
     if (turn.timer) clearTimeout(turn.timer);
@@ -1576,13 +1581,17 @@ export class Bridge {
     }
   }
 
-  private flushUpdates(s: Session, turn: Turn, promptId?: string) {
+  private acknowledge(s: Session, turn: Turn, promptId: string) {
+    turn.asking = false;
+    if (!turn.steered) turn.promptId = promptId;
+    turn.sent = true;
     const pending = turn.pendingUpdates;
     turn.pendingUpdates = undefined;
-    // Without an acknowledgement, only a fresh load can safely replay ambiguous user messages.
     for (const { update, userId } of pending ?? []) {
-      if (!userId || (promptId && promptId !== userId)) this.peer.notify("session/update", { sessionId: s.id, update });
+      if (userId !== promptId) this.peer.notify("session/update", { sessionId: s.id, update });
     }
+    if (turn.stop !== undefined) this.endTurn(s, turn.stop);
+    else this.settle(s);
   }
 
   private update(s: Session, update: Json, userId?: string) {
@@ -1739,6 +1748,7 @@ export class Bridge {
           if (!live) this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
           else if (s.turn && !s.turn.gone) {
             s.turn.gone = true;
+            s.turn.pendingUpdates = undefined;
             this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
             this.endTurn(s, "end_turn");
           }

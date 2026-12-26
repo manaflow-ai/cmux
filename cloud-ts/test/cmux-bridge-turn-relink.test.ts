@@ -46,8 +46,9 @@ beforeAll(async () => {
   ({ proc, peer } = await launch("state", (text) => { said += text; }));
 }, 60_000);
 
-async function launch(state: string, onText?: (text: string) => void) {
+async function launch(state: string, onText?: (text: string) => void, onQuestion?: () => void) {
   const users: string[] = [];
+  let idle = 0;
   let transcript = "";
   let reply = "";
   const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts")], {
@@ -72,8 +73,9 @@ async function launch(state: string, onText?: (text: string) => void) {
     proc.stdin.flush();
   });
   peer.onNotify = (method, params) => {
-    const u = (params as { update?: { sessionUpdate: string; content?: { text?: string } } }).update;
+    const u = params.update as { sessionUpdate: string; content?: { text?: string }; _meta?: { "cmux.cloud"?: { status?: string } } } | undefined;
     if (method !== "session/update") return;
+    if (u?.sessionUpdate === "session_info_update" && u._meta?.["cmux.cloud"]?.status === "idle") idle++;
     if (u?.sessionUpdate === "user_message_chunk") {
       users.push(u.content?.text ?? "");
       transcript += `[user:${u.content?.text}]`;
@@ -90,8 +92,13 @@ async function launch(state: string, onText?: (text: string) => void) {
     const reader = proc.stdout.getReader();
     for (let r = await reader.read(); !r.done; r = await reader.read()) peer.feed(dec.decode(r.value, { stream: true }));
   })();
-  await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-  return { proc, peer, users, reply: () => reply, transcript: () => transcript };
+  if (onQuestion) peer.onRequest = (name) => {
+    if (name !== "elicitation/create") throw new Error(name);
+    onQuestion();
+    return new Promise(() => {});
+  };
+  await peer.request("initialize", { protocolVersion: 1, clientCapabilities: onQuestion ? { elicitation: {} } : {} });
+  return { proc, peer, users, idle: () => idle, reply: () => reply, transcript: () => transcript };
 }
 afterAll(() => {
   proc.kill();
@@ -364,6 +371,80 @@ for (const reconnect of [false, true]) {
     } finally {
       both.resolve();
       if (deaf) cut();
+      a.proc.kill();
+      b.proc.kill();
+    }
+  }, 60_000);
+}
+
+for (const outcome of ["delayed", "lost", "delayed past reload"]) {
+  test(`two local stores, Stop before acknowledgement (${outcome})`, async () => {
+    const lost = outcome === "lost";
+    const reloadFirst = outcome === "delayed past reload";
+    const sessionId = `cv2_${crypto.randomUUID()}`;
+    const other = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+    const { id } = await other.createThread({ clientRef: sessionId, agent: "echo" });
+    await until("ready", () => app.control.getThread(id)?.marks.session_ready !== undefined);
+    const args = { sessionId, cwd: "/tmp", mcpServers: [] };
+    const arrived = Promise.withResolvers<void>();
+    const start = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<void>();
+    const a = await launch("sender-" + sessionId, undefined, asked.resolve);
+    const b = await launch("peer-" + sessionId, undefined, () => {});
+    const mine = "Ask question: local";
+    const history = `[user:peer]echo: peer[user:${mine}]`;
+    const send = (p: RpcPeer, text: string) => p.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const ids: string[] = [];
+    try {
+      await Promise.all([a.peer.request("session/load", args), b.peer.request("session/resume", args)]);
+      await withPrompt(async (real, ...params) => {
+        // A sends first, but Cloud handles B's whole turn before starting A's.
+        if (params[1] === mine) {
+          arrived.resolve();
+          await start.promise;
+        }
+        const promptId = await real(...params);
+        ids.push(promptId);
+        if (params[1] === mine) {
+          await ack.promise;
+          if (lost) throw new Error("lost acknowledgement");
+        }
+        return promptId;
+      }, async () => {
+        const pending = send(a.peer, mine).then((answer) => answer.stopReason, () => "failed");
+        await within("A's request", arrived.promise);
+        expect((await send(b.peer, "peer")).stopReason).toBe("end_turn");
+        start.resolve();
+        await within("A's question", asked.promise);
+        const idle = a.idle();
+        a.peer.notify("session/cancel", { sessionId });
+        await until("idle after Stop", () => a.idle() > idle);
+        expect(a.transcript()).toBe("");
+        if (reloadFirst) {
+          await a.peer.request("session/load", args);
+          expect(a.transcript()).toBe(history);
+        }
+        ack.resolve();
+        expect(await within("A's prompt", pending)).toBe(lost ? "failed" : "cancelled");
+      });
+      expect(a.transcript()).toBe(reloadFirst ? history : lost ? "" : "[user:peer]echo: peer");
+      await until("A's prompt on B", () => b.users.length > 0);
+      expect(b.transcript()).toBe(`echo: peer[user:${mine}]`);
+      const before = a.transcript();
+      await a.peer.request("session/load", args);
+      expect(a.transcript()).toBe(before + history);
+      expect(await send(a.peer, "next")).toMatchObject({ stopReason: "end_turn", _meta: { "cmux.cloud": { threadId: id } } });
+      const events = app.store.events(id).map(({ ev }) => ev);
+      const users = events.flatMap((e) => e.t === "user" ? [e] : []);
+      expect(users.map((e) => e.text)).toEqual(["peer", mine, "next"]);
+      expect(new Set(ids).size).toBe(2);
+      expect(users.slice(0, 2).map((e) => e.id)).toEqual(ids);
+      expect(events.flatMap((e) => e.t === "turn_start" ? [e.id] : [])).toEqual(users.map((e) => e.id));
+      expect(events.flatMap((e) => e.t === "turn_end" ? [e.stop] : [])).toEqual(["end_turn", "cancelled", "end_turn"]);
+    } finally {
+      start.resolve();
+      ack.resolve();
       a.proc.kill();
       b.proc.kill();
     }
