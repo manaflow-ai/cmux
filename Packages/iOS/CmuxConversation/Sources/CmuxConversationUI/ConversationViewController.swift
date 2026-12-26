@@ -2534,6 +2534,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     func jumpToNewest() {
         store.showNewest()
         collectionView.layoutIfNeeded()
+        cancelConversationScrollMomentum(collectionView)
         collectionView.setContentOffset(bottomOffset, animated: false)
         isPinnedToBottom = true
         trimHistoryIfResting()
