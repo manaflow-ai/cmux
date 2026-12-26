@@ -49,6 +49,8 @@ LEFT_OUT = {
         "scripts/cmux-next/cloud-journey-proof-record.sh",
         "scripts/cmux-next/cloud-journey.ts",
     },
+    # Every push deploys the hub; the script only checks the order of its production deploys.
+    ".github/workflows/device-hub.yml": {"scripts/cmux-next/release/worker-release.ts"},
 }
 # A workflow whose own fix is in flight in another PR; drop the entry when that PR merges.
 PENDING: dict[str, str] = {}
