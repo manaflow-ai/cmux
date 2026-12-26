@@ -13,8 +13,8 @@ use crate::{
     Auth, CALLS, CLOUD_BACKEND_REQUEST_HEADER, CLOUD_BACKEND_RESOLVED_HEADER,
     CLOUD_COHORT_REASON_HEADER, CloudBackendDiagnostics, Failure, Request, answer_line,
     answer_line_with_diagnostics, effective_cloud_backend, effective_cloud_backend_with_gate,
-    is_cloud_vm_call, is_production_api_origin, parse_cloud_backend, perform_with_diagnostics,
-    refused_on_cloud_v3, refused_on_cloud_v3_with_gate,
+    is_cloud_vm_call, parse_cloud_backend, perform_with_diagnostics, refused_on_cloud_v3,
+    refused_on_cloud_v3_with_gate,
 };
 
 #[derive(Debug, Clone)]
@@ -317,8 +317,14 @@ fn a_request_to_a_production_address_names_no_backend() {
 
 #[test]
 fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
-    for prod in PRODUCTION.iter().copied().chain(["not-a-url"]) {
-        assert!(is_production_api_origin(prod), "{prod} must be treated as production");
+    // An address this build does not know is treated like production.
+    let unknown = [
+        "not-a-url",
+        "https://api.standin.invalid",
+        "https://a-new-address.cmux.dev",
+        "https://vm.cmux.dev/a/prefix",
+    ];
+    for prod in PRODUCTION.iter().copied().chain(unknown) {
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "machine.io"), None);
         assert_eq!(effective_cloud_backend(Some("v3"), prod, "vm.scp_endpoint"), None);
     }
@@ -328,9 +334,11 @@ fn production_origins_and_non_vm_calls_always_drop_cloud_backend() {
         "http://localhost:7338",
         "http://[::1]:7338",
         "https://vm-staging.cmux.dev",
-        "https://api.standin.invalid",
+        "https://vm-staging.cmux.dev/a/prefix",
+        "https://cloud-api-staging.cmux.dev",
+        "https://cmux-platform-staging.debussy.workers.dev",
+        "https://cmux-api-preview-12.debussy.workers.dev",
     ] {
-        assert!(!is_production_api_origin(dev), "{dev} should allow Debug dev override");
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "machine.io"), Some("v3"));
         assert_eq!(effective_cloud_backend(Some("v3"), dev, "vm.scp_endpoint"), Some("v3"));
         // Release / Nightly build gate (allow_debug_override = false) fails closed even on dev/staging origins.

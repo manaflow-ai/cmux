@@ -138,11 +138,11 @@ on:
         default: false
         type: boolean
       flow:
-        description: "chat: staging and production (or a mode above). production-chat: a signed NEXT Nightly against production. github-connect, cloud-first-chat: a Linux flow against staging, with video. github-pr-app: the GitHub main path in a tagged macOS app."
+        description: "chat: staging and production (or a mode above). production-chat: a signed NEXT Nightly against production. moved-chat: staging, a chat that starts on the Mac, moves to Cloud and replies there. github-connect, cloud-first-chat: a Linux flow against staging, with video. github-pr-app: the GitHub main path in a tagged macOS app."
         required: false
         default: chat
         type: choice
-        options: [chat, production-chat, github-connect, cloud-first-chat, github-pr-app]
+        options: [chat, production-chat, moved-chat, github-connect, cloud-first-chat, github-pr-app]
 
 permissions:
   # actions: read lets a proof job read the resolve job's artifact again by REST when download-artifact fails.
@@ -426,7 +426,7 @@ jobs:
   # forks to run on ours automatically/require qpproval each time for external ci running". No secret is
   # read here; a failed pick leaves the proof on the declared macos_26 pool.
   proof-staging:
-    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && (needs.github-config.result == 'success' || needs.github-config.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app') }}
+    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && (needs.github-config.result == 'success' || needs.github-config.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'moved-chat' || inputs.flow == 'github-pr-app') }}
     # Staging half. cmux-next-vm-image-dev is limited to feat-cmux-next by GitHub's branch policy and holds the
     # staging agent account. Always runs after resolve (skipped for build=tagged), so its result is a gate: `!cancelled()`.
     # flow: github-pr-app runs in cmux-next-cloud-journey instead (also feat-cmux-next only): the GitHub test user's secrets
@@ -465,6 +465,10 @@ jobs:
               echo "::error::flow github-pr-app takes build=tagged and no cleanup_machine, matrix, from_folder or paused_capture"
               exit 1
             fi
+          fi
+          if [ "$FLOW" = moved-chat ] && { [ -n "$CLEANUP_MACHINE" ] || [ "$MATRIX" = true ] || [ "$PAUSED_CAPTURE" = true ]; }; then
+            echo "::error::flow moved-chat takes no cleanup_machine, matrix or paused_capture"
+            exit 1
           fi
           if [ "$REF" != refs/heads/feat-cmux-next ]; then
             echo "::error::cloud-chat-proof runs on feat-cmux-next only (got $REF)"
@@ -852,6 +856,19 @@ jobs:
             --grant-claude-login --cache-claude-login --login pass $PROOF_MODEL_STUB \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
 
+      # The guide's main path: a chat starts on this Mac, `cmux chat move` takes it to Cloud, and it replies there. One
+      # machine, the move's own, deleted at the end; the model is the shared stub on both sides.
+      - name: Staging moved chat and reply
+        id: staging_moved
+        if: inputs.flow == 'moved-chat'
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
+            --agent codex --moved-chat --from-folder --model-stub --cloud-backend staging \
+            --expected-api-origin https://cloud-api-staging.cmux.dev --credentials-file "$CMUX_PROOF_CREDENTIALS" \
+            --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
+
       - name: Staging paused price capture
         id: staging_paused
         if: inputs.cleanup_machine == '' && !inputs.matrix && inputs.paused_capture
@@ -867,7 +884,7 @@ jobs:
       # machines when it is stopped; when the runner stopped it first (its evidence is missing or says
       # `pending`), this kills every machine named after the run (cmuxterm-hq#8702).
       - name: Staging machine cleanup after a cut-off proof
-        if: always() && (steps.staging_chat.outcome != 'skipped' || steps.staging_paused.outcome != 'skipped') && env.CMUX_PROOF_APP != ''
+        if: always() && (steps.staging_chat.outcome != 'skipped' || steps.staging_moved.outcome != 'skipped' || steps.staging_paused.outcome != 'skipped') && env.CMUX_PROOF_APP != ''
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -1319,7 +1336,7 @@ jobs:
 
   verdict:
     # Require every backend selected by the dispatch.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app' || inputs.flow == 'production-chat') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'moved-chat' || inputs.flow == 'github-pr-app' || inputs.flow == 'production-chat') }}
     needs: [proof-staging, proof-prod]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
@@ -1337,6 +1354,6 @@ jobs:
             if [ "$STAGING" != skipped ]; then echo "::error::the production-only proof started staging ($STAGING)"; exit 1; fi
           else
             if [ "$STAGING" != success ]; then echo "::error::the staging proof did not pass ($STAGING)"; exit 1; fi
-            if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ] || [ "$FLOW" = github-pr-app ]; then exit 0; fi
+            if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ] || [ "$FLOW" = moved-chat ] || [ "$FLOW" = github-pr-app ]; then exit 0; fi
           fi
           if [ "$PROD" != success ]; then echo "::error::the production proof did not pass ($PROD)"; exit 1; fi

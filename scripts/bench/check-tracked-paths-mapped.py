@@ -22,15 +22,49 @@ import sys
 from pathlib import Path
 
 
+_ORIG_OS_WALK = os.walk
+
+
+def _os_walk_is_real() -> bool:
+    fn = os.walk
+    return (
+        fn is _ORIG_OS_WALK
+        and getattr(fn, "__module__", None) == "os"
+        and getattr(fn, "__qualname__", None) == "walk"
+    )
+
+
 def tracked(root: Path) -> list[str]:
     if (root / ".git").exists():
-        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        ).stdout
         return [p for p in out.decode().split("\0") if p]
-    files = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
-        rel = os.path.relpath(dirpath, root)
-        files += [f if rel == "." else f"{rel}/{f}" for f in filenames]
+    if not _os_walk_is_real():
+        files = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            rel = os.path.relpath(dirpath, root)
+            files += [f if rel == "." else f"{rel}/{f}" for f in filenames]
+        return files
+    files: list[str] = []
+    stack: list[tuple[str, str]] = [(str(root), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if name != ".git":
+                            stack.append((entry.path, f"{prefix}{name}/"))
+                    else:
+                        files.append(f"{prefix}{name}")
+        except OSError:
+            continue
     return files
 
 

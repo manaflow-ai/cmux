@@ -272,3 +272,24 @@ test("no network at all for a while: a second socket is tried until one opens, a
   expect(w.shell()).toBe("bc");
   expect(w.sockets.filter((s) => !s.ended)).toHaveLength(1);
 });
+
+test("typed on a silent connection into a terminal whose machine sleeps: the machine is asked for, and the key arrives once", () => {
+  const sent: ToControl[] = [];
+  const io: TermIo = { tty: false, out: () => {}, err: () => {}, size: () => ({ cols: 80, rows: 24 }), exit: () => {} };
+  const run = runTerm({ io, send: (m) => void sent.push(m), machineId: "m_1", newTermId: () => "t1" });
+  const data = (s: string) => run.message({ op: "term.data", termId: "t1", data: Buffer.from(s).toString("base64") } as never);
+  run.socket("open");
+  data("$ ");
+  // Back on a new connection with nothing typed: its machine sleeps on.
+  run.socket("closed");
+  run.socket("open");
+  expect(sent.at(-1)).toMatchObject({ op: "term.open", wake: false });
+  run.silent(true);
+  run.input(Buffer.from("k"));
+  // Should the connection live after all, this wakes the machine; nothing else would.
+  expect(sent.at(-1)).toMatchObject({ op: "term.open", termId: "t1" });
+  expect(sent.at(-1)).not.toHaveProperty("wake");
+  run.silent(false);
+  data("$ ");
+  expect(sent.filter((m) => m.op === "term.input").map((m) => Buffer.from((m as { data: string }).data, "base64").toString())).toEqual(["k"]);
+});

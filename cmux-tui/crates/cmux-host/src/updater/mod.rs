@@ -61,6 +61,7 @@ mod resolve;
 mod resolve_tests;
 #[cfg(target_os = "linux")]
 pub mod role;
+pub mod stop_turns;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
@@ -193,6 +194,32 @@ impl Plan {
     }
 }
 
+/// Whether this machine still runs its image's build `old_tui` and that build is newer than one
+/// committed at `committed_at`. An image records no applied build, so its program's own commit
+/// time says it ([`crate::commit_stamp`]). Commit times only, never this machine's clock. A
+/// program that cannot be read or carries no time is never newer: such a machine updates.
+///
+/// Read last, only for a machine that would update otherwise: a scan of the whole program. The
+/// answer is kept, since a check comes every 15 s.
+fn image_is_newer(paths: &Paths, state: &State, old_tui: &str, committed_at: u64) -> bool {
+    static READ: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> = std::sync::Mutex::new(None);
+    if state.applied_committed_at != 0 {
+        return false;
+    }
+    let program = paths.at(store::STORE_DIR).join(old_tui).join(CMUX_TUI);
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let own = match read.as_ref() {
+        Some((of, own)) if *of == program => *own,
+        _ => {
+            let Ok(own) = crate::commit_stamp::of_file(&program) else { return false };
+            let own = own.unwrap_or(0);
+            *read = Some((program, own));
+            own
+        }
+    };
+    committed_at < own
+}
+
 /// Compares the channel's build for `target` with the current profile.
 pub fn decide(
     paths: &Paths,
@@ -228,6 +255,9 @@ pub fn decide(
             .held_back(host_id(paths).as_deref(), &payload.commit)
     {
         return Ok(Decision::Staged(why));
+    }
+    if !revoked && image_is_newer(paths, state, &old_tui, payload.committed_at) {
+        return Ok(Decision::Older);
     }
     let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
     Ok(Decision::Update(Box::new(Plan {
@@ -299,6 +329,9 @@ pub fn decide_pinned(paths: &Paths, state: &State, pinned: &Pinned) -> Result<De
         .map_err(|e| format!("current profile: {e}"))?;
     if let Some(decision) = pinned_decision(&old_tui, state, pinned) {
         return Ok(decision);
+    }
+    if image_is_newer(paths, state, &old_tui, pinned.committed_at) {
+        return Ok(Decision::Older);
     }
     let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
     let binary =

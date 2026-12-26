@@ -98,7 +98,10 @@ impl Storage for FsStorage {
             }
         }
         let file = options.open(path)?;
-        let size = file.metadata()?.len();
+        let size = match mode {
+            OpenMode::Create => 0,
+            OpenMode::Read | OpenMode::Write => file.metadata()?.len(),
+        };
         Ok(Box::new(FsFile { file, size }))
     }
 
