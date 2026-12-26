@@ -35,6 +35,7 @@ export const AGENT_THEME_VARIABLES: Record<keyof AgentSessionTheme, string | nul
   turnActionsPlacement: null,
   motion: null,
   statusIndicators: null,
+  statusIndicatorStyle: null,
   workingLook: null,
   homeCardStyle: null,
   slots: null,

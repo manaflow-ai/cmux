@@ -108,7 +108,7 @@ public nonisolated enum StatusIconSet: String, Sendable, CaseIterable, TunableCh
 
     /// The set's plan for `state` before animation is applied, or nil where
     /// the set keeps the default drawing (`current`, loading, known progress).
-    func plan(for state: StatusIndicatorState) -> StatusIndicatorPlan? {
+    func plan(for state: StatusIndicatorState, style: StatusIndicatorStyle = .arc) -> StatusIndicatorPlan? {
         guard self != .current else { return nil }
         // Idle draws nothing in every set; the idle glyph is for hosts that show a still idle mark.
         // Known progress keeps its ring, which never moves and says how far along the work is.
@@ -116,7 +116,7 @@ public nonisolated enum StatusIconSet: String, Sendable, CaseIterable, TunableCh
             if state == .idle || (state.isWorking && state.progress != nil) { return nil }
             return staticGlyph(for: state)?.plan
         }
-        if self == .codex { return codexPlan(for: state) }
+        if self == .codex { return codexPlan(for: state, style: style) }
         switch state {
         case .working where state.progress == nil:
             if self == .bars { return StatusIndicatorPlan(glyph: .bars, animation: .wave, tint: .accent) }
@@ -125,7 +125,7 @@ public nonisolated enum StatusIconSet: String, Sendable, CaseIterable, TunableCh
             // sidebar needs to be a spinner instead of flash", cx-qtgj2): the working spinner
             // (`StatusIndicatorPlan.working`). Still under Reduce Motion, occlusion or loops off
             // (`StatusIndicatorPlan.make`).
-            return StatusIndicatorPlan.working(tint: .loading)
+            return StatusIndicatorPlan.working(tint: .loading, style: style)
         case .waiting(let kind):
             if self == .bars, kind == nil { return StatusIndicatorPlan(glyph: .dot, animation: nil, tint: .attention) }
             return StatusIndicatorPlan(glyph: .mark(blockedMark(kind)), animation: nil, tint: .attention)
@@ -243,10 +243,10 @@ public nonisolated enum StatusIconSet: String, Sendable, CaseIterable, TunableCh
 
     /// The Codex-like set (`sets.codex` in schemas/status-glyphs/static-status.json, which the web
     /// copy follows): the working spinner re-tinted grey for work, line glyphs for the rest.
-    private func codexPlan(for state: StatusIndicatorState) -> StatusIndicatorPlan? {
+    private func codexPlan(for state: StatusIndicatorState, style: StatusIndicatorStyle = .arc) -> StatusIndicatorPlan? {
         switch state {
         case .working where state.progress == nil:
-            return StatusIndicatorPlan.working(tint: .spinner)
+            return StatusIndicatorPlan.working(tint: .spinner, style: style)
         case .waiting(let kind) where kind == .permission || kind == .auth:
             return StatusIndicatorPlan(glyph: .mark(blockedMark(kind)), animation: nil, tint: .loading)
         case .waiting:
