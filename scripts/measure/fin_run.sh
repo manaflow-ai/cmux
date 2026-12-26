@@ -11,7 +11,7 @@ build)
   [ "$2" = today ] && sed -i 's/, features = \["override"\]//' cmux-tui/crates/cmux-tui/Cargo.toml cmux-tui/crates/cmux-tui-lib/Cargo.toml
   sed -i "s/musl_target=x86_64-unknown-linux-musl/musl_target=$3/" scripts/measure/infinite-items-linux.sh; git diff --stat
   m=musl=1; [ "$2" = glibc ] && m=musl=0
-  case "$2" in mi|je) python3 scripts/measure/alloc_patch.py "$2" || exit 1; git diff --stat;; esac
+  case "$2" in mi|je) python3 scripts/measure/alloc_patch.py "$2" || exit 1; sed -i "s/ --locked//" scripts/measure/infinite-items-linux.sh; git diff --stat;; esac
   scripts/measure/infinite-items-linux.sh build-only $m > "$T/b.log" 2>&1 || { tail -80 "$T/b.log"; exit 1; }
   b="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$T/b.log" | tail -1)"; mkdir -p "$4/$2"; cp "$b/acpmux" "$b/cmux-tui" "$b/cmux-tui-host" "$4/$2/"
   echo "TABLE malloc $2: $(nm "$4/$2/cmux-tui" | grep -wE "malloc|mi_malloc|_rjem_malloc|mallocx" | tr '\n' ' ')"; readelf -lW "$4/$2/cmux-tui" | grep -w TLS | sed "s/^/TABLE tls $2 /"
