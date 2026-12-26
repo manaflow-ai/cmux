@@ -249,7 +249,7 @@ public final class AgentPaneParkedSpares {
         guard !prefetch.active else { return }
         covered = frames.generation
         content.note()
-        covers.capture(view, parked: { [weak self] view in self?.holds(view) == true }, stale: { [weak self] _ in self?.contentChanged() }) { [weak self] in
+        covers.capture(view, frames: frames, parked: { [weak self] view in self?.holds(view) == true }, stale: { [weak self] _ in self?.contentChanged() }) { [weak self] in
             // The cover is in: when the content rested long, a turn looks for split frames to take.
             if let self, splitsDue, content.level == .long { request(pushingBack: false) }
         }

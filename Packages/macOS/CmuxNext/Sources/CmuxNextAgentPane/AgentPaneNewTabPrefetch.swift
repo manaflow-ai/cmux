@@ -115,7 +115,7 @@ public final class AgentPaneNewTabPrefetch {
             view.redraw.when(view) { [weak self, weak view] in
                 guard let self, let view, self.token == current, view.superview === parking else { return }
                 // The next size, or the end, in a later turn of the owner's: never in this frame's callback.
-                view.redraw.rememberFrame(of: view, appearance: appearance) { turn { render(index + 1) } }
+                view.redraw.rememberFrame(of: view, appearance: appearance, frames: frames) { turn { render(index + 1) } }
             }
             parking.fit(to: size)
         }
