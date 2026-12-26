@@ -343,6 +343,9 @@ pub trait SessionGate: Send + Sync + 'static {
     /// The socket a circuit from the machine whose hub `daemonId` is `from` reaches, or why it
     /// may not. `from` is the dialer's key as the Noise handshake proved it.
     async fn admit(&self, from: &str) -> Result<std::path::PathBuf, ServiceRefusal>;
+    /// Whether the consent [`Self::admit`] read still holds, for the circuits already open. It
+    /// records no ask.
+    async fn still_admits(&self) -> bool;
 }
 
 /// Whether this machine runs calls for another of the person's machines
@@ -627,6 +630,12 @@ pub struct Timings {
     /// How long a serving carrier's registration may stay down before it registers on the
     /// platform's next relay (`hub_carrier_rehome.rs`); only when the platform names another.
     pub rehome_after: Duration,
+    /// How often the consent behind the open session circuits is read again
+    /// ([`SessionGate::still_admits`]).
+    pub consent_check: Duration,
+    /// How old the platform's last answer may be while it still admits a machine the platform
+    /// cannot be asked about now, and while it still holds that machine's circuits open.
+    pub lapse: Duration,
 }
 
 impl Default for Timings {
@@ -647,6 +656,10 @@ impl Default for Timings {
             // A relay that restarts is back in about a second (the registration's first retry);
             // past this one that went away is taken as gone, and the host moves.
             rehome_after: Duration::from_secs(3),
+            consent_check: Duration::from_secs(1),
+            // A Register ticket's own life: the registration asks again before it ends, so an
+            // answer older than this means the platform did not answer a whole ticket long.
+            lapse: Duration::from_secs(300),
         }
     }
 }

@@ -258,6 +258,17 @@ impl SessionGate for ConfiguredSessionGate {
         .await
         .unwrap_or_else(|_| Err(ServiceRefusal::new(CONSENT_REQUIRED, "consent unreadable")))
     }
+
+    async fn still_admits(&self) -> bool {
+        tokio::task::spawn_blocking(|| {
+            let consent = crate::cloud_join::consent_status_for(&json!({}));
+            let account = crate::cloud_join::machine_user_id();
+            let joined_elsewhere = crate::machine_record::joined_from_another_device();
+            decide(&consent, account.as_deref(), joined_elsewhere) == Decision::Admit
+        })
+        .await
+        .unwrap_or(false)
+    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
