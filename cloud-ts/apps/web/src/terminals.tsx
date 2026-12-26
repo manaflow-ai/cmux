@@ -1,6 +1,6 @@
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { TERM_NS, type TermInfo } from "@cloud-ts/protocol/ext/index";
-import { StreamClient, type TermState } from "../../../packages/client/src/streams.ts";
+import { StreamClient, type TermHandlers, type TermSession, type TermState } from "../../../packages/client/src/streams.ts";
 import "./io.css";
 import { doubtAccount } from "./api/http.ts";
 import { HOSTED } from "./mode.ts";
@@ -18,7 +18,15 @@ export type TerminalView = {
   /** This page starts the terminal, so what its program wrote so far is not a replay. */
   fresh?: boolean;
   onState?: (s: TermState) => void;
+  /** Opens the terminal some other way than as a Cloud machine's (hosted/own: a person's own Mac). */
+  open?: (size: { cols?: number; rows?: number }, h: ViewHandlers) => TermLink;
 };
+export type ViewHandlers = TermHandlers & {
+  /** The grid that the terminal has now, which another viewer may have chosen. */
+  grid?(cols: number, rows: number): void;
+};
+/** What a view needs of its terminal. */
+export type TermLink = Pick<TermSession, "next" | "write" | "resize" | "detach"> & { readonly info: { head: number } | null };
 
 let shared: StreamClient | null = null;
 /** One byte-stream socket per page, shared by every terminal on it. */

@@ -1,4 +1,5 @@
 // ghostty-web.wasm: Ghostty's terminal, font stack and renderer. ghostty-renderer/build.sh makes it.
+import { compileFile } from "../wasm-file.ts";
 import file from "./ghostty-web.wasm.gz" with { type: "file" };
 
 export interface GhosttyExports {
@@ -61,18 +62,9 @@ export interface GhosttyExports {
 
 let loading: Promise<WebAssembly.Module> | null = null;
 
-/** Compiled once for the page. The file is stored compressed, because a host may send files as they are. */
+/** Compiled once for the page. */
 export function loadModule(): Promise<WebAssembly.Module> {
-  loading ??= (async () => {
-    const answer = await fetch(file);
-    if (!answer.ok) throw new Error(`ghostty-web.wasm: ${answer.status}`);
-    const bytes = await answer.arrayBuffer();
-    // A host that knows the name may have sent it as compressed content, and then the browser has opened it.
-    const [a, b] = new Uint8Array(bytes);
-    if (a !== 0x1f || b !== 0x8b) return WebAssembly.compile(bytes);
-    const open = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    return WebAssembly.compile(await new Response(open).arrayBuffer());
-  })().catch((error: unknown) => {
+  loading ??= compileFile(file, "ghostty-web.wasm").catch((error: unknown) => {
     loading = null;
     throw error;
   });

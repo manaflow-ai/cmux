@@ -4,7 +4,7 @@ import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./io.css";
 import { TermSession, type TermState } from "../../../packages/client/src/streams.ts";
-import { streamClient, TerminalTabs, type TerminalView } from "./terminals.tsx";
+import { streamClient, TerminalTabs, type TerminalView, type TermLink, type ViewHandlers } from "./terminals.tsx";
 
 // Terminals in the web app: xterm.js as the emulator, fed by binary frames. Self-contained:
 // it opens its own socket for byte streams (terminals.tsx) and needs nothing from the page but a machine id.
@@ -14,6 +14,9 @@ import { streamClient, TerminalTabs, type TerminalView } from "./terminals.tsx";
 //
 // Unmounting detaches. The terminal keeps running on the machine with its scrollback, and
 // mounting it again (this tab, another tab, after a reload) replays the screen.
+
+/** What xterm.js itself answers to a program. A terminal of `open` has its own end for that. */
+const ANSWER = /^\x1b(?:\[[?>=]?[\d;]*(?:[cn]|\$y)|\[\??\d+;\d+R|\]\d+;|P)/;
 
 const LABEL: Record<TermState, string> = {
   connecting: "connecting…",
@@ -43,25 +46,35 @@ export function Terminal(p: TerminalView & { cmd?: string[] }) {
     term.loadAddon(fit);
     term.open(el);
     fit.fit();
-    const session = new TermSession(
-      streamClient(),
-      { machineId: p.machineId, termId: p.termId, cols: term.cols, rows: term.rows, create: { cwd: p.cwd, cmd: p.cmd } },
-      {
-        // xterm calls back when the bytes are parsed: that is the ack, so a flood cannot outrun the renderer.
-        data: (bytes, done) => term.write(bytes, done),
-        reset: () => term.reset(),
-        exit: (code) => term.write(`\r\n\x1b[2m[process exited${code === null ? "" : ` with code ${code}`}]\x1b[0m\r\n`),
-        state: (s, detail) => {
-          setState({ s, detail });
-          onState.current?.(s);
-        },
+    let following = false;
+    const handlers: ViewHandlers = {
+      // xterm calls back when the bytes are parsed: that is the ack, so a flood cannot outrun the renderer.
+      data: (bytes, done) => term.write(bytes, done),
+      reset: () => term.reset(),
+      exit: (code) => term.write(`\r\n\x1b[2m[process exited${code === null ? "" : ` with code ${code}`}]\x1b[0m\r\n`),
+      state: (s, detail) => {
+        setState({ s, detail });
+        onState.current?.(s);
       },
-    );
+      grid: (cols, rows) => {
+        following = true;
+        term.resize(cols, rows);
+        following = false;
+      },
+    };
+    const size = { cols: term.cols, rows: term.rows };
+    const session: TermLink = p.open
+      ? p.open(size, handlers)
+      : new TermSession(streamClient(), { machineId: p.machineId, termId: p.termId, ...size, create: { cwd: p.cwd, cmd: p.cmd } }, handlers);
     const subs = [
-      term.onData((s) => session.write(s)),
+      term.onData((s) => {
+        if (!p.open || !ANSWER.test(s)) session.write(s);
+      }),
       // Raw bytes (legacy mouse reports) arrive as a binary string.
       term.onBinary((s) => session.write(Uint8Array.from(s, (c) => c.charCodeAt(0)))),
-      term.onResize(({ cols, rows }) => void session.resize(cols, rows)),
+      term.onResize(({ cols, rows }) => {
+        if (!following) void session.resize(cols, rows);
+      }),
     ];
     const ro = new ResizeObserver(() => fit.fit());
     ro.observe(el);

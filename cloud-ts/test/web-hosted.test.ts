@@ -206,9 +206,9 @@ test("no part of the page asks the API past the functions that name the account"
   const direct = (readdirSync(src, { recursive: true }) as string[])
     .filter((f) => /\.tsx?$/.test(f) && /\bfetch\(|new (WebSocket|EventSource|XMLHttpRequest)\b|sendBeacon/.test(readFileSync(join(src, f), "utf8").replace(/\/\/.*|\/\*[^]*?\*\//g, "")))
     .sort();
-  // account.ts asks /auth only, wasm.ts an asset, session.ts wraps the client's, shares.ts dials with `as`;
+  // account.ts asks /auth only, wasm-file.ts an asset, circuit.ts dials with `as`, session.ts wraps the client's, shares.ts dials with `as`;
   // files.tsx has the local app's EventSource, and the hosted app reads that stream with watchEvents.
-  expect(direct).toEqual(["api/http.ts", "files.tsx", "hosted/account.ts", "hosted/ghostty/wasm.ts", "hosted/session.ts", "hosted/shares.ts"]);
+  expect(direct).toEqual(["api/http.ts", "files.tsx", "hosted/account.ts", "hosted/own/circuit.ts", "hosted/session.ts", "hosted/shares.ts", "hosted/wasm-file.ts"]);
   expect(readFileSync(join(src, "files.tsx"), "utf8")).toMatch(/if \(HOSTED\) stop = watchEvents\(url, changed\);\s+else \{\s+const es = new EventSource/);
 });
 
