@@ -38,6 +38,15 @@ const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|
 
 /// Handles the `agents` namespace before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    run_unless(args, |_| None)
+}
+
+/// [`run_if_requested`], but a chat message its chat refused goes to `refused` first (the receipt):
+/// an exit from it is the command's, and nothing of the receipt is printed.
+pub(super) fn run_unless(
+    args: &[String],
+    refused: impl FnOnce(&Value) -> Option<i32>,
+) -> Option<i32> {
     let (mut global, mut command_args) = parse_globals(args).ok()?;
     if command_args.first().map(String::as_str) != Some("agents") {
         return None;
@@ -70,7 +79,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Err(error) = normalize_qualified_targets(&mut global, &mut command_args[1..]) {
         return Some(print_usage(&global, &error.0));
     }
-    Some(run(global, &command_args[1..], lines))
+    Some(run(global, &command_args[1..], lines, refused))
 }
 
 /// Routes a `<session>:<id>` target to its session (`global.session`) and
@@ -120,7 +129,12 @@ fn normalize_qualified_target(
     Ok(())
 }
 
-fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
+fn run(
+    global: GlobalArgs,
+    args: &[String],
+    lines: bool,
+    refused: impl FnOnce(&Value) -> Option<i32>,
+) -> i32 {
     if args.is_empty() || asks_help(args) {
         println!("{}", verb_help(args).unwrap_or_else(|| HELP.to_owned()));
         return 0;
@@ -164,6 +178,11 @@ fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
             if events_ran_out(&command, &value) { 124 } else { 0 }
         }
         Ok(value) => {
+            if chat::delivery_failed(&value)
+                && let Some(code) = refused(&value)
+            {
+                return code;
+            }
             let code = wire::print_local_success(&value, global.output);
             // A chat message stored but not handed to its chat: the receipt
             // is printed, and the exit status says it failed. An `events

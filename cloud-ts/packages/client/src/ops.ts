@@ -46,6 +46,8 @@ export const EXIT = {
 /** A waiting op's answer: the JSON to print plus the exit code it maps to. */
 export type OpResult = Record<string, unknown> & { exit: number };
 
+type SendArgs = { thread: string; text: string; steer?: boolean; wait?: boolean; timeout_s?: number; onText?: (s: string) => void };
+
 export class OpError extends Error {
   constructor(
     readonly code: string,
@@ -1378,8 +1380,19 @@ export class Ops {
   /**
    * Sends the next prompt. While a turn runs it waits in the chat's queue (`chat state` lists
    * it as `queued`); with `steer` it goes into the running turn instead. With `wait`, answers the reply.
+   * A refusal's details say in `sent` whether Cloud has the prompt: false, true, or null when Cloud did not say.
    */
-  async chatSend(a: { thread: string; text: string; steer?: boolean; wait?: boolean; timeout_s?: number; onText?: (s: string) => void }): Promise<OpResult> {
+  async chatSend(a: SendArgs): Promise<OpResult> {
+    const said: { sent: boolean | null } = { sent: false };
+    try {
+      return await this.sendPrompt(a, said);
+    } catch (e) {
+      const o = toOpError(e, "send");
+      throw new OpError(o.code, o.message, o.exit, { ...(o.details as object | undefined), sent: said.sent });
+    }
+  }
+
+  private async sendPrompt(a: SendArgs, said: { sent: boolean | null }): Promise<OpResult> {
     if (!a.text) throw new OpError("usage", "send needs a prompt", EXIT.usage);
     let t = await this.thread(a.thread);
     // A prompt sent before the agent's session exists would be dropped: wait for it.
@@ -1392,7 +1405,13 @@ export class Ops {
     if (t.status === "error" && t.marks.session_ready === undefined) throw new OpError("chat.failed", "the chat failed to start; `chat read` shows why");
     if (t.marks.session_ready === undefined) throw new OpError("chat.not_ready", "the chat's agent is not ready yet; try again", EXIT.timeout);
     const after = t.lastSeq;
-    const sent = await this.core(`chat ${t.id}`, this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined));
+    said.sent = null;
+    const sent = await this.client.prompt(t.id, a.text, a.steer ? { steer: true } : undefined).catch((e: unknown) => {
+      // Cloud's own no. A timeout or a 5xx may be a proxy's, for a prompt that arrived.
+      if (e instanceof CloudError && e.status < 500 && e.status !== 408) said.sent = false;
+      throw toOpError(e, `chat ${t.id}`);
+    });
+    said.sent = true;
     const out: Record<string, unknown> = {
       thread_id: t.id,
       session_id: t.sessionId,

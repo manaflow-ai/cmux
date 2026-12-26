@@ -411,6 +411,54 @@ fn move_source_using(
     Ok(Source { args: pinned, control_link })
 }
 
+/// The bridge, signed in as the app this command names is.
+pub(super) struct Bridge {
+    path: PathBuf,
+    env: Vec<(String, String)>,
+    /// The command names one app, whose team is the token's.
+    selected: bool,
+    own_terminal: bool,
+}
+
+impl Bridge {
+    /// `path` is [`bridge_beside`] `exe`. Asks the app for its daemon, its Cloud API and a token.
+    pub(super) fn of(global: &GlobalArgs, exe: &Path, path: PathBuf) -> Result<Self, Value> {
+        let pinned = move_source(global)?;
+        let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
+            .filter(|app| pinned.owns(&app.control));
+        let own_terminal = app.is_none()
+            && std::env::var_os("CMUX_CHIEF_OWNER_SOCKET").is_none()
+            && std::env::var_os("CMUX_SOCKET_PATH")
+                .is_some_and(|ambient| pinned.owns(Path::new(&ambient)));
+        let env = bridge_env(&pinned.args, exe, app.as_ref())?;
+        Ok(Self { path, env, selected: pinned.args.app_socket.is_some(), own_terminal })
+    }
+
+    /// One run of the bridge with `words`.
+    pub(super) fn command(&self, words: &[String]) -> Command {
+        let mut command = Command::new(&self.path);
+        command.args(words);
+        for key in DROPPED_ENV {
+            command.env_remove(key);
+        }
+        if self.selected {
+            // The minted token selects the team. No overrides from the
+            // launching terminal may outlive an explicit app selection.
+            command.env_remove("CMUX_CLOUD_V2_TEAM");
+            // A normal terminal selecting its own app retains that
+            // app's space. A Chief derives space from the owner record.
+            if !self.own_terminal {
+                command.env_remove(cmux_build_space::ENV);
+                command.env_remove(cmux_build_space::MOBILE_ENV);
+            }
+        }
+        for (key, value) in &self.env {
+            command.env(key, value);
+        }
+        command
+    }
+}
+
 /// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
 pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     let on = place_for(ask)?;
@@ -426,19 +474,8 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             .collect();
         return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
     }
-    let pinned = match move_source(global) {
-        Ok(source) => source,
-        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
-    };
-    let global = &pinned.args;
-    let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
-        .filter(|app| pinned.owns(&app.control));
-    let own_terminal = app.is_none()
-        && std::env::var_os("CMUX_CHIEF_OWNER_SOCKET").is_none()
-        && std::env::var_os("CMUX_SOCKET_PATH")
-            .is_some_and(|ambient| pinned.owns(Path::new(&ambient)));
-    let env = match bridge_env(global, &exe, app.as_ref()) {
-        Ok(env) => env,
+    let bridge = match Bridge::of(global, &exe, bridge) {
+        Ok(bridge) => bridge,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
     };
     // What cmux spent before the first bridge started: the app's daemon, the API, the seed mint.
@@ -446,30 +483,12 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     let mut moves = Vec::new();
     for session in ask.sessions {
         let started = Instant::now();
-        let mut command = Command::new(&bridge);
-        command.args(bridge_words(session, on, ask.options));
-        for key in DROPPED_ENV {
-            command.env_remove(key);
-        }
-        if global.app_socket.is_some() {
-            // The minted token selects the team. No overrides from the
-            // launching terminal may outlive an explicit app selection.
-            command.env_remove("CMUX_CLOUD_V2_TEAM");
-            // A normal terminal selecting its own app retains that
-            // app's space. A Chief derives space from the owner record.
-            if !own_terminal {
-                command.env_remove(cmux_build_space::ENV);
-                command.env_remove(cmux_build_space::MOBILE_ENV);
-            }
-        }
-        for (key, value) in &env {
-            command.env(key, value);
-        }
+        let mut command = bridge.command(&bridge_words(session, on, ask.options));
         let output = match command.output_within(MOVE_DEADLINE) {
             Ok(output) => output,
             Err(error) => {
                 let error = json!({"code": "move.cloud_v2_unreachable",
-                                   "message": format!("could not run Cloud v2's move ({}): {error}", bridge.display()),
+                                   "message": format!("could not run Cloud v2's move ({}): {error}", bridge.path.display()),
                                    "details": {}, "retryable": true});
                 return Some(wire::print_local_error(&error, global.output, 1));
             }

@@ -38,6 +38,8 @@ impl Hub {
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(crate::hub::transfer_out::moved_error(&to));
         }
+        // Nor does one that runs in Cloud (`in_cloud.rs`).
+        self.refuse_in_cloud(session)?;
         let mut blocks = blocks;
         // A person's own prompt opens the task a fresh reviewer reads at its end (`fresh_review.rs`).
         if client != "acpmux" && opts.provenance.is_none() && opts.agent.is_none() {
