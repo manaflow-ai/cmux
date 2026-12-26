@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51931213113",
+  "recorded_at": "2026-12-26T10:08:58Z",
+  "reason": "cmux-tui ff02208f89c5 changes the image's cmux-tui (pinned bf3ea814d670)",
+  "dry_run": false,
+  "cmux_tui": "ff02208f89c5780a6f214094e7dfff25bb0a22e8",
+  "fixes": [
+    {
+      "sha": "ff02208f89c5780a6f214094e7dfff25bb0a22e8",
+      "mergedAt": "2026-12-26T09:38:14Z",
+      "subject": "acpmux: two first chats at once on a Cloud machine both start (#89566)"
+    },
+    {
+      "sha": "d5df5b66dbb00d1b868390d2d24fe50dad21e6ef",
+      "mergedAt": "2026-12-26T09:17:46Z",
+      "subject": "You can continue a chat you stopped (#89603)"
+    },
+    {
+      "sha": "e25d968b18652e104cdf54d2409cd8db976ea7ba",
+      "mergedAt": "2026-12-26T09:03:06Z",
+      "subject": "chore(next): base autofix at 13842cedf685"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T10:08:58Z",
+    "snapshot_id": "sh-31b19370ce9d46fea2665fd034c4ba57",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51931213113): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "81c51404b480f8a4893117c0be34372d72d072ba",
+    "image": "cloud-native-auto-ff02208f-51931213113-1",
+    "revision": "ci-51931213113-1",
+    "at": "2026-12-26T10:08:58Z"
+  },
+  "rolled_back": false
+}
