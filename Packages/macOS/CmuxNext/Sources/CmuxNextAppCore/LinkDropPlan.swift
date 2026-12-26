@@ -32,7 +32,7 @@ public enum LinkDropPlan: Equatable {
     }
 
     /// The pane the dropped link's tab is made in (nil: it is gone), and the column a new column goes after.
-    public func anchor(on screens: [LayoutScreen]) -> (pane: LayoutPaneID?, column: LayoutColumnID?) {
+    public func anchor(on screens: [LayoutScreen]) -> (pane: CmuxNextLayout.PaneID?, column: CmuxNextLayout.ColumnID?) {
         switch self {
         case .tab(let pane), .split(let pane, _): return (pane, nil)
         case .column(let screen, let after):
