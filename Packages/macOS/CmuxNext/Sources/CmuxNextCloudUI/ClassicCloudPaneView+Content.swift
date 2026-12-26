@@ -71,7 +71,7 @@ extension ClassicCloudPaneView {
         let tab = tabs.open[session.machineID]
         let state = session.state, workspaces = state == .connected ? ClassicCloudController.workspaces(of: session) : []
         var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { workspace in
-            .init(id: workspace.id, name: host.workspaceName(workspace), tabs: Self.tabs(of: workspace, name: host.tabName), isOpen: tabs.workspaces.contains(workspace.id),
+            .init(id: workspace.id, name: host.workspaceName(workspace), tabs: workspace.screens.flatMap(\.panes).flatMap { Self.tabs($0.tabs, name: host.tabName, windowTabs: host.windowTabs($0)) }, isOpen: tabs.workspaces.contains(workspace.id),
                   isCurrent: workspace.id == current)
         })
         machine.details = session.details
@@ -87,11 +87,11 @@ extension ClassicCloudPaneView {
         return machine
     }
 
-    /// The terminals and browsers of `workspace`, in order.
-    private static func tabs(of workspace: WorkspaceModel, name: (TabModel) -> String) -> [ClassicCloudMachineRow.Machine.Workspace.Tab] {
-        workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty || $0.kind == .browser }.map {
+    /// The terminals and browsers of one pane, in order: the machine's `tabs`, then the window's own.
+    static func tabs(_ tabs: [TabModel], name: (TabModel) -> String, windowTabs: [ClassicCloudController.WindowTab]) -> [ClassicCloudMachineRow.Machine.Workspace.Tab] {
+        tabs.filter { $0.kind == .pty || $0.kind == .browser }.map {
             let isBrowser = $0.kind == .browser, name = name($0)
             return .init(id: $0.id, name: name.isEmpty ? isBrowser ? ClassicCloudStrings.browser : ClassicCloudStrings.terminal : name, isBrowser: isBrowser)
-        }
+        } + windowTabs.map { .init(id: $0.id, name: $0.name.isEmpty ? ClassicCloudStrings.browser : $0.name, isBrowser: true, isWindowOwn: true) }
     }
 }

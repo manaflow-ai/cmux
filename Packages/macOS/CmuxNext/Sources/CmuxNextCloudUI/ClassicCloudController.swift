@@ -51,6 +51,10 @@ public struct ClassicCloudController {
         public var shortcut: (ActionID) -> String? = { _ in nil }
         /// The workspace the window shows.
         public var currentWorkspace: () -> String? = { nil }
+        /// The window's own browser tabs in a machine's pane, whose daemon keeps none.
+        public var windowTabs: (PaneModel) -> [WindowTab] = { _ in [] }
+        /// Makes the first terminal of a machine's workspace that holds none.
+        public var fillWorkspace: (WorkspaceModel, _ machine: String) async throws -> SurfaceID? = { _, _ in nil }
         /// Opens a page in a new tab or a new pane of the window; nil: this window can not, and ``openURL`` does.
         public var openPage: ((URL, ClassicCloudPlace) -> Void)?
 
@@ -64,6 +68,12 @@ public struct ClassicCloudController {
             self.tabName = tabName
             (self.showTab, self.openURL, self.runLocally, self.workspaceName) = (showTab, openURL, runLocally, workspaceName)
         }
+    }
+
+    /// A browser tab the window itself keeps in a machine's pane.
+    public nonisolated struct WindowTab: Equatable, Sendable {
+        let id, name: String
+        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
     }
 
     /// The pane's name: "Cloud v1".

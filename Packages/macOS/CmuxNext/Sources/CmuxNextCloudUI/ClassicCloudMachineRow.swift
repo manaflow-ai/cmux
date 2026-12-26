@@ -14,6 +14,8 @@ final class ClassicCloudMachineRow: NSView {
             nonisolated struct Tab: Identifiable, Equatable, Sendable {
                 let id, name: String
                 var isBrowser = false
+                /// The window's own: the machine keeps no name for it, and no other window lists it.
+                var isWindowOwn = false
             }
             let id, name: String
             var tabs: [Tab] = []
@@ -196,7 +198,7 @@ final class ClassicCloudMachineRow: NSView {
             items += workspace.tabs.map {
                 .init(id: "tab:" + $0.id, title: $0.name, icon: $0.isBrowser ? "globe" : "terminal", indent: indent + ClassicCloudRowList.levelStep,
                       identifier: "cmux.classicCloud.tabRow.\($0.id)", buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")],
-                      isDraggable: workspace.isCurrent)
+                      isDraggable: workspace.isCurrent && !$0.isWindowOwn)
             }
         }
         if machine.workspaces.isEmpty { items.append(.init(id: "line", title: ClassicCloudStrings.noWorkspaces, indent: indent, isPressable: false, isQuiet: true)) }

@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// A column of one-line rows under a machine (workspaces and what they hold, ports, terminals, displays, gauges): a
+/// A column of rows (one line, except a sentence to read, which wraps) under a machine (workspaces and what they hold, ports, terminals, displays, gauges): a
 /// chevron when it opens, an icon, a title, a quiet detail, a click, a right-click menu, and buttons under the pointer. Rows are kept by id, so an
 /// update never takes one from under the pointer.
 final class ClassicCloudRowList: NSStackView {
@@ -69,8 +69,11 @@ final class ClassicCloudRowList: NSStackView {
             addSubview(chevron)
             addSubview(hoverButtons)
             buttonsGone?.isActive = true
+            let oneLine = heightAnchor.constraint(equalToConstant: ClassicCloudRowList.rowHeight)
+            oneLine.priority = .defaultLow
             NSLayoutConstraint.activate([
-                heightAnchor.constraint(equalToConstant: ClassicCloudRowList.rowHeight),
+                oneLine, heightAnchor.constraint(greaterThanOrEqualToConstant: ClassicCloudRowList.rowHeight),
+                title.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 2),
                 button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space2),
                 button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space2),
                 button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -101,6 +104,15 @@ final class ClassicCloudRowList: NSStackView {
             hoverButtons.isHidden = !shows
         }
 
+        /// Classic's guidance under a tab wraps: a sentence cut short tells nobody what to do.
+        private var wraps = false
+
+        override func layout() {
+            let width = wraps ? max(1, bounds.width - titleLeading.constant - 3 * Metrics.space2) : 0
+            if title.preferredMaxLayoutWidth != width { title.preferredMaxLayoutWidth = width }
+            super.layout()
+        }
+
         private func show(_ buttons: [Button]) {
             guard buttons != shownButtons else { return }
             shownButtons = buttons
@@ -125,6 +137,11 @@ final class ClassicCloudRowList: NSStackView {
             titleLeading.constant = item.indent + (item.icon.isEmpty ? 0 : ClassicCloudRowList.slot + ClassicCloudRowList.iconGap)
             let name = item.detail.isEmpty ? item.title : "\(item.title), \(item.detail)"
             button.isEnabled = item.isPressable
+            wraps = !item.isPressable && item.detail.isEmpty
+            title.usesSingleLineMode = !wraps
+            title.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+            title.maximumNumberOfLines = wraps ? 0 : 1
+            needsLayout = true
             button.setAccessibilityLabel(name)
             button.setAccessibilityIdentifier(item.identifier)
             chevron.isHidden = item.isOpen == nil

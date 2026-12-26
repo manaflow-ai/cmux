@@ -465,6 +465,7 @@ final class LinkOpener {
             case .file(let url): return pane.services.viewers.openDropped(url, in: pane, placed: placed)
             }
         }
+        if case .web = item, PaneBrowserTabOpener(controller: pane).makesUnmovableTab { return make(pane, nil) } // the window's own page: shown where it is made
         guard let destination else { return make(pane, nil) }
         let outbound = OutboundTab.begin(in: pane)
         return outbound.started(make(pane) { [weak self, weak pane] surface in

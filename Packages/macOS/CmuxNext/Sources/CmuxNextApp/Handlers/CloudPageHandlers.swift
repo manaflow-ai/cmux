@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -11,6 +12,7 @@ import CmuxNextIcons
 import CmuxNextLayout
 import CmuxNextPages
 import CmuxNextSidebar
+import CmuxNextTabs
 
 /// The Cloud page as a pane tab: `palette.openCloudPane` (the palette, the Window menu,
 /// `cmux pane open-cloud-as` and MCP) shows the active window's Cloud tab or opens one. A user run
@@ -48,12 +50,19 @@ extension ClassicCloudController {
         let make: @MainActor (WorkspaceSpawn, DaemonService?) async throws -> String = { [weak services] in try await Self.live(services).windows.createWorkspace($0, on: $1, into: shown()?.id) }
         let frame: () -> WindowController? = { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id) } }
         let tabName: @MainActor (TabModel) -> String = { [weak services] tab in services.map { TabTitleResolver(services: $0).title(tab) } ?? tab.displayTitle }
+        let windowTabs: @MainActor () -> ClassicCloudWindowTabs? = { [weak services] in
+            guard let services, let state = shown() else { return nil }
+            return .init(tabs: state.localBrowserTabs, page: { services.cache.existingBrowser($0).map { ($0.tab.state.title, $0.tab.state.url) } }, pane: { services.locatePane($0, onMachine: $1) }, reveal: { pane, tab in
+                guard let window = frame(), let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle) else { return }
+                services.show(in: window, workspace: workspace, pane: pane, tab: tab)
+            }, closeMounted: { pane, tab in services.paneController(for: pane)?.close([StripTabID(tab)]) != nil }, release: { services.cache.release($0) })
+        }
         let registry = services.registry
         var host = Host(
             window: { frame()?.window }, currentMachine: { shown()?.machineID },
             show: { [weak services] id in shown().map { services?.windows.show(workspaceID: id, in: $0, from: .thisWindow) } },
             createWorkspace: { try await make(WorkspaceSpawn(), $0) }, errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
-            nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in _ = services?.revealTab($0, onMachine: $1) },
+            nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in if windowTabs()?.show($0, on: $1) != true { _ = services?.revealTab($0, onMachine: $1) } },
             openURL: { [weak services] url in if services.map({ PaneBrowserTabOpener.reveal(url, in: frame(), services: $0) }) != true { LinkRouter.shared.open(url) } },
             runLocally: { [weak services] in _ = try await make(WorkspaceSpawn(name: $1, command: $0), services?.daemon) },
             workspaceName: { [weak services] in services?.shownWorkspaceName($0) ?? $0.displayName }, tabName: tabName)
@@ -64,7 +73,13 @@ extension ClassicCloudController {
         }
         host.manageTeam = { registry.perform("accounts.show") }
         host.createTeam = { registry.perform("accounts.createTeam", invocation: ActionInvocation(arguments: ["name": .string($0)])) }
+        host.windowTabs = { windowTabs()?.listed(in: $0.id) ?? [] }
+        host.fillWorkspace = { [weak services] workspace, machine in
+            let services = try Self.live(services)
+            return try await services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces).fillFirstTerminal(workspace.handle)
+        }
         host.perform = { action, target, name, machine in
+            if action == "closeTab", windowTabs()?.close(target.id, on: machine) == true { return }
             // The pane asked before a close; every other action asks for itself.
             let run = ActionInvocation(target: target, arguments: name.map { ["name": .string($0)] } ?? [:]).onMachine(machine)
             registry.perform(action, invocation: action == "closeWorkspace" || action == "closeTab" ? run.confirmed() : run)

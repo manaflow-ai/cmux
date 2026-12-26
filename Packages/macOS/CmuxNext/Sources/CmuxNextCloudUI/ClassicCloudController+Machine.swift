@@ -182,12 +182,18 @@ extension ClassicCloudController {
     /// A new terminal beside the others of `workspace`, else in the machine's first; a machine without one gets a workspace.
     private func newTerminal(_ session: ClassicCloudMachineSession, in workspace: String? = nil) async throws {
         let daemon = try await session.open()
-        let panes = Self.workspaces(of: session).filter { workspace == nil || $0.id == workspace }.lazy.flatMap(\.screens).flatMap(\.panes)
-        guard let pane = panes.first(where: { $0.tabs.contains { $0.kind == .pty } }) ?? panes.first, let connection = daemon.connection else {
+        let targets = Self.workspaces(of: session).filter { workspace == nil || $0.id == workspace }
+        let panes = targets.lazy.flatMap(\.screens).flatMap(\.panes), store = daemon.store, surface: SurfaceID
+        if let pane = panes.first(where: { $0.tabs.contains { $0.kind == .pty } }) ?? panes.first, let connection = daemon.connection {
+            surface = try await connection.newTab(in: pane.handle).surface
+        } else if workspace != nil, let empty = targets.first {
+            // The workspace the person chose holds nothing: its first terminal opens in it, not in another workspace.
+            guard let first = try await host.fillWorkspace(empty, session.machineID) else { throw Self.gone }
+            surface = first
+        } else {
             _ = try await open(session.machineID, create: true)
             return
         }
-        let surface = try await connection.newTab(in: pane.handle).surface, store = daemon.store
         // The tab shows once the machine's tree lists it.
         await ObservationDeadline(owner: "classic-cloud.new-terminal").until({ store.tab(surface: surface) != nil }, limit: .seconds(10))
         guard let tab = store.tab(surface: surface) else { return }

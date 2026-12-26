@@ -29,12 +29,15 @@ import Testing
             .init(id: "w1", name: "api", tabs: [.init(id: "t1", name: "zsh"), .init(id: "t2", name: "Docs", isBrowser: true)], isOpen: true), .init(id: "w2", name: "web"),
         ])
         box.tabs = .init(open: .ports, ports: [3000, 5173], portsPhase: .read)
+        var idle = box // no server running: the hint wraps
+        idle.tabs = .init(open: .ports, ports: [], portsPhase: .read)
         let gpu = ClassicCloudMachineRow.Machine(id: "b", name: "gpu", state: .paused, workspaces: [])
         let offline = "The server did not answer in time."
         return [
             ("loading", .init(load: .loading, team: team)), ("empty", .init(team: team)), ("failed", .init(load: .failed(offline), team: team)),
             ("needs-plan", .init(isEntitled: false, team: team)), ("switching-team", .init(team: .init(name: "Acme", isSwitching: true))),
             ("machines", .init(machines: [box, gpu], creates: [.init(id: "c", name: "new box", failure: nil), .init(id: "d", name: "big box", failure: offline)], count: "2/10", team: team)),
+            ("no-ports", .init(machines: [idle], count: "1/10", team: team)),
             ("out-of-date", .init(load: .failed(offline), machines: [box, gpu], count: "2/10", team: team)),
         ]
     }

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextBridge
 @testable import CmuxNextCloudUI
 import Foundation
 import Testing
@@ -34,6 +35,47 @@ import Testing
         #expect(!views(in: pane).contains { $0.accessibilityIdentifier() == "cmux.classicCloud.machine.a" })
         try press("section", in: pane)
         #expect(try !view("machine.a", in: pane).isHiddenOrHasHiddenAncestor)
+    }
+
+    /// A Classic daemon keeps no browser tabs: the pages the window opened in its panes were missing from the tree.
+    @Test func theTreeListsTheWindowsOwnPages() throws {
+        let tabs = ClassicCloudPaneView.tabs([], name: { _ in "" }, windowTabs: [.init(id: "local-browser:1", name: "Docs"), .init(id: "local-browser:2", name: "")])
+        #expect(tabs.map(\.name) == ["Docs", ClassicCloudStrings.browser] && tabs.allSatisfy { $0.isBrowser && $0.isWindowOwn })
+        let own = ClassicCloudMachineRow.Machine(id: "a", name: "build box", state: .connected, workspaces: [
+            .init(id: "w1", name: "main", tabs: [.init(id: "t1", name: "zsh")] + tabs, isOpen: true)])
+        let row = ClassicCloudMachineRow(machine: own) { _, _ in }
+        // The machine has no name to change for it.
+        #expect(titles(row.tabMenu("t1")).contains(ClassicCloudStrings.renameMenu))
+        #expect(!titles(row.tabMenu("local-browser:1")).contains(ClassicCloudStrings.renameMenu))
+        #expect(titles(row.tabMenu("local-browser:1")).contains(ClassicCloudStrings.closeTab))
+    }
+
+    /// A page is listed under its title, and closing it works while its workspace is not on screen.
+    @Test func aWindowsOwnPageIsNamedAndCloses() {
+        let store = LocalBrowserTabs(), tab = LocalBrowserTab.make(url: URL(string: "http://docs.test/a"))
+        store["p1"] = [tab]
+        var title: String?, released: [String] = []
+        let own = ClassicCloudWindowTabs(tabs: store, page: { _ in (title, nil) }, pane: { _, _ in nil }, reveal: { _, _ in }, closeMounted: { _, _ in false }, release: { released.append($0) })
+        #expect(own.listed(in: "p1").map(\.name) == ["docs.test"])
+        title = "Docs"
+        #expect(own.listed(in: "p1").map(\.name) == ["Docs"])
+        #expect(!own.close("t1", on: "a")) // the machine's own tab is not the window's
+        #expect(own.close(tab.id, on: "a") && store["p1"].isEmpty && released == [tab.id])
+    }
+
+    /// Classic wraps the guidance under a tab; the row list cut it short.
+    @Test func aSentenceUnderATabWraps() throws {
+        let list = ClassicCloudRowList()
+        list.show([.init(id: "help", title: ClassicCloudStrings.noPortsHelp, indent: 40, isPressable: false), .init(id: "p", title: ClassicCloudStrings.noPortsHelp, indent: 40)])
+        list.translatesAutoresizingMaskIntoConstraints = false
+        list.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
+        host.addSubview(list)
+        list.topAnchor.constraint(equalTo: host.topAnchor).isActive = true
+        for _ in 0..<2 { host.layoutSubtreeIfNeeded() }
+        let heights = list.arrangedSubviews.map(\.frame.height)
+        #expect(heights.first ?? 0 > ClassicCloudRowList.rowHeight * 1.2)
+        #expect(heights.last == ClassicCloudRowList.rowHeight)
     }
 
     @Test func aPlaceholderStandsWhereThereIsNoList() {

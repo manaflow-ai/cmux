@@ -81,7 +81,8 @@ extension ClassicCloudMachineRow {
         menu.addItem(.separator())
         add(ClassicCloudStrings.copySurfaceID, .copy(id), to: menu)
         menu.addItem(.separator())
-        add(ClassicCloudStrings.renameMenu, .perform("renameTab", .tab(id)), to: menu)
+        // A page of the window's own goes by its title.
+        if !machine.workspaces.contains(where: { $0.tabs.contains { $0.id == id && $0.isWindowOwn } }) { add(ClassicCloudStrings.renameMenu, .perform("renameTab", .tab(id)), to: menu) }
         add(ClassicCloudStrings.closeTab, .perform("closeTab", .tab(id)), to: menu)
         return menu
     }
