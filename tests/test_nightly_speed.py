@@ -688,6 +688,21 @@ class OneJob(unittest.TestCase):
                          ["cancelled", "failure", "success, no feed upload"])
         self.assertEqual(len([c for c in gh.calls if c[0][:2] == ["gh", "api"] and "/pulls?" not in c[0][2]]), 4)
 
+    def test_a_post_publish_dispatch_is_excluded_from_unpublished_runs(self):
+        finish = {**one_job_run(51968776603), "event": "workflow_dispatch",
+                  "display_title": "Finish a published nightly-next build (release, deltas, notes, PR comments)"}
+        old_line = ns.unpublished_line(finish, "success, no feed upload")
+        issue = {"number": 9, "title": ns.ISSUE_TITLE, "body": ns.issue_body([], [old_line], ".", run=FakeGh())}
+        for history in ([], [issue]):
+            with self.subTest(history=bool(history)):
+                gh = FakeGh(issues=history, api={"workflows/nightly.yml/runs": {"workflow_runs": [finish]},
+                                                "runs/51968776603/attempts/1/jobs": {"jobs": []}})
+                state = ns.record("o/r", "o/hq", 8, ".", "origin/feat-cmux-next", "t", "h", run=gh)
+                self.assertEqual(state["new_unpublished"], [])
+                self.assertEqual(state["unpublished"], [])
+                self.assertEqual(state["new"], [])
+                self.assertFalse(any("/attempts/" in " ".join(args) for args, *_ in gh.calls))
+
     def test_a_step_is_shown_in_the_diff_only_when_it_moved(self):
         then = synthetic(1, 20.0, {"j_one_job": 18.0, "step:Sign the app": 0.5, "step:Make the DMG": 2.0})
         now = synthetic(2, 40.0, {"j_one_job": 38.0, "step:Sign the app": 0.6, "step:Make the DMG": 21.0})

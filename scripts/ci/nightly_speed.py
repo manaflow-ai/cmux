@@ -160,6 +160,8 @@ BUILD_STEP = "Build nightly app (Release)"
 NOTARIZE_STEP = "Notarize app ticket through final DMG"
 HOOK_STEP = "Set up runner"
 SIGN_RE = re.compile(r"^Sign nightly-next run (\d+) attempt (\d+)$")
+# nightly.yml uses this run name for nightly_next_post_publish, after a source run has published.
+POST_PUBLISH_TITLE = "Finish a published nightly-next build (release, deltas, notes, PR comments)"
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 # A one-job nightly's steps are its stages. One under this many minutes is left out of the record (the history is
 # one issue body), and a slow one still shows in the job's own wall.
@@ -1082,8 +1084,14 @@ def find_issue(repo: str, token: Optional[str], run: Callable = subprocess.run) 
 EARLIER_ATTEMPTS = 2
 
 
+def post_publish_run(r: Dict[str, Any]) -> bool:
+    return r.get("event") == "workflow_dispatch" and r.get("display_title") == POST_PUBLISH_TITLE
+
+
 def nightly_run(r: Dict[str, Any], signed: set) -> bool:
-    """A run of the list that may publish: any but one a sign run names (that sign run publishes it)."""
+    """A run that can provide the first feed write receipt for its build."""
+    if post_publish_run(r):
+        return False
     return bool(SIGN_RE.match(r.get("display_title") or "")) or r.get("id") not in signed
 
 
@@ -1117,7 +1125,7 @@ def superseded_line(u: Dict[str, Any], records: List[Dict[str, Any]]) -> bool:
 def classified_span(prev: Optional[Dict[str, Any]], runs: List[Dict[str, Any]], signed: set, state: Dict[str, Any],
                     oldest: str, now: str, complete: Optional[set] = None,
                     examined: Optional[set] = None) -> Dict[str, Any]:
-    """The span {from, to} in which every nightly run (nightly_run: any run but one a sign run names) is classified,
+    """The span {from, to} in which every eligible nightly run is classified,
     recorded or unpublished with its reason. The run list covers back to its oldest run (everything, when it is not a
     full page); it extends the stored span when it reaches back to that span's end, and otherwise starts a new one (at
     the newest of its start and the oldest record's, before which nothing is read). The span ends at the start of the
@@ -1192,10 +1200,8 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
         state["why"] = f"no run list: {e}"
         return state
     by_id = {r.get("id"): r for r in runs}
-    # Every completed run of the list may have published, whatever its event (push, a sign run's workflow_dispatch, a
-    # "Retry nightly-next" or manual dispatch), title or conclusion: each is judged by its write-gated steps alone
-    # (write_receipt). Only a run a sign run names is left out: its sign run publishes it, and a two-run push run
-    # that succeeded has dispatched its sign run before it ends; one listed before that is forgotten once it is.
+    # Eligible runs include manual and retry dispatches. Their write-gated steps determine whether they published.
+    # A named sign run represents its push run. A post-publish dispatch finishes a build that already reached the feed.
     signed = {int(SIGN_RE.match(r["display_title"]).group(1)) for r in runs if SIGN_RE.match(r.get("display_title") or "")}
     candidates = [r for r in runs if nightly_run(r, signed) and r.get("status") == "completed"
                   and started(r) >= oldest]
@@ -1281,8 +1287,9 @@ def record(repo: str, hq_repo: str, newest: int, git_dir: str, base_ref: str, to
             complete.add((sign.get("id"), attempt))
     state["records"] = merge(state["records"], new_recs, "feed_at", HISTORY_KEEP)
     # A rerun that published is no longer an unpublished run (a later attempt's line stays: it is how it is known).
+    represented = signed | {r["id"] for r in runs if post_publish_run(r)}
     state["unpublished"] = [u for u in merge(state["unpublished"], new_unp, "created_at", UNPUBLISHED_KEEP)
-                            if u["sign_run"] not in signed and not superseded_line(u, state["records"])]
+                            if u["sign_run"] not in represented and not superseded_line(u, state["records"])]
     state["new"] = [r["build"] for r in sorted(new_recs, key=lambda r: r["feed_at"])]
     state["new_unpublished"] = [u["sign_run"] for u in new_unp]
     # Whole seconds: the span's end is stored as iso(now), so a fractional now would read past it (covered).
