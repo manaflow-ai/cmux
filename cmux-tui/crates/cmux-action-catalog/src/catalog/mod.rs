@@ -93,6 +93,7 @@ mod window;
 mod workspace;
 mod workspace_bulk_archive;
 mod workspace_group;
+mod workspace_step;
 mod workspace_verb;
 
 // The former Usage & Billing action was removed after Leo's 2026-12-07 direction: "the bottom left
@@ -105,6 +106,7 @@ use crate::model::Action;
 pub static GROUPS: &[&[Action]] = &[
     window::ACTIONS,
     workspace::ACTIONS,
+    workspace_step::ACTIONS,
     workspace_verb::ACTIONS,
     workspace_group::ACTIONS,
     profile::ACTIONS,

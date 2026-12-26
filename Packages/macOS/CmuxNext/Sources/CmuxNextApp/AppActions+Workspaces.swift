@@ -46,12 +46,11 @@ extension AppActions {
             guard let services, invocation["name"]?.stringValue?.isEmpty ?? true, let workspace = scope(services, invocation).workspace else { return nil }
             return renameRowReason(workspace, services)
         }
-        // Next / previous sidebar item and Cmd-1…9: one walk over every
-        // visible item in shown order (SIDEBAR-NUMBERING-AND-STEPPING).
-        // Workspaces as tabs' Cmd-Shift-] / [ pass `scope` (workspaces only, wrapping); the table holds them
-        // only while its Debug tunable is on.
+        // Sidebar walk (SIDEBAR-NUMBERING-AND-STEPPING); `scope` = workspaces only, wrapping (workspaces as tabs; Next / Previous Workspace).
         registry.bind("nextSidebarTab", invoke: { SidebarNavigation.step(by: 1, scope: $0["scope"]?.stringValue, services) })
         registry.bind("prevSidebarTab", invoke: { SidebarNavigation.step(by: -1, scope: $0["scope"]?.stringValue, services) })
+        registry.bindEffect("workspace.next", effect: { _ in SidebarNavigation.step(by: 1, scope: SidebarNavigation.workspacesScope, services); return .done })
+        registry.bindEffect("workspace.previous", effect: { _ in SidebarNavigation.step(by: -1, scope: SidebarNavigation.workspacesScope, services); return .done })
         registry.includesWorkspaceTabKeys = { SidebarTunables.workspacesAsTabsOn }
         registry.bind("selectWorkspaceByNumber", invoke: { invocation in
             guard let number = invocation["index"]?.intValue else { return }
