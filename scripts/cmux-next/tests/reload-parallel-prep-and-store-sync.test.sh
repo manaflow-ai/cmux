@@ -53,13 +53,16 @@ set -euo pipefail
 cached="\$TMP_OUT/$name-bin"
 output=""
 if [[ "\${*: -2:1}" == --output ]]; then output="\${*: -1}"; fi
+# Like the real scripts: the copy goes to --output, and the path printed is the shared cache's.
 deliver() {
-  [[ -n "\$output" ]] || { echo "\$cached"; return; }
-  mkdir -p "\$(dirname "\$output")"
-  cp "\$cached" "\$output"
-  echo "\$output"
+  if [[ -n "\$output" ]]; then
+    mkdir -p "\$(dirname "\$output")"
+    cp "\$cached" "\$output"
+    chmod 755 "\$output"
+  fi
+  echo "\$cached"
 }
-if [[ "\${1:-}" == --cached-only && "\${2:-}" == --print-path ]]; then
+if [[ "\${1:-}" == --cached-only ]]; then
   [[ -f "\$cached" ]] || exit 1
   deliver
   exit 0

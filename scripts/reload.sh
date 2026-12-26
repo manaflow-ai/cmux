@@ -1727,10 +1727,11 @@ fi
 # lets one reload of a tag run at a time); reload_finalize removes it.
 reload_helper_copies="$PWD/.build/reload-helpers/${TAG_SLUG:-untagged}"
 prepare_reload_helper() {
-  local script="$1" out_bin="$2" out_req="$3" out_log="$4" cached="" own=""
+  local script="$1" out_bin="$2" out_req="$3" out_log="$4" own=""
   own="$reload_helper_copies/$(basename "$script" .sh)"
-  if cached="$("$script" --cached-only --print-path --output "$own" 2>/dev/null)" && [[ -n "$cached" ]]; then
-    printf '%s' "$cached" > "$out_bin"
+  # Not the path the script prints: two of the three name the shared cache there, copy or not.
+  if "$script" --cached-only --output "$own" >/dev/null 2>&1 && [[ -x "$own" ]]; then
+    printf '%s' "$own" > "$out_bin"
     printf '0' > "$out_req"
     return 0
   fi
