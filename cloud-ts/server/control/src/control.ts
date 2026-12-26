@@ -201,6 +201,8 @@ const OLDER_HELD_MS = 45_000;
 const WAKE_WANTED_MS = 2 * 60_000;
 /** How long the provider may take to say where a machine is (`takeUp`). */
 const STATE_READ_MS = 5_000;
+/** Where the provider has a machine whose dial says nothing of it running. */
+const DIAL_ASLEEP: ReadonlySet<string> = new Set(["paused", "pausing", "stopped", "failed", "gone"]);
 
 export type ControlOpts = {
   store: Store;
@@ -902,8 +904,10 @@ export class Control {
           startMs = ms;
           if (w) this.wakeLateMark(m.id, w, "vm_started");
           onStarted();
+          this.takeDial(m.id);
         },
       });
+      this.takeDial(m.id);
       if (w) this.wakeLateMark(m.id, w, "provider_resumed");
     })();
     resuming.catch(() => {});
@@ -1515,6 +1519,43 @@ export class Control {
     return this.links.get(machineId)?.warm ?? {};
   }
 
+  private greeted(machineId: string, link: Link, msg: Extract<FromMachine, { op: "hello" }>) {
+    if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
+    this.dropOlder(machineId);
+    this.linkUp(machineId, link, msg);
+  }
+
+  /** The greetings that came for a machine that reads paused, held until it is known to run. */
+  private dials = new Map<string, { link: Link; hello: Extract<FromMachine, { op: "hello" }>; asking: boolean }>();
+
+  /**
+   * A greeting from a paused machine: it woke by itself, or it froze with this dial under way and sleeps. The provider
+   * is asked which, before anything is sent: a packet to a sleeping machine wakes it.
+   */
+  private holdDial(m: Machine, link: Link, hello: Extract<FromMachine, { op: "hello" }>) {
+    this.dials.set(m.id, { link, hello, asking: false });
+    this.rt.waitUntil(this.askDial(m, link));
+  }
+
+  private async askDial(m: Machine, link: Link) {
+    const d = this.dials.get(m.id);
+    if (d?.link !== link || d.asking) return;
+    d.asking = true;
+    const seen = await this.providerState(m);
+    d.asking = false;
+    if (this.dials.get(m.id) !== d || this.machines.get(m.id) !== m) return;
+    if (m.state === "paused" && seen && DIAL_ASLEEP.has(seen.state))
+      return this.log(`machine ${m.id} dialed in, but the provider says ${seen.state}: it stays paused`);
+    this.takeDial(m.id);
+  }
+
+  /** The machine runs: the connection held back is its link, unless a later one is. */
+  private takeDial(machineId: string) {
+    const d = this.dials.get(machineId);
+    this.dials.delete(machineId);
+    if (d && !this.links.has(machineId)) this.greeted(machineId, d.link, d.hello);
+  }
+
   /** The machine is linked: what waited for it goes, and what its agent has not confirmed goes again. */
   private linkUp(machineId: string, link: Link, msg: Extract<FromMachine, { op: "hello" }>) {
     const m = this.machines.get(machineId);
@@ -1543,6 +1584,8 @@ export class Control {
     link.lastRx = Date.now();
     const m = this.machines.get(machineId);
     if (!m) return;
+    // Heard again on a connection held back: something runs there after all.
+    if (msg.op !== "hello" && this.dials.get(machineId)?.link === link) this.rt.waitUntil(this.askDial(m, link));
     if ((msg.op === "session.event" || msg.op === "session.ready") && msg.seq) {
       // Sent again after a redial: taken already.
       const last = this.linkSeq.get(machineId);
@@ -1558,9 +1601,8 @@ export class Control {
         link.build = msg.build;
         link.makesRoom = msg.makesRoom === true && msg.version === PROTOCOL_VERSION;
         this.agentSeen(msg);
-        if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
-        this.dropOlder(machineId);
-        this.linkUp(machineId, link, msg);
+        if (m.state === "paused" && this.o.driver.state) return this.holdDial(m, link, msg);
+        this.greeted(machineId, link, msg);
         return;
       }
       case "session.got":
@@ -1710,6 +1752,7 @@ export class Control {
   }
 
   onMachineClose(machineId: string, link: Link) {
+    if (this.dials.get(machineId)?.link === link) this.dials.delete(machineId);
     if (this.older.get(machineId)?.link === link) this.dropOlder(machineId);
     if (this.links.get(machineId) === link) {
       this.links.delete(machineId);
