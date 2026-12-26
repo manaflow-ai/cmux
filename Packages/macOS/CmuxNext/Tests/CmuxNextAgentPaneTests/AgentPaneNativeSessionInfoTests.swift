@@ -424,7 +424,7 @@ struct AgentPaneNativeSessionInfoTests {
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
         defer { view.close() }
-        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
+        let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true)?.withoutHeldKeys())
         key.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
         view.forwardSessionInfoAction("environment.remoteControl", event: try #require(NSEvent(cgEvent: key)))
         #expect(view.model.transport.gestures.consume())

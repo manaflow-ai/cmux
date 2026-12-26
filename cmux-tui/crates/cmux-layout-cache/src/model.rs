@@ -261,30 +261,85 @@ impl PaneNode {
         walk(self, &mut out);
         out
     }
+    /// Visits every leaf in tree order without allocating a `Vec`.
+    pub(crate) fn visit_leaves<'a>(&'a self, f: &mut impl FnMut(&'a Leaf)) {
+        match self {
+            PaneNode::Leaf(l) => f(l),
+            PaneNode::Split(s) => {
+                for c in &s.children {
+                    c.visit_leaves(f);
+                }
+            }
+        }
+    }
+
+    /// Returns true if any leaf satisfies `pred`, short-circuiting without allocating.
+    pub(crate) fn any_leaf(&self, pred: &mut impl FnMut(&Leaf) -> bool) -> bool {
+        match self {
+            PaneNode::Leaf(l) => pred(l),
+            PaneNode::Split(s) => s.children.iter().any(|c| c.any_leaf(pred)),
+        }
+    }
+
     /// The bounding box of every leaf's frame: the space the node occupies.
     pub fn bounds(&self) -> Option<Rect> {
-        self.leaves().iter().map(|l| l.frame).reduce(|a, b| a.union(&b))
+        let mut acc: Option<Rect> = None;
+        self.visit_leaves(&mut |l| {
+            acc = Some(match acc {
+                Some(r) => r.union(&l.frame),
+                None => l.frame,
+            });
+        });
+        acc
     }
+
     /// A tree the reconciler can trust: splits have as many finite positive fractions as
     /// children, at least one child, no deeper than `MAX_DEPTH`, frames finite, ids unique.
     pub fn is_well_formed(&self) -> bool {
-        fn ok(n: &PaneNode, depth: usize) -> bool {
+        struct Seen<'a> {
+            small: [&'a str; 8],
+            small_len: usize,
+            large: Option<std::collections::HashSet<&'a str>>,
+        }
+        impl<'a> Seen<'a> {
+            fn insert(&mut self, id: &'a str) -> bool {
+                if let Some(set) = &mut self.large {
+                    return set.insert(id);
+                }
+                if self.small.get(..self.small_len).is_some_and(|s| s.contains(&id)) {
+                    return false;
+                }
+                if let Some(slot) = self.small.get_mut(self.small_len) {
+                    *slot = id;
+                    self.small_len += 1;
+                    true
+                } else {
+                    let mut set = std::collections::HashSet::with_capacity(16);
+                    for s in self.small {
+                        set.insert(s);
+                    }
+                    let ok = set.insert(id);
+                    self.large = Some(set);
+                    ok
+                }
+            }
+        }
+        fn ok<'a>(n: &'a PaneNode, depth: usize, seen: &mut Seen<'a>) -> bool {
             if depth > MAX_DEPTH {
                 return false;
             }
             match n {
-                PaneNode::Leaf(l) => l.frame.is_finite(),
+                PaneNode::Leaf(l) => l.frame.is_finite() && seen.insert(l.pane_id.as_str()),
                 PaneNode::Split(s) => {
                     !s.children.is_empty()
                         && s.fractions.len() == s.children.len()
                         && s.fractions.iter().all(|f| f.is_finite() && *f > 0.0)
-                        && s.children.iter().all(|c| ok(c, depth + 1))
+                        && s.children.iter().all(|c| ok(c, depth + 1, seen))
                 }
             }
         }
-        let ids = self.leaves().iter().map(|l| l.pane_id.as_str()).collect::<Vec<_>>();
-        let unique = ids.iter().collect::<std::collections::HashSet<_>>().len() == ids.len();
-        unique && ok(self, 0)
+        let mut seen = Seen { small: [""; 8], small_len: 0, large: None };
+        ok(self, 0, &mut seen)
     }
 }
 
@@ -331,35 +386,214 @@ impl Default for LayoutCache {
     }
 }
 
+/// Zero-clone serialization view of `LayoutCache` with caps applied (and optional `written_at_ms`
+/// zeroing) that produces byte-for-byte identical JSON to `cache.clone().capped()`.
+#[derive(Serialize)]
+pub(crate) struct CappedCacheRef<'a> {
+    version: u32,
+    build_key: &'a str,
+    written_at_ms: u64,
+    displays: &'a [Display],
+    windows: CappedWindows<'a>,
+}
+
+struct CappedWindows<'a>(&'a [WindowLayout]);
+
+impl Serialize for CappedWindows<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            self.0
+                .iter()
+                .filter(|w| w.frame.is_finite() && w.panes.is_well_formed())
+                .take(MAX_WINDOWS)
+                .map(CappedWindowRef::new),
+        )
+    }
+}
+
+#[derive(Serialize)]
+struct CappedWindowRef<'a> {
+    id: &'a str,
+    frame: Rect,
+    display_id: u32,
+    backing_scale: f64,
+    fullscreen: bool,
+    alpha: f64,
+    appearance: Appearance,
+    theme: &'a Theme,
+    sidebar: CappedSidebarRef<'a>,
+    workspace_id: &'a str,
+    tab_id: &'a str,
+    tab_strip: &'a [TabSlot],
+    panes: CappedPaneNodeRef<'a>,
+}
+
+impl<'a> CappedWindowRef<'a> {
+    fn new(w: &'a WindowLayout) -> Self {
+        let rows = w.sidebar.row_heights.len().min(MAX_ROWS);
+        let tabs = w.tab_strip.len().min(MAX_TABS);
+        Self {
+            id: &w.id,
+            frame: w.frame,
+            display_id: w.display_id,
+            backing_scale: w.backing_scale,
+            fullscreen: w.fullscreen,
+            alpha: w.alpha,
+            appearance: w.appearance,
+            theme: &w.theme,
+            sidebar: CappedSidebarRef {
+                width: w.sidebar.width,
+                collapsed: w.sidebar.collapsed,
+                scroll_y: w.sidebar.scroll_y,
+                row_heights: w.sidebar.row_heights.get(..rows).unwrap_or_default(),
+            },
+            workspace_id: &w.workspace_id,
+            tab_id: &w.tab_id,
+            tab_strip: w.tab_strip.get(..tabs).unwrap_or_default(),
+            panes: CappedPaneNodeRef::new(&w.panes),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct CappedSidebarRef<'a> {
+    width: f64,
+    collapsed: bool,
+    scroll_y: f64,
+    row_heights: &'a [RowHeight],
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum CappedPaneNodeRef<'a> {
+    Split(CappedSplitRef<'a>),
+    Leaf(CappedLeafRef<'a>),
+}
+
+impl<'a> CappedPaneNodeRef<'a> {
+    fn new(node: &'a PaneNode) -> Self {
+        match node {
+            PaneNode::Split(s) => Self::Split(CappedSplitRef {
+                axis: s.axis,
+                fractions: &s.fractions,
+                children: CappedChildren(&s.children),
+            }),
+            PaneNode::Leaf(l) => Self::Leaf(CappedLeafRef {
+                pane_id: &l.pane_id,
+                kind: l.kind,
+                frame: l.frame,
+                scroll: l.scroll,
+                terminal: l.terminal,
+                chat: l.chat.as_ref().map(|c| {
+                    let rows = c.row_heights.len().min(MAX_ROWS);
+                    CappedChatAnchorRef {
+                        anchor_row_id: &c.anchor_row_id,
+                        anchor_offset: c.anchor_offset,
+                        row_heights: c.row_heights.get(..rows).unwrap_or_default(),
+                    }
+                }),
+                last_content: l.last_content.as_ref(),
+            }),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct CappedSplitRef<'a> {
+    axis: Axis,
+    fractions: &'a [f64],
+    children: CappedChildren<'a>,
+}
+
+struct CappedChildren<'a>(&'a [PaneNode]);
+
+impl Serialize for CappedChildren<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(CappedPaneNodeRef::new))
+    }
+}
+
+#[derive(Serialize)]
+struct CappedLeafRef<'a> {
+    pane_id: &'a str,
+    kind: PaneKind,
+    frame: Rect,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scroll: Option<Scroll>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal: Option<TerminalGrid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<CappedChatAnchorRef<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_content: Option<&'a LastContent>,
+}
+
+#[derive(Serialize)]
+struct CappedChatAnchorRef<'a> {
+    anchor_row_id: &'a str,
+    anchor_offset: f64,
+    row_heights: &'a [ChatRowHeight],
+}
+
+#[derive(Serialize)]
+struct UncappedZeroTimeRef<'a> {
+    version: u32,
+    build_key: &'a str,
+    written_at_ms: u64,
+    displays: &'a [Display],
+    windows: &'a [WindowLayout],
+}
+
 impl LayoutCache {
     /// Parses a cache; None for garbage, a wrong version, or no well-formed window left. Windows
     /// with a malformed split tree or a non-finite frame are dropped one by one (the others still
     /// launch placed), and every list is cut to its cap.
     pub fn from_json(json: &str) -> Option<Self> {
-        // An object only: serde would read `[]` as a struct of defaults.
-        let value: serde_json::Value = serde_json::from_str(json).ok()?;
-        if !value.is_object() {
+        // An object only: serde would read `[]` as a struct of defaults. Checking the leading
+        // non-whitespace byte avoids allocating a full `serde_json::Value` DOM tree before decode.
+        if !json.trim_start_matches([' ', '\t', '\n', '\r']).starts_with('{') {
             return None;
         }
-        let cache: LayoutCache = serde_json::from_value(value).ok()?;
+        let cache: LayoutCache = serde_json::from_str(json).ok()?;
         if cache.version != FORMAT_VERSION {
             return None;
         }
         Some(cache.capped())
     }
 
+    /// Borrowed view with caps applied for zero-clone serialization and streaming hashing.
+    pub(crate) fn capped_ref(&self, clear_written_at: bool) -> CappedCacheRef<'_> {
+        CappedCacheRef {
+            version: self.version,
+            build_key: &self.build_key,
+            written_at_ms: if clear_written_at { 0 } else { self.written_at_ms },
+            displays: &self.displays,
+            windows: CappedWindows(&self.windows),
+        }
+    }
+
     /// The cache as the store keeps it: caps applied, malformed windows dropped.
     pub fn capped(mut self) -> Self {
+        fn cap_leaves(node: &mut PaneNode) {
+            match node {
+                PaneNode::Leaf(l) => {
+                    if let Some(c) = &mut l.chat {
+                        c.row_heights.truncate(MAX_ROWS);
+                    }
+                }
+                PaneNode::Split(s) => {
+                    for c in &mut s.children {
+                        cap_leaves(c);
+                    }
+                }
+            }
+        }
         self.windows.retain(|w| w.frame.is_finite() && w.panes.is_well_formed());
         self.windows.truncate(MAX_WINDOWS);
         for w in &mut self.windows {
             w.sidebar.row_heights.truncate(MAX_ROWS);
             w.tab_strip.truncate(MAX_TABS);
-            for l in w.panes.leaves_mut() {
-                if let Some(c) = &mut l.chat {
-                    c.row_heights.truncate(MAX_ROWS);
-                }
-            }
+            cap_leaves(&mut w.panes);
         }
         self
     }
@@ -367,9 +601,14 @@ impl LayoutCache {
     /// The bytes that decide whether a write is needed: the JSON with `written_at_ms` cleared,
     /// so a change of clock alone never rewrites the file.
     pub fn content_bytes(&self) -> Vec<u8> {
-        let mut c = self.clone();
-        c.written_at_ms = 0;
-        serde_json::to_vec(&c).unwrap_or_default()
+        let view = UncappedZeroTimeRef {
+            version: self.version,
+            build_key: &self.build_key,
+            written_at_ms: 0,
+            displays: &self.displays,
+            windows: &self.windows,
+        };
+        serde_json::to_vec(&view).unwrap_or_default()
     }
 }
 
