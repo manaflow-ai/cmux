@@ -397,6 +397,7 @@ fn a_persons_terminal_outlives_the_chat_whose_agent_started_cmux() {
             owner > 0 && runs(owner),
             runs(program)
         );
+        eprintln!("{line}");
         said.push(line);
         // SAFETY: this test's own programs.
         unsafe {
