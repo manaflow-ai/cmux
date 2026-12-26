@@ -197,13 +197,17 @@ async function oldestIncident(github, owner, repo, label) {
 // publication; two commits never change their relation, so an answer is kept.
 // A branch moves, so its answer is kept only for one `uncovered` pass.
 const COMMIT = /^[0-9a-f]{40}$/i;
-function rememberCompares(github) {
+export function rememberCompares(github) {
   const pairs = new Map();
   let branches = new Map();
   const ask = (args) => {
     const known = args.basehead.split('...').every((side) => COMMIT.test(side)) ? pairs : branches;
-    if (!known.has(args.basehead)) known.set(args.basehead, github.rest.repos.compareCommitsWithBasehead(args));
-    return known.get(args.basehead);
+    if (known.has(args.basehead)) return known.get(args.basehead);
+    const answer = github.rest.repos.compareCommitsWithBasehead(args);
+    known.set(args.basehead, answer);
+    // An error is no answer: the next caller asks again.
+    answer.catch(() => { if (known.get(args.basehead) === answer) known.delete(args.basehead); });
+    return answer;
   };
   return {
     newPass() { branches = new Map(); },

@@ -2,7 +2,7 @@
 // The classic failure incident under parallel main and rc push runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { report, close, failuresIn, failureMarker, isRateLimit, retryDelayMs } from '../scripts/ci/nightly_failure_issue.mjs';
+import { report, close, activeFailures, failuresIn, failureMarker, isRateLimit, rememberCompares, retryDelayMs } from '../scripts/ci/nightly_failure_issue.mjs';
 
 const failureMarkerFor = (s) => failureMarker(s, 'main');
 
@@ -470,4 +470,29 @@ test('a publication on a line the newest one does not include still covers its f
   await fail(github, sha('f'));
   issues[0].comments.push(`<!-- cmux-nightly-resolved: sha=${sha('e')} ref=main -->`);
   assert.deepEqual(await publish(github, sha('c')), [issues[0].number]);
+});
+
+test('a compare that failed is asked again, an answered one is not', async () => {
+  const { github } = fakeGitHub({ parents: MAIN });
+  const asked = countCompares(github);
+  const real = github.rest.repos.compareCommitsWithBasehead;
+  let fails = 1;
+  github.rest.repos.compareCommitsWithBasehead = async (args) => {
+    const answer = await real(args);
+    if (fails-- > 0) throw httpError(502);
+    return answer;
+  };
+  const compares = rememberCompares(github);
+  const ask = () => compares.github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${sha('a')}...${sha('b')}` });
+  await assert.rejects(ask(), /HTTP 502/);
+  assert.equal((await ask()).data.status, 'ahead');
+  assert.equal((await ask()).data.status, 'ahead');
+  assert.equal(asked.length, 2);
+});
+
+test('every open failure holds all of the issue\'s publications, also those written before it', () => {
+  const published = (c) => `<!-- cmux-nightly-resolved: sha=${sha(c)} ref=main -->`;
+  const entries = activeFailures([failureMarkerFor(sha('a')), published('b'), failureMarkerFor(sha('c')), published('d')]);
+  assert.deepEqual(entries.map((e) => e.failure.sha), [sha('a'), sha('c')]);
+  for (const entry of entries) assert.deepEqual(entry.later.map((p) => p.sha), [sha('b'), sha('d')]);
 });
