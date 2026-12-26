@@ -27,6 +27,20 @@ fn the_reviewer_is_claude_print_unless_the_setting_names_an_argv() {
 }
 
 #[test]
+fn the_reviewer_only_reads() {
+    let argv = command_with(None);
+    let after = |flag: &str| {
+        let at = argv.iter().position(|a| a == flag).unwrap_or_else(|| panic!("{flag}: {argv:?}"));
+        argv[at + 1].clone()
+    };
+    assert_eq!(after("--tools"), "Read,Grep,Glob");
+    assert_eq!(after("--mcp-config"), r#"{"mcpServers":{}}"#);
+    for flag in ["--restricted", "--strict-mcp-config"] {
+        assert!(argv.iter().any(|a| a == flag), "{flag}: {argv:?}");
+    }
+}
+
+#[test]
 fn the_brief_carries_the_ask_and_the_diff_capped_and_nothing_else() {
     let b = brief("  fix the login bug  ", "+let x = 1;\n");
     assert!(b.contains("## What was asked\nfix the login bug\n"));

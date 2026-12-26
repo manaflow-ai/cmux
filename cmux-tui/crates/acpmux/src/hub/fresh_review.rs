@@ -13,7 +13,8 @@
 //! the task open for the next one.
 //!
 //! The reviewer is a command run in the session's folder with the brief on its stdin:
-//! `agents.harnessMagic.freshReview.command` (an argv array), else `claude -p`. It runs as its
+//! `agents.harnessMagic.freshReview.command` (an argv array), else `claude -p` that may only read
+//! files in that folder: no command, no write, no MCP server ([`command_with`]). It runs as its
 //! own process group, bounded by [`REVIEW_BOUND`]; past it, or on any failure, nothing is sent.
 //! Every run logs a `fresh_review` event: its verdict, findings, time and diff size.
 //!
@@ -84,7 +85,9 @@ pub(crate) fn enabled() -> bool {
     enabled_with(settings_doc().as_ref(), std::env::var(KILL_ENV).ok().as_deref())
 }
 
-/// The reviewer's argv: the setting's non-empty string array, else `claude -p`.
+/// The reviewer's argv: the setting's non-empty string array as it is, else `claude -p` with the
+/// three tools that read. `--restricted` keeps them in the folder it starts in and leaves the
+/// person's and the project's settings out, so no rule there widens it.
 pub(crate) fn command_with(doc: Option<&Value>) -> Vec<String> {
     let named: Option<Vec<String>> = doc
         .and_then(|d| crate::user_settings::value(d, SETTING_COMMAND))
@@ -92,7 +95,20 @@ pub(crate) fn command_with(doc: Option<&Value>) -> Vec<String> {
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
     match named {
         Some(argv) if argv.first().is_some_and(|a| !a.trim().is_empty()) => argv,
-        _ => vec!["claude".into(), "-p".into(), "--output-format".into(), "text".into()],
+        _ => [
+            "claude",
+            "-p",
+            "--output-format",
+            "text",
+            "--restricted",
+            "--tools",
+            "Read,Grep,Glob",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
     }
 }
 
