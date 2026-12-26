@@ -11,7 +11,6 @@ test/term-typed-once.test.ts # looks for the confirmation before it has come (it
 server/control/src/drivers/drivers.test.ts: driver conformance: provider driver over a fake of the provider API > pause and resume: memory kept, the link comes back, both safe to repeat # resumed twice in a row, it sometimes does not link again
 test/acp-pool.test.ts: a thread on a warm machine skips the harness start and streams ACP updates # red under load, 1 or 2 of 132 runs; reason not known
 test/cli.test.ts: machine shell passes piped input to a terminal on the machine and exits with its code # red under load, 1 or 2 of 132 runs; reason not known
-test/cmux-moves.test.ts: AutoCloud: a chat set to auto moves at sleep through presence, shows as a Cloud chat, and comes home at wake # a message sent as a turn ends gets that turn's end (#89442)
 test/environments.test.ts: changing the definition makes the snapshot stale and rebuilds; threads use the old snapshot meanwhile # the snapshot is replaced while the machine boots (#89469)
 test/environments.test.ts: fetchOnStart and a ref on the request bring newer commits into a thread from the snapshot # follows the one above (#89469)
 test/harness.test.ts: a warm session takes the thread's model, effort and mode before its first prompt, and the refill is clean # red under load, 1 or 2 of 132 runs; reason not known
