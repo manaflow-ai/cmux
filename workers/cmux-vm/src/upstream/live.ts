@@ -7,7 +7,7 @@
  * composition root src/index.ts import this module.
  */
 import { Effect, Exit, Fiber, Layer, Option, Redacted, Schema } from "effect";
-import { makeUpstreamHttp } from "./live-http.ts";
+import { failureCode, makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
 import { makeRetireVm } from "./live-retire.ts";
@@ -137,13 +137,19 @@ interface SendInit {
   readonly body?: { readonly stream: ReadableStream<Uint8Array>; readonly length: number };
   readonly headers?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
+  /** Name the provider's `code` on a failure (live-http.ts failureCode). */
+  readonly failureCode?: true;
 }
 
 /** The provider's display name for a resource: who owns it and which public id it is. */
-/** Logs which provider operation failed and its HTTP status (or "none"); never ids, bodies or the key. */
+/** Logs which provider operation failed, its HTTP status (or "none") and its `code` where read; never ids, bodies or the key. */
 const logUpstreamFailure = (error: UpstreamError) =>
   Effect.logWarning("cmux-vm upstream call failed").pipe(
-    Effect.annotateLogs({ operation: error.operation, status: error.status === null ? "none" : String(error.status) }),
+    Effect.annotateLogs({
+      operation: error.operation,
+      status: error.status === null ? "none" : String(error.status),
+      ...(error.code === undefined ? {} : { code: error.code }),
+    }),
   );
 
 
@@ -185,8 +191,9 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
         });
         const response = await sendRequest(request);
         if (response.status < 200 || response.status > 299) {
-          await response.body?.cancel();
-          return { ok: false as const, status: response.status };
+          const code = init.failureCode === true && response.status !== 404 ? await failureCode(response) : undefined;
+          if (code === undefined) await response.body?.cancel();
+          return { ok: false as const, status: response.status, ...(code === undefined ? {} : { code }) };
         }
         return { ok: true as const, response };
       },
@@ -194,7 +201,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     }).pipe(
       timedUpstream,
       Effect.flatMap((result) =>
-        result.ok ? Effect.succeed(result.response) : Effect.fail(new UpstreamError({ operation, status: result.status })),
+        result.ok ? Effect.succeed(result.response) : Effect.fail(new UpstreamError({ operation, status: result.status, ...("code" in result ? { code: result.code } : {}) })),
       ),
       Effect.tapError(logUpstreamFailure),
     );
@@ -291,7 +298,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   });
 
   const deleteById = (operation: string, path: string): Effect.Effect<"deleted" | "gone", UpstreamError> =>
-    send(operation, path, { method: "DELETE", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
+    send(operation, path, { method: "DELETE", timeoutMs: SLOW_TIMEOUT_MS, failureCode: true }).pipe(
       Effect.flatMap(drain),
       Effect.as("deleted" as const),
       Effect.catchIf(
@@ -388,7 +395,23 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
         ),
       )),
 
-    deleteVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => deleteById("deleteVm", vmPath(id))),
+    // A delete the provider fails (5xx, or no answer) can still have removed the VM, and every retry then failed the same
+    // way with the machine counted against its team for good. So a failed one reads the VM once: gone is deleted; still
+    // there keeps the failure, and the line names the state it is stuck in (the provider's word, never an id).
+    deleteVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => deleteById("deleteVm", vmPath(id)).pipe(
+      Effect.catchIf(
+        (error) => error.status === null || error.status >= 500,
+        (failed) => getVmById("deleteVm", id).pipe(
+          Effect.matchEffect({
+            onFailure: (read) => read.status === 404 ? Effect.succeed("gone" as const) : Effect.fail(failed),
+            onSuccess: (vm) => Effect.logWarning("cmux-vm delete failed and the VM is still there").pipe(
+              Effect.annotateLogs({ state: vm.state, status: failed.status === null ? "none" : String(failed.status) }),
+              Effect.zipRight(Effect.fail(failed)),
+            ),
+          }),
+        ),
+      ),
+    )),
 
     deleteSnapshot: (_snapshot, { owns }) =>
       Effect.flatMap(idOf(owns), (id) => deleteById("deleteSnapshot", `/v5/snapshots/${encodeURIComponent(id)}`)),

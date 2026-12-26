@@ -120,10 +120,8 @@ import Testing
         #expect(abs(back.height - button) <= 0.5, "\(label), back button \(back.height)")
         #expect(abs(back.width - button) <= 0.5, "\(label), back button is square: \(back.width)")
         #expect(abs(bar.height - omnibar) <= 0.5, "\(label), omnibar \(bar.height)")
-        // Compact's tab is 2 pt over its row: the user's tuning (2026-11-19) keeps Helium's 28 pt tab over a 24 pt sidebar
-        // row token (26 pt with the row fill), as `TabsFollowRowsTests` holds.
-        let lift: CGFloat = preset == .compact ? 2 : 0
-        #expect(abs(pill.height - (row + lift)) <= 0.5, "\(label): the tab follows the visible row")
+        // At Compact too: #47810 took back the tuned Compact whose tab was 2 pt over its row, as `TabsFollowRowsTests` holds.
+        #expect(abs(pill.height - row) <= 0.5, "\(label): the tab follows the visible row")
         #expect(abs(bar.height - pill.height) <= 0.5, "\(label): the bar is \(bar.height) pt, the tab above it \(pill.height)")
     }
 
@@ -162,7 +160,10 @@ import Testing
         #expect(arrowLeft <= iconLeft + pixel || OmnibarStyle.toolbarInset == 0,
                 "\(preset): back arrow ink starts at \(arrowLeft), first tab icon box at \(iconLeft)")
         // The back arrow's keyline fills ~0.6 of the shared 45%-ink toolbar box (`OmnibarMetrics.current.toolbarIconSize`).
-        let arrowWidth = arrowInk.upperBound - arrowInk.lowerBound
+        // Its width as a Retina screen draws it: a 1x display's whole pixels widen Spacious's 15.9 pt arrow to 17.
+        let retina = try #require(back.drawnGlyph.flatMap { InkCenteredGlyphView.centered($0, in: back.bounds.size, scale: 2) })
+        let retinaInk = try #require(inkSpan(retina))
+        let arrowWidth = retinaInk.upperBound - retinaInk.lowerBound
         let box = OmnibarMetrics.current.toolbarIconSize
         let ink = box * DensityTokens.toolbarGlyphInkRatio
         #expect(abs(arrowWidth - ink) <= 1, "\(preset): back arrow ink \(arrowWidth) wide, want \(ink)")

@@ -36,6 +36,40 @@ export const CAPACITY_FULL =
  */
 const NETWORK_FULL = /private\s+network\s+is\s+full|no\s+free\s+addresses/i;
 
+/** The provider's `code` of a failed call as one fixed word: letters and underscores only, so no id or text passes. */
+const PROVIDER_CODE = /^[A-Z][A-Z_]{1,39}$/;
+const FAILURE_BODY_MS = 2_000;
+
+/**
+ * Why the provider failed a call, for the log line: the stable SCREAMING_SNAKE_CASE `code` every error of its API
+ * carries (upstream/openapi.json PublicErrorBody), `OTHER` for a code that is not such a word, `UNREADABLE` for a body
+ * that is not that shape (a proxy's page, an empty or a cut answer). Its `message` is read past, never kept.
+ */
+export const failureCode = async (response: Response): Promise<string> => {
+  if (response.body === null) return "UNREADABLE";
+  const reader = response.body.getReader();
+  const cut = setTimeout(() => void reader.cancel().catch(() => undefined), FAILURE_BODY_MS);
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      if (text.length >= MAX_FAILURE_PREFIX_CHARS) break;
+    }
+    const body: unknown = JSON.parse(text);
+    const code = typeof body === "object" && body !== null && "code" in body ? body.code : undefined;
+    if (typeof code !== "string") return "UNREADABLE";
+    return PROVIDER_CODE.test(code) ? code : "OTHER";
+  } catch {
+    return "UNREADABLE";
+  } finally {
+    clearTimeout(cut);
+    await reader.cancel().catch(() => undefined);
+  }
+};
+
 /** Read only enough of a failed create response to classify known transient provider overloads. */
 const capacityOverloaded = async (response: Response): Promise<boolean> => {
   const words = response.status === 409 ? NETWORK_FULL : CAPACITY_FULL;

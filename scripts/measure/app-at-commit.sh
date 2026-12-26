@@ -136,7 +136,7 @@ measure_app_at_commit() {
       [[ "$status" == 0 ]] && break
     done < <(ls -d /Applications/Xcode*.app 2>/dev/null | sort -rV)
   fi
-  kill "$progress" 2>/dev/null || true
+  kill -KILL "$progress" 2>/dev/null || true  # not TERM: build-progress.sh says why
   wait "$progress" 2>/dev/null || true
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$tree.reload.log" | tail -n 1)"
   if [[ "$status" != 0 || -z "$app" || ! -d "$app" ]]; then

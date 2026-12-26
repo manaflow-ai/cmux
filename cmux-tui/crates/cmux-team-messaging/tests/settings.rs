@@ -2,7 +2,7 @@
 //! choice is bounded, and no stored choice changes what anyone may read or wake. `Open in cmux`
 //! answers whether the viewer may read the thread and never grants it.
 
-mod common;
+use crate::common;
 
 use std::time::Instant;
 
