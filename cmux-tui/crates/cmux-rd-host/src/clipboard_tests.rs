@@ -8,6 +8,7 @@ use std::rc::Rc;
 struct Fake {
     count: i64,
     text: Option<String>,
+    concealed: bool,
     reads: usize,
     writes: Vec<String>,
 }
@@ -20,12 +21,21 @@ impl Shared {
         let mut f = self.0.borrow_mut();
         f.count += 1;
         f.text = Some(text.to_owned());
+        f.concealed = false;
+    }
+    /// As a password manager copies: the copy carries the concealed mark.
+    fn copy_concealed(&self, text: &str) {
+        self.copy(text);
+        self.0.borrow_mut().concealed = true;
     }
 }
 
 impl Pasteboard for Shared {
     fn change_count(&mut self) -> i64 {
         self.0.borrow().count
+    }
+    fn concealed(&mut self) -> bool {
+        self.0.borrow().concealed
     }
     fn read_text(&mut self, max: usize) -> TextRead {
         let mut f = self.0.borrow_mut();
@@ -64,6 +74,22 @@ fn the_cap_is_never_offered_unless_the_app_asked_for_it() {
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         assert!(!offered(true, "main"));
     }
+}
+
+#[test]
+fn a_concealed_copy_never_leaves_this_machine() {
+    let board = Shared::default();
+    let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
+    board.copy_concealed("printf '%s' 'ticket' | cmux host join");
+    let mut now = POLL_INTERVAL_US;
+    assert_eq!(sent_text(ch.poll(now, true)), None, "a secret went to the viewer");
+    assert_eq!(board.0.borrow().reads, 0, "a secret is not even read");
+    // It never goes later either, and the next plain copy goes.
+    now += POLL_INTERVAL_US;
+    assert_eq!(sent_text(ch.poll(now, true)), None);
+    board.copy("plain");
+    now += POLL_INTERVAL_US;
+    assert_eq!(sent_text(ch.poll(now, true)).as_deref(), Some("plain"));
 }
 
 #[test]

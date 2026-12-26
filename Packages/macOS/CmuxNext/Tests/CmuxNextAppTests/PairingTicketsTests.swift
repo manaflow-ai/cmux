@@ -19,6 +19,7 @@ import Testing
         var made: [Int] = []
         var revoked: [String] = []
         var copied: [String] = []
+        var cleared = 0
         var now = PairingTicketsTests.start
         var makes = true
         var lists = true
@@ -51,7 +52,7 @@ import Testing
                     self.devices.removeAll { $0["id"] as? String == id }
                     return true
                 },
-                copyConcealed: { self.copied.append($0) }, now: { self.now })
+                copyConcealed: { self.copied.append($0) }, clearCopied: { self.cleared += 1 }, now: { self.now })
         }
     }
 
@@ -96,6 +97,29 @@ import Testing
         #expect(await model.revoke("dv_mini") == nil)
         #expect(fake.revoked == ["tk_new", "dv_mini"])
         #expect(try ids(model) == ["dv_tv"])
+    }
+
+    /// The copied line is a secret only while its ticket works: used, revoked or over, it leaves the pasteboard.
+    @Test(arguments: ["used", "revoked", "over"]) func theCopiedLineGoesWithItsTicket(_ end: String) async throws {
+        let fake = Fake()
+        let model = PairingTicketsModel(services: fake.services)
+        _ = await model.make()
+        await model.refresh()
+        #expect(fake.cleared == 0, "the ticket still works")
+        // An unread list says nothing about the ticket.
+        fake.lists = false
+        await model.refresh()
+        #expect(fake.cleared == 0)
+        fake.lists = end == "used"
+        switch end {
+        case "used": fake.tickets = fake.tickets.map { $0.merging($0["id"] as? String == "tk_new" ? ["state": "used"] : [:]) { $1 } }
+        case "revoked": _ = await model.revoke("tk_new")
+        default: fake.now += 901
+        }
+        await model.refresh()
+        #expect(fake.cleared == 1, "\(end)")
+        await model.refresh()
+        #expect(fake.cleared == 1, "once")
     }
 
     @Test func aFailureIsShownAndCopiesNothing() async throws {

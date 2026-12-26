@@ -51,6 +51,10 @@ pub enum MediaRead {
 pub trait Pasteboard {
     /// Grows on every change of the clipboard, by any app.
     fn change_count(&mut self) -> i64;
+    /// Whether the app that copied marked its copy as a secret (a password, a pairing ticket).
+    fn concealed(&mut self) -> bool {
+        false
+    }
     /// The clipboard's text, refused unread when over `max` UTF-8 bytes.
     fn read_text(&mut self, max: usize) -> TextRead;
     /// Replaces the clipboard with `text`.

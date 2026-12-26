@@ -14,15 +14,18 @@ public struct PairingTicketsServices {
     public var revoke: @MainActor (_ id: String) async -> Bool
     /// Copies the join line, marked so clipboard managers do not keep it.
     public var copyConcealed: @MainActor (String) -> Void
+    /// Takes the copied join line off the pasteboard, when the pasteboard still holds it.
+    public var clearCopied: @MainActor () -> Void
     public var now: @MainActor () -> Date
 
     public init(list: @escaping @MainActor () async -> PairingRecords?, make: @escaping @MainActor (Int) async -> PairingTicketMade?,
                 revoke: @escaping @MainActor (String) async -> Bool, copyConcealed: @escaping @MainActor (String) -> Void,
-                now: @escaping @MainActor () -> Date = { Date() }) {
+                clearCopied: @escaping @MainActor () -> Void = {}, now: @escaping @MainActor () -> Date = { Date() }) {
         self.list = list
         self.make = make
         self.revoke = revoke
         self.copyConcealed = copyConcealed
+        self.clearCopied = clearCopied
         self.now = now
     }
 
