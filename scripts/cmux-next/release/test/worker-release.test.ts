@@ -441,6 +441,19 @@ describe("guard", () => {
   })
 })
 
+describe("cmux-vm's production deploy without a journey account", () => {
+  it("skips the journey steps and says that nothing was tested, instead of a green step", () => {
+    const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+    const steps = workflow.jobs["deploy-production"].steps
+    const journeys = steps.filter((s: any) => String(s.run ?? "").includes("cloud-journey-ci.sh"))
+    expect(journeys.length).toBe(2)
+    for (const step of journeys) expect(step.if).toContain("steps.gate.outputs.journey == 'true'")
+    const told = steps.find((s: any) => String(s.name ?? "").startsWith("NOT TESTED"))
+    expect(told.if).toContain("steps.gate.outputs.journey != 'true'")
+    expect(told.run).toContain("::warning")
+  })
+})
+
 describe("verify", () => {
   it("green: no rollback", async () => {
     state.broken = false
