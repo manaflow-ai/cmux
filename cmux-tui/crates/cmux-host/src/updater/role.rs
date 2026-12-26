@@ -1130,7 +1130,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
 /// --to-bundled`) and flips to it as [`adopt`] does. Run as root from the new
 /// build. Only cmux-tui changes ([`super::decide_pinned`]); a build not newer
 /// than the last applied, or rolled back here, is skipped so nothing moves a
-/// machine back. Honors no hold: the caller waits.
+/// machine back. Honors no hold, but waits for running answers ([`super::install_wait`]).
 pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u64) -> Outcome {
     let Some(_lock) = Lock::take(paths, false) else {
         return Outcome::Failed("another update check runs".to_owned());
@@ -1169,6 +1169,19 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         state.installed.push(pinned.sha256);
     }
     let _ = save_state(paths, &state);
+    // Last, so an answer that starts while the profile is built is waited for too.
+    let began = Instant::now();
+    super::install_wait::wait_for_answers(
+        acpmux_busy_sessions,
+        || {
+            let more = began.elapsed() < super::install_wait::WAIT_FOR_ANSWERS;
+            if more {
+                std::thread::sleep(super::install_wait::LOOK_EVERY);
+            }
+            more
+        },
+        log,
+    );
     flip_and_restart(paths, *plan, "install")
 }
 
