@@ -106,6 +106,22 @@ class BaseAutofixFinishes(unittest.TestCase):
                     self.assertEqual(done.returncode, red_code, done.stderr)
                     self.assertEqual("cargo fmt in cmux-tui: broke" in done.stdout, status == 3)
 
+    def test_the_batch_window_counts_only_a_finished_main_push(self):
+        # base-autofix-window.sh reads the step by name. The CI target graph's own commit held the next runs for 120
+        # minutes after a main push that landed nothing (run 51885991602, 2026-12-26).
+        steps = DOC["jobs"]["autofix"]["steps"]
+        names = [s.get("name") for s in steps]
+        self.assertIn("The main push finished", names)
+        push, finished = names.index("Push the repairs"), names.index("The main push finished")
+        self.assertEqual(finished, push + 1)
+        self.assertEqual(steps[push]["id"], "push")
+        self.assertEqual(steps[finished]["if"], "steps.push.outcome == 'success' && steps.push.outputs.left != 'true'"
+                                                " && vars.CMUX_NEXT_BASE_AUTOFIX == '1'")
+        window = (ROOT / "scripts/cmux-next/base-autofix-window.sh").read_text()
+        self.assertIn('finished_step="The main push finished"\n', window)
+        others = [s.get("name") for name, job in DOC["jobs"].items() if name != "autofix" for s in job.get("steps", [])]
+        self.assertNotIn("The main push finished", others)
+
     def test_a_refused_settings_schema_leaves_the_other_repairs(self):
         steps = DOC["jobs"]["autofix"]["steps"]
         gate = next(s for s in steps if s.get("name") == "The daemon parses the regenerated settings schema")
@@ -816,6 +832,53 @@ sys.exit(subprocess.run(["jq", "-r", sys.argv[4], {str(data)!r}]).returncode)
         self.assertIn("python3 tests/test_cmux_next_base_autofix_finishes.py",
                       (ROOT / manifest).read_text().splitlines())
 
+
+
+class ExportsWaitToken(unittest.TestCase):
+    """The up to 45-minute wait can outlive the CI pool token it started with."""
+
+    def reads(self, spare: str) -> tuple[list[str], str]:
+        """Three reads while the pool token expires after the first: the tokens GitHub saw, and the miss."""
+        import email.message
+        import urllib.error
+        from unittest import mock
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts/cmux-next"), *sys.path]):
+            import base_autofix_pushed_exports as px
+        seen: list[str] = []
+
+        class Answer(io.BytesIO):
+            headers = email.message.Message()
+
+        def urlopen(request, timeout):
+            seen.append(request.get_header("Authorization").removeprefix("Bearer "))
+            if seen[-1] == "pool" and len(seen) > 1:
+                raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", email.message.Message(), io.BytesIO())
+            return Answer(b'{"id": 1}')
+
+        api = px.Api("pool", "o/r", "https://api.invalid", time.monotonic() + 60, **({"spare": spare} if spare else {}))
+        with mock.patch.object(px.urllib.request, "urlopen", urlopen), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                for run in range(3):
+                    self.assertEqual(api.json(f"actions/runs/{run}"), {"id": 1})
+            except px.Miss as why:
+                return seen, str(why)
+        return seen, ""
+
+    def test_an_expired_pool_token_goes_on_with_the_spare(self):
+        self.assertEqual(self.reads("spare"), (["pool", "pool", "spare", "spare"], ""))
+
+    def test_without_a_spare_an_expired_token_ends_the_wait(self):
+        seen, miss = self.reads("")
+        self.assertEqual(seen, ["pool", "pool"])
+        self.assertIn("401", miss)
+
+    def test_the_wait_gets_a_spare_only_beside_a_pool_token(self):
+        steps = {step.get("id"): step for step in DOC["jobs"]["pushed-exports"]["steps"]}
+        self.assertIn("read-token-spare", steps)
+        spare = steps["read-token-spare"]
+        self.assertIn("steps.read-token-pool.outputs.token != ''", spare["if"])
+        self.assertEqual(spare["with"]["permission-actions"], "read")
+        self.assertEqual(steps["lookup"]["env"]["GH_TOKEN_SPARE"], "${{ steps.read-token-spare.outputs.token }}")
 
 
 class CompileGate(unittest.TestCase):

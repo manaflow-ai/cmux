@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextActions
-import CmuxNextCompat
+public import CmuxNextCompat
 import CmuxNextDesign
 
 /// The cmux item in the macOS menu bar (`app.showMenuBarIcon`, on by default; user 2026-10-27,

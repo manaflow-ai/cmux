@@ -197,6 +197,15 @@ LIB_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macr
 # scripts/cmux-next/cargo-locks.py knows (cargo changed the sentence, and a missing lock is "create").
 STALE_LOCK = re.compile(r"(?:cannot (?:update|create) the lock file|the lock file) (?P<path>.+?) "
                         r"(?:because|needs to be updated but) --locked was passed")
+_PACKAGE_ID_RE = re.compile(r'"package_id"\s*:\s*"([^"\\]+)"')
+_SKIP_CARGO_JSON_PREFIXES = (
+    '{"reason":"compiler-artifact",',
+    '{"reason": "compiler-artifact",',
+    '{"reason":"build-script-executed",',
+    '{"reason": "build-script-executed",',
+    '{"reason":"build-finished",',
+    '{"reason": "build-finished",',
+)
 
 
 def ratchet_flags(repo: Path) -> list[str]:
@@ -593,7 +602,7 @@ def acpmux_shard_features(command: list[str], text: list[str]) -> list[str] | No
     features (fail closed: never drop `hub-carrier`/`test-support` enabled by dependents)."""
     found: set[str] | None = None
     for line in text:
-        if '"compiler-artifact"' not in line:
+        if '"compiler-artifact"' not in line or "acpmux" not in line:
             continue
         try:
             item = json.loads(line)
@@ -759,21 +768,26 @@ def ratchet_reach(repo: Path, selected: list[str]) -> set[str]:
 
 def keep_packages(path: Path, only: set[str]) -> None:
     """Drop from the cargo JSON at PATH the artifacts and messages of packages outside ONLY (other lines stay)."""
+    kept: list[str] = []
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("{") and '"package_id"' in line:
+                    match = _PACKAGE_ID_RE.search(line)
+                    if match is not None and line.rstrip("\r\n").endswith("}"):
+                        package = artifact_package(match.group(1))
+                    else:
+                        try:
+                            package = artifact_package(json.loads(line).get("package_id", ""))
+                        except (json.JSONDecodeError, AttributeError):
+                            package = None
+                    if package is not None and package not in only:
+                        continue
+                kept.append(line)
     except OSError:
         return
-    kept = []
-    for line in lines:
-        if line.startswith("{") and '"package_id"' in line:
-            try:
-                package = artifact_package(json.loads(line).get("package_id", ""))
-            except (json.JSONDecodeError, AttributeError):
-                package = None
-            if package is not None and package not in only:
-                continue
-        kept.append(line)
-    path.write_text("".join(kept), encoding="utf-8")
+    with path.open("w", encoding="utf-8") as handle:
+        handle.writelines(kept)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1264,6 +1278,7 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
     A warning whose code is in HIDDEN (the ratchet's lints, which the run turns on only to share the ratchet's
     fingerprint) is neither printed nor counted; the ratchet judges those."""
     files: list[str] = []
+    files_set: set[str] = set()
     lints: list[dict] = []
     seen: set[tuple] = set()
     lock = None
@@ -1276,13 +1291,18 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
             text.append(line)
         item = None
         if line.startswith("{"):
+            if (line.startswith(_SKIP_CARGO_JSON_PREFIXES)
+                    and '"compiler-message"' not in line
+                    and line.rstrip("\r\n").endswith("}")):
+                continue
             try:
                 item = json.loads(line)
             except ValueError:
                 item = None
         if not isinstance(item, dict):
             sys.stderr.write(line)
-            if (path := red_file(line)) and path not in files:
+            if (path := red_file(line)) and path not in files_set:
+                files_set.add(path)
                 files.append(path)
             lock = lock or stale_lock(line, repo)
             # cargo's own errors (a build script that failed, a linker error): never a lint, so never excused.
@@ -1305,7 +1325,8 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
                 lint_errors += 1
             elif span is not None or not ERROR_SUMMARY.match(message.get("message") or ""):
                 compile_errors += 1
-                if span is not None and (path := span.get("file_name")) and path not in files:
+                if span is not None and (path := span.get("file_name")) and path not in files_set:
+                    files_set.add(path)
                     files.append(path)
         if is_lint and span is not None:
             lint = {"code": code, "level": level, "file": span.get("file_name") or "?",
@@ -1507,17 +1528,46 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         return {}, ""
     members = set(workspace.values())
     trusted: dict[str, dict] = {}
-    for name, row in (doc.get("red") or {}).items():
-        inputs = row.get("inputs") if isinstance(row, dict) else None
-        if name not in members or not isinstance(inputs, dict) or not inputs:
-            continue
-        try:
-            now = tree_oids(repo, base, sorted(inputs))
-        except subprocess.CalledProcessError:
-            continue
+    candidates = [
+        (name, row, inputs)
+        for name, row in (doc.get("red") or {}).items()
+        if name in members and isinstance(row, dict)
+        and isinstance((inputs := row.get("inputs")), dict) and inputs
+    ]
+    if not candidates:
+        return trusted, sha
+    all_inputs = sorted({path for _, _, inputs in candidates for path in inputs})
+    batched_inputs: dict[str, str] | None
+    try:
+        batched_inputs = tree_oids(repo, base, all_inputs)
+    except subprocess.CalledProcessError:
+        batched_inputs = None
+    mismatched: list[tuple[str, dict]] = []
+    for name, row, inputs in candidates:
+        if batched_inputs is not None:
+            now = batched_inputs
+        else:
+            try:
+                now = tree_oids(repo, base, sorted(inputs))
+            except subprocess.CalledProcessError:
+                continue
         if all(now.get(path) == oid for path, oid in inputs.items()):
             trusted[name] = row
             continue
+        mismatched.append((name, row))
+    if mismatched:
+        all_files = sorted({
+            path
+            for _, row in mismatched
+            if isinstance((files := row.get("file_oids")), dict) and files and all(files.values())
+            for path in files
+        })
+        batched_files: dict[str, str] | None = None
+        if all_files:
+            try:
+                batched_files = tree_oids(repo, base, all_files)
+            except subprocess.CalledProcessError:
+                batched_files = None
         # The member's inputs are every directory it depends on, so on a busy base they move within minutes of
         # the seed (cmux-tui-lib's ~30 times an hour) and the exact match above never held: on 2026-11-29 the
         # `rings` E0063 base red in cmux-tui/src/cli/app/try_cmd/daemon_updates_tests.rs failed 109 of 147
@@ -1525,19 +1575,23 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
         # verdict one seed run later (cmux-tui-clippy-seed.yml, SEED_INTERVAL_MINUTES).
-        files = row.get("file_oids")
-        if isinstance(files, dict) and files and all(files.values()):
-            try:
-                at_base = tree_oids(repo, base, sorted(files))
-            except subprocess.CalledProcessError:
-                at_base = {}
-            if all(at_base.get(path) == oid for path, oid in files.items()):
-                print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red; its inputs changed "
-                      f"before the base {base[:12]} but its red files did not, so it is red there too", flush=True)
-                trusted[name] = row
-                continue
-        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red, but its inputs changed "
-              f"before the base {base[:12]}; linting it", flush=True)
+        for name, row in mismatched:
+            files = row.get("file_oids")
+            if isinstance(files, dict) and files and all(files.values()):
+                if batched_files is not None:
+                    at_base = batched_files
+                else:
+                    try:
+                        at_base = tree_oids(repo, base, sorted(files))
+                    except subprocess.CalledProcessError:
+                        at_base = {}
+                if all(at_base.get(path) == oid for path, oid in files.items()):
+                    print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red; its inputs changed "
+                          f"before the base {base[:12]} but its red files did not, so it is red there too", flush=True)
+                    trusted[name] = row
+                    continue
+            print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red, but its inputs changed "
+                  f"before the base {base[:12]}; linting it", flush=True)
     return trusted, sha
 
 
@@ -1619,21 +1673,25 @@ def head_features(clippy_json: Path, crates: list[str]) -> list[str] | None:
     then linted the base with `-p acpmux` alone, so the base counted fewer hits (indexing_slicing 788 vs the head's
     870) and the hits a dependent's features compile read as the change's."""
     found: dict[str, set[str]] = {}
+    crates_set = set(crates)
     try:
-        lines = clippy_json.read_text(encoding="utf-8", errors="replace").splitlines()
+        with clippy_json.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if '"compiler-artifact"' not in line:
+                    continue
+                match = _PACKAGE_ID_RE.search(line)
+                if match is not None and artifact_package(match.group(1)) not in crates_set:
+                    continue
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                name = artifact_package(str(message.get("package_id", "")))
+                if name in crates_set:
+                    found.setdefault(name, set()).update(message.get("features") or [])
     except OSError:
         return None
-    for line in lines:
-        if '"compiler-artifact"' not in line:
-            continue
-        try:
-            message = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        name = artifact_package(str(message.get("package_id", "")))
-        if name in crates:
-            found.setdefault(name, set()).update(message.get("features") or [])
-    if set(crates) - set(found):
+    if crates_set - found.keys():
         return None
     wanted = sorted(f"{crate}/{feature}" for crate in crates for feature in found[crate])
     return ["--no-default-features", *(["--features", ",".join(wanted)] if wanted else [])]

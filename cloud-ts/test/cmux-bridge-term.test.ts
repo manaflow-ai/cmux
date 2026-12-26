@@ -32,7 +32,7 @@ test("the status line: nothing while it only connects, then waking with the seco
 
 test("a waking machine: the status shows, typed keys wait, and the shell gets the size and the keys when it answers", () => {
   const h = harness({ state: "paused" });
-  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0] }]);
   expect(h.screen()).toContain("Waking the Cloud machine…");
   h.run.input(Buffer.from("ls\n"));
   // The split was laid out while the machine woke: a resize now would be dropped by the control plane, so none goes.
@@ -110,7 +110,7 @@ test("a socket that drops while the machine wakes opens the terminal again under
   h.run.socket("open");
   h.run.socket("closed");
   h.run.socket("open");
-  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1" });
+  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1", has: ["", 0] });
   // The first open's shell, should it still answer, is not this terminal's.
   h.run.message({ op: "term.data", termId: "t_1", data: b64("old") });
   expect(h.screen()).not.toContain("old");
@@ -138,7 +138,7 @@ test("a socket that closes under a running terminal: the next one opens the same
   expect(h.sent).toEqual([]);
   h.run.socket("open");
   // The same id: the shell the machine still runs, not a new one.
-  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0] }]);
   h.sent.length = 0;
   // Nothing says the terminal is back, so each tick changes the size and sets it back: the shell repaints.
   h.run.tick(60_500);
@@ -169,10 +169,66 @@ test("back after a lost connection with nothing typed, it does not ask for its m
   h.sent.length = 0;
   h.run.input(Buffer.from("l"));
   h.run.input(Buffer.from("s"));
-  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1" }]);
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["", 0] }]);
   h.sent.length = 0;
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
   expect(h.sent).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "l"), input("t_1", "s")]);
+});
+
+/** Output with its place, as a control plane sends it to a client that counts. */
+const piece = (at: number, text: string, shell = "s1") => ({ op: "term.data" as const, termId: "t_1", data: b64(text), seq: [shell, at] as [string, number] });
+function counting() {
+  const h = harness();
+  h.run.socket("open");
+  h.run.message(piece(0, "$ "));
+  h.sent.length = 0;
+  return h;
+}
+
+test("back after a lost connection it says how far it has the output, shows what follows once, and asks for no repaint", () => {
+  const h = counting();
+  h.run.message(piece(2, "one "));
+  h.run.socket("closed");
+  h.run.input(Buffer.from("x"));
+  h.run.socket("open");
+  expect(h.sent).toEqual([{ op: "term.open", machineId: "m_1", termId: "t_1", cols: 80, rows: 24, threadId: "th_1", has: ["s1", 6] }]);
+  h.run.tick(500);
+  h.run.tick(1_000);
+  expect(h.sent).toHaveLength(1);
+  const before = h.screen();
+  // It overlaps what is there already.
+  h.run.message(piece(2, "one two "));
+  h.run.message(piece(10, "three"));
+  h.run.message(piece(15, ""));
+  expect(h.screen().slice(before.length)).toBe("two three");
+  expect(h.sent.slice(1)).toEqual([{ op: "term.resize", termId: "t_1", cols: 80, rows: 24, wake: false }, input("t_1", "x")]);
+});
+
+test("nothing was missing: the keys go at the word that says so, and the screen stays as it is", () => {
+  const h = counting();
+  const before = h.screen();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.run.input(Buffer.from("x"));
+  h.run.message(piece(2, ""));
+  expect(h.screen()).toBe(before);
+  expect(h.sent.at(-1)).toEqual(input("t_1", "x"));
+});
+
+test("some of it is gone for good: a clean screen and a repaint, not half of it", () => {
+  const h = counting();
+  h.run.socket("closed");
+  h.run.socket("open");
+  h.sent.length = 0;
+  const before = h.screen();
+  h.run.message(piece(3_000_000, ""));
+  expect(h.screen().slice(before.length)).toBe("\x1b[H\x1b[2J");
+  expect(h.sent.filter((m) => m.op === "term.resize").map((m) => (m as { rows: number }).rows)).toEqual([23, 24, 24]);
+  h.run.message(piece(3_000_000, "$ "));
+  expect(h.screen().slice(before.length)).toBe("\x1b[H\x1b[2J$ ");
+  // A new shell counts from the start.
+  h.run.message(piece(0, "new$ ", "s2"));
+  expect(h.screen()).toEndWith("$ new$ ");
 });
 
 test("a terminal opened again under a program that prints nothing gets its keys after a while", () => {
@@ -208,7 +264,7 @@ test("the socket that went still holds the id: the terminal opens under a new on
   h.run.socket("closed");
   h.run.socket("open");
   h.run.message({ op: "error", message: "terminal id taken" });
-  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1", wake: false });
+  expect(h.sent.at(-1)).toEqual({ op: "term.open", machineId: "m_1", termId: "t_2", cols: 80, rows: 24, threadId: "th_1", wake: false, has: ["", 0] });
   expect(h.screen()).not.toContain("Cloud terminal:");
   h.run.message({ op: "term.data", termId: "t_2", data: b64("new$ ") });
   expect(h.screen()).toContain("new$ ");

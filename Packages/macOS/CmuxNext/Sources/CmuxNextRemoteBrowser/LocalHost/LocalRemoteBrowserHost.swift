@@ -76,8 +76,10 @@ public final class LocalRemoteBrowserHost {
         let cache = work.appending(path: "cache", directoryHint: .isDirectory)
         let log = workRoot.appending(path: "\(name).log")
         do {
-            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-            _ = FileManager.default.createFile(atPath: log.path, contents: nil)
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+                _ = FileManager.checked.createFile(atPath: log.path, contents: nil)
+            }.value
         } catch {
             throw Failure.launch(String(describing: error))
         }
@@ -115,10 +117,10 @@ public final class LocalRemoteBrowserHost {
             exited.finish()
         }
         do {
-            try process.run()
+            try await Task.detached(priority: .userInitiated) { try process.run() }.value
         } catch {
             stopReading()
-            try? FileManager.default.removeItem(at: work)
+            Task.detached(priority: .utility) { try? FileManager.checked.removeItem(at: work) }
             throw Failure.launch(String(describing: error))
         }
         // The child holds its own ends now; closing ours makes the host's
