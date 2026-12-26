@@ -31,7 +31,7 @@ const DOC_HEADER: [&str; 16] = [
     r#""#,
     r#"Chat roots must be absolute harness data folders. The root folder, home folder, Desktop, Documents, Downloads, Pictures, Music, Movies, Library/Mobile Documents, Library/CloudStorage, Library/Containers, Library/Group Containers, Library/Mail, Library/Messages, Library/Safari, Library/Calendars and their descendants are refused, as are /Volumes, /Network and /net. Checks are case-insensitive and include symbolic links. Refused roots remain visible with a reason, but are never read or sent to the daemon. The protected list mirrors acpmux protected_folders.rs."#,
     r#""#,
-    r#"The legacy forced keys `DisableAutoUpdate` and `DisableTelemetry` in `com.cmuxterm.app` keep working."#,
+    r#"Forced keys of a profile written for classic cmux (`com.cmuxterm.app`) keep working: `DisableAutoUpdate` and `DisableTelemetry` as they are; `DisableCloud` adds `cloud` to `DisabledFeatures`, `DisableComputerUse` adds `computerUse`, `DisableRemoteConnections` adds `remoteHosts` and `cloud`; `DisableRemoteControl`, `DisableIncomingDeviceAccess` and `DisableIrohNetworking` turn `mobile.allowIPhoneConnections` off. No other classic key has an effect."#,
     r#""#,
     r#"Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, ProfileCreator), `com.manaflow.cmux.json` (Jamf Pro custom schema), `cmux-example.mobileconfig` (any MDM), `com.manaflow.cmux.intune.plist` (Intune preference file)."#,
     r#""#,
