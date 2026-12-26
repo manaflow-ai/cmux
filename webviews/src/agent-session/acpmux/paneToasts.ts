@@ -35,6 +35,8 @@ export interface NativePaneToast {
   message: string;
   tone: "neutral" | "error";
   group: string;
+  /** No Don't Show Again, and none clicked or closed before keeps it away. */
+  always?: true;
 }
 
 /** `pane.toast` through the pane's native bridge; false when there is no host or it refuses. */
@@ -52,6 +54,8 @@ export interface PaneNotices {
   transcript(text: string): void;
   /** `group`: the kind of toast, which a drag's anchor is remembered under. */
   transient(text: string, group?: string): void;
+  /** The only word of something that did not happen: like `transient`, but the person can never have switched it off. */
+  always(text: string): void;
   /** A click or action that failed: a transient toast drawn as an error. `text` is plain words. */
   failed(text: string): void;
   /** A sender chip whose name acpmux resolves to no chat. */
@@ -85,11 +89,12 @@ export function paneNotices(sinks: PaneNoticeSinks): PaneNotices {
   const transcript = (text: string) => void sinks.transcript()?.notice(text);
   const drawn = (text: string, group: string, kind?: "error") =>
     sinks.toasts.show({ message: text, group, ...(kind ? { kind } : {}) });
-  const transient = (text: string, group = "feedback", kind?: "error") => {
+  const transient = (text: string, group = "feedback", kind?: "error", always?: true) => {
     if (!text) return;
     const native = sinks.native;
     if (!native) return void drawn(text, group, kind);
-    void native({ message: text, tone: kind === "error" ? "error" : "neutral", group }).then(
+    const tone = kind === "error" ? "error" : "neutral";
+    void native({ message: text, tone, group, ...(always ? { always } : {}) }).then(
       (shown) => {
         if (!shown) drawn(text, group, kind);
       },
@@ -99,6 +104,7 @@ export function paneNotices(sinks: PaneNoticeSinks): PaneNotices {
   return {
     transcript,
     transient: (text, group) => transient(text, group),
+    always: (text) => transient(text, "feedback", undefined, true),
     failed: (text) => transient(text, "feedback", "error"),
     senderMissing: (name) => transient(senderMissingText(name), "senderMissing"),
   };

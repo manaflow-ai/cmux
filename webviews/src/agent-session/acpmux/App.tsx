@@ -5163,7 +5163,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     set: async (configId, value, to) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value, to)),
     status: async () => directClient.current?.cloudV2MoveRecall(),
     show: (sessionId) => void directClient.current?.select(sessionId),
-    notice: notices.transient,
+    // The only word of a failed move while Session Info is closed, so no earlier click switches it off.
+    notice: notices.always,
     report: setCloudV2Move,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
