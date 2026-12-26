@@ -45,6 +45,10 @@ pub struct InCloud {
     /// The thread it runs in. None: it is being moved, by `mover`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    /// The chat here that shows the thread, named by a move whose chat is still open in a tab: that
+    /// tab goes on in it (the page's `followToCloud.ts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_in: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mover: Option<Mover>,
 }
@@ -90,13 +94,19 @@ impl InCloud {
         let text = |k: &str| asked.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
         let chat_id = text("chatId").map(str::to_owned);
         if let Some(thread) = text("threadId") {
-            return Some(Self { chat_id, thread_id: Some(thread.to_owned()), mover: None });
+            let shown_in = text("shownIn").map(str::to_owned);
+            return Some(Self {
+                chat_id,
+                thread_id: Some(thread.to_owned()),
+                shown_in,
+                mover: None,
+            });
         }
         let SocketPeer::Pid(pid) = peer else { return None };
         let started = crate::daemon::owner_exit::process_start(pid)?;
         let list = PathBuf::from(text("list")?);
         let mover = Mover { pid, started, list, move_id: text("move").map(str::to_owned) };
-        Some(Self { chat_id, thread_id: None, mover: Some(mover) })
+        Some(Self { chat_id, mover: Some(mover), ..Self::default() })
     }
 }
 
@@ -114,7 +124,8 @@ fn listed(list: &Path, id: &str) -> std::io::Result<Option<InCloud>> {
         let here = text(chat, "local").as_deref() == Some(id);
         let cloud = text(chat, "place").as_deref() == Some("cloud");
         let thread_id = text(chat, "threadId").filter(|_| here && cloud)?;
-        Some(InCloud { chat_id: text(chat, "chatId"), thread_id: Some(thread_id), mover: None })
+        let chat_id = text(chat, "chatId");
+        Some(InCloud { chat_id, thread_id: Some(thread_id), ..InCloud::default() })
     }))
 }
 
@@ -260,7 +271,7 @@ impl Hub {
             *moving = mark.as_ref().map(|_| IN_CLOUD.to_owned());
         }
         let here = mark.is_none();
-        let InCloud { chat_id, thread_id, .. } = mark.clone().unwrap_or_default();
+        let InCloud { chat_id, thread_id, shown_in, .. } = mark.clone().unwrap_or_default();
         let begins = mark.clone().filter(InCloud::moving);
         let before = {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
@@ -278,7 +289,10 @@ impl Hub {
             }
             return Err(e);
         }
-        let log = json!({"chatId": chat_id, "threadId": thread_id, "here": here});
+        let mut log = json!({"chatId": chat_id, "threadId": thread_id, "here": here});
+        if let Some(chat) = shown_in {
+            log["shownIn"] = json!(chat);
+        }
         self.append(session, "mux", "in_cloud", log);
         session.queue_moved.notify_waiters();
         Ok(())

@@ -149,7 +149,7 @@ class Local implements LocalChats {
   }
   /** What the daemon was told of where a chat runs, in order. */
   told: unknown[] = [];
-  async inCloud(sessionId: string, at: { chatId: string; threadId: string }) {
+  async inCloud(sessionId: string, at: { chatId: string; threadId: string; shownIn?: string }) {
     this.told.push([sessionId, at]);
     return true;
   }
@@ -585,6 +585,25 @@ test("a move to Cloud carries the person's model login, as a start does: with th
     expect(sent.some((c) => c.path.endsWith("/credentials"))).toBe(false);
   } finally {
     (client as { call: unknown }).call = call;
+  }
+});
+
+test("a move from a terminal names the Cloud chat a tab open on this one goes on in, a second time too", async () => {
+  const local = new Local();
+  const b = bridge(local, "follow");
+  const chat = await local.start(makeRepo("follow-proj"));
+  await local.say(chat, "the word is egret");
+  for (const again of [false, true]) {
+    local.told = [];
+    const up = await place(b.deps, chat, "cloud");
+    const cloudChat = local.opened.at(-1)!;
+    expect(local.opened).toHaveLength(1);
+    if (!again) expect(up.cloudSession).toBe(cloudChat);
+    const at = { chatId: up.chatId, threadId: up.threadId };
+    // Held first, and named once there is a chat to go on in.
+    expect(local.told.slice(1)).toEqual([[chat, at], [chat, { ...at, shownIn: cloudChat }]]);
+    await place(b.deps, chat, "local", { force: true });
+    expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", held: false });
   }
 });
 

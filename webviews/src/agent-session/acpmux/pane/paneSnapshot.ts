@@ -16,6 +16,7 @@ import {
   type HarnessBlock,
   isTrustRefusal,
 } from "../direct";
+import { nothingTyped } from "../followToCloud";
 import { observeHostTail } from "../tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
 import { postNative, hasNativeHost } from "../native";
@@ -1774,6 +1775,10 @@ export function paneSnapshotEffect({
       };
       // A chat this client adopts later (live-chat choice, adopt retried after Trust).
       client.onAdopted = (sessionId) => void persistSession(sessionId);
+      client.onMovedToCloud = (sessionId) => {
+        if (directClient.current !== client || !nothingTyped(composerHandle.current?.draft())) return;
+        void client.select(sessionId).then(persistSession, () => undefined);
+      };
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
       /// A mode pick holds for the shown chat only, never a new chat's start mode (hub/start_mode.rs; Leo 2026-10-21).
       const setMode = (modeId: string, ticket?: string) => client.setMode(modeId, ticket);

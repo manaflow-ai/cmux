@@ -24,7 +24,7 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 fn there() -> InCloud {
-    InCloud { chat_id: Some("mv_1".into()), thread_id: Some("th_1".into()), mover: None }
+    InCloud { chat_id: Some("mv_1".into()), thread_id: Some("th_1".into()), ..InCloud::default() }
 }
 
 /// A move under way: by this test's own process, or by one that is gone.
@@ -413,6 +413,21 @@ fn only_a_local_caller_marks_a_chat() {
     assert_eq!(InCloud::asked(&going, true, SocketPeer::Unknown), None);
     assert_eq!(InCloud::asked(&there, true, SocketPeer::Unknown), Some(super::tests::there()));
     assert!(InCloud::asked(&going, true, pid).is_some_and(|m| m.moving()));
+}
+
+/// The record a page follows: which chat here shows the thread, once the move names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_move_names_the_chat_that_shows_it() {
+    let (hub, s) = chat_in_cloud().await;
+    let named = json!({"inCloud": {"chatId": "mv_1", "threadId": "th_1", "shownIn": "c-1"}});
+    let mark = InCloud::asked(&named, true, SocketPeer::Unknown);
+    hub.pause_for_cloud(&s, mark).await.unwrap();
+    let events = hub.events(&s.id, 0, 1_000_000).unwrap();
+    let told: Vec<_> = events.iter().filter(|e| e.kind == "in_cloud").map(|e| &e.msg).collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].get("shownIn").is_none(), "{told:?}");
+    assert_eq!(told[1]["shownIn"], "c-1", "{told:?}");
+    still_away(&hub, &s).await;
 }
 
 /// What a chat that never moved pays for the check: 50 runs of a prompt's gate.
