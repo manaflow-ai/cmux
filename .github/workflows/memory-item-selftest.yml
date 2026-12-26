@@ -1,0 +1,26 @@
+name: memory item cron tests (proof, not for merge)
+on:
+  push:
+    branches: ["lane/memory-item-selftest-cron"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["lane/memory-item-nightly", "feat-cmux-next"]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ matrix.ref }}
+      - run: |
+          rc=0
+          for t in scripts/measure/tests/infinite-items-*.test.py tests/test_memory_gate.py scripts/cmux-next/tests/test_perf_cron.py; do
+            echo "== $t"; python3 "$t" 2>&1 | grep -E "^(FAIL|ERROR|Ran|OK|FAILED|AssertionError|ModuleNotFound)" ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+          done
+          exit $rc
