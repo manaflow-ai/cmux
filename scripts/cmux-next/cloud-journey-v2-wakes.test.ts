@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { journeyStubScript, wakeSaid } from "./cloud-journey";
-import { parseV2Wakes, V2_PREFIX, type V2Call, V2_WAKE_CLOCK, V2_WAKE_FACTS, v2Slept, v2WakeFactsText, v2Wakes, v2WakesText } from "./cloud-journey-v2-start";
+import { parseV2Wakes, V2_PREFIX, type V2Call, v2Slept, v2WakeClock, v2WakeFacts, v2WakeFactsText, v2Wakes, v2WakesText } from "./cloud-journey-v2-start";
 
 // How far the machine's clock is ahead of the plane's below.
 const MACHINE_AHEAD = 1_766_730_000_000;
@@ -22,8 +22,8 @@ function plane(o: { answerMs?: number; mute?: number; wakesItself?: boolean; reb
   const call: V2Call = async (method, route, body: any) => {
     t += 10;
     const r = route.slice(V2_PREFIX.length);
-    if (r === "/v1/machines/m_1/exec" && body.cmd[2].startsWith(V2_WAKE_CLOCK)) return { status: 200, body: { code: 0, stdout: `${MACHINE_AHEAD + t}\n`, stderr: "" } };
-    if (r === "/v1/machines/m_1/exec" && body.cmd[2] === V2_WAKE_FACTS && o.facts) return { status: 200, body: { code: 0, stdout: o.facts(askedAt), stderr: "" } };
+    if (r === "/v1/machines/m_1/exec" && ["short", "long"].some((k) => body.cmd[2].startsWith(v2WakeClock(k as "short")))) return { status: 200, body: { code: 0, stdout: `${MACHINE_AHEAD + t}\n`, stderr: "" } };
+    if (r === "/v1/machines/m_1/exec" && ["short", "long"].some((k) => body.cmd[2] === v2WakeFacts(k as "short")) && o.facts) return { status: 200, body: { code: 0, stdout: o.facts(askedAt), stderr: "" } };
     if (r === "/v1/machines/m_1/exec") return { status: 200, body: { code: 0, stdout: `boot-${boot}\n`, stderr: "" } };
     if (r === "/v1/machines/m_1/pause") {
       askedAt = MACHINE_AHEAD + t - 10;
@@ -85,6 +85,19 @@ describe("wakes by a message", () => {
     await expect(v2Wakes(slept.call, { ...slept.o, counts: { short: 1, long: 0 } })).rejects.toThrow(/did not stay paused \(running\); from the pause's request on: it slept 1700 ms and ran again at \+2\d\d\d ms; \+2750 ms link dial=2 try=1 hello: 90000 ms after the agent began$/);
     const awake = plane({ wakesItself: true, facts: (at) => `${ticks(at - 3_000, Infinity, 0)}\n==\n` });
     await expect(v2Wakes(awake.call, { ...awake.o, counts: { short: 1, long: 0 } })).rejects.toThrow("it never slept: no gap in its clock; no line of its agent");
+  });
+  test("a long hold is asked about whole, at a slower beat", async () => {
+    // 45 s and 190 s: the hold and 40 s.
+    for (const [kind, lines, beat, since] of [["short", 450, 0.1, 45], ["long", 380, 0.5, 190]] as const) {
+      expect(v2WakeClock(kind)).toContain(`$(seq ${lines})`);
+      expect(v2WakeClock(kind)).toContain(`sleep ${beat};`);
+      expect(v2WakeFacts(kind).split(`--since -${since}s`)).toHaveLength(4);
+    }
+    // It ran again 140 s into the hold; a beat of half a second is no sleep.
+    const long = (at: number) => Array.from({ length: 380 }, (_, i) => at - 3_000 + i * 500 + (i > 5 ? 139_000 : 0)).map((ms, i) => `${ms} ${(50 + i / 2).toFixed(2)}`).join("\n");
+    const p = plane({ wakesItself: true, facts: (at) => `${long(at)}\n==\n${((at + 139_600) / 1000).toFixed(6)} link dial=2 try=1 opened: 90 ms\n` });
+    await expect(v2Wakes(p.call, { ...p.o, counts: { short: 0, long: 1 } })).rejects.toThrow("it slept 139000 ms and ran again at +139000 ms; +139600 ms link dial=2 try=1 opened: 90 ms");
+    expect(v2WakeFactsText("1766730000000 10.00\n1766730000500 10.50\n1766730001000 11.00\n==\n", 0, "long")).toContain("it never slept");
   });
   test("a refused pause says what the machine was and did", async () => {
     const p = plane({ refuses: true, facts: (at) => `${ticks(at - 3_000, Infinity, 0)}\n==\n` });
