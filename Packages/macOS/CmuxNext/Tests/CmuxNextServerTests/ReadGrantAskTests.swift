@@ -45,6 +45,27 @@ import Testing
         #expect(ReadGrantAsk.parse(["kind": "read"]) == nil)
     }
 
+    /// Trust pressed in the app on another computer: the card names the folder, never the other
+    /// computer (its name is not proven), and Allow asks for this Mac's owner first.
+    @Test func aTrustAskNamesTheFolderAndConfirmsAsTrust() async throws {
+        let ask = try #require(ReadGrantAsk.parse(["id": "t1", "kind": "trust", "machine": "", "action": "trust",
+                                                   "folder": "/Users/p/Projects/app", "at": 5]))
+        #expect(ask.kind == .trust)
+        #expect(ReadGrantAskStrings.title(ask).contains("another computer"))
+        #expect(ReadGrantAskStrings.lines(ask).first == "/Users/p/Projects/app")
+        #expect(ReadGrantAskStrings.confirm(ask) != ReadGrantAskStrings.confirmReason)
+        let fake = Fake()
+        fake.asks = [ask]
+        let model = fake.model()
+        await model.refresh()
+        fake.confirm = .cancelled
+        #expect(await model.answer(allow: true) == ReadGrantAskStrings.confirmCancelled)
+        #expect(fake.answers.isEmpty)
+        fake.confirm = .confirmed
+        #expect(await model.answer(allow: true) == nil)
+        #expect(fake.answers.map(\.0) == ["t1"])
+    }
+
     @Test func showsTheOldestAskAndHidesWhenNoneIsLeft() async {
         let fake = Fake()
         fake.asks = [Self.read("b", at: 20), Self.read("a", at: 10)]

@@ -210,6 +210,8 @@ pub(super) struct Fixture {
     pub(super) scoped_claude_login: bool,
     /// Enable the first-chat catalog/new-session fixture, with this trust decision.
     pub(super) start_folder_trusted: Option<bool>,
+    /// What `_acpmux/trust_ask` answers as `asked`; none: an acpmux from before the method.
+    pub(super) trust_ask: Option<bool>,
     pub(super) page: Vec<Value>,
     pub(super) watch: Vec<Value>,
     /// The records an `_acpmux/events` (history) page answers.
@@ -331,12 +333,15 @@ fn serve(
         let _ = frames.send(frame.clone());
         let id = frame["id"].clone();
         let params = &frame["params"];
-        if !fixture.scoped_claude_login
-            && matches!(
-                frame["method"].as_str(),
-                Some("_acpmux/agent_login/recover_start" | "_acpmux/agent_login/recover_finish")
-            )
-        {
+        let method = frame["method"].as_str();
+        let old = match method {
+            Some("_acpmux/agent_login/recover_start" | "_acpmux/agent_login/recover_finish") => {
+                !fixture.scoped_claude_login
+            }
+            Some("_acpmux/trust_ask") => fixture.trust_ask.is_none(),
+            _ => false,
+        };
+        if old {
             let reply = json!({"jsonrpc":"2.0","id":id,"error":{
                 "code":-32601,"message":"method not found"
             }});
@@ -428,6 +433,7 @@ fn serve(
                 Some(json!({"cwd": params["cwd"], "decided": true,
                     "level": if fixture.start_folder_trusted == Some(true) { "trusted" } else { "untrusted" }}))
             }
+            "_acpmux/trust_ask" => Some(json!({"asked": fixture.trust_ask})),
             "session/new" if fixture.start_folder_trusted.is_some() => Some(json!({
                 "sessionId": SESSION, "_meta": {"acpmux": {"harness": "claude"}},
             })),

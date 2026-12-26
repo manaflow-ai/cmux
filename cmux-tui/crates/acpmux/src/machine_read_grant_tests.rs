@@ -397,3 +397,32 @@ fn asked_path_is_the_absolute_path_a_read_names() {
     assert_eq!(asked_path("fs.read", &json!({"path": "a/b"})), None);
     assert_eq!(asked_path("fs.write", &json!({"path": "/a/b"})), None);
 }
+
+/// Another computer's trust asks: one per folder, apart from the read asks (so neither fills the
+/// other's room, and an acpmux from before them still reads the grants), shown with them.
+#[test]
+fn trust_asks_are_kept_apart_and_shown_with_the_others() {
+    let t = tree();
+    let mut store = Store::default();
+    store.ask(read_ask("a1", "vm-1", &t.other, 10), 10);
+    store.ask_trust(&t.granted, 10, "t1".into());
+    store.ask_trust(&t.granted, 11, "t2".into());
+    assert_eq!(store.trust_asks.len(), 1);
+    assert!(store.trust_asked(&t.granted, 12) && !store.trust_asked(&t.other, 12));
+    let shown = store.shown(12);
+    assert_eq!(shown.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a1", "t1"]);
+    assert_eq!(serde_json::to_value(&shown[1]).unwrap()["kind"], "trust");
+    // A flood of trust asks drops no read ask.
+    for i in 0..2 * MAX_ASKS as u64 {
+        store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
+    }
+    assert_eq!((store.asks.len(), store.trust_asks.len()), (1, MAX_ASKS));
+    // It makes no read grant, ends with its answer or a revoke, and expires.
+    let mut store = Store::default();
+    store.ask_trust(&t.granted, 10, "t1".into());
+    assert!(!store.trust_asked(&t.granted, 10 + ASK_TTL));
+    assert!(store.revoke("t1") && !store.trust_asked(&t.granted, 11));
+    store.ask_trust(&t.granted, 10, "t2".into());
+    assert_eq!(store.take_trust_ask("t2").unwrap().folder, t.granted);
+    assert!(store.take_trust_ask("t2").is_none() && store.grants.is_empty());
+}

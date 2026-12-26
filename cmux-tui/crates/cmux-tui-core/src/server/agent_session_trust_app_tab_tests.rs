@@ -178,3 +178,73 @@ fn a_page_names_no_app_host() {
     let refused = routed(&mac.mux, 0, "agent_session.trust.get", params).unwrap_err();
     assert_eq!(refused.details["extra"]["code"], json!("agent_session.bad_request"), "{refused:?}");
 }
+
+/// [`mac`], whose acpmux answers `_acpmux/trust_ask` with `asked`.
+fn asking_mac(label: &str, asked: Option<bool>) -> Mac {
+    let fixture =
+        Fixture { start_folder_trusted: Some(false), trust_ask: asked, ..Fixture::default() };
+    let fake = FakeAcpmux::start_with(label, fixture);
+    let mux = mux_with(&fake, label);
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::Allowed));
+    let client = Client::connect(&mux, label);
+    Mac { mux, fake, client }
+}
+
+/// Trust answered in the app on another Mac only asks the person at this one: nothing is
+/// recorded, and a read says the ask waits.
+#[test]
+fn trust_from_another_mac_asks_here_and_records_nothing() {
+    let mut mac = asking_mac("trust-ask", Some(true));
+    let store = store_host(&mac.mux);
+    let surface = mac.tab(&store, None);
+    let cwd = folder("ask");
+    let set = mac.trust(json!({"surface": surface, "cwd": cwd, "level": "trusted"}));
+    assert_eq!(set["ok"], json!(true), "{set}");
+    assert_eq!(set["data"], json!({"cwd": cwd, "level": "unknown", "asked": true}));
+    assert_eq!(mac.trust_calls(), Vec::<Value>::new(), "trust was recorded with nobody asked");
+    let read = mac.trust(json!({"surface": surface, "cwd": cwd}));
+    assert_eq!(read["data"]["asked"], json!(true), "{read}");
+    // Not trusting narrows: no person is needed.
+    let set = mac.trust(json!({"surface": surface, "cwd": cwd, "level": "untrusted"}));
+    assert_eq!(set["ok"], json!(true), "{set}");
+    let methods: Vec<_> = mac.trust_calls().iter().map(|call| call["method"].clone()).collect();
+    assert_eq!(methods, [json!("acp.trust.get"), json!("acp.trust.set")]);
+}
+
+/// Where nobody can be asked (a server, a Mac with no app, an older acpmux) the answer is
+/// recorded.
+#[test]
+fn trust_is_recorded_where_nobody_can_be_asked() {
+    for (label, asked) in [("trust-noask", Some(false)), ("trust-oldask", None)] {
+        let mut mac = asking_mac(label, asked);
+        let store = store_host(&mac.mux);
+        let surface = mac.tab(&store, None);
+        let cwd = folder(label);
+        let set = mac.trust(json!({"surface": surface, "cwd": cwd, "level": "trusted"}));
+        assert_eq!(set["ok"], json!(true), "{set}");
+        assert!(set["data"]["asked"].is_null(), "{set}");
+        assert_eq!(mac.trust_calls().len(), 1);
+    }
+}
+
+/// Only a proof says the answer was given here or on a paired phone: naming the app's tab does
+/// not, a lane of this build's own mobile host does.
+#[test]
+fn naming_the_apps_tab_answers_nothing_but_the_mobile_hosts_lane_does() {
+    let mut mac = asking_mac("trust-app-ask", Some(true));
+    let surface = mac.tab(APP, None);
+    let cwd = folder("app-ask");
+    let answer = json!({"surface": surface, "cwd": cwd, "level": "trusted", "app_host": APP});
+    let set = mac.trust(answer.clone());
+    assert_eq!(set["data"]["asked"], json!(true), "{set}");
+    assert_eq!(mac.trust_calls(), Vec::<Value>::new(), "a declared app tab trusted the folder");
+    let clients: Vec<u64> =
+        mac.mux.control_clients().state.lock().unwrap().clients.keys().copied().collect();
+    for client in clients {
+        crate::server::origin_gate::set_mobile_host_peer_for_test(&mac.mux, client);
+    }
+    let set = mac.trust(answer);
+    assert_eq!(set["ok"], json!(true), "{set}");
+    assert!(set["data"]["asked"].is_null(), "{set}");
+    assert_eq!(mac.trust_calls().len(), 1);
+}
