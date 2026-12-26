@@ -132,6 +132,21 @@ import Testing
         #expect(detector.reference(inVisibleLine: line, column: line.distance(to: "and"), repositorySlug: slug) == nil)
     }
 
+    /// Leo, 2026-12-12: "why are you labelling your helpers like that? can we have a
+    /// more canonical representation/reference schema for helpers and such in
+    /// acpmux/cmux so it's less weird in conjunction with the gihub linking?"
+    @Test func agentIdsAreNotCommits() {
+        for line in ["sent helper af6ac0a5 to fix CI", "Task 3f2a9c1d finished", "subagent: ab12cd34 done"] {
+            let hex = line.split(separator: " ").first { $0.count == 8 && $0.allSatisfy(\.isHexDigit) }!
+            #expect(detector.reference(inVisibleLine: line, column: line.distance(to: String(hex)), repositorySlug: slug) == nil)
+        }
+        let log = "a1b2c3d fix the helper"
+        #expect(detector.reference(inVisibleLine: log, column: 0, repositorySlug: slug)?.kind == .commit(sha: "a1b2c3d"))
+        let rebase = "pick a1b2c3d helper refs"
+        #expect(detector.reference(inVisibleLine: rebase, column: rebase.distance(to: "a1b2c3d"), repositorySlug: slug)?.kind
+            == .commit(sha: "a1b2c3d"))
+    }
+
     @Test func outOfRangeColumnsResolveToNothing() {
         #expect(detector.reference(inVisibleLine: "#847", column: -1, repositorySlug: slug) == nil)
         #expect(detector.reference(inVisibleLine: "#847", column: 99, repositorySlug: slug) == nil)
