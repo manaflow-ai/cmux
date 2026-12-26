@@ -1160,7 +1160,9 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
-        await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        // Its `user` event says the same, but is not seen live when the connection drops or the chat is loaded again.
+        turn.promptId ??= promptId;
         turn.sent = true;
       }
     } catch (e) {
@@ -1606,7 +1608,9 @@ export class Bridge {
       case "turn_end": {
         const ended = s.running;
         s.running = undefined;
-        if (!live || !s.turn) return;
+        if (!s.turn) return;
+        // History, but the prompt's own turn all the same: it ended while the chat was loaded again.
+        if (!live && (!ended || ended !== s.turn.promptId)) return;
         // The turn before (one made by a move, or by another client) can end after cmux sent this prompt. Taken for the
         // prompt's own end, the chat read as done, with no reply, while its agent worked on.
         const before = ended !== undefined && (s.turn.promptId === undefined || (ended !== "" && ended !== s.turn.promptId));

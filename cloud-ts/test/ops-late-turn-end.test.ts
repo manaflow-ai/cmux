@@ -37,6 +37,36 @@ function behindTheNextPrompt(ev: ChatEvent) {
   }) as typeof app.control.append;
 }
 
+test("an agent that cannot start is said at once: an error and the turn's end, with no start", async () => {
+  const client = new CloudClient({ baseUrl: app.url });
+  const ops = new Ops(client);
+  const machine = await client.createMachine("sm");
+  const chat = await client.createThread({ agent: "echo", machineId: machine.id, prompt: "Reply with exactly: one" } as never);
+  const send = async (text: string) => (await ops.chatSend({ thread: chat.id, text, wait: true, timeout_s: 20 })) as { state?: string; error?: string };
+  expect(await send("Reply with exactly: two")).toMatchObject({ state: "ended" });
+  const plane = app.control as unknown as { sendNamed: (...a: unknown[]) => void };
+  const real = plane.sendNamed;
+  plane.sendNamed = () => {}; // the prompt reaches no agent
+  const append = app.control.append.bind(app.control);
+  try {
+    const error: ChatEvent = { t: "error", message: "the agent cannot start" };
+    const end: ChatEvent = { t: "turn_end", stop: "error" };
+    for (const events of [[error, end], [end, error]]) {
+      app.control.append = ((id: string, e: ChatEvent) => {
+        const r = append(id, e);
+        if (e.t === "user") for (const ev of events) append(id, ev);
+        return r;
+      }) as typeof app.control.append;
+      const t0 = performance.now();
+      expect(await send("Reply with exactly: three")).toMatchObject({ state: "failed", error: "the agent cannot start" });
+      expect(performance.now() - t0).toBeLessThan(5_000); // not at the end of the 20 s it may wait
+    }
+  } finally {
+    app.control.append = append;
+    plane.sendNamed = real;
+  }
+}, 60_000);
+
 test("the end of the turn before, coming after the next prompt, is not taken for that prompt's answer", async () => {
   const client = new CloudClient({ baseUrl: app.url });
   const ops = new Ops(client);
