@@ -2,7 +2,7 @@
 // hunk's Stage and Revert on hover, and the floating Stage all / Revert all bar at the bottom of
 // the diff. The host asks before a file loses its changes (a native sheet); a hunk reverts at once
 // and the bar offers Undo, which the host can always do (it keeps the hunk's patch).
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { ChangesSource } from "../agent-session/acpmux/changes/model";
 import type { DiffSource } from "../diff/generated/protocol";
 import { fileName, type DiffItem } from "../diff-stream";
@@ -99,10 +99,13 @@ export function useDiffRevert({
    */
   hidesChanges?: boolean;
 }): DiffRevert {
-  const [busy, setBusy] = useState(false);
+  const [busyFor, setBusyFor] = useState<string | undefined>(undefined);
   const [undos, setUndos] = useState<{ key: string; tokens: string[] }>({ key: "", tokens: [] });
-  const [notice, setNotice] = useState<string>();
-  const running = useRef(false);
+  const [noticeState, setNoticeState] = useState<{ key: string; message: string } | undefined>(undefined);
+  const mounted = useRef(true);
+  const generation = useRef(0);
+  const runningKey = useRef<string | undefined>(undefined);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useSyncedRef({ refresh, label });
   // Unstaged and Uncommitted show the work tree: Stage all works there, and Revert too when the
   // host serves it.
@@ -111,28 +114,79 @@ export function useDiffRevert({
   const scope = reverter ? workTree : undefined;
   const stageMode = source?.stageHunk ? hunkStageModeOf(shown) : undefined;
   const key = sourceKey(shown);
+  const busy = busyFor === key;
+  const notice = noticeState?.key === key ? noticeState.message : undefined;
   const pathOf = (item: DiffItem) => fileName(item.fileDiff ?? {}, label("untitled"));
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      runningKey.current = undefined;
+      if (noticeTimer.current !== undefined) {
+        clearTimeout(noticeTimer.current);
+        noticeTimer.current = undefined;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    generation.current += 1;
+    runningKey.current = undefined;
+    if (noticeTimer.current !== undefined) {
+      clearTimeout(noticeTimer.current);
+      noticeTimer.current = undefined;
+    }
+    setBusyFor((current) => (current === undefined ? current : undefined));
+    setNoticeState((current) => (current === undefined ? current : undefined));
+  }, [key]);
+
   /** Runs one write, then refreshes; a failure says why in the bar. */
-  const write = (work: () => Promise<unknown>, failed: DiffViewerLabelKey) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setNotice(undefined);
-    work()
+  const write = (work: (isCurrent: () => boolean) => Promise<unknown>, failed: DiffViewerLabelKey) => {
+    if (runningKey.current === key) return;
+    const scopeAtStart = key;
+    const runId = ++generation.current;
+    const isCurrent = () => mounted.current && generation.current === runId;
+    runningKey.current = scopeAtStart;
+    if (noticeTimer.current !== undefined) {
+      clearTimeout(noticeTimer.current);
+      noticeTimer.current = undefined;
+    }
+    setBusyFor(scopeAtStart);
+    setNoticeState(undefined);
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(work(isCurrent));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply
       .then(
-        () => latest.current.refresh(),
+        () => {
+          if (isCurrent()) latest.current.refresh();
+        },
         (error: unknown) => {
+          if (!isCurrent()) return;
           const message = revertFailureMessage(error, latest.current.label(failed));
           if (!message) return;
-          setNotice(message);
-          setTimeout(() => setNotice((current) => (current === message ? undefined : current)), REVERT_NOTICE_MS);
+          setNoticeState({ key: scopeAtStart, message });
+          noticeTimer.current = setTimeout(() => {
+            noticeTimer.current = undefined;
+            if (!isCurrent()) return;
+            setNoticeState((current) =>
+              current?.key === scopeAtStart && current.message === message ? undefined : current,
+            );
+          }, REVERT_NOTICE_MS);
           latest.current.refresh();
         },
       )
       .finally(() => {
-        running.current = false;
-        setBusy(false);
+        if (runningKey.current === scopeAtStart && generation.current === runId) {
+          runningKey.current = undefined;
+        }
+        if (!isCurrent()) return;
+        setBusyFor((current) => (current === scopeAtStart ? undefined : current));
       });
   };
 
@@ -162,9 +216,9 @@ export function useDiffRevert({
                 const hunk = lines(index);
                 if (!hunk) return;
                 write(
-                  () =>
+                  (isCurrent) =>
                     reverter.discardHunk(paths, hunk, scope).then((token) => {
-                      if (!token) return;
+                      if (!token || !isCurrent()) return;
                       setUndos((current) => ({
                         key,
                         tokens: [...(current.key === key ? current.tokens : []), token],
@@ -232,11 +286,16 @@ export function useDiffRevert({
                 tokens: current.tokens.filter((each) => each !== newest),
               }));
             write(
-              () =>
-                reverter.undo(newest).then(spend, (error: unknown) => {
-                  if (isPageError(error) && error.code === "git.failed") spend();
-                  throw error;
-                }),
+              (isCurrent) =>
+                reverter.undo(newest).then(
+                  () => {
+                    if (isCurrent()) spend();
+                  },
+                  (error: unknown) => {
+                    if (isCurrent() && isPageError(error) && error.code === "git.failed") spend();
+                    throw error;
+                  },
+                ),
               "revertFailed",
             );
           },
@@ -307,6 +366,7 @@ export function HunkHoverActions({
     if (timer.current !== undefined) clearTimeout(timer.current);
     timer.current = undefined;
   };
+  useEffect(() => cancelHide, []);
   const hide = () => {
     cancelHide();
     onPill.current = false;
