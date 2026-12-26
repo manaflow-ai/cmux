@@ -370,9 +370,16 @@ impl Hub {
 
     /// The tap saw one of the chat's own updates (not a subagent's).
     pub(super) fn background_turn_update(&self, session: &Session, update: &Value) {
+        let allow_autonomous = !session.read_meta(super::stream::is_antigravity_meta);
         let acpmux_turn = session.turn().is_some();
         let seq = session.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq + 1;
         let mut state = session.background_turns.lock().unwrap_or_else(|e| e.into_inner());
+        // Antigravity (`agy acp`) runs autonomous reactive wakeups after `stopReason: "end_turn"`
+        // with no `claude.result` or Codex `threadStatus: "idle"` terminator; do not open an
+        // autonomous bracket, while still tracking updates inside an explicit trigger bracket.
+        if !allow_autonomous && state.running.is_none() {
+            return;
+        }
         let acpmux_turn = acpmux_turn || state.adopted_turn;
         let record = state.on_update(update, acpmux_turn, seq);
         drop(state);

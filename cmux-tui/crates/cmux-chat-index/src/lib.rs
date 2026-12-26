@@ -13,6 +13,8 @@ mod entry;
 #[cfg(feature = "index")]
 mod index;
 #[cfg(feature = "index")]
+mod json_scan;
+#[cfg(feature = "index")]
 mod lines;
 #[cfg(feature = "index")]
 mod roots;

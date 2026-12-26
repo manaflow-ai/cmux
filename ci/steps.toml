@@ -457,6 +457,7 @@ timeout = 120
 title = "New Tab split first-frame acceptance"
 about = "reject late or blank split content against an independently settled frame"
 inputs = [
+  "scripts/ci/venv-with-packages.sh",
   "scripts/cmux-next/new_tab_split_acceptance.py",
   "scripts/cmux-next/fixtures/new-tab-split-baseline/**",
   "tests/test_new_tab_split_acceptance.py",
@@ -1145,6 +1146,7 @@ timeout = 300
 title = "Shipped Chromium is at most one stable milestone behind"
 about = "the Chromium cmux-next ships (scripts/cmux-next/cef-manifest.json) is at most one Chrome stable milestone behind, and no sandbox-weakening switch reaches Chromium"
 inputs = [
+  "scripts/cmux-next/test-shim-switches-cpp.sh",
   "scripts/cmux-next/cef-manifest.json",
   "scripts/cmux-next/check-chromium-currency.py",
   "scripts/cmux-next/tests/chromium-currency.test.sh",
@@ -1278,6 +1280,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-lib/**",
   "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
+  "scripts/ci/new_red_only.sh",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
@@ -1286,9 +1289,11 @@ ignore = ["**/*.md"]
 run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
-python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# It reads whole crates, so uses the base already had stopped 7 pull requests that had not added them (2026-12-18 to
+# 12-24). Each scan's lines are compared with the base's: a change answers for the uses it adds.
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
 # Cover Computer Use before adding it to the shared Windows-check crate list.
-python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
+scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -1560,6 +1565,7 @@ title = "cmux VM SDK"
 about = "the @cmux/vm SDK's generated schema (src/schema.d.ts) matches workers/cmux-vm/openapi.json, and the SDK typechecks"
 needs = ["bun"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
@@ -1594,7 +1600,7 @@ timeout = 300
 title = "Web complexity candidate"
 about = "web's Oxlint configuration parses and its complexity baseline holds against the base tip (the contributor-side diagnostic; web-complexity-trusted.yml is the required check)"
 needs = ["bun", "node"]
-inputs = ["web/**"]
+inputs = ["scripts/ci/bun-install.sh", "scripts/ci/fetch-complexity-base.sh", "web/**"]
 run = '''
 # The merge commit's first parent is the base tip the router diffed against; its second is the pull request.
 base="$(git rev-parse -q --verify 'HEAD^1')"
@@ -2518,7 +2524,9 @@ if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
 if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
 if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
+# It reads the whole tree, so a target the base left without a runner stopped 14 pull requests that had not added it
+# (2026-12-22 to 12-25). Its lines are compared with the base's: a change answers for the targets it adds.
+if want tt-swift-test-coverage; then scripts/ci/new_red_only.sh tooling-tests-2 -- python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
 if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
 if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
 if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
@@ -3301,6 +3309,7 @@ needs = ["bun", "node", "rust"]
 # routes by (scripts/ci/cargo_step_reads.py --write; tests/test_cargo_step_reads.py fails on drift).
 inputs_from = "ci/steps.d/agent-pane-real-acpmux.reads"
 inputs = [
+  "scripts/ci/apt-no-service-restarts.sh",
   # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/react_apps_fleet.py",
@@ -3792,7 +3801,7 @@ tier = "push"
 # A clippy build of the reached packages (minutes cold); alone so it does not slow the job's fast steps.
 alone = true
 reuse = false
-timeout = 3000
+timeout = 2100
 title = "Rust panic ratchet on the base (names the merges over a row)"
 about = "on the feat-cmux-next tip, no cmux-tui crate reached since the last green tip is over its rust-panic-baseline.json row; a red names the merges that added the hits"
 needs = ["rust"]
@@ -3839,7 +3848,9 @@ alone = true
 timeout = 3000
 title = "memory per hibernated item (acpmux + cmux-tui A/B)"
 about = "what a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item) grows by no more than 10 % (and 0.05 MB) over the base, beyond the base's own spread"
-needs = ["rust"]
+# Zig builds ghostty-vt-sys. Without it here the step had one only when another step of its leg asked for it: on 4 of
+# 11 base legs of 2026-12-25 the build failed on that and passed open.
+needs = ["rust", "zig"]
 inputs = [
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/acpmux-*/**",
@@ -3862,7 +3873,7 @@ run = '''
 python3 tests/test_memory_gate.py
 rc=0
 scripts/measure/memory-gate-linux.sh "base=$(git rev-parse HEAD^1)" || rc=$?
-[ "$rc" = 2 ] && { echo "memory-per-item: no data; passing open" >&2; rc=0; }
+[ "$rc" = 2 ] && { echo "::warning title=memory-per-item::no data; passing open"; rc=0; }
 exit "$rc"
 '''
 
@@ -3903,6 +3914,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
+  "cmux-tui/bindings/rust/tests/it/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -4689,6 +4701,7 @@ title = "cmux_next_ daemon tests"
 about = "the cmux_next_ daemon tests of the cmux-tui workspace members that name them pass, on Linux, in a home of their own"
 needs = ["rust", "zig"]
 inputs = [
+  "scripts/ci/cargo-mem-jobs.sh",
   "cmux-tui/**",
   "schemas/settings/**",
   "scripts/ci/cmux-next-daemon-test-packages.sh",
@@ -4728,7 +4741,7 @@ export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false T
 # runner's memory budget after an unrestricted compile killed rustc with SIGKILL: at most two rustc, and one when the
 # memory does not hold 16 GiB for each (a 24 GiB pool slot SIGKILLed both at -j2: runs 46151362183, 46159118214).
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
-CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max 2)"
+CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max "${CMUX_DAEMON_MAX_RUSTC:-2}")"
 export CARGO_BUILD_JOBS
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.
@@ -4960,6 +4973,7 @@ title = "cmux VM cloud API"
 about = "the backend API typechecks, the protocol catalog and generated clients match, the Team VM and server pairing tests pass, and backend sources stay under the size limit"
 needs = ["bun", "node"]
 inputs = [
+  "clients/ts/cloud/src/generated.ts",
   "workers/cmux-vm/sdk/**",
   "workers/cmux-vm/src/**",
   "libs/vm-instance-identity/**",
@@ -5001,6 +5015,8 @@ title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cmux-tui-test-target.sh",
   "cmux-tui/crates/cmux-cloud-cli/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "backend/catalog/cloud-operations.json",
@@ -5135,6 +5151,7 @@ title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
 inputs = [
+  "scripts/ci/cargo-mem-env.sh",
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
@@ -5335,6 +5352,7 @@ timeout = 180
 title = "Package conventions lint tests"
 about = "the iOS package conventions lint's own tests (test_ios_package_conventions.py, test_pr_scoped_lint_gates.py)"
 inputs = [
+  "scripts/ci/pr_added_namespace_types.py",
   "ios/**",
   "Packages/**",
   "vendor/stack-auth-swift-sdk-prerelease/**",
@@ -5372,6 +5390,7 @@ pr_scope = false
 title = "Package conventions lint"
 about = "the iOS package conventions gate on the files the pull request changes (package-conventions-gate.sh --pr), warn-only into feat-cmux-next but for an added namespace type"
 inputs = [
+  "scripts/ci/pr_added_namespace_types.py",
   "ios/**",
   "Packages/**",
   "vendor/stack-auth-swift-sdk-prerelease/**",
@@ -6112,6 +6131,7 @@ about = "the fast tier's Swift suites: one build-for-testing per package, then e
 # Every tracked path cmux_next_route.py routed to fast_tier on 2026-11-24 (one path at a time), by its directory
 # where the router reads all of it; the router reads SwiftPM test targets' `reads`, so new ones may need a line.
 inputs = [
+  "scripts/ci/mac_tiers.py",
   "Packages/**", "vendor/stack-auth-swift-sdk-prerelease/**", "Resources/**", "plans/cmux-next/**", "schemas/**",
   "cmux-tui/spec/**", "Native/OptChat/optchat-chief/inspector/**", "tests/fixtures/classic-to-next/**",
   ".xcode-version", "scripts/select-ci-xcode.sh", "scripts/ci/xcode-pins.txt", ".github/actions/cache-restore/**",

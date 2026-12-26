@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextPhone
 
 /// The phone actions (PhoneActionCatalog): palette, `cmux phone ...` and the
@@ -101,10 +102,8 @@ enum PhoneHandlers {
         answer("phone.ui") { invocation, phones in
             let device = try await device(invocation, phones)
             let tree = try await phones.accessibilityTree(device.id)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
             return ["device": .string(device.id.description), "elements": .int(tree.flattened.count),
-                    "tree": .string(String(decoding: try encoder.encode(tree), as: UTF8.self))]
+                    "tree": .string(String(decoding: try JSONCoders.encodeSorted(tree), as: UTF8.self))]
         }
         work("phone.appearance") { invocation, phones in
             guard let name = invocation["appearance"]?.stringValue, let appearance = PhoneAppearance(rawValue: name) else {

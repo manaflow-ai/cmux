@@ -226,9 +226,10 @@ fn build_harness_command(
     // do the hooks that probe the codex binary's version (`codex_repo_gate`, `codex_dedupe`).
     let (launcher, owned) =
         if crate::codex_app_server::is_launcher(&owned.0, owned.1.first().map(String::as_str)) {
-            let (program, mut words) = owned;
-            let codex = words.remove(0);
-            (Some((program, codex)), ("codex".to_owned(), words))
+            let (program, words) = owned;
+            let mut words = words.into_iter();
+            let codex = words.next().unwrap_or_default();
+            (Some((program, codex)), ("codex".to_owned(), words.collect()))
         } else {
             (None, owned)
         };

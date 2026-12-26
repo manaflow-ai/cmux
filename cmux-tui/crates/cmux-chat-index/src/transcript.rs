@@ -3,13 +3,23 @@
 //! no ACP resume above a fresh session (cx-5esm). Tool calls, tool results and context a
 //! harness injects in `<tags>` are left out.
 
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::fmt;
 use std::path::Path;
+use std::sync::LazyLock;
 
+use memchr::memmem;
 use rusqlite::types::ValueRef;
-use serde_json::{Value, json};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::Value;
 
 use crate::entry::AdapterKind;
-use crate::lines::{WHOLE_FILE_MAX, contains, fold_newest_lines, read_whole_json};
+use crate::json_scan::{
+    OptCowStr, OptI64, OptObj, ScanFlow, ignore_json_variants, is_valid_simple_json_str,
+    valid_unescaped_str, visit_top_level,
+};
+use crate::lines::{WHOLE_FILE_MAX, fold_newest_lines, read_whole_json};
 use crate::sqlite::{columns, open_read_only};
 use crate::time::parse_rfc3339_ms;
 
@@ -34,6 +44,11 @@ pub const MAX_TEXT: usize = 20_000;
 /// Codex transcript), so one read is bounded however large the file is or however fast it grows.
 const LINES_MAX: u64 = 64 << 20;
 
+static DROID_MESSAGE_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""type":"message""#));
+static TYPE_PREFIX_FINDER: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""type":""#));
+
 /// Why a chat's turns could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptError {
@@ -56,14 +71,481 @@ impl TranscriptError {
     }
 }
 
-impl std::fmt::Display for TranscriptError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for TranscriptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unsupported => f.write_str("this harness's chats have no transcript reader"),
             Self::TooLarge => f.write_str("the chat's file is too large to read"),
             Self::Unreadable(e) => write!(f, "the chat's file could not be read: {e}"),
         }
     }
+}
+
+impl std::error::Error for TranscriptError {}
+
+/// Single-pass detector for Copilot CLI `"type":"user.message"` or `"type":"assistant.message"`.
+/// Preserves exact precedence of `contains(user.message)` before `contains(assistant.message)`.
+#[inline]
+fn copilot_line_role(line: &[u8]) -> Option<&'static str> {
+    let mut saw_assistant = false;
+    let mut pos = 0usize;
+    while let Some(rel) = TYPE_PREFIX_FINDER.find(line.get(pos..).unwrap_or_default()) {
+        let after = pos + rel + 8;
+        let rest = line.get(after..).unwrap_or_default();
+        if rest.starts_with(b"user.message\"") {
+            return Some("user");
+        }
+        if rest.starts_with(b"assistant.message\"") {
+            saw_assistant = true;
+        }
+        pos = pos + rel + 7;
+    }
+    saw_assistant.then_some("assistant")
+}
+
+/// Zero-DOM borrowed representation of a message's `content` (string or parts array).
+#[derive(Default)]
+enum RawContent<'a> {
+    #[default]
+    Empty,
+    ToolResult,
+    Text(Cow<'a, str>),
+    OnePart(Option<Cow<'a, str>>, Cow<'a, str>),
+    ManyParts(Vec<(Option<Cow<'a, str>>, Cow<'a, str>)>),
+}
+
+impl<'a> RawContent<'a> {
+    fn extract(&self, kinds: &[&str]) -> Option<Cow<'a, str>> {
+        match self {
+            Self::Empty | Self::ToolResult => None,
+            Self::Text(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                match text {
+                    Cow::Borrowed(s) => Some(Cow::Borrowed(s.trim())),
+                    Cow::Owned(_) => Some(Cow::Owned(trimmed.to_owned())),
+                }
+            }
+            Self::OnePart(kind, text) => {
+                let allowed = kind.as_deref().is_none_or(|k| kinds.contains(&k));
+                if !allowed {
+                    return None;
+                }
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                match text {
+                    Cow::Borrowed(s) => Some(Cow::Borrowed(s.trim())),
+                    Cow::Owned(_) => Some(Cow::Owned(trimmed.to_owned())),
+                }
+            }
+            Self::ManyParts(parts) => {
+                let mut single: Option<&Cow<'a, str>> = None;
+                let mut joined: Option<String> = None;
+                for (kind, text) in parts {
+                    if kind.as_deref().is_some_and(|k| !kinds.contains(&k)) {
+                        continue;
+                    }
+                    if let Some(buf) = &mut joined {
+                        buf.push('\n');
+                        buf.push_str(text);
+                    } else if let Some(first) = single {
+                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        buf.push_str(first);
+                        buf.push('\n');
+                        buf.push_str(text);
+                        joined = Some(buf);
+                    } else {
+                        single = Some(text);
+                    }
+                }
+                if let Some(buf) = joined {
+                    let trimmed = buf.trim();
+                    (!trimmed.is_empty()).then(|| Cow::Owned(trimmed.to_owned()))
+                } else if let Some(s) = single {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    match s {
+                        Cow::Borrowed(b) => Some(Cow::Borrowed(b.trim())),
+                        Cow::Owned(_) => Some(Cow::Owned(trimmed.to_owned())),
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+struct RawPart<'a> {
+    kind: Option<Cow<'a, str>>,
+    text: Option<Cow<'a, str>>,
+}
+
+impl<'de> de::Deserialize<'de> for RawPart<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PartVisitor;
+        impl<'de> Visitor<'de> for PartVisitor {
+            type Value = RawPart<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a content part")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind = None;
+                let mut text = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "type" => kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        "text" => text = map.next_value::<OptCowStr<'de>>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(RawPart { kind, text })
+            }
+            ignore_json_variants!(non_map => RawPart { kind: None, text: None });
+        }
+        deserializer.deserialize_any(PartVisitor)
+    }
+}
+
+impl<'de> de::Deserialize<'de> for RawContent<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ContentVisitor;
+        impl<'de> Visitor<'de> for ContentVisitor {
+            type Value = RawContent<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("message content")
+            }
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(RawContent::Text(Cow::Borrowed(v)))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(RawContent::Text(Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(RawContent::Text(Cow::Owned(v)))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut state = RawContent::Empty;
+                while let Some(part) = seq.next_element::<RawPart<'de>>()? {
+                    if part.kind.as_deref() == Some("tool_result") {
+                        state = RawContent::ToolResult;
+                        continue;
+                    }
+                    if matches!(state, RawContent::ToolResult) {
+                        continue;
+                    }
+                    let Some(text) = part.text else { continue };
+                    state = match state {
+                        RawContent::Empty => RawContent::OnePart(part.kind, text),
+                        RawContent::OnePart(k0, t0) => {
+                            RawContent::ManyParts(vec![(k0, t0), (part.kind, text)])
+                        }
+                        RawContent::ManyParts(mut v) => {
+                            v.push((part.kind, text));
+                            RawContent::ManyParts(v)
+                        }
+                        other => other,
+                    };
+                }
+                Ok(state)
+            }
+            ignore_json_variants!(non_str_seq => RawContent::Empty);
+        }
+        deserializer.deserialize_any(ContentVisitor)
+    }
+}
+
+#[derive(Default)]
+struct RawMessage<'a> {
+    role: Option<Cow<'a, str>>,
+    content: RawContent<'a>,
+    created: Option<i64>,
+}
+
+impl<'de> de::Deserialize<'de> for RawMessage<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MsgVisitor;
+        impl<'de> Visitor<'de> for MsgVisitor {
+            type Value = RawMessage<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("message object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = RawMessage::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "role" => out.role = map.next_value::<OptCowStr<'de>>()?.0,
+                        "content" => out.content = map.next_value::<RawContent<'de>>()?,
+                        "created" => out.created = map.next_value::<OptI64>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(MsgVisitor)
+    }
+}
+
+#[derive(Default)]
+struct DroidTranscriptLine<'a> {
+    timestamp: Option<Cow<'a, str>>,
+    message: Option<RawMessage<'a>>,
+}
+
+impl<'de> de::Deserialize<'de> for DroidTranscriptLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LineVisitor;
+        impl<'de> Visitor<'de> for LineVisitor {
+            type Value = DroidTranscriptLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("droid transcript line")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = DroidTranscriptLine::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "timestamp" => out.timestamp = map.next_value::<OptCowStr<'de>>()?.0,
+                        "message" => out.message = map.next_value::<OptObj<RawMessage<'de>>>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(LineVisitor)
+    }
+}
+
+#[derive(Default)]
+struct CopilotData<'a> {
+    content: RawContent<'a>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotData<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DataVisitor;
+        impl<'de> Visitor<'de> for DataVisitor {
+            type Value = CopilotData<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot data object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut content = RawContent::Empty;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "content" {
+                        content = map.next_value::<RawContent<'de>>()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(CopilotData { content })
+            }
+        }
+        deserializer.deserialize_map(DataVisitor)
+    }
+}
+
+#[derive(Default)]
+struct CopilotTranscriptLine<'a> {
+    timestamp: Option<Cow<'a, str>>,
+    data: Option<CopilotData<'a>>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotTranscriptLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LineVisitor;
+        impl<'de> Visitor<'de> for LineVisitor {
+            type Value = CopilotTranscriptLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot transcript line")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotTranscriptLine::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "timestamp" => out.timestamp = map.next_value::<OptCowStr<'de>>()?.0,
+                        "data" => out.data = map.next_value::<OptObj<CopilotData<'de>>>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(LineVisitor)
+    }
+}
+
+/// Fast SWAR-validated extractor for simple unescaped Copilot CLI JSONL lines
+/// (`{"type":"...","timestamp":"...","data":{"content":"..."}}`).
+/// Returns `None` on any escape, nested/array content, or unexpected field so the
+/// caller falls back to full `serde_json::from_slice::<CopilotTranscriptLine>`.
+fn parse_copilot_fast<'a>(line: &'a [u8]) -> Option<(Option<&'a str>, Option<&'a str>)> {
+    let mut ts: Option<&'a str> = None;
+    let mut data_slice: Option<&'a [u8]> = None;
+    let fast = visit_top_level(line, |key, val| match key {
+        b"timestamp" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                ts = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"data" => {
+            if val.first() == Some(&b'{') {
+                data_slice = Some(val);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"type" | b"id" | b"parentId" => {
+            if is_valid_simple_json_str(val) || val == b"null" {
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        _ => ScanFlow::Fallback,
+    });
+    if fast != ScanFlow::Continue {
+        return None;
+    }
+    let Some(data) = data_slice else {
+        return Some((ts, None));
+    };
+    let mut content: Option<&'a str> = None;
+    let dfast = visit_top_level(data, |key, val| match key {
+        b"content" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                content = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        _ => ScanFlow::Fallback,
+    });
+    if dfast != ScanFlow::Continue {
+        return None;
+    }
+    Some((ts, content))
+}
+
+/// Fast SWAR-validated extractor for simple Droid JSONL message lines with either
+/// a plain string or single-part `[{"type":"text","text":"..."}]` content.
+fn parse_droid_fast<'a>(line: &'a [u8]) -> Option<(Option<&'a str>, &'a str, Option<&'a str>)> {
+    let mut ts: Option<&'a str> = None;
+    let mut msg_slice: Option<&'a [u8]> = None;
+    let fast = visit_top_level(line, |key, val| match key {
+        b"timestamp" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                ts = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"message" => {
+            if val.first() == Some(&b'{') {
+                msg_slice = Some(val);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"type" | b"id" | b"parentId" => {
+            if is_valid_simple_json_str(val) || val == b"null" {
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        _ => ScanFlow::Fallback,
+    });
+    if fast != ScanFlow::Continue {
+        return None;
+    }
+    let msg = msg_slice?;
+    let mut role: Option<&'a str> = None;
+    let mut content_val: Option<&'a [u8]> = None;
+    let mfast = visit_top_level(msg, |key, val| match key {
+        b"role" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                role = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"content" => {
+            content_val = Some(val);
+            ScanFlow::Continue
+        }
+        _ => ScanFlow::Fallback,
+    });
+    if mfast != ScanFlow::Continue {
+        return None;
+    }
+    let role = role?;
+    let cval = content_val?;
+    if let Some(s) = valid_unescaped_str(cval) {
+        return Some((ts, role, Some(s)));
+    }
+    // Fast path for single-part array `[{"type":"text","text":"..."}]`.
+    let inner = cval.strip_prefix(b"[")?.strip_suffix(b"]")?;
+    let inner = inner.trim_ascii();
+    if inner.first() != Some(&b'{') || inner.last() != Some(&b'}') {
+        return None;
+    }
+    let mut kind: Option<&'a str> = None;
+    let mut text: Option<&'a str> = None;
+    let pfast = visit_top_level(inner, |key, val| match key {
+        b"type" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                kind = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        b"text" => {
+            if let Some(s) = valid_unescaped_str(val) {
+                text = Some(s);
+                ScanFlow::Continue
+            } else {
+                ScanFlow::Fallback
+            }
+        }
+        _ => ScanFlow::Fallback,
+    });
+    if pfast != ScanFlow::Continue {
+        return None;
+    }
+    if kind == Some("tool_result") {
+        return Some((ts, role, None));
+    }
+    let allowed = match role {
+        "user" => matches!(kind, None | Some("text" | "input_text")),
+        "assistant" => matches!(kind, None | Some("text" | "output_text")),
+        _ => false,
+    };
+    Some((ts, role, if allowed { text } else { None }))
 }
 
 /// The turns of the `kind` chat `session_id` stored at `path` (its `ChatEntry::source_path`; a
@@ -79,12 +561,23 @@ pub fn read_turns(
         // JSONL: `{type:"message", timestamp, message:{role, content}}` per line.
         AdapterKind::Droid => {
             fold_newest_lines(path, LINES_MAX, |line| {
-                if !contains(line, br#""type":"message""#) {
+                if DROID_MESSAGE_FINDER.find(line).is_none() {
                     return;
                 }
-                let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
-                let at = record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms);
-                turns.add(record.get("message").unwrap_or(&Value::Null), at);
+                if let Some((ts, role, content)) = parse_droid_fast(line) {
+                    let at = ts.and_then(parse_rfc3339_ms);
+                    let trimmed =
+                        content.map(str::trim).filter(|s| !s.is_empty()).map(Cow::Borrowed);
+                    turns.add_text(role, trimmed, at);
+                    return;
+                }
+                let Ok(record) = serde_json::from_slice::<DroidTranscriptLine<'_>>(line) else {
+                    return;
+                };
+                if let Some(msg) = record.message {
+                    let at = record.timestamp.as_deref().and_then(parse_rfc3339_ms);
+                    turns.add_raw(msg.role.as_deref(), &msg.content, at);
+                }
             })
             .map_err(unreadable)?;
         }
@@ -114,17 +607,22 @@ pub fn read_turns(
         }
         AdapterKind::CopilotCli => {
             fold_newest_lines(path, LINES_MAX, |line| {
-                let role = if contains(line, br#""type":"user.message""#) {
-                    "user"
-                } else if contains(line, br#""type":"assistant.message""#) {
-                    "assistant"
-                } else {
+                let Some(role) = copilot_line_role(line) else {
                     return;
                 };
-                let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
-                let content = record.pointer("/data/content").cloned().unwrap_or(Value::Null);
-                let at = record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms);
-                turns.add(&json!({"role": role, "content": content}), at);
+                if let Some((ts, content)) = parse_copilot_fast(line) {
+                    let at = ts.and_then(parse_rfc3339_ms);
+                    let trimmed =
+                        content.map(str::trim).filter(|s| !s.is_empty()).map(Cow::Borrowed);
+                    turns.add_text(role, trimmed, at);
+                    return;
+                }
+                let Ok(record) = serde_json::from_slice::<CopilotTranscriptLine<'_>>(line) else {
+                    return;
+                };
+                let at = record.timestamp.as_deref().and_then(parse_rfc3339_ms);
+                let content = record.data.map(|d| d.content).unwrap_or(RawContent::Empty);
+                turns.add_raw(Some(role), &content, at);
             })
             .map_err(unreadable)?;
         }
@@ -137,9 +635,12 @@ pub fn read_turns(
                 let exchange = item.get("exchange").unwrap_or(&Value::Null);
                 let at = item.get("finishedAt").and_then(Value::as_str).and_then(parse_rfc3339_ms);
                 let Some(prompt) = auggie_prompt(exchange) else { continue };
-                let answer = exchange.get("response_text").cloned().unwrap_or(Value::Null);
-                turns.add(&json!({"role": "user", "content": prompt}), at);
-                turns.add(&json!({"role": "assistant", "content": answer}), at);
+                turns.add_text("user", Some(Cow::Owned(prompt)), at);
+                let answer = exchange
+                    .get("response_text")
+                    .and_then(|v| message_text(v, &["text", "output_text"]))
+                    .map(Cow::Owned);
+                turns.add_text("assistant", answer, at);
             }
         }
         // `sessions.db`: `messages{session_id, role, content_json, created_timestamp,
@@ -156,15 +657,15 @@ pub fn read_turns(
                     continue;
                 };
                 if !hidden {
-                    turns.add(&json!({"role": role, "content": content}), at);
+                    turns.add_role_content(&role, &content, at);
                 }
             }
         }
         AdapterKind::Goose => {
             fold_newest_lines(path, LINES_MAX, |line| {
-                let Ok(message) = serde_json::from_slice::<Value>(line) else { return };
-                let at = message.get("created").and_then(Value::as_i64).map(seconds_ms);
-                turns.add(&message, at);
+                let Ok(message) = serde_json::from_slice::<RawMessage<'_>>(line) else { return };
+                let at = message.created.map(seconds_ms);
+                turns.add_raw(message.role.as_deref(), &message.content, at);
             })
             .map_err(unreadable)?;
         }
@@ -176,16 +677,24 @@ pub fn read_turns(
             {
                 let parts: Value =
                     parts.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default();
-                let texts: Vec<Value> = parts
+                let mut joined = String::new();
+                for part in parts
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
                     .filter(|part| part.pointer("/data/hidden") != Some(&Value::Bool(true)))
-                    .filter_map(|part| part.pointer("/data/text"))
-                    .map(|text| json!({"type": "text", "text": text}))
-                    .collect();
-                turns.add(&json!({"role": role, "content": texts}), at);
+                {
+                    if let Some(text) = part.pointer("/data/text").and_then(Value::as_str) {
+                        if !joined.is_empty() {
+                            joined.push('\n');
+                        }
+                        joined.push_str(text);
+                    }
+                }
+                let trimmed = joined.trim();
+                let text = (!trimmed.is_empty()).then(|| Cow::Owned(trimmed.to_owned()));
+                turns.add_text(&role, text, at);
             }
         }
         _ => return Err(TranscriptError::Unsupported),
@@ -285,38 +794,103 @@ fn whole_json(path: &Path) -> Result<Value, TranscriptError> {
 }
 
 #[derive(Default)]
-struct Turns(Vec<Turn>);
+struct Turns {
+    items: VecDeque<Turn>,
+    last_answer_chars: usize,
+    last_answer_capped: bool,
+}
+
+#[inline]
+fn char_count(s: &str) -> usize {
+    if s.is_ascii() { s.len() } else { s.chars().count() }
+}
 
 impl Turns {
     /// A `{role, content}` message: a person's prompt starts a turn; assistant text answers it.
     fn add(&mut self, message: &Value, at: Option<i64>) {
-        let at = at.and_then(|ms| u64::try_from(ms).ok());
+        let Some(role) = message.get("role").and_then(Value::as_str) else { return };
         let content = message.get("content").unwrap_or(&Value::Null);
-        match message.get("role").and_then(Value::as_str) {
+        self.add_role_content(role, content, at);
+    }
+
+    fn add_role_content(&mut self, role: &str, content: &Value, at: Option<i64>) {
+        match role {
+            "user" => {
+                let prompt = message_text(content, &["text", "input_text"]).map(Cow::Owned);
+                self.add_text("user", prompt, at);
+            }
+            "assistant" => {
+                let answer = message_text(content, &["text", "output_text"]).map(Cow::Owned);
+                self.add_text("assistant", answer, at);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_raw(&mut self, role: Option<&str>, content: &RawContent<'_>, at: Option<i64>) {
+        match role {
             Some("user") => {
+                let prompt = content.extract(&["text", "input_text"]);
+                self.add_text("user", prompt, at);
+            }
+            Some("assistant") => {
+                let answer = content.extract(&["text", "output_text"]);
+                self.add_text("assistant", answer, at);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_text(&mut self, role: &str, text: Option<Cow<'_, str>>, at: Option<i64>) {
+        let at = at.and_then(|ms| u64::try_from(ms).ok());
+        match role {
+            "user" => {
                 // Context a harness injects comes as a whole `<tag>…</tag>` block, not as the
                 // person's words (which may still start with markup).
-                let prompt = message_text(content, &["text", "input_text"])
-                    .filter(|prompt| !(prompt.starts_with('<') && prompt.ends_with('>')));
+                let prompt =
+                    text.filter(|prompt| !(prompt.starts_with('<') && prompt.ends_with('>')));
                 if let Some(prompt) = prompt {
-                    self.0.push(Turn { prompt: capped(prompt), prompt_at: at, ..Turn::default() });
+                    self.items.push_back(Turn {
+                        prompt: capped(prompt.into_owned()),
+                        prompt_at: at,
+                        ..Turn::default()
+                    });
+                    self.last_answer_chars = 0;
+                    self.last_answer_capped = false;
                     // Only the newest turns are kept.
-                    if self.0.len() > MAX_TURNS {
-                        self.0.remove(0);
+                    if self.items.len() > MAX_TURNS {
+                        self.items.pop_front();
                     }
                 }
             }
-            Some("assistant") => {
-                let (Some(turn), Some(text)) =
-                    (self.0.last_mut(), message_text(content, &["text", "output_text"]))
-                else {
+            "assistant" => {
+                let (Some(turn), Some(text)) = (self.items.back_mut(), text) else {
                     return;
                 };
-                if !turn.answer.is_empty() {
-                    turn.answer.push_str("\n\n");
+                if !self.last_answer_capped {
+                    let had_sep = !turn.answer.is_empty();
+                    let sep_chars = if had_sep { 2 } else { 0 };
+                    let remaining = MAX_TEXT.saturating_sub(self.last_answer_chars);
+                    let text_str: &str = &text;
+                    let added_chars = char_count(text_str);
+                    if sep_chars + added_chars <= remaining {
+                        if had_sep {
+                            turn.answer.push_str("\n\n");
+                        }
+                        turn.answer.push_str(text_str);
+                        self.last_answer_chars += sep_chars + added_chars;
+                    } else {
+                        // Overflow: take only up to `remaining` chars and append `…`.
+                        if had_sep {
+                            turn.answer.push_str("\n\n");
+                        }
+                        turn.answer.push_str(text_str);
+                        let trimmed = capped(std::mem::take(&mut turn.answer));
+                        turn.answer = trimmed;
+                        self.last_answer_chars = MAX_TEXT;
+                        self.last_answer_capped = true;
+                    }
                 }
-                turn.answer.push_str(&text);
-                turn.answer = capped(std::mem::take(&mut turn.answer));
                 turn.answer_at = at.or(turn.answer_at);
             }
             _ => {}
@@ -324,44 +898,65 @@ impl Turns {
     }
 
     fn done(self) -> Vec<Turn> {
-        self.0
+        Vec::from(self.items)
     }
 }
 
 /// The whole text of a message: a string, or its parts of the `kinds` types (a part with no
 /// type counts). None for tool results and empty text.
 fn message_text(content: &Value, kinds: &[&str]) -> Option<String> {
-    let text = match content {
-        Value::String(text) => text.clone(),
+    match content {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
         Value::Array(parts) => {
             let is =
                 |part: &Value, kind: &str| part.get("type").and_then(Value::as_str) == Some(kind);
             if parts.iter().any(|part| is(part, "tool_result")) {
                 return None;
             }
-            let texts: Vec<&str> = parts
-                .iter()
-                .filter(|part| {
-                    part.get("type").is_none() || kinds.iter().any(|kind| is(part, kind))
-                })
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect();
-            texts.join("\n")
+            let mut single: Option<&str> = None;
+            let mut joined: Option<String> = None;
+            for part in parts {
+                if (part.get("type").is_none() || kinds.iter().any(|kind| is(part, kind)))
+                    && let Some(text) = part.get("text").and_then(Value::as_str)
+                {
+                    if let Some(buf) = &mut joined {
+                        buf.push('\n');
+                        buf.push_str(text);
+                    } else if let Some(first) = single {
+                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        buf.push_str(first);
+                        buf.push('\n');
+                        buf.push_str(text);
+                        joined = Some(buf);
+                    } else {
+                        single = Some(text);
+                    }
+                }
+            }
+            let text = joined.as_deref().or(single)?;
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
         }
-        _ => return None,
-    };
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        _ => None,
+    }
 }
 
 /// `text` cut to `MAX_TEXT` characters.
-pub fn capped(text: String) -> String {
-    match text.char_indices().nth(MAX_TEXT) {
-        Some((at, _)) => {
-            let mut cut = text[..at].to_owned();
-            cut.push('…');
-            cut
-        }
-        None => text,
+pub fn capped(mut text: String) -> String {
+    if text.len() <= MAX_TEXT {
+        return text;
     }
+    if text.as_bytes().get(..MAX_TEXT).is_some_and(|head| head.is_ascii()) {
+        text.truncate(MAX_TEXT);
+        text.push('…');
+        return text;
+    }
+    if let Some((at, _)) = text.char_indices().nth(MAX_TEXT) {
+        text.truncate(at);
+        text.push('…');
+    }
+    text
 }

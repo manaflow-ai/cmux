@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { advanceDecision, currentVersion, gitFetchRetrying, globRegex, main, selectRoutes, type Route } from "../worker-release.ts"
+import { advanceDecision, currentVersion, gitFetchRetrying, globRegex, guardDecision, main, selectRoutes, type Route } from "../worker-release.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "rails-worker-"))
 const calls = join(dir, "wrangler-calls.txt")
@@ -278,6 +278,165 @@ describe("backend deployment lock wiring", () => {
     for (const name of ["promote-production", "deploy-production", "rollback-production"]) {
       expect(workflow.jobs[name].concurrency.group).toStartWith("cmux-next-deploy-production")
       expect(workflow.jobs[name].concurrency.queue).toBe("max")
+    }
+  })
+})
+
+describe("cmux-vm push trigger", () => {
+  const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+  it("a push that changes only the Cloud journey's scripts deploys nothing (run 51865075355 did, over a newer image roll)", () => {
+    const admitted = (file: string) => workflow.on.push.paths.some((p: string) => globRegex(p).test(file))
+    for (const file of ["cloud-journey.ts", "cloud-journey-ci.sh", "cloud-journey-proof-record.sh", "cloud-journey-asleep.ts"])
+      expect({ file, deploys: admitted(`scripts/cmux-next/${file}`) }).toEqual({ file, deploys: false })
+    expect(admitted("workers/cmux-vm/src/index.ts")).toBe(true)
+  })
+})
+
+describe("guard", () => {
+  // main: old - mid - tip. `other` left main at old and is on no deploying branch.
+  const [old, mid, tip, other] = ["a", "b", "c", "d"].map((c) => c.repeat(40)) as [string, string, string, string]
+  const line = [old, mid, tip]
+  const live = { serving: mid as string | null, health: 200, api: 200, reads: 0 }
+  const relation = (base: string, head: string) => {
+    const at = (rev: string) => line.indexOf(rev === "feat-cmux-next" ? tip : rev)
+    if (base === head) return "identical"
+    const [b, h] = [at(base), at(head)]
+    if (b < 0 || h < 0) return "diverged"
+    return b === h ? "identical" : h > b ? "ahead" : "behind"
+  }
+  const fake = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url)
+      live.reads++
+      if (url.pathname === "/healthz") return Response.json({ ok: live.health === 200 }, { status: live.health, headers: live.serving ? { "x-cmux-commit": live.serving } : {} })
+      const m = /^\/repos\/acme\/app\/compare\/(.+)\.\.\.(.+)$/.exec(url.pathname)
+      return m && live.api === 200 ? Response.json({ status: relation(m[1]!, m[2]!) }) : new Response(live.api === 403 ? "API rate limit exceeded for installation" : "", { status: m ? live.api : 404 })
+    },
+  })
+  afterAll(() => fake.stop(true))
+  const at = `http://127.0.0.1:${fake.port}`
+  const guard = async (candidate: string, now: Partial<typeof live> = {}, extra: Array<string> = [], env: Record<string, string> = {}) => {
+    Object.assign(live, { serving: mid, health: 200, api: 200, reads: 0 }, now)
+    const r = await run(["guard", "--worker", "cmux-vm-production", "--serving-url", `${at}/healthz`, "--candidate", candidate, "--branch", "feat-cmux-next", "--interval-ms", "1", ...extra], {
+      GITHUB_API_URL: at,
+      // Not the fake server: git runs synchronously, so a server in this process could not answer it.
+      GITHUB_SERVER_URL: `file://${join(dir, "no-such-origin")}`,
+      GITHUB_REPOSITORY: "acme/app",
+      ...env,
+    })
+    return { code: r.code, said: [...r.logs, ...r.errors].join("\n") }
+  }
+  it("stops an older commit after a newer one, and lets a newer one and the same one through", async () => {
+    const older = await guard(old)
+    expect(older.code).toBe(1)
+    expect(older.said).toStartWith("::error title=Deploy stopped (cmux-vm-production)::")
+    expect(older.said).toContain(`${mid} serves now and is newer than ${old}`)
+    expect((await guard(tip)).code).toBe(0)
+    const again = await guard(mid)
+    expect(again.code).toBe(0)
+    expect(again.said).toContain("deploying it again")
+  })
+  it("a slow run that arrives after a newer one changes nothing: newer, then older", async () => {
+    let serving = old
+    for (const candidate of [tip, mid]) if ((await guard(candidate, { serving })).code === 0) serving = candidate
+    expect(serving).toBe(tip)
+  })
+  it("stops when the serving commit or the history cannot be read, never guesses", async () => {
+    for (const [now, words] of [
+      [{ health: 503 }, "could not read the commit that serves now"],
+      [{ serving: null }, "could not read the commit that serves now"],
+      [{ serving: "abc" }, "could not read the commit that serves now"],
+      [{ api: 500 }, "could not read whether"],
+    ] as const) {
+      const r = await guard(tip, now)
+      expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
+    }
+  })
+  it("the API quota is spent: the same answers from git, and what git cannot read still stops", async () => {
+    // The same line in a real repository: old - mid - tip on the branch, `side` left it at old.
+    const origin = join(dir, "guard-origin", "acme", "app")
+    mkdirSync(origin, { recursive: true })
+    const git = (...args: Array<string>) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+    git("init", "--quiet", "--initial-branch=feat-cmux-next")
+    git("config", "uploadpack.allowFilter", "true")
+    git("config", "uploadpack.allowAnySHA1InWant", "true")
+    const commit = (name: string) => (git("commit", "--quiet", "--allow-empty", "-m", name), git("rev-parse", "HEAD"))
+    const [o, m, t] = [commit("old"), commit("mid"), commit("tip")]
+    git("checkout", "--quiet", "-b", "side", o)
+    const side = commit("side")
+    git("checkout", "--quiet", "feat-cmux-next")
+    const spent = (candidate: string, serving: string, extra: Array<string> = []) => guard(candidate, { api: 403, serving }, extra, { GITHUB_SERVER_URL: `file://${join(dir, "guard-origin")}` })
+    const newer = await spent(t, m)
+    // One line says what was decided, why the API did not answer and where the history came from.
+    expect(newer.said).toBe(`deploy guard: ${t} is newer than the serving ${m} (GitHub's compare did not answer: HTTP 403, API quota spent; history read from git)`)
+    expect(newer.code).toBe(0)
+    expect((await spent(m, m)).code).toBe(0)
+    for (const [candidate, serving, extra, words] of [
+      [o, m, [], `${m} serves now and is newer than ${o}`],
+      [t, side, [], "is not an ancestor of"],
+      [side, m, ["--older-reason", "please"], "is not on feat-cmux-next"],
+      [t, "e".repeat(40), [], "could not read whether"],
+    ] as Array<[string, string, Array<string>, string]>) {
+      const r = await spent(candidate, serving, extra)
+      expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
+    }
+  })
+  it("history that is cut off stops a deploy, it is never read as an ancestor", async () => {
+    const origin = join(dir, "guard-aged", "acme", "app")
+    mkdirSync(origin, { recursive: true })
+    const day = 86_400_000
+    const git = (...args: Array<string>) => execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+    const commit = (daysAgo: number) => {
+      const at = new Date(Date.now() - daysAgo * day).toISOString()
+      execFileSync("git", ["-C", origin, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", `${daysAgo}`], { env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } })
+      return git("rev-parse", "HEAD")
+    }
+    git("init", "--quiet", "--initial-branch=feat-cmux-next")
+    git("config", "uploadpack.allowFilter", "true")
+    git("config", "uploadpack.allowAnySHA1InWant", "true")
+    const [aged, , recent, tipNow] = [commit(100), commit(90), commit(2), commit(1)]
+    const spent = (candidate: string, serving: string) => guard(candidate, { api: 403, serving }, [], { GITHUB_SERVER_URL: `file://${join(dir, "guard-aged")}` })
+    expect((await spent(tipNow, recent)).code).toBe(0)
+    // Both are true ancestors, only not provably so in what was fetched.
+    expect((await spent(tipNow, aged)).code).toBe(1)
+    expect((await spent(aged, recent)).code).toBe(1)
+  })
+  it("stops a commit from another branch, with or without a reason, and one that serves from another branch", async () => {
+    expect((await guard(other)).said).toContain("is not on feat-cmux-next")
+    expect((await guard(other, {}, ["--older-reason", "please"])).code).toBe(1)
+    const r = await guard(tip, { serving: other })
+    expect(r.code).toBe(1)
+    expect(r.said).toContain("is not an ancestor of")
+  })
+  it("a person's rollback goes through with a reason, which is logged on one line; an empty reason does not count", async () => {
+    const r = await guard(old, {}, ["--older-reason", "image list is broken\n::error::x"])
+    expect(r.code).toBe(0)
+    expect(r.said).toContain("reason given: image list is broken ::error::x")
+    expect((await guard(old, {}, ["--older-reason", "  "])).code).toBe(1)
+    expect((await guard(tip, { health: 503 }, ["--older-reason", "production is down, fix"])).code).toBe(0)
+  })
+  it("the first deploy reads nothing, and a short commit id is refused", async () => {
+    expect((await guard(tip, { serving: null }, ["--allow-first-deploy"])).code).toBe(0)
+    expect(live.reads).toBe(0)
+    expect((await guard("abc")).code).toBe(2)
+  })
+  it("guardDecision (pure) deploys only for a known newer or same commit", () => {
+    for (const onBranch of [true, false, undefined])
+      for (const serving of [mid, undefined])
+        for (const relation of ["ahead", "behind", "identical", "diverged", undefined] as const)
+          expect(guardDecision({ candidate: tip, branch: "b", onBranch, serving, relation }).deploy).toBe(onBranch === true && !!serving && (relation === "ahead" || relation === "identical"))
+  })
+  it("runs in cmux-vm's staging and production deploys as the last step before the upload, and a stop fails the job", () => {
+    const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/cmux-vm.yml", import.meta.url), "utf8")) as any
+    for (const environment of ["staging", "production"]) {
+      const steps = workflow.jobs[`deploy-${environment}`].steps
+      const upload = steps.findIndex((s: any) => s.id === "deploy")
+      expect(steps[upload - 1].run).toContain(`worker-release.ts guard --worker cmux-vm-${environment}`)
+      expect(steps[upload - 1]["continue-on-error"]).toBeUndefined()
+      expect(steps[upload - 1].if).toBe(steps[upload].if)
+      // No always() or failure(): the upload does not run after a stop.
+      expect(steps[upload].if).toBe("steps.gate.outputs.enabled == 'true'")
     }
   })
 })

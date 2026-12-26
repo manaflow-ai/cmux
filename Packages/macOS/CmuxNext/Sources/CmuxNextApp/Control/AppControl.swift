@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
@@ -95,7 +95,7 @@ final class AppControl {
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
         let feedback = FeedbackControl()
-        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { return try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta) } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.data) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
+        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { let count = try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta); return ["submitted": .bool(true), "attachment_count": .number(Double(count))] } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.invalidPath.map { ["path": .string($0)] }) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
         service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) { AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true), environment: ProcessInfo.processInfo.environment).map { ($0.socketPath, $0.home.path) } }])
         service.router.register(SettingsControl.methods(services: services))

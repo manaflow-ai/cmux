@@ -32,8 +32,8 @@ pub fn floor_bytes(total: u64) -> u64 {
 pub fn space(path: &Path) -> Option<(u64, u64)> {
     let mut at = path;
     loop {
-        if at.exists() {
-            return statvfs(at);
+        if let Some(res) = statvfs(at) {
+            return Some(res);
         }
         at = at.parent()?;
     }

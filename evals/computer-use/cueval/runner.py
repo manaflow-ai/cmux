@@ -419,9 +419,22 @@ def reparse(out_dir: str) -> str:
                     r = json.loads(line)
                     scored[(r["run_id"], r["arm"], r["task"], r["trial"])] = r.get("api_attempt", 0)
     rows = []
-    for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
-        run_id = os.path.basename(os.path.dirname(log))
-        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)(?:-a(\d+))?\.jsonl$", os.path.basename(log))
+    logs_root = os.path.join(out_dir, "logs")
+    log_entries: list[tuple[str, str, str]] = []
+    try:
+        with os.scandir(logs_root) as run_it:
+            run_dirs = sorted((e.name, e.path) for e in run_it if e.is_dir(follow_symlinks=True))
+    except OSError:
+        run_dirs = []
+    for r_name, r_path in run_dirs:
+        try:
+            with os.scandir(r_path) as f_it:
+                for fe in sorted((e for e in f_it if e.name.endswith(".jsonl")), key=lambda e: e.name):
+                    log_entries.append((fe.path, r_name, fe.name))
+        except OSError:
+            continue
+    for log, run_id, base_name in log_entries:
+        m = _BACKFILL_LOG_RE.match(base_name)
         if not m:
             continue
         task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
@@ -436,9 +449,11 @@ def reparse(out_dir: str) -> str:
         with open(log) as f:
             lines = [ln.rstrip("\n") for ln in f]
         times = None
-        if os.path.exists(log + ".times"):
+        try:
             with open(log + ".times") as f:
                 times = json.load(f)
+        except OSError:
+            times = None
         # Codex and Claude use distinct event types. Reparse the actual
         # stream format, preserving the image measurements from the live run.
         parser = parse_claude_stream

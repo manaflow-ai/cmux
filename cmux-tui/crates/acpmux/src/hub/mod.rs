@@ -317,7 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
-mod page_bytes;
+pub(crate) mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -1428,8 +1428,8 @@ pub struct Hub {
     /// The clocks at the last gap check, and how many gaps were seen (`resume.rs`).
     pub(super) resume_watch: Arc<resume::ResumeState>,
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
-    /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
-    pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
+    /// What the Cloud activity report says of the chats here (`person_prompt_at.rs`).
+    pub(super) cloud_report: person_prompt_at::CloudReport,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
     /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).

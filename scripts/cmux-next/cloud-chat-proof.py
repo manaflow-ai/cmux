@@ -67,6 +67,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
+import cloud_moved_chat  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
 from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
@@ -102,6 +103,8 @@ parser.add_argument("--login", choices=("", "none", "machine", "pass"), default=
 parser.add_argument("--cache-claude-login", action="store_true",
                     help="store CLAUDE_CODE_OAUTH_TOKEN (environment only) as the signed-in account's cached Claude "
                          "login for this run, the one a start copies to the account's own machine; removed at the end")
+parser.add_argument("--moved-chat", action="store_true",
+                    help="a chat that starts here, moves to Cloud and replies there (cloud_moved_chat.py)")
 parser.add_argument("--model-stub", action="store_true",
                     help="the agent's model is the shared model stub on the machine (proof_model_stub.py), not "
                          "Anthropic or OpenAI: a made-up login, and the stub plays the turn a real agent makes")
@@ -124,6 +127,9 @@ CLAUDE_TOKEN = ((proof_model_stub.claude_login() if args.model_stub else claude_
                 if CACHE_CLAUDE_LOGIN else "")
 if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
+if args.moved_chat and not (args.from_folder and args.model_stub and args.cloud_backend == "staging"
+                            and args.agent == "codex"):
+    parser.error("--moved-chat takes --from-folder --model-stub --agent codex on staging")
 if args.empty_folder and args.from_folder:
     parser.error("--empty-folder and --from-folder are two different folders: pick one")
 if args.paused_capture and (args.cleanup_machine or args.from_folder or args.empty_folder):
@@ -172,6 +178,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# --moved-chat: the local chat's Codex and the steps after its move (cloud_moved_chat.py).
+MOVED_CHAT = None
 # The launched app's own Chief home (app_launch_env.own_chief_args), removed in finish() after the quit.
 CHIEF_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
@@ -321,10 +329,69 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _proc_match_cmdline(pattern: str, uid: int | None = None, exclude_self: bool = True) -> list[tuple[int, str]] | None:
+    fn = subprocess.run
+    if (
+        sys.platform != "linux"
+        or fn is not _ORIG_SUBPROCESS_RUN
+        or getattr(fn, "__module__", None) != "subprocess"
+        or getattr(fn, "__qualname__", None) != "run"
+    ):
+        return None
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    my_pid = os.getpid() if exclude_self else -1
+    hits: list[tuple[int, str]] = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                pid = int(name)
+                if pid == my_pid:
+                    continue
+                if uid is not None:
+                    try:
+                        if entry.stat(follow_symlinks=False).st_uid != uid:
+                            continue
+                    except OSError:
+                        continue
+                fd = -1
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    raw = os.read(fd, 65536)
+                except OSError:
+                    continue
+                finally:
+                    if fd >= 0:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                if not raw:
+                    continue
+                cmd = raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                if rx.search(cmd):
+                    hits.append((pid, cmd))
+    except OSError:
+        return None
+    hits.sort(key=lambda item: item[0])
+    return hits
+
+
 def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
     """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
     lines name the bundle's Contents. PATTERN, a pgrep regex, replaces the bundle path. Never this process."""
     match = pattern or str(Path(bundle, "Contents")) + "/"
+    fast = _proc_match_cmdline(match, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [pid for pid, _ in fast]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", match],
                                  capture_output=True, text=True, timeout=10)
@@ -355,6 +422,9 @@ def stop_session_owner() -> tuple[int, str, str]:
 
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
+    fast = _proc_match_cmdline(pattern, uid=os.getuid(), exclude_self=True)
+    if fast is not None:
+        return [f"{pid} {cmd}"[:300] for pid, cmd in fast[:40]]
     try:
         running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-lf", pattern],
                                  capture_output=True, text=True, timeout=10)
@@ -1124,12 +1194,16 @@ def launch_diagnostics(bundle: str, launcher, since: float) -> dict:
             executable = plistlib.load(handle).get("CFBundleExecutable") or executable
     except (OSError, ValueError):
         pass
-    try:
-        running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
-                                 capture_output=True, text=True, timeout=10)
-        out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
-    except (OSError, subprocess.TimeoutExpired):
-        out["app_pids"] = None
+    fast_app = _proc_match_cmdline(str(Path(bundle, "Contents", "MacOS")), uid=None, exclude_self=True)
+    if fast_app is not None:
+        out["app_pids"] = [pid for pid, _ in fast_app]
+    else:
+        try:
+            running = subprocess.run(["/usr/bin/pgrep", "-f", str(Path(bundle, "Contents", "MacOS"))],
+                                     capture_output=True, text=True, timeout=10)
+            out["app_pids"] = [int(pid) for pid in running.stdout.split() if pid.isdigit()]
+        except (OSError, subprocess.TimeoutExpired):
+            out["app_pids"] = None
     out["socket"] = {"path_exists": os.path.lexists(SOCKET_PATH), "target_exists": os.path.exists(SOCKET_PATH)}
     for stream in ("stdout", "stderr"):
         try:
@@ -1260,6 +1334,12 @@ if CODEX_IMPORTS:
         finish(f"fail: {imported['error_code']}")
     ENV["ACPMUX_HOME"] = imported["home"]
     launch.extend(["--env", f"ACPMUX_HOME={imported['home']}"])
+    if args.moved_chat:
+        MOVED_CHAT = cloud_moved_chat.MovedChat(cmux=cmux, bridge=bridge, record=record, why=failure_text, tag=args.tag,
+                                                work=Path(CONFIG_DIR), home=Path.home())
+        atexit.register(MOVED_CHAT.close)
+        if refused := MOVED_CHAT.prepare():
+            finish(f"fail: {refused}")
 elif not args.cleanup_machine and not args.cleanup_tag and not args.paused_capture:
     # A Claude chat runs on a fresh acpmux home too. A DEV build's daemon lives in its own home, and the proof's
     # `cmux cloud connect claude` (no ACPMUX_HOME) reached the user's ~/.acpmux instead: no daemon there
@@ -1750,6 +1830,12 @@ if FOLDER_PROOF_DIR:
     if code != 0:
         finish("fail: trust proof folder")
     FOLDER_TRUSTED = True
+if MOVED_CHAT:
+    result = MOVED_CHAT.prove(Path(FOLDER_PROOF_DIR))
+    evidence["machine_cleanup"] = kill_run_machines(MOVED_CHAT.machine or None)
+    if result == "pass" and evidence["machine_cleanup"] != "killed":
+        result = "fail: the moved chat replied but its machine was not killed"
+    finish(result)
 STUB_NONCE = secrets.token_hex(8)
 # Cloud v2 (#75040) is the only Cloud now: the app's Rust `cloud start-chat` answers "cloud_v1_off", so every v1
 # proof went red the same way (run 47862914066: start-chat refused, then no browser events and an empty stub log).

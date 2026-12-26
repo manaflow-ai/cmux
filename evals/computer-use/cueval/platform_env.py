@@ -281,7 +281,32 @@ def mac_close_windows(app_id: str, ids: set[str], timeout: float = 5.0) -> set[s
     return left
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
 def _pids(proc_name: str) -> set[int]:
+    if sys.platform.startswith("linux") and subprocess.run is _ORIG_SUBPROCESS_RUN and len(proc_name) <= 15:
+        target = (proc_name + "\n").encode("utf-8", errors="surrogateescape")
+        found: set[int] = set()
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    try:
+                        fd = os.open(f"/proc/{name}/comm", os.O_RDONLY)
+                        try:
+                            data = os.read(fd, 64)
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        continue
+                    if data == target:
+                        found.add(int(name))
+            return found
+        except OSError:
+            pass
     r = subprocess.run(["pgrep", "-x", proc_name], capture_output=True, text=True)
     return {int(x) for x in r.stdout.split()}
 

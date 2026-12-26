@@ -2,7 +2,7 @@
 //! returns every violation; debug builds of the service run it after each
 //! commit and the property tests run it after every op.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::model::{Category, RelationKind, State};
 use crate::sort_key;
@@ -20,7 +20,7 @@ pub fn check(state: &State) -> Vec<String> {
 }
 
 fn numbers(state: &State, out: &mut Vec<String>) {
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::with_capacity(state.tasks.len());
     for task in state.tasks.values() {
         if task.number == 0 || task.number >= state.settings.next_number {
             out.push(format!(
@@ -77,20 +77,42 @@ fn references(state: &State, out: &mut Vec<String>) {
 }
 
 fn acyclic(state: &State, out: &mut Vec<String>) {
+    // 1 = on current walk, 2 = verified acyclic, 3 = reaches a cycle.
+    let mut marks: HashMap<&str, u8> = HashMap::with_capacity(state.tasks.len());
+    let mut trail: Vec<&str> = Vec::new();
     for task in state.live_tasks() {
-        let mut cursor = task.parent.clone();
-        let mut steps = 0;
-        while let Some(id) = cursor {
-            steps += 1;
-            if id == task.id || steps > state.tasks.len() {
+        let start = task.id.as_str();
+        if let Some(&m) = marks.get(start) {
+            if m == 3 {
                 out.push(format!("{}: parent cycle", task.id));
-                break;
             }
-            cursor = state.tasks.get(&id).and_then(|t| t.parent.clone());
+            continue;
+        }
+        trail.clear();
+        let mut cursor = Some(start);
+        let has_cycle = loop {
+            let Some(id) = cursor else {
+                break false;
+            };
+            match marks.get(id).copied() {
+                Some(2) => break false,
+                Some(1 | 3) => break true,
+                _ => {}
+            }
+            marks.insert(id, 1);
+            trail.push(id);
+            cursor = state.tasks.get(id).and_then(|t| t.parent.as_deref());
+        };
+        let verdict = if has_cycle { 3u8 } else { 2u8 };
+        for node in &trail {
+            marks.insert(node, verdict);
+        }
+        if has_cycle {
+            out.push(format!("{}: parent cycle", task.id));
         }
     }
-    let mut edges: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut pairs = BTreeSet::new();
+    let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut pairs = HashSet::with_capacity(state.relations.len());
     for r in state.relations.values() {
         let pair = if r.kind == RelationKind::Related && r.to < r.from {
             (r.kind, r.to.as_str(), r.from.as_str())
@@ -105,7 +127,7 @@ fn acyclic(state: &State, out: &mut Vec<String>) {
         }
     }
     // Kahn's algorithm: a cycle leaves nodes with remaining in-degree.
-    let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut indegree: HashMap<&str, usize> = HashMap::with_capacity(edges.len());
     for (from, tos) in &edges {
         indegree.entry(from).or_insert(0);
         for to in tos {
@@ -163,13 +185,13 @@ fn workflow(state: &State, out: &mut Vec<String>) {
 }
 
 fn labels_and_keys(state: &State, out: &mut Vec<String>) {
-    let mut names = BTreeSet::new();
+    let mut names = HashSet::new();
     for label in state.labels.values().filter(|l| !l.archived) {
         if !names.insert(label.name.to_lowercase()) {
             out.push(format!("label name {} used twice", label.name));
         }
     }
-    let mut keys = BTreeSet::new();
+    let mut keys = HashSet::with_capacity(state.tasks.len());
     for task in state.live_tasks() {
         if !sort_key::is_valid(&task.sort_key) {
             out.push(format!("{}: invalid sort key {}", task.id, task.sort_key));
@@ -181,7 +203,7 @@ fn labels_and_keys(state: &State, out: &mut Vec<String>) {
 }
 
 fn sessions(state: &State, out: &mut Vec<String>) {
-    let mut active = BTreeSet::new();
+    let mut active = HashSet::new();
     for session in state.sessions.values().filter(|s| !s.status.is_terminal()) {
         if !active.insert((session.task.as_str(), session.agent.principal.as_str())) {
             out.push(format!("{}: second active session for one agent on one task", session.id));

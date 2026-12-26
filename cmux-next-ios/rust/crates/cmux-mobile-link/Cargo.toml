@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "cmux-next-ios link: framed channel mux, signaling client, WebRTC and WireGuard dialers"
 
 [lints]
@@ -68,3 +69,22 @@ cmux-egress = { workspace = true, features = ["capture"] }
 cmux-mobile-link = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Referenced by .github/workflows/key-glass-probe.yml (`--test key_glass_probe`).
+[[test]]
+name = "key_glass_probe"
+path = "tests/key_glass_probe.rs"
+
+# Referenced by cmux-next-ios/backend/deploy/turn/test-udp-blocked.sh (`--test loopback`).
+[[test]]
+name = "loopback"
+path = "tests/loopback.rs"
+
+# Installs process-wide `cmux_egress::capture`.
+[[test]]
+name = "seeded_secret"
+path = "tests/seeded_secret.rs"
