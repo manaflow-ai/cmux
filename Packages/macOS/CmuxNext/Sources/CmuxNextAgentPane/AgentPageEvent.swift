@@ -26,12 +26,22 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
     /// The shared web theme for `surface` (`web`, `--cmux-*`) and the pane's own values (`agent`),
     /// and `key`, a digest of both: a chat's drawn copy is drawn only under the theme it was drawn in
     /// (``AgentPaneChatSnapshots``, chatSnapshot/shared.ts), which the page knows only by this key.
-    @MainActor public static func theme(_ tokens: ThemeTokens, surface: SurfaceKind) -> AgentPageEvent? {
+    @MainActor private static func themePayload(_ tokens: ThemeTokens, surface: SurfaceKind) -> [String: JSONValue]? {
         guard let web = try? JSONValue.parse(Data(AgentPaneTheme.webTheme(tokens, surface: surface).payloadJSON.utf8)),
               let agent = JSONValue(foundation: AgentPaneTheme.values(tokens, surface: surface)) else { return nil }
         let theme: JSONValue = ["web": web, "agent": agent]
         let digest = SHA256.hash(data: Data(theme.compactText.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-        return AgentPageEvent(kind: "theme", value: ["web": web, "agent": agent, "key": .string(digest)])
+        return ["web": web, "agent": agent, "key": .string(digest)]
+    }
+
+    @MainActor public static func theme(_ tokens: ThemeTokens, surface: SurfaceKind) -> AgentPageEvent? {
+        guard var payload = themePayload(tokens, surface: surface) else { return nil }
+        // Carry the destination .agentPane theme on New Tab pages so leaving New Tab switches surface
+        // tokens synchronously on frame 0 without waiting for a newTab.viewShown -> theme IPC round-trip.
+        if surface == .newTabPage, let chat = themePayload(tokens, surface: .agentPane) {
+            payload["chatTheme"] = .object(chat)
+        }
+        return AgentPageEvent(kind: "theme", value: .object(payload))
     }
 
     /// The shortcut labels the page shows.

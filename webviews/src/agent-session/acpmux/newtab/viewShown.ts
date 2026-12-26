@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 
 import { callNative } from "../callNative";
+import { applyNewTabSurfaceTheme } from "../surfaceTheme";
 
 /// Reports to the host when the page stops drawing its New Tab view, or draws it again (`newTab.viewShown`). The host
 /// knows a New Tab page as a chat only from the chat's session, and a start leaves the view before that session
@@ -17,7 +18,10 @@ export function newTabViewReporter(drawn: boolean, post: (shown: boolean) => voi
   };
 }
 
-const postNewTabViewShown = (shown: boolean) => void callNative("newTab.viewShown", { shown }).catch(() => undefined);
+const postNewTabViewShown = (shown: boolean) => {
+  applyNewTabSurfaceTheme(shown);
+  void callNative("newTab.viewShown", { shown }).catch(() => undefined);
+};
 
 /// `shown`: the page draws its New Tab view (App.tsx `showNewTab`). Before paint, so the report leaves with the frame
 /// that draws the chat.
