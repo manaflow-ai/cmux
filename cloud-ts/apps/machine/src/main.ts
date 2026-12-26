@@ -339,6 +339,9 @@ const HELLO_TRIES = 3;
 let helloTries = 0; // links dropped in a row for an unanswered hello
 let helloTurns = 0; // checks this process has run since the current link's hello
 const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
+// How long before that the link is asked. More than a turn of the 1 s check below.
+const LINK_ASK_MS = Math.min(5_000, LINK_SILENT_MS / 2);
+let linkAsked: WebSocket | null = null; // asked since it last carried anything
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
 let parkedTicks = 0;
@@ -538,6 +541,10 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       const f = binParse(new Uint8Array(e.data as ArrayBuffer));
       if (f) exts.get(f.ns)?.handleBin?.(f.payload, api);
     };
+    // Bun's socket tells of the protocol's own pongs, a browser's does not.
+    (sock as unknown as EventTarget).addEventListener("pong", () => {
+      if (sock === ws) lastRx = Date.now();
+    });
     sock.onclose = (e) => {
       tries.delete(sock);
       if (ws === sock) ws = null;
@@ -982,14 +989,21 @@ if (bootFile) {
     () => (parked ? PARKED_TICK_MS : 250),
   );
 }
-// A parked machine that is never paused redials after 30 s. A link to a control plane that
-// pings (every 15 s) and has been silent for longer than LINK_SILENT_MS is dead without a close
-// (a relay or network path between the two dropped it): drop it and dial again.
+// A parked machine that is never paused redials after 30 s. A link that was pinged once and has been silent for longer
+// than LINK_SILENT_MS is dead without a close (a relay or network path between the two dropped it): drop it and dial
+// again. Not every control plane pings regularly: the edge asks only when it needs the machine, and a link nobody had
+// anything to say on was dropped too. So a silent link is asked first, with the protocol's own ping: the far end's
+// WebSocket layer answers it, no control plane wakes for it and nothing counts it as use of this machine.
 setInterval(() => {
   if (parked && ++parkedTicks >= 30) dial();
-  if (!parked && ws && pinged && Date.now() - lastRx > LINK_SILENT_MS) {
-    dbg("link silent: redial");
+  const silentMs = Date.now() - lastRx;
+  if (silentMs <= LINK_SILENT_MS - LINK_ASK_MS) linkAsked = null;
+  if (!parked && ws && pinged && silentMs > LINK_SILENT_MS) {
+    linkLog("silent", `${Math.round(silentMs / 1000)} s${linkAsked === ws ? ", asked and not answered" : ""}, dialing again`);
     dial();
+  } else if (!parked && ws && pinged && linkAsked !== ws && silentMs > LINK_SILENT_MS - LINK_ASK_MS) {
+    linkAsked = ws;
+    (ws as WebSocket & { ping(): void }).ping();
   }
   // More turns than seconds: the first comes anywhere in the second after the hello.
   if (!parked && ws && helloAt !== null && ++helloTurns * 1000 >= HELLO_WAIT_MS * 2 ** Math.min(helloTries, HELLO_TRIES) + 1000) {
