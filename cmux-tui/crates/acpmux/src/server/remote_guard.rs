@@ -112,6 +112,7 @@ use peer_folder::{
     owner_home_folder,
 };
 mod start_folders;
+#[cfg(test)]
 pub(crate) use start_folders::cloud_chat_folder_under;
 use start_folders::{
     check_peer_start_folders, folder_refused, outside_roots, peer_scratch, web_roots,
