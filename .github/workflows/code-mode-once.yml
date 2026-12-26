@@ -1,0 +1,11 @@
+name: code-mode once (test only, never merged)
+on:
+  push:
+    branches: [lane/code-mode-once]
+permissions:
+  contents: read
+jobs:
+  once:
+    uses: ./.github/workflows/cmux-tui-sdks.yml
+    with:
+      only: code-mode
