@@ -121,3 +121,33 @@ test("a write that fails is tried again at the next event", async () => {
   await settle();
   expect(s.at).not.toBeNull();
 });
+
+test("held work gets a new timer with each heartbeat, and none once it ends", async () => {
+  const started: number[] = [];
+  const pending = new Set<number>();
+  const real = { set: globalThis.setInterval, clear: globalThis.clearInterval };
+  globalThis.setInterval = ((_fn: () => void) => {
+    started.push(started.length + 1);
+    pending.add(started.length);
+    return started.length;
+  }) as unknown as typeof setInterval;
+  globalThis.clearInterval = ((id: number) => void pending.delete(id)) as unknown as typeof clearInterval;
+  try {
+    const s = storage();
+    const rt = runtime(s);
+    let end!: () => void;
+    rt.waitUntil(new Promise<void>((done) => (end = done)));
+    await settle();
+    expect([...pending]).toEqual([1]);
+    expect(s.at).not.toBeNull();
+    fire(s, rt);
+    await settle();
+    expect([...pending]).toEqual([2]); // the first one is gone, so its age does not count
+    end();
+    await settle();
+    expect([...pending]).toEqual([]);
+  } finally {
+    globalThis.setInterval = real.set;
+    globalThis.clearInterval = real.clear;
+  }
+});

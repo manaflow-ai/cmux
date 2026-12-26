@@ -27,7 +27,13 @@ export class EdgeRuntime implements Runtime {
 
   constructor(private readonly storage: DurableObjectStorage) {
     // The keep-alive: while work is held, a heartbeat alarm counts as activity for the object.
-    this.tasks.add({ ms: KEEPALIVE_MS, fn: () => {}, when: () => this.pending > 0, lastRun: 0, since: Date.now() });
+    this.tasks.add({ ms: KEEPALIVE_MS, fn: () => this.hold(), when: () => this.pending > 0, lastRun: 0, since: Date.now() });
+  }
+
+  /** The platform lets one pending timer keep an object for 15 minutes at most: each heartbeat starts a new one. */
+  private hold() {
+    if (this.keepTimer) clearInterval(this.keepTimer);
+    this.keepTimer = this.pending > 0 ? setInterval(() => {}, 10_000) : null;
   }
 
   readonly timers: Timers = {
@@ -45,7 +51,7 @@ export class EdgeRuntime implements Runtime {
     this.pending++;
     // A pending timer keeps the object from hibernating; the heartbeat alarm keeps it from
     // being evicted as idle while it waits (for a machine to boot and dial in, say).
-    this.keepTimer ??= setInterval(() => {}, 10_000);
+    if (!this.keepTimer) this.hold();
     this.rearm();
     void p
       .catch(() => {})
