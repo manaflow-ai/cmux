@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "build": "5196922461101",
+  "notes": "notes/5196922461101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89802,
+      "title": "fix(cmux-hop-relay): address Greptile review findings on SeenWindow aliasing, RecentRing reordering, and LatestMap TTL",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89802/hv-d858c0f30cf9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89797,
+      "title": "Keep a Cloud chat on the selected machine when its name changes hands",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89798,
+      "title": "ci(steps): Wave 24 — close step-results HEAD^1 reuse, transitive input, and audit-flake gaps",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89595,
+      "title": "perf(acpmux): cache remote.circuit capability per daemon socket in __pipe-host",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89595/hv-e9142d3661a5-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
