@@ -83461,121 +83461,121 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "التمرير إلى الأسفل"
+            "value": "تمرير الصفحة إلى الأسفل"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pomjeri na dno"
+            "value": "Pomjeri stranicu na dno"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rul til bunden"
+            "value": "Rul siden til bunden"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zum Ende scrollen"
+            "value": "Seite zum Ende scrollen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desplazar al final"
+            "value": "Desplazar la página al final"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Défiler jusqu’en bas"
+            "value": "Faire défiler la page jusqu’en bas"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Scorri alla fine"
+            "value": "Scorri la pagina fino alla fine"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "一番下までスクロール"
+            "value": "ページを一番下までスクロール"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រំកិលទៅខាងក្រោមបំផុត"
+            "value": "រំកិលទំព័រទៅខាងក្រោមបំផុត"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "맨 아래로 스크롤"
+            "value": "페이지를 맨 아래로 스크롤"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rull til bunnen"
+            "value": "Rull siden til bunnen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Przewiń na dół"
+            "value": "Przewiń stronę na dół"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rolar para o Final"
+            "value": "Rolar Página para o Final"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутить в конец"
+            "value": "Прокрутить страницу в конец"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เลื่อนไปล่างสุด"
+            "value": "เลื่อนหน้าไปล่างสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "En Alta Kaydır"
+            "value": "Sayfayı En Alta Kaydır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутити в кінець"
+            "value": "Прокрутити сторінку в кінець"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cuộn xuống cuối"
+            "value": "Cuộn trang xuống cuối"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滚动到底部"
+            "value": "将页面滚动到底部"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "捲動到底端"
+            "value": "將頁面捲動到底端"
           }
         }
       }
@@ -83592,121 +83592,121 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "التمرير إلى الأعلى"
+            "value": "تمرير الصفحة إلى الأعلى"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pomjeri na vrh"
+            "value": "Pomjeri stranicu na vrh"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rul til toppen"
+            "value": "Rul siden til toppen"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zum Anfang scrollen"
+            "value": "Seite zum Anfang scrollen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Desplazar al principio"
+            "value": "Desplazar la página al principio"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Défiler jusqu’en haut"
+            "value": "Faire défiler la page jusqu’en haut"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Scorri all’inizio"
+            "value": "Scorri la pagina fino all’inizio"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "一番上までスクロール"
+            "value": "ページを一番上までスクロール"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រំកិលទៅខាងលើបំផុត"
+            "value": "រំកិលទំព័រទៅខាងលើបំផុត"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "맨 위로 스크롤"
+            "value": "페이지를 맨 위로 스크롤"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rull til toppen"
+            "value": "Rull siden til toppen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Przewiń na górę"
+            "value": "Przewiń stronę na górę"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rolar para o Topo"
+            "value": "Rolar Página para o Topo"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутить в начало"
+            "value": "Прокрутить страницу в начало"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เลื่อนไปบนสุด"
+            "value": "เลื่อนหน้าไปบนสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "En Üste Kaydır"
+            "value": "Sayfayı En Üste Kaydır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прокрутити на початок"
+            "value": "Прокрутити сторінку на початок"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cuộn lên đầu"
+            "value": "Cuộn trang lên đầu"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滚动到顶部"
+            "value": "将页面滚动到顶部"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "捲動到頂端"
+            "value": "將頁面捲動到頂端"
           }
         }
       }
