@@ -3771,7 +3771,6 @@
         "ifNameTaken": true,
         "inlineParts": true,
         "interrupt": true,
-        "linkWaitMs": true,
         "localAppToken": true,
         "machine": true,
         "mcpServers": true,
