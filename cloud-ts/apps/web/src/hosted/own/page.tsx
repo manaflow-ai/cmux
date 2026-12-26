@@ -3,11 +3,12 @@ import { Link } from "../../router.tsx";
 import { ago, Dot, Empty, ErrorNote, Page, Section, useAction } from "../../ui.tsx";
 import { useSession } from "../state.ts";
 import { View } from "../terminal-view.tsx";
+import { Chat, Chats } from "./chat.tsx";
 import { base64, type DeviceKey } from "./key.ts";
 import { type MacState, type MacWorkspace, useMac } from "./mac.ts";
 import { addBrowser, type Browser, forgetBrowser, type OwnMachine, ownOn, removeBrowser, removedHere, resumeAfterSignIn, takeResume, useBrowsers, useDevice, useOwnMachines } from "./machines.ts";
 
-// The person's own Macs: adding this browser, the list, and one Mac's workspaces and terminals.
+// The person's own Macs: adding this browser, the list, and one Mac's workspaces, terminals and chats.
 
 /** Printable ASCII, because it is shown on every machine of the person. */
 const browserName = () => `Browser on ${navigator.platform || "a computer"}`.replace(/[^ -~]/g, "").slice(0, 64);
@@ -32,7 +33,7 @@ export function SetUp({ user, removed }: { user: string; removed?: boolean }) {
     if (takeResume(user)) void add(true);
   }, [user]);
   return (
-    <Section title="Add this browser" description="A browser that you add can open the terminals of your Macs.">
+    <Section title="Add this browser" description="A browser that you add can open the terminals and chats of your Macs.">
       {removed && <p>This browser was removed, or it was added more than 30 days ago.</p>}
       <p>Add it only on a computer that is yours. If your last sign-in is older than ten minutes, you sign in again first.</p>
       <p>Each Mac also needs signed-in browsers turned on in cmux on that Mac.</p>
@@ -96,12 +97,14 @@ function Terminals({ machine, workspace }: { machine: OwnMachine; workspace: Mac
   );
 }
 
-function Mac({ machine, workspace }: { machine: OwnMachine; workspace?: string }) {
+function Mac({ machine, workspace, chat }: { machine: OwnMachine; workspace?: string; chat?: string }) {
   const link = useMac(machine);
   const here = workspace === undefined ? undefined : link.workspaces?.find((w) => String(w.id) === workspace);
   // A terminal that was open stays on the screen while the connection comes back.
   if (here) return <Terminals machine={machine} workspace={here} />;
   const said = macWords(link.state);
+  // A chat that was open stays too. Only a browser that is not added has nothing to wait for.
+  if (chat !== undefined && link.state.k !== "no-key") return <Chat machine={machine} link={link} id={chat} lost={said && `${said.title}. ${said.text}`.trim()} />;
   return (
     <Page title={machine.name || machine.host || "Mac"} description="Your own Mac. What you type here runs on it.">
       {said ? (
@@ -122,6 +125,7 @@ function Mac({ machine, workspace }: { machine: OwnMachine; workspace?: string }
       ) : (
         <Empty title="No workspaces are open on this Mac" />
       )}
+      {!said && <Chats machine={machine} link={link} />}
     </Page>
   );
 }
@@ -129,7 +133,7 @@ function Mac({ machine, workspace }: { machine: OwnMachine; workspace?: string }
 export function Browsers({ browsers, mine, user }: { browsers: Browser[]; mine: string; user: string }) {
   const remove = useAction();
   return (
-    <Section title="Your browsers" description="Each can open the terminals of your Macs. Signing out removes the browser that you sign out of.">
+    <Section title="Your browsers" description="Each can open the terminals and chats of your Macs. Signing out removes the browser that you sign out of.">
       <div className="table">
         {browsers.map((b) => (
           <div key={b.public_key} className="table-row">
@@ -194,6 +198,6 @@ export default function OwnPage({ params }: { params: Record<string, string> }) 
       </Page>
     );
   const machine = params.id && listed.data.machines.find((m) => m.machine === params.id);
-  if (machine) return <Mac key={machine.machine} machine={machine} workspace={params.workspace} />;
+  if (machine) return <Mac key={machine.machine} machine={machine} workspace={params.workspace} chat={params.chat} />;
   return <Macs machines={listed.data.machines} browsers={browsers} mine={key} user={account.user.id} />;
 }
