@@ -3,14 +3,15 @@ import Testing
 @testable import CmuxMobileModel
 
 @Suite struct WorkspaceListLoadTests {
-    /// A recorder whose origin is fixed: `elapsedMs` is what "now" reads as since the attempt began.
+    /// A recorder whose origin is fixed and whose clock stands still: "now" is `start`, for the
+    /// recorder's `elapsed` and its instants alike, so the time the test takes to run is in no phase.
     private final class Origin: @unchecked Sendable {
         let start = ContinuousClock.now
-        var ms: Double { WorkspaceListLoadRecorder.ms(ContinuousClock.now - start) }
+        var ms: Double { 0 }
     }
 
     private func recorder(_ origin: Origin, network: String? = "cellular") -> WorkspaceListLoadRecorder {
-        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network })
+        WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { network }, now: { origin.start })
     }
 
     @Test func aLoadRecordsItsPhasesInOrder() {
@@ -104,7 +105,7 @@ import Testing
     @Test func aStaleLinkIsNotThisLoadsConnect() {
         let origin = Origin()
         let loads = recorder(origin)
-        let now = ContinuousClock.now
+        let now = origin.start
         loads.noteLink(macID: "m", path: "direct", transport: "wireguard", at: now - .seconds(600))
         loads.begin(macID: "m", at: now)
         loads.finish(macID: "m", outcome: .complete)
@@ -120,5 +121,27 @@ import Testing
         let data = try JSONEncoder().encode(load)
         let back = try JSONDecoder().decode(WorkspaceListLoad.self, from: data)
         #expect(back == load)
+    }
+
+    /// `begin` reads "now" once, before it reads the origin's elapsed time, and measures both against
+    /// that one instant: time spent between the two reads (a slow `elapsed`, a preempted thread, a
+    /// loaded CI machine) moves no phase. Before, it read the instant again after `elapsed`, so the
+    /// channel opened that much earlier than it did. Uses only the recorder's real clock, so it
+    /// compiles against the recorder before and after the injected clock.
+    @Test func timeSpentReadingTheOriginMovesNoPhase() {
+        let start = ContinuousClock.now - .seconds(1)
+        final class Read: @unchecked Sendable { var ms: Double = -1 }
+        let read = Read()
+        let loads = WorkspaceListLoadRecorder(elapsed: {
+            read.ms = WorkspaceListLoadRecorder.ms(ContinuousClock.now - start)
+            Thread.sleep(forTimeInterval: 0.25)
+            return ("launch", read.ms)
+        }, network: { "cellular" })
+        loads.begin(macID: "m")
+        loads.finish(macID: "m", outcome: .complete, at: start + .seconds(5))
+
+        let load = try! #require(loads.loads().last)
+        // The channel opened at the elapsed time the origin read, not 250 ms before it.
+        #expect(load.channelOpenMs == read.ms)
     }
 }
