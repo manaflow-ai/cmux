@@ -124,6 +124,7 @@ async fn an_invitation_approved_after_the_attempt_deadline_still_enrolls() {
         let connection = ClientConnection::connect(
             Arc::new(SpacedGroup(group)),
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: StaticIdentity::generate().unwrap(),
                 expected_daemon: Some(auth.identity().public_key()),
                 auth: ClientAuthMode::Invitation {
@@ -195,6 +196,7 @@ async fn present_invitation(
     ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity,
             expected_daemon: Some(enrollment.auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {

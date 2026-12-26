@@ -55,6 +55,7 @@ impl Dialer {
             ClientConnection::connect(
                 group,
                 ClientConnectionConfig {
+                    sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                     identity: self.identity.clone(),
                     expected_daemon: Some(self.daemon_public_key),
                     auth,

@@ -218,6 +218,7 @@ async fn shared_provider_crosses_native_relay_with_noise_and_parallel_lanes() {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: client_identity,
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
@@ -325,6 +326,9 @@ async fn native_relay_resumes_real_daemon_services_after_live_tunnel_carrier_los
                 let client = ClientConnection::connect(
                     group,
                     ClientConnectionConfig {
+                        sleep: cmux_remote::connection::FarSleep::Untold(
+                            "a test machine never pauses",
+                        ),
                         identity: StaticIdentity::generate().unwrap(),
                         expected_daemon: Some(auth.identity().public_key()),
                         auth: ClientAuthMode::Invitation {
@@ -553,6 +557,7 @@ async fn native_relay_recovers_after_every_carrier_is_dropped() {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
@@ -737,6 +742,9 @@ async fn native_relay_recovers_concurrent_clients_and_persistent_streams() {
                 let client = ClientConnection::connect(
                     group,
                     ClientConnectionConfig {
+                        sleep: cmux_remote::connection::FarSleep::Untold(
+                            "a test machine never pauses",
+                        ),
                         identity: client_identities[usize::from(index % 2)].clone(),
                         expected_daemon: Some(auth.identity().public_key()),
                         auth: ClientAuthMode::Invitation {

@@ -289,6 +289,7 @@ async fn link_up(rig: &mut Rig, trust: RelayTls, label: &str, seed: u8) -> Durat
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             // The daemon's key stays pinned whatever carries the outer TLS.
             expected_daemon: Some(rig.auth.identity().public_key()),

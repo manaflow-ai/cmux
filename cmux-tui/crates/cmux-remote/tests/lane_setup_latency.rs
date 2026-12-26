@@ -120,6 +120,7 @@ async fn connect_time(lane_policy: LanePolicy) -> Duration {
         evidence: CarrierEvidence::Relay { provider: "sim".into() },
     });
     let config = ClientConnectionConfig {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         identity: StaticIdentity::generate().expect("identity"),
         expected_daemon: Some(expected),
         auth: ClientAuthMode::Carrier,

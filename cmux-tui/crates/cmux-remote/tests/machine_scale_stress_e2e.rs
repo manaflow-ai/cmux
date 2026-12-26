@@ -288,6 +288,7 @@ async fn link(machine: Machine, index: usize) -> Linked {
     let client = ClientConnection::connect(
         machine.group.clone(),
         ClientConnectionConfig {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(machine.expected),
             auth: ClientAuthMode::Carrier,

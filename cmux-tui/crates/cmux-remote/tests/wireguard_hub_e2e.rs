@@ -128,6 +128,7 @@ async fn sidecar_reaches_a_daemon_through_the_hub() {
         ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: StaticIdentity::generate().unwrap(),
                 expected_daemon: Some(auth.identity().public_key()),
                 auth: ClientAuthMode::Invitation {

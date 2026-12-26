@@ -263,6 +263,9 @@ impl Dialer for MachinePipeDialer {
 
 #[path = "machine_pipe_hold.rs"]
 mod hold;
+#[path = "machine_pipe_sleep.rs"]
+mod sleep;
+pub use sleep::{MACHINE_REST_METHOD, MachinePipeSleep};
 
 #[cfg(test)]
 #[path = "machine_pipe_tests.rs"]

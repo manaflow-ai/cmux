@@ -86,6 +86,7 @@ async fn invitation_enrolls_over_a_wireguard_dialed_websocket() {
         ClientConnection::connect(
             group,
             ClientConnectionConfig {
+                sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
                 identity: StaticIdentity::generate().unwrap(),
                 expected_daemon: Some(auth.identity().public_key()),
                 auth: ClientAuthMode::Invitation {

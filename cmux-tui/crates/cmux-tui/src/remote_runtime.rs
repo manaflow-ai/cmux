@@ -19,7 +19,7 @@ use base64::Engine;
 use cmux_remote::admin::{MuxBinding, serve_admin_with_mux_binding};
 use cmux_remote::bridge::serve_mux_bridge;
 use cmux_remote::connection::{
-    ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
+    ClientConnection, ClientConnectionConfig, ConnectionError, FarSleep, ReconnectGroupSource,
     ReconnectPolicy,
 };
 use cmux_remote::crypto::{AuthKind, ClientAuthMode, CryptoError, StaticIdentity};
@@ -673,6 +673,8 @@ pub struct ClientRuntimeOptions {
     pub session: SessionId,
     pub lane_policy: LanePolicy,
     pub reconnect: ReconnectPolicy,
+    /// Whether this link can know that its machine is paused ([`FarSleep`]).
+    pub sleep: FarSleep,
     pub startup_timeout: Duration,
     pub state_dir: PathBuf,
     pub local_socket: Option<PathBuf>,
@@ -1368,6 +1370,7 @@ impl RuntimeInitialRouteAttempt<'_> {
                 ClientConnection::connect_with_ik_hint(
                     group.clone(),
                     ClientConnectionConfig {
+                        sleep: self.options.sleep.clone(),
                         identity: self.options.identity.clone(),
                         expected_daemon: self.options.expected_daemon,
                         auth: self.options.auth.clone(),
@@ -1886,6 +1889,15 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
         let Some(inner) = weak.upgrade() else { return };
         if inner.shutdown.as_ref().is_some_and(|shutdown| *shutdown.borrow()) {
             return;
+        }
+        // A standby is a dial, and a dial wakes a paused machine.
+        if inner.options.sleep.asleep().await {
+            drop(inner);
+            tokio::select! {
+                () = tokio::time::sleep(warm_standby::MAX_BACKOFF) => {}
+                () = wake.notified() => {}
+            }
+            continue;
         }
         let attempt = RuntimeReconnectRouteAttempt {
             options: &inner.options,

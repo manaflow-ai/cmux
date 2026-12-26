@@ -1575,6 +1575,7 @@ fn client_startup_timeout_returns_while_the_socket_path_lock_is_held() {
     let (done_tx, done_rx) = mpsc::sync_channel(1);
     let caller = thread::spawn(move || {
         let result = start_client_runtime(ClientRuntimeOptions {
+            sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
             routes: vec![route],
             providers,
             identity: StaticIdentity::generate().unwrap(),
@@ -2198,6 +2199,7 @@ async fn carrier_route_selection_fails_without_dialing_when_every_route_is_devic
 fn reconnect_test_options(routes: Vec<ResolvedRouteCandidate>) -> ClientRuntimeOptions {
     let ssh = SshProviderConfig::default();
     ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes,
         providers: test_providers(ssh.clone()),
         identity: StaticIdentity::generate().unwrap(),
@@ -2343,6 +2345,7 @@ fn client_shutdown_cancels_reconnect_ssh_bootstrap_and_kills_child() {
         })
         .collect();
     let client = start_client_runtime(ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes,
         providers,
         identity: StaticIdentity::generate().unwrap(),
@@ -2511,6 +2514,7 @@ async fn initial_client_connection_retries_transient_carrier_failure() {
     .unwrap();
     let ssh = SshProviderConfig::default();
     let options = ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes: vec![route],
         providers,
         identity: StaticIdentity::generate().unwrap(),
@@ -2593,6 +2597,7 @@ async fn invitation_approval_outlives_the_route_attempt_timeout() {
     let route = ResolvedRouteCandidate::resolve(route, BTreeMap::new(), &providers).unwrap();
     let ssh = SshProviderConfig::default();
     let options = ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes: vec![route],
         providers,
         identity: StaticIdentity::generate().unwrap(),
@@ -2683,6 +2688,7 @@ async fn a_network_change_during_the_invitation_wait_still_enrolls() {
     let route = ResolvedRouteCandidate::resolve(route, BTreeMap::new(), &providers).unwrap();
     let ssh = SshProviderConfig::default();
     let options = ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes: vec![route],
         providers,
         identity: StaticIdentity::generate().unwrap(),
@@ -2940,6 +2946,7 @@ async fn reconnect_bootstraps_an_ssh_candidate_not_attempted_initially() {
         ..SshProviderConfig::default()
     };
     let options = ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes: vec![
             test_route("wss://initial.example/v1/link"),
             test_route("ssh://fallback.example"),
@@ -3205,6 +3212,7 @@ fn remote_runtime_worker_pool_is_bounded() {
 async fn reconnect_source_cycles_candidates_with_sanitized_descriptions() {
     let ssh = SshProviderConfig::default();
     let options = ClientRuntimeOptions {
+        sleep: cmux_remote::connection::FarSleep::Untold("a test machine never pauses"),
         routes: vec![test_route("ws://first.invalid"), test_route("ws://second.invalid")],
         providers: test_providers(ssh.clone()),
         identity: StaticIdentity::generate().unwrap(),

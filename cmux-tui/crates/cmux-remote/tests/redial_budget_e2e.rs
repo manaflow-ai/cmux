@@ -17,6 +17,7 @@
 //! - a network change made before the watch is forwarded still reaches the link;
 //! - the link's own socket answers its state, and a wait by the caller's deadline;
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
+//! - a link to a paused machine sends and dials nothing until a person sends;
 //! - every failed redial, a gone session too, is the reason the link reports.
 //!
 //! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test redial_budget_e2e`.
@@ -30,8 +31,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use cmux_remote::admin::{AdminRequest, LinkStatus, call_admin, serve_link_admin};
 use cmux_remote::connection::{
-    ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
-    ReconnectPolicy, StandbyGroup,
+    ClientConnection, ClientConnectionConfig, ConnectionError, FarSleep, ReconnectGroupSource,
+    ReconnectPolicy, SleepGate, StandbyGroup,
 };
 use cmux_remote::crypto::{ClientAuthMode, NetworkPeer, StaticIdentity};
 use cmux_remote::daemon::{DaemonSessionPolicy, InboundLink, RemoteDaemon};
@@ -65,6 +66,8 @@ struct Pipe {
 
 #[derive(Default)]
 struct PipeState {
+    /// Every frame sent into it.
+    sent: usize,
     queue: VecDeque<Bytes>,
     cut: bool,
     finished: bool,
@@ -126,6 +129,7 @@ impl FrameLink for MemLink {
                     if self.silent.load(Ordering::Acquire) {
                         return Ok(());
                     }
+                    s.sent += 1;
                     s.queue.push_back(frame);
                     break;
                 }
@@ -210,6 +214,11 @@ impl TestGroup {
     }
 
     /// Another route to the same daemon: a carrier of its own, nothing frozen.
+    /// Every frame the client sent on the links that are up.
+    fn frames_sent(&self) -> usize {
+        lock(&self.links).iter().map(|(to_daemon, _)| lock(&to_daemon.state).sent).sum()
+    }
+
     fn sibling(&self) -> Arc<TestGroup> {
         self.sibling_named("test carrier (another route)")
     }
@@ -377,6 +386,17 @@ async fn harness_leased(
     reader: bool,
     resume_lease: Duration,
 ) -> Harness {
+    let untold = FarSleep::Untold("a test machine never pauses");
+    harness_gated(reconnect, discovery, reader, resume_lease, untold).await
+}
+
+async fn harness_gated(
+    reconnect: ReconnectPolicy,
+    discovery: bool,
+    reader: bool,
+    resume_lease: Duration,
+    sleep: FarSleep,
+) -> Harness {
     let dir = TempDir::new().unwrap();
     let auth = AuthDatabase::load_or_create(dir.path(), "redial-budget", false).unwrap();
     let (daemon, mut accepted) = RemoteDaemon::with_policy(
@@ -418,6 +438,7 @@ async fn harness_leased(
     let client = ClientConnection::connect_with_reconnect_groups(
         group.clone(),
         ClientConnectionConfig {
+            sleep,
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(expected),
             auth: ClientAuthMode::Carrier,
@@ -1217,4 +1238,86 @@ async fn one_route_is_not_raced_against_itself() {
     assert_eq!(h.group.dials_since(start), 1, "one hung dial, inside its attempt timeout");
     let source = h.source.as_ref().unwrap();
     assert_eq!(source.calls.load(Ordering::Acquire), 0, "a source with one route was asked");
+}
+
+/// A machine a person paused, as its gate reads it.
+struct Paused(AtomicBool);
+
+#[async_trait]
+impl SleepGate for Paused {
+    fn look(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+
+    async fn asleep(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn read_while_busy(&self) -> bool {
+        true
+    }
+}
+
+const PAUSE: Duration = Duration::from_secs(10 * 60);
+
+/// Any packet wakes a paused Cloud machine: an idle link to one sends nothing for as long as the
+/// pause lasts, and the first thing a person sends is one frame, at once.
+#[tokio::test(start_paused = true)]
+async fn a_link_to_a_paused_machine_is_silent_until_one_send_wakes_it() {
+    let gate = Arc::new(Paused(AtomicBool::new(false)));
+    let h = harness_gated(policy(), false, true, PAUSE * 4, FarSleep::Gate(gate.clone())).await;
+    tokio::time::sleep(PAUSE).await;
+    let awake = h.group.frames_sent();
+    assert!(awake > 200, "a machine that runs is probed as before: {awake}");
+
+    gate.0.store(true, Ordering::Release);
+    let before = h.group.frames_sent();
+    let since = Instant::now();
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(h.group.frames_sent() - before, 0, "frames to a paused machine in 10 min");
+    assert_eq!(h.group.dials_since(since), 0);
+
+    let sent = Instant::now();
+    h.client
+        .send(Lane::Interactive, 1, Bytes::from_static(b"key"), FrameFlags::empty())
+        .await
+        .unwrap();
+    assert!(sent.elapsed() < Duration::from_millis(50), "{:?}", sent.elapsed());
+    assert_eq!(h.group.frames_sent() - before, 1, "one send, one wake");
+}
+
+/// The relay closed the circuit during the pause: nothing redials until a send, which does at once.
+#[tokio::test(start_paused = true)]
+async fn a_link_cut_during_a_pause_is_redialed_only_by_a_send() {
+    let gate = Arc::new(Paused(AtomicBool::new(true)));
+    let h = harness_gated(policy(), false, true, PAUSE * 4, FarSleep::Gate(gate)).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let since = Instant::now();
+    h.group.cut_all();
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(h.group.dials_since(since), 0, "dials to a paused machine in 10 min");
+
+    let asked = Instant::now();
+    h.client
+        .send(Lane::Interactive, 1, Bytes::from_static(b"key"), FrameFlags::empty())
+        .await
+        .unwrap();
+    assert_eq!(h.group.dials_since(asked), 1, "one send, one dial");
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+}
+
+/// A link nobody tells keeps probing and redialing on its own, as every link did before.
+#[tokio::test(start_paused = true)]
+async fn a_link_nobody_tells_probes_and_redials_as_before() {
+    let untold = FarSleep::Untold("a test machine nobody asks about");
+    let h = harness_gated(policy(), false, true, PAUSE * 4, untold).await;
+    let before = h.group.frames_sent();
+    tokio::time::sleep(PAUSE).await;
+    let frames = h.group.frames_sent() - before;
+    println!("frames in 10 idle minutes: {frames}");
+    assert!(frames > 200, "{frames}");
+    let since = Instant::now();
+    h.group.cut_all();
+    tokio::time::sleep(PAUSE).await;
+    assert_eq!(h.group.dials_since(since), 1, "a cut link comes back on its own");
 }
