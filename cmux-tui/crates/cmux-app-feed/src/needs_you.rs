@@ -41,26 +41,29 @@ pub fn is_open_request(item: &Value) -> bool {
     !is_notice(item) && is_open(item)
 }
 
+fn request_from_item(item: &Value) -> Option<Request> {
+    if !is_open_request(item) || nested(item, "context", "acp_session").is_some() {
+        return None;
+    }
+    Some(Request {
+        id: str_at(item, "id").unwrap_or_default().to_owned(),
+        title: nested(item, "github", "title")
+            .or_else(|| str_at(item, "title"))
+            .unwrap_or_default()
+            .to_owned(),
+        body: str_at(item, "body").unwrap_or_default().to_owned(),
+        kind: str_at(item, "kind").unwrap_or_default().to_owned(),
+        source: nested(item, "poster", "label").unwrap_or_default().to_owned(),
+        url: nested(item, "context", "url")
+            .or_else(|| nested(item, "github", "url"))
+            .map(str::to_owned),
+        created_at: item.get("created_at").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0,
+    })
+}
+
 /// The phone's requests among the pinned items: open requests not on an agent session.
 pub fn requests(pinned: &[Value]) -> Vec<Request> {
-    pinned
-        .iter()
-        .filter(|item| is_open_request(item) && nested(item, "context", "acp_session").is_none())
-        .map(|item| Request {
-            id: str_at(item, "id").unwrap_or_default().to_owned(),
-            title: nested(item, "github", "title")
-                .or_else(|| str_at(item, "title"))
-                .unwrap_or_default()
-                .to_owned(),
-            body: str_at(item, "body").unwrap_or_default().to_owned(),
-            kind: str_at(item, "kind").unwrap_or_default().to_owned(),
-            source: nested(item, "poster", "label").unwrap_or_default().to_owned(),
-            url: nested(item, "context", "url")
-                .or_else(|| nested(item, "github", "url"))
-                .map(str::to_owned),
-            created_at: item.get("created_at").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0,
-        })
-        .collect()
+    pinned.iter().filter_map(request_from_item).collect()
 }
 
 /// Whether the view is the whole truth: live, or disconnected once loaded or signed out.
@@ -99,5 +102,18 @@ pub fn current(view: &Value) -> Option<Vec<Request>> {
     if !is_settled(view) || owner(view).is_none() {
         return None;
     }
-    Some(requests(&group_items(view, "needs_you")))
+    let out = view
+        .get("groups")
+        .and_then(Value::as_array)
+        .and_then(|groups| groups.iter().find(|group| str_at(group, "id") == Some("needs_you")))
+        .and_then(|group| group.get("entries"))
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.get("item").and_then(request_from_item))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(out)
 }

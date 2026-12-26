@@ -113,7 +113,14 @@ import Testing
             row.isExpanded = true
             row.needsLayout = true
             row.layoutSubtreeIfNeeded()
-            #expect(row.closeButton.isHidden || row.closeButton.alphaValue == 0)
+            // A pinned row that can close keeps its ✕, as an unpinned one does (#52050; Leo 2026-11-23: "you cant close a
+            // pinned tab? no good reason for these limitations"), clear of the other three.
+            #expect((row.closeButton.isHidden || row.closeButton.alphaValue == 0) == !closable)
+            if closable {
+                for other in [row.treeFoldButton, row.pinButton, row.moreButton] {
+                    #expect(!row.closeButton.frame.intersects(other.frame))
+                }
+            }
             #expect(!row.pinButton.isHidden && row.pinButton.alphaValue > 0)
             #expect(!row.pinButton.frame.intersects(row.treeFoldButton.frame), "the visible fold must not unpin the row")
             #expect(!row.moreButton.frame.intersects(row.treeFoldButton.frame))

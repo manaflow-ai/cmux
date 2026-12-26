@@ -231,6 +231,22 @@ pub const LOCAL_DEPLOYMENT: Deployment = Deployment {
     ..DEVELOPMENT_DEPLOYMENT
 };
 
+/// Whether `value` is an address of a development or staging backend: an environment
+/// [`Environment::parse`] accepts by its address, other than production, or the machine or platform
+/// service of the development and staging deployments. An address not known here is not one, so a
+/// new production address needs no entry anywhere to be left alone.
+pub fn is_development_or_staging_origin(value: &str) -> bool {
+    let Ok(origin) = client_config::bare_origin(value) else {
+        return false;
+    };
+    let service = [DEVELOPMENT_DEPLOYMENT, STAGING_DEPLOYMENT]
+        .iter()
+        .any(|deployment| [deployment.vm_origin, deployment.platform_origin].contains(&&*origin));
+    service
+        || Environment::from_origin(&origin)
+            .is_ok_and(|environment| environment != Environment::Prod)
+}
+
 /// All non-secret origins and Stack project credentials for one environment.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

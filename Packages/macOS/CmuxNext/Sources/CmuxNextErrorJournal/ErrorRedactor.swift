@@ -77,6 +77,18 @@ public struct ErrorRedactor {
 
     /// Returns `text` with every secret replaced by a placeholder.
     public func redact(_ text: String) -> String {
+        var copy = text
+        if let fast = copy.withUTF8({ bytes -> String? in
+            guard ErrorRedactorFastPath.isASCII(bytes) else { return nil }
+            return ErrorRedactorFastPath.redactASCII(text, bytes: bytes)
+        }) {
+            return fast
+        }
+        return redactSlowPath(text)
+    }
+
+    /// Reference `NSRegularExpression` pipeline for non-ASCII inputs (and parity testing).
+    func redactSlowPath(_ text: String) -> String {
         let compiled = Self.compiled
         guard compiled.complete, let assignmentAnchors = compiled.assignmentAnchors,
               let queryAssignments = compiled.queryAssignments else { return "<redacted>" }
