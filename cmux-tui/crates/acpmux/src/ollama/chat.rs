@@ -174,7 +174,11 @@ impl Route {
         let tell = match status {
             Some(401) => {
                 let fix = if self.base == CLOUD {
-                    "ollama.com refused OLLAMA_API_KEY.".to_owned()
+                    format!(
+                        "ollama.com did not accept your API key. Replace it, or remove it and run \
+                         `{}` to sign in.",
+                        super::LOGIN
+                    )
                 } else {
                     format!("Run `{}` to sign in.", super::LOGIN)
                 };

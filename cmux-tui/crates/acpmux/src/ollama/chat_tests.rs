@@ -72,6 +72,11 @@ fn a_refusal_is_told_in_plain_words() {
         assert!(message.contains(told), "{status:?}: {message}");
         assert!(!message.contains("x9"), "{message}");
     }
+    let keyed = Route::new(&survey(false), Some("k9"), "big:cloud");
+    let (code, message) = keyed.refused(Some(401), "x9");
+    assert_eq!(code, AUTH_REQUIRED);
+    assert!(message.contains("did not accept your API key"), "{message}");
+    assert!(!message.contains("OLLAMA_") && !message.contains("k9"), "{message}");
     let (code, message) = route.refused(Some(401), "x9");
     assert_eq!(code, AUTH_REQUIRED);
     assert!(
