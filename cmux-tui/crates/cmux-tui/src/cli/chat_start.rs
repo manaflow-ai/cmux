@@ -996,7 +996,7 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     }
     let reads = Reads {
         catalog: || read_catalog(global),
-        signed_in: || cloud_start_chat::app_signed_in(global),
+        signed_in: || cloud_start_chat::sign_in::app_signed_in(global),
         cloud_machines: || cloud_start_chat::app_machines(global),
         peers: || super::agents::chat::chat_peers(global),
     };

@@ -654,17 +654,19 @@ fn a_list_the_app_could_not_give_is_its_own_reason_never_signed_out() {
     assert_eq!(route_start(&picked, reads()), Err(why.clone()));
     // Only the list itself says signed out.
     let account = |signed_in: Value| json!({"account": signed_in, "machines": []});
-    assert!(!super::super::cloud_start_chat::lists_signed_in(&account(
+    assert!(!super::super::cloud_start_chat::sign_in::lists_signed_in(&account(
         json!({"signed_in": false})
     )));
-    assert!(super::super::cloud_start_chat::lists_signed_in(&account(json!({"signed_in": true}))));
+    assert!(super::super::cloud_start_chat::sign_in::lists_signed_in(&account(
+        json!({"signed_in": true})
+    )));
 }
 
 /// An app with no handler for the Cloud list says what works instead; every other error, another
 /// `unavailable` included, keeps its own words.
 #[test]
 fn only_the_missing_handler_becomes_start_here_then_move() {
-    use super::super::cloud_start_chat::no_cloud_start_here;
+    use super::super::cloud_start_chat::sign_in::no_cloud_start_here;
     // The answer of a running app, as `cmux cloud list-machines --json` prints it.
     let reason = "This build has no handler for the Cloud action `cloudListMachines`, so it can't \
                   run. Report that action name.";
