@@ -13,11 +13,14 @@ extension PaneContentView {
 
     func showLaunchImage(_ image: NSImage, at place: CGRect?, paneSize: CGSize?, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        endPaintHold()
         let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         AgentPagePicture.draw(image, at: place, in: view, scale: window?.backingScaleFactor ?? 2)
         contentHost.addSubview(view, positioned: .below, relativeTo: nil)
+        CATransaction.commit()
         launchImageView = view
         launchImageSizes = AgentPaneLaunchImagePolicy.acceptedSizes(host: contentHost.bounds.size, image: image.size, pane: paneSize)
         launchImageInvokesResizeCallback = true
