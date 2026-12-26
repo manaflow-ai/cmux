@@ -36,8 +36,13 @@ async fn moved(hub: &Arc<Hub>, dir: &Path, from: &str, policy: &str) -> Arc<Sess
                        "blocks": [{"type": "text", "text": "from the other machine"}]});
     let log = record(1, "created", json!({})) + &record(2, "queued", waits);
     std::fs::write(bundle.join("events/000001.ndjson"), log).unwrap();
-    let guard =
-        Guard { control: Control::Peer, roots: vec![work], owner: true, vm_boundary: false };
+    let guard = Guard {
+        control: Control::Peer,
+        roots: vec![work],
+        owner: true,
+        vm_boundary: false,
+        from_peer: false,
+    };
     let from = json!({"sessionId": "s", "via": "hub", "daemonId": from});
     hub.guard_session(&bundle, &guard, None, &from, None).await.unwrap();
     let guarded = GuardedImport { guard: &guard, replace_native: false };
@@ -167,8 +172,13 @@ async fn a_chat_brought_back_here_runs_nothing_until_the_person_continues() {
         json!({"permissionPolicy": "ask", "permissionRules": null, "configOptions": null,
                "modes": {"currentModeId": "default", "availableModes": [{"id": "default"}]}}),
     );
-    let guard =
-        Guard { control: Control::Web, roots: vec![work], owner: false, vm_boundary: false };
+    let guard = Guard {
+        control: Control::Web,
+        roots: vec![work],
+        owner: false,
+        vm_boundary: false,
+        from_peer: false,
+    };
     hub.guard_session(&bundle, &guard, None, &json!({"via": "app"}), None).await.unwrap();
     let guarded = GuardedImport { guard: &guard, replace_native: false };
     let live = super::super::transfer::Live::Moved(None);

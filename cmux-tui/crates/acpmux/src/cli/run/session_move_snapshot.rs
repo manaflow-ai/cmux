@@ -151,8 +151,13 @@ pub(crate) async fn send_bundle(
     bundle: &SnapshotBundle,
     from: Value,
 ) -> Result<Value> {
-    let receive =
-        dst.request("_acpmux/transfer_receive", json!({"manifest": bundle.manifest})).await?;
+    // The copy holds what the other machine said of its chat: it asks and waits there.
+    let mut params = json!({"manifest": bundle.manifest});
+    params.set(crate::from_peer::FROM_PEER, json!(true));
+    let receive = dst.request("_acpmux/transfer_receive", params).await?;
+    if !crate::from_peer::heard_from_peer(&receive) {
+        bail!(crate::from_peer::FROM_PEER_UNHEARD);
+    }
     let receive_id = receive.get("receiveId").cloned().unwrap_or(Value::Null);
     for (path, bytes) in &bundle.files {
         let mut offset = 0usize;

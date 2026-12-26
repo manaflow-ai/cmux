@@ -250,10 +250,13 @@ pub(super) async fn move_steps(
     // not pay separate serial SSH handshakes before freezing the chat.
     let of =
         folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
+    // No ssh name proves a machine is the person's own Mac, so its chat's file is only its word.
+    let from_peer = matches!(source, Source::Peer { .. });
     let precopy_fut = async {
         let started = std::time::Instant::now();
         let staged =
-            super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
+            super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live, from_peer)
+                .await?;
         let elapsed = started.elapsed();
         if staged.is_none() {
             super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
@@ -452,6 +455,7 @@ pub(super) async fn move_steps(
         offer,
     });
     begun.vm_boundary = target.vm_boundary;
+    begun.from_peer = from_peer;
     let stage = std::time::Instant::now();
     let finished = waiting(
         &name,

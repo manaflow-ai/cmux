@@ -73,6 +73,9 @@ pub(super) struct Begun {
     /// VM boundary (`vmBoundary: true`). Sent on `_acpmux/transfer_receive` so a Linux Home VM
     /// preserves `full-access` / `approve-all` on arrival without loosening macOS or Web guards.
     pub(super) vm_boundary: bool,
+    /// The chat is read from another machine (`session move --from HOST`): its file is that
+    /// machine's word, so the target asks and holds it (`hub/transfer_guard.rs` `FROM_PEER`).
+    pub(super) from_peer: bool,
 }
 
 /// A prefix of the chat staged on the target before the freeze (`hub/transfer_precopy.rs`).
@@ -254,6 +257,7 @@ async fn begin_with(
         begun_at,
         waits: Vec::new(),
         vm_boundary: false,
+        from_peer: false,
     })
 }
 
@@ -299,7 +303,7 @@ pub(super) async fn move_chat(
     let mut src_end = MoveEnd::new("source", src, src_reach);
     let mut dst_end = MoveEnd::new("target", dst, dst_reach);
     let (src, dst) = (&mut src_end, &mut dst_end);
-    let staged = precopy(src, dst, dst_init, id, &live).await?;
+    let staged = precopy(src, dst, dst_init, id, &live, false).await?;
     if staged.is_none() {
         whole_freeze_refusal(src, id).await?;
     }
@@ -349,6 +353,7 @@ pub(super) async fn precopy(
     dst_init: &Value,
     id: &str,
     live: &Live,
+    from_peer: bool,
 ) -> Result<Option<Staged>> {
     use crate::capabilities::{TRANSFER_HISTORY_LATER, TRANSFER_LIVE, TRANSFER_PRECOPY};
     let target_caps = "/_meta/acpmux/capabilities";
@@ -364,23 +369,29 @@ pub(super) async fn precopy(
     let mut pager = Pager::new(id, live.clone(), zstd, dst.reach());
     // The copy `dst` still holds from the chat's last move, if any: the source prepares only
     // what came after it. A base either side refuses falls back to a full prefix.
-    let base = dst.request("_acpmux/transfer_base", json!({"sessionId": id})).await.ok();
+    // A chat read from another machine is staged whole, under the guard its receive has.
+    let base = match from_peer {
+        true => None,
+        false => dst.request("_acpmux/transfer_base", json!({"sessionId": id})).await.ok(),
+    };
     let base = base.map(|b| field(&b, "base").clone()).filter(|b| !b.is_null());
     let mut staged = None;
     if let Some(base) = base {
-        staged = stage_rounds(src, dst, id, Some(base), resume, None, &mut pager).await?;
+        staged =
+            stage_rounds(src, dst, id, Some(base), resume, None, from_peer, &mut pager).await?;
     }
     // Asked for, and both daemons can: only the chat's last turns are prepared, and its history
     // follows the chat after the move (`history_follows`).
     let later = history_later_turns().filter(|_| {
-        live::lists(dst_init, target_caps, TRANSFER_HISTORY_LATER)
+        !from_peer
+            && live::lists(dst_init, target_caps, TRANSFER_HISTORY_LATER)
             && live::lists(&status, "/capabilities", TRANSFER_HISTORY_LATER)
     });
     if staged.is_none() && later.is_some() {
-        staged = stage_rounds(src, dst, id, None, resume, later, &mut pager).await?;
+        staged = stage_rounds(src, dst, id, None, resume, later, from_peer, &mut pager).await?;
     }
     if staged.is_none() {
-        staged = stage_rounds(src, dst, id, None, resume, None, &mut pager).await?;
+        staged = stage_rounds(src, dst, id, None, resume, None, from_peer, &mut pager).await?;
     }
     if staged.is_some() {
         pager.phase = "freeze";
@@ -395,6 +406,7 @@ pub(super) async fn precopy(
 /// each round prepares the log as of now and sends what the stage does not hold yet, until one
 /// sends little (`live::SMALL_ROUND`); then the stage is finished. With no `resume` (an older
 /// daemon) one round, whole.
+#[allow(clippy::too_many_arguments)]
 async fn stage_rounds(
     src: &mut MoveEnd<'_>,
     dst: &mut MoveEnd<'_>,
@@ -402,6 +414,7 @@ async fn stage_rounds(
     base: Option<Value>,
     resume: bool,
     later: Option<u64>,
+    from_peer: bool,
     pager: &mut Pager,
 ) -> Result<Option<Staged>> {
     let mut staged = None;
@@ -419,7 +432,10 @@ async fn stage_rounds(
         if base.is_some() && field(&prepared, "base").is_null() {
             return Ok(None);
         }
-        let ask = json!({"manifest": prepared, "resume": resume});
+        let mut ask = json!({"manifest": prepared, "resume": resume});
+        if from_peer {
+            ask.set("control", json!("peer"));
+        }
         let Ok(stage) = dst.request("_acpmux/transfer_stage", ask).await else { return Ok(None) };
         let (Some(stage_id), Some(prepare_id), Some(after_seq)) = (
             field(&stage, "stageId").as_str().map(str::to_owned),
@@ -592,8 +608,15 @@ async fn finish_noted(
     if begun.vm_boundary {
         receive_params.set("vmBoundary", json!(true));
     }
+    if begun.from_peer {
+        receive_params.set(crate::from_peer::FROM_PEER, json!(true));
+    }
     let receive = dst.call("_acpmux/transfer_receive", receive_params, Wait::Page, false);
     let receive = match receive.await {
+        Ok(receive) if begun.from_peer && !crate::from_peer::heard_from_peer(&receive) => {
+            let e = anyhow!(crate::from_peer::FROM_PEER_UNHEARD);
+            return Err(abort_end(src, id, begun, e).await);
+        }
         Ok(receive) => receive,
         Err(e) => return Err(abort_end(src, id, begun, e).await),
     };

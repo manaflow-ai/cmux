@@ -257,6 +257,9 @@ async fn a_guarded_move_queues_under_the_guards_control_also_after_a_restart() {
     assert_eq!(guarded[0]["control"], "web");
     assert_eq!(guarded[0]["roots"], json!([root.path()]));
 
+    // The chat came from another machine: the person here lets it go on.
+    let release = json!({"sessionId": id, "held": false});
+    dst.request("_acpmux/session_hold", release).await.unwrap();
     // The person here lets it approve everything: a held prompt sent by the Web may not run.
     dst.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "approve-all"}))
         .await

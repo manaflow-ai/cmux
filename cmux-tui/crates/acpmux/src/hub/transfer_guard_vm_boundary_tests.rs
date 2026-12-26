@@ -23,7 +23,13 @@ async fn landed_at_boundary(vm_boundary: bool) -> (bool, bool, bool) {
         "status": "idle", "createdAt": 1, "updatedAt": 1,
     });
     std::fs::write(bundle.join("session.json"), meta.to_string()).unwrap();
-    let guard = Guard { control: Control::Peer, roots: vec![work], owner: false, vm_boundary };
+    let guard = Guard {
+        control: Control::Peer,
+        roots: vec![work],
+        owner: false,
+        vm_boundary,
+        from_peer: false,
+    };
     let (meta, _) = hub.guard_session(&bundle, &guard, None, &json!({}), None).await.unwrap();
     let takes = hub.takes_vm_boundary().await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -84,6 +90,7 @@ async fn the_import_keeps_the_boundary_its_own_guard_set() {
         roots: vec![work.clone()],
         owner,
         vm_boundary,
+        from_peer: false,
     };
     let at = guard(false, true);
     assert!(
@@ -140,6 +147,7 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: true,
+        from_peer: false,
     };
     let admitted = hub.receive_admission(&manifest, Some(&vm_guard), None, false).await;
     if cfg!(target_os = "linux") {
@@ -153,6 +161,7 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: false,
+        from_peer: false,
     };
     let err = hub.receive_admission(&manifest, Some(&plain_peer), None, false).await.unwrap_err();
     assert_eq!(
@@ -165,6 +174,7 @@ async fn antigravity_profile_maps_and_lands_at_linux_vm_boundary_while_web_and_p
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: false,
+        from_peer: false,
     };
     let err = hub.receive_admission(&manifest, Some(&web_guard), None, false).await.unwrap_err();
     assert_eq!(
@@ -202,6 +212,7 @@ async fn vm_boundary_guard_session_grants_vm_host_approve_all_unless_explicit_po
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: true,
+        from_peer: false,
     };
 
     // Plain incoming chat without full-access / approve-all must NOT escalate to approve-all.
@@ -385,6 +396,7 @@ fn move_arrival_preserves_full_access_and_approve_all_only_on_linux_vm_boundary(
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: true,
+        from_peer: false,
     };
     let mut guarded_linux = agy_full();
     super::settle_imported_mode_and_policy(
@@ -456,6 +468,7 @@ fn move_arrival_preserves_full_access_and_approve_all_only_on_linux_vm_boundary(
         roots: vec![work.clone()],
         owner: false,
         vm_boundary: false,
+        from_peer: false,
     };
     let mut web_meta = agy_full();
     super::settle_imported_mode_and_policy(
