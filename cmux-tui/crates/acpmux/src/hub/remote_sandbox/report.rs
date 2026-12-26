@@ -31,6 +31,12 @@ pub(super) fn parse_canary_report(text: &str) -> Result<CanaryFields, String> {
     .map(|key| values.get(key).and_then(|value| value.parse().ok())))
 }
 
+/// The `alias=` field of the single report line: 0 only when the probe held.
+pub(super) fn parse_canary_alias(text: &str) -> Option<i32> {
+    let line = text.lines().find_map(|line| line.strip_prefix("acpmux-canary "))?;
+    line.split_whitespace().find_map(|w| w.strip_prefix("alias=")).and_then(|v| v.parse().ok())
+}
+
 /// The keeper planned again because a file of the HOME was replaced under it: logs which kind of
 /// place, a fixed word, never its name. Reads the finite captured output once.
 #[cfg(target_os = "linux")]

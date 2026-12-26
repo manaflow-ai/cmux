@@ -469,7 +469,7 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 mod accounts;
 mod report;
-use report::{CanaryFields, parse_canary_report};
+use report::{CanaryFields, parse_canary_alias, parse_canary_report};
 #[path = "fleet/remote_sandbox_sr2.rs"]
 mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
 
@@ -1093,12 +1093,6 @@ fn alias_prelude(absent: &[PathBuf], read_only: &[PathBuf]) -> String {
 /// a missing field or a landed write refuses.
 fn canary_alias_held(probed: bool, alias: Option<i32>, landed: bool) -> bool {
     !probed || (alias == Some(0) && !landed)
-}
-
-/// The `alias=` field of the single report line: 0 only when the probe held.
-fn parse_canary_alias(text: &str) -> Option<i32> {
-    let line = text.lines().find_map(|line| line.strip_prefix("acpmux-canary "))?;
-    line.split_whitespace().find_map(|w| w.strip_prefix("alias=")).and_then(|v| v.parse().ok())
 }
 
 fn canary_verdict(
