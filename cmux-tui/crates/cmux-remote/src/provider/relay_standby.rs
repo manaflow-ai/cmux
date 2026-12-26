@@ -25,8 +25,8 @@ use tokio::time::Instant;
 
 use super::{
     RelayCircuitFraming, RelayCircuitLink, RelayCredential, RelayDaemonConfig, RelayLinkGroup,
-    RelaySocket, RelayTls, connect_relay_socket_once, read_control, relay_authentication_error,
-    sanitized_route, send_control,
+    RelaySocket, RelayTls, connect_relay_socket_once, note_kind, read_control,
+    relay_authentication_error, sanitized_route, send_control,
 };
 use crate::link::FrameLink;
 
@@ -242,6 +242,7 @@ async fn hold_standby(
     else {
         return StandbyEnd::Failed;
     };
+    note_kind(&socket, "standby");
     let standby = RelayControl::Standby {
         protocol: REMOTE_PROTOCOL_VERSION,
         slot: config.slot.clone(),
@@ -267,6 +268,7 @@ async fn hold_standby(
         let wake = wake.unwrap_or(now + STANDBY_PING);
         match tokio::time::timeout_at(wake, read_control(&mut socket)).await {
             Ok(Ok(RelayControl::Ready { circuit, .. })) => {
+                note_kind(&socket, "served");
                 let link = RelayCircuitLink::new_with_framing(
                     sanitized_route(&config.endpoint),
                     config.maximum_frame_bytes,
