@@ -8,7 +8,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle } = await import("./testing");
+const { renderCard, renderPage, settle } = await import("./testing");
 const { McpServersCard } = await import("./components/McpServersCard");
 const { words } = await import("./components/AgentMcpServers");
 
@@ -118,4 +118,27 @@ test("Add Server… writes a command server with its env, or a URL server", asyn
 
 test("words keeps quoted words whole", () => {
   expect(words(`a "b c" 'd e' f`)).toEqual(["a", "b c", "d e", "f"]);
+});
+
+// The Phase 1 overhaul (cmux#71825) hid the MCP Servers category and sent its links to General, so no
+// path reached the Claude Code and Codex servers. They live on Agents now, with the chats switch.
+test("a link to MCP Servers, or to its chats switch, opens Agents with both agents' servers and the switch", async () => {
+  for (const path of [
+    "/settings/mcpServers",
+    "/settings/agents",
+    "/settings/mcpServers?focus=agents.mcpServers.enabled",
+  ]) {
+    const page = await renderPage({ path, ...on });
+    await settle();
+    expect(page.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("agents");
+    expect(page.container.querySelector('[data-card="mcpServers"]')).not.toBeNull();
+    expect(group(page.container, "claude")).not.toBeNull();
+    expect(group(page.container, "codex")).not.toBeNull();
+    expect(page.container.querySelector('[data-row-key="agents.mcpServers.enabled"]')).not.toBeNull();
+    const titled = [...page.container.querySelectorAll(".group-title, h2, h3")].filter(
+      (el) => el.textContent?.trim() === "MCP Servers",
+    );
+    expect(titled.length).toBe(1);
+    page.unmount?.();
+  }
 });
