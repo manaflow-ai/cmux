@@ -93,11 +93,13 @@ export function PullRequestCardBody({
   const badges = issue ? ISSUE_BADGES : BADGES;
   const readOnly = useTranscriptReadOnly();
   const waiting = !read && !readOnly && (answer === undefined || answer.reading || answer.cacheOnly === true);
-  const loadFade = useLoadFade(!waiting);
-  const leaving = loadFade && fadePlays();
-
   const title = read?.title || known.title;
   const state = read?.state || known.state;
+  const headerKnown = Boolean(title || state);
+  const loadingDetails = waiting && !headerKnown;
+  const cardState = read ? "ready" : headerKnown ? "header-known" : loadingDetails ? "loading" : "empty";
+  const loadFade = useLoadFade(!waiting);
+  const leaving = loadFade && fadePlays();
   const heldStatus = !issue && known.state !== "merged" && known.state !== "closed";
   const live = !issue && state !== "merged" && state !== "closed";
   const shown = {
@@ -120,12 +122,17 @@ export function PullRequestCardBody({
       />
     </span>
   );
-  const showByline = waiting || shown.who || shown.labels;
-  const showProvenance = showReference || (!issue && (waiting || shown.branches));
+  const showByline = loadingDetails || shown.who || shown.labels;
+  const showProvenance = showReference || (!issue && (loadingDetails || shown.branches));
   return (
     <>
       {head?.(title || reference, glyph)}
-      <div className="acpmux-pr-card__body" data-load-fade={loadFade ? "" : undefined}>
+      <div
+        className="acpmux-pr-card__body"
+        data-card-state={cardState}
+        data-load-fade={loadFade ? "" : undefined}
+        aria-busy={waiting || undefined}
+      >
         {!head && title && (
           <div className="acpmux-pr-card__titleRow">
             {glyph}
@@ -134,7 +141,7 @@ export function PullRequestCardBody({
         )}
         {showByline && (
           <div className="acpmux-pr-card__byline">
-            <Slot hold={waiting} leaving={leaving} shown={shown.who} row="who">
+            <Slot hold={loadingDetails} leaving={leaving} shown={shown.who} row="who">
               {read?.author && (
                 <div className="acpmux-pr-card__who">
                   {read.authorAvatar?.startsWith("data:image/") ? (
@@ -151,18 +158,18 @@ export function PullRequestCardBody({
                 </div>
               )}
             </Slot>
-            <Slot hold={waiting && issue} leaving={leaving && issue} shown={shown.labels} row="labels">
+            <Slot hold={loadingDetails && issue} leaving={leaving && issue} shown={shown.labels} row="labels">
               <Review read={read} t={t} />
             </Slot>
           </div>
         )}
         {!issue && (
-          <Slot hold={waiting && live} leaving={leaving && heldStatus} shown={shown.status} row="status">
+          <Slot hold={loadingDetails && live} leaving={leaving && heldStatus} shown={shown.status} row="status">
             <Status state={state} read={read} t={t} issue={issue} />
           </Slot>
         )}
         {!issue && (
-          <Slot hold={waiting} leaving={leaving} shown={shown.changes} row="changes">
+          <Slot hold={loadingDetails} leaving={leaving} shown={shown.changes} row="changes">
             <Changes read={read} t={t} />
           </Slot>
         )}
@@ -180,7 +187,7 @@ export function PullRequestCardBody({
                 )}
               </div>
             )}
-            <Slot hold={waiting && !issue} leaving={leaving && !issue} shown={shown.branches} row="branches">
+            <Slot hold={loadingDetails && !issue} leaving={leaving && !issue} shown={shown.branches} row="branches">
               <Branches read={read} t={t} />
             </Slot>
           </div>
