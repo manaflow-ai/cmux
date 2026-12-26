@@ -306,7 +306,10 @@ fn subagent_goal_setting_reads_on_unless_false() {
     assert!(on(Some(&json!({}))));
     assert!(on(Some(&json!({"chief": {"subagentGoal": true}}))));
     assert!(!on(Some(&json!({"chief": {"subagentGoal": false}}))));
-    assert!(!on(Some(&json!({"chief.subagentGoal": false}))));
+    assert!(
+        on(Some(&json!({"chief.subagentGoal": false}))),
+        "a flat name is no setting"
+    );
 }
 
 /// a1147's real spawn on build a8a0a78 (2026-11-12): the task came first, then

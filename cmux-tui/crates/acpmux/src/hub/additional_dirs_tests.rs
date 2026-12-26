@@ -34,7 +34,7 @@ fn the_setting_adds_existing_folders_after_the_chats_own() {
     let got = from_settings_doc(&doc, Some(&home));
     assert_eq!(got, [a.clone(), b.clone()]);
     let flat = json!({SETTING: ["~/b"]});
-    assert_eq!(from_settings_doc(&flat, Some(&home)), std::slice::from_ref(&b));
+    assert!(from_settings_doc(&flat, Some(&home)).is_empty(), "a flat name is no setting");
     assert!(from_settings_doc(&json!({}), Some(&home)).is_empty());
     assert_eq!(merged(vec![b.clone()], got), [b.clone(), a.clone()]);
     let full: Vec<_> = (0..MAX_DIRS).map(|i| home.join(i.to_string())).collect();

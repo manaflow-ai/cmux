@@ -275,7 +275,7 @@ fn the_users_always_show_rule_makes_every_subagent_a_user_workspace() {
     spawn(&mut h, &sp, json!({"tasks": [LOOKUP], "sidebar": "chief"}));
     std::fs::write(
         &config,
-        json!({"chief.subagentSidebar": "never"}).to_string(),
+        json!({"chief": {"subagentSidebar": "never"}}).to_string(),
     )
     .unwrap();
     spawn(&mut h, &sp, json!({"tasks": [DESIGN], "sidebar": "user"}));

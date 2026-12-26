@@ -185,7 +185,7 @@ fn slash_skills_every_emil_skill_joins_the_shared_chief_skills_by_default() {
     assert_eq!(names, vec!["emil-color", "emil-prototype"]);
 
     // `[]` in cmux.json links none, and the old link goes.
-    let none = claude_skill_patterns(Some(&json!({"chief.claudeSkills": []})));
+    let none = claude_skill_patterns(Some(&json!({"chief": {"claudeSkills": []}})));
     assert!(none.is_empty());
     link_claude_skills(&shared, &claude, &none);
     assert!(std::fs::symlink_metadata(shared.join("emil-prototype")).is_err());

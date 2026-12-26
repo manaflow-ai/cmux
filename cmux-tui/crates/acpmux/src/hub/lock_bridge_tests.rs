@@ -151,7 +151,7 @@ fn a_managed_value_wins_over_the_file_and_a_recommended_one_only_over_the_defaul
     assert!(setting_on(None, &forced_on), "nor a readable file");
     let file_off = json!({"sessions": {"keepAwakeWhenLocked": false}});
     assert!(setting_on(Some(&file_off), &forced_on), "a forced on wins over the file");
-    let keep_awake_off = managed(json!({"sessions": {"keepAwake": "off"}}), json!({}));
+    let keep_awake_off = managed(json!({"sessions.keepAwake": "off"}), json!({}));
     assert!(!setting_on(Some(&file_on), &keep_awake_off), "a forced Keep Mac Awake off");
     let recommended_on = managed(json!({}), json!({SETTING: true}));
     assert!(setting_on(Some(&json!({})), &recommended_on), "recommended replaces the default");
