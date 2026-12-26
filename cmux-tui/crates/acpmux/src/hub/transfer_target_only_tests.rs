@@ -232,6 +232,27 @@ fn peer_bundle(dir: &Path, extra: Value) -> (PathBuf, PathBuf) {
 
 /// The bundle at `bundle` through the receive a client sends, with `extra` in its parameters.
 async fn received(hub: &Arc<Hub>, bundle: &Path, cwd: &Path, extra: Value) -> Arc<Session> {
+    let (id, receive) = receiving(hub, bundle, extra).await;
+    finish(hub, &id, &receive, Some(cwd)).await.unwrap();
+    hub.resolve(&id).unwrap()
+}
+
+/// The finish of the receive `receive` of chat `id`, in the folder `cwd` when it names one.
+async fn finish(
+    hub: &Arc<Hub>,
+    id: &str,
+    receive: &Value,
+    cwd: Option<&Path>,
+) -> Result<Value, RpcError> {
+    let mut params = json!({"receiveId": receive, "from": {"sessionId": id}});
+    if let Some(cwd) = cwd {
+        params["cwd"] = json!(cwd);
+    }
+    hub.transfer_request("_acpmux/transfer_finish", &params).await
+}
+
+/// [`received`] up to its finish: the chat's id and the receive's.
+async fn receiving(hub: &Arc<Hub>, bundle: &Path, extra: Value) -> (String, Value) {
     use base64::Engine as _;
     let files = ["session.json", "events/000001.ndjson"]
         .map(|path| (path, std::fs::read(bundle.join(path)).unwrap()));
@@ -254,10 +275,7 @@ async fn received(hub: &Arc<Hub>, bundle: &Path, cwd: &Path, extra: Value) -> Ar
             json!({"receiveId": receive["receiveId"], "path": path, "offset": 0, "data": data});
         hub.transfer_request("_acpmux/transfer_write", &page).await.unwrap();
     }
-    let finish = json!({"receiveId": receive["receiveId"], "cwd": cwd,
-                        "from": {"sessionId": meta["id"]}});
-    hub.transfer_request("_acpmux/transfer_finish", &finish).await.unwrap();
-    hub.resolve(meta["id"].as_str().unwrap()).unwrap()
+    (meta["id"].as_str().unwrap().to_owned(), receive["receiveId"].clone())
 }
 
 /// `session move --from HOST`: the client says the file is another machine's (`fromPeer`), so
@@ -308,6 +326,85 @@ async fn a_chat_sent_here_lands_and_runs_as_before() {
     assert_eq!(chat.meta().permission_policy.as_deref(), Some("approve-all"));
     assert!(!hub.session_held(&chat));
     assert_eq!(ran_at_least(&hub, &chat, 1).await, ["from the other machine"]);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The chat's file names its folder on the other machine: that is no folder the person chose here.
+/// Nor may a chat from another machine work where settings and agent stores are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_read_from_another_machine_lands_only_in_a_named_working_folder() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let (bundle, work) = peer_bundle(&dir, json!({}));
+    let (id, receive) = receiving(&hub, &bundle, json!({"fromPeer": true})).await;
+    let reason = |e: RpcError| e.data.unwrap()["reason"].as_str().unwrap().to_owned();
+    let unnamed = finish(&hub, &id, &receive, None).await.unwrap_err();
+    assert_eq!(reason(unnamed), "cwd_missing", "it took the folder the file names");
+    let home = dirs::home_dir().unwrap();
+    let mark = format!("acpmux-named-folder-{}", uuid::Uuid::now_v7());
+    let hidden = home.join(format!(".{mark}"));
+    let had_library = home.join("Library").exists();
+    let library = home.join("Library").join(&mark);
+    std::fs::create_dir_all(&hidden).unwrap();
+    std::fs::create_dir_all(&library).unwrap();
+    let mut landed = Vec::new();
+    for cwd in [Path::new("/"), &home, &hidden, &library] {
+        match finish(&hub, &id, &receive, Some(cwd)).await {
+            Ok(_) => landed.push(cwd.to_owned()),
+            Err(e) => assert_eq!(reason(e), "cwd_refused", "{cwd:?}"),
+        }
+        if !landed.is_empty() {
+            break;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&hidden);
+    let _ = std::fs::remove_dir_all(&library);
+    if !had_library {
+        let _ = std::fs::remove_dir(home.join("Library"));
+    }
+    assert!(landed.is_empty(), "{landed:?}");
+    // The receive is kept, so the person's own folder still takes the chat.
+    finish(&hub, &id, &receive, Some(&work)).await.unwrap();
+    assert_eq!(hub.resolve(&id).unwrap().meta().cwd, work);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What waits in a chat another machine wrote runs when the person continues it: a request no
+/// connection proved the person's neither ends that hold nor swaps it for one it could end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_person_ends_the_hold_of_a_chat_from_another_machine() {
+    let dir = std::env::temp_dir().join(format!("acpmux-test-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let (bundle, work) = peer_bundle(&dir, json!({}));
+    let chat = received(&hub, &bundle, &work, json!({"fromPeer": true})).await;
+    let tag = super::super::session_hold::TAG;
+    let may = async |person: bool, m: &str, extra: Value| {
+        let mut params = json!({"sessionId": chat.id});
+        for (k, v) in extra.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        hub.person_check(person, false, None, true, m, &params).await.is_ok()
+    };
+    let ends = [
+        (method::MUX_SESSION_HOLD, json!({"held": false})),
+        (method::MUX_TAG, json!({"remove": [tag]})),
+        (method::MUX_TAG, json!({"set": {tag: "released"}})),
+        (method::MUX_TAG, json!({"set": {tag: "on"}})),
+    ];
+    for (m, extra) in &ends {
+        assert!(!may(false, m, extra.clone()).await, "a program may {m} {extra}");
+        assert!(may(true, m, extra.clone()).await, "the person may not {m} {extra}");
+    }
+    assert!(may(false, method::MUX_SESSION_HOLD, json!({"held": true})).await);
+    assert!(may(false, method::MUX_TAG, json!({"set": {"lane": "x"}})).await);
+    // Any other hold stays as it was: a program that held a chat releases it.
+    hub.set_session_hold(&chat, false).await.unwrap();
+    hub.set_session_hold(&chat, true).await.unwrap();
+    for (m, extra) in &ends {
+        assert!(may(false, m, extra.clone()).await, "{m} {extra}");
+    }
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
