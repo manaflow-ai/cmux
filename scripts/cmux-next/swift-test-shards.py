@@ -46,6 +46,10 @@ NOT_BUILT = re.compile(r"#if (?:!DEBUG|CMUX_)")
 COMMENT_LINE = re.compile(r"^[ \t]*//[^\n]*", re.M)
 # Memory one test process takes at its peak (the whole test bundle, AppKit and WebKit loaded): it bounds the width.
 PROCESS_GB = 4
+# Free cores one test process needs: it runs up to 6 tests at once and its main thread draws the windows beside them.
+PROCESS_CORES = 2.5
+# How long the free cores are measured before the pass.
+FREE_SAMPLE_SECONDS = 5
 # Suite families that run in own shards, never packed beside other suites: (target, suite-name prefix). The Cloud
 # suites drive brokers and daemons under 30-60 s deadlines; packed with CmuxNextAppTests' Cl/I/Sw suites and five
 # other targets, three of them sat 300 s until the stuck watchdog ended the shard (#26809, run 40723548016, shard 4),
@@ -270,9 +274,9 @@ def seconds_from_log(tests_root: Path, package: Path, log: str) -> dict[str, int
     return {suite: round(seconds) for suite, seconds in sorted(total.items()) if seconds >= 10}
 
 
-def width(cores: int, memory_gb: float, override: str = "") -> int:
+def width(cores: int, memory_gb: float, override: str = "", free: float | None = None) -> int:
     """Test processes to run at once: a quarter of the cores and no more than memory holds at PROCESS_GB each.
-    CMUX_NEXT_SWIFT_TEST_WIDTH overrides it.
+    CMUX_NEXT_SWIFT_TEST_WIDTH overrides it. FREE cores (a Mac shared with other jobs) can only lower it, to 2 at least.
 
     Half the cores (7 on a 14-core mini, each process running up to 6 tests at once) was too many for one window
     server: suites that pass alone at the base turned red only in the shards, on waits that ran out
@@ -281,17 +285,31 @@ def width(cores: int, memory_gb: float, override: str = "") -> int:
     40874507839 against cmux-ci at the base, 62f2281957e0."""
     if override.strip():
         return max(1, int(override))
-    return max(1, min(cores // 4, int(memory_gb // PROCESS_GB)))
+    most = max(1, min(cores // 4, int(memory_gb // PROCESS_GB)))
+    return most if free is None else min(most, max(2, int(free // PROCESS_CORES)))
 
 
-def runner_width() -> int:
+def free_cores(cores: int, top: str | None = None) -> float | None:
+    """The cores idle over FREE_SAMPLE_SECONDS, or None when `top` gave no reading. TOP is its output, for tests."""
+    if top is None:
+        try:
+            top = subprocess.run(["top", "-l", "2", "-n", "0", "-s", str(FREE_SAMPLE_SECONDS)], capture_output=True,
+                                 text=True, check=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    idle = re.findall(r"^CPU usage:.* ([0-9.]+)% idle", top, re.M)
+    # The first sample counts from boot; only the second one covers the last seconds.
+    return cores * float(idle[-1]) / 100 if len(idle) > 1 else None
+
+
+def runner_width(free: float | None = None) -> int:
     cores = os.cpu_count() or 2
     try:
         memory_gb = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True)
                         .stdout.strip()) / 2**30
     except (OSError, ValueError, subprocess.CalledProcessError):
         memory_gb = PROCESS_GB * 2
-    return width(cores, memory_gb, os.environ.get("CMUX_NEXT_SWIFT_TEST_WIDTH", ""))
+    return width(cores, memory_gb, os.environ.get("CMUX_NEXT_SWIFT_TEST_WIDTH", ""), free)
 
 
 LOCKED = "database is locked"
@@ -678,7 +696,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "spilled":
         return run_spilled(args.spill, args.wrapper, args.deadline)
-    at_once = runner_width()
+    free = free_cores(os.cpu_count() or 2) if args.command == "run" else None
+    at_once = runner_width(free)
     # The shard count stays at least SHARDS whatever the width: a process's windows pile up over its run, so a
     # bigger shard slows down (one process of ~6,300 tests fell from ~2,000 to ~100 tests a minute).
     shards = plan(args.tests_root, args.package, args.targets, max(at_once * 2, SHARDS), set(args.exclude))
@@ -686,7 +705,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"width": at_once, "shards": shards}, indent=2))
         return 0
     extra = args.extra[1:] if args.extra[:1] == ["--"] else args.extra
-    print(f"{len(shards)} shards, {at_once} at once", flush=True)
+    measured = "free cores not measured" if free is None else f"{free:.1f} of {os.cpu_count()} cores free"
+    print(f"{len(shards)} shards, {at_once} at once ({measured})", flush=True)
     return run(shards, at_once, args.wrapper, extra, args.deadline, args.spill)
 
 

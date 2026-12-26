@@ -542,6 +542,21 @@ class Width(unittest.TestCase):
         self.assertEqual(shards.width(1, 2), 1)
         self.assertEqual(shards.width(10, 64, "2"), 2)
 
+    def test_a_busy_mac_runs_fewer_processes(self) -> None:
+        self.assertEqual(shards.width(28, 256, free=27.0), 7)  # idle: as before
+        self.assertEqual(shards.width(28, 256, free=9.0), 3)
+        self.assertEqual(shards.width(28, 256, free=0.5), 2)  # never one after another
+        self.assertEqual(shards.width(14, 64, free=13.0), 3)  # free cores never raise it
+        self.assertEqual(shards.width(4, 64, free=0.0), 1)
+        self.assertEqual(shards.width(28, 256, "6", free=0.5), 6)
+
+    def test_free_cores_are_read_from_the_second_sample(self) -> None:
+        since_boot = "CPU usage: 10.0% user, 10.0% sys, 80.0% idle \n"
+        now = "CPU usage: 55.1% user, 19.9% sys, 25.0% idle \n"
+        self.assertEqual(shards.free_cores(28, f"Processes: 900 total\n{since_boot}\n{now}"), 7.0)
+        self.assertIsNone(shards.free_cores(28, since_boot))
+        self.assertIsNone(shards.free_cores(28, ""))
+
 
 class Route(unittest.TestCase):
     def test_a_change_to_either_script_runs_every_swift_target(self) -> None:
