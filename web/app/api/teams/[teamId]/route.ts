@@ -10,7 +10,7 @@ const ROUTE = "/api/teams/[teamId]";
 
 export async function GET(request: Request, context: RouteContext): Promise<Response> {
   const { teamId } = await context.params;
-  return withTeamAccessRoute(request, ROUTE, teamId, {}, async (access) => teamJson(await loadTeamDetail(access)));
+  return withTeamAccessRoute(request, ROUTE, teamId, { view: true }, async (access) => teamJson(await loadTeamDetail(access)));
 }
 
 export async function PATCH(request: Request, context: RouteContext): Promise<Response> {

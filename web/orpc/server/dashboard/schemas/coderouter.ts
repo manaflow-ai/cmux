@@ -90,6 +90,7 @@ export const coderouterResponseSchema = z.object({
     personal: z.boolean(),
   }),
   transferTeams: z.array(z.object({ id: z.string(), name: z.string() })).readonly(),
+  accountTabs: z.array(z.object({ id: z.string(), name: z.string() })).readonly(),
   viewerUserId: z.string(),
   metrics: metricsSchema,
   machineUsage: z.discriminatedUnion("kind", [

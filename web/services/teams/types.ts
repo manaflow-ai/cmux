@@ -67,6 +67,8 @@ export type TeamDetail = {
     readonly id: string;
     readonly displayName: string;
     readonly profileImageUrl: string | null;
+    /** The team behind the viewer's personal Cloud account, shown only for its running plan: nobody leaves it. */
+    readonly personalCloud?: true;
   };
   readonly viewer: {
     readonly userId: string;

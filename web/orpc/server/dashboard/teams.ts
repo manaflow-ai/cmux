@@ -64,7 +64,7 @@ const create = teamUser
 
 const detail = teamUser
   .input(teamInput)
-  .use(teamAccess(), (input) => input)
+  .use(teamAccess({ view: true }), (input) => input)
   .output(teamDetailSchema)
   .handler(({ context }) => loadTeamDetail(context.team));
 
