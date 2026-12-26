@@ -10,7 +10,7 @@
 //! - A group an earlier run made is reused while it exists, so a merge after
 //!   a downgrade puts new workspaces into the same group.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -283,6 +283,7 @@ pub fn plan(
     let mut plan = Plan::default();
     let mut seen = BTreeSet::new();
     let mut needed: Vec<&str> = Vec::new();
+    let mut needed_set: HashSet<&str> = HashSet::new();
     let mut by_id: HashMap<&str, &Group> = HashMap::new();
     for group in snapshot.windows.iter().flat_map(|window| window.groups.iter()) {
         by_id.entry(group.id.as_str()).or_insert(group);
@@ -321,7 +322,7 @@ pub fn plan(
             coming.push(workspace.clone());
             if let Some(group) = workspace.group_id.as_deref()
                 && by_id.contains_key(group)
-                && !needed.contains(&group)
+                && needed_set.insert(group)
             {
                 needed.push(group);
             }
@@ -329,7 +330,7 @@ pub fn plan(
         // A pinned group comes over even with no member in this run, once.
         for group in &window.groups {
             let made_before = ledger.is_some_and(|ledger| ledger.groups.contains_key(&group.id));
-            if group.pinned && !needed.contains(&group.id.as_str()) && !made_before {
+            if group.pinned && !made_before && needed_set.insert(group.id.as_str()) {
                 needed.push(&group.id);
             }
         }
@@ -506,18 +507,58 @@ fn json_len<T: Serialize>(value: &T) -> usize {
     count.0
 }
 
-/// The bytes one byte of a string takes inside a JSON string, as serde_json writes it.
+/// Precomputed escaped byte length for each byte value inside a JSON string.
+const ESCAPED_BYTE_LEN: [u8; 256] = [
+    6, 6, 6, 6, 6, 6, 6, 6, 2, 2, 2, 6, 2, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+#[inline]
 fn escaped_byte_len(byte: u8) -> usize {
-    match byte {
-        b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
-        0x00..=0x1f => 6,
-        _ => 1,
-    }
+    usize::from(ESCAPED_BYTE_LEN.get(usize::from(byte)).copied().unwrap_or(1))
+}
+
+#[inline]
+fn swar_has_zero(word: u64) -> bool {
+    word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0
+}
+
+#[inline]
+fn swar_all_plain_ascii(word: u64) -> bool {
+    // True when every byte is in 0x20..=0x7F and is neither `"` (0x22) nor `\` (0x5C).
+    (word & 0x8080_8080_8080_8080) == 0
+        && (word.wrapping_sub(0x2020_2020_2020_2020) & !word & 0x8080_8080_8080_8080) == 0
+        && !swar_has_zero(word ^ 0x2222_2222_2222_2222)
+        && !swar_has_zero(word ^ 0x5c5c_5c5c_5c5c_5c5c)
 }
 
 /// The bytes `text` takes inside a JSON string, quotes left out.
 fn escaped_len(text: &str) -> usize {
-    text.bytes().map(escaped_byte_len).sum()
+    let bytes = text.as_bytes();
+    let mut total = 0usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let word = u64::from_ne_bytes(arr);
+            if swar_all_plain_ascii(word) {
+                total += 8;
+                continue;
+            }
+        }
+        for &b in chunk {
+            total += escaped_byte_len(b);
+        }
+    }
+    for &b in chunks.remainder() {
+        total += escaped_byte_len(b);
+    }
+    total
 }
 
 /// Each cost's share of `budget`: the smallest costs are met in full and the
@@ -542,19 +583,23 @@ fn fair_shares(costs: &[usize], budget: usize) -> Vec<usize> {
 /// starting on a line of its own when it holds a line break (a cut line's
 /// half could start inside a color sequence); none when nothing fits.
 fn newest(text: &str, budget: usize) -> Option<String> {
-    let mut start = text.len();
+    let bytes = text.as_bytes();
+    let mut start = bytes.len();
     let mut spent = 0usize;
-    for (index, character) in text.char_indices().rev() {
-        let cost = if character.is_ascii() {
-            escaped_byte_len(character as u8)
-        } else {
-            character.len_utf8()
-        };
+    while start > 0 {
+        let prev = start - 1;
+        let b = bytes.get(prev).copied().unwrap_or(0);
+        let cost = escaped_byte_len(b);
         if spent + cost > budget {
             break;
         }
         spent += cost;
-        start = index;
+        start = prev;
+    }
+    // If the budget ran out mid-character, advance to the next UTF-8 boundary so the
+    // partial multi-byte scalar is excluded, matching `char_indices().rev()`.
+    while start < bytes.len() && bytes.get(start).is_some_and(|&b| (b & 0xC0) == 0x80) {
+        start += 1;
     }
     let kept = text.get(start..)?;
     let kept = match kept.find('\n') {

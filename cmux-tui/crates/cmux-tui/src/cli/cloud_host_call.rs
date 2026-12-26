@@ -130,6 +130,9 @@ pub(in crate::cli) fn carry(
             Ok(_) => {}
         }
         let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+        if super::resolve::is_refusal(&value) {
+            return failed(format!("cmux: {}", super::resolve::REFUSED));
+        }
         if value.get("id") != Some(&json!(1)) {
             continue;
         }

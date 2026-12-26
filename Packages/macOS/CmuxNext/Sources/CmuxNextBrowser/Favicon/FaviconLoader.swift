@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import Foundation
 import CmuxNextRemoteFetch
 import ImageIO

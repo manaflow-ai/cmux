@@ -37,6 +37,8 @@
 #
 # Usage: scripts/cmux-next/base-autofix-land.sh REMOTE BRANCH BASE_SHA [SETTINGS_MADE_AT] [ACTIONS_MADE_AT]
 # TOKEN: the push token (unset: the caller's git credentials). RUN_URL: named in a new commit.
+# CMUX_BASE_AUTOFIX_FAILED: a file that gets the name of each repair that failed on a moved tip while the others were
+# made (exit status 3); the job's last step turns red on it. Unset: such a repair ends the run as any other failure.
 # CMUX_BASE_AUTOFIX_REPAIR: the repair, run as `REPAIR REPO` (default: base-autofix-repair.sh).
 # CMUX_BASE_AUTOFIX_PUSH: the push (default: base-autofix-push.sh beside this one).
 # CMUX_BASE_AUTOFIX_AGAIN_DEADLINE: epoch seconds by which a round on a moved tip must be done (unset: no
@@ -321,6 +323,7 @@ none" >/dev/null; then
     : > "$work/held"
     : > "$work/compile_held"
     split_sources "$1" || return 0
+    git diff --name-only "$1" HEAD > "$work/made"
     if [[ -n "$token" ]]; then
       auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
       env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
@@ -349,8 +352,10 @@ none" >/dev/null; then
         # A base that keeps moving is no red: every push to it starts a run (cancel-in-progress: false keeps
         # the newest pending one), and that run repairs these (Leo, 2026-11-20: "Why is lint even stopping
         # stuff instead of just being oops").
+        # Nothing this round made landed, so all of it is left: a marker would start the next run after it.
         echo "$branch kept moving under every push; the run its newest push started repairs it."
-        finish
+        waits+="$(cat "$work/made")"$'\n'
+        hand_off
       fi
       exit "$status"  # not a hold: a rejected push, a conflict, an unreadable history
     fi
@@ -400,7 +405,7 @@ none" >/dev/null; then
       # No red: the run the newest of those pushes started repairs them.
       echo "::warning title=Base autofix::$branch kept moving the inputs of these through $rounds rounds; the next run repairs them:" >&2
       printf '%s' "$again" | sed 's/^/  /' >&2
-      finish
+      hand_off
     fi
     left_s=""
     if [[ -n "$again_deadline" ]]; then
@@ -429,6 +434,13 @@ none" >/dev/null; then
       git checkout --quiet --force --detach "$tip"
       git clean --quiet -fd
       hand_off
+    fi
+    if ((repair_status == 3)); then
+      # Some repairs failed on this tip and the others are made: those land, and the job ends red on the names.
+      if [[ -n "${CMUX_BASE_AUTOFIX_FAILED:-}" ]]; then
+        sed -n 's/^failed: //p' "$work/repair.txt" >> "$CMUX_BASE_AUTOFIX_FAILED"
+        repair_status=0
+      fi
     fi
     if ((repair_status != 0)); then
       echo "::error::making the repair again on ${tip:0:12} failed" >&2
