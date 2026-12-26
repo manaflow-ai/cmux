@@ -20,11 +20,14 @@ final class SyntheticProcessSnapshotReader: CmuxTopProcessReading, Sendable {
         var paths = 0
         var scope = 0
         var identity = 0
+        var identityTables = 0
     }
     struct State {
         var counts = Counts()
         var instant = ContinuousClock.now
         var replacedPID: Int?
+        /// Reused by another process while its scope is being read.
+        var replacedDuringScopeReadPID: Int?
         var missingPID: Int?
         var complete = true
         var hasScope = true
@@ -119,7 +122,11 @@ final class SyntheticProcessSnapshotReader: CmuxTopProcessReading, Sendable {
     }
 
     func scope(for pid: Int, key: CmuxTopProcessScopeCacheKey) -> CmuxTopProcessScope? {
-        guard state.withLock({ $0.counts.scope += 1; return $0.hasScope }) else { return nil }
+        guard state.withLock({
+            $0.counts.scope += 1
+            if $0.replacedDuringScopeReadPID == pid { $0.replacedPID = pid }
+            return $0.hasScope
+        }) else { return nil }
         return CmuxTopProcessSnapshot.cmuxScope(arguments: ["agent", "--session", "fixture-\(pid)"], environment: [
             "CMUX_WORKSPACE_ID": workspaces[pid % 125].uuidString,
             "CMUX_SURFACE_ID": surfaces[pid % 427].uuidString
@@ -131,6 +138,11 @@ final class SyntheticProcessSnapshotReader: CmuxTopProcessReading, Sendable {
             value.counts.identity += 1
             return value.replacedPID != pid && key.startSeconds == 100
         }
+    }
+
+    func identityCheck() -> (_ pid: Int, _ key: CmuxTopProcessScopeCacheKey) -> Bool {
+        let replacedPID = state.withLock { $0.counts.identityTables += 1; return $0.replacedPID }
+        return { pid, key in replacedPID != pid && key.startSeconds == 100 }
     }
 
     /// The synthetic census has no exited processes: a replaced PID is live.
