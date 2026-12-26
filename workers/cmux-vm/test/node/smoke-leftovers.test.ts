@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { clearLeftovers, LEFTOVER_MAX_DELETES, leftovers, madeBySmoke, type Machine } from "../../scripts/smoke-leftovers.ts";
+
+const smokeText = import.meta.glob("../../scripts/smoke.ts", { query: "?raw", import: "default", eager: true });
 
 const now = Date.parse("2026-12-26T02:00:00Z");
 const id = (n: number) => `vm_${String(n).padStart(26, "0")}`;
@@ -61,7 +62,7 @@ describe("service smoke leftovers", () => {
   });
 
   it("runs in the smoke before the service create, which a full team refuses", () => {
-    const smoke = readFileSync(new URL("../../scripts/smoke.ts", import.meta.url), "utf8");
+    const smoke = String(Object.values(smokeText)[0]);
     const cleared = smoke.indexOf("await clearLeftovers(");
     expect(cleared).toBeGreaterThan(0);
     expect(cleared).toBeLessThan(smoke.indexOf("displayName: `smoke chief ${runId}`"));
