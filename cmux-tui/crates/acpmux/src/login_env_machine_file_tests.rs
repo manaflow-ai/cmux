@@ -346,3 +346,11 @@ fn stamp_changes_for_delivery_rotation_and_revocation() {
     std::fs::remove_file(&env).expect("remove machine env");
     assert_eq!(machine_files_stamp_in(dir.path()), None);
 }
+
+/// `DisableAICredentialUpload` knows every provider key the harnesses read.
+#[test]
+fn every_provider_key_is_an_ai_credential_to_the_policy() {
+    for key in super::PROVIDER_KEYS.iter().filter(|key| !key.ends_with("_BASE_URL")) {
+        assert!(cmux_config::managed::credentials::is_ai_credential(key), "{key}");
+    }
+}

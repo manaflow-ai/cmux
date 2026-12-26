@@ -205,13 +205,88 @@ fn a_provider_key_is_not_kept_as_a_secret_and_other_secrets_are() {
         let refused = name == "OPENAI_API_KEY";
         let kept = send("vault-env", "set", json!({"name": name, "value": "s"}));
         assert_eq!(kept["reason"] == code, refused, "{kept}");
-        for list in ["set_secrets", "env_vars"] {
-            let patch = json!({"id": "env_1", "patch": {list: secret(name)}});
-            let saved = send("cloud-environment", "update", patch);
-            assert_eq!(saved["reason"] == code, refused, "{list}: {saved}");
-        }
+        let patch = json!({"id": "env_1", "patch": {"set_secrets": secret(name)}});
+        let saved = send("cloud-environment", "update", patch);
+        assert_eq!(saved["reason"] == code, refused, "{saved}");
         let environment = json!({"environment": {"name": "x", "secrets": secret(name)}});
         let made = send("cloud-environment", "create", environment);
         assert_eq!(made["reason"] == code, refused, "{made}");
     }
+}
+
+/// An environment's plain variables are saved as a whole list: a provider's key that is there
+/// already does not stop another variable from changing, and only a new or changed one is refused.
+#[test]
+fn an_environment_that_holds_a_provider_key_can_still_be_edited() {
+    let dir = unique_temp_dir("managed-environment");
+    fs::create_dir_all(&dir).unwrap();
+    let managed = forced(&dir, &["DisableAICredentialUpload"]);
+    // cmux Cloud's side: every call answers the environment as it is stored.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let key = json!({"name": "OPENAI_API_KEY", "value": "old"});
+    let stored = json!({"id": "env_1", "name": "x", "env_vars": [key, {"name": "A", "value": "1"}]});
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = size.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            std::io::copy(&mut reader.take(length), &mut std::io::sink()).unwrap();
+            let body = stored.to_string();
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let env = [("CMUX_NEXT_MANAGED_PREFS_FILE", managed.to_str().unwrap())];
+    let server = HeadlessServer::start_with_options("managed-environment", None, None, &env);
+    let save = |vars: serde_json::Value| {
+        let request = json!({"id": 1, "cmd": "cloud-environment", "action": "update",
+            "params": {"id": "env_1", "patch": {"env_vars": vars}},
+            "platform_origin": origin, "access_token": "test-token"});
+        let stream = transport::connect(&server.socket).unwrap();
+        writeln!(stream.try_clone_box().unwrap(), "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let code = "policy.credential_upload_disabled";
+    for vars in [json!([key]), json!([key, {"name": "A", "value": "2"}]), json!([])] {
+        let saved = save(vars.clone());
+        assert_eq!(saved["ok"], true, "{vars}: {saved}");
+    }
+    let changed = json!({"name": "OPENAI_API_KEY", "value": "new"});
+    let added = json!({"name": "GOOGLE_API_KEY", "value": "new"});
+    for vars in [json!([changed]), json!([key, added])] {
+        let saved = save(vars.clone());
+        assert_eq!(saved["reason"], code, "{vars}: {saved}");
+    }
+}
+
+#[test]
+fn an_automation_does_not_keep_a_provider_key_as_its_secret() {
+    let dir = unique_temp_dir("managed-automation");
+    fs::create_dir_all(&dir).unwrap();
+    let managed = forced(&dir, &["DisableAICredentialUpload"]);
+    let set = |name: &str| {
+        let params = json!({"automation": "auto_1", "name": name, "value": "s"});
+        let request = json!({"api": "http://127.0.0.1:1", "credential": "test-token",
+            "request": {"op": "automation.secret.set", "params": params, "idempotency_key": "k"}});
+        let mut command = command(&dir, Some(&managed));
+        command.args(["cloud", "automation-relay"]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+        said(&child.wait_with_output().unwrap())
+    };
+    let code = "policy.credential_upload_disabled";
+    let key = set("OPENAI_API_KEY");
+    assert!(key.contains(code), "{key}");
+    let other = set("DATABASE_URL");
+    assert!(!other.contains(code), "{other}");
 }
