@@ -170,15 +170,19 @@ export const guardDecision = (s: {
 
 const SHA = /^[0-9a-f]{40}$/
 
-/** The commit a Worker's health answer names, or undefined. Three tries. */
-const servingCommit = async (url: string, wait: number): Promise<string | undefined> => {
-  for (let i = 0; i < 3; i++) {
+/** The commit a Worker's health answer names, or undefined. Ten tries, about a minute: a few seconds without an answer
+ * stopped a production deploy (job 160518497612). `failed` gets each try's reason. */
+const servingCommit = async (url: string, wait: number, failed: (reason: string) => void): Promise<string | undefined> => {
+  for (let i = 0; i < 10; i++) {
     if (i > 0) await Bun.sleep(wait)
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { "cache-control": "no-cache" } })
       const sha = r.headers.get("x-cmux-commit") ?? ""
       if (r.ok && SHA.test(sha)) return sha
-    } catch {}
+      failed(r.ok ? "the health answer names no commit" : `the health answer is HTTP ${r.status}`)
+    } catch (e) {
+      failed(`no health answer: ${e instanceof Error ? (e as Error & { code?: string }).code ?? e.name : "unknown error"}`)
+    }
   }
   return undefined
 }
@@ -472,13 +476,14 @@ export const main = async (argv: ReadonlyArray<string>, io: IO = defaultIO, serv
     const tries = new Set<string>()
     const failed = (reason: string) => void tries.add(reason)
     let toBranch = await compareCommits(candidate, branch, wait, failed)
-    const serving = await servingCommit(url, wait)
-    let source = ""
+    const health = new Set<string>()
+    const serving = await servingCommit(url, wait, (reason) => void health.add(reason))
+    let source = serving ? "" : ` (${[...health].join("; ")})`
     let relation = serving && toBranch ? await compareCommits(serving, candidate, wait, failed) : undefined
     if (toBranch === undefined || (serving && relation === undefined)) {
       const read = relationsFromGit(branch, candidate, serving, wait, failed)
       if (read) ({ toBranch, relation } = read)
-      source = ` (GitHub's compare did not answer: ${[...tries].join("; ")}${read ? "; history read from git" : ""})`
+      source += ` (GitHub's compare did not answer: ${[...tries].join("; ")}${read ? "; history read from git" : ""})`
     }
     const onBranch = toBranch === undefined ? undefined : toBranch === "ahead" || toBranch === "identical"
     const decision = guardDecision({ candidate, branch, onBranch, serving, relation })
