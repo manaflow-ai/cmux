@@ -16,7 +16,7 @@ what those scripts import or source (the tests checker does that for tests). A p
 Two kinds of push filter are listed, not failed:
   release  a workflow that deploys, releases, publishes or rolls out (its name says so): its push filter picks what
            ships, and a shared CI script edit must not ship a deploy (the same reading workflow_paths_cover_inputs.py
-           gives push-only filters).
+           gives push-only filters). LEFT_OUT names a release workflow whose name does not, script by script.
   self-edit a filter naming only the workflow itself: the push is a smoke run of an edit to the workflow, and the
            workflow's real runs are dispatched or scheduled with their own inputs.
 
@@ -40,6 +40,16 @@ import workflow_paths_cover_inputs as w  # noqa: E402  (GitHub's paths glob and 
 
 
 RELEASE = re.compile(r"deploy|release|publish|rollout|graduate|roll|rebake|repin|shelf|signed")
+# Release workflows whose name does not say so, with the scripts their push filter leaves out on purpose. Any other
+# script they run must still be admitted.
+LEFT_OUT = {
+    # Every push deploys production; the Cloud journey's scripts only test what it serves (cmux run 51865075355).
+    ".github/workflows/cmux-vm.yml": {
+        "scripts/cmux-next/cloud-journey-ci.sh",
+        "scripts/cmux-next/cloud-journey-proof-record.sh",
+        "scripts/cmux-next/cloud-journey.ts",
+    },
+}
 # A workflow whose own fix is in flight in another PR; drop the entry when that PR merges.
 PENDING: dict[str, str] = {}
 
@@ -151,7 +161,7 @@ def _scan_workflow_one(repo: "w.Repo", walker: "w.Walker", workflow: Path) -> tu
     wf_listed: list[dict] = []
     for path, how in sorted(runs.items()):
         if not w.admits(kind, patterns, path):
-            reason = listed_reason(name, patterns)
+            reason = "release" if path in LEFT_OUT.get(name, ()) else listed_reason(name, patterns)
             (wf_listed if reason else wf_gaps).append({"workflow": name, "path": path, "how": how,
                                                        **({"listed": reason} if reason else {})})
     return 1, wf_gaps, wf_listed
