@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import CmuxNextSettings
 import Foundation
 
@@ -22,6 +23,13 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     }
 
     nonisolated struct ChromeStyleItem: Encodable, Equatable, Sendable {
+        /// Match the three first-run previews in AppearanceStep. Classic is available in Settings.
+        static let setupChoices: [Self] = [
+            .init(id: ChromeStyle.flat.rawValue, name: "Flat"),
+            .init(id: ChromeStyle.shell.rawValue, name: "Shell"),
+            .init(id: ChromeStyle.connectedTabSheet.rawValue, name: "Tab sheet"),
+        ]
+
         var id: String
         var name: String
     }

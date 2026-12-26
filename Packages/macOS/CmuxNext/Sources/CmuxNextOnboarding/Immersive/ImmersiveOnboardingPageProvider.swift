@@ -22,7 +22,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
     private let importImages = OnboardingPageImages()
     private let qrCode = ImmersiveOnboardingQRCode()
     private let cachedMemberName = { $0.isEmpty ? "EXPLORER" : $0.uppercased() }(NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines))
-    private let cachedChromeStyles = ChromeStyle.allCases.map { ImmersivePagePayload.ChromeStyleItem(id: $0.rawValue, name: $0 == .flat ? "Flat" : ($0 == .shell ? "Shell" : "Tab sheet")) }
+    private let cachedChromeStyles = ImmersivePagePayload.ChromeStyleItem.setupChoices
     private lazy var cachedLanguages: [ImmersivePagePayload.LanguageItem] = state.appLanguageChoices.map { .init(id: $0.id, name: $0.name) }
     private var spentAgentGesture: TimeInterval?
 

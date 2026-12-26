@@ -9,10 +9,12 @@ public import CoreGraphics
 /// - `flat`: No card, one color, edge to edge; a line only between panes; a hairline on the sidebar's edge.
 /// - `shell`: Quiet recessed outer shell wrapping every side of rounded content cards, with floating pill tabs.
 /// - `connected-tab-sheet`: Quiet recessed outer shell where the active tab connects down into the rounded content card with concave fillets.
+/// - `classic`: Edge to edge with dividers; the sidebar and each pane's tab bar sit one quiet tone darker, and the selected tab opens into its pane.
 public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     case flat
     case shell
     case connectedTabSheet = "connected-tab-sheet"
+    case classic
 
     /// The camel-case name in action ids (`appearance.chromeStyle.<name>`).
     public var actionName: String {
@@ -20,6 +22,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: "flat"
         case .shell: "shell"
         case .connectedTabSheet: "connectedTabSheet"
+        case .classic: "classic"
         }
     }
 
@@ -29,6 +32,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: false
         case .shell: true
         case .connectedTabSheet: true
+        case .classic: false
         }
     }
 
@@ -38,6 +42,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: PaneSeparation.dividers
         case .shell: PaneSeparation.dividers
         case .connectedTabSheet: PaneSeparation.dividers
+        case .classic: PaneSeparation.dividers
         }
     }
 
@@ -47,6 +52,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: true
         case .shell: false
         case .connectedTabSheet: false
+        case .classic: true
         }
     }
 
@@ -56,6 +62,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: SidebarSurface.same
         case .shell: SidebarSurface.same
         case .connectedTabSheet: SidebarSurface.same
+        case .classic: SidebarSurface.same
         }
     }
 
@@ -65,6 +72,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: 0.0
         case .shell: 0.0
         case .connectedTabSheet: 0.0
+        case .classic: 0.0
         }
     }
 
@@ -74,6 +82,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: nil
         case .shell: nil
         case .connectedTabSheet: nil
+        case .classic: nil
         }
     }
 
@@ -83,6 +92,17 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: false
         case .shell: false
         case .connectedTabSheet: false
+        case .classic: false
+        }
+    }
+
+    /// The sidebar and each tab strip take one quiet tone darker than the content, with a hairline under the strip and the selected tab in the content's colour (`ThemeTokens.chromeStripTone`).
+    public var stripTone: Bool {
+        switch self {
+        case .flat: false
+        case .shell: false
+        case .connectedTabSheet: false
+        case .classic: true
         }
     }
 
@@ -92,6 +112,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
         case .flat: nil
         case .shell: nil
         case .connectedTabSheet: nil
+        case .classic: nil
         }
     }
 }
