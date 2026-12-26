@@ -27,25 +27,34 @@
 //! What it misses: a secret with no known shape that is short or has no
 //! digit (an 8-letter password in prose).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind};
 use memchr::{memchr, memrchr};
-use regex::bytes::{Regex, RegexBuilder, RegexSet};
+use regex::bytes::{CaptureLocations, Regex, RegexBuilder, RegexSet};
+use serde::Deserialize;
 
 #[path = "secret_scan_fast.rs"]
 mod fast;
 #[path = "secret_scan_labels.rs"]
 mod labels;
+#[path = "secret_scan_matchers.rs"]
+mod matchers;
 use fast::{
-    BitSet, Stopwords, compile_set, contains_ascii_ci, inside_data, scan_entropy_candidates,
+    BitSet, ExactTrigger, KeywordPrefilter, PrefilterHit, Stopwords, compile_set,
+    contains_ascii_ci, entropy_fast, generic_api_key_windows, inside_data,
+    max_impossible_len_for_gt, scan_entropy_candidates,
 };
 #[cfg(test)]
 use labels::in_mask;
 use labels::labelled_values;
-use serde::Deserialize;
+use matchers::{
+    find_cmux_api_key_headers, find_cmux_assignments, find_cmux_auth_headers, find_cmux_bearers,
+    find_cmux_private_keys, find_cmux_url_credentials, find_data_uris, is_hex_or_uuid,
+    is_placeholder_bytes, sensitive_field_name_fast,
+};
 
 /// One secret: the rule that found it, what it is, and its byte range.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,18 +71,11 @@ static GITLEAKS: cmux_embed::PackedStr =
 static LABELS: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../../acpmux/rules/secrets/labels.toml"));
 
-// Shared by assignment scanning and structured tool-input redaction. The structured
-// form also treats header/bare key names as sensitive without requiring a token shape.
-const ASSIGNMENT_KEY_PATTERN: &str =
-    r"api[_-]?key|secret|token|passw(?:or)?d|credentials?|private[_-]?key|access[_-]?key";
-static SENSITIVE_FIELD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| compile(&format!(r"(?i)(?:{ASSIGNMENT_KEY_PATTERN}|auth|cookie|key|pass)")));
-
 /// Structured field names supply secret context even for short/non-string values.
 /// Callers bounding previews must bound the key before invoking this matcher.
+#[inline]
 pub fn sensitive_field_name(key: &str) -> bool {
-    // Failure to compile a future pattern must redact every field, not leak values.
-    SENSITIVE_FIELD.as_ref().is_none_or(|pattern| pattern.is_match(key.as_bytes()))
+    sensitive_field_name_fast(key.as_bytes())
 }
 
 #[derive(Deserialize, Default)]
@@ -168,17 +170,33 @@ impl Allow {
     }
 }
 
+/// Matcher backend for one rule: either a compiled gitleaks regex or a zero-regex `cmux-*` matcher.
+enum RuleMatcher {
+    Regex(Regex),
+    CmuxPrivateKey,
+    CmuxAuthHeader,
+    CmuxBearer,
+    CmuxApiKeyHeader,
+    CmuxUrlCredentials,
+    CmuxAssignment,
+}
+
 struct Rule {
     id: String,
     label: String,
-    re: Regex,
+    matcher: RuleMatcher,
+    /// Original regex pattern (for guarded exact-case trigger tightening).
+    raw_regex: Option<String>,
     /// The secret's capture group; 0 picks the first non-empty group, else the match.
     group: usize,
     entropy: f64,
+    /// Any secret with `len <= max_impossible_len` can never satisfy `entropy(s) > self.entropy`.
+    max_impossible_len: usize,
     keywords: Vec<String>,
     allow: Vec<Allow>,
     is_assignment: bool,
     is_generic: bool,
+    is_generic_api_key: bool,
 }
 
 /// Bit flags attached to patterns in the unified keyword prefilter automaton.
@@ -194,15 +212,10 @@ struct PrefilterResult {
 struct Rules {
     rules: Vec<Rule>,
     global: Vec<Allow>,
-    /// cmux's own: hex (git SHAs, hashes) and UUIDs are ids, not secrets, as the
-    /// value of a `NAME=value` whose name does not say secret or password
-    /// (`GIT_COMMIT=<sha>`). A rule that names a header or a key keeps them.
-    ids: Option<Allow>,
-    /// Every rule's keywords plus label/data-URI triggers in one ASCII-case-insensitive
-    /// automaton, so a text is scanned once in place without lowercasing or copying.
+    /// Split-Teddy L1-chunked keyword prefilter plus exact-case short triggers.
     /// `None` only if the automaton cannot be built; then every rule is tried (slower, same answer).
-    keyword_search: Option<AhoCorasick>,
-    /// For each pattern of `keyword_search`, the rules whose keyword it is.
+    prefilter: Option<KeywordPrefilter>,
+    /// For each pattern of `prefilter`, the rules whose keyword it is.
     keyword_rules: Vec<Vec<usize>>,
     /// Per-pattern `PAT_FLAG_*` bits (`PAT_FLAG_LABEL`, `PAT_FLAG_DATA_URI`).
     keyword_flags: Vec<u8>,
@@ -211,39 +224,44 @@ struct Rules {
 }
 
 impl Rules {
-    /// Single zero-allocation ASCII-case-insensitive pass over `bytes` that identifies
-    /// candidate rules, whether any credential label word can appear, and whether any
-    /// `data:` URI can appear.
+    /// Single SWAR-lowercased Split-Teddy pass over `bytes` that identifies candidate rules,
+    /// whether any credential label word can appear, and whether any `data:` URI can appear.
     fn prefilter(&self, bytes: &[u8]) -> PrefilterResult {
         let mut active = BitSet::new(self.rules.len());
-        let Some(search) = &self.keyword_search else {
+        let Some(pf) = &self.prefilter else {
             active.set_all(self.rules.len());
             return PrefilterResult { rules: active, has_label: true, has_data_uri: true };
         };
         for &rule in &self.always_on_rules {
             active.insert(rule);
         }
-        let mut seen_pat = BitSet::new(self.keyword_rules.len());
         let mut has_label = false;
         let mut has_data_uri = false;
-        for m in search.find_overlapping_iter(bytes) {
-            let pat = m.pattern().as_usize();
-            if !seen_pat.insert(pat) {
-                continue;
+        pf.scan(bytes, |hit| match hit {
+            PrefilterHit::Keyword(pat) => {
+                let flags = self.keyword_flags.get(pat).copied().unwrap_or(0);
+                if (flags & PAT_FLAG_LABEL) != 0 {
+                    has_label = true;
+                }
+                if (flags & PAT_FLAG_DATA_URI) != 0 {
+                    has_data_uri = true;
+                }
+                for &rule in self.keyword_rules.get(pat).into_iter().flatten() {
+                    active.insert(rule);
+                }
             }
-            let flags = self.keyword_flags.get(pat).copied().unwrap_or(0);
-            if (flags & PAT_FLAG_LABEL) != 0 {
-                has_label = true;
+            PrefilterHit::ExactRule(rule_idx) => {
+                active.insert(rule_idx);
             }
-            if (flags & PAT_FLAG_DATA_URI) != 0 {
-                has_data_uri = true;
-            }
-            for &rule in self.keyword_rules.get(pat).into_iter().flatten() {
-                active.insert(rule);
-            }
-        }
+        });
         PrefilterResult { rules: active, has_label, has_data_uri }
     }
+}
+
+// Thread-local reusable `CaptureLocations` slots indexed by rule order, avoiding per-call heap
+// allocations on matching gitleaks regex rules.
+thread_local! {
+    static CAPTURE_CACHE: RefCell<Vec<Option<CaptureLocations>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A Go RE2 pattern as the `regex` crate reads it: Go takes a `{` that
@@ -293,18 +311,42 @@ fn compile(pattern: &str) -> Option<Regex> {
     RegexBuilder::new(&translate(pattern)).unicode(false).size_limit(1 << 24).build().ok()
 }
 
-fn own(id: &str, label: &str, pattern: &str, group: usize, keywords: &[&str]) -> Option<Rule> {
-    Some(Rule {
+fn own_rule(id: &str, label: &str, matcher: RuleMatcher, keywords: &[&str]) -> Rule {
+    Rule {
         is_assignment: id == "cmux-assignment",
         is_generic: id.starts_with("generic"),
+        is_generic_api_key: false,
         id: id.to_owned(),
         label: label.to_owned(),
-        re: compile(pattern)?,
-        group,
+        matcher,
+        raw_regex: None,
+        group: 0,
         entropy: 0.0,
+        max_impossible_len: 0,
         keywords: keywords.iter().map(|k| k.to_ascii_lowercase()).collect(),
         allow: Vec::new(),
-    })
+    }
+}
+
+/// Checks if a rule's 2-byte case-insensitive keyword can be mathematically tightened to an
+/// exact-case literal guaranteed to appear in every match of the rule's own regex.
+fn tightened_exact_trigger(rule: &Rule, kw: &str, rule_idx: usize) -> Option<ExactTrigger> {
+    let raw = rule.raw_regex.as_deref()?;
+    match (rule.id.as_str(), kw) {
+        ("jwt", "ey") if raw.contains(r"\.ey") && !raw.contains("(?i") => {
+            Some(ExactTrigger { literal: b".ey", rule_idx, word_boundary_before: false })
+        }
+        ("twilio-api-key", "sk") if raw.contains("SK[") && !raw.contains("(?i") => {
+            Some(ExactTrigger { literal: b"SK", rule_idx, word_boundary_before: false })
+        }
+        ("azure-ad-client-secret", "q~") if raw.contains("Q~") && !raw.contains("(?i") => {
+            Some(ExactTrigger { literal: b"Q~", rule_idx, word_boundary_before: false })
+        }
+        ("vault-service-token", "s.") if raw.contains(r"|s\.") && !raw.starts_with("(?i") => {
+            Some(ExactTrigger { literal: b"s.", rule_idx, word_boundary_before: true })
+        }
+        _ => None,
+    }
 }
 
 /// Every branch of `LABEL` contains at least one of these ASCII substrings (case-insensitively).
@@ -322,7 +364,8 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         .iter()
         .filter(|rule| rule.path.is_none())
         .filter_map(|rule| {
-            let re = compile(rule.regex.as_deref()?)?;
+            let raw = rule.regex.as_deref()?;
+            let re = compile(raw)?;
             Some(Rule {
                 label: labels
                     .labels
@@ -331,60 +374,34 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
                     .unwrap_or_else(|| rule.id.replace('-', " ")),
                 is_assignment: rule.id == "cmux-assignment",
                 is_generic: rule.id.starts_with("generic"),
+                is_generic_api_key: rule.id == "generic-api-key",
                 id: rule.id.clone(),
-                re,
+                matcher: RuleMatcher::Regex(re),
+                raw_regex: Some(raw.to_owned()),
                 group: rule.secret_group,
                 entropy: rule.entropy,
+                max_impossible_len: max_impossible_len_for_gt(rule.entropy),
                 keywords: rule.keywords.iter().map(|k| k.to_ascii_lowercase()).collect(),
                 allow: rule.allowlists.iter().filter_map(Allow::of).collect(),
             })
         })
         .collect();
     let generic: Vec<Rule> = rules.extract_if(.., |rule| rule.id.starts_with("generic")).collect();
-    rules.extend(
-        [
-            own(
-            "cmux-private-key",
-            "Private Key",
-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
-            0,
-            &["private key"],
-        ),
-        own(
-            "cmux-auth-header",
-            "auth token",
-            r"(?i)\b(?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+([A-Za-z0-9._~+/-]+=*)",
-            1,
-            &["authorization"],
-        ),
-        own(
-            "cmux-bearer",
-            "auth token",
-            r"(?i)\bbearer\s+([A-Za-z0-9._~+/-]{16,}=*)",
-            1,
-            &["bearer"],
-        ),
-        own(
+    rules.extend([
+        own_rule("cmux-private-key", "Private Key", RuleMatcher::CmuxPrivateKey, &["private key"]),
+        own_rule("cmux-auth-header", "auth token", RuleMatcher::CmuxAuthHeader, &["authorization"]),
+        own_rule("cmux-bearer", "auth token", RuleMatcher::CmuxBearer, &["bearer"]),
+        own_rule(
             "cmux-api-key-header",
             "auth token",
-            r#"(?i)\b(?:x-api-key|api-key|x-auth-token)["']?\s*[:=]\s*["']?([A-Za-z0-9._~+/-]{8,})"#,
-            1,
+            RuleMatcher::CmuxApiKeyHeader,
             &["api-key", "x-auth-token"],
         ),
-        own(
-            "cmux-url-credentials",
-            "credentials",
-            r"\b[a-zA-Z][a-zA-Z0-9+.-]*://([^\s/?#@:]+:[^\s/?#@]+)@",
-            1,
-            &["://"],
-        ),
-        own(
+        own_rule("cmux-url-credentials", "credentials", RuleMatcher::CmuxUrlCredentials, &["://"]),
+        own_rule(
             "cmux-assignment",
             "secret",
-            &format!(
-                r#"(?i)\b[a-z0-9_-]*(?:{ASSIGNMENT_KEY_PATTERN})[a-z0-9_-]*["']?\s*[=:]\s*(?:"([^"\s]{{6,}})"|'([^'\s]{{6,}})'|([^\s"',;]{{6,}}))"#,
-            ),
-            0,
+            RuleMatcher::CmuxAssignment,
             &[
                 "api_key",
                 "api-key",
@@ -402,25 +419,16 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
                 "accesskey",
             ],
         ),
-        ]
-        .into_iter()
-        .flatten(),
-    );
+    ]);
     rules.extend(generic);
     let global: Vec<Allow> = Allow::of(&config.allowlist).into_iter().collect();
-    let ids = Allow::of(&AllowConfig {
-        regexes: vec![
-            r"^[0-9a-fA-F]{7,128}$".into(),
-            r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$".into(),
-        ],
-        ..AllowConfig::default()
-    });
 
     let mut keywords: Vec<String> = Vec::new();
     let mut keyword_index: HashMap<String, usize> = HashMap::new();
     let mut keyword_rules: Vec<Vec<usize>> = Vec::new();
     let mut keyword_flags: Vec<u8> = Vec::new();
     let mut always_on_rules: Vec<usize> = Vec::new();
+    let mut exact_triggers: Vec<ExactTrigger> = Vec::new();
 
     for (index, rule) in rules.iter().enumerate() {
         if rule.keywords.is_empty() {
@@ -428,6 +436,10 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
             continue;
         }
         for keyword in &rule.keywords {
+            if let Some(exact) = tightened_exact_trigger(rule, keyword, index) {
+                exact_triggers.push(exact);
+                continue;
+            }
             let pat = match keyword_index.get(keyword.as_str()) {
                 Some(&idx) => idx,
                 None => {
@@ -465,27 +477,14 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         }
     }
 
-    let keyword_search = AhoCorasickBuilder::new()
-        .ascii_case_insensitive(true)
-        .kind(Some(AhoCorasickKind::DFA))
-        .build(&keywords)
-        .or_else(|_| AhoCorasickBuilder::new().ascii_case_insensitive(true).build(&keywords))
-        .ok();
-    Rules { rules, global, ids, keyword_search, keyword_rules, keyword_flags, always_on_rules }
+    let prefilter = KeywordPrefilter::build(&keywords, exact_triggers);
+    Rules { rules, global, prefilter, keyword_rules, keyword_flags, always_on_rules }
 });
 
-static DATA_URI: LazyLock<Option<Regex>> =
-    LazyLock::new(|| compile(r"data:[A-Za-z]+/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+"));
-
 /// Shannon entropy in bits per byte, as gitleaks measures a secret.
-#[allow(clippy::indexing_slicing, reason = "counts has 256 slots indexed by u8")]
+#[inline]
 fn entropy(s: &[u8]) -> f64 {
-    let mut counts = [0u32; 256];
-    for &b in s {
-        counts[b as usize] += 1;
-    }
-    let n = s.len() as f64;
-    counts.iter().filter(|&&c| c > 0).map(|&c| f64::from(c) / n).map(|p| -p * p.log2()).sum()
+    entropy_fast(s)
 }
 
 /// A placeholder or a reference, not a value: `$TOKEN`, `${TOKEN}`,
@@ -493,25 +492,10 @@ fn entropy(s: &[u8]) -> f64 {
 /// `[Shopify` a later scan reads of `[Shopify private app access token]`),
 /// `process.env.TOKEN`, a `Password:` label. A value that only starts with
 /// `$` or `#` (`$up3rS3cret9`) is still a value.
+#[inline]
 fn is_placeholder(value: &str) -> bool {
-    let v = value.trim_matches(['"', '\'']);
-    v.starts_with('<')
-        || v.starts_with("&lt;")
-        || v.ends_with(':')
-        || v.chars().all(|c| c == '*' || c == 'x' || c == 'X')
-        || PLACEHOLDER.as_ref().is_some_and(|re| re.is_match(v.as_bytes()))
-        || CODE_PATH.as_ref().is_some_and(|re| re.is_match(v.as_bytes()))
+    is_placeholder_bytes(value.as_bytes())
 }
-
-static PLACEHOLDER: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    compile(
-        r"^(?:\$\{\{.*|\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?|#\{[^}]*\}|\[[A-Za-z][A-Za-z .-]*\]?)$",
-    )
-});
-
-/// `process.env.TOKEN`, `config.password`, `os.environ`: a name, not a value.
-static CODE_PATH: LazyLock<Option<Regex>> =
-    LazyLock::new(|| compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\(\))?$"));
 
 /// An assignment's value that can be a secret: not a placeholder, not a
 /// path (`secret_scan::mask`, `/en/docs`), not a call (`compute_secret(x)`),
@@ -521,13 +505,31 @@ static CODE_PATH: LazyLock<Option<Regex>> =
 /// or quoted, but not a type (`password: String`) or the name again
 /// (`passwordLabel: "Password"`).
 fn is_value(value: &[u8], strong: bool, assigned: bool) -> bool {
-    let v = String::from_utf8_lossy(value);
-    let v = v.trim_matches(['"', '\'']);
-    let vb = v.as_bytes();
-    let mixed = vb.iter().any(u8::is_ascii_alphabetic) && vb.iter().any(u8::is_ascii_digit);
+    let mut start = 0usize;
+    let mut end = value.len();
+    while start < end && value.get(start).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
+        start += 1;
+    }
+    while end > start && value.get(end - 1).is_some_and(|&b| matches!(b, b'"' | b'\'')) {
+        end -= 1;
+    }
+    let vb = value.get(start..end).unwrap_or_default();
+    if matches!(vb.first(), Some(b':' | b'/')) || memchr(b'(', vb).is_some() {
+        return false;
+    }
+    let mut has_alpha = false;
+    let mut has_digit = false;
+    for &b in vb {
+        has_alpha |= b.is_ascii_alphabetic();
+        has_digit |= b.is_ascii_digit();
+        if has_alpha && has_digit {
+            break;
+        }
+    }
+    let mixed = has_alpha && has_digit;
     let word =
         strong && assigned && !contains_ascii_ci(vb, b"passw") && !contains_ascii_ci(vb, b"secret");
-    !is_placeholder(v) && !v.starts_with([':', '/']) && !v.contains('(') && (mixed || word)
+    (mixed || word) && !is_placeholder_bytes(vb)
 }
 
 /// An assignment whose name says secret or password (`GITHUB_SECRET=`,
@@ -542,7 +544,7 @@ fn strong_name(whole: &[u8]) -> bool {
 /// signing key") may hold a real key, which is often hex.
 #[allow(
     clippy::indexing_slicing,
-    reason = "end/start/from are bounded by before.len() and buf has capacity 32 >= raw_token.len()"
+    reason = "end/start/from are bounded by before.len() and buf has capacity 16 >= raw_token.len()"
 )]
 fn names_an_id(before: &[u8]) -> bool {
     let end = before.iter().rposition(|b| !b" \t:=\"'`,>|?".contains(b)).map_or(0, |i| i + 1);
@@ -550,7 +552,6 @@ fn names_an_id(before: &[u8]) -> bool {
     let word = |b: &u8| b.is_ascii_alphanumeric() || b"_.-".contains(b);
     let start = name.iter().rposition(|b| !word(b)).map_or(0, |i| i + 1);
     let raw_token = &name[start..];
-    // Longest matched literal below is `idempotency_key` (15 bytes).
     if raw_token.len() > 16 {
         return false;
     }
@@ -561,7 +562,6 @@ fn names_an_id(before: &[u8]) -> bool {
     match &buf[..raw_token.len()] {
         b"cache_key" | b"cachekey" | b"restore_key" | b"restorekey" | b"idempotency_key"
         | b"idempotencykey" | b"etag" | b"commit" | b"commit_sha" | b"commit_id" => true,
-        // A bare key, or the second word of "cache key" and the like.
         b"key" => {
             let prev = name[..start].trim_ascii_end();
             let from = prev.iter().rposition(|b| !b.is_ascii_alphanumeric()).map_or(0, |i| i + 1);
@@ -601,6 +601,102 @@ pub fn scans() -> u64 {
     SCANS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Applies entropy, assignment, allowlist, id, and data-URI filters to one candidate match.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "whole_range and secret_range come from verified matches within text/bytes"
+)]
+#[allow(clippy::too_many_arguments)]
+fn accept_rule_match(
+    rules: &'static Rules,
+    order: usize,
+    rule: &'static Rule,
+    text: &str,
+    bytes: &[u8],
+    data: &[Range<usize>],
+    whole_range: Range<usize>,
+    secret_range: Range<usize>,
+    all: &mut Vec<(usize, Found)>,
+) {
+    let s = &bytes[secret_range.clone()];
+    if rule.entropy > 0.0 && (s.len() <= rule.max_impossible_len || entropy(s) <= rule.entropy) {
+        return;
+    }
+    let assignment = rule.is_assignment;
+    let whole_bytes = &bytes[whole_range.clone()];
+    let name = &whole_bytes[..secret_range.start - whole_range.start];
+    let strong = assignment && strong_name(name);
+    let assigned = name.contains(&b'=') || name.ends_with(b"\"") || name.ends_with(b"'");
+    if assignment && !is_value(s, strong, assigned) {
+        return;
+    }
+    let line_range = line_of(bytes, &secret_range);
+    let line = &bytes[line_range.clone()];
+    if rule.allow.iter().chain(&rules.global).any(|a| a.allows(s, whole_bytes, line)) {
+        return;
+    }
+    let id_name = (assignment && !strong)
+        || (rule.is_generic && names_an_id(&bytes[line_range.start..secret_range.start]));
+    if id_name && is_hex_or_uuid(s) {
+        return;
+    }
+    let range = on_chars(text, secret_range);
+    if inside_data(data, &range) {
+        return;
+    }
+    all.push((order, Found { rule: &rule.id, label: &rule.label, range }));
+}
+
+/// Scans `slice` starting at `start_pos` with `re` using a thread-local `CaptureLocations`.
+fn run_regex_rule_on_slice(
+    rules: &'static Rules,
+    order: usize,
+    rule: &'static Rule,
+    re: &Regex,
+    text: &str,
+    bytes: &[u8],
+    slice: &[u8],
+    start_pos: usize,
+    data: &[Range<usize>],
+    all: &mut Vec<(usize, Found)>,
+) {
+    CAPTURE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.len() <= order {
+            cache.resize_with(order + 1, || None);
+        }
+        let Some(slot) = cache.get_mut(order) else { return };
+        let locs = slot.get_or_insert_with(|| re.capture_locations());
+        let num_groups = re.captures_len();
+        let mut pos = start_pos;
+        while pos <= slice.len() {
+            let Some(whole) = re.captures_read_at(locs, slice, pos) else { break };
+            pos = if whole.end() > pos { whole.end() } else { pos + 1 };
+            let whole_range = whole.range();
+            let secret_range = match rule.group {
+                0 => (1..num_groups)
+                    .find_map(|g| locs.get(g).filter(|(s, e)| s < e).map(|(s, e)| s..e))
+                    .unwrap_or_else(|| whole_range.clone()),
+                g => match locs.get(g) {
+                    Some((s, e)) if s < e => s..e,
+                    _ => continue,
+                },
+            };
+            accept_rule_match(
+                rules,
+                order,
+                rule,
+                text,
+                bytes,
+                data,
+                whole_range,
+                secret_range,
+                all,
+            );
+        }
+    });
+}
+
 /// Every secret in `text`, in order, with overlapping finds merged into one.
 #[allow(
     clippy::indexing_slicing,
@@ -613,66 +709,59 @@ pub fn find(text: &str) -> Vec<Found> {
     let rules = &*RULES;
     let bytes = text.as_bytes();
     let pre = rules.prefilter(bytes);
-    let data: Vec<Range<usize>> = if pre.has_data_uri {
-        DATA_URI
-            .as_ref()
-            .map(|re| re.find_iter(bytes).map(|m| m.range()).collect())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let data: Vec<Range<usize>> = if pre.has_data_uri { find_data_uris(bytes) } else { Vec::new() };
     let mut all: Vec<(usize, Found)> = Vec::new();
     for order in pre.rules.iter_ones() {
         let Some(rule) = rules.rules.get(order) else { continue };
-        if !rule.re.is_match(bytes) {
-            continue;
-        }
-        let mut locs = rule.re.capture_locations();
-        let num_groups = rule.re.captures_len();
-        let mut pos = 0usize;
-        while pos <= bytes.len() {
-            let Some(whole) = rule.re.captures_read_at(&mut locs, bytes, pos) else { break };
-            pos = if whole.end() > pos { whole.end() } else { pos + 1 };
-            let whole_range = whole.range();
-            let secret_range = match rule.group {
-                0 => (1..num_groups)
-                    .find_map(|g| locs.get(g).filter(|(s, e)| s < e).map(|(s, e)| s..e))
-                    .unwrap_or_else(|| whole_range.clone()),
-                g => match locs.get(g) {
-                    Some((s, e)) if s < e => s..e,
-                    _ => continue,
-                },
-            };
-            let s = &bytes[secret_range.clone()];
-            if rule.entropy > 0.0 && entropy(s) <= rule.entropy {
-                continue;
+        match &rule.matcher {
+            RuleMatcher::CmuxPrivateKey => {
+                find_cmux_private_keys(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
             }
-            let assignment = rule.is_assignment;
-            let whole_bytes = &bytes[whole_range.clone()];
-            let name = &whole_bytes[..secret_range.start - whole_range.start];
-            let strong = assignment && strong_name(name);
-            let assigned = name.contains(&b'=') || name.ends_with(b"\"") || name.ends_with(b"'");
-            if assignment && !is_value(s, strong, assigned) {
-                continue;
+            RuleMatcher::CmuxAuthHeader => {
+                find_cmux_auth_headers(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
             }
-            let line_range = line_of(bytes, &secret_range);
-            let line = &bytes[line_range.clone()];
-            if rule.allow.iter().chain(&rules.global).any(|a| a.allows(s, whole_bytes, line)) {
-                continue;
+            RuleMatcher::CmuxBearer => {
+                find_cmux_bearers(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
             }
-            // Only a bare `NAME=value`, or a generic match behind a name that says
-            // it is an id (a cache key, a commit), drops an id: a header's, a
-            // token's or a signing key's hex is its secret.
-            let id_name = (assignment && !strong)
-                || (rule.is_generic && names_an_id(&bytes[line_range.start..secret_range.start]));
-            if id_name && rules.ids.as_ref().is_some_and(|ids| ids.allows(s, whole_bytes, line)) {
-                continue;
+            RuleMatcher::CmuxApiKeyHeader => {
+                find_cmux_api_key_headers(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
             }
-            let range = on_chars(text, secret_range);
-            if inside_data(&data, &range) {
-                continue;
+            RuleMatcher::CmuxUrlCredentials => {
+                find_cmux_url_credentials(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
             }
-            all.push((order, Found { rule: &rule.id, label: &rule.label, range }));
+            RuleMatcher::CmuxAssignment => {
+                find_cmux_assignments(bytes, |w, s| {
+                    accept_rule_match(rules, order, rule, text, bytes, &data, w, s, &mut all);
+                });
+            }
+            RuleMatcher::Regex(re) => {
+                if rule.is_generic_api_key
+                    && let Some(windows) = generic_api_key_windows(bytes)
+                {
+                    for w in windows {
+                        if let Some(slice) = bytes.get(..w.end) {
+                            run_regex_rule_on_slice(
+                                rules, order, rule, re, text, bytes, slice, w.start, &data,
+                                &mut all,
+                            );
+                        }
+                    }
+                } else {
+                    run_regex_rule_on_slice(
+                        rules, order, rule, re, text, bytes, bytes, 0, &data, &mut all,
+                    );
+                }
+            }
         }
     }
     scan_entropy_candidates(bytes, |range| {
@@ -708,6 +797,27 @@ pub fn find(text: &str) -> Vec<Found> {
         }
     }
     merged
+}
+
+/// Appends `text` with every secret replaced by `[its label]` into `out`, returning whether any
+/// secret was masked. Avoids allocating an intermediate `String` in streaming callers.
+pub fn mask_into(text: &str, out: &mut Vec<u8>) -> bool {
+    let found = find(text);
+    if found.is_empty() {
+        out.extend_from_slice(text.as_bytes());
+        return false;
+    }
+    out.reserve(text.len());
+    let mut at = 0;
+    for f in found {
+        out.extend_from_slice(text.get(at..f.range.start).unwrap_or_default().as_bytes());
+        out.push(b'[');
+        out.extend_from_slice(f.label.as_bytes());
+        out.push(b']');
+        at = f.range.end;
+    }
+    out.extend_from_slice(text.get(at..).unwrap_or_default().as_bytes());
+    true
 }
 
 /// `text` with every secret replaced by `[its label]`.

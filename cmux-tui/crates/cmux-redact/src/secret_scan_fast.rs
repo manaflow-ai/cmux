@@ -1,15 +1,24 @@
-//! Zero-allocation primitives used by [`super::secret_scan`]: stack-backed bitsets for rule
-//! prefiltering, compiled allowlist stopwords/regex sets, merged closed-interval queries,
-//! reusable `CaptureLocations` iteration, and lookup tables for high-entropy / label-run scans.
+//! Zero-allocation primitives used by [`super::secret_scan`]: SWAR ASCII lowercasing,
+//! split-Teddy L1-chunked keyword prefiltering, stack-backed bitsets, compiled allowlist
+//! stopwords/regex sets, fast LUT Shannon entropy, merged closed-interval queries,
+//! windowed `generic-api-key` scanning, and lookup tables for high-entropy / label-run scans.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind};
-use memchr::{memchr, memrchr};
-use regex::bytes::{CaptureLocations, Regex, RegexBuilder, RegexSet, RegexSetBuilder};
+use memchr::memchr;
+use regex::bytes::{RegexBuilder, RegexSet, RegexSetBuilder};
+
+use super::matchers::is_ascii_word;
 
 /// Stack bitset word count (512 bits: covers all ~230 rules and ~260 patterns without allocating).
 const BITSET_STACK_WORDS: usize = 8;
+
+/// Chunk size for SWAR lowercasing into L1D-resident stack scratch.
+pub(super) const LOWER_CHUNK_LEN: usize = 4096;
+/// Maximum keyword overlap between consecutive lowercased chunks (longest gitleaks keyword is 34B).
+pub(super) const LOWER_CHUNK_OVERLAP: usize = 48;
 
 /// Small bitset that stays on the stack for <= 512 items and falls back to the heap if ever larger.
 pub(super) enum BitSet {
@@ -91,6 +100,294 @@ impl BitSet {
             WordIter { base: w_idx << 6, word }
         })
     }
+}
+
+/// Safe-Rust 8-byte SWAR ASCII lowercasing (`'A'..='Z'` -> `'a'..='z'`, all other bytes exact).
+/// Runs 8 bytes per loop iteration under `opt-level = "z"` without heap allocation or `unsafe`.
+#[inline]
+pub(super) fn ascii_to_lower_into(src: &[u8], dst: &mut [u8]) {
+    let n = src.len().min(dst.len());
+    let Some(src) = src.get(..n) else { return };
+    let Some(dst) = dst.get_mut(..n) else { return };
+    let (src_chunks, src_rem) = src.as_chunks::<8>();
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<8>();
+    for (s, d) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
+        let v = u64::from_ne_bytes(*s);
+        let hi = v | 0x8080_8080_8080_8080;
+        let ge_a = hi - 0x4141_4141_4141_4141;
+        let gt_z = hi - 0x5B5B_5B5B_5B5B_5B5B;
+        let is_upper = (ge_a & !gt_z & !v) & 0x8080_8080_8080_8080;
+        *d = (v | (is_upper >> 2)).to_ne_bytes();
+    }
+    for (&b, d) in src_rem.iter().zip(dst_rem.iter_mut()) {
+        *d = b.to_ascii_lowercase();
+    }
+}
+
+/// Calls `f(chunk_start, lower_slice)` for each overlapping L1-sized SWAR-lowercased chunk of `bytes`.
+#[inline]
+pub(super) fn for_each_lower_chunk(bytes: &[u8], mut f: impl FnMut(usize, &[u8])) {
+    let len = bytes.len();
+    if len == 0 {
+        return;
+    }
+    let mut buf = [0u8; LOWER_CHUNK_LEN];
+    if len <= LOWER_CHUNK_LEN {
+        ascii_to_lower_into(bytes, &mut buf);
+        if let Some(slice) = buf.get(..len) {
+            f(0, slice);
+        }
+        return;
+    }
+    let step = LOWER_CHUNK_LEN - LOWER_CHUNK_OVERLAP;
+    let mut start = 0usize;
+    while start < len {
+        let end = (start + LOWER_CHUNK_LEN).min(len);
+        let chunk_len = end - start;
+        if let Some(src) = bytes.get(start..end) {
+            ascii_to_lower_into(src, &mut buf);
+            if let Some(slice) = buf.get(..chunk_len) {
+                f(start, slice);
+            }
+        }
+        if end == len {
+            break;
+        }
+        start += step;
+    }
+}
+
+/// One exact-case short trigger separated out of the case-insensitive keyword set so English
+/// prose (`"they"`, `"task"`, `"tests."`) never false-triggers `jwt`, `twilio-api-key`,
+/// `azure-ad-client-secret`, or `vault-service-token`.
+pub(super) struct ExactTrigger {
+    pub(super) literal: &'static [u8],
+    pub(super) rule_idx: usize,
+    /// When `true`, the byte before the match must be start-of-input or non-word (`\b`).
+    pub(super) word_boundary_before: bool,
+}
+
+/// Split-Teddy L1-chunked multi-pattern prefilter:
+/// - Partitions lowercased keywords into `<= 64`-pattern case-sensitive `AhoCorasick` buckets
+///   so every bucket qualifies for `aho-corasick`'s AVX2/NEON Teddy SIMD prefilter.
+/// - Runs `is_match` on SWAR-lowercased 4 KiB L1-resident stack chunks (skipping
+///   `find_overlapping_iter` entirely on clean text).
+/// - Runs one tiny case-sensitive Teddy automaton on raw `bytes` for tightened short triggers.
+pub(super) struct KeywordPrefilter {
+    buckets: Vec<KeywordBucket>,
+    exact_ac: Option<AhoCorasick>,
+    exact_triggers: Vec<ExactTrigger>,
+    total_patterns: usize,
+}
+
+struct KeywordBucket {
+    ac: AhoCorasick,
+    /// Maps bucket-local pattern index -> global keyword pattern index.
+    global_ids: Vec<usize>,
+}
+
+/// Maximum patterns per Teddy bucket so `aho-corasick` always selects SIMD Teddy.
+const TEDDY_BUCKET_MAX: usize = 64;
+
+/// Hit reported by [`KeywordPrefilter::scan`].
+pub(super) enum PrefilterHit {
+    Keyword(usize),
+    ExactRule(usize),
+}
+
+impl KeywordPrefilter {
+    pub(super) fn build(keywords: &[String], exact_triggers: Vec<ExactTrigger>) -> Option<Self> {
+        let mut order: Vec<usize> = (0..keywords.len()).collect();
+        order.sort_by_key(|&idx| (keywords.get(idx).map_or(0, String::len), idx));
+
+        let mut buckets = Vec::with_capacity(order.len().div_ceil(TEDDY_BUCKET_MAX));
+        for chunk in order.chunks(TEDDY_BUCKET_MAX) {
+            let pats: Vec<&str> =
+                chunk.iter().filter_map(|&idx| keywords.get(idx).map(String::as_str)).collect();
+            let ac = AhoCorasickBuilder::new().prefilter(true).build(&pats).ok()?;
+            buckets.push(KeywordBucket { ac, global_ids: chunk.to_vec() });
+        }
+
+        let exact_ac = if exact_triggers.is_empty() {
+            None
+        } else {
+            let pats: Vec<&[u8]> = exact_triggers.iter().map(|t| t.literal).collect();
+            Some(AhoCorasickBuilder::new().prefilter(true).build(&pats).ok()?)
+        };
+
+        Some(Self { buckets, exact_ac, exact_triggers, total_patterns: keywords.len() })
+    }
+
+    /// Scans `bytes`, invoking `on_hit` once per matched lowercase keyword and for each matched
+    /// tightened exact-case rule.
+    pub(super) fn scan(&self, bytes: &[u8], mut on_hit: impl FnMut(PrefilterHit)) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut seen_pat = BitSet::new(self.total_patterns);
+        for_each_lower_chunk(bytes, |_chunk_start, lower| {
+            for bucket in &self.buckets {
+                if !bucket.ac.is_match(lower) {
+                    continue;
+                }
+                for m in bucket.ac.find_overlapping_iter(lower) {
+                    if let Some(&global_id) = bucket.global_ids.get(m.pattern().as_usize())
+                        && seen_pat.insert(global_id)
+                    {
+                        on_hit(PrefilterHit::Keyword(global_id));
+                    }
+                }
+            }
+        });
+        if let Some(exact_ac) = &self.exact_ac
+            && exact_ac.is_match(bytes)
+        {
+            let mut seen_exact = 0u64;
+            for m in exact_ac.find_overlapping_iter(bytes) {
+                let pat = m.pattern().as_usize();
+                let bit = 1u64.checked_shl(pat as u32).unwrap_or(0);
+                if bit != 0 && (seen_exact & bit) != 0 {
+                    continue;
+                }
+                let Some(trigger) = self.exact_triggers.get(pat) else { continue };
+                if trigger.word_boundary_before
+                    && m.start() > 0
+                    && bytes.get(m.start() - 1).is_some_and(|&b| is_ascii_word(b))
+                {
+                    continue;
+                }
+                seen_exact |= bit;
+                on_hit(PrefilterHit::ExactRule(trigger.rule_idx));
+            }
+        }
+    }
+}
+
+/// Precomputed `c * log2(c)` for `c in 0..128` (`0.0` for `0` and `1`), avoiding `libm::log2`
+/// calls in [`entropy_fast`].
+static C_LOG2_C: LazyLock<[f64; 128]> = LazyLock::new(|| {
+    let mut table = [0.0f64; 128];
+    for (c, slot) in table.iter_mut().enumerate().skip(2) {
+        let f = c as f64;
+        *slot = f * f.log2();
+    }
+    table
+});
+
+/// Minimum byte length required to strictly exceed `threshold` Shannon entropy bits/byte:
+/// a slice of length `n` has entropy at most `log2(n)`, so `n <= floor(2^threshold - eps)`
+/// can never satisfy `entropy(s) > threshold`.
+pub(super) fn max_impossible_len_for_gt(threshold: f64) -> usize {
+    if threshold <= 0.0 {
+        return 0;
+    }
+    let bound = (2.0_f64.powf(threshold) - 1e-9).floor();
+    if bound <= 0.0 { 0 } else { bound as usize }
+}
+
+/// Fast Shannon entropy in bits per byte: tracks only distinct bytes seen (skipping empty
+/// buckets out of 256) and uses `H = log2(n) - (1/n) * sum_{c >= 2} c * log2(c)` with a LUT.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "counts has 256 slots indexed by u8; seen has 256 slots and unique <= 256"
+)]
+pub(super) fn entropy_fast(s: &[u8]) -> f64 {
+    let len = s.len();
+    if len <= 1 {
+        return 0.0;
+    }
+    let mut counts = [0u32; 256];
+    let mut seen = [0u8; 256];
+    let mut unique = 0usize;
+    for &b in s {
+        let slot = &mut counts[b as usize];
+        if *slot == 0 {
+            seen[unique] = b;
+            unique += 1;
+        }
+        *slot += 1;
+    }
+    let lut = &*C_LOG2_C;
+    let n = len as f64;
+    let mut sum_c_log2_c = 0.0f64;
+    for &b in &seen[..unique] {
+        let c = counts[b as usize] as usize;
+        if c >= 2 {
+            sum_c_log2_c += match lut.get(c) {
+                Some(&v) => v,
+                None => {
+                    let f = c as f64;
+                    f * f.log2()
+                }
+            };
+        }
+    }
+    (n.log2() - sum_c_log2_c / n).max(0.0)
+}
+
+/// Keywords for gitleaks' `generic-api-key` rule (lowercased for Teddy SIMD search).
+const GENERIC_API_KEY_KWS: &[&str] = &[
+    "access",
+    "api",
+    "auth",
+    "key",
+    "credential",
+    "creds",
+    "passwd",
+    "password",
+    "secret",
+    "token",
+];
+
+static GENERIC_KW_AC: LazyLock<Option<AhoCorasick>> =
+    LazyLock::new(|| AhoCorasickBuilder::new().prefilter(true).build(GENERIC_API_KEY_KWS).ok());
+
+/// Merged windows `(start, end)` in `bytes` where `generic-api-key` can possibly match.
+/// Each keyword occurrence must be followed within 26 bytes by a separator byte (`= > : | ,`)
+/// with at least 10 bytes remaining; window ends extend to the next `\n` (or EOF) so `$` never
+/// spuriously matches early. Returns `None` if the keyword automaton failed to build.
+pub(super) fn generic_api_key_windows(bytes: &[u8]) -> Option<Vec<Range<usize>>> {
+    let ac = GENERIC_KW_AC.as_ref()?;
+    let len = bytes.len();
+    let mut windows: Vec<Range<usize>> = Vec::new();
+    for_each_lower_chunk(bytes, |chunk_start, lower| {
+        if !ac.is_match(lower) {
+            return;
+        }
+        for m in ac.find_overlapping_iter(lower) {
+            if chunk_start > 0 && m.end() <= LOWER_CHUNK_OVERLAP {
+                continue;
+            }
+            let kw_start = chunk_start + m.start();
+            let kw_end = chunk_start + m.end();
+            let sep_limit = (kw_end + 26).min(len);
+            let Some(sep_slice) = bytes.get(kw_end..sep_limit) else { continue };
+            let Some(sep_rel) =
+                sep_slice.iter().position(|&b| matches!(b, b'=' | b'>' | b':' | b'|' | b','))
+            else {
+                continue;
+            };
+            let sep_abs = kw_end + sep_rel;
+            if sep_abs + 10 >= len {
+                continue;
+            }
+            let w_start = kw_start.saturating_sub(50);
+            let min_end = (sep_abs + 160).min(len);
+            let w_end = bytes
+                .get(min_end..)
+                .and_then(|tail| memchr(b'\n', tail))
+                .map_or(len, |off| min_end + off + 1);
+            match windows.last_mut() {
+                Some(last) if w_start <= last.end => {
+                    if w_end > last.end {
+                        last.end = w_end;
+                    }
+                }
+                _ => windows.push(w_start..w_end),
+            }
+        }
+    });
+    Some(windows)
 }
 
 /// Case-insensitive stopword matcher backed by an Aho-Corasick automaton (DFA for large sets such
@@ -246,26 +543,6 @@ pub(super) fn inside_data(data: &[Range<usize>], r: &Range<usize>) -> bool {
     idx > 0 && r.end <= data[idx - 1].end
 }
 
-/// Calls `on_match(group1_start, group1_end)` for every match of `re` in `slice`, reusing the
-/// caller's `CaptureLocations` buffer (zero per-match and zero per-window heap allocations).
-#[inline]
-pub(super) fn for_each_cap1(
-    re: &Regex,
-    locs: &mut CaptureLocations,
-    slice: &[u8],
-    base: usize,
-    mut on_match: impl FnMut(usize, usize),
-) {
-    let mut pos = 0usize;
-    while pos <= slice.len() {
-        let Some(whole) = re.captures_read_at(locs, slice, pos) else { break };
-        if let Some((s, e)) = locs.get(1) {
-            on_match(base + s, base + e);
-        }
-        pos = if whole.end() > pos { whole.end() } else { pos + 1 };
-    }
-}
-
 /// Case-insensitive ASCII substring check without allocating.
 #[inline]
 pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
@@ -273,34 +550,6 @@ pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
         return true;
     }
     haystack.windows(needle_lower.len()).any(|w| w.eq_ignore_ascii_case(needle_lower))
-}
-
-/// Merged line windows around every match of `ac`. Each triggered line is expanded by 1 byte on
-/// each side (to keep adjacent `\n` boundaries intact for `(?:^|[^\w-])` and `(?:[^\w-]|$)`),
-/// and overlapping/touching windows are merged so consecutive triggered lines stay in one slice.
-#[allow(clippy::indexing_slicing, reason = "pos/abs_start/abs_end are bounded by bytes.len()")]
-pub(super) fn line_windows(ac: &AhoCorasick, bytes: &[u8]) -> Vec<Range<usize>> {
-    let mut windows: Vec<Range<usize>> = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(m) = ac.find(&bytes[pos..]) else { break };
-        let abs_start = pos + m.start();
-        let abs_end = pos + m.end();
-        let line_start = memrchr(b'\n', &bytes[..abs_start]).map_or(0, |i| i + 1);
-        let line_end = memchr(b'\n', &bytes[abs_end..]).map_or(bytes.len(), |i| abs_end + i);
-        let w_start = line_start.saturating_sub(1);
-        let w_end = (line_end + 1).min(bytes.len());
-        match windows.last_mut() {
-            Some(last) if w_start <= last.end => {
-                if w_end > last.end {
-                    last.end = w_end;
-                }
-            }
-            _ => windows.push(w_start..w_end),
-        }
-        pos = line_end.saturating_add(1);
-    }
-    windows
 }
 
 /// Stride-32 scan for `[A-Za-z0-9+_-]{32,}=*` runs that hold at least one uppercase letter, one
