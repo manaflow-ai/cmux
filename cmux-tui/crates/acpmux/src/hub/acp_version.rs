@@ -32,7 +32,7 @@ pub(crate) fn offer_v2() -> bool {
 
 /// What a negotiation agreed on.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Negotiated {
+pub struct Negotiated {
     /// The agent's `initialize` result.
     pub result: Value,
     /// The version the agent answered (`None`: it named none, which a v1 start keeps).
@@ -56,7 +56,7 @@ fn answered(result: &Value) -> Option<u64> {
 
 /// Run `initialize` through `call` (one request to the agent each time), offering 2 when
 /// `offer_v2`, with the module's fallback rules.
-pub(crate) async fn negotiate<F, Fut>(
+pub async fn negotiate<F, Fut>(
     params: Value,
     offer_v2: bool,
     mut call: F,
@@ -105,7 +105,3 @@ pub(super) async fn initialize(
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "acp_version_tests.rs"]
 mod tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "acp_registry_live_tests.rs"]
-mod registry_live;
