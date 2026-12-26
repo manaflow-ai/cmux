@@ -1,7 +1,7 @@
 //! Local-first sign-out: Swift `AuthCoordinatorTests` (sign-out),
 //! `AuthCoordinatorSignOutOfflineTests` and the sign-out ownership cases.
 
-mod common;
+use crate::common;
 
 use cmux_auth_coordinator::{
     AuthPhase, Effect, Event, LaunchOptions, Persisted, SIGN_OUT_CLEARED_PHASES, SignInKind,

@@ -244,7 +244,15 @@ public final class AcpmuxPersonLease: AgentDialogLine {
 
     public func call(_ method: String, _ params: [String: Any],
                      through gate: (@Sendable (() -> Void) -> Bool)?) async -> [String: Any]? {
+        await call(method, params, through: gate, goesOnUnproven: false)
+    }
+
+    /// `goesOnUnproven`: a read may continue on a new connection that did not prove the person. Any other call goes
+    /// only where the proof its caller saw (``isPerson``) still holds, so ``isPerson`` answers for the call after it.
+    private func call(_ method: String, _ params: [String: Any], through gate: (@Sendable (() -> Void) -> Bool)?,
+                      goesOnUnproven: Bool) async -> [String: Any]? {
         guard !released else { return nil }
+        let proven = line.isPerson
         let deadline: Duration? = pooled ? callDeadline : nil
         if let result = await line.call(method, params, through: gate, deadline: deadline) {
             reused = false
@@ -261,15 +269,21 @@ public final class AcpmuxPersonLease: AgentDialogLine {
             return nil
         }
         line = fresh
+        guard fresh.isPerson || !proven || goesOnUnproven else { return nil }
         return await fresh.call(method, params, through: nil, deadline: callDeadline)
     }
 
+    /// What is pending, on any connection: a deny needs no person.
+    private func info(of sessionID: String) async -> [String: Any]? {
+        await call("_acpmux/info", ["sessionId": sessionID], through: nil, goesOnUnproven: true)
+    }
+
     func pending(of sessionID: String) async -> [[String: Any]] {
-        (await call("_acpmux/info", ["sessionId": sessionID]))?["pending"] as? [[String: Any]] ?? []
+        (await info(of: sessionID))?["pending"] as? [[String: Any]] ?? []
     }
 
     func ownPending(of sessionID: String, chiefHomeID: String? = nil) async -> [[String: Any]] {
-        guard let info = await call("_acpmux/info", ["sessionId": sessionID]), info["peer"] == nil else { return [] }
+        guard let info = await info(of: sessionID), info["peer"] == nil else { return [] }
         if let chiefHomeID, !AcpmuxPersonLine.isOwnerSubagent(info, session: sessionID, home: chiefHomeID) { return [] }
         return info["pending"] as? [[String: Any]] ?? []
     }

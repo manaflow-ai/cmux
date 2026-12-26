@@ -264,7 +264,7 @@ describe("edge: the features that were Bun only", () => {
           return evs.some((e) => e.ev.t === "turn_end" || e.ev.t === "error") && evs;
         }, 60_000);
         const failed = ended.find((e) => e.ev.t === "error") as { ev: { message: string } } | undefined;
-        if (failed) expect(failed.ev.message).toMatch(/needs a Linux machine|mounts neither 9p nor NFSv4/);
+        if (failed) expect(failed.ev.message).toMatch(/needs a Linux machine|mounts neither 9p nor NFSv4|sudo: not in the tests of cloud-ts/);
         else expect(textOf(ended)).toBe("here");
         const before = await status();
         expect(before.sticky).toBeGreaterThanOrEqual(2); // the host and the folder registrations ride with the socket

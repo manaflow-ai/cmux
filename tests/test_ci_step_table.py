@@ -2356,9 +2356,13 @@ class SetupTest(unittest.TestCase):
         # web-tests-affected (cmux#63314) provisions bun lazily only when affected web tests are picked, so it declares
         # no eager tool dependency and does not force [tools.bun] on PRs that reach no web test.
         pr_tier_tool_steps = {"memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks", "wire-manifest-current", "acpmux-protocol-ir-landing", "wire-files-landing"}  # wire-files-landing: the generated wire files on the change that moves them (#87995, #87048 and #88782 merged without them); acpmux-protocol-ir-landing: the protocol IR check on the PR that moves a JsonSchema type (#77179 merged a stale spec/acpmux-protocol.json); wire-manifest-current: the manifest snapshot tests on the PR that changes a protocol (#81431 merged a stale spec/wire/acpmux.json); #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        # The daemon gate runs these on each base commit (tests/test_ci_daemon_pr_member_steps.py OncePerBaseCommit).
+        gate_repeats = {"cmux-next-acpmux", "cmux-next-tui-core", "cmux-next-tui", "cmux-next-idle-wakeups",
+                        "cmux-next-daemon-tests"}
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
-                self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
+                want = "pr" if step.name in pr_tier_tool_steps else "full" if step.name in gate_repeats else "push"
+                self.assertEqual(step.tier, want, step.name)
         text = (ROOT / ".github/workflows/pr-pipeline.yml").read_text()
         self.assertIn('ci/run run --job linux --tier "$TIER"', text)
         self.assertIn("CI_PR_PIPELINE_TIER", text)
@@ -3400,7 +3404,7 @@ class PipelineTest(unittest.TestCase):
         wants_bun = {"app-platform", "mux", "automation-bench", "cloud-vm-image-lock", "cmux-vm-schema-gate", "cmux-vm-sdk", "iroh-v2-backend", "web-complexity",
                      "web-typecheck", "webviews-typecheck", "web-lint-hook-tests", "diff-sidecar-check", "web-tests-1", "web-tests-2", "web-tests-3",
                      "web-tests-4", "vm-image-pins", "web-production-build", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
-        wants_node = {"ci-artifact-worker", "cloudflare-relay", "cmux-vm-check", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
+        wants_node = {"ci-artifact-worker", "cmux-vm-check", "cmux-vm-schema-gate", "fleet-artifact-cdn-test", "iroh-v2-backend", "page-strings", "web-complexity",
                       "webviews-typecheck", "web-lint-hook-tests", "cmux-vm-cloud", "webviews-checks", "intro-walk-check"}
         self.assertEqual(table.steps["remote-daemon-packaging"].needs, ("go",))
         self.assertEqual(table.steps["web-tests-affected"].needs, ())
@@ -4789,7 +4793,7 @@ exit "$FIRST_CODE"
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertEqual("Flaky on the base" in result.stdout, flaky)
                 self.assertEqual(Path(tmp, "calls").read_text().splitlines(),
-                                 ["run --job linux", "run --job linux --only " + ("lint,tui" if first == mixed else "tui")])
+                                 ["run --job linux --tier push", "run --job linux --tier push --only " + ("lint,tui" if first == mixed else "tui")])
 
     def legs(self) -> list[dict]:
         wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
@@ -5117,42 +5121,9 @@ class IrohV2AndTerminalHangStepMigrationTest(unittest.TestCase):
         self.assertIn("workflow_dispatch", on)
 
 
-class CloudflareRelayAndBash32ParseStepMigrationTest(unittest.TestCase):
-    """cloudflare-relay and bash32-parse run on feat-cmux-next pull requests
+class Bash32ParseStepMigrationTest(unittest.TestCase):
+    """bash32-parse runs on feat-cmux-next pull requests
     through ci/steps.d instead of standalone GitHub Actions PR jobs."""
-
-    def test_cloudflare_relay_routes_at_land_and_ignores_feat_cmux_next_prs(self) -> None:
-        table = ci_steps.load()
-        step = table.steps["cloudflare-relay"]
-        self.assertEqual(step.job, "linux")
-        self.assertEqual(step.tier, "push")
-        self.assertTrue(step.land_gate)
-        self.assertFalse(step.pr_scope)
-        self.assertTrue(step.alone)
-        self.assertEqual(step.needs, ("node", "rust"))
-        self.assertIn("validate_wrangler_config.py", step.run)
-        self.assertIn("cargo test --locked", step.run)
-        self.assertIn("cargo clippy --locked --all-targets -- -D warnings", step.run)
-        self.assertIn("npm audit --audit-level=high", step.run)
-        self.assertIn("wrangler deploy --dry-run", step.run)
-        self.assertIn("check-edge-hashes.sh", step.run)
-        self.assertIn("relay_do_behavior.mjs", step.run)
-        for hit in (
-            "cmux-tui/relays/cloudflare-do/src/lib.rs",
-            "cmux-tui/crates/cmux-remote-protocol/src/lib.rs",
-            ".node-version-22",
-            "scripts/ci/check-edge-hashes.sh",
-            ".github/workflows/cloudflare-relay.yml",
-        ):
-            self.assertIn("cloudflare-relay", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
-            self.assertIn("cloudflare-relay", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
-        self.assertNotIn("cloudflare-relay", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
-
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cloudflare-relay.yml").read_text(encoding="utf-8"))
-        on = wf.get("on", wf.get(True))
-        self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
-        self.assertIn("feat-cmux-next", on["push"].get("branches", []))
-        self.assertIn("workflow_dispatch", on)
 
     def test_bash32_parse_routes_at_land_and_skips_feat_cmux_next_prs(self) -> None:
         table = ci_steps.load()

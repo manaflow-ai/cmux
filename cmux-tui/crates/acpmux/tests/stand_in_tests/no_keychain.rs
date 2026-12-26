@@ -677,7 +677,7 @@ fn remote_chain_log(dir: &Path, dylib: &Path, name: &str, settings: Value) -> St
     let log = dir.join(format!("{name}.log"));
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
-            "a_remote_chain_reads_the_keychain_only_with_the_setting_on",
+            "no_keychain::a_remote_chain_reads_the_keychain_only_with_the_setting_on",
             "--exact",
             "--nocapture",
         ])
