@@ -5,7 +5,8 @@ import CmuxNextHomeEngine
 package import Foundation
 
 @MainActor
-package enum AgentTabPaneSource {
+package struct AgentTabPaneSource {
+    package init() {}
     /// The agent pane page and its acpmux host. Release loads only the
     /// bundled page; the dev server is for Debug and tagged builds
     /// (webviews/src/agent-session/acpmux/README.md). The page never opens a
