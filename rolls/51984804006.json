@@ -24,15 +24,15 @@
   },
   "rolled_back": false,
   "production": {
-    "commit": "4d8717a7a14d8824bd8c1cbc551d6e21b4f653ca",
-    "run": "https://github.com/manaflow-ai/cmux/actions/runs/51985911452",
-    "deploy": "success",
+    "commit": "e7451536b463a8a61ddb50ace27a44fc496380a5",
+    "run": "https://github.com/manaflow-ai/cmux/actions/runs/51988485265",
+    "deploy": "failure",
     "product_smoke": "not-run",
     "boot_image": "",
-    "smoke_done_at": "2026-12-26T18:16:45Z",
+    "smoke_done_at": "2026-12-26T18:25:28Z",
     "green": false,
     "superseded": false,
-    "unjudged": false
+    "unjudged": true
   },
   "rollback": null
 }
