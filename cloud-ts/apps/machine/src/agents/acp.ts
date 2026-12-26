@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { HarnessInfo, SessionOptions, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { type Json, slashCommands } from "./map.ts";
+import { harnessProcess } from "../procs.ts";
 import { type AcpState, applyUpdate, stateFrom, toOptions } from "./options.ts";
 import { type AcpKind, HARNESSES, type Harness, harnessAvailable, harnessCommand } from "./registry.ts";
 import { AcpSession } from "./session.ts";
@@ -32,6 +33,7 @@ export class AcpProcess {
   private pending = new Map<number, Pending>();
   private buf = "";
   readonly proc: ReturnType<typeof Bun.spawn>;
+  private readonly its = harnessProcess();
   onNotify: (method: string, params: Json) => void = () => {};
   onRequest: (method: string, params: Json) => Promise<unknown> = async () => ({});
   onExit: () => void = () => {};
@@ -45,12 +47,15 @@ export class AcpProcess {
       NO_BROWSER: "true",
       NO_OPEN_BROWSER: "1",
       CODEROUTER_NO_BROWSER: "1",
+      ...this.its.env,
     };
     this.proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: childEnv as Record<string, string>, cwd });
+    this.its.started(this.proc.pid);
     void this.read();
     void this.drainStderr();
     void this.proc.exited.then(() => {
       this.exited = true;
+      this.its.ended();
       for (const p of this.pending.values()) p.reject(new Error("agent process exited"));
       this.pending.clear();
       this.onExit();
@@ -139,6 +144,7 @@ export class AcpProcess {
 
   request<T = Json>(method: string, params: Json): Promise<T> {
     if (this.exited) return Promise.reject(new Error("agent process exited"));
+    if (method === "session/prompt") this.its.asked();
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });

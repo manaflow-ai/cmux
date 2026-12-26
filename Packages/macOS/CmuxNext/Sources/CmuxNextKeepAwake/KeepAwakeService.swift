@@ -1,4 +1,3 @@
-public import CmuxNextActions
 public import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
@@ -29,7 +28,7 @@ public final class KeepAwakeService {
     /// (the plan's `recheck_ms`); cancelled when no command is young or counting.
     private let recheck = DemandTimer(owner: "keep-awake.commands")
     /// Called with what holds the Mac awake (the menu bar's Keeping Mac awake line), or nil when nothing does.
-    private var onKeepingAwake: (@MainActor (MenuBarMenuState.KeepingAwake?) -> Void)?
+    private var onKeepingAwake: (@MainActor (KeepAwakeHoldingState?) -> Void)?
 
     public static func defaultWaitForSettings() async {}
 
@@ -40,7 +39,7 @@ public final class KeepAwakeService {
         readSettings: @escaping @MainActor @Sendable () -> KeepAwakeSettings,
         workspaces: @escaping @MainActor @Sendable () -> [Workspace]?,
         readWorkspace: @escaping @MainActor @Sendable (Workspace, _ readCommands: Bool) -> KeepAwakeWorkspaceWork,
-        onKeepingAwake: (@MainActor (MenuBarMenuState.KeepingAwake?) -> Void)? = nil,
+        onKeepingAwake: (@MainActor (KeepAwakeHoldingState?) -> Void)? = nil,
         hasWorkingChat: @escaping @MainActor () -> Bool = { false }
     ) {
         guard observation == nil else { return }
@@ -134,6 +133,6 @@ public final class KeepAwakeService {
         }
         // The menu bar's line: what holds, nil once nothing does.
         onKeepingAwake?(activity == nil ? nil
-            : MenuBarMenuState.KeepingAwake(commands: policy.countedCommands, setting: policy.setting))
+            : KeepAwakeHoldingState(commands: policy.countedCommands, setting: policy.setting))
     }
 }

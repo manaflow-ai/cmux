@@ -1,6 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextAgentActivity
-import CmuxNextHomeEngine
+import CmuxNextHomeModel
 import Foundation
 
 /// Why `agent.openSessionTab` / `agent.openSessionWorkspace` open no tab for the `session` they were
@@ -58,7 +58,7 @@ extension AgentLaneStore {
     /// refuses the latter with its own reason.
     public func tabSession(_ session: String, host: String?, localHost: String?) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
         let session = try localSessionID(session, host: host, localHost: localHost)
-        guard let peer = host, !peer.hasPrefix(ChiefHome.tabHostPrefix), peer != localHost else { return (session, host) }
+        guard let peer = host, !peer.hasPrefix(chiefHomeTabHostPrefix), peer != localHost else { return (session, host) }
         switch lanes.values.peerSession(session, on: peer) {
         case .session(let mirrored): return (mirrored, nil)
         case .unknownSession: throw AgentSessionOpenRefusal.noPeerSession(session, peer)

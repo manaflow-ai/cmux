@@ -107,13 +107,8 @@ public final class RemoteLocalhostService {
         return setting.isEnabled(workspace: id)
     }
 
-    /// `base` with the store and navigation guard for `tab` showing `url`:
-    /// a loopback URL of a remote machine gets the derived store (its
-    /// requests go through the proxy); any other URL of a remote tab keeps
-    /// the profile's store and may not navigate to loopback, so this Mac's
-    /// localhost is never reached silently. Nil when the proxy failed to
-    /// start (the caller shows the failure instead of loading).
-    public func configuration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
+    /// The configuration for ``configuration(for:url:base:)``, the one caller: it has asked for the tab's sign-in callback.
+    func routedConfiguration(for tab: TabModel, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
         // A bound Cloud browser page follows its URL's egress plan. Local-egress pages use
         // the user's local profile, while Cloud-egress pages stay in the isolated derived store.
@@ -176,7 +171,7 @@ public final class RemoteLocalhostService {
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
         if let binding = boundTabs[tab.id] {
-            if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) { return .blank }
+            if !callbackBindingAllows(url, in: tab.id) { return .blank }
             if let machine = binding.machine, machine.hasPrefix(Self.proxyMachinePrefix), proxyMachines[machine] == nil { return .blank }
             if let machine = binding.machine, proxyMachines[machine]?.everyHost == true {
                 return RemoteLocalhostStorePlan.plan(cloudEgress: cloudBrowserEgress(machine: machine), url: url)
@@ -238,12 +233,6 @@ public final class RemoteLocalhostService {
                                     current: @escaping @MainActor () -> Bool, closePending: (@MainActor () -> Void)? = nil) {
         expectPage(page, binding: SignInBinding(machine: machine, callback: .active(port: port, owner: owner, current: current)),
                    close: closePending)
-    }
-
-    package func isSignInApprovalTab(_ key: String) -> Bool { boundTabs[key]?.callback != nil }
-
-    package func allowsSignInCallback(_ url: URL, in key: String) -> Bool {
-        boundTabs[key]?.callback?.allows(url) == true
     }
 
     /// Invalidate the callback before closing its live tab, including one still being adopted.
