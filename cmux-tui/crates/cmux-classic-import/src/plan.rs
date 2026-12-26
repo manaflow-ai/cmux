@@ -327,9 +327,14 @@ pub fn plan(
                 needed.push(group);
             }
         }
-        // A pinned group comes over even with no member in this run, once.
+        // A pinned group comes over even with no member in this run, once. A
+        // cut-off run may have recorded one it never got to make.
         for group in &window.groups {
-            let made_before = ledger.is_some_and(|ledger| ledger.groups.contains_key(&group.id));
+            let made_before = ledger.is_some_and(|ledger| {
+                ledger.groups.get(&group.id).is_some_and(|made| {
+                    ledger.state == State::Completed || live_groups.contains(made)
+                })
+            });
             if group.pinned && !made_before && needed_set.insert(group.id.as_str()) {
                 needed.push(&group.id);
             }

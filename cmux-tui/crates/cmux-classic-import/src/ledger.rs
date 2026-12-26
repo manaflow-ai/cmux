@@ -35,7 +35,7 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
-    /// About to be made; no cmux NEXT workspace yet.
+    /// Being made; its cmux NEXT workspace may exist already.
     Pending,
     /// Its cmux NEXT workspace exists; its layout may be partial.
     Created,
@@ -48,7 +48,8 @@ pub enum Stage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub stage: Stage,
-    /// The cmux NEXT workspace made for it, once created.
+    /// The cmux NEXT workspace made for it. Named before it is made, so a run
+    /// cut off in between leaves none that nobody knows.
     #[serde(rename = "nextWorkspace", default, skip_serializing_if = "Option::is_none")]
     pub next_workspace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
