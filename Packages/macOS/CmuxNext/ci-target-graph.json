@@ -1720,6 +1720,8 @@
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextFilesUITests",
       "targets": [
         "CmuxNextCompat",
+        "CmuxNextDaemon",
+        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextFiles",
         "CmuxNextFilesUI",
