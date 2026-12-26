@@ -4,7 +4,7 @@
 //! reads nothing when the daemon restarts. Held again under the family gate, an MDM off push
 //! waits for each, then cuts it by ending its host, as for a line this daemon sent.
 
-use super::full_access_bound::{FAMILY_WRITE_BUDGET, FamilyHold};
+use super::full_access_bound::{FAMILY_WRITE_BUDGET, FamilyHold, FullAccessEnd};
 use super::hosts::OpenWork;
 use super::*;
 use crate::agent_host;
@@ -47,23 +47,50 @@ impl Hub {
     /// that reads nothing, with no fence in this daemon. Each one its log names and does not
     /// prove written (`OpenWork::unwritten`) is held again under the family gate, so an off
     /// push waits for it and then ends its host (`link::adopt_receipt`). `told`: the log names
-    /// them (protocol 3, replay complete, every note read); otherwise none can be ruled out
-    /// (fail closed), and one hold settles only with its host (`link::adopt_untold`): an off
+    /// them (protocol 3, replay complete, every note and receipt read); otherwise none can be
+    /// ruled out (fail closed), and one hold settles only with its host (`link::adopt_untold`): an off
     /// push then ends that host, as it ends a protocol-1 host with a family line in flight
     /// (#26176).
-    pub(super) fn hold_unwritten(
+    fn hold_unwritten(
         session: &Session,
         hold: FamilyHold,
         record: &agent_host::HostRecord,
         told: bool,
         work: &OpenWork,
     ) {
-        let fences = if told && !work.receipts_unproven {
+        let fences = if told {
             work.unwritten.iter().map(|&r| agent_host::link::adopt_receipt(record, r)).collect()
         } else {
             vec![agent_host::link::adopt_untold(record)]
         };
         Self::hold_fences(&session.id, hold, fences);
+    }
+
+    /// [`Self::hold_unwritten`]; while an off is kept and not carried out
+    /// (`full_access_off_unfinished`), a host that may still have such a line is ended instead: no
+    /// push has to come for it. True when it was: its open turn is then settled as one the restart
+    /// cut. A host that did not end keeps `hold`, which its adoption hands on (`adopt_one`). Once an
+    /// off was carried out, every line since was checked under it, and the host lives on.
+    pub(super) async fn hold_or_end_unwritten(
+        &self,
+        session: &Session,
+        hold: &mut Option<FamilyHold>,
+        record: Option<agent_host::HostRecord>,
+        told: bool,
+        work: &OpenWork,
+    ) -> bool {
+        let Some(record) = record else { return false };
+        let told = told && !work.receipts_unproven;
+        if self.full_access_off_unfinished() && !(told && work.unwritten.is_empty()) {
+            if self.end_managed_full_access(session).await == FullAccessEnd::Ended {
+                hold.take();
+            }
+            return true;
+        }
+        if let Some(hold) = hold.take() {
+            Self::hold_unwritten(session, hold, &record, told, work);
+        }
+        false
     }
 
     /// Hosts of `session` (of every session: `None`) this adoption could not resolve: a record
