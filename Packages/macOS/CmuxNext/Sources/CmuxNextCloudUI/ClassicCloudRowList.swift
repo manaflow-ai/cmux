@@ -1,29 +1,102 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 
-/// A column of one-line rows under a machine (workspaces, ports, terminals, gauges): a title, a quiet detail at its end, a
-/// click and a right-click menu. Rows are kept by id, so an update never takes one from under the pointer.
+/// A column of one-line rows under a machine (workspaces and what they hold, ports, terminals, displays, gauges): a
+/// chevron when it opens, an icon, a title, a quiet detail, a click and a right-click menu. Rows are kept by id, so an
+/// update never takes one from under the pointer.
 final class ClassicCloudRowList: NSStackView {
-    static let rowHeight: CGFloat = 26
+    /// Classic's compact tree: 22 pt rows, 10 pt a level, a 16 pt chevron slot 2 pt before a 16 pt icon slot, 4 pt to the title.
+    static let rowHeight: CGFloat = 22, levelStep: CGFloat = 10, slot: CGFloat = 16, chevronGap: CGFloat = 2, iconGap: CGFloat = 4
 
     nonisolated struct Item: Identifiable, Equatable, Sendable {
         let id, title: String
         var detail = ""
-        /// Where the title starts, from the row's edge.
+        /// Its SF Symbol; empty: none, and the title starts where the icon would.
+        var icon = ""
+        /// Where its icon starts, from the row's edge.
         var indent: CGFloat = 8
         /// Its accessibility identifier; empty: none.
         var identifier = ""
         /// False: a line to read (a gauge, "No ports"), not to press.
         var isPressable = true
+        /// A quiet title: a line to read, or a create row.
+        var isQuiet = false
+        /// Whether its chevron is open; nil: it holds nothing.
+        var isOpen: Bool?
     }
 
-    private struct Row {
-        let button: ClassicCloudPressButton
-        let title, detail: NSTextField
-        let leading: NSLayoutConstraint
+    /// One row: its press target, and its chevron beside it.
+    private final class Row: NSView {
+        let button = ClassicCloudPressButton(label: "")
+        let chevron = ClassicCloudPressButton(label: "")
+        let icon = NSImageView()
+        let title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
+        private lazy var iconLeading = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
+        private lazy var titleLeading = title.leadingAnchor.constraint(equalTo: leadingAnchor)
+
+        init() {
+            super.init(frame: .zero)
+            translatesAutoresizingMaskIntoConstraints = false
+            for label in [title, detail] { label.lineBreakMode = .byTruncatingTail }
+            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            detail.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+            detail.setContentHuggingPriority(.required, for: .horizontal)
+            for view in [icon, title, detail] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                button.addSubview(view)
+            }
+            chevron.imagePosition = .imageOnly
+            addSubview(button)
+            addSubview(chevron)
+            NSLayoutConstraint.activate([
+                heightAnchor.constraint(equalToConstant: ClassicCloudRowList.rowHeight),
+                button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space2),
+                button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space2),
+                button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),
+                iconLeading, icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: ClassicCloudRowList.slot), icon.heightAnchor.constraint(equalToConstant: ClassicCloudRowList.slot),
+                chevron.trailingAnchor.constraint(equalTo: icon.leadingAnchor, constant: -ClassicCloudRowList.chevronGap),
+                chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+                chevron.widthAnchor.constraint(equalToConstant: ClassicCloudRowList.slot), chevron.heightAnchor.constraint(equalToConstant: ClassicCloudRowList.slot),
+                titleLeading, title.centerYAnchor.constraint(equalTo: centerYAnchor),
+                detail.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: Metrics.space2),
+                detail.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -Metrics.space2),
+                detail.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        func show(_ item: Item) {
+            (title.stringValue, detail.stringValue) = (item.title, item.detail)
+            icon.image = item.icon.isEmpty ? nil : .icon(symbol: item.icon, size: 14)
+            iconLeading.constant = item.indent
+            titleLeading.constant = item.indent + (item.icon.isEmpty ? 0 : ClassicCloudRowList.slot + ClassicCloudRowList.iconGap)
+            let name = item.detail.isEmpty ? item.title : "\(item.title), \(item.detail)"
+            button.isEnabled = item.isPressable
+            button.setAccessibilityLabel(name)
+            button.setAccessibilityIdentifier(item.identifier)
+            chevron.isHidden = item.isOpen == nil
+            chevron.image = .icon(symbol: item.isOpen == true ? "chevron.down" : "chevron.right", size: 11)
+            chevron.setAccessibilityLabel(item.title)
+            chevron.setAccessibilityIdentifier(item.isOpen == nil || item.identifier.isEmpty ? "" : item.identifier + ".toggle")
+        }
+
+        func applyColors(_ item: Item) {
+            title.font = Typography.body
+            title.textColor = item.isQuiet ? Palette.textTertiary : Palette.textPrimary
+            detail.font = Typography.caption
+            detail.textColor = Palette.textTertiary
+            icon.contentTintColor = item.isQuiet ? Palette.textTertiary : Palette.textSecondary
+            chevron.contentTintColor = Palette.textTertiary
+        }
     }
 
     var onPress: ((String) -> Void)?
+    /// A press on a row's chevron.
+    var onToggle: ((String) -> Void)?
     var menuFor: ((String) -> NSMenu?)?
     private(set) var items: [Item] = []
     private var rows: [String: Row] = [:]
@@ -44,58 +117,30 @@ final class ClassicCloudRowList: NSStackView {
         guard next != items else { return }
         items = next
         for (id, row) in rows where !next.contains(where: { $0.id == id }) {
-            row.button.removeFromSuperview()
+            row.removeFromSuperview()
             rows[id] = nil
         }
         for (index, item) in next.enumerated() {
             let row = rows[item.id] ?? makeRow(item.id)
-            row.title.stringValue = item.title
-            row.detail.stringValue = item.detail
-            row.leading.constant = item.indent
-            row.button.isEnabled = item.isPressable
-            row.button.setAccessibilityLabel(item.detail.isEmpty ? item.title : "\(item.title), \(item.detail)")
-            row.button.setAccessibilityIdentifier(item.identifier)
-            guard arrangedSubviews.firstIndex(of: row.button) != index else { continue }
-            insertArrangedSubview(row.button, at: index)
-            row.button.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+            row.show(item)
+            guard arrangedSubviews.firstIndex(of: row) != index else { continue }
+            insertArrangedSubview(row, at: index)
+            row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
         applyColors()
     }
 
     private func makeRow(_ id: String) -> Row {
-        let button = ClassicCloudPressButton(label: "")
-        button.onPress = { [weak self] in self?.onPress?(id) }
-        button.menuOnRightClick = { [weak self] in self?.menuFor?(id) }
-        let title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
-        for label in [title, detail] {
-            label.lineBreakMode = .byTruncatingTail
-            label.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(label)
-        }
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        detail.setContentHuggingPriority(.required, for: .horizontal)
-        let leading = title.leadingAnchor.constraint(equalTo: button.leadingAnchor)
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: Self.rowHeight),
-            leading, title.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            detail.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: Metrics.space2),
-            detail.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -Metrics.space2),
-            detail.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-        ])
-        let row = Row(button: button, title: title, detail: detail, leading: leading)
+        let row = Row()
+        row.button.onPress = { [weak self] in self?.onPress?(id) }
+        row.button.menuOnRightClick = { [weak self] in self?.menuFor?(id) }
+        row.chevron.onPress = { [weak self] in self?.onToggle?(id) }
         rows[id] = row
         return row
     }
 
     func applyColors() {
-        performWithTheme {
-            for row in rows.values {
-                row.title.font = Typography.body
-                row.title.textColor = Palette.textSecondary
-                row.detail.font = Typography.caption
-                row.detail.textColor = Palette.textTertiary
-            }
-        }
+        performWithTheme { for item in items { rows[item.id]?.applyColors(item) } }
     }
 
     override func viewDidChangeEffectiveAppearance() {

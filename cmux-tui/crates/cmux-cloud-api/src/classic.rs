@@ -29,6 +29,9 @@
 //!   (`args.setting`: `latest` or `image`). Answers `{}`.
 //! - `open_port`: `POST /api/vm/{id}/open-port` (150 s) with `{port}`. Answers `{url, openUrl}`; the
 //!   answer's token is never passed on.
+//! - `new_display`: `POST /api/vm/{id}/exec` (75 s) with classic's own display helper
+//!   ([`super::classic_display`]), keyed by `args.request_id` (a UUID): a repeat of one press answers
+//!   the display the first made. Answers `{created, displays}`, their numbers.
 //! - `pause`: `POST /api/vm/{id}/pause` (60 s). Answers `{}`.
 //! - `rename`: `PATCH /api/vm/{id}` (20 s) with `{displayName}` (`args.name`). Answers `{}`.
 //! - `delete`: `DELETE /api/vm/{id}` (60 s). Answers `{}`.
@@ -55,7 +58,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use super::http::{Body, Http, vm_error};
-use super::{Auth, Failure, optional_text, text};
+use super::{Auth, Failure, classic_display, optional_text, text};
 
 /// The refusal code of an attach this build cannot dial ([`attachable`]).
 pub(crate) const DAEMON_INCOMPATIBLE: &str = "cloud.classic.daemon_incompatible";
@@ -172,6 +175,12 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
                 send(http, Method::POST, &segments, Some(json!({ "port": port })), 150).await?;
             let field = |name: &str| answer.get(name).cloned().unwrap_or(Value::Null);
             Ok(json!({ "url": field("url"), "openUrl": field("openUrl") }))
+        }
+        "new_display" => {
+            let command = classic_display::command(text(args, "request_id")?)?;
+            let body = json!({ "command": command, "timeoutMs": 65_000 });
+            let segments = ["api", "vm", vm_id(args)?, "exec"];
+            classic_display::made(&send(http, Method::POST, &segments, Some(body), 75).await?)
         }
         other => Err(Failure::Transport(format!("classic.vm has no verb {other:?}"))),
     }

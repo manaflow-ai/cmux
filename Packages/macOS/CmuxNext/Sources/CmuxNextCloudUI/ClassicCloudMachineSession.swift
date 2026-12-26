@@ -29,6 +29,10 @@ public final class ClassicCloudMachineSession {
     public let inspection: ClassicCloudMachineInspection
     @ObservationIgnored private var opening: Task<DaemonService, any Error>?
     @ObservationIgnored private var closed = false
+    /// Whether the open in flight may wake a paused machine: true once a person asked for it.
+    @ObservationIgnored private var wakes = false
+    /// The machine sleeps, and nobody asked to wake it.
+    private struct Asleep: Error {}
 
     public init(vm: CloudClassicVMs.VM, vms: CloudClassicVMs, binary: URL, pathsRoot: URL, daemon: DaemonService,
          deviceFingerprint: @escaping @Sendable () async throws -> String, deviceName: String) {
@@ -88,9 +92,18 @@ public final class ClassicCloudMachineSession {
         Task { await link.disconnect() }
     }
 
+    /// Connects a machine that runs, for the pane to list what it holds, as classic did. It never wakes a paused one.
+    func connectIfRunning() async {
+        guard status == "offline", state == .ready else { return }
+        do { _ = try await open(wakes: false) } catch {} // the row says why
+    }
+
     /// All concurrent clicks share one wake, tunnel enrollment and daemon handshake.
-    public func open() async throws -> DaemonService {
+    public func open() async throws -> DaemonService { try await open(wakes: true) }
+
+    private func open(wakes asked: Bool) async throws -> DaemonService {
         guard !closed else { throw CancellationError() }
+        wakes = asked || (opening != nil && wakes)
         if let opening { return try await opening.value }
         status = "connecting"
         // task-owner: the session; removing its account or VM cancels the in-flight open.
@@ -104,6 +117,10 @@ public final class ClassicCloudMachineSession {
                 status = "connected"
                 stage = "ready"
                 return daemon
+            } catch is Asleep {
+                guard !Task.isCancelled else { throw CancellationError() }
+                (status, stage) = ("offline", "paused")
+                throw Asleep()
             } catch {
                 guard !Task.isCancelled else { throw CancellationError() }
                 status = "failed"
@@ -122,7 +139,10 @@ public final class ClassicCloudMachineSession {
                 ClassicCloudStrings.gone)
         }
         try Task.checkCancellation()
-        if vm.stage == "paused" { try await vms.resume(machineID) }
+        if vm.stage == "paused" {
+            guard wakes else { throw Asleep() }
+            try await vms.resume(machineID)
+        }
         let deviceID = try await deviceFingerprint()
         let wireguard = ClassicCloudWireGuardIdentity()
         let fingerprint = wireguard.fingerprint(deviceID: deviceID, machineID: machineID)

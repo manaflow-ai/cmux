@@ -65,6 +65,11 @@ public nonisolated struct ClassicCloudLimits: Decodable, Equatable, Sendable {
         memoryUpgradePlansByMb.map { $0[String(memoryMb)] } ?? memoryUpgradePlanId
     }
 
+    /// "2/10", or "2" on a plan without a limit; nil when Classic did not say.
+    var countText: String? {
+        savedVmCount.map { count in savedVmLimit.map { "\(count)/\($0)" } ?? String(count) }
+    }
+
     /// "2 of 10 machines in use"; nil when Classic did not say.
     var machinesText: String? {
         guard let count = savedVmCount else { return nil }

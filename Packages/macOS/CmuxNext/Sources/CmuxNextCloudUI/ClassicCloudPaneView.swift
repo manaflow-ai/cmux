@@ -15,8 +15,8 @@ public final class ClassicCloudPaneView: NSView {
         var load = Load.loaded
         var machines: [ClassicCloudMachineRow.Machine] = []
         var creates: [ClassicCloudCreateRow.Create] = []
-        /// The plan's machines and shared pool, at the foot of the pane.
-        var usage = ""
+        /// The header's count of machines, "2/10", and what its tooltip adds: the plan's machines and shared pool in use.
+        var count = "", usage = ""
     }
 
     /// The list's column: rows start at the top.
@@ -27,13 +27,18 @@ public final class ClassicCloudPaneView: NSView {
     private var folded: Set<String> = []
     private var rows: [String: ClassicCloudMachineRow] = [:]
     private var createRows: [String: ClassicCloudCreateRow] = [:]
-    /// The open tab under each machine.
+    /// The open tab under each machine, and the workspaces whose tabs are listed.
     private let tabs = Tabs()
 
-    @Observable fileprivate final class Tabs { var open: [String: ClassicCloudDetailsView.Tab] = [:] }
+    @Observable fileprivate final class Tabs {
+        var open: [String: ClassicCloudDetailsView.Tab] = [:]
+        var workspaces: Set<String> = []
+    }
     private var watch: Task<Void, Never>?
 
-    private let titleLabel = NSTextField(labelWithString: ClassicCloudStrings.title)
+    private let titleIcon = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: ClassicCloudStrings.cloudMachines)
+    private let countLabel = NSTextField(labelWithString: "")
     private let headerSpinner = StatusIndicatorView.spinner()
     private let refreshButton = ClassicCloudPressButton(label: ClassicCloudStrings.refresh, image: .icon(symbol: "arrow.clockwise", size: 14))
     private let newButton = PlusButton(label: ClassicCloudStrings.newMachine)
@@ -44,7 +49,6 @@ public final class ClassicCloudPaneView: NSView {
     private lazy var notice = NSStackView(views: [noticeSpinner, noticeLabel, noticeButton])
     private let column = Column()
     private let scroll = NSScrollView()
-    private let usageLabel = NSTextField(labelWithString: "")
 
     public init(controller: ClassicCloudController) {
         self.controller = controller
@@ -68,10 +72,14 @@ public final class ClassicCloudPaneView: NSView {
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let header = NSStackView(views: [titleLabel, headerSpinner, spacer, refreshButton, newButton])
+        let header = NSStackView(views: [titleIcon, titleLabel, countLabel, headerSpinner, spacer, refreshButton, newButton])
         header.spacing = Metrics.space3
         header.alignment = .centerY
         header.edgeInsets = NSEdgeInsets(top: Metrics.space2, left: Metrics.space5, bottom: Metrics.space2, right: Metrics.space3)
+        titleIcon.image = .icon(symbol: "cloud", size: 14)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        countLabel.setAccessibilityIdentifier("cmux.classicCloud.count")
         separator.wantsLayer = true
 
         notice.orientation = .vertical
@@ -93,11 +101,6 @@ public final class ClassicCloudPaneView: NSView {
         scroll.autohidesScrollers = true
         scroll.documentView = column
 
-        usageLabel.lineBreakMode = .byTruncatingTail
-        usageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        usageLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(usageLabel)
-
         for view in [header, separator, notice, scroll] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -115,10 +118,7 @@ public final class ClassicCloudPaneView: NSView {
             notice.topAnchor.constraint(equalTo: separator.bottomAnchor),
             noticeSpinner.widthAnchor.constraint(equalToConstant: 16), noticeSpinner.heightAnchor.constraint(equalToConstant: 16),
             scroll.topAnchor.constraint(equalTo: notice.bottomAnchor),
-            scroll.bottomAnchor.constraint(equalTo: usageLabel.topAnchor, constant: -Metrics.space2),
-            usageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space5),
-            usageLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space5),
-            usageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Metrics.space3),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             column.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             column.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             column.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
@@ -139,7 +139,7 @@ public final class ClassicCloudPaneView: NSView {
         }
         let shown = inventory.sessions.map(\.machineID), limits = inventory.limits ?? .init(), order = inventory.order
         let machines = inventory.sessions.map { session in
-            var machine = machine(session, tab: tabs.open[session.machineID], name: controller.host.workspaceName)
+            var machine = machine(session, tabs: tabs, name: controller.host.workspaceName)
             machine.limits = limits
             machine.isPinned = order.pinned.contains(machine.id)
             machine.moves = (order.canMove(machine.id, by: -1, in: shown), order.canMove(machine.id, by: 1, in: shown))
@@ -147,21 +147,33 @@ public final class ClassicCloudPaneView: NSView {
         }
         return Content(isEntitled: inventory.isClassicEntitled, load: load, machines: machines,
                        creates: inventory.creates.map { .init(id: $0.id, name: $0.request.title, failure: $0.failure) },
+                       count: limits.countText ?? (machines.isEmpty ? "" : String(machines.count)),
                        usage: [limits.machinesText, limits.poolText].compactMap(\.self).joined(separator: " · "))
     }
 
-    private static func machine(_ session: ClassicCloudMachineSession, tab: ClassicCloudDetailsView.Tab?, name: (WorkspaceModel) -> String) -> ClassicCloudMachineRow.Machine {
+    private static func machine(_ session: ClassicCloudMachineSession, tabs: Tabs, name: (WorkspaceModel) -> String) -> ClassicCloudMachineRow.Machine {
+        let tab = tabs.open[session.machineID]
         let state = session.state, workspaces = state == .connected ? ClassicCloudController.workspaces(of: session) : []
-        var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { .init(id: $0.id, name: name($0)) })
+        var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { workspace in
+            .init(id: workspace.id, name: name(workspace), tabs: Self.tabs(of: workspace), isOpen: tabs.workspaces.contains(workspace.id))
+        })
         machine.details = session.details
         guard state == .connected else { return machine }
         let inspection = session.inspection
-        machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: workspaces.flatMap { workspace in
-            workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty }.map {
-                .init(id: $0.id, name: $0.displayTitle.isEmpty ? ClassicCloudStrings.terminal : $0.displayTitle, workspace: name(workspace))
-            }
-        }, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
+        // The machine's own desktop is there to open even before it serves.
+        let displays = session.details.isDesktop ? Set(inspection.displays + [1]).sorted() : inspection.displays
+        machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: machine.workspaces.flatMap { workspace in
+            workspace.tabs.filter { !$0.isBrowser }.map { .init(id: $0.id, name: $0.name, workspace: workspace.name) }
+        }, displays: displays, isStartingDisplay: inspection.isStartingDisplay, gauges: tab == .resources ? ClassicCloudController.gauges(inspection.stats, size: session.details.size) : [], gaugesPhase: inspection.statsPhase)
         return machine
+    }
+
+    /// The terminals and browsers of `workspace`, in order.
+    private static func tabs(of workspace: WorkspaceModel) -> [ClassicCloudMachineRow.Machine.Workspace.Tab] {
+        workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty || $0.kind == .browser }.map {
+            let isBrowser = $0.kind == .browser
+            return .init(id: $0.id, name: $0.displayTitle.isEmpty ? isBrowser ? ClassicCloudStrings.browser : ClassicCloudStrings.terminal : $0.displayTitle, isBrowser: isBrowser)
+        }
     }
 
     private func follow() {
@@ -212,8 +224,12 @@ public final class ClassicCloudPaneView: NSView {
             row.update(machine, isFolded: folded.contains(machine.id))
             // A machine that just connected says what it serves without being asked.
             if machine.state == .connected, machine.tabs.portsPhase == .idle { read(.ports, of: machine.id) }
+            // A running machine lists its workspaces without being opened first; a paused one stays asleep.
+            if machine.state == .ready, let session = controller.inventory.sessions[key: machine.id] { run { await session.connectIfRunning() } }
         }
-        usageLabel.stringValue = next.isEntitled ? next.usage : ""
+        countLabel.stringValue = next.isEntitled ? next.count : ""
+        countLabel.themedToolTip = next.isEntitled && !next.usage.isEmpty ? next.usage : nil
+        countLabel.setAccessibilityLabel(countLabel.themedToolTip)
         applyColors()
     }
 
@@ -277,6 +293,8 @@ public final class ClassicCloudPaneView: NSView {
         case .fold:
             if folded.remove(id) == nil { folded.insert(id) }
             render(content)
+        case .toggle(let workspace):
+            if tabs.workspaces.remove(workspace) == nil { tabs.workspaces.insert(workspace) }
         case .tab(let tab):
             tabs.open[id] = tabs.open[id] == tab ? nil : tab
             if tabs.open[id] == tab { read(tab, of: id) }
@@ -288,7 +306,7 @@ public final class ClassicCloudPaneView: NSView {
     private func read(_ tab: ClassicCloudDetailsView.Tab, of id: String) {
         guard let inspection = controller.inventory.sessions[key: id]?.inspection else { return }
         switch tab {
-        case .ports: run { await inspection.readPorts() }
+        case .ports, .displays: run { await inspection.readPorts() }
         case .resources: run { await inspection.readStats() }
         case .terminals: break
         }
@@ -323,8 +341,9 @@ public final class ClassicCloudPaneView: NSView {
             separator.layer?.backgroundColor = Palette.separator.cgColor
             titleLabel.font = Typography.header
             titleLabel.textColor = Palette.textPrimary
-            usageLabel.font = Typography.caption
-            usageLabel.textColor = Palette.textTertiary
+            titleIcon.contentTintColor = Palette.textSecondary
+            countLabel.font = Typography.captionDigits
+            countLabel.textColor = Palette.textTertiary
             refreshButton.contentTintColor = Palette.textSecondary
             noticeLabel.font = Typography.body
             if case .failed = content.load { noticeLabel.textColor = Palette.danger } else { noticeLabel.textColor = Palette.textSecondary }

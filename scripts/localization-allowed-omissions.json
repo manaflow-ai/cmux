@@ -9151,6 +9151,51 @@
       }
     }
   },
+  "cloud.classic.tabDisplays": {
+    "source": "Displays",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Displays"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.display": {
+    "source": "Display %d",
+    "identityLocales": {
+      "de": {
+        "values": [
+          "Display %d"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
+  "cloud.classic.browser": {
+    "source": "Browser",
+    "identityLocales": {
+      "da": {
+        "values": [
+          "Browser"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "de": {
+        "values": [
+          "Browser"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      },
+      "it": {
+        "values": [
+          "Browser"
+        ],
+        "reason": "The word is the same in this language, as in cmux Classic or this app's other catalogs."
+      }
+    }
+  },
   "cloud.classic.tabPorts": {
     "source": "Ports",
     "identityLocales": {

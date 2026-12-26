@@ -16,6 +16,7 @@ import Testing
         let box = try #require(listing.machines.first?.details)
         #expect(box.isDesktop && box.privateAddress == "10.40.0.10" && box.capabilities?.fork == true && box.size?.vcpus == 4)
         #expect(listing.machines.last?.details == .init())
+        #expect(listing.limits?.countText == "2/10")
         #expect(listing.limits?.machinesText == ClassicCloudStrings.machinesInUse(2, of: 10))
         #expect(listing.limits?.poolFits(vcpus: 16, memoryMb: 32768) == true)
         #expect(listing.limits?.poolFits(vcpus: 17, memoryMb: 0) == false)
@@ -109,6 +110,18 @@ import Testing
         LISTEN 0 511 *:5000 *:*
         """
         #expect(ClassicCloudMachineInspection.ports(in: table) == [3000, 4000, 5000])
+    }
+
+    @Test func displaysAreReadFromTheirPagesPorts() {
+        let table = """
+        LISTEN 0 100 [::]:6901 [::]:*
+        LISTEN 0 100 *:6903 *:*
+        LISTEN 0 100 127.0.0.1:5901 0.0.0.0:*
+        LISTEN 0 100 0.0.0.0:3000 0.0.0.0:*
+        """
+        #expect(ClassicCloudMachineInspection.displays(in: table) == [1, 3])
+        #expect(ClassicCloudMachineInspection.ports(in: table) == [3000])
+        #expect(ClassicCloudMachineInspection.port(ofDisplay: 3) == 6903)
     }
 
     @Test func pinnedMachinesComeFirstAndMovesStayAmongTheirKind() {

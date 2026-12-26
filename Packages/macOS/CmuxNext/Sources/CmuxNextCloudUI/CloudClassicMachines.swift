@@ -119,6 +119,13 @@ public nonisolated struct CloudClassicVMs: Sendable {
         return try JSONDecoder().decode(Reply.self, from: await call(["verb": "open_port", "id": id, "port": port], .seconds(160))).openUrl.flatMap(URL.init(string:))
     }
 
+    /// Starts another display on a desktop machine; its number. `request` (a UUID) names one press: a repeat answers the
+    /// display the first made.
+    func newDisplay(_ id: String, request: String) async throws -> Int {
+        struct Reply: Decodable { var created: Int }
+        return try JSONDecoder().decode(Reply.self, from: await call(["verb": "new_display", "id": id, "request_id": request], .seconds(85))).created
+    }
+
     public func attach(_ id: String, deviceFingerprint: String) async throws -> Attach {
         try JSONDecoder().decode(Attach.self, from: await call(["verb": "attach", "id": id, "device_fingerprint": deviceFingerprint], .seconds(30)))
     }

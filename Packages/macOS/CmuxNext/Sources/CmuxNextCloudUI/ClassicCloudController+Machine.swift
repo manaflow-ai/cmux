@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextWakeups
 import Foundation
 
 /// What a machine's row, menu and tabs do in the Cloud v1 pane.
@@ -10,11 +11,15 @@ extension ClassicCloudController {
     func run(_ action: ClassicCloudMachineRow.Action, on id: String) async {
         guard let session = inventory.sessions[key: id] else { return }
         switch action {
-        case .fold, .tab: break // the pane's own
+        case .fold, .tab, .toggle: break // the pane's own
         case .open: await openReporting(id)
         case .newWorkspace: await openReporting(id, create: true)
         case .show(let workspace): show(workspace: workspace, on: id)
         case .showTab(let tab): host.showTab(tab, id)
+        case .newTerminal: await reporting(id) { try await newTerminal(session) }
+        case .newDisplay:
+            await reporting(id) { if let number = try await session.inspection.startDisplay() { try await openDisplay(number, session) } }
+        case .display(let number): await reporting(id) { try await openDisplay(number, session) }
         case .pause: await pause(session)
         case .rename: await rename(session)
         case .delete: await delete(session)
@@ -76,7 +81,31 @@ extension ClassicCloudController {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    /// A new terminal beside the machine's others, in its first workspace; a machine without one gets a workspace.
+    private func newTerminal(_ session: ClassicCloudMachineSession) async throws {
+        let daemon = try await session.open()
+        let panes = Self.workspaces(of: session).lazy.flatMap(\.screens).flatMap(\.panes)
+        guard let pane = panes.first(where: { $0.tabs.contains { $0.kind == .pty } }) ?? panes.first, let connection = daemon.connection else {
+            _ = try await open(session.machineID, create: true)
+            return
+        }
+        let surface = try await connection.newTab(in: pane.handle).surface, store = daemon.store
+        // The tab shows once the machine's tree lists it.
+        await ObservationDeadline(owner: "classic-cloud.new-terminal").until({ store.tab(surface: surface) != nil }, limit: .seconds(10))
+        guard let tab = store.tab(surface: surface) else { return }
+        inventory.lastOpened = session.machineID
+        host.showTab(tab.id, session.machineID)
+    }
+
     // MARK: Desktop and full client
+
+    /// Display `number` in a browser tab. The first is the machine's own desktop, which Classic starts when asked.
+    private func openDisplay(_ number: Int, _ session: ClassicCloudMachineSession) async throws {
+        guard number > 1 else { return try await openDesktop(session) }
+        _ = try await session.open()
+        let local = try await session.inspection.forward(ClassicCloudMachineInspection.port(ofDisplay: number))
+        host.openURL(Self.desktop(page: URL(string: "/vnc.html?path=websockify", relativeTo: local), through: local))
+    }
 
     /// The machine's desktop in a browser tab. Classic starts the desktop and answers its page on the private network; this
     /// Mac reaches it through the machine's link.

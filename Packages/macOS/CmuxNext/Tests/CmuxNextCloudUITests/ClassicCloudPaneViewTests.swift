@@ -15,6 +15,10 @@ import Testing
         views(in: view).filter { !$0.isHiddenOrHasHiddenAncestor }.map { $0.accessibilityIdentifier() }.filter { $0.hasPrefix(prefix) }
     }
 
+    private func press(_ id: String, in view: NSView) {
+        for button in views(in: view) where button.accessibilityIdentifier() == "cmux.classicCloud.\(id)" { (button as? NSButton)?.performClick(nil) }
+    }
+
     private let machines: [ClassicCloudMachineRow.Machine] = [
         .init(id: "a", name: "build box", state: .connected, workspaces: [.init(id: "w1", name: "main"), .init(id: "w2", name: "docs")]),
         .init(id: "b", name: "gpu", state: .paused, workspaces: []),
@@ -79,11 +83,54 @@ import Testing
         #expect(sent == [.openPort(3000), .showTab("t1")])
     }
 
+    /// As in classic: workspaces are closed until their chevron is pressed, and then list their terminals and browsers.
+    @Test func aWorkspaceOpensToWhatItHolds() {
+        var machine = machines[0], sent: [ClassicCloudMachineRow.Action] = []
+        machine.workspaces[0].tabs = [.init(id: "t1", name: "zsh"), .init(id: "t2", name: "docs", isBrowser: true)]
+        let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
+        #expect(shown("cmux.classicCloud.tabRow.", in: row).isEmpty)
+        press("workspace.w1.toggle", in: row)
+        machine.workspaces[0].isOpen = true
+        row.update(machine, isFolded: false)
+        #expect(shown("cmux.classicCloud.tabRow.", in: row) == ["cmux.classicCloud.tabRow.t1", "cmux.classicCloud.tabRow.t2"])
+        press("tabRow.t2", in: row)
+        press("new-workspace.a", in: row)
+        #expect(sent == [.toggle("w1"), .showTab("t2"), .newWorkspace])
+    }
+
+    @Test func aDesktopMachineListsItsDisplays() {
+        var machine = machines[0], sent: [ClassicCloudMachineRow.Action] = []
+        machine.tabs = .init(open: .displays, displays: [1, 2])
+        let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
+        for id in ["display.1", "display.2", "new-display"] { press(id, in: row) }
+        machine.tabs.open = .terminals
+        row.update(machine, isFolded: false)
+        press("new-terminal", in: row)
+        #expect(sent == [.display(1), .display(2), .newDisplay, .newTerminal])
+        // One display starts at a time.
+        machine.tabs.open = .displays
+        machine.tabs.isStartingDisplay = true
+        row.update(machine, isFolded: false)
+        #expect(shown("cmux.classicCloud.new-display", in: row).isEmpty)
+    }
+
+    /// A sleeping machine says so under its name, and that line wakes it; one on its way only says so.
+    @Test func aMachineThatIsNotConnectedSaysWhyItListsNothing() {
+        var machine = machines[1], sent: [ClassicCloudMachineRow.Action] = []
+        let row = ClassicCloudMachineRow(machine: machine) { action, _ in sent.append(action) }
+        press("state.b", in: row)
+        machine.state = .connecting
+        row.update(machine, isFolded: false)
+        press("state.b", in: row)
+        #expect(sent == [.open])
+        #expect(shown("cmux.classicCloud.tab.", in: row).isEmpty)
+    }
+
     @Test func aMachineOnItsWayIsListedAboveTheOthers() {
         let pane = pane()
-        pane.render(.init(machines: machines, creates: [.init(id: "c", name: "new box", failure: nil)], usage: "2 machines"))
+        pane.render(.init(machines: machines, creates: [.init(id: "c", name: "new box", failure: nil)], count: "2/10", usage: "2 machines"))
         #expect(views(in: pane).contains { ($0 as? ClassicCloudCreateRow) != nil })
-        #expect(views(in: pane).contains { ($0 as? NSTextField)?.stringValue == "2 machines" })
+        #expect(views(in: pane).contains { ($0 as? NSTextField)?.stringValue == "2/10" })
         pane.render(.init(machines: machines))
         #expect(!views(in: pane).contains { ($0 as? ClassicCloudCreateRow) != nil })
     }
