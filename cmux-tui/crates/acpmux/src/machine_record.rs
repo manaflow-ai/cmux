@@ -485,6 +485,10 @@ pub(crate) fn record_consent_refusal(surface: &str) -> Result<()> {
 /// circuits (`session_service`), as it is for screen sharing.
 #[cfg(feature = "hub-carrier")]
 pub(crate) fn joined_from_another_device() -> bool {
+    // A development build's join is no consent: its person turns it on there.
+    if authority().is_ok_and(|authority| authority.is_own()) {
+        return false;
+    }
     machine_credential().ok().flatten().is_some_and(|record| {
         !record.revoked && record.joined_by.as_deref() != Some(JOINED_BY_SIGN_IN)
     })

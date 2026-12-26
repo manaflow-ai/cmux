@@ -1,4 +1,8 @@
-//! One consent authority per OS account, independent of daemon tags and env.
+//! One consent authority per OS account, independent of daemon tags and env: NIGHTLY, release, RC,
+//! staging and a standalone acpmux share `~/.acpmux/machine-consent`, so a person's Off holds for
+//! all of them. A development build (`com.cmuxterm.app.debug[.<tag>]`, a tagged staging build)
+//! and a side copy of any app (`.side-`) run beside the person's own app: each keeps an authority of its own, in its build's acpmux home, that starts as
+//! off and never reads or writes the account's ([`own_root`]).
 //!
 //! No released build could create pre-marker cloud enrollments. Every supported
 //! enrollment writes this authority before redeem. Arbitrary branch-only old
@@ -12,6 +16,41 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Authority {
     root: PathBuf,
     legacy: PathBuf,
+    /// A development build's own authority ([`own_root`]): off until the person turns it on there.
+    own: bool,
+}
+
+/// The consent folder of the development build whose daemon keeps its state in `home` (its acpmux
+/// home `~/.acpmux/builds/<key>`, or its Chief's `~/.cmux/chief/<key>[@<account>]/acpmux`); None for
+/// every other home, whose consent is the account's. The home decides, never the environment, so a
+/// process cannot name itself a development build to leave the account's consent.
+pub(crate) fn own_root(account: &Path, home: &Path) -> Option<PathBuf> {
+    use cmux_agent_pane_policy::build_identity::{BuildIdentity, BuildKind, chief_homes_root};
+    let acpmux = crate::config::resolve_supervised_home(account);
+    let below = |base: &Path| match home.strip_prefix(base).ok()?.components().collect::<Vec<_>>()[..]
+    {
+        [std::path::Component::Normal(name)] => name.to_str().map(str::to_owned),
+        _ => None,
+    };
+    let key = below(&acpmux.join("builds"))
+        .or_else(|| below(&crate::config::default_home_in(account).join("builds")))
+        .or_else(|| {
+            let chief = home.parent().filter(|_| home.file_name() == Some("acpmux".as_ref()))?;
+            let name = chief.strip_prefix(chief_homes_root(account)).ok()?.to_str()?;
+            Some(name.split('@').next().unwrap_or(name).to_owned()).filter(|key| !key.contains('/'))
+        })?;
+    // The key is the bundle id, with `--<hash>` or `--<tag>` when that is not enough.
+    let bundle = key.split("--").next().unwrap_or(&key);
+    // A side copy (`scripts/cmux-next/side-instance.sh`: `<app's id>.side-<name>-<hash>`) is under test
+    // beside the app it was copied from, whatever that app is.
+    let side = bundle.starts_with("com.cmuxterm.app.") && bundle.contains(".side-");
+    let own = side
+        || match BuildIdentity::new(Some(bundle), None).kind() {
+            BuildKind::Dev => bundle.starts_with("com.cmuxterm.app."),
+            BuildKind::Staging => bundle != "com.cmuxterm.app.staging",
+            _ => false,
+        };
+    own.then(|| acpmux.join("builds").join(&key).join("machine-consent"))
 }
 
 impl Authority {
@@ -20,17 +59,32 @@ impl Authority {
         let account = crate::config::test_home().to_path_buf();
         #[cfg(not(test))]
         let account = account_home()?;
-        Ok(Self {
-            root: crate::config::resolve_supervised_home(&account).join("machine-consent"),
+        Ok(Self::of(&account, legacy))
+    }
+
+    /// The authority of the daemon that keeps its state in `legacy`, for the OS account `account`.
+    pub(super) fn of(account: &Path, legacy: PathBuf) -> Self {
+        let own = own_root(account, &legacy);
+        Self {
+            own: own.is_some(),
+            root: own.unwrap_or_else(|| {
+                crate::config::resolve_supervised_home(account).join("machine-consent")
+            }),
             legacy,
-        })
+        }
+    }
+
+    /// Whether this is a development build's own authority.
+    #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))]
+    pub(crate) fn is_own(&self) -> bool {
+        self.own
     }
 
     /// The authority kept in `root`, with `legacy` as the daemon's own state: a test's, or a
     /// carrier test's machine (`consent_grant_service.rs`), never the OS account's.
     #[cfg_attr(not(feature = "hub-carrier"), allow(dead_code))] // the carrier tests' gate
     pub(crate) fn at(root: PathBuf, legacy: PathBuf) -> Self {
-        Self { root, legacy }
+        Self { root, legacy, own: false }
     }
 
     /// The directory the authority's files are in.
@@ -119,7 +173,8 @@ impl Authority {
     /// the person's setting here ([`Self::set_here`]).
     pub(super) fn required_only_by_sign_in(&self) -> bool {
         self.validate_namespace().is_ok()
-            && self.marker_by_sign_in()
+            && (self.marker_by_sign_in()
+                || self.own && !exists(&self.root.join("enrolled.json")).unwrap_or(true))
             && !self.set_here()
             && !exists(&self.legacy.join("consent.json")).unwrap_or(true)
     }
@@ -186,7 +241,9 @@ impl Authority {
         if exists(&self.root.join("enrolled.json"))? {
             self.validate_marker()?;
         }
-        Ok(exists(&self.root.join("enrolled.json"))? || exists(&self.root.join("consent.json"))?)
+        Ok(self.own
+            || exists(&self.root.join("enrolled.json"))?
+            || exists(&self.root.join("consent.json"))?)
     }
 
     pub(super) fn consent(&self) -> Consent {
@@ -210,7 +267,17 @@ impl Authority {
             .as_ref()
             .ok()
             .and_then(|_| read_json::<Value>(&self.root.join("refusal.json")));
-        json!({"consentRequired":required.unwrap_or(true),"consent":consent,"lastRefusal":refusal})
+        let mut status = json!({"consentRequired":required.unwrap_or(true),"consent":consent,"lastRefusal":refusal});
+        // Never set reads as on for the person's own machines (`machine_record::joined_consent_allows`);
+        // a development build starts as off for them too.
+        if self.own {
+            for surface in ["controlLocal", "screenLocal"] {
+                if status["consent"][surface].is_null() {
+                    status["consent"][surface] = Value::Bool(false);
+                }
+            }
+        }
+        status
     }
 
     pub(super) fn set(&self, surface: &str, granted: bool) -> Result<Consent> {

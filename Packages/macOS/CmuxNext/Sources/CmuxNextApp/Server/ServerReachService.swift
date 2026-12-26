@@ -356,10 +356,10 @@ final class ServerReachService {
     /// socket, when one exists (a stat; nothing is read). A run under PR capture
     /// (`MacName.captureOverride`) is never the placed server and reads none of
     /// this Mac's names: its slot is not the server a pairing named.
-    static func thisMac(captureOverride: String? = MacName.captureOverride) -> ServerReachPlan.LocalServer? {
-        guard captureOverride == nil else { return nil }
+    static func thisMac(captureOverride: String? = MacName.captureOverride, build: BuildIdentity = BuildStatePaths.current.build, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> ServerReachPlan.LocalServer? {
+        guard captureOverride == nil, !build.keepsOwnConsent else { return nil } // a DEV build never opens the shipped builds' brain
         let socket = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cmux/brains/chief/daemon/cmux.sock").path
-        guard FileManager.default.fileExists(atPath: socket) else { return nil }
+        guard exists(socket) else { return nil }
         var names: [String] = []
         var buffer = [CChar](repeating: 0, count: 256)
         if gethostname(&buffer, buffer.count) == 0 {
