@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: [alone, alone2, together, together2]
+        how: [together, together2, together3, together4, old1, old2, old3, old4]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -29,8 +29,9 @@ jobs:
           HOW: ${{ matrix.how }}
         run: |
           set +e
+          case "$HOW" in together*) cp apt-look/apt-retry.sh scripts/ci/apt-retry.sh ;; esac
           dpkg -l | grep -E "libcurl|zsh |fish " ; apt-cache policy libcurl4t64 libcurl4-openssl-dev | head -20
-          case "$HOW" in together*)
+          case "$HOW" in *)
             (bash scripts/ci/apt-retry.sh -y zsh fish > /tmp/other.log 2>&1; echo "other exit $?" >> /tmp/other.log) & ;;
           esac
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends libcurl4-openssl-dev > /tmp/swift.log 2>&1; echo "swift deps exit $?"
