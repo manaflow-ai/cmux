@@ -36,6 +36,7 @@ const EDGE_RULE: VmEdgeRule = {
   domain: "coderouter.dev",
   headers: { "x-cmux-authorization": "Bearer eyJ.signed.token" },
 };
+const PRIVATE_NETWORK = { id: "vpc-test" };
 
 // A fake Freestyle SDK client: records every create, exec, file write, and
 // delete so the driver's guest-facing behavior can be asserted without a
@@ -170,7 +171,7 @@ describe("Freestyle fork readiness", () => {
 
   test("names the stalled stage without guest log text", async () => {
     const fake = forkClient("cmux fork daemon did not become ready: stage=unbound supervisor=active\ncmux-tui: /home/cmux/private-path refused\n");
-    const error = await providerWith(fake).create({ image: "sh-fork", forked: true }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-fork", forked: true, network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as Error).message).toContain("forked machine daemon did not become ready (stage=unbound supervisor=active)");
     expect((error as Error).message).not.toContain("private-path");
@@ -179,14 +180,14 @@ describe("Freestyle fork readiness", () => {
 
   test("a stage outside the fixed set reads as unknown", async () => {
     const fake = forkClient("cmux fork daemon did not become ready: stage=leaked-token supervisor=active\n");
-    const error = await providerWith(fake).create({ image: "sh-fork", forked: true }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-fork", forked: true, network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect((error as Error).message).toContain("forked machine daemon did not become ready (stage=unknown)");
     expect((error as Error).message).not.toContain("leaked-token");
   });
 
   test("a readiness exec that never answered reads as exec-unavailable and the clone is deleted", async () => {
     const fake = forkClient(new Error("exec transport failed"));
-    const error = await providerWith(fake).create({ image: "sh-fork", forked: true }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-fork", forked: true, network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ProviderError);
     expect((error as Error).message).toContain("forked machine daemon did not become ready (stage=exec-unavailable)");
     expect(fake.deletes).toEqual([VM_ID]);
@@ -194,7 +195,7 @@ describe("Freestyle fork readiness", () => {
 
   test("does not echo an unrecognized guest answer into the error", async () => {
     const fake = forkClient("something else entirely: stage=$(rm -rf /)\n");
-    const error = await providerWith(fake).create({ image: "sh-fork", forked: true }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-fork", forked: true, network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect((error as Error).message).toContain("forked machine daemon did not become ready (stage=unknown)");
     expect((error as Error).message).not.toContain("rm -rf");
   });
@@ -212,7 +213,7 @@ describe("Freestyle fork readiness", () => {
         }),
       },
     } as unknown as Freestyle;
-    const error = await providerWith({ client }).create({ image: "sh-fork", forked: true }).catch((err: unknown) => err);
+    const error = await providerWith({ client }).create({ image: "sh-fork", forked: true, network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect(isProviderCreateCleanupError(error)).toBe(true);
     expect((error as ProviderCreateCleanupError).providerVmId).toBe(VM_ID);
   });
@@ -261,8 +262,8 @@ describe("Freestyle failed create leaves no VM behind", () => {
   }
 
   test.each([
-    { name: "create", run: (provider: FreestyleProvider) => provider.create({ image: "sh-image" }) },
-    { name: "restore", run: (provider: FreestyleProvider) => provider.restore("sh-snapshot") },
+    { name: "create", run: (provider: FreestyleProvider) => provider.create({ image: "sh-image", network: PRIVATE_NETWORK }) },
+    { name: "restore", run: (provider: FreestyleProvider) => provider.restore("sh-snapshot", { network: PRIVATE_NETWORK }) },
   ])("a failed $name deletes the VM Freestyle allocated for it, and only that VM", async ({ run }) => {
     const fake = leakingClient();
     const error = await run(providerWith(fake)).catch((err: unknown) => err);
@@ -277,20 +278,20 @@ describe("Freestyle failed create leaves no VM behind", () => {
 
   test("a leaked VM that cannot be deleted keeps the create's cleanup pending with its id", async () => {
     const fake = leakingClient({ failLeakedDelete: true });
-    const error = await providerWith(fake).create({ image: "sh-image" }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect(isProviderCreateCleanupError(error)).toBe(true);
     expect((error as ProviderCreateCleanupError).providerVmId).toBe(LEAKED_VM_ID);
   });
 
   test("a list answer that ignored the filter deletes only the VM carrying this attempt's tag", async () => {
     const fake = leakingClient({ ignoreListFilter: true });
-    await providerWith(fake).create({ image: "sh-image" }).catch(() => {});
+    await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK }).catch(() => {});
     expect(fake.deletes).toEqual([LEAKED_VM_ID]);
   });
 
   test("a leaked VM already gone counts as cleaned up", async () => {
     const fake = leakingClient({ leakedDeleteNotFound: true });
-    const error = await providerWith(fake).create({ image: "sh-image" }).catch((err: unknown) => err);
+    const error = await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK }).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ProviderError);
     expect(isProviderCreateCleanupError(error)).toBe(false);
   });
@@ -300,7 +301,7 @@ describe("Freestyle failed create leaves no VM behind", () => {
     const logged: unknown[][] = [];
     const original = console.error;
     console.error = (...args: unknown[]) => { logged.push(args); };
-    const error = await providerWith(fake).create({ image: "sh-image" }).catch((err: unknown) => err).finally(() => {
+    const error = await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK }).catch((err: unknown) => err).finally(() => {
       console.error = original;
     });
     // Reported as an operator fault so the attempt can be found by its tag.
@@ -314,8 +315,8 @@ describe("Freestyle failed create leaves no VM behind", () => {
 
   test("every create carries a fresh attempt id", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
-    await providerWith(fake).create({ image: "sh-image" });
-    await providerWith(fake).create({ image: "sh-image" });
+    await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK });
+    await providerWith(fake).create({ image: "sh-image", network: PRIVATE_NETWORK });
     const attempts = (fake.creates as Array<{ metadata: Record<string, string> }>)
       .map((request) => request.metadata[FREESTYLE_CREATE_ATTEMPT_METADATA_KEY]);
     expect(new Set(attempts).size).toBe(2);
@@ -323,6 +324,16 @@ describe("Freestyle failed create leaves no VM behind", () => {
 });
 
 describe("Freestyle platform contract", () => {
+  test.each([undefined, "", " "])("create and restore reject network id %p before provisioning", async (id) => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    const provider = providerWith(fake);
+    const network = id === undefined ? undefined : { id };
+
+    await expect(provider.create({ image: "snapshot", network })).rejects.toBeInstanceOf(ProviderError);
+    await expect(provider.restore("snapshot", { network })).rejects.toBeInstanceOf(ProviderError);
+    expect(fake.creates).toHaveLength(0);
+  });
+
   test("firewall on a private-network machine: outbound only, no inbound at all", () => {
     // The VPC's members-reach-each-other rule is what admits the daemon port;
     // an inbound rule here would re-expose 1337 to the Internet.
@@ -335,13 +346,6 @@ describe("Freestyle platform contract", () => {
     expect(freestyleFirewallRules({ memberIngressNetworkId: "vpc-team" })).toEqual([
       { action: "allow", source: {}, destination: { public: true } },
       { action: "allow", source: { vpcId: "vpc-team" }, destination: {} },
-    ]);
-  });
-
-  test("firewall without a network: inbound 1337 opens publicly, as before", () => {
-    expect(freestyleFirewallRules({ publicDaemonIngress: true })).toEqual([
-      { action: "allow", source: {}, destination: { public: true } },
-      { action: "allow", source: { public: true }, destination: { port: 1337, protocol: "tcp" } },
     ]);
   });
 
@@ -521,7 +525,7 @@ describe("Freestyle platform contract", () => {
     expect(sizedResizes).toEqual([]);
   });
 
-  test("network addresses persist from the create response, absent without a network", () => {
+  test("network addresses persist from the create response, absent without assigned addresses", () => {
     expect(
       freestyleNetworkAddressMetadata({
         vpcs: [{ ipv4: "10.16.133.3", ipv6: "fd60:1e5e:6720::3" }],
@@ -574,13 +578,11 @@ describe("Freestyle platform contract", () => {
         { publicIpv6: "2602:f75c:0:1::2a", vpcs: [{ ipv4: null, ipv6: null }] },
         VM_ID,
       ),
-    ).toThrow("no address");
+    ).toThrow("no private network address");
   });
 
-  test("cmux-remote route without a network is the public IPv6, as before", () => {
-    expect(freestyleCmuxRemoteRoute({ publicIpv6: "2602:f75c:0:1::2a" }, VM_ID)).toBe(
-      "ws://[2602:f75c:0:1::2a]:1337/v1/link",
-    );
+  test("cmux-remote route refuses a public-only machine", () => {
+    expect(() => freestyleCmuxRemoteRoute({ publicIpv6: "2602:f75c:0:1::2a" }, VM_ID)).toThrow("no private network address");
     // The deprecated `networks` alias still resolves for older responses.
     expect(
       freestyleCmuxRemoteRoute(
@@ -588,8 +590,8 @@ describe("Freestyle platform contract", () => {
         VM_ID,
       ),
     ).toBe("ws://[fd7a:115c:a1e0::b]:1337/v1/link");
-    expect(() => freestyleCmuxRemoteRoute({ publicIpv6: null }, VM_ID)).toThrow("public IPv6");
-    expect(() => freestyleCmuxRemoteRoute({ publicIpv6: "  " }, VM_ID)).toThrow("public IPv6");
+    expect(() => freestyleCmuxRemoteRoute({ publicIpv6: null }, VM_ID)).toThrow("no private network address");
+    expect(() => freestyleCmuxRemoteRoute({ publicIpv6: "  " }, VM_ID)).toThrow("no private network address");
   });
 
   test("edge rules map to inline egress tls rules with header transforms", () => {
@@ -857,7 +859,7 @@ function recoverableTunnel(clientPublicKey: string) {
 describe("FreestyleProvider create with edge rules", () => {
   test("creates persistent machines with idle pausing disabled", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
-    await providerWith(fake).create({ image: "sh-devbox" });
+    await providerWith(fake).create({ image: "sh-devbox", network: PRIVATE_NETWORK });
 
     expect(fake.creates[0]).toMatchObject({
       // Cloud machines keep their durable box available until the user
@@ -878,16 +880,16 @@ describe("FreestyleProvider create with edge rules", () => {
     const handle = await providerWith(fake).create({
       image: "sh-devbox",
       edgeRules: [EDGE_RULE],
+      network: PRIVATE_NETWORK,
     });
     expect(handle.providerVmId).toBe(VM_ID);
     expect(fake.creates).toHaveLength(1);
     expect(fake.creates[0]).toMatchObject({
       snapshotId: "sh-devbox",
-      // No network given, so the daemon port stays publicly reachable.
-      firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: true }) },
+      firewall: { rules: freestyleFirewallRules() },
       tls: { rules: freestyleEdgeRules([EDGE_RULE]) },
     });
-    expect(fake.creates[0]).not.toHaveProperty("vpcs");
+    expect(fake.creates[0]).toHaveProperty("vpcs", [{ vpcId: PRIVATE_NETWORK.id, ipv4: true, ipv6: true }]);
     // The token reaches the platform create call and nothing else.
     expect(JSON.stringify(fake.execs)).not.toContain("crt_");
     expect(fake.writes).toHaveLength(0);
@@ -903,7 +905,7 @@ describe("FreestyleProvider create with edge rules", () => {
       network: { id: "vpc_1" },
     });
     expect(fake.creates[0]).toMatchObject({
-      firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: false }) },
+      firewall: { rules: freestyleFirewallRules() },
       vpcs: [{ vpcId: "vpc_1", ipv4: true, ipv6: true }],
       tls: { rules: freestyleEdgeRules([EDGE_RULE]) },
     });
@@ -921,7 +923,7 @@ describe("FreestyleProvider create with edge rules", () => {
 
   test("omits the tls block and all guest work when no rules are given", async () => {
     const fake = fakeFreestyle({ probeExit: 1 });
-    await providerWith(fake).create({ image: "sh-devbox" });
+    await providerWith(fake).create({ image: "sh-devbox", network: PRIVATE_NETWORK });
     expect(fake.creates[0]).not.toHaveProperty("tls");
     expect(fake.execs.some((command) => command.includes("/api/coderouter/vm-usage/self"))).toBe(false);
     expect(fake.writes).toHaveLength(0);
@@ -929,7 +931,7 @@ describe("FreestyleProvider create with edge rules", () => {
 
   test("restore passes the rule inline without guest setup", async () => {
     const ok = fakeFreestyle({ probeExit: 0 });
-    const restored = await providerWith(ok).restore("snap-1", { edgeRules: [EDGE_RULE] });
+    const restored = await providerWith(ok).restore("snap-1", { edgeRules: [EDGE_RULE], network: PRIVATE_NETWORK });
     expect(restored.image).toBe("snap-1");
     expect(ok.creates[0]).toMatchObject({
       snapshotId: "snap-1",
@@ -1080,7 +1082,7 @@ describe("FreestyleProvider deployment idle backstop", () => {
     "a machine created outside production pauses on the provider's idle timer: %j",
     async (environment) => {
       const fake = fakeFreestyle({ probeExit: 0 });
-      await providerWith(fake, environment).create({ image: "sh-devbox" });
+      await providerWith(fake, environment).create({ image: "sh-devbox", network: PRIVATE_NETWORK });
 
       expect(fake.creates[0]).toMatchObject({
         idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
@@ -1092,7 +1094,7 @@ describe("FreestyleProvider deployment idle backstop", () => {
 
   test("a restore outside production gets the same backstop", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
-    await providerWith(fake, { VERCEL_ENV: "preview" }).restore("snap-1");
+    await providerWith(fake, { VERCEL_ENV: "preview" }).restore("snap-1", { network: PRIVATE_NETWORK });
 
     expect(fake.creates[0]).toMatchObject({
       idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
@@ -1102,7 +1104,7 @@ describe("FreestyleProvider deployment idle backstop", () => {
 
   test("staging runs as a Vercel production deployment: persistent, and tagged staging", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
-    await providerWith(fake, { VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_804LTAUdOwulMvEfcmfnU8bvGo3T" }).create({ image: "sh-devbox" });
+    await providerWith(fake, { VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_804LTAUdOwulMvEfcmfnU8bvGo3T" }).create({ image: "sh-devbox", network: PRIVATE_NETWORK });
 
     expect(fake.creates[0]).toMatchObject({
       idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
@@ -1117,8 +1119,8 @@ describe("FreestyleProvider deployment idle backstop", () => {
 
   test("a production machine stays persistent and is tagged production", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
-    await providerWith(fake).create({ image: "sh-devbox" });
-    await providerWith(fake).restore("snap-1");
+    await providerWith(fake).create({ image: "sh-devbox", network: PRIVATE_NETWORK });
+    await providerWith(fake).restore("snap-1", { network: PRIVATE_NETWORK });
 
     for (const create of fake.creates) {
       expect(create).toMatchObject({
@@ -1339,6 +1341,7 @@ describe("Go provider runtime ceiling", () => {
   test("sets a lifetime cap at create so traffic cannot restart an exhausted VM", async () => {
     const fake = fakeFreestyle({ probeExit: 0 });
     await providerWith(fake).create({ image: "snapshot-small", runtimeBudgetSeconds: 144000,
+      network: PRIVATE_NETWORK,
       imageSize: { name: "sm", cpu: 2, memoryMb: 4096, storageMb: 16384 } });
     expect(fake.creates[0]).toMatchObject({ maxRunTotalSeconds: 144000, automaticRestart: false });
   });
