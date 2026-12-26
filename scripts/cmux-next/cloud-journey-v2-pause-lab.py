@@ -5,11 +5,12 @@ Its memory is kept, so a recorder that runs over the pause holds both sides of i
 clock, and the first ones after it. Headers only: direction, ports, TCP flags, payload length. A peer is named by kind, never
 by address. One JSON line per gap goes to the output file.
 
-  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, dialing, unheard. OPEN_AT: when `cut` and `dialing` let connections through again
+  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, dialing, unheard, hung. OPEN_AT: when `cut` and `dialing` let connections through again
 """
 import collections, glob, ipaddress, json, os, re, select, socket, struct, subprocess, sys, time
 
 MARK = "/run/cmux-pausing"
+STAND_IN = "/usr/local/bin/systemctl"
 DIAL_AT = 7.0  # the pause is asked for 8 s after the start
 CLOUDFLARE = [ipaddress.ip_network(n) for n in ("104.16.0.0/12", "162.158.0.0/15", "172.64.0.0/13", "188.114.96.0/20", "2606:4700::/32")]
 FLAGS = ((1, "F"), (2, "S"), (4, "R"), (8, "P"), (16, "A"))
@@ -50,7 +51,7 @@ def parse(frame):
 
 
 def sockets():
-    """Local port -> (program, state) for every TCP and UDP socket that does not end on this machine. SYN-SENT is a dial under way."""
+    """Local port -> (program, state, remote port, kind of peer) for every TCP and UDP socket that does not end on this machine. SYN-SENT is a dial under way."""
     out = {}
     said = subprocess.run(["ss", "-tunapH"], capture_output=True, text=True).stdout
     for line in said.splitlines():
@@ -64,7 +65,7 @@ def sockets():
         except ValueError:
             continue
         who = re.search(r'\(\("([^"]{1,40})"', line)
-        out[int(f[4].rsplit(":", 1)[1])] = (who.group(1) if who else "", f[1])
+        out[int(f[4].rsplit(":", 1)[1])] = (who.group(1) if who else "", f[1], int(f[5].rsplit(":", 1)[1]), kind(peer))
     return out
 
 
@@ -95,6 +96,13 @@ def quiet():
             f"XDG_RUNTIME_DIR={d} setpriv --reuid={uid} --regid=$(id -g {uid}) --init-groups timeout 2 $b daemon watchdog-hold --json")
 
 
+def stand_in(said):
+    """The announcement's signal to the agent (`systemctl kill -s USR1`) does `said` instead; everything else is systemctl's."""
+    with open(STAND_IN, "x") as f:
+        f.write(f'#!/bin/sh\nif [ "$1 $2 $3" = "kill -s USR1" ]; then {said}; fi\nexec /usr/bin/systemctl "$@"\n')
+    os.chmod(STAND_IN, 0o755)
+
+
 def prepare(variant):
     if variant in ("settled", "cut"):
         quiet()
@@ -112,9 +120,10 @@ def prepare(variant):
     if variant == "unheard" and not os.path.isdir(MARK):
         # The announcement gets lost: the mark cannot be written, and the signal is not sent.
         run(f"mkdir -p /run/lab-mark && touch -d @1000 /run/lab-mark && rm -f {MARK} && mv -T /run/lab-mark {MARK}")
-        with open("/usr/local/bin/systemctl", "x") as f:
-            f.write('#!/bin/sh\n[ "$1 $2 $3" = "kill -s USR1" ] && exit 1\nexec /usr/bin/systemctl "$@"\n')
-        os.chmod("/usr/local/bin/systemctl", 0o755)
+        stand_in("exit 1")
+    if variant == "hung" and not os.path.exists(STAND_IN):
+        # The agent is told at once, and only then does the announcement hang.
+        stand_in('/usr/bin/systemctl "$@"; sleep 35; exit 0')
 
 
 def restore(variant):
@@ -124,6 +133,23 @@ def restore(variant):
     if variant == "dialing":
         for ipt in ("iptables", "ip6tables"):
             run(f"while {ipt} -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP; do :; done")
+
+
+def silence(seen, connection, wall, boot):
+    """Milliseconds since this connection's last packet, or None at its first. Across a freeze only one of the clocks may
+    have moved on, so the larger step counts."""
+    was, seen[connection] = seen.get(connection), (wall, boot)
+    return None if was is None else round(max(wall - was[0], boot - was[1]) * 1000)
+
+
+def links(held, seen, wall, boot):
+    """Every connection as the machine froze: who holds it, its ports, and how long it had been silent (None: since before the recorder)."""
+    out = []
+    for mine, (who, state, theirs, peer) in sorted(held.items()):
+        at = seen.get(("tcp", mine, theirs)) or seen.get(("udp", mine, theirs))
+        out.append({"who": who, "state": state, "local": mine, "port": theirs, "peer": peer,
+                    "silent_ms": None if at is None else round(max(wall - at[0], boot - at[1]) * 1000)})
+    return out
 
 
 def record(variant, seconds, open_at, path):
@@ -137,7 +163,7 @@ def record(variant, seconds, open_at, path):
         except Exception as e:
             print("prepare:", e, file=sys.stderr)
         os._exit(0)
-    owners, open_now, looked, running = {}, {}, 0.0, agents()
+    owners, open_now, looked, running, seen = {}, {}, 0.0, agents(), {}
     last, gap = collections.deque(maxlen=14), None
     wall, boot = began, up
 
@@ -147,8 +173,9 @@ def record(variant, seconds, open_at, path):
             return None
         proto, src, sport, dst, dport, flags, size = p
         mine, theirs, peer = (sport, dport, dst) if out else (dport, sport, src)
-        return {"ms": round((at - began) * 1000), "dir": "out" if out else "in", "proto": proto, "port": theirs, "flags": flags, "len": size,
-                "peer": kind(peer) if peer else "", "who": owners.get(mine, "")}
+        return {"ms": round((at - began) * 1000), "dir": "out" if out else "in", "proto": proto, "port": theirs, "local": mine, "flags": flags, "len": size,
+                "peer": kind(peer) if peer else "", "who": owners.get(mine, ""),
+                "silent_ms": silence(seen, (proto, mine, theirs), at, time.clock_gettime(time.CLOCK_BOOTTIME))}
 
     def close():
         print(json.dumps(gap), file=f, flush=True)
@@ -164,8 +191,8 @@ def record(variant, seconds, open_at, path):
             if step > 0.7:
                 if gap:
                     close()
-                held = collections.Counter(f"{who or '?'} {state}" for who, state in open_now.values())
-                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "agents": running, "before": list(last), "after": []}
+                held = collections.Counter(f"{who or '?'} {state}" for who, state, _, _ in open_now.values())
+                gap = {"from_ms": round((wall - began) * 1000), "to_ms": round((w - began) * 1000), "slept_ms": round(step * 1000), "open": dict(held), "links": links(open_now, seen, wall, boot), "agents": running, "before": list(last), "after": []}
             wall, boot = w, b
             while ready:
                 try:
@@ -185,7 +212,7 @@ def record(variant, seconds, open_at, path):
                 gap = None
             if w - looked > 0.4:
                 looked, open_now, running = w, sockets(), agents()
-                owners.update({port: who for port, (who, _) in open_now.items() if who})
+                owners.update({port: who for port, (who, _, _, _) in open_now.items() if who})
         if gap:
             close()
     restore(variant)

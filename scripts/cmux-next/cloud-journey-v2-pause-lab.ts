@@ -2,25 +2,30 @@
  * What wakes a paused Cloud v2 machine that nobody asked for (cloud-journey.ts --v2-pause-lab ROUNDS, staging only).
  *
  * A paused VM is resumed by any packet that arrives for it (cmuxterm-hq docs/handbook/paused-machine-woken-by-inbound-traffic.md).
- * Five machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
+ * Six machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
  *   today    as the platform pauses: the machine is told, its links close, and it is frozen a moment later
  *   settled  told some seconds earlier, so every close is answered at least 2 s before the freeze
  *   cut      told earlier too, then every connection left is ended and no new one can be opened
  *   dialing  no link, but a connection attempt under way: nothing answers its dial until after the freeze
  *   unheard  the announcement gets lost, so the links stay open (the pause goes on all the same)
+ *   hung     the machine hears the announcement at once, but its answer hangs for 35 s; the agent, told and not paused,
+ *            dials again after 30 s, so a pause that waits for the answer freezes a fresh link
  * A recorder in the machine (cloud-journey-v2-pause-lab.py) holds the packets on both sides of each gap in its clock.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type V2Call, V2_PREFIX, V2_SIZE, v2Exec, v2WriteFile } from "./cloud-journey-v2-start";
 
-export const LAB_VARIANTS = ["today", "settled", "cut", "dialing", "unheard"] as const;
+export const LAB_VARIANTS = ["today", "settled", "cut", "dialing", "unheard", "hung"] as const;
 export type LabVariant = (typeof LAB_VARIANTS)[number];
 /** How long a paused machine is left alone. The wakes seen so far came after 1.3 s and after 45 to 50 s. */
 export const LAB_HOLD_MS = 90_000;
 /** From the recorder's start to the pause's request; the variants that are told earlier need it. */
 export const LAB_LEAD_MS = 8_000;
-const RECORD_S = (LAB_HOLD_MS + LAB_LEAD_MS) / 1000 + 60;
+/** A `hung` machine may freeze up to this much later, and is left alone as long as the others from then on. */
+export const LAB_HUNG_MS = 40_000;
+export const labHoldMs = (variant: LabVariant) => LAB_HOLD_MS + (variant === "hung" ? LAB_HUNG_MS : 0);
+const recordS = (variant: LabVariant) => (labHoldMs(variant) + LAB_LEAD_MS) / 1000 + 60;
 /** When `cut` lets connections out again: right after the hold, so that our own question can be answered. */
 const OPEN_S = (LAB_HOLD_MS + LAB_LEAD_MS) / 1000 + 1;
 const GUEST = "/tmp/journey-pause-lab.py";
@@ -33,8 +38,10 @@ export function labOpen(rounds: LabRound[]): Record<string, number> {
   return out;
 }
 
-export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string };
-export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; agents?: number; before: LabPacket[]; after: LabPacket[] };
+export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; /** The machine's own port: with `port`, which connection of `links` it belongs to. */ local?: number; flags: string; len: number; peer: string; who: string; /** Since the last packet of the same connection; null at its first one the recorder saw. */ silent_ms?: number | null };
+/** One connection as the machine froze. Its peer is named by kind, never by address. */
+export type LabLink = { who: string; state: string; local: number; port: number; peer: string; silent_ms: number | null };
+export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; links?: LabLink[]; agents?: number; before: LabPacket[]; after: LabPacket[] };
 /** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. `agents`: the Cloud agents running as it froze; only a pause with exactly one counts. */
 export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; agents?: number; gaps: LabGap[]; held?: LabGap };
 
@@ -57,7 +64,7 @@ export function labRound(variant: LabVariant, round: number, out: string, askedM
   return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), agents: all[0]?.agents, gaps: all.filter((g) => g.to_ms < askedMs), held: all.find((g) => g.to_ms >= askedMs) };
 }
 
-const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}`;
+const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}${p.silent_ms != null ? `, silent ${p.silent_ms} ms before` : ""}`;
 
 /** Per variant: pauses that held, wakes nobody asked for, and the first packet after each. */
 export function labText(rounds: LabRound[]): string {
@@ -67,9 +74,10 @@ export function labText(rounds: LabRound[]): string {
     const ran = all.filter((r) => !r.refused && !r.error && r.slept && r.agents === 1);
     if (!all.length) return [];
     const woke = ran.filter((r) => r.gaps.length);
+    const froze = ran.map((r) => (r.gaps[0] ?? r.held!).from_ms - LAB_LEAD_MS).sort((a, b) => a - b);
     const first = woke.map((r) => `${r.gaps[0]!.slept_ms} ms: ${r.gaps[0]!.after.find((p) => p.dir === "in") ? packet(r.gaps[0]!.after.find((p) => p.dir === "in")!) : "no packet seen"}`);
     const lost = all.length - ran.length - many.length;
-    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${many.length ? `, ${many.length} not counted (agents running: ${many.map((r) => r.agents ?? "?").join(", ")})` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}; open at the freeze: ${JSON.stringify(labOpen(ran))}`];
+    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${many.length ? `, ${many.length} not counted (agents running: ${many.map((r) => r.agents ?? "?").join(", ")})` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}${froze.length ? `; froze ${froze[0]} to ${froze.at(-1)} ms after it was asked` : ""}; open at the freeze: ${JSON.stringify(labOpen(ran))}`];
   }).join(". ");
 }
 
@@ -91,13 +99,13 @@ export async function v2PauseLab(call: V2Call, o: {
       for (let round = 1; round <= o.rounds; round++) {
         let r: LabRound = { variant, round, slept: false, asleep: false, gaps: [] };
         try {
-          const began = await run(`sudo -n rm -f ${OUT} ${OUT}.pid; sudo -n setsid python3 ${GUEST} ${variant} ${RECORD_S} ${OPEN_S} ${OUT} </dev/null >/tmp/journey-pause-lab.log 2>&1 & sleep 0.5; sudo -n test -e ${OUT} || cat /tmp/journey-pause-lab.log >&2`, 30_000);
+          const began = await run(`sudo -n rm -f ${OUT} ${OUT}.pid; sudo -n setsid python3 ${GUEST} ${variant} ${recordS(variant)} ${OPEN_S} ${OUT} </dev/null >/tmp/journey-pause-lab.log 2>&1 & sleep 0.5; sudo -n test -e ${OUT} || cat /tmp/journey-pause-lab.log >&2`, 30_000);
           if (began.stderr.trim()) throw new Error(`the recorder did not start: ${began.stderr.trim().slice(-160)}`);
           const t0 = now() - 500;
           await pause(LAB_LEAD_MS);
           const p = await call("POST", `${V2_PREFIX}/v1/machines/${id}/pause`, {}, 60_000);
           if (p.status >= 300) r.refused = said(p);
-          await pause(r.refused ? 1_000 : LAB_HOLD_MS);
+          await pause(r.refused ? 1_000 : labHoldMs(variant));
           const asked = now() - t0;
           const out = await run(`sleep 1.5; sudo -n cat ${OUT}; PID=$(sudo -n cat ${OUT}.pid 2>/dev/null) && sudo -n kill -TERM "$PID" || true; for t in iptables ip6tables; do while sudo -n $t -D OUTPUT ! -o lo -p tcp --syn -j REJECT 2>/dev/null || sudo -n $t -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP 2>/dev/null; do :; done; done`, 90_000);
           r = { ...labRound(variant, round, out.stdout, asked - 300), ...(r.refused ? { refused: r.refused } : {}) };
