@@ -52,7 +52,7 @@ fn inference_mode_reaches_session_new_and_preserves_the_model_id() -> Result<(),
             let args = New::try_parse_from(["new", "-m", &spec, "--inference-mode", mode])
                 .map_err(|error| error.to_string())?
                 .args;
-            let meta = args.target_meta()?;
+            let meta = args.target_meta().map_err(|error| error.message())?;
             assert_eq!(meta, json!({"harness": harness, "model": model, "inferenceMode": mode}));
             let mut env = Default::default();
             crate::session_env::inference::record(&mut env, Some(harness), Some(&meta))
@@ -77,7 +77,9 @@ fn inference_mode_prevents_reusing_a_different_or_unknown_route() -> Result<(), 
     ])
     .map_err(|error| error.to_string())?
     .args;
-    args.check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "free_zdr"}))?;
+    args
+        .check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "free_zdr"}))
+        .map_err(|error| error.message())?;
     for info in [
         json!({"harness": "cmux", "inferenceMode": "free"}),
         json!({"harness": "cmux", "inferenceMode": "zdr"}),
@@ -86,6 +88,37 @@ fn inference_mode_prevents_reusing_a_different_or_unknown_route() -> Result<(), 
     ] {
         assert!(args.check_inference_reuse(&info).is_err());
     }
+    for (locale, unsupported, reused) in [
+        (
+            "C",
+            super::InferenceValidationError::UNSUPPORTED_HARNESS_EN,
+            super::InferenceValidationError::REUSED_ROUTE_MISMATCH_EN,
+        ),
+        (
+            "ja_JP.UTF-8",
+            super::InferenceValidationError::UNSUPPORTED_HARNESS_JA,
+            super::InferenceValidationError::REUSED_ROUTE_MISMATCH_JA,
+        ),
+    ] {
+        let env = [("LC_ALL".to_owned(), locale.to_owned())].into_iter().collect();
+        crate::tool_env::sync_scope(env, || {
+            let unsupported_args = New::try_parse_from([
+                "new",
+                "-m",
+                "codex",
+                "--inference-mode",
+                "free_zdr",
+            ])
+            .expect("unsupported harness arguments should parse")
+            .args;
+            let unsupported_error = unsupported_args.target_meta().unwrap_err();
+            assert_eq!(unsupported_error.message(), unsupported);
+            let reused_error = args
+                .check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "zdr"}))
+                .unwrap_err();
+            assert_eq!(reused_error.message(), reused);
+        });
+    }
     Ok(())
 }
 
@@ -93,12 +126,18 @@ fn inference_mode_prevents_reusing_a_different_or_unknown_route() -> Result<(), 
 fn inference_mode_never_defaults_or_goes_to_an_unrelated_harness() -> Result<(), String> {
     for spec in ["cmux", "claude", "cloud-v2"] {
         let args = New::try_parse_from(["new", "-m", spec]).map_err(|e| e.to_string())?.args;
-        assert_eq!(args.target_meta()?, json!({"harness": spec}));
+        assert_eq!(
+            args.target_meta().map_err(|error| error.message())?,
+            json!({"harness": spec})
+        );
     }
     let args = New::try_parse_from(["new", "-m", "codex", "--inference-mode", "free"])
         .map_err(|e| e.to_string())?
         .args;
-    assert!(args.target_meta().is_err());
+    assert_eq!(
+        args.target_meta().unwrap_err(),
+        super::InferenceValidationError::UnsupportedHarness
+    );
     for flags in [
         &["new", "-m", "cmux", "--inference-mode", "paid"][..],
         &["new", "-m", "cmux", "--inference-mode", "free-zdr"],

@@ -310,7 +310,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if args.parent.is_some() {
                 return super::parent::run(args, json_out, deadline).await;
             }
-            let mut meta = args.target_meta().map_err(errors::AppError::usage)?;
+            let mut meta = args
+                .target_meta()
+                .map_err(|error| errors::AppError::usage(error.message()))?;
             // Checked before connecting, so the error needs no daemon. Preparing first preserves
             // launch-file semantics and rejects whitespace-only prompt words like `new "  "`.
             let launch = launch::Launch::prepare(&args)?;
@@ -714,7 +716,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 Ok(())
             };
             if let Some(info) = &reused {
-                args.check_inference_reuse(info).map_err(errors::AppError::usage)?;
+                args
+                    .check_inference_reuse(info)
+                    .map_err(|error| errors::AppError::usage(error.message()))?;
                 launch::check_reusable(
                     info,
                     &name,

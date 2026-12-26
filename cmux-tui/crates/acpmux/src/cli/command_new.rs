@@ -61,6 +61,36 @@ impl MissingInferenceFeature {
     }
 }
 
+/// Validation failures for an explicit inference route. These are user-facing
+/// before a daemon connection exists, so standalone `acpmux` localizes them
+/// from the caller's locale just like the cmux CLI does from its catalog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InferenceValidationError {
+    UnsupportedHarness,
+    ReusedRouteMismatch,
+}
+
+impl InferenceValidationError {
+    pub const UNSUPPORTED_HARNESS_EN: &str =
+        "--inference-mode requires a cmux, cmux-models or cloud-v2 harness";
+    pub const UNSUPPORTED_HARNESS_JA: &str =
+        "--inference-mode には cmux、cmux-models、cloud-v2 のいずれかのハーネスが必要です。";
+    pub const REUSED_ROUTE_MISMATCH_EN: &str =
+        "The existing chat does not match this inference route. Choose a new --name.";
+    pub const REUSED_ROUTE_MISMATCH_JA: &str =
+        "既存のチャットはこの推論ルートに一致しません。新しい --name を選択してください。";
+
+    pub(crate) fn message(self) -> &'static str {
+        let japanese = crate::sender_env::japanese(crate::tool_env::var);
+        match (self, japanese) {
+            (Self::UnsupportedHarness, false) => Self::UNSUPPORTED_HARNESS_EN,
+            (Self::UnsupportedHarness, true) => Self::UNSUPPORTED_HARNESS_JA,
+            (Self::ReusedRouteMismatch, false) => Self::REUSED_ROUTE_MISMATCH_EN,
+            (Self::ReusedRouteMismatch, true) => Self::REUSED_ROUTE_MISMATCH_JA,
+        }
+    }
+}
+
 /// Refuse an explicit inference route when the connected daemon predates the
 /// `inferenceMode` field. Older daemons ignore unknown metadata, so sending the
 /// request would silently fall back to their default route.
@@ -220,7 +250,7 @@ pub struct NewArgs {
 impl NewArgs {
     /// Start metadata shared by new, run and exec. Validate before contacting a daemon or
     /// reserving a machine, and send the mode as typed ACP metadata, never as an env variable.
-    pub(crate) fn target_meta(&self) -> Result<Value, &'static str> {
+    pub(crate) fn target_meta(&self) -> Result<Value, InferenceValidationError> {
         let mut meta = json!({});
         if let Some(spec) = &self.model {
             let (harness, model) = super::orchestrate::split_target(spec);
@@ -231,7 +261,7 @@ impl NewArgs {
         }
         if let Some(mode) = self.inference_mode {
             if !InferenceMode::supports(meta.get("harness").and_then(Value::as_str)) {
-                return Err("--inference-mode requires a cmux, cmux-models or cloud-v2 harness");
+                return Err(InferenceValidationError::UnsupportedHarness);
             }
             meta.set(crate::session_env::inference::FIELD, json!(mode.as_str()));
         }
@@ -240,7 +270,10 @@ impl NewArgs {
 
     /// A named launch may resume an empty session and send its first prompt without creating
     /// a session. In that case the daemon never sees our new-session metadata.
-    pub(crate) fn check_inference_reuse(&self, info: &Value) -> Result<(), &'static str> {
+    pub(crate) fn check_inference_reuse(
+        &self,
+        info: &Value,
+    ) -> Result<(), InferenceValidationError> {
         let Some(mode) = self.inference_mode else {
             return Ok(());
         };
@@ -250,9 +283,7 @@ impl NewArgs {
             || info.get(crate::session_env::inference::FIELD).and_then(Value::as_str)
                 != Some(mode.as_str())
         {
-            return Err(
-                "The existing chat does not match this inference route. Choose a new --name.",
-            );
+            return Err(InferenceValidationError::ReusedRouteMismatch);
         }
         Ok(())
     }
