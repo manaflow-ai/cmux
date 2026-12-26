@@ -393,7 +393,9 @@ impl HubCarrier {
                     *last = listed;
                 }
             }
-            if !seat.dialed && self.lapse().is_some_and(|lapse| seat.listed().age() > lapse) {
+            let listed = seat.listed();
+            let lapse = self.lapse_of(&held, &listed);
+            if !seat.dialed && lapse.is_some_and(|lapse| listed.age() > lapse) {
                 seat.end(
                     "the platform has not said for too long that the machine is this person's",
                 );

@@ -27,8 +27,12 @@ const ASK_LATE: f32 = 0.8;
 
 /// How old a listing the platform reuses in an answer may be: 45 s while its registry answers,
 /// 6 min while it does not. A machine the hub's address book dropped stays out this long,
-/// whatever an answer says, unless the book lists it again.
+/// whatever an answer says, unless the book lists it again or an answer's list was read after
+/// the drop (`CarrierAnswer::peers_age_s`): the machine moved to another team of the person.
 const ANSWER_REUSE: Duration = Duration::from_secs(360);
+/// How long after the drop such a list was read at least: the hub can drop a machine just
+/// before the platform's registry does.
+const REMOVAL_SETTLES: Duration = Duration::from_secs(10);
 
 /// The asks a listed machine's circuits may cause at once; after them, one each
 /// [`LISTED_ASK_EVERY`]. Circuits that arrive together share one ask.
@@ -89,6 +93,13 @@ impl Asked {
     }
 }
 
+/// `CarrierAnswer::peers_age_s`: a bad age is none, so it never costs the whole answer.
+pub(super) fn age_or_none<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(from)?.as_u64())
+}
+
 /// The keys the platform's last answer lets in, and when it was asked for; none before the first.
 #[derive(Default)]
 pub(super) struct Held {
@@ -114,6 +125,12 @@ impl Held {
 
     pub(super) fn removed(&self, key: &[u8; 32]) -> bool {
         self.removed.contains_key(key)
+    }
+
+    /// Whether the platform answered since `listed` and could not check the machine then
+    /// (`CarrierAnswer::unread_peers`): it answers, so this is no outage.
+    fn unchecked(&self, listed: &Asked) -> bool {
+        self.asked.is_some_and(|last| last.after(listed))
     }
 }
 
@@ -142,12 +159,20 @@ impl Allowed {
             }
             let unread = answer.unread_peers.iter().filter_map(|k| key_bytes(k));
             let mut keys: HashMap<_, _> =
-                unread.filter_map(|key| Some((key, *held.keys.get(&key)?))).collect();
-            keys.extend(answer.peers.iter().filter_map(|k| Some((key_bytes(k)?, asked))));
-            keys.extend(targets.map(|key| (key, asked)));
+                unread.filter_map(|key| Some((key, held.listed(&key)?))).collect();
+            // The machines the platform's list names, the target-only ones too.
+            let peers: HashSet<_> =
+                answer.peers.iter().filter_map(|k| key_bytes(k)).chain(targets).collect();
+            keys.extend(peers.iter().map(|key| (*key, asked)));
             held.keys = keys;
             held.asked = Some(asked);
-            held.removed.retain(|_, at| asked.since(at) <= ANSWER_REUSE);
+            // An answer that leaves the machine out proves nothing about a later one, which may
+            // rest on an older list.
+            let age = answer.peers_age_s.map(Duration::from_secs);
+            held.removed.retain(|key, at| match age.filter(|_| peers.contains(key)) {
+                Some(age) => asked.since(at).saturating_sub(age) <= REMOVAL_SETTLES,
+                None => asked.since(at) <= ANSWER_REUSE,
+            });
         }
         self.changed.notify_one();
     }
@@ -193,10 +218,13 @@ impl HubCarrier {
         if tokio::time::timeout(wait, self.ask_since(came, key, listed, &paced)).await.is_err() {
             tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
         }
-        let asked = self.allowed.held().listed(key)?;
-        let stands_in = || {
-            !paced.load(Ordering::SeqCst) && self.lapse().is_none_or(|lapse| asked.age() <= lapse)
+        let (asked, lapse) = {
+            let held = self.allowed.held();
+            let asked = held.listed(key)?;
+            (asked, self.lapse_of(&held, &asked))
         };
+        let stands_in =
+            || !paced.load(Ordering::SeqCst) && lapse.is_none_or(|lapse| asked.age() <= lapse);
         (!came.after(&asked) || stands_in()).then_some(asked)
     }
 
@@ -281,6 +309,12 @@ impl HubCarrier {
     /// age does ([`Self::keep_through_outages`]).
     pub(super) fn lapse(&self) -> Option<Duration> {
         (!self.outages_kept.load(Ordering::SeqCst)).then_some(self.timings.lapse)
+    }
+
+    /// [`Self::lapse`] for a machine last listed at `listed`: one the platform answers about and
+    /// cannot check has the lapse on every machine.
+    pub(super) fn lapse_of(&self, held: &Held, listed: &Asked) -> Option<Duration> {
+        if held.unchecked(listed) { Some(self.timings.lapse) } else { self.lapse() }
     }
 
     /// With `on`, a time the platform does not answer ends and refuses no circuit of a machine
@@ -416,3 +450,7 @@ impl ServerAuthenticator for PeerKeys {
         })
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_peers_tests.rs"]
+mod tests;
