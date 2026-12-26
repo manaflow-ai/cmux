@@ -93,7 +93,7 @@ impl HubCarrier {
             tracing::warn!("hub carrier off: the hub named no relay");
             return;
         };
-        allowed.set(&answer.peers, asked);
+        allowed.set(&answer, asked);
         set_peer_services(&self.peer_services, &answer);
         self.set_punch_pop_stun(&answer.stun);
         // Registered: from here the peers' Connect tickets are kept ready (cut 5), once per carrier.
@@ -196,7 +196,7 @@ impl HubCarrier {
                             .register()
                             .await
                             .inspect_err(|e| log_ticket_renewal_failure("Register", e))?;
-                        allowed.set(&answer.peers, asked);
+                        allowed.set(&answer, asked);
                         set_peer_services(&services, &answer);
                         Ok::<_, String>(answer.ticket)
                     }
@@ -331,7 +331,7 @@ impl HubCarrier {
                     }
                     let asked = Asked::now();
                     let answer = tickets.register().await?;
-                    allowed.set(&answer.peers, asked);
+                    allowed.set(&answer, asked);
                     // A platform that stopped placing this relay gives no ticket for it.
                     answer
                         .placed

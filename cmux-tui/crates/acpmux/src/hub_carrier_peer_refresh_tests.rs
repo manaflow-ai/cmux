@@ -35,11 +35,18 @@ fn b64(key: &[u8; 32]) -> String {
     base64::engine::general_purpose::STANDARD.encode(key)
 }
 
+fn answer(peers: &[String]) -> CarrierAnswer {
+    serde_json::from_value(serde_json::json!({
+        "relay": "relay+do://relay.example", "slot": "s", "ticket": "t", "peers": peers,
+    }))
+    .unwrap()
+}
+
 fn carrier(first: &[[u8; 32]]) -> (Arc<HubCarrier>, Arc<Peers>) {
     let peers = Mutex::new(first.iter().map(b64).collect());
     let source = Arc::new(Peers { peers, asks: AtomicU64::new(0) });
     let carrier = HubCarrier::new(source.clone(), [7u8; 32], Timings::default());
-    carrier.allowed.set(&source.peers.lock().unwrap(), Asked::now());
+    carrier.allowed.set(&answer(&source.peers.lock().unwrap()), Asked::now());
     (carrier, source)
 }
 
@@ -69,7 +76,7 @@ async fn circuits_that_arrive_together_share_an_ask_and_a_late_answer_is_left() 
     let asks = source.asks.load(Ordering::SeqCst);
     assert!(asks <= 2, "{asks} asks for circuits that arrived together");
 
-    carrier.allowed.set(&[], before);
+    carrier.allowed.set(&answer(&[]), before);
     assert_eq!(carrier.registered_peers().len(), 1, "an older answer replaced a newer one");
 }
 
@@ -94,7 +101,7 @@ async fn the_last_answer_stands_in_for_the_lapse_only() {
     };
     let carrier = HubCarrier::new(Arc::new(Down), [7u8; 32], timings);
     let key = [1u8; 32];
-    carrier.allowed.set(&[b64(&key)], Asked::now());
+    carrier.allowed.set(&answer(&[b64(&key)]), Asked::now());
     assert!(carrier.admits(&key).await.is_some(), "a short outage refused a listed machine");
     assert!(carrier.admits(&[9u8; 32]).await.is_none());
     tokio::time::sleep(Duration::from_millis(700)).await;

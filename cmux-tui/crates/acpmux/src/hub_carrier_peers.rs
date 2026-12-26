@@ -50,7 +50,8 @@ impl Asked {
 /// The keys the platform's last answer lets in, and when it was asked for; none before the first.
 #[derive(Default)]
 pub(super) struct Held {
-    keys: HashSet<[u8; 32]>,
+    /// Each with the ask for the last answer that listed it.
+    keys: HashMap<[u8; 32], Asked>,
     pub(super) asked: Option<Asked>,
     /// The machines the hub's address book listed at its last read ([`HubCarrier::book_lists`]).
     book: Option<HashSet<[u8; 32]>>,
@@ -59,9 +60,10 @@ pub(super) struct Held {
 }
 
 impl Held {
-    /// Whether the machine with `key` is one of this person's, as far as is known.
-    pub(super) fn lists(&self, key: &[u8; 32]) -> bool {
-        self.keys.contains(key) && !self.removed(key)
+    /// The ask for the last answer that listed the machine with `key`; None when it is not one
+    /// of this person's, as far as is known.
+    pub(super) fn listed(&self, key: &[u8; 32]) -> Option<Asked> {
+        self.keys.get(key).copied().filter(|_| !self.removed(key))
     }
 
     pub(super) fn removed(&self, key: &[u8; 32]) -> bool {
@@ -81,14 +83,20 @@ impl Allowed {
         self.held.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Keep the `peers` of an answer asked for at `asked`, unless one asked for later is held.
-    pub(super) fn set(&self, peers: &[String], asked: Asked) {
+    /// Keep the machines of an `answer` asked for at `asked`, unless one asked for later is
+    /// held. One the platform names as not checked (its team's member list did not answer) stays
+    /// as an earlier answer listed it, no newer; one it leaves out was removed.
+    pub(super) fn set(&self, answer: &CarrierAnswer, asked: Asked) {
         {
             let mut held = self.held.write().unwrap_or_else(|e| e.into_inner());
             if held.asked.is_some_and(|last| last.after(&asked)) {
                 return;
             }
-            held.keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
+            let unread = answer.unread_peers.iter().filter_map(|k| key_bytes(k));
+            let mut keys: HashMap<_, _> =
+                unread.filter_map(|key| Some((key, *held.keys.get(&key)?))).collect();
+            keys.extend(answer.peers.iter().filter_map(|k| Some((key_bytes(k)?, asked))));
+            held.keys = keys;
             held.asked = Some(asked);
             held.removed.retain(|_, at| asked.since(at) <= ANSWER_REUSE);
         }
@@ -127,15 +135,14 @@ impl HubCarrier {
     /// between.
     pub(super) async fn admits(&self, key: &[u8; 32]) -> Option<Asked> {
         let came = Asked::now();
-        let listed = self.allowed.held().lists(key);
+        let listed = self.allowed.held().listed(key).is_some();
         let wait = if listed { LISTED_WAIT } else { PEER_REFRESH_WAIT };
         let wait = wait.min(self.timings.handshake / 2);
         // timeout: `wait`, above; the last answer decides then.
         if tokio::time::timeout(wait, self.ask_since(came, listed)).await.is_err() {
             tracing::debug!("hub carrier: asking for peers again took over {wait:?}");
         }
-        let held = self.allowed.held();
-        let asked = held.asked.filter(|_| held.lists(key))?;
+        let asked = self.allowed.held().listed(key)?;
         let new = !came.after(&asked);
         (new || self.lapse().is_none_or(|lapse| asked.age() <= lapse)).then_some(asked)
     }
@@ -175,7 +182,7 @@ impl HubCarrier {
         let asked = Asked::now();
         match self.tickets.register().await {
             Ok(answer) => {
-                self.allowed.set(&answer.peers, asked);
+                self.allowed.set(&answer, asked);
                 set_peer_services(&self.peer_services, &answer);
             }
             Err(e) => tracing::debug!("hub carrier: asking for peers again failed: {e}"),
@@ -203,7 +210,7 @@ impl HubCarrier {
         let held = self.allowed.held();
         let mut keys: Vec<String> = held
             .keys
-            .iter()
+            .keys()
             .filter(|key| !held.removed(key))
             .map(|k| base64::engine::general_purpose::STANDARD.encode(k))
             .collect();

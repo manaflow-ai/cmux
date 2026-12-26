@@ -124,6 +124,9 @@ pub struct CarrierAnswer {
     /// Register: the keys this machine lets in.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// Register: the machines the platform could not check for this answer (`Allowed::set`).
+    #[serde(default)]
+    pub unread_peers: Vec<String>,
     /// Connect: the far machine's join name (`cmux16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
     /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).

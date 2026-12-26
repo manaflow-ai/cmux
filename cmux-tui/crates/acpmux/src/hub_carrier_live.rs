@@ -365,13 +365,14 @@ impl HubCarrier {
                 seat.end("the machine was removed from this person's account");
                 continue;
             }
-            let listed = seat.listed();
-            if let Some(asked) = held.asked.filter(|asked| asked.after(&listed)) {
-                if held.lists(&seat.key) {
-                    *seat.listed.lock().unwrap_or_else(|e| e.into_inner()) = asked;
-                } else {
+            if held.asked.is_some_and(|asked| asked.after(&seat.listed())) {
+                let Some(listed) = held.listed(&seat.key) else {
                     seat.end("the machine is no longer one of this person's");
                     continue;
+                };
+                let mut last = seat.listed.lock().unwrap_or_else(|e| e.into_inner());
+                if listed.after(&last) {
+                    *last = listed;
                 }
             }
             if !seat.dialed && self.lapse().is_some_and(|lapse| seat.listed().age() > lapse) {
