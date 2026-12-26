@@ -243,6 +243,7 @@ extension SidebarListViewComponents {
             // The reload reveals the new active row (close-focus.md).
             reload(animated: true)
         case .carriageReturn?, .enter?:
+            guard flags.isEmpty else { return super.keyDown(with: event) }
             if let active = model.activeWorkspaceID { inlineRename.begin(.workspace(active)) }
         case .delete?, .deleteForward?:
             if flags == .command, !model.selection.isEmpty { model.send(.close(model.orderedSelection)) }

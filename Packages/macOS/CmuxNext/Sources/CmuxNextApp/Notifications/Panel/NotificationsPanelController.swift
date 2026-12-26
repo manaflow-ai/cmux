@@ -84,11 +84,13 @@ final class NotificationsPanelController {
     /// Closes the panel. Esc and the row verbs give the keys back to the
     /// window; losing them to another window does not.
     func close(restoringKey: Bool = true) {
+        generation += 1
         watch?.cancel()
         watch = nil
         rows = []
         guard let panel, isShown else { return }
         panel.onResignKey = nil
+        panel.onKeyElsewhere = nil
         if restoringKey, panel.isKeyWindow, let parent = panel.parent, parent.isVisible { parent.makeKey() }
         motion.close(panel) { [weak panel] in
             guard let panel else { return }
@@ -133,12 +135,12 @@ final class NotificationsPanelController {
 
     func reload() {
         guard isShown else { return }
+        generation += 1
         guard context.daemon.connection != nil else {
             rows = []
             loaded = true
             return render()
         }
-        generation += 1
         let generation = generation
         context.daemon.send("list-notifications") { [weak self] connection in
             do {
