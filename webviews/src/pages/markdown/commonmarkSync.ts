@@ -9,11 +9,14 @@
 // headings get an id, the `-#n` suffix, the `view.composing` skip, the `doc.eq` early return) and
 // src/plugin/sync-list-order-plugin.ts (`syncOrderLabel`: the skip on `addToHistory: false` or a
 // non-generic transaction, the bullet-to-ordered conversion, `label` and `listType`), that
-// src/composed/plugins.ts still holds both (`boundedCommonmark` filters them out by identity), and
-// that `headingIdGenerator` is still the ctx key for ids. markdown-commonmark-sync.test.ts runs
-// Milkdown's plugins beside these over the same edits. Two deliberate divergences: `milkdownIds`
-// for ids that are Object.prototype keys, and `listOrderPlugin` for an ordered list's bullet item
-// whose label is already right; see each.
+// src/composed/plugins.ts still holds all three (`boundedCommonmark` filters them out by
+// identity), that `headingIdGenerator` is still the ctx key for ids, and that
+// `inlineNodesCursorPlugin` is still the Chrome 98 workaround (which breaks WebKit IME between
+// adjacent inline atoms by dispatching `tr.insertText` on `beforeinput` without checking
+// `isComposing` and injecting two `contentEditable="true"` widget spans).
+// markdown-commonmark-sync.test.ts runs Milkdown's plugins beside these over the same edits. Two
+// deliberate divergences: `milkdownIds` for ids that are Object.prototype keys, and
+// `listOrderPlugin` for an ordered list's bullet item whose label is already right; see each.
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, type Transaction } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
@@ -22,6 +25,7 @@ import {
   commonmark,
   headingIdGenerator,
   headingSchema,
+  inlineNodesCursorPlugin,
   listItemSchema,
   orderedListSchema,
   syncHeadingIdPlugin,
@@ -191,9 +195,15 @@ const listOrderPlugin = $prose(
     }),
 );
 
-/** The commonmark preset with its heading id and list order syncs bounded by the edit. */
+/**
+ * The commonmark preset with its heading id and list order syncs bounded by the edit, and without
+ * Milkdown's Chrome 98 `inlineNodesCursorPlugin` workaround (which breaks WebKit IME between
+ * adjacent inline atoms).
+ */
 export const boundedCommonmark = [
-  ...commonmark.filter((plugin) => plugin !== syncHeadingIdPlugin && plugin !== syncListOrderPlugin),
+  ...commonmark.filter(
+    (plugin) => plugin !== syncHeadingIdPlugin && plugin !== syncListOrderPlugin && plugin !== inlineNodesCursorPlugin,
+  ),
   headingIdPlugin,
   listOrderPlugin,
 ];
