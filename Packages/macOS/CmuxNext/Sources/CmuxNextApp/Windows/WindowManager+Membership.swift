@@ -465,7 +465,7 @@ extension WindowManager {
             installWorkspaceListHook(on: daemon)
             let ids = registry.orderBuild { Self.orderedIDs(of: daemon, machines: services.machines, doc: services.sidebarDoc) }
             for id in ids { live.append(id); seenMachine[id] = daemon.machineID }
-            listed.formUnion(daemon.store.indexedWorkspaceIDs.subtracting(EphemeralWorkspaces.othersPrivateIDs(daemon)))
+            listed.formUnion(Set(daemon.store.indexedWorkspaceIDs).subtracting(EphemeralWorkspaces.othersPrivateIDs(daemon)))
         }
         let liveSet = Set(live)
         var placements = claims.pending
