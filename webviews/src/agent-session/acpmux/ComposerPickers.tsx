@@ -1983,6 +1983,7 @@ export function ComposerPickers({
     entry: string | undefined,
     model: string | undefined,
     apply: () => void,
+    switchTarget: string | undefined,
     inferenceMode?: IncludedOffer["inferenceMode"],
     useCredits?: true,
   ) => {
@@ -2011,7 +2012,10 @@ export function ComposerPickers({
       apply();
     };
     if (!selectedOffer) return pick();
-    if (summary?.sessionId && needsNewInferenceChat(summary.inferenceMode, selectedOffer)) {
+    // Only a switch to another entry through palette.newCloudChat leaves this conversation behind.
+    // A model landing, a held fork and an in-place harness switch must keep its privacy boundary.
+    const separateTab = cloudSwitch && switchTarget !== undefined && switchTarget !== harness;
+    if (!separateTab && summary?.sessionId && needsNewInferenceChat(summary.inferenceMode, selectedOffer)) {
       void postNativePaneToast({ message: t("cloudIncluded.newChat"), tone: "neutral", group: "inference" });
       return;
     }
@@ -2022,6 +2026,7 @@ export function ComposerPickers({
             const next = includedOfferFor(includedOffers(fresh), selectedOffer.agent, selectedOffer.model);
             if (
               fresh?.retention?.active &&
+              fresh === cloudInference.get() &&
               next?.tier === "retained" &&
               next.inferenceMode === selectedOffer.inferenceMode
             )
@@ -2033,24 +2038,23 @@ export function ComposerPickers({
     }
     pick();
   };
-  const pickIncludedCombo = (picked: ModelCombo) =>
+  const pickIncludedCombo = (picked: ModelCombo) => {
+    const to = includedPick(included, picked.harness, picked.model);
     applyPick(
       picked.harness,
       picked.model,
-      () => {
-        const to = includedPick(included, picked.harness, picked.model);
-        combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
-      },
+      () => combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked),
+      to.harness,
       picked.inferenceMode,
       picked.useCredits,
     );
+  };
   const pickIncludedHarness =
     pickHarness &&
-    ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) =>
-      applyPick(picked, pickedModel, () => {
-        const to = includedPick(included, picked, pickedModel);
-        pickHarness(to.harness, to.model, options);
-      }));
+    ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
+      const to = includedPick(included, picked, pickedModel);
+      applyPick(picked, pickedModel, () => pickHarness(to.harness, to.model, options), to.harness);
+    });
   const hintIncludedHarness =
     onHarnessHint &&
     ((hinted: string | undefined) => onHarnessHint(hinted ? includedPick(included, hinted).harness : hinted));
@@ -2085,7 +2089,7 @@ export function ComposerPickers({
             if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) void cloudInference.refreshIfOlder(15_000);
           }}
           onLand={(pickedModel, _effort, inferenceMode, useCredits) =>
-            applyPick(pickerHarness, pickedModel, () => land(pickedModel), inferenceMode, useCredits)
+            applyPick(pickerHarness, pickedModel, () => land(pickedModel), undefined, inferenceMode, useCredits)
           }
           onEffort={(value) => {
             pending.current = undefined;

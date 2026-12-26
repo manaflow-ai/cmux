@@ -7,6 +7,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { heldFork } from "./forkHold";
+import { setNativeHost } from "./native";
+import { takeHandedCloudStart } from "./commandPlace";
+import { CLOUD_TEAM_CHANGE_EVENT } from "./cloudMachines";
+import type { InferenceTiers } from "./inferenceConsent";
 import type { AcpmuxSnapshot } from "./model";
 import type { CloudServed } from "./cloudServed";
 import { settleReact } from "../../../test/support/domTeardown";
@@ -36,6 +41,8 @@ function installDom(): HTMLElement {
     "document",
     "navigator",
     "Node",
+    "MouseEvent",
+    "ShadowRoot",
     "HTMLElement",
     "Element",
     "localStorage",
@@ -52,6 +59,8 @@ function installDom(): HTMLElement {
     document: dom.window.document,
     navigator: dom.window.navigator,
     Node: dom.window.Node,
+    MouseEvent: dom.window.MouseEvent,
+    ShadowRoot: dom.window.ShadowRoot,
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
     localStorage: dom.window.localStorage,
@@ -191,6 +200,7 @@ const INCLUDED = {
     name,
     provider: "Particle",
     tier: "zdr",
+    inference_mode: "zdr",
     rank,
   })),
   retention: null,
@@ -377,4 +387,165 @@ test("a peer identified only by the selected session row cannot use this Mac's i
   expect(await pickerHarnesses(attached, undefined, INCLUDED)).toContain("cmux");
   const peer = { ...attached, sessions: [sessionEntry({ sessionId, harness: "claude", peer: "studio" })] };
   expect(await pickerHarnesses(peer, undefined, INCLUDED)).not.toContain("cmux");
+});
+
+const particle = "particle-ai/particle-1";
+function sharedStatus(active: boolean): InferenceTiers {
+  return {
+    state: "included",
+    offer: [
+      {
+        id: "included:" + particle,
+        agent: "claude",
+        provider: "Particle",
+        name: "Particle-1",
+        model: particle,
+        rank: 0,
+        tier: "retained",
+        inference_mode: "free",
+      },
+    ],
+    retention: {
+      available: true,
+      providers: ["Particle"],
+      models: [{ id: particle, name: "Particle-1" }],
+      consented_at: active ? 1 : null,
+      team_required: false,
+      team_enabled: true,
+      can_manage_team: true,
+      active,
+      quota: [],
+      free: true,
+    },
+  };
+}
+
+test.each([
+  "agree",
+  "unmarked agree",
+  "decline",
+  "account changed",
+  "stale reply",
+  "storage failed",
+  "same chat",
+  "fork",
+  "in place",
+])("a started Cloud conversation and the Free picker action stay separate (%s)", async (action) => {
+  const opened: unknown[] = [];
+  const changed: unknown[] = [];
+  const warnings: unknown[] = [];
+  root = createRoot(installDom());
+  const stop = cloudInference.followAccountChange(window);
+  setNativeHost(async (method, params) => {
+    if (method === "pane.toast" && params.group === "inference") warnings.push(params.message);
+    if (method === "action.run" && params.id === "palette.newCloudChat") opened.push(params.handoff);
+  });
+  try {
+    const same = action === "same chat";
+    const fork = action === "fork";
+    const legacy = fork || action === "in place";
+    const model = legacy ? "opus" : same ? "claude/particle-ai/private" : "claude/opus";
+    const snapshot: AcpmuxSnapshot = {
+      ...chat(action === "in place"),
+      catalog: fork
+        ? [...CATALOG, { id: "cmux", name: "cmux", endpoint: true, requiresInferenceMode: true, models: [] }]
+        : [
+            ...CATALOG,
+            {
+              ...V2,
+              models: [
+                { id: model, name: same ? "Private" : "Opus" },
+                { id: "claude/" + particle, name: "Particle-1" },
+              ],
+            },
+          ],
+      summary: {
+        sessionId: "started",
+        harness: legacy ? "claude" : "cloud-v2",
+        model,
+        turnCount: 2,
+        ...(action === "decline" || action === "unmarked agree" ? {} : { inferenceMode: "zdr" as const }),
+      },
+    };
+    const status = sharedStatus(false);
+    if (same)
+      status.offer!.push({
+        id: "included:particle-ai/private",
+        agent: "claude",
+        provider: "Particle",
+        name: "Private",
+        model: "particle-ai/private",
+        rank: 1,
+        tier: "zdr",
+        inference_mode: "zdr",
+      });
+    cloudInference.hear({ "cmux.cloud": { inference: status } });
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          showPlan
+          fork={fork}
+          startsChat={action === "in place"}
+          onModel={(id) => {
+            changed.push(id);
+          }}
+          onHarness={(id) => {
+            changed.push(id);
+          }}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+        />,
+      );
+    });
+    const click = async (element: HTMLElement | null | undefined) => {
+      if (!element) throw new Error("Missing picker control: " + document.body.textContent?.slice(0, 400));
+      await act(async () => {
+        element.click();
+      });
+    };
+    await click(document.querySelector(".acpmux-model-name"));
+    if (!same)
+      await click(
+        [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) =>
+          (tab.getAttribute("aria-label") ?? tab.textContent)?.includes("cmux"),
+        ),
+      );
+    await click(
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
+        row.textContent?.includes("Particle-1"),
+      ),
+    );
+    expect(opened).toEqual([]);
+    expect(Boolean(cloudInference.consent())).toBe(!same && !legacy);
+    await act(async () => {
+      if (action === "decline" || same || legacy) return cloudInference.closeConsent();
+      if (action === "account changed") window.dispatchEvent(new window.Event(CLOUD_TEAM_CHANGE_EVENT));
+      if (action === "storage failed")
+        dom!.window.Storage.prototype.setItem = () => {
+          throw new Error("full");
+        };
+      const tiers = sharedStatus(true);
+      cloudInference.hear({ "cmux.cloud": { inference: tiers } });
+      if (action === "stale reply") cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(false) } });
+      cloudInference.closeConsent({ tiers });
+    });
+    expect(changed).toEqual([]);
+    expect(heldFork("started")).toBeUndefined();
+    expect(warnings).toHaveLength(same || legacy || action === "storage failed" ? 1 : 0);
+    if (action === "agree" || action === "unmarked agree") {
+      expect(opened).toHaveLength(1);
+      expect(takeHandedCloudStart(localStorage, String(opened[0]), Date.now())).toEqual({
+        agent: { harness: "claude", model: particle, inferenceMode: "free" },
+      });
+    } else expect(opened).toEqual([]);
+  } finally {
+    stop();
+    setNativeHost(undefined);
+    await act(async () => {
+      cloudInference.closeConsent();
+    });
+    cloudInference.clearDraftModes();
+  }
 });
