@@ -21,6 +21,8 @@ type Sock = { send(s: string): void };
 /** A plane with one thread, `th`, last at `seq` with `status`; `subbed` answers each subscription. */
 async function chat(name: string, seq: number, status: string, subbed: (send: (m: Json) => void, since: number, n: number) => void) {
   const prompts: string[] = [];
+  const raw: [number, Ev][] = [];
+  const reads: number[] = [];
   let sock: Sock | undefined;
   let subs = 0;
   /** While set, a prompt's own answer waits for it. */
@@ -31,6 +33,11 @@ async function chat(name: string, seq: number, status: string, subbed: (send: (m
     port: 0,
     async fetch(req, server) {
       const url = new URL(req.url);
+      if (url.pathname === "/v1/threads/th/events") {
+        const since = Number(url.searchParams.get("since"));
+        reads.push(since);
+        return Response.json({ events: raw.filter(([n]) => n > since).map(([seq, ev]) => ({ seq, ts: seq, ev })) });
+      }
       if (url.pathname === "/v1/live") return server.upgrade(req) ? undefined : new Response("no upgrade", { status: 400 });
       if (url.pathname === "/v1/threads/th" && req.method === "GET") return Response.json({ thread: thread() });
       if (url.pathname === "/v1/threads" && req.method === "POST") return Response.json({ thread: thread("starting", 0) });
@@ -98,7 +105,7 @@ async function chat(name: string, seq: number, status: string, subbed: (send: (m
     );
   const open = (how: "load" | "resume") => peer.request(`session/${how}`, { sessionId: "cv2_x", cwd: "/tmp", mcpServers: [] });
   const fresh = async () => (await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] })).sessionId;
-  return { prompts, said, idle: idle.promise, snapshot, event, ask, open, fresh, held, drop: () => (sock as unknown as { close(): void }).close() };
+  return { prompts, raw, reads, said, idle: idle.promise, snapshot, event, ask, open, fresh, held, drop: () => (sock as unknown as { close(): void }).close() };
 }
 
 const within = <T>(p: Promise<T>, ms = 8000) => Promise.race([p, Bun.sleep(ms).then(() => "still at work" as const)]);
@@ -233,5 +240,31 @@ for (const id of ["p1", "other"]) {
       c.event(11, { t: "turn_end", stop: "end_turn" });
     }
     expect(await within(ended)).toBe(id === "p1" ? "cancelled" : "end_turn");
+    expect(c.reads).toEqual([]);
   }, 20_000);
 }
+
+test("a compacted Stop after reconnect cannot cancel a different prompt with the same text", async () => {
+  const tail: [number, Ev][] = [
+    [6, { t: "queue", items: [] }],
+    [7, { t: "turn_end", stop: "cancelled" }],
+    [8, { t: "status", status: "idle" }],
+  ];
+  const c = await chat("different-queue", 2, "working", (_send, _since, n) => {
+    if (n === 1) return c.snapshot("working", []);
+    c.snapshot("idle", [[3, { t: "user", id: "p1", text: "again" }], [4, { t: "user", id: "other", text: "again" }], ...tail]);
+  });
+  c.raw.push([5, { t: "queue", items: [{ id: "other", text: "again" }] }], ...tail);
+  await c.open("resume");
+  const ended = c.ask();
+  await until(() => c.prompts.length === 1);
+  c.drop();
+  await until(() => c.reads.length > 0);
+  expect(await within(ended, 500)).toBe("still at work");
+  expect(c.reads).toEqual([4]);
+  c.event(9, { t: "turn_start", id: "p1" });
+  c.event(10, { t: "text", text: "mine" });
+  c.event(11, { t: "turn_end", stop: "end_turn" });
+  expect(await within(ended)).toBe("end_turn");
+  expect(c.said).toEqual(["mine"]);
+}, 20_000);

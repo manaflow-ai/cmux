@@ -220,7 +220,7 @@ type Turn = {
   logged: Set<string>;
   ends: Map<string, string>;
   /** The machine's queue can empty both on Stop and when the next prompt is about to start. */
-  queue?: { ids: string[]; state: "waiting" | "cleared" | "cancelled" };
+  queue?: { ids: string[]; state: "waiting" | "cleared" | "cancelled"; missingSeq?: number };
   /** An end whose start the bridge did not see. */
   loose?: string;
   /** A steer took over: the prompt ends with the steer's turn. */
@@ -1331,6 +1331,25 @@ export class Bridge {
     this.endTurn(s, stop);
   }
 
+  /** Only the four-event tail queue -> empty queue -> cancelled -> idle needs the unmerged log. */
+  private async recoverCancelledQueue(s: Session, turn: Turn, seq: number) {
+    const threadId = s.threadId!;
+    try {
+      const [queued, cleared, end, idle] = await this.within(this.client.events(threadId, seq - 1), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's queue");
+      if (s.turn !== turn || s.threadId !== threadId || s.lastSeq !== seq + 3) return;
+      if (queued?.seq !== seq || queued.ev.t !== "queue") return;
+      if (cleared?.seq !== seq + 1 || cleared.ev.t !== "queue" || cleared.ev.items.length) return;
+      if (end?.seq !== seq + 2 || end.ev.t !== "turn_end" || end.ev.stop !== "cancelled") return;
+      if (idle?.seq !== seq + 3 || idle.ev.t !== "status" || idle.ev.status !== "idle") return;
+      for (const { id } of queued.ev.items) {
+        if (turn.logged.has(id) && !turn.ends.has(id)) turn.ends.set(id, "cancelled");
+      }
+      this.settle(s);
+    } catch (e) {
+      this.log(`queue lookup failed for ${threadId}: ${(e as Error).message}`);
+    }
+  }
+
   private endTurn(s: Session, stop: string) {
     const turn = s.turn;
     if (!turn) return;
@@ -1495,7 +1514,14 @@ export class Bridge {
         const failed = m.thread.status === "error" && (loading ? s.turn?.sent : m.events.some((e) => e.ev.t === "error" && e.seq > s.lastSeq));
         // A load replays the log as history; any other snapshot (the first subscribe of a new
         // thread, a reconnect) only carries events that may not have been sent on yet.
-        for (const e of m.events) this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
+        for (const e of m.events) {
+          // Snapshots merge adjacent queue updates. A gap at an empty queue means the last
+          // membership is unknown, even if we saw an older queue before disconnecting.
+          if (s.turn && e.ev.t === "queue" && !e.ev.items.length && e.seq > s.lastSeq + 1) {
+            s.turn.queue = { ids: [], state: "cleared", missingSeq: e.seq - 1 };
+          }
+          this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
+        }
         loading?.resolve();
         if (failed && s.turn) this.endTurn(s, "error");
         return;
@@ -1712,7 +1738,16 @@ export class Bridge {
           // Stop clears the queue before cancelling the running turn. Idle confirms no queued
           // turn followed. Keep the exact ids in case the prompt's HTTP answer is still in flight.
           if (s.turn.queue?.state === "cancelled") {
-            for (const id of s.turn.queue.ids) if (s.turn.logged.has(id)) s.turn.ends.set(id, "cancelled");
+            const { ids, missingSeq } = s.turn.queue;
+            for (const id of ids) if (s.turn.logged.has(id)) s.turn.ends.set(id, "cancelled");
+            if (missingSeq) {
+              // An unmatched end here belongs to the preceding turn. Only read the missing
+              // membership when it is just four events from the end of this snapshot.
+              s.turn.loose = undefined;
+              if (missingSeq + 3 === e.seq && s.thread?.lastSeq === e.seq && s.turn.logged.size) {
+                void this.recoverCancelledQueue(s, s.turn, missingSeq);
+              }
+            }
           }
           s.turn.queue = undefined;
           s.turn.idle = true;
