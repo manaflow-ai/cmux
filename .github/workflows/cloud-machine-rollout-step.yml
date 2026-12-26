@@ -34,11 +34,11 @@ on:
         default: ""
         type: string
       to:
-        description: "The share to go to; empty: the next step, once the current one is 30 minutes old"
+        description: "The share to go to; next: one step on, once the current share is 30 minutes old"
         required: false
-        default: ""
+        default: next
         type: choice
-        options: ["", internal-50, internal-100, customer-1, customer-10, customer-50, customer-100]
+        options: [next, internal-50, internal-100, customer-1, customer-10, customer-50, customer-100]
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cloud-machine-rollout-step.yml]
@@ -106,7 +106,7 @@ jobs:
             --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired > "$dir/verified.json"
           commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$dir/verified.json")"
           scripts/ci/cmux-machine-channel-inventory.sh "$commit" "$dir/inventory.json"
-          if [[ -n "$STEP_TO$STEP_COMMIT" ]]; then
+          if [[ -n "$STEP_COMMIT" || "${STEP_TO:-next}" != next ]]; then
             python3 scripts/cmux-next/cloud-machine-step-to.py --commit "$STEP_COMMIT" --to "$STEP_TO" \
               --verified "$dir/verified.json" --current "$dir/current.json" --keys "$keys" \
               --inventory "$dir/inventory.json" --out "$dir/payload.json" 2> >(tee -a "$GITHUB_STEP_SUMMARY" >&2)

@@ -1694,7 +1694,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
         for to, inventory, commit, message in (
                 ("internal-100", self.counted(20), "b" * 40, "the channel names " + "a" * 40),
                 ("internal-100", self.counted(20), "", "the channel names"),
-                ("", self.counted(20), self.BUILD, "is not RING-SHARE"),
+                ("next", self.counted(20), self.BUILD, "is not RING-SHARE"),
                 ("internal-100", self.counted(20) | {"commit": "b" * 40}, self.BUILD, "not the channel's"),
                 ("internal-100", self.counted(20, update_failed=1, rings=failed), self.BUILD, "1 update-failed"),
                 ("internal-100", self.counted(20, turns_lost=1), self.BUILD, "1 turns lost"),
