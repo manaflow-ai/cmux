@@ -22,7 +22,8 @@ import Testing
     }
 
     private func page(_ model: JoinConsentModel) throws -> Page {
-        let json = try #require(try JSONSerialization.jsonObject(with: #require(model.browsersPageData())) as? [String: Any])
+        let data = try #require(model.browsersPageData())
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let switches = try #require(json["switches"] as? [[String: Any]])
         return Page(joined: json["joined"] as? String, error: json["error"] as? String, turnOff: json["revoke_all"] as? String,
                     known: json["known"] as? Bool, on: switches.first?["on"] as? Bool, surfaces: switches.compactMap { $0["surface"] as? String })
@@ -46,7 +47,8 @@ import Testing
         #expect(try page(model).on == false)
         let team = JoinConsentModel(services: fake.services())
         await team.refresh()
-        let json = try #require(try JSONSerialization.jsonObject(with: #require(team.pageData())) as? [String: Any])
+        let data = try #require(team.pageData())
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect((json["switches"] as? [[String: Any]])?.compactMap { $0["surface"] as? String } == ["screen", "control", "signedInMachines"])
     }
 
