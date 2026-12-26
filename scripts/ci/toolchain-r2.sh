@@ -288,6 +288,50 @@ go_has_module_defaults() {
     grep -Eq '^GOSUMDB=[^[:space:]]' "$defaults"
 }
 
+# A Go folder can lose files and still answer `go version`: an age sweep of ~/.cache took every file but bin/go, and
+# left the folders (a CI Mac, 12-23).
+go_is_whole() {
+  go_has_module_defaults "$1" && compgen -G "$1/src/runtime/*.go" >/dev/null
+}
+
+go_is_sound() { # DIR EXPECTED_VERSION_LINE
+  go_is_whole "$1" && [[ "$(GOTOOLCHAIN=local GOROOT="$1" "$1/bin/go" version 2>/dev/null)" == "$2" ]]
+}
+
+path_id() { # which folder is at PATH now; nothing when there is none
+  python3 -I -c 'import os, sys; s = os.lstat(sys.argv[1]); print(s.st_dev, s.st_ino, s.st_ctime_ns)' "$1" 2>/dev/null || true
+}
+
+save_go_store() { # TOOL ENTRY EXPECTED_VERSION_LINE ASIDE: keep a copy of TOOL as the host's store entry
+  local tool="$1" entry="$2" expected="$3" aside="$4" half stage="$2.stage.$$"
+  # A whole entry stays. One that lost files goes aside, but only the very folder judged here: another runner of this
+  # Mac may put a good one there meanwhile.
+  half="$(path_id "$entry")"
+  if [[ -n "$half" ]] && go_is_sound "$entry" "$expected"; then return 0; fi
+  mkdir -p "$(dirname "$entry")" "$(dirname "$aside")" 2>/dev/null || return 0
+  rm -rf "$stage"
+  scratch+=("$stage")
+  if clone_or_copy_tree "$tool" "$stage" 2>/dev/null && go_is_sound "$stage" "$expected"; then
+    python3 -I - "$stage" "$entry" "$aside" "$half" <<'PYSAVE' || say "the local Go store entry could not be saved"
+import fcntl, os, shutil, sys
+stage, entry, aside, half = sys.argv[1:]
+with open(os.path.dirname(aside) + ".lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)  # held for renames only, and let go if this process dies
+    try:
+        s = os.lstat(entry)
+    except FileNotFoundError:
+        pass
+    else:
+        if f"{s.st_dev} {s.st_ino} {s.st_ctime_ns}" != half:
+            sys.exit(0)  # another runner's entry
+        shutil.rmtree(aside, ignore_errors=True)
+        os.rename(entry, aside)
+    os.rename(stage, entry)
+PYSAVE
+  fi
+  rm -rf "$stage"
+}
+
 restore_go() {
   local ver="$version" name tool stage work cand store_entry expected
   # Allow passing a go.mod path directly (reads exact `toolchain goX.Y.Z` or `go X.Y.Z`).
@@ -300,12 +344,15 @@ restore_go() {
   [[ -n "${RUNNER_TOOL_CACHE:-}" ]] || { say "no RUNNER_TOOL_CACHE"; return 0; }
   tool="$RUNNER_TOOL_CACHE/go/$ver/$node_arch"
   if [[ -f "$tool.complete" ]]; then
-    if go_has_module_defaults "$tool"; then
-      say "Go $ver is in the tool cache"
+    if go_is_whole "$tool"; then say "Go $ver is in the tool cache"; return 0; fi
+    # setup-go takes any entry with a .complete, so this one goes first; the last husk of a version is kept to look at.
+    local aside="$RUNNER_TOOL_CACHE/.set-aside/go-$ver-$node_arch"
+    if rm -rf "$aside" && mkdir -p "$aside" && mv "$tool.complete" "$aside/" && mv "$tool" "$aside/"; then
+      say "Go $ver tool cache lacks go.env's module defaults or its sources; set aside in $aside"
     else
-      say "Go $ver tool cache lacks module defaults in go.env; refresh this entry through the fleet tool cache"
+      say "Go $ver tool cache lacks files and could not be set aside; leaving it to setup-go"
+      return 0
     fi
-    return 0
   fi
   if [[ -e "$tool" || -L "$tool" ]]; then say "Go $ver has an incomplete cache entry; leaving it to setup-go"; return 0; fi
   expected="go version go$ver $plat/$go_arch"
@@ -314,16 +361,17 @@ restore_go() {
   for cand in "$store_entry" "$go_resident_dir/go-$ver"; do
     [[ -x "$cand/bin/go" ]] || continue
     # The version probe succeeds even if go.env was lost from the local copy.
-    if ! go_has_module_defaults "$cand"; then
-      say "skipping local Go $ver at $cand: go.env lacks module defaults"
+    if ! go_is_whole "$cand"; then
+      say "skipping local Go $ver at $cand: it lacks go.env's module defaults or its sources"
       continue
     fi
-    if [[ "$(GOTOOLCHAIN=local GOROOT="$cand" "$cand/bin/go" version 2>/dev/null)" == "$expected" ]]; then
+    if go_is_sound "$cand" "$expected"; then
       mkdir -p "$(dirname "$tool")" || return 0
       stage="$tool.local.$$"
       rm -rf "$stage"
       scratch+=("$stage")
-      if clone_or_copy_tree "$cand" "$stage"; then
+      # The copy is judged too: a cleaner may take the store away while it is read.
+      if clone_or_copy_tree "$cand" "$stage" && go_is_sound "$stage" "$expected"; then
         if install_go_stage "$stage" "$tool" "$ver"; then
           say "Go $ver restored into $tool from local store $cand"
           return 0
@@ -331,6 +379,8 @@ restore_go() {
         say "Go cache entry appeared during local restoration; leaving it to setup-go"
         return 0
       fi
+      say "the copy of local Go $ver from $cand lacks files; trying the next source"
+      rm -rf "$stage"
     fi
   done
   name="$(archive_name go "$ver")"
@@ -340,22 +390,13 @@ restore_go() {
   mkdir -p "$(dirname "$tool")" || return 0
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
   if tar -xzf "$work/$name" -C "$stage" --strip-components=1 &&
-      go_has_module_defaults "$stage" &&
-      [[ "$(GOTOOLCHAIN=local GOROOT="$stage" "$stage/bin/go" version 2>/dev/null)" == "$expected" ]]; then
+      go_is_sound "$stage" "$expected"; then
     # Each runner's tool cache is local to that runner. If an installer filled the path meanwhile,
     # leave it in place; a checked archive should never overwrite the other install.
     if install_go_stage "$stage" "$tool" "$ver"; then
       say "Go $ver restored into $tool"
       # Persist into the host-local store so subsequent jobs on this runner skip R2/network entirely.
-      if [[ ! -e "$store_entry" ]]; then
-        mkdir -p "$(dirname "$store_entry")" 2>/dev/null || true
-        local persist_stage="$store_entry.stage.$$"
-        rm -rf "$persist_stage"
-        if clone_or_copy_tree "$tool" "$persist_stage" 2>/dev/null; then
-          mv -n "$persist_stage" "$store_entry" 2>/dev/null || true
-        fi
-        rm -rf "$persist_stage" 2>/dev/null || true
-      fi
+      save_go_store "$tool" "$store_entry" "$expected" "$go_store_dir/.set-aside/go-$ver-$node_arch"
     else
       say "Go cache entry appeared during restoration; leaving it to setup-go"
     fi

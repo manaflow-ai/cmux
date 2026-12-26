@@ -29,6 +29,7 @@ import re
 import shutil
 import socketserver
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -55,6 +56,11 @@ BUN_144_DARWIN = {
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def whole_runtime(go_root: Path) -> None:
+    (go_root / "src/runtime").mkdir(parents=True)
+    (go_root / "src/runtime/proc.go").write_text("package runtime\n")
 
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):
@@ -92,6 +98,7 @@ class DarwinRestore(unittest.TestCase):
             go.write_text(f"#!/bin/sh\necho go version go7.6.5 darwin/{arch}\n")
             go.chmod(0o755)
             (go_dir.parent / "go.env").write_text(GO_DEFAULTS)
+            whole_runtime(go_dir.parent)
             name = f"go7.6.5.darwin-{arch}.tar.gz"
             cls.go_names[arch] = name
             with tarfile.open(t / name, "w:gz") as tf:
@@ -183,7 +190,7 @@ class DarwinRestore(unittest.TestCase):
                 self.assertIn("sha256 matches the pin", out.stdout)
 
     def test_go_incomplete_local_store_falls_back_to_the_pinned_archive(self):
-        for defaults in (None, "GOPROXY=\nGOSUMDB=\n"):
+        for defaults in (None, "GOPROXY=\nGOSUMDB=\n", GO_DEFAULTS):  # the last one lost only its sources
             def prepare(home):
                 store = home / ".cache/cmux-toolchains/go/7.6.5/arm64"
                 (store / "bin").mkdir(parents=True)
@@ -201,6 +208,144 @@ class DarwinRestore(unittest.TestCase):
                 self.assertEqual((tool / "go.env").read_text(), GO_DEFAULTS)
                 self.assertTrue(tool.with_suffix(".complete").exists())
 
+    def test_go_husk_in_the_tool_cache_is_set_aside_and_restored(self):
+        # A CI Mac, 12-23..26: setup-go took such an entry 44 times ("GOPROXY list ... contains no entries").
+        def husk(home, lost):
+            tool = home / "tool/go/7.6.5/arm64"
+            (tool / "bin").mkdir(parents=True)
+            (tool / "bin/go").write_text("#!/bin/sh\necho go version go7.6.5 darwin/arm64\n")
+            (tool / "bin/go").chmod(0o755)
+            (tool / "src/runtime/cgo").mkdir(parents=True)  # the emptied folders were still there
+            if lost != "go.env":
+                (tool / "go.env").write_text(GO_DEFAULTS)
+            if lost != "src/runtime":
+                (tool / "src/runtime/proc.go").write_text("package runtime\n")
+            tool.with_suffix(".complete").touch()
+            old = home / "tool/.set-aside/go-7.6.5-arm64"
+            old.mkdir(parents=True)
+            (old / "older").touch()
+        for lost in ("go.env", "src/runtime"):
+            for url in ("", "http://127.0.0.1:1"):  # with the archive at hand, and with nothing to restore from
+                with self.subTest(lost=lost, url=url):
+                    env = {"TOOLCHAIN_R2_URL": url} if url else {}
+                    out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1",
+                                          prepare=lambda home: husk(home, lost), **env)
+                    self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                    self.assertIn("set aside", out.stdout)
+                    tool, aside = self.home / "tool/go/7.6.5/arm64", self.home / "tool/.set-aside/go-7.6.5-arm64"
+                    self.assertTrue((aside / "arm64/bin/go").exists())
+                    self.assertFalse((aside / "older").exists())  # one per version, never a growing pile
+                    self.assertEqual(tool.exists(), not url)
+                    self.assertEqual(tool.with_suffix(".complete").exists(), not url)  # else setup-go downloads it
+                    if not url:
+                        self.assertEqual((tool / "go.env").read_text(), GO_DEFAULTS)
+                        self.assertTrue((tool / "src/runtime/proc.go").exists())
+
+    @staticmethod
+    def go_store(home: Path, whole: bool) -> Path:
+        store = home / ".cache/cmux-toolchains/go/7.6.5/arm64"
+        (store / "bin").mkdir(parents=True)
+        (store / "bin/go").write_text("#!/bin/sh\necho go version go7.6.5 darwin/arm64\n")
+        (store / "bin/go").chmod(0o755)
+        if whole:
+            (store / "go.env").write_text(GO_DEFAULTS)
+            whole_runtime(store)
+        else:
+            (store / "src/runtime/cgo").mkdir(parents=True)
+        return store
+
+    def assert_whole_go(self, go_root: Path, out) -> None:
+        self.assertEqual((go_root / "go.env").read_text(), GO_DEFAULTS, out.stdout + out.stderr)
+        self.assertTrue((go_root / "src/runtime/proc.go").exists(), out.stdout + out.stderr)
+
+    def cp_that(self, home: Path, script: str) -> dict[str, str]:
+        """A PATH whose cp runs SCRIPT ($2 is the source, $3 the copy); cp -R is the copy where clonefile is not."""
+        (home / "fakecp").mkdir()
+        (home / "fakecp/cp").write_text("#!/bin/sh\n" + script)
+        (home / "fakecp/cp").chmod(0o755)
+        return {"PATH": f"{home / 'fakecp'}:{self.tmp / 'fakebin'}:/usr/bin:/bin"}
+
+    @unittest.skipIf(sys.platform == "darwin", "clonefile copies there, not cp")
+    def test_go_copy_that_lost_files_is_never_installed_or_saved(self):
+        for lost in ("go.env", "src/runtime/proc.go"):
+            for side, stored in (("$2", True), ("$3", False)):  # out of the store, and into it
+                with self.subTest(lost=lost, side=side):
+                    home = Path(tempfile.mkdtemp(dir=self.tmp))
+                    env = self.cp_that(home, f'/bin/cp "$@" || exit 1\ncase "{side}" in */cmux-toolchains/*) '
+                                             f'rm "$3/{lost}" ;; esac\n')
+                    store = home / ".cache/cmux-toolchains/go/7.6.5/arm64"
+                    if stored:
+                        self.go_store(home, whole=True)
+                    out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", HOME=str(home),
+                                          RUNNER_TOOL_CACHE=str(home / "tool"), **env)
+                    self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                    self.assertIn("sha256 matches the pin", out.stdout)
+                    self.assert_whole_go(home / "tool/go/7.6.5/arm64", out)
+                    self.assertTrue((home / "tool/go/7.6.5/arm64.complete").exists())
+                    self.assertEqual(sorted(p.name for p in store.parent.iterdir()), ["arm64"] if stored else [])
+                    if stored:
+                        self.assert_whole_go(store, out)
+
+    def test_go_half_store_is_replaced_and_serves_the_next_runner(self):
+        def prepare(home):
+            self.go_store(home, whole=False)
+            old = home / ".cache/cmux-toolchains/go/.set-aside/go-7.6.5-arm64"
+            old.mkdir(parents=True)
+            (old / "older").touch()
+        out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", prepare=prepare)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        home, stores = self.home, self.home / ".cache/cmux-toolchains/go"
+        self.assert_whole_go(stores / "7.6.5/arm64", out)
+        self.assertEqual([p.name for p in (stores / ".set-aside").iterdir()], ["go-7.6.5-arm64"])
+        self.assertTrue((stores / ".set-aside/go-7.6.5-arm64/bin/go").exists())
+        self.assertFalse((stores / ".set-aside/go-7.6.5-arm64/older").exists())
+        out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", HOME=str(home),
+                              RUNNER_TOOL_CACHE=str(home / "tool2"), TOOLCHAIN_R2_URL="http://127.0.0.1:1")
+        self.assertIn("from local store", out.stdout, out.stderr)
+        self.assert_whole_go(home / "tool2/go/7.6.5/arm64", out)
+
+    @unittest.skipIf(sys.platform == "darwin", "clonefile copies there, not cp")
+    def test_go_store_entry_another_runner_saved_meanwhile_stays(self):
+        for half in (True, False):
+            with self.subTest(half=half):
+                home = Path(tempfile.mkdtemp(dir=self.tmp))
+                if half:
+                    self.go_store(home, whole=False)
+                winner = home / "winner/.cache/cmux-toolchains/go/7.6.5/arm64"
+                self.go_store(home / "winner", whole=True)
+                (winner / "winner").touch()
+                entry = home / ".cache/cmux-toolchains/go/7.6.5/arm64"
+                env = self.cp_that(home, f'case "$3" in {entry}*)\n  [ ! -e {entry} ] || mv {entry} {home}/loser\n'
+                                         f'  mv {winner} {entry} ;;\nesac\nexec /bin/cp "$@"\n')
+                out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", HOME=str(home),
+                                      RUNNER_TOOL_CACHE=str(home / "tool"), **env)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assert_whole_go(home / "tool/go/7.6.5/arm64", out)
+                self.assertTrue((entry / "winner").exists(), out.stdout + out.stderr)
+                self.assertEqual([p.name for p in entry.parent.iterdir()], ["arm64"])
+                self.assertFalse((home / ".cache/cmux-toolchains/go/.set-aside/go-7.6.5-arm64").exists())
+
+    def test_go_two_runners_at_once_leave_one_whole_store_entry(self):
+        home = Path(tempfile.mkdtemp(dir=self.tmp))
+        self.go_store(home, whole=False)
+        outs: list = [None] * 4
+
+        def runner(k: int) -> None:
+            outs[k] = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", HOME=str(home),
+                                      RUNNER_TOOL_CACHE=str(home / f"tool{k}"))
+        threads = [threading.Thread(target=runner, args=(k,)) for k in range(len(outs))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        stores = home / ".cache/cmux-toolchains/go"
+        for k, out in enumerate(outs):
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assert_whole_go(home / f"tool{k}/go/7.6.5/arm64", out)
+        self.assert_whole_go(stores / "7.6.5/arm64", outs[0])
+        self.assertEqual([p.name for p in (stores / "7.6.5").iterdir()], ["arm64"])
+        self.assertFalse((stores / ".set-aside/go-7.6.5-arm64/go.env").exists())  # the half one, never a whole one
+
     def test_go_warm_cache_and_partial_cache_are_left_alone(self):
         def prepare(home):
             tool = home / "tool" / "go" / "7.6.5"
@@ -211,6 +356,8 @@ class DarwinRestore(unittest.TestCase):
                 prepare(home)
                 if complete:
                     (home / "tool" / "go" / "7.6.5" / "arm64.complete").touch()
+                    (home / "tool/go/7.6.5/arm64/go.env").write_text(GO_DEFAULTS)
+                    whole_runtime(home / "tool/go/7.6.5/arm64")
             with self.subTest(complete=complete):
                 out = self.run_script("restore", "go", "7.6.5", TOOLCHAIN_R2_ALL="1", prepare=setup,
                                       TOOLCHAIN_R2_URL="http://127.0.0.1:1")
@@ -220,7 +367,7 @@ class DarwinRestore(unittest.TestCase):
                 self.assertEqual((tool / "arm64.complete").exists(), complete)
                 self.assertNotIn("fetched", out.stdout)
                 if complete:
-                    self.assertIn("tool cache lacks module defaults", out.stdout)
+                    self.assertIn("is in the tool cache", out.stdout)
 
     def test_go_rejects_bad_bytes_and_unpinned_versions(self):
         bad = self.tmp / "bad-go"
@@ -324,6 +471,7 @@ class DarwinRestore(unittest.TestCase):
             go_bin.write_text("#!/bin/sh\necho 'go version go1.26.10 darwin/arm64'\n")
             go_bin.chmod(0o755)
             (resident.parent / "go.env").write_text(GO_DEFAULTS)
+            whole_runtime(resident.parent)
             env = {
                 **os.environ,
                 "PATH": f"{self.tmp / 'fakebin'}:{os.environ.get('PATH', '')}",
