@@ -56,8 +56,6 @@ open class PopupRowView: NSView {
             guard isEnabled != oldValue else { return }
             titleLabel.ink = isEnabled ? .primary : .tertiary
             (leadingView as? ThemedLabel)?.ink = isEnabled ? .primary : .tertiary
-            // VoiceOver says "dimmed", as for a disabled menu item or button.
-            setAccessibilityEnabled(isEnabled)
             needsDisplay = true
         }
     }
@@ -157,6 +155,10 @@ open class PopupRowView: NSView {
         label.ink = .tertiary
         return label
     }
+
+    /// VoiceOver says "dimmed" for a disabled row only, as for a disabled menu item or button. Asked of the row itself:
+    /// a plain `NSView` that was never told otherwise answers false.
+    public override func isAccessibilityEnabled() -> Bool { isEnabled }
 
     /// The row and its parts leave the accessibility tree (an owner that keeps its own, a page).
     public func hideFromAccessibility() {
