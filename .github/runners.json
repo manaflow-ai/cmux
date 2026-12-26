@@ -321,11 +321,11 @@
     },
     "cloud-chat-proof.yml#proof-staging": {
       "class": "apple-app-build",
-      "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
+      "picker_followup": "Every attempt runs on a fresh machine (macos_26)."
     },
     "cloud-chat-proof.yml#proof-prod": {
       "class": "apple-app-build",
-      "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
+      "picker_followup": "Every attempt runs on a fresh machine (macos_26)."
     },
     "cmux-mobile-ffi.yml#apple": {
       "class": "apple-swift-tests",

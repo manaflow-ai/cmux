@@ -38,8 +38,8 @@ _ROWS: dict[str, list[tuple[str, str]]] = {
     ],
     SIGN: [
         ('auth-refresh-tests.yml', 'auth-refresh-tests'), ('auto-resume-nightly-notarization.yml', 'wait-and-staple'),
-        ('auto-resume-nightly-notarization.yml', 'staple-outer'), ('cloud-chat-proof.yml', 'proof-staging'),
-        ('cloud-chat-proof.yml', 'proof-prod'), ('cmux-next-dev-daily.yml', 'sign'), ('cmux-next-dev-daily.yml', 'verify'),
+        ('auto-resume-nightly-notarization.yml', 'staple-outer'),
+        ('cmux-next-dev-daily.yml', 'sign'), ('cmux-next-dev-daily.yml', 'verify'),
         ('cmux-next-frame-pacing.yml', 'bench'), ('cmux-tui-artifacts.yml', 'macos-cross-runtime-x86_64'),
         ('ios-app-store.yml', 'upload-and-validate'), ('ios-appstore-upload.yml', 'upload'), ('ios-beta-testflight.yml', 'upload'),
         ('ios-cmux-testflight.yml', 'upload'), ('ios-internal-nightly.yml', 'upload'), ('ios-testflight.yml', 'upload'),

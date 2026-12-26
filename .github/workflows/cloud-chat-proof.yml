@@ -414,17 +414,6 @@ jobs:
           set -o pipefail
           python3 -I scripts/cmux-next/cloud-github-config-check.py | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Places both proof jobs on the Blacksmith macOS 26 label whose queue moves when attempt 1 does not take the
-  # owned GUI pool (vars.CI_PR_POOL_OWNED off; the proof jobs' runs-on names it first). Run 42759281426
-  # sat queued over an hour on blacksmith-6vcpu-macos-26, the one label the jobs named. This runs
-  # e2e_runner_pool.py, test-e2e.yml's picker, with owned pools off (--owned 0): it reads the queue
-  # janitor's pool snapshot and takes blacksmith-12vcpu-macos-26 or blacksmith-6vcpu-macos-26 by its own
-  # fixed order and per-label capacity, skipping a stalled label (--order and --max-queued are the
-  # shared call's; the auto path does not read them). This pick is Blacksmith-only because the owned
-  # route is the proof jobs' own first term, not because of the Stack pair they hold: Leo, 2026-11-19: "if
-  # 99.99999% of the code is ours, there's literally nothing to be concerned about if we literally dont allow
-  # forks to run on ours automatically/require qpproval each time for external ci running". No secret is
-  # read here; a failed pick leaves the proof on the declared macos_26 pool.
   proof-staging:
     if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && (needs.github-config.result == 'success' || needs.github-config.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'moved-chat' || inputs.flow == 'github-pr-app') }}
     # Staging half. cmux-next-vm-image-dev is limited to feat-cmux-next by GitHub's branch policy and holds the
@@ -437,11 +426,8 @@ jobs:
       name: ${{ inputs.flow == 'github-pr-app' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
     needs: [resolve, github-config]
-    # Attempt 1 takes the owned M4 Pro GUI pool (mac-gui, a console session, as stable-next.yml's smoke)
-    # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
-    # pool. The Stack pair is no reason to keep it off our Macs: this
-    # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Every attempt runs on a fresh machine (the declared macos_26 pool).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 120
     env:
       CMUX_PROOF_TAG: ccp-${{ github.run_id }}
@@ -506,8 +492,7 @@ jobs:
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
       # webviews/package.json devEngines pin, which stopped run 41798237731.
-      # TOOLCHAIN_R2_ALL: this job runs on the self-hosted nightly Macs, which the
-      # restore skips by default; without it Setup Node read GitHub's version
+      # TOOLCHAIN_R2_ALL: restore on every machine; without it Setup Node read GitHub's version
       # manifest and the installation's hourly limit refused it (runs
       # 46236449453 and 46245954782 on 2026-11-29), as backend.yml already guards.
       - name: Restore pinned Node from the CI cache bucket
@@ -1048,11 +1033,8 @@ jobs:
       name: cmux-next-cloud-journey
       deployment: false
     needs: [resolve, proof-staging]
-    # Attempt 1 takes the owned M4 Pro GUI pool (mac-gui, a console session, as stable-next.yml's smoke)
-    # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
-    # pool. The Stack pair is no reason to keep it off our Macs: this
-    # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Every attempt runs on a fresh machine (the declared macos_26 pool).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 120
     env:
       CMUX_PROOF_TAG: ccp-${{ github.run_id }}
@@ -1184,7 +1166,7 @@ jobs:
       # with its own floor (6 h, paused or idle only, the account's own machines), runs as the first thing the proof
       # does there, as the start matrix runs its sweep before its first row (cmuxterm-hq probe-leaks-what-it-creates).
       # A delete it could not do is a warning here and a red in the sweep's own workflow, never the proof's verdict.
-      # TOOLCHAIN_R2_ALL: proof-prod runs on the self-hosted Macs, which the restore skips by default (as proof-staging).
+      # TOOLCHAIN_R2_ALL: restore on every machine (as proof-staging).
       - name: Restore pinned Bun 1.4.4 for the probe account sweep
         if: inputs.cleanup_machine == ''
         shell: bash
