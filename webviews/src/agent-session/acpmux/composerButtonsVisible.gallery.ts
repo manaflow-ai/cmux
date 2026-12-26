@@ -31,6 +31,25 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/Composer.tsx", "agent-session/acpmux/ComposerQueue.tsx"],
   variants: {
     off: { note: "Empty composer with the switch off.", snapshot, play: show(false) },
+    "long-queued": {
+      note: "The switch off, a queued prompt too long for its line: its actions show only under the pointer, over the words' end (hover-controls-reserve-width-browser.test.ts).",
+      snapshot: chat([user("Review the settings change.", 2), assistant("The review is ready.", 1)], {
+        // A subagent's retry queued for its parent: in a chat's transcript it keeps its row (words,
+        // then hover-only actions), where a typed prompt draws as a bubble (ComposerQueue.tsx).
+        queue: [
+          {
+            id: "retry-auth",
+            prompt: "Retry Auth daemon",
+            retry: {
+              agentId: "agent-auth-daemon",
+              name: "Auth daemon: laptop daemon auth handoff across every paired machine, with the keychain migration and its rollback plan",
+              error: "Agent terminated early due to an API error. The request timed out after 600s.",
+            },
+          },
+        ],
+      }),
+      play: show(false),
+    },
     on: { note: "Empty composer with Send dimmed and queue actions visible.", snapshot, play: show(true) },
     attachment: {
       note: "A staged attachment can be removed without pointing at it.",

@@ -10,8 +10,9 @@
 // area is hovered over, there's that whatever some amount of good fading that makes it all feel like
 // one motion".
 //
-// In real Chromium on the gallery frames, at 360 and 760px, for a queued prompt (ComposerQueue) and
-// for a failed and a stopped subagent's end line (SubagentDoneLine, Retry and Resume):
+// In real Chromium on the gallery frames, at 360 and 760px, for a queued prompt in the composer's band
+// (ComposerQueue, its Steer, pencil and trash) and a failed and a stopped subagent's end line
+// (SubagentDoneLine, Retry and Resume), each with words long enough to be cut at both widths:
 // - at rest, the words' box runs under the hidden controls (no room is kept for them): its end lies
 //   past the controls' start, where a kept column or margin would end it before them;
 // - under the pointer, the controls show, the words' box does not move or change width (no reflow),
@@ -41,12 +42,15 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
   };
   const CASES: Case[] = [
     {
+      // The band draws a chat's queue where the transcript does not (a subagent's or workflow's
+      // view); agent-pane.composer-buttons-visible draws it with the switch off.
       name: "queued prompt",
-      entry: "agent-pane.queue-system-notes",
-      variant: "band",
+      entry: "agent-pane.composer-buttons-visible",
+      variant: "long-queued",
       row: ".acpmux-queued[data-reveal-host]",
       text: ".acpmux-queued-clamp",
       controls: ".acpmux-queued-actions",
+      flows: true,
     },
     {
       name: "failed subagent line (Retry)",
@@ -55,6 +59,7 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
       row: '.cv-subagent-done-row[data-state="failed"]',
       text: ".ui-reveal-text",
       controls: ".cv-subagent-done__controls",
+      flows: true,
     },
     {
       name: "stopped subagent line (Resume)",
@@ -105,7 +110,11 @@ await requireBrowserLane("hover-controls-reserve-width-browser.test.ts", async (
         controls: box(strip),
         opacity: Number(getComputedStyle(strip).opacity),
         cover: parseFloat(getComputedStyle(words).getPropertyValue("--ui-reveal-cover")) || 0,
-        cut: words.scrollWidth > words.clientWidth + 1,
+        // The words or a box in them is cut: the line's ellipsis may sit on its name chip or its
+        // reason (SubagentDoneLine.tsx cuts the reason first, then the chip), not on the words' box.
+        cut: [words, ...words.querySelectorAll("*")].some(
+          (el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1,
+        ),
       };
     }, c);
 
