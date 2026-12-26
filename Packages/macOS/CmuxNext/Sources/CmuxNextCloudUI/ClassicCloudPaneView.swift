@@ -139,7 +139,7 @@ public final class ClassicCloudPaneView: NSView {
         }
         let shown = inventory.sessions.map(\.machineID), limits = inventory.limits ?? .init(), order = inventory.order
         let machines = inventory.sessions.map { session in
-            var machine = machine(session, tabs: tabs, name: controller.host.workspaceName)
+            var machine = machine(session, tabs: tabs, host: controller.host)
             machine.limits = limits
             machine.isPinned = order.pinned.contains(machine.id)
             machine.moves = (order.canMove(machine.id, by: -1, in: shown), order.canMove(machine.id, by: 1, in: shown))
@@ -151,11 +151,11 @@ public final class ClassicCloudPaneView: NSView {
                        usage: [limits.machinesText, limits.poolText].compactMap(\.self).joined(separator: " · "))
     }
 
-    private static func machine(_ session: ClassicCloudMachineSession, tabs: Tabs, name: (WorkspaceModel) -> String) -> ClassicCloudMachineRow.Machine {
+    private static func machine(_ session: ClassicCloudMachineSession, tabs: Tabs, host: ClassicCloudController.Host) -> ClassicCloudMachineRow.Machine {
         let tab = tabs.open[session.machineID]
         let state = session.state, workspaces = state == .connected ? ClassicCloudController.workspaces(of: session) : []
         var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { workspace in
-            .init(id: workspace.id, name: name(workspace), tabs: Self.tabs(of: workspace), isOpen: tabs.workspaces.contains(workspace.id))
+            .init(id: workspace.id, name: host.workspaceName(workspace), tabs: Self.tabs(of: workspace, name: host.tabName), isOpen: tabs.workspaces.contains(workspace.id))
         })
         machine.details = session.details
         guard state == .connected else { return machine }
@@ -169,10 +169,10 @@ public final class ClassicCloudPaneView: NSView {
     }
 
     /// The terminals and browsers of `workspace`, in order.
-    private static func tabs(of workspace: WorkspaceModel) -> [ClassicCloudMachineRow.Machine.Workspace.Tab] {
+    private static func tabs(of workspace: WorkspaceModel, name: (TabModel) -> String) -> [ClassicCloudMachineRow.Machine.Workspace.Tab] {
         workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { $0.kind == .pty || $0.kind == .browser }.map {
-            let isBrowser = $0.kind == .browser
-            return .init(id: $0.id, name: $0.displayTitle.isEmpty ? isBrowser ? ClassicCloudStrings.browser : ClassicCloudStrings.terminal : $0.displayTitle, isBrowser: isBrowser)
+            let isBrowser = $0.kind == .browser, name = name($0)
+            return .init(id: $0.id, name: name.isEmpty ? isBrowser ? ClassicCloudStrings.browser : ClassicCloudStrings.terminal : name, isBrowser: isBrowser)
         }
     }
 

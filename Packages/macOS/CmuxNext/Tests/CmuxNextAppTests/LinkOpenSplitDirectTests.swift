@@ -70,6 +70,24 @@ import Testing
 
     private static let served: [DaemonCapability] = [.frontendBrowserTabs, .frontendBrowserTabSplit, .splitClientKeys, .splitClientSplitID]
 
+    /// A Classic Cloud machine's daemon keeps no browser tabs, so a link's tab is this window's own and nothing can move it
+    /// to the right. It was made for that move, unselected, and stayed behind the terminal for good (2026-12-26).
+    @Test func aLinkOnADaemonWithoutBrowserTabsShowsWhereItIsMade() throws {
+        let (services, pane, creates) = try Self.pane(capabilities: [])
+        defer { pane.teardown() }
+        services.cache.browserTabs.serves = { _ in false }
+        services.linkOpener.placement = { .splitRight }
+        let url = try #require(URL(string: "http://127.0.0.1:1/vnc.html"))
+        #expect(services.linkOpener.openWeb(url, from: pane, background: false))
+        let first = try #require(pane.state?.localBrowserTabs[pane.paneKey].first?.id)
+        #expect(pane.stripModel.selectedID?.rawValue == first)
+        // Its turn ended with it: the next link opens too, and a Command-click's stays in the background.
+        #expect(services.linkOpener.openWeb(url, from: pane, background: true))
+        #expect(pane.state?.localBrowserTabs[pane.paneKey].count == 2)
+        #expect(pane.stripModel.selectedID?.rawValue == first)
+        #expect(creates.made.isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aLinkToTheRightIsMadeInItsSplitNeverInTheSource() async throws {
         let (services, pane, creates) = try Self.pane(capabilities: Self.served)
         defer { pane.teardown() }

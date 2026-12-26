@@ -47,14 +47,17 @@ extension ClassicCloudController {
         let shown: () -> WindowState? = { [weak services, weak state] in state ?? services?.windows.active?.state }
         let make: @MainActor (WorkspaceSpawn, DaemonService?) async throws -> String = { [weak services] in try await Self.live(services).windows.createWorkspace($0, on: $1, into: shown()?.id) }
         let frame: () -> WindowController? = { [weak services] in shown().flatMap { services?.windows.controller(for: $0.id) } }
+        let tabName: @MainActor (TabModel) -> String = { [weak services] tab in services.map { TabTitleResolver(services: $0).title(tab) } ?? tab.displayTitle }
         self.init(inventory: services.machines.classicInventory, host: .init(
             window: { frame()?.window }, currentMachine: { shown()?.machineID },
             show: { [weak services] id in shown().map { services?.windows.show(workspaceID: id, in: $0, from: .thisWindow) } },
             createWorkspace: { try await make(WorkspaceSpawn(), $0) }, errorText: { ($0 as? AgentPaneCloudMachines.ClassicRefusal)?.message ?? CloudStrings.errorText($0) },
             nextCloudOpen: { AgentPaneCloudEnvironmentsFlag.cloudReleased }, showTab: { [weak services] in _ = services?.revealTab($0, onMachine: $1) },
+            openURL: { [weak services] url in if services?.linkOpener.reveal(url, in: frame()) != true { LinkRouter.shared.open(url) } },
             runLocally: { [weak services] in _ = try await make(WorkspaceSpawn(name: $1, command: $0), services?.daemon) },
             workspaceMenu: { id, machine in frame().flatMap { SidebarContextMenus.menu(for: .workspaces([WorkspaceID(id)]), model: $0.sidebar.model, services: $0.services, scope: $0.sidebar.container.themeScope.fullStrength, workspaceMachineID: machine) } },
-            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }, workspaceName: { [weak services] in frame()?.sidebar.model.workspace(WorkspaceID($0.id))?.title ?? services?.shownWorkspaceName($0) ?? $0.displayName }))
+            tabMenu: { [weak services] in services?.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: $0), machineID: $1) }, workspaceName: { [weak services] in frame()?.sidebar.model.workspace(WorkspaceID($0.id))?.title ?? services?.shownWorkspaceName($0) ?? $0.displayName },
+            tabName: tabName))
     }
 
     /// The sidebar's machines from elsewhere. A Classic VM's header is its entry point, even before its daemon lists a workspace.

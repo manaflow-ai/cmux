@@ -35,15 +35,18 @@ public struct ClassicCloudController {
         public var tabMenu: (_ id: String, _ machine: String) -> NSMenu?
         /// A workspace's name as the sidebar shows it.
         public var workspaceName: (WorkspaceModel) -> String
+        /// A tab's name as its strip shows it.
+        public var tabName: (TabModel) -> String
 
         public init(window: @escaping () -> NSWindow?, currentMachine: @escaping () -> String?, show: @escaping (String) -> Void,
                     createWorkspace: @escaping (DaemonService) async throws -> String, errorText: @escaping (any Error) -> String,
                     nextCloudOpen: @escaping () -> Bool, showTab: @escaping (String, String) -> Void = { _, _ in },
                     openURL: @escaping (URL) -> Void = { _ = LinkRouter.shared.open($0) }, runLocally: ((String, String) async throws -> Void)? = nil,
                     workspaceMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil }, tabMenu: @escaping (String, String) -> NSMenu? = { _, _ in nil },
-                    workspaceName: @escaping (WorkspaceModel) -> String = { $0.displayName }) {
+                    workspaceName: @escaping (WorkspaceModel) -> String = { $0.displayName }, tabName: @escaping (TabModel) -> String = { $0.displayTitle }) {
             (self.window, self.currentMachine, self.show) = (window, currentMachine, show)
             (self.createWorkspace, self.errorText, self.nextCloudOpen) = (createWorkspace, errorText, nextCloudOpen)
+            self.tabName = tabName
             (self.showTab, self.openURL, self.runLocally, self.workspaceMenu, self.tabMenu, self.workspaceName) = (showTab, openURL, runLocally, workspaceMenu, tabMenu, workspaceName)
         }
     }

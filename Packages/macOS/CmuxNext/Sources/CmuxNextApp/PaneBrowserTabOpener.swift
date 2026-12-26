@@ -196,6 +196,14 @@ struct PaneBrowserTabOpener {
 // MARK: Split
 
 extension PaneBrowserTabOpener {
+    /// Whether a tab made here stays here: the pane's daemon keeps no browser tabs (a Classic Cloud machine), so the tab is
+    /// this window's own and no daemon command can move it into a split or column.
+    var makesUnmovableTab: Bool {
+        let daemon = controller.daemon
+        return BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil,
+                               servesTabs: controller.services.cache.browserTabs.isAvailable(in: controller.pane)) == .sessionLocal
+    }
+
     /// Whether a person's foreground browser tab of this pane can open straight in a new split of it
     /// (``BrowserTabSplitCommand``), so LinkOpener never makes it here and moves it: the pane's daemon
     /// makes its browser tabs and serves the split, and the pane is not Home's pinned dock.

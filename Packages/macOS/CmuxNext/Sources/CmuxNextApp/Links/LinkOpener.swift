@@ -273,9 +273,12 @@ final class LinkOpener {
                     placed?(surface)
                 }
             }
+            // A tab no command can move shows here, where it is made: waiting for its move left it unselected for good.
+            let moves = placed != nil && !PaneBrowserTabOpener(controller: pane).makesUnmovableTab
+            if placed != nil, !moves { self?.openedInPlace() }
             let opened = pane.newBrowserTab(url: page == nil ? url : nil, engine: page?.engineKind.rawValue, adopting: page,
-                                           background: quiet || placed != nil, profile: profile, opener: opener,
-                                           placementOwner: placed != nil, then: then)
+                                           background: quiet || moves, profile: profile, opener: opener,
+                                           placementOwner: moves, then: then)
             if !opened { page?.close() }
             return opened
         }
@@ -318,6 +321,19 @@ final class LinkOpener {
                   let shown = services?.cache.existingBrowser(tab.id)?.tab.state.url ?? tab.url.flatMap(URL.init(string:)) else { return false }
             return BrowserTabMatch.samePage(shown, url) && shown.fragment == url.fragment
         }
+    }
+
+    /// Selects the tab of `window` that shows `url` already, in any pane; false when none does.
+    func reveal(_ url: URL, in window: WindowController?) -> Bool {
+        for pane in window?.content.map({ Array($0.panes.values) }) ?? [] {
+            let own = pane.state?.localBrowserTabs[pane.paneKey].first { tab in
+                services?.cache.existingBrowser(tab.id)?.tab.state.url.map { BrowserTabMatch.samePage($0, url) } ?? false
+            }
+            guard let id = own?.id ?? browserTab(showing: url, in: pane)?.id else { continue }
+            pane.select(StripTabID(id)); pane.focusContent()
+            return true
+        }
+        return false
     }
 
     /// Records that closing `surface`'s tab gives the focus back to pane `pane` of `content`.
