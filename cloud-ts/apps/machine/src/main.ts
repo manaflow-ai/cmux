@@ -6,7 +6,7 @@ import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
-import type { AgentKind, FromMachine, ToMachine, ChatEvent, HarnessInfo, SessionResume } from "@cloud-ts/protocol";
+import type { AgentKind, FromMachine, ToMachine, ChatEvent, HarnessInfo, SessionResume, TermSeq } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { AcpHost } from "./agents/acp.ts";
@@ -19,7 +19,9 @@ import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResu
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { Ring } from "./ext/term.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
+import { TypedOnce } from "./typed.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -122,17 +124,38 @@ type TermEntry = {
   proc?: ReturnType<typeof Bun.spawn>;
   closing?: boolean;
   again?: TermOpen;
-  pendingInput?: Buffer[];
+  pendingInput?: Uint8Array[];
   pendingResize?: { cols: number; rows: number };
+  typed: TypedOnce;
+  /** What the shell printed, the last of it, and its name in `TermSeq`. */
+  out: Ring;
+  shell: string;
+  /** Where the output begins that waits in `outbox`. */
+  waits?: number;
+  /** How far the control plane had it when it last said so. */
+  heard?: number;
+  /** Its exit, once it has ended: `sent` on a link that may have died with it. */
+  ended?: { code: number | null; sent: boolean };
 };
+/** Output kept to be sent again. */
+const TERM_KEEP = 2 << 20;
+/** Shells that ended lately: the last of their output, or the exit, may have been lost with a link. */
+const endedTerms = new Map<string, TermEntry>();
+const ENDED_MAX = 4;
 const terms = new Map<string, TermEntry>();
 /** How long after a link comes up the terminals still running are named to the control plane (term.have). */
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
 /** A shell that outlives its hangup by this long is killed. */
 const TERM_KILL_MS = 3000;
+/** A viewer that numbers what it types hears how far this terminal has typed it. */
+function meetTyper(t: TermEntry, m: TermOpen) {
+  if (m.typed) send({ op: "term.typed", termId: m.termId, w: m.typed.w, at: t.typed.open(m.typed) });
+}
 function openTerm(m: TermOpen) {
-  const t: TermEntry = { pendingInput: [] };
+  const t: TermEntry = { pendingInput: [], typed: new TypedOnce(), out: new Ring(TERM_KEEP), shell: crypto.randomUUID().slice(0, 8) };
+  endedTerms.delete(m.termId);
   terms.set(m.termId, t);
+  meetTyper(t, m);
   const candidates = [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd];
   void resolveTermCwd(home, candidates).then((cwd) => {
     if (terms.get(m.termId) !== t) return;
@@ -149,7 +172,11 @@ function openTerm(m: TermOpen) {
       terminal: {
         cols: size.cols,
         rows: size.rows,
-        data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
+        data(_t, d) {
+          const at = t.out.head;
+          t.out.write(d);
+          if (!send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at] })) t.waits ??= at;
+        },
       },
     });
     t.proc = proc;
@@ -161,12 +188,42 @@ function openTerm(m: TermOpen) {
       terms.delete(m.termId);
       // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
       if (t.again) return openTerm(t.again);
-      send({ op: "term.exit", termId: m.termId, code });
+      t.ended = { code, sent: send({ op: "term.exit", termId: m.termId, code }) };
+      endedTerms.set(m.termId, t);
+      if (endedTerms.size > ENDED_MAX) endedTerms.delete(endedTerms.keys().next().value!);
     });
   });
 }
 
+/** The control plane says how far it has a terminal's output, and passes over what it has. */
+let termsNamed = false;
+/**
+ * What the control plane lacks of a terminal's output: lost with a link. What was printed since that link waits in
+ * `outbox` and follows by itself.
+ */
+function sendTermAgain(termId: string, [shell, has]: TermSeq, again?: true) {
+  const t = terms.get(termId) ?? endedTerms.get(termId);
+  // Another shell than the one it heard: nothing of this one is known to be lost.
+  if (!t || (shell && t.shell !== shell) || !ws) return;
+  // This machine is back at an earlier state (a power cut): what it prints from now on is new.
+  if (has > t.out.head) {
+    t.out = new Ring(TERM_KEEP);
+    t.out.head = has;
+  }
+  t.heard = has;
+  const end = t.waits ?? t.out.head;
+  for (let at = Math.max(has, t.out.start); at < end; ) {
+    const to = Math.min(end, at + 64 * 1024);
+    const d = new Uint8Array(to - at);
+    t.out.read(at, to, d);
+    ws.send(JSON.stringify({ op: "term.data", termId, data: Buffer.from(d).toString("base64"), seq: [t.shell, at], ...(again ? { again } : {}) } satisfies FromMachine));
+    at = to;
+  }
+  if (t.ended?.sent) ws.send(JSON.stringify({ op: "term.exit", termId, code: t.ended.code } satisfies FromMachine));
+}
+
 let ws: WebSocket | null = null;
+let helloAt: number | null = null; // when the current link said hello, until anything arrives on it
 const outbox: string[] = [];
 // Session messages are numbered and the last ones kept. A link that dies loses what was in
 // flight (the socket still reads as open), and a chat whose turn end was lost reads as working
@@ -176,19 +233,37 @@ const EPOCH = crypto.randomUUID().slice(0, 8);
 const RECENT_MAX = 4000;
 const recent: { n: number; s: string; sent: boolean }[] = [];
 let seqN = 0;
-function send(m: FromMachine) {
-  const open = !!ws && ws.readyState === WebSocket.OPEN;
+/** False: it waits in `outbox` for a link. */
+function send(m: FromMachine): boolean {
+  // A link that has not answered its hello may be dead: what is said meanwhile waits for one that has (flushLink).
+  const open = !!ws && ws.readyState === WebSocket.OPEN && helloAt === null;
   if (m.op === "session.event" || m.op === "session.ready") {
     const n = ++seqN;
     const s = JSON.stringify({ ...m, seq: [EPOCH, n] });
     recent.push({ n, s, sent: open });
     if (recent.length > RECENT_MAX) recent.shift();
     if (open) ws!.send(s);
-    return;
+    return open;
   }
   const s = JSON.stringify(m);
   if (open) ws!.send(s);
   else outbox.push(s);
+  return open;
+}
+
+/** What waited for an answered link goes on it, once: the unnumbered messages, then the session messages no link took. */
+function flushLink() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  for (const s of outbox.splice(0)) ws.send(s);
+  for (const t of [...terms.values(), ...endedTerms.values()]) {
+    t.waits = undefined;
+    if (t.ended) t.ended.sent = true;
+  }
+  for (const r of recent) {
+    if (r.sent) continue;
+    r.sent = true;
+    ws.send(r.s);
+  }
 }
 
 function warmCounts(): Partial<Record<AgentKind, number>> {
@@ -238,6 +313,16 @@ let backoff = 50;
 /** When the current link last carried a message, and whether its control plane pings (then silence means a dead link). */
 let lastRx = 0;
 let pinged = false;
+// The control plane answers every hello at once (link.seq). A connection a new machine opens in its first moments can
+// also open and then carry nothing, with no close: the hello is lost and nobody says so. So a hello with no answer in
+// HELLO_WAIT_MS is a dead link, dialed again; the wait doubles per try. At most HELLO_TRIES times in a row: a plane that
+// takes hellos and answers none keeps its link after that, and is never cut every few seconds.
+// The wait is counted in turns of the 1 s check below, not on a clock: a machine paused between its hello and the
+// answer (a spare) wakes with the answer waiting to be read, and its link, which may carry a start already, is good.
+const HELLO_WAIT_MS = Number(process.env.CLOUD_TS_HELLO_WAIT_MS ?? 5_000);
+const HELLO_TRIES = 3;
+let helloTries = 0; // links dropped in a row for an unanswered hello
+let helloTurns = 0; // checks this process has run since the current link's hello
 const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
@@ -259,7 +344,27 @@ const linkTouched = () => {
 // A boot-file rewrite of the same identity comes only after a resume (the host's bind). A link or dial newer than
 // this is the resume's own (the clock check dialed already) and is kept; an older one is from before the pause.
 const REWRITE_FRESH_MS = Number(process.env.CLOUD_TS_REWRITE_FRESH_MS ?? 5_000);
-const linkFresh = () => Date.now() - linkWall < REWRITE_FRESH_MS && performance.now() - linkMono < REWRITE_FRESH_MS;
+// When the link closed for a pause (`park`) was last dialed again. A machine woken from disk has its clock set forward
+// by the host a moment after it runs again, often after this dial. That step looks like a second pause, and the link
+// was dropped for another within 50 ms: what the control plane had just sent on it reached nobody.
+let wokeMono = -Infinity;
+const justWoke = () => performance.now() - wokeMono < REWRITE_FRESH_MS;
+const linkFresh = () => (justWoke() || Date.now() - linkWall < REWRITE_FRESH_MS) && performance.now() - linkMono < REWRITE_FRESH_MS;
+/** The current link takes messages from here on: it answered, or HELLO_TRIES links did not. */
+const answered = () => {
+  helloAt = null;
+  // Kept with no answer: the control plane may have taken the hello, and its answer be late. What waits here must not go
+  // before what it lacks, or it passes over that when it is sent. So all it has not confirmed goes first; it drops what it has.
+  if (helloTries > HELLO_TRIES && termsNamed)
+    for (const [termId, t] of [...endedTerms, ...terms]) sendTermAgain(termId, [t.shell, t.heard ?? 0], true);
+  flushLink();
+};
+/**
+ * Every dial of this machine, one line a step in the unit's journal, so a start that waited for its link says which
+ * step it waited at: `link dial=2 try=3 opened: 412 ms`. Counts and times only: no address, no token, no id.
+ */
+let dials = 0;
+const linkLog = (step: string, detail = "", at = "") => process.stderr.write(`link dial=${dials}${at} ${step}${detail ? `: ${detail}` : ""}\n`);
 const dbg = (s: string) => {
   if (process.env.CLOUD_TS_DEBUG) process.stderr.write(`[machine ${new Date().toISOString().slice(11, 23)}] ${s}\n`);
 };
@@ -275,6 +380,7 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   backoff = 50;
   const wasParked = parked;
   parked = false;
+  if (wasParked) wokeMono = performance.now();
   if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
   linkTouched();
@@ -285,16 +391,31 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
 // packet costs a full second before the kernel sends it again. So a dial that follows a wake
 // starts a few attempts a little apart and keeps the first that opens.
 const HEDGE_MS = process.env.CLOUD_TS_LOCAL ? [0] : [0, 25, 50, 100, 150, 200, 300, 400, 600, 800];
+// Connections a new machine opens in its first moments can hang: neither opened nor refused. A round ended only when
+// every attempt had closed, so such a machine linked after 124.5 and 126.6 s (production, 2026-12-23 and 12-24). So
+// while none has opened, one more attempt starts after LATE_MS, then at twice the gap, up to LATE_MAX_MS, with at most
+// TRIES_MAX at a time.
+const LATE_MS = Number(process.env.CLOUD_TS_DIAL_LATE_MS ?? 2_000);
+const LATE_MAX_MS = 16_000;
+const TRIES_MAX = 16;
+// The control plane closes a machine's older socket when a newer one arrives (edge acceptMachine, "replaced"), so a
+// late attempt also ends an earlier one that was only slow. The gap is therefore kept from round to round and goes back
+// to LATE_MS only once a link has answered: a path that needs up to LATE_MAX_MS to open is given it.
+let lateGap = LATE_MS;
 
 function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), stagger: number[] = [0]) {
   const me = id;
   if (g !== gen || !me || parked) return;
+  dials++;
+  let started = 0;
   const url = `${me.controlUrl}?machine=${encodeURIComponent(me.machineId)}&token=${encodeURIComponent(me.token)}`;
   let winner: WebSocket | null = null;
   const tries = new Set<WebSocket>();
   let waiting = stagger.length;
   const timers: Timer[] = [];
+  let late: Timer | undefined;
   const again = () => {
+    clearTimeout(late); // every attempt failed: the backoff below decides, not the hanging attempts' timer
     // A local-driver machine whose control plane died is an orphan: exit instead of redialing.
     if (process.env.CLOUD_TS_LOCAL && process.ppid === 1) process.exit(0);
     connecting = false; // waiting between tries: a "dial now" may cut the wait short
@@ -303,7 +424,14 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
   };
   const attempt = () => {
     waiting--;
+    open();
+  };
+  const open = () => {
     if (winner || g !== gen) return;
+    const n = ++started;
+    const at = performance.now();
+    // The first of a round, and those that follow because nothing opened; the quick ones of a wake are not worth a line.
+    if (n === 1 || waiting === 0) linkLog("start", "", ` try=${n}`);
     const sock = new WebSocket(url);
     sock.binaryType = "arraybuffer";
     tries.add(sock);
@@ -311,9 +439,10 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       if (winner || g !== gen) return sock.close();
       winner = sock;
       for (const t of timers) clearTimeout(t);
+      clearTimeout(late);
       waiting = 0;
       for (const s of tries) if (s !== sock) s.close();
-      dbg("socket open");
+      linkLog("opened", `${Math.round(performance.now() - at)} ms`, ` try=${n}`);
       if (!(await verify)) {
         // A clone that woke holding its source's identity: say nothing, wait for a boot file.
         if (g === gen) {
@@ -338,11 +467,15 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           warm: warmCounts(),
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
+          takesOnce: true,
+          typesOnce: true,
         } satisfies FromMachine),
       );
+      helloAt = performance.now();
+      helloTurns = 0;
       connecting = false;
       linkTouched();
-      dbg("hello sent");
+      linkLog("hello", `${Math.round(performance.now())} ms after the agent began`, ` try=${n}`);
       // Shells from before this link may have lost their holder with the old one (a control plane that started
       // again knows none of them). Named once clients have had time to open theirs again; the rest are closed.
       const before = [...terms.keys()];
@@ -351,24 +484,34 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           const termIds = before.filter((t) => terms.has(t));
           if (ws === sock && termIds.length) send({ op: "term.have", termIds });
         }, TERM_HAVE_MS).unref?.();
-      for (const s of outbox.splice(0)) sock.send(s);
-      // What no socket ever took goes now; what one took and the control plane lacks, on its link.seq.
-      for (const r of recent) {
-        if (r.sent) continue;
-        r.sent = true;
-        sock.send(r.s);
-      }
+      // What waited goes at the first answer (flushLink); what an earlier link took and the control plane lacks, on
+      // its link.seq. A plane that has never answered (none does) gets it now, as before.
+      if (helloTries > HELLO_TRIES) answered();
     };
     sock.onmessage = (e) => {
-      if (sock === ws) lastRx = Date.now();
-      if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
+      const first = sock === ws && helloAt !== null;
+      if (sock === ws) {
+        lastRx = Date.now();
+        helloTries = 0;
+        lateGap = LATE_MS;
+      }
+      if (first) linkLog("answered", `${Math.round(performance.now() - helloAt!)} ms after hello`);
+      if (typeof e.data === "string") {
+        // The answer first (link.seq names what the plane lacks), then what waited for it.
+        void handle(parse<ToMachine>(e.data));
+        if (first) answered();
+        return;
+      }
+      if (first) answered();
       const f = binParse(new Uint8Array(e.data as ArrayBuffer));
       if (f) exts.get(f.ns)?.handleBin?.(f.payload, api);
     };
-    sock.onclose = () => {
+    sock.onclose = (e) => {
       tries.delete(sock);
       if (ws === sock) ws = null;
       if (g !== gen) return;
+      if (winner === sock || (!winner && tries.size === 0 && waiting === 0))
+        linkLog("closed", `code ${e.code}, ${Math.round(performance.now() - at)} ms after its start`, ` try=${n}`);
       // Redial when the link is lost, or when every attempt of this round has failed.
       if (winner === sock || (!winner && tries.size === 0 && waiting === 0)) again();
     };
@@ -378,6 +521,16 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
     if (ms === 0) attempt();
     else timers.push(setTimeout(attempt, ms));
   }
+  const openLate = () => {
+    late = setTimeout(() => {
+      if (winner || g !== gen) return;
+      if (tries.size >= TRIES_MAX) tries.values().next().value?.close();
+      lateGap = Math.min(lateGap * 2, LATE_MAX_MS);
+      open();
+      openLate();
+    }, lateGap);
+  };
+  openLate();
 }
 
 /** Close the link on purpose (the host is about to pause this machine) and wait for a resume. */
@@ -401,6 +554,9 @@ const soon = (i: Identity) => new Promise<boolean>((res) => setTimeout(() => voi
 /** An identity without the fields that change on every write. */
 const stable = (i: Identity) => JSON.stringify({ ...i, t0: 0 });
 
+/** What a link is made of: everything but the values the machine works with. A link made for one is good for the other. */
+const linkOf = ({ env: _env, warm: _warm, ...i }: Identity) => stable(i);
+
 /** Take a boot file's identity. A rewrite of the current one only means "dial now". */
 function bind(next: Identity) {
   dbg("boot file");
@@ -419,11 +575,14 @@ function bind(next: Identity) {
   const owns = soon(next);
   // Another machine's identity (a clone of a snapshot): its source's messages are not this one's to send.
   if (id && id.machineId !== next.machineId) recent.length = 0;
+  // Every wake writes the file with a new key for the model route. Machine and address are the same, so the link the
+  // wake just made stays and only the values are taken (below). It was dropped for a second one at every wake.
+  const keep = !!id && !parked && (!!ws || connecting) && linkFresh() && linkOf(id) === linkOf(next);
   boundRaw = key;
   if (next.t0) bootT0 = next.t0;
   id = next;
   setControlIdentity(next);
-  dial(owns);
+  if (!keep) dial(owns);
   void owns.then((ok) => {
     if (!ok || id !== next) return;
     dbg("identity is this host's");
@@ -534,16 +693,38 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   });
 }
 
+/** The last named messages this process took (`Named`), oldest first. */
+const taken = new Set<string>();
+const TAKEN_MAX = 500;
+/** False when it was taken before. */
+function take(mid: string): boolean {
+  if (taken.has(mid)) return false;
+  taken.add(mid);
+  if (taken.size > TAKEN_MAX) taken.delete(taken.values().next().value!);
+  return true;
+}
+
 async function handle(m: ToMachine) {
+  if ("mid" in m && m.mid) {
+    // Said at once, before the session is even up. One that comes again was taken: only the word for it was lost.
+    send({ op: "session.got", mid: m.mid });
+    if (!take(m.mid)) return;
+  }
   switch (m.op) {
     case "ping":
       pinged = true;
       return send({ op: "pong", at: m.at });
     case "link.seq": {
+      termsNamed ||= m.terms !== undefined;
+      for (const [termId, has] of Object.entries(m.terms ?? {})) sendTermAgain(termId, has);
       // It knows this process's messages up to a count: the later ones were lost with a link.
       // It knows none of them (it started again): nothing to compare with, nothing is sent twice.
       if (!m.seq || m.seq[0] !== EPOCH || !ws || ws.readyState !== WebSocket.OPEN) return;
-      for (const r of recent) if (r.n > m.seq[1]) ws.send(r.s);
+      for (const r of recent)
+        if (r.n > m.seq[1]) {
+          r.sent = true;
+          ws.send(r.s);
+        }
       return;
     }
     case "session.start": {
@@ -575,6 +756,7 @@ async function handle(m: ToMachine) {
       return remember(m.sessionId);
     }
     case "session.cancel": {
+      for (const mid of m.drop ?? []) take(mid);
       // A cancel that arrives while the session is still starting is for its pipelined first
       // prompt: wait for the start (its handler sends that prompt first), then cancel.
       const live = sessions.get(m.sessionId) ?? (await opening.get(m.sessionId)?.p);
@@ -592,6 +774,7 @@ async function handle(m: ToMachine) {
     case "session.answer":
       return sessions.get(m.sessionId)?.answerQuestion?.(m.requestId, m.action, m.content);
     case "session.unqueue":
+      take(m.promptId); // one that still arrives is not queued
       return sessions.get(m.sessionId)?.unqueue?.(m.promptId);
     case "harness.probe":
       hosts[m.agent]?.probe?.();
@@ -601,13 +784,20 @@ async function handle(m: ToMachine) {
       // whose socket closed asks for its terminal again): one shell.
       const had = terms.get(m.termId);
       if (had?.closing) had.again = m;
+      else if (had) meetTyper(had, m);
       if (!had) openTerm(m);
       return;
     }
     case "term.input": {
       const t = terms.get(m.termId);
+      let d: Uint8Array = Buffer.from(m.data, "base64");
+      if (m.typed) {
+        const { type, at } = t && !t.closing ? t.typed.take(m.typed.w, m.typed.at, d) : { at: null };
+        send({ op: "term.typed", termId: m.termId, w: m.typed.w, at });
+        if (!type) return;
+        d = type;
+      }
       if (!t) return;
-      const d = Buffer.from(m.data, "base64");
       if (t.proc) t.proc.terminal?.write(d);
       else t.pendingInput?.push(d);
       return;
@@ -687,7 +877,9 @@ if (bootFile) {
   // does. The identity is checked against the host while the socket connects.
   watchResume(
     () => (parked ? 400 : 5000),
-    (gap) => {
+    (gap, monoGap) => {
+      // Only the clock that can be set moved, and this wake's link is there or on its way: the clock was set.
+      if (!parked && monoGap <= 5000 && justWoke() && (ws || connecting)) return dbg(`clock set ${Math.round(gap)} ms ahead`);
       dbg(`resume gap ${Math.round(gap)} ms`);
       modelProxy?.woke();
       if (id) dial(soon(id));
@@ -715,5 +907,17 @@ setInterval(() => {
   if (!parked && ws && pinged && Date.now() - lastRx > LINK_SILENT_MS) {
     dbg("link silent: redial");
     dial();
+  }
+  // More turns than seconds: the first comes anywhere in the second after the hello.
+  if (!parked && ws && helloAt !== null && ++helloTurns * 1000 >= HELLO_WAIT_MS * 2 ** Math.min(helloTries, HELLO_TRIES) + 1000) {
+    helloTries++;
+    linkLog("unanswered", helloTries > HELLO_TRIES ? "link kept" : "dialing again");
+    if (helloTries > HELLO_TRIES) answered();
+    else {
+      helloAt = null;
+      // A clone frozen between a hello and its answer wakes here holding its source's identity, and its clock may show
+      // no gap: asked of the host first, as on a wake.
+      dial(bootFile && id ? soon(id) : undefined);
+    }
   }
 }, 1000);

@@ -201,4 +201,36 @@ describe("SealedPages", () => {
     expect(pages.size).toBe(0);
     expect(pages.bytes).toBe(0);
   });
+
+  test("trimTo drops other chats first and LRU-evicts kept chat down to hidden byte cap", () => {
+    const cache = new SealedPages(10_000_000, 2_000_000);
+    const body = "x".repeat(4000);
+    const makePage = (sessionId: string, beforeSeq: number) => {
+      const ask = { sessionId, beforeSeq, limit: 10, kinds: ["transcript"] };
+      cache.note(ask, {
+        events: [
+          { seq: beforeSeq - 2, kind: "user_message", msg: { text: body } },
+          { seq: beforeSeq - 1, kind: "agent_message_chunk", msg: { text: body } },
+        ],
+        hasMore: true,
+        lastSeq: 1000,
+      });
+      return ask;
+    };
+    const activeOld = makePage("chat-active", 50);
+    const activeNew = makePage("chat-active", 100);
+    const otherA = makePage("chat-other-a", 50);
+    const otherB = makePage("chat-other-b", 50);
+    expect(cache.size).toBe(4);
+    const beforeBytes = cache.bytes;
+
+    const onePageCap = Math.floor(beforeBytes / 4) + 500;
+    cache.trimTo(onePageCap, "chat-active");
+    expect(cache.get(otherA)).toBeUndefined();
+    expect(cache.get(otherB)).toBeUndefined();
+    expect(cache.get(activeOld)).toBeUndefined();
+    expect(cache.get(activeNew)).toBeDefined();
+    expect(cache.size).toBe(1);
+    expect(cache.bytes).toBeLessThanOrEqual(onePageCap);
+  });
 });

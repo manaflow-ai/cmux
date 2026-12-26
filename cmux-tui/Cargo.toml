@@ -667,7 +667,7 @@ toml_edit = "0.22"
 portable-pty = "0.9"
 crossterm = "0.29"
 crossbeam-channel = "0.5"
-ratatui = "0.30"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 # ratatui-core 0.1 adds one cell for each halfwidth katakana sound mark
 # (U+FF9E, U+FF9F) because unicode-width gave them 0; unicode-width 0.2.3
 # gives them 1 itself, so with 0.2.3 each mark takes 2 cells in every layout
@@ -724,7 +724,7 @@ flate2 = "1"
 # Journal segments at rest (`zstd-json-v1`). No dictionary builder: whole-segment
 # frames compress the repeated records better than per-record dictionaries.
 zstd = { version = "0.13", default-features = false }
-bindgen = "0.72"
+bindgen = { version = "0.72", default-features = false, features = ["runtime"] }
 smallvec = "1"
 getrandom = "0.3"
 glob = "0.3"

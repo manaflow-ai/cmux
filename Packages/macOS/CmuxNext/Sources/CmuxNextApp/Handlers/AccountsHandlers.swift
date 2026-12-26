@@ -1,4 +1,4 @@
-import CmuxNextAccounts
+import CmuxNextAccounts; import CmuxNextDaemonService
 import CmuxNextActions
 import CmuxNextCodeRouter
 import CmuxNextSettings
@@ -22,7 +22,7 @@ enum AccountsHandlers {
             if invocation["repo"] == nil, invocation["org"] == nil { try services.settingsWindow.show(section: .accounts) } // a chat card names the repo or org: GitHub opens, Settings does not
             return .applied(result: { await services.accounts.github.connectResult(invocation) })
         })
-        registry.bindEffect("accounts.createTeam", unavailable: { AccountsModel.createTeamUnavailable(signedIn: services.cloud.isSignedIn) }) { services.accounts.model.createTeamEffect($0) { try services.settingsWindow.show(section: .accounts) } }
+        registry.bindEffect("accounts.createTeam", unavailable: { AccountsModel.createTeamUnavailable(signedIn: services.cloud.isSignedIn, signInFirst: { CloudStrings.signInFirst }) }) { services.accounts.model.createTeamEffect($0) { try services.settingsWindow.show(section: .accounts) } }
         registry.bind("accounts.refresh", run: { _ in services.accounts.model.refresh() })
         registry.bind("accounts.reauthenticate", run: { invocation in
             let provider = try provider(invocation)

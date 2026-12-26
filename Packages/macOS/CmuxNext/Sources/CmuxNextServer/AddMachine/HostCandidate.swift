@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// One Tailscale peer from `cmux-tui acp host candidates --json [--probe]`
 /// (plans/cmux-next/add-machine-DESIGN.md): a machine the Add Machine card offers under its field.
@@ -116,8 +117,8 @@ public nonisolated struct HostCandidate: Equatable, Sendable, Identifiable, Deco
     /// The candidates of `host candidates --json` (`{"tailnet":…,"candidates":[…]}`), or a bare
     /// array; throws when the output is neither.
     public static func parseList(_ data: Data) throws -> [HostCandidate] {
-        if let list = try? JSONDecoder().decode(Listing.self, from: data) { return list.candidates }
-        return try JSONDecoder().decode([HostCandidate].self, from: data)
+        if let list = try? JSONCoders.decode(Listing.self, from: data) { return list.candidates }
+        return try JSONCoders.decode([HostCandidate].self, from: data)
     }
 
     private nonisolated struct Listing: Decodable {

@@ -123,4 +123,22 @@ import Testing
         #expect(!harness.intents.contains { if case .reorderTabs = $0 { true } else { false } })
         #expect(harness.strip.presentedTabIDs.map(\.rawValue) == ["t0", "t1", "t2", "t3", "t4", "t5"])
     }
+
+    /// Regression: dragging the rightmost selected tab when companions to its left hide must
+    /// index `displayed` after `hideDragCompanions` (avoids Fatal error: Index out of range on 2 tabs).
+    @Test func draggingRightmostSelectedTabInTwoTabStripDoesNotCrash() throws {
+        let harness = Harness(tabs: 2)
+        defer { harness.window.closeAfterTest() }
+        try harness.click("t0", .command)
+        #expect(harness.model.selectedTabIDs.map(\.rawValue) == ["t0", "t1"])
+        let start = try harness.point("t1")
+        harness.strip.mouseDown(with: try harness.event(.leftMouseDown, at: start))
+        harness.strip.mouseDragged(with: try harness.event(.leftMouseDragged, at: CGPoint(x: start.x + 24, y: start.y)))
+        #expect(harness.strip.dragCompanions == [TabID("t0")])
+        #expect(harness.strip.drag?.id == TabID("t1"))
+        #expect(harness.strip.drag?.originalIndex == 0)
+        #expect(harness.strip.drag?.currentIndex == 0)
+        harness.strip.cancelDrag()
+        #expect(harness.strip.dragCompanions.isEmpty)
+    }
 }

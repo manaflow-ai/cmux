@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextWakeups
 
 /// The deleted profiles whose engine data is being removed now (SW-08, #30757). An in-flight
 /// deletion owns its id until both engines' data is gone, so a second cleanup task never runs for

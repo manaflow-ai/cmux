@@ -4,6 +4,7 @@
 //
 // A chat with summary content shows the inline card when there is room; an empty chat stays quiet
 // until the user explicitly opens the summary button. Any hide choice is stored for this pane.
+import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { chatColumnOf, uiScale, useChatSizing, type ChatColumn } from "../chatWidth";
 import { useChatDisplay } from "../chatDisplay";
@@ -85,7 +86,7 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
     let observedRail: HTMLElement | null = null;
     let frame = 0;
     const floor = inlineChatFloor(chatColumnOf(display, scale), scale) + SUMMARY_COLUMN_WIDTH;
-    const syncRail = (observer: ResizeObserver): HTMLElement | null => {
+    const syncRail = (observer: SharedResizeObserverHandle): HTMLElement | null => {
       const rail = shell.querySelector<HTMLElement>(":scope>.acpmux-session-info");
       if (rail !== observedRail) {
         if (observedRail) observer.unobserve(observedRail);
@@ -94,7 +95,7 @@ export function useSummaryColumn(shell: HTMLElement | null, blocked: boolean): b
       }
       return rail;
     };
-    const observer = new ResizeObserver(() => schedule());
+    const observer = createSharedResizeObserver(() => schedule());
     const measure = () => {
       frame = 0;
       const rail = syncRail(observer);

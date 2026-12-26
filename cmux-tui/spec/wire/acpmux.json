@@ -308,7 +308,6 @@
     "method:_acpmux/register",
     "method:_acpmux/registry",
     "method:_acpmux/reload_config",
-    "method:_acpmux/remote.circuit",
     "method:_acpmux/report",
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
@@ -998,6 +997,12 @@
     "feature:cancelRequestV2": [
       "method:$/cancel_request"
     ],
+    "feature:cancelRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
+    ],
+    "feature:cancelTextAtRevision": [
+      "field:_meta.acpmux#ifTextAtRevision"
+    ],
     "feature:filePut": [
       "method:_acpmux/file_put"
     ],
@@ -1112,6 +1117,9 @@
     ],
     "feature:steerInterrupt": [
       "field:_meta.acpmux#interrupt"
+    ],
+    "feature:steerRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
     ],
     "feature:stopIfIdle": [
       "param:_acpmux/kill#ifIdle"
@@ -1272,6 +1280,9 @@
     ],
     "read-through-v1": [
       "method:_acpmux/seen"
+    ],
+    "remote-circuit-v1": [
+      "method:_acpmux/remote.circuit"
     ],
     "remote-pipe-v1": [
       "method:_acpmux/remote.pipe"

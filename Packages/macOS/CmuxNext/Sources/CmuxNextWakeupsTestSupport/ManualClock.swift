@@ -102,14 +102,19 @@ public final class ManualClock: Clock, Sendable {
     /// advances past one timer's deadline first waits until all of them sleep (`count`).
     public var sleeperDeadlines: [Instant] { state.withLock { $0.sleepers.map(\.deadline) } }
 
+    /// How long ``waitForSleeper(count:within:)`` waits for a sleep that never comes before the test fails by name.
+    /// Far past any load, and under the 180 s after which a silent run is stopped: a wait with no end took the rest
+    /// of its shard with it (CloudHeaderQuietTimelineTests, 2026-12-24).
+    public static let patience: Duration = .seconds(120)
+
     /// Returns once a task is asleep on the clock (at once when one already is).
     ///
     /// Code under test usually reads `now` for its deadline when its own task starts; advancing
     /// before then would move that deadline by the advance. This wait is the signal that the
     /// deadline is set: the sleep registers and resumes it, with no polling.
     ///
-    /// By default the wait ends only on that registration (or the test's cancel, as its time limit does): no
-    /// wall-clock guess. A loaded runner can take seconds to reach the sleep, and that is still the code under test
+    /// The wait ends on that registration (or the test's cancel). ``patience`` is only its end when the sleep never
+    /// comes: a loaded runner can take seconds to reach the sleep, and that is still the code under test
     /// working (tip Swift suite, 2026-12-13: QuitStepLimiterTests and WakeupsStateMachinesTests failed "no timer went
     /// to sleep on the manual clock within 2.5 seconds" only under the shard's load).
     ///
@@ -117,10 +122,9 @@ public final class ManualClock: Clock, Sendable {
     ///   - count: How many tasks must be asleep at once. With several timers on one clock, one sleeper can be a
     ///     timer the test is not advancing past (UpdateWhenIdleHoldTests, 2026-12-14: the hold's 600 s bound slept
     ///     first, the test advanced 1 s before the recheck timer read `now`, and the recheck never fired).
-    ///   - limit: A wall-clock limit, for a test that asks whether a sleep comes at all (`try?`); nil waits
-    ///     for the sleep itself.
-    /// - Throws: ``NoSleeper`` when a `limit` was given and no task went to sleep within it; `CancellationError`.
-    public func waitForSleeper(count: Int = 1, within limit: Duration? = nil) async throws {
+    ///   - limit: The wall-clock end of the wait; shorter for a test that asks whether a sleep comes at all (`try?`).
+    /// - Throws: ``NoSleeper`` when no task went to sleep within `limit`; `CancellationError`.
+    public func waitForSleeper(count: Int = 1, within limit: Duration = ManualClock.patience) async throws {
         let id = state.withLock { state in state.nextID += 1; return state.nextID }
         // A private ledger: the test's failure deadline is not an app wakeup.
         let deadline = DemandTimer(owner: "ManualClock.waitForSleeper", ledger: WakeupLedger())
@@ -133,14 +137,14 @@ public final class ManualClock: Clock, Sendable {
                     return nil
                 }
                 if let ready { return continuation.resume(returning: ready) }
-                if let limit { deadline.schedule(after: limit) { [self] in self.resolveWatcher(id, arrived: false) } }
+                deadline.schedule(after: limit) { [self] in self.resolveWatcher(id, arrived: false) }
             }
         } onCancel: {
             resolveWatcher(id, arrived: false, cancelling: true)
         }
         deadline.cancel()
         try Task.checkCancellation()
-        if !arrived, let limit { throw NoSleeper(limit: limit) }
+        if !arrived { throw NoSleeper(limit: limit) }
     }
 
     /// Resumes the `waitForSleeper` call `id` with `arrived` when it still waits; a cancellation

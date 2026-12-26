@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
@@ -21,10 +20,12 @@ public final class SettingsTailnet: PageProvider {
     private let environment: @MainActor () -> AcpmuxEnvironment?
     /// The bundled `cmux` CLI. Join keys are supplied as stdin to this process and are never put in argv.
     private let cli: @MainActor () async -> URL?
+    private let personOnlyMessage: @MainActor () -> String
 
-    public init(environment: @escaping @MainActor () -> AcpmuxEnvironment?, cli: @escaping @MainActor () async -> URL?) {
+    public init(environment: @escaping @MainActor () -> AcpmuxEnvironment?, cli: @escaping @MainActor () async -> URL?, personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }) {
         self.environment = environment
         self.cli = cli
+        self.personOnlyMessage = personOnlyMessage
     }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
@@ -32,7 +33,7 @@ public final class SettingsTailnet: PageProvider {
         guard op.hasPrefix(Self.prefix), Self.verbs.contains(verb) else { throw PageError.unknownOp(op) }
         // Reading the state or the policy lines changes nothing, so neither needs the person's click.
         guard verb == "state" || verb == "acl" || (context.page == PageDescriptor.settings.id && context.userGesture) else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
         }
         if verb == "joinVM" || verb == "connectVM" || verb == "leaveVM" {
             return try await runVM(verb: verb, params: params)
