@@ -162,12 +162,15 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   // while the plan is asked, not after it: nothing of it is sent before the plan says yes.
   const github = a.github_login !== false ? t.span("cli.github_login", () => new GithubLogin(c.client, c.env, c.log).startFieldsSoon()) : undefined;
   github?.catch(() => {});
-  await t.span("cli.admit", async () => {
-    if (machineSel) await admit(c, { machineId: (await c.ops.machine(machineSel)).id });
-    else await admit(c, { size });
+  const machine = await t.span("cli.admit", async () => {
+    const picked = machineSel ? await c.ops.machine(machineSel) : undefined;
+    await admit(c, picked ? { machineId: picked.id } : { size });
+    return picked;
   });
 
-  const extra: Json = { clientRef: newId("cli") };
+  // Carry the admitted id into the thread request. Resolving the name again after preparing the folder
+  // could send the prompt to a different machine that now has that name.
+  const extra: Json = { clientRef: newId("cli"), ...(machine ? { machineId: machine.id } : {}) };
   // This computer's GitHub login rides to the machine as it does from the composer (`gh auth status` works there).
   if (github) Object.assign(extra, await github);
   else {
@@ -228,8 +231,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
     repo,
     ref: repo ? str(a, "ref") : undefined,
     environment: envSel,
-    size: machineSel ? undefined : size,
-    machine: machineSel,
+    size: machine ? undefined : size,
     title: str(a, "title"),
     wait: a.wait === true,
     timeout_s: typeof a.timeout === "number" ? a.timeout : undefined,
@@ -240,6 +242,7 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
       sent = made && t.span("cli.folder_sent", () => made);
     },
   });
+  if (machine?.name) out.machine_name = machine.name;
   t.mark(`cli.${a.wait === true ? "reply" : "started"}.${Math.round(performance.now() - tStart)}ms`);
   await sent;
   // What the start could not do and went on without (an environment's secrets the vault would not grant, say): the
