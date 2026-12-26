@@ -385,7 +385,10 @@ PLATFORM_MSGS = frozenset({
     "machines.gate.wait",
     "machines.lease.ended",
     "machines.lease.idle_pause",
+    "machines.lease.machine_deleted",
     "machines.lease.pruned",
+    "machines.lease.rows",
+    "machines.lease.rows_failed",
     "machines.lease.side_state_pruned",
     "machines.lease.store_large",
     "machines.lease.wake",
@@ -639,6 +642,12 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # machines.alarm.failed and machines.lease.store_large: how many leases one object keeps, how they
                  # stand, and the size of the one value that holds them.
                  "leases": INT, "released": INT, "failed": INT, "bound": INT, "kib": INT,
+                 # machines.lease.machine_deleted (cmux-platform#5125): bound leases ended because their machine was
+                 # deleted (`leases`), machines nobody has a record of, and leases still to ask about.
+                 "unknown": INT, "left": INT,
+                 # machines.lease.rows (cmux-platform#5095): bound leases copied to rows of their own, and where the
+                 # list and a row disagree.
+                 "copied": INT, "differs": INT, "row_only": INT, "where": TOKEN,
                  # cloud.prune_probe.long (cmux-platform#2391): ledger rows pruneAt walked on one commit, and how many abandoned.
                  "walked": INT, "abandoned": INT,
                  # cmux-platform#2407's busy-object probe: cloud.commit_probe.size (state and last event's sizes, commits
@@ -688,7 +697,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 PUBLIC_BOOLS = ("retried", "lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
                 "rehold", "resumed", "answered",
                 # cloud.v2.resume: the wake was asked again after a draw of credits.
-                "credits")
+                "credits",
+                # machines.lease.rows: the copy of every bound lease is marked as complete.
+                "marked")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
