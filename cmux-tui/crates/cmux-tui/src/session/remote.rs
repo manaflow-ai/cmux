@@ -445,6 +445,8 @@ pub struct RemoteSurface {
     pub term: Mutex<Terminal>,
     mouse_encoders: Mutex<MouseEncoders>,
     cursor_provenance: Mutex<CursorStyleProvenance>,
+    // Access only while holding `term`. A sidecar is a complete snapshot.
+    deferred_colors: Mutex<Option<Box<RemoteTerminalColors>>>,
     pub dirty: AtomicBool,
     geometry_lifecycle: Mutex<()>,
     cell_pixels: Mutex<(u16, u16)>,
@@ -478,6 +480,65 @@ impl RemoteSurface {
     /// through the raw output stream since the last daemon replay.
     pub(super) fn cursor_style_authored(&self) -> bool {
         self.cursor_provenance.lock().unwrap().authored()
+    }
+
+    fn update_colors(&self, term: &mut Terminal, colors: &RemoteTerminalColors) {
+        // Default setters do not touch the VT parser. They must work even if
+        // the application never finishes the current control string.
+        apply_color_defaults(term, colors);
+        if term.vt_stream_is_ground() {
+            apply_color_sequences(term, colors);
+        } else {
+            let mut deferred = self.deferred_colors.lock().unwrap();
+            if let Some(slot) = deferred.as_deref_mut() {
+                *slot = *colors;
+            } else {
+                *deferred = Some(Box::new(*colors));
+            }
+        }
+    }
+
+    fn write_output(
+        &self,
+        term: &mut Terminal,
+        mut bytes: &[u8],
+        generation: Option<u64>,
+    ) -> Option<(u64, String)> {
+        let mut clipboard = None;
+        let mut feed = |term: &mut Terminal, chunk: &[u8]| {
+            if let Some(generation) = generation {
+                if let Some(text) = term.write_live_output(chunk, generation) {
+                    clipboard = Some((generation, text));
+                }
+            } else {
+                term.vt_write(chunk);
+            }
+        };
+        let mut deferred = self.deferred_colors.lock().unwrap();
+        if let Some(colors) = deferred.as_deref() {
+            // Apply the older snapshot before any later raw DECSCUSR or OSC 4
+            // in this frame, without terminating the interrupted PTY sequence.
+            let split = term.vt_prefix_to_boundary(bytes);
+            let prefix = &bytes[..split];
+            feed(term, prefix);
+            // ESC dispatches the previous OSC with live clipboard capture and
+            // simultaneously starts the next command. Complete ST on the mirror
+            // before injecting colors, then reuse the original ESC for that command.
+            let interrupted = prefix.ends_with(b"\x1b");
+            if interrupted {
+                feed(term, b"\\");
+            }
+            if term.vt_stream_is_ground() {
+                apply_color_sequences(term, colors);
+                deferred.take();
+            }
+            bytes = &bytes[split - usize::from(interrupted)..];
+        }
+        drop(deferred);
+        if !bytes.is_empty() {
+            feed(term, bytes);
+        }
+        clipboard
     }
 
     fn scan_cursor_provenance(&self, bytes: &[u8]) {
@@ -735,6 +796,7 @@ impl RemoteSurface {
         }
         fresh.vt_write(pending_sequence);
         *term = fresh;
+        self.deferred_colors.lock().unwrap().take();
         if daemon_replay {
             // Daemon-built replays carry resolved state, not application
             // intent; cursor-style provenance restarts from "not authored".
@@ -1588,6 +1650,22 @@ enum DisconnectState {
     Remote(String),
 }
 
+// A focus change invalidates both queued text and writes being decoded, even
+// when a pooled session returns to the same surface before decoding finishes.
+#[derive(Default)]
+struct ClipboardState {
+    surface: Option<SurfaceId>,
+    generation: u64,
+    pending: Option<String>,
+}
+
+impl ClipboardState {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = None;
+    }
+}
+
 pub struct RemoteSession {
     interactive_writer: InteractiveWriter,
     /// The first terminal state wins. Local shutdown is kept separate from a
@@ -1610,6 +1688,7 @@ pub struct RemoteSession {
     tree_stale: AtomicBool,
     subscription_started: AtomicBool,
     event_surface_filter: AtomicU64,
+    clipboard: Mutex<ClipboardState>,
     subscription_recovery: Mutex<SubscriptionRecoveryState>,
     subscribers: MuxEventBroadcaster,
     primed_subscription: Mutex<Option<MuxEventReceiver>>,
@@ -1980,6 +2059,7 @@ impl RemoteSession {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
+            clipboard: Mutex::default(),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),
@@ -2283,6 +2363,55 @@ impl RemoteSession {
         }
     }
 
+    pub(crate) fn set_clipboard_surface(&self, surface: Option<SurfaceId>) {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface != surface {
+            state.invalidate();
+            state.surface = surface;
+        }
+    }
+
+    fn interrupt_clipboard_stream(&self, id: SurfaceId) {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface == Some(id) {
+            state.invalidate();
+        }
+    }
+
+    fn clipboard_generation(&self, id: SurfaceId) -> Option<u64> {
+        let state = self.clipboard.lock().unwrap();
+        (state.surface == Some(id)).then_some(state.generation)
+    }
+
+    fn queue_clipboard_write(&self, generation: u64, text: String) -> bool {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.generation != generation {
+            return false;
+        }
+        state.pending = Some(text);
+        true
+    }
+
+    /// Taking the text commits it to the host. The clipboard mutex orders
+    /// this handoff against stream invalidation, not the subsequent stdout I/O.
+    pub(crate) fn take_clipboard_write(&self, id: SurfaceId) -> Option<String> {
+        let mut state = self.clipboard.lock().unwrap();
+        if state.surface != Some(id) {
+            return None;
+        }
+        state.pending.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_clipboard_output(self: &Arc<Self>, id: SurfaceId, text: &str) {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+        let bytes = format!("\x1b]52;c;{encoded}\x07");
+        self.handle_line(json!({
+            "event": "output", "surface": id,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+        }));
+    }
+
     fn handle_line(self: &Arc<Self>, value: Value) {
         let surface_id = || value.get("surface").and_then(|v| v.as_u64());
         let event = value.get("event").and_then(Value::as_str);
@@ -2299,6 +2428,7 @@ impl RemoteSession {
             }
             Some("vt-state") => {
                 let Some(id) = surface_id() else { return };
+                self.interrupt_clipboard_stream(id);
                 let Some((cols, rows)) = remote_terminal_size(&value) else { return };
                 let Some(data) = value.get("data").and_then(|v| v.as_str()) else { return };
                 let Ok(replay) = base64::engine::general_purpose::STANDARD.decode(data) else {
@@ -2378,23 +2508,28 @@ impl RemoteSession {
                 };
                 let colors = value.get("colors").and_then(parse_terminal_colors);
                 self.log_frame(id, format_args!("output bytes={}", bytes.len()));
+                let generation = self.clipboard_generation(id);
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     surface.scan_cursor_provenance(&bytes);
                     let mut term = surface.term.lock().unwrap();
-                    term.vt_write(&bytes);
+                    let clipboard = surface.write_output(&mut term, &bytes, generation);
                     if let Some(colors) = colors.as_ref() {
-                        apply_terminal_colors(&mut term, colors);
+                        surface.update_colors(&mut term, colors);
                     }
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
-                    if !surface.dirty.swap(true, Ordering::AcqRel) {
+                    let copied = clipboard.is_some_and(|(generation, text)| {
+                        self.queue_clipboard_write(generation, text)
+                    });
+                    if !surface.dirty.swap(true, Ordering::AcqRel) || copied {
                         self.emit(MuxEvent::SurfaceOutput(id));
                     }
                 }
             }
             Some("resized") => {
                 let Some(id) = surface_id() else { return };
+                self.interrupt_clipboard_stream(id);
                 let Some((cols, rows)) = remote_terminal_size(&value) else { return };
                 let replay = match value.get("replay").or_else(|| value.get("data")) {
                     Some(data) => {
@@ -2462,7 +2597,7 @@ impl RemoteSession {
                 let Some(colors) = parse_terminal_colors(&value) else { return };
                 if let Some(surface) = self.surfaces.lock().unwrap().get(&id).cloned() {
                     let mut term = surface.term.lock().unwrap();
-                    apply_terminal_colors(&mut term, &colors);
+                    surface.update_colors(&mut term, &colors);
                     surface.sync_mouse_encoders(&term);
                     surface.content_generation.fetch_add(1, Ordering::AcqRel);
                     drop(term);
@@ -2501,6 +2636,7 @@ impl RemoteSession {
             }
             Some("detached") => {
                 if let Some(id) = surface_id() {
+                    self.interrupt_clipboard_stream(id);
                     self.surfaces.lock().unwrap().remove(&id);
                     self.size_states.lock().unwrap().remove(&id);
                     self.emit(MuxEvent::SurfaceOutput(id));
@@ -2646,6 +2782,7 @@ impl RemoteSession {
                         if !was_attached {
                             return;
                         }
+                        self.interrupt_clipboard_stream(surface_id);
                         let reconnect_was_required =
                             self.surface_overflow_reconnect_required.load(Ordering::Acquire);
                         let (delay, stopped) = self.record_surface_overflow(surface_id);
@@ -3121,6 +3258,7 @@ impl RemoteSession {
 
     pub fn begin_shutdown(&self) {
         self.shutdown.store(true, Ordering::Release);
+        self.set_clipboard_surface(None);
         self.provider_workspaces_guarded.store(false, Ordering::Release);
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());
         for (_, request) in pending {
@@ -3462,6 +3600,7 @@ impl RemoteSession {
                 term: Mutex::new(term),
                 mouse_encoders: Mutex::new(MouseEncoders::new()?),
                 cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+                deferred_colors: Mutex::default(),
                 dirty: AtomicBool::new(false),
                 geometry_lifecycle: Mutex::new(()),
                 cell_pixels: Mutex::new(cell_pixels),
@@ -3591,6 +3730,7 @@ impl RemoteSession {
         drop(retired_surfaces);
         let _cell_pixel_lifecycle = self.cell_pixel_lifecycle.lock().unwrap();
         let surface = self.surfaces.lock().unwrap().remove(&id);
+        self.interrupt_clipboard_stream(id);
         let mut exited = self.exited_surfaces.lock().unwrap();
         exited.ids.insert(id);
         if let Some(surface) = surface {
@@ -3968,11 +4108,19 @@ fn parse_terminal_colors(value: &Value) -> Option<RemoteTerminalColors> {
 }
 
 fn apply_terminal_colors(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
+    apply_color_defaults(terminal, colors);
+    apply_color_sequences(terminal, colors);
+}
+
+fn apply_color_defaults(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
     // Colors and vt-state carry the complete resolved special-color tuple.
     // Replace (rather than sparsely merge) it so a later null clears an
     // earlier frontend default just as it does on the authoritative surface.
     terminal.replace_default_colors(colors.fg, colors.bg, colors.cursor);
     terminal.set_default_cursor(colors.cursor_style, colors.cursor_blink);
+}
+
+fn apply_color_sequences(terminal: &mut Terminal, colors: &RemoteTerminalColors) {
     if let (Some(style), Some(blink)) = (colors.cursor_style, colors.cursor_blink) {
         // Resolved v2 cursor metadata is authoritative for the active screen.
         // Reset an application-authored DECSCUSR first, then apply the exact
@@ -4105,6 +4253,7 @@ fn test_session_with_writer(
         tree_stale: AtomicBool::new(true),
         subscription_started: AtomicBool::new(false),
         event_surface_filter: AtomicU64::new(0),
+        clipboard: Mutex::default(),
         subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
         subscribers: MuxEventBroadcaster::default(),
         primed_subscription: Mutex::new(None),
@@ -4406,6 +4555,7 @@ pub(super) fn test_unleased_view_surface(
         term: Mutex::new(Terminal::new(80, 24, 100, Callbacks::default()).unwrap()),
         mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
         cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+        deferred_colors: Mutex::default(),
         dirty: AtomicBool::new(false),
         geometry_lifecycle: Mutex::new(()),
         cell_pixels: Mutex::new((8, 16)),
@@ -4448,6 +4598,7 @@ pub(super) fn test_session_with_browser_pointer_range(
         term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
         mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
         cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+        deferred_colors: Mutex::default(),
         dirty: AtomicBool::new(false),
         geometry_lifecycle: Mutex::new(()),
         cell_pixels: Mutex::new((8, 16)),
@@ -4858,6 +5009,338 @@ mod tests {
         .unwrap()
         .frame;
         assert_eq!((legacy.image_width, legacy.image_height), (320, 200));
+    }
+
+    #[test]
+    fn clipboard_write_from_a_second_pane_cannot_displace_the_first() {
+        let (session, _) = test_unleased_view_surface(7);
+        let (_, other) = test_unleased_view_surface(8);
+        session.surfaces.lock().unwrap().insert(8, other);
+        session.set_clipboard_surface(Some(7));
+        session.test_clipboard_output(7, "focused");
+        session.test_clipboard_output(8, "background");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("focused"));
+        session.set_clipboard_surface(Some(8));
+        assert_eq!(session.take_clipboard_write(8), None);
+        session.test_clipboard_output(8, "now focused");
+        assert_eq!(session.take_clipboard_write(8).as_deref(), Some("now focused"));
+    }
+
+    #[test]
+    fn clipboard_write_in_flight_cannot_cross_presentations_of_the_same_surface() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let generation = session.clipboard_generation(7).unwrap();
+        session.set_clipboard_surface(None);
+        session.set_clipboard_surface(Some(7));
+        assert!(!session.queue_clipboard_write(generation, "stale".into()));
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
+    fn clipboard_write_survives_cursor_and_palette_updates_between_frames() {
+        for inline in [true, false] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let colors = json!({
+                "cursor_style": "bar", "cursor_blink": false,
+                "palette": {"196": "#010203"},
+            });
+            let mut first = json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(b"\x1b]52;c;YW"),
+            });
+            if inline {
+                first["colors"] = colors.clone();
+            }
+            session.handle_line(first);
+            if !inline {
+                let mut update = colors;
+                update["event"] = json!("colors-changed");
+                update["surface"] = json!(7);
+                session.handle_line(update);
+            }
+            assert_eq!(session.take_clipboard_write(7), None);
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(b"Jj\x07"),
+            }));
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"), "inline={inline}");
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, false));
+            assert_eq!(term.color_overrides().palette[196], Some(Rgb { r: 1, g: 2, b: 3 }));
+        }
+    }
+
+    #[test]
+    fn deferred_colors_apply_defaults_even_if_the_application_stops_mid_title() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.handle_line(json!({
+            "event": "output", "surface": 7,
+            "data": base64::engine::general_purpose::STANDARD.encode(b"\x1b]0;title"),
+        }));
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7,
+            "fg": "#010203", "bg": "#040506", "cursor": "#070809",
+            "cursor_style": "bar", "cursor_blink": false,
+        }));
+        let term = surface.term.lock().unwrap();
+        assert!(!term.vt_stream_is_ground());
+        assert_eq!(
+            term.effective_colors(),
+            (parse_color("#010203"), parse_color("#040506"), parse_color("#070809"))
+        );
+    }
+
+    #[test]
+    fn deferred_colors_precede_newer_cursor_and_palette_commands_in_the_same_frame() {
+        for end in [b"\x07".as_slice(), b"\x1b\\", b"\x9c"] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let output = |bytes: &[u8]| {
+                session.handle_line(json!({
+                    "event": "output", "surface": 7,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }))
+            };
+            output(b"\x1b]52;c;YWJj");
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7,
+                "cursor_style": "block", "cursor_blink": false,
+                "palette": {"196": "#010203", "197": "#112233"},
+            }));
+            output(&[end, b"\x1b[5 q\x1b]4;196;rgb:aa/bb/cc\x07"].concat());
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, true));
+            let palette = term.color_overrides().palette;
+            assert_eq!(palette[196], parse_color("#aabbcc"));
+            assert_eq!(palette[197], parse_color("#112233"));
+        }
+    }
+
+    #[test]
+    fn deferred_colors_preserve_osc_dispatch_before_a_new_escape() {
+        for suffix in [b"\x1b[5 q".as_slice(), b"\x1b"] {
+            let (session, surface) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            let output = |bytes: &[u8]| {
+                session.handle_line(json!({
+                    "event": "output", "surface": 7,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }))
+            };
+            output(b"\x1b]52;c;YWJj");
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7,
+                "cursor_style": "block", "cursor_blink": false,
+                "palette": {"196": "#010203"},
+            }));
+            output(suffix);
+            if suffix.len() == 1 {
+                output(b"[5 q");
+            }
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+            let term = surface.term.lock().unwrap();
+            assert_eq!(term.effective_cursor_visual().unwrap(), (CursorShape::Bar, true));
+            assert_eq!(term.color_overrides().palette[196], parse_color("#010203"));
+        }
+    }
+
+    #[test]
+    fn deferred_colors_flush_after_malformed_utf8_without_another_frame() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        output(b"\xe0");
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7, "palette": {"196": "#112233"},
+        }));
+        output(b"\x80\x80ok");
+        let term = surface.term.lock().unwrap();
+        assert!(term.vt_stream_is_ground());
+        assert_eq!(term.color_overrides().palette[196], parse_color("#112233"));
+    }
+
+    #[test]
+    fn deferred_colors_do_not_split_utf8_or_wait_for_a_second_open_sequence() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        output(b"\x1b]0;\xe4");
+        session.handle_line(json!({
+            "event": "colors-changed", "surface": 7,
+            "palette": {"196": "#112233"},
+        }));
+        // U+471C has a continuation byte equal to C1 ST, not a terminator.
+        output(b"\x9c\x9c");
+        assert_eq!(surface.term.lock().unwrap().color_overrides().palette[196], None);
+        output(b"\x07\x1b]0;unfinished");
+        let term = surface.term.lock().unwrap();
+        assert_eq!(term.color_overrides().palette[196], parse_color("#112233"));
+        assert!(!term.vt_stream_is_ground());
+    }
+
+    #[test]
+    fn clipboard_write_uses_the_latest_sidecar_and_drops_it_on_replay() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        };
+        let palette = |color: &str| {
+            session.handle_line(json!({
+                "event": "colors-changed", "surface": 7, "palette": {"196": color},
+            }))
+        };
+        output(b"\x1b[5 q\x1b]52;c;YWJj");
+        palette("#111111");
+        palette("#020304");
+        output(b"ZGVm\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abcdef"));
+        assert_eq!(
+            surface.term.lock().unwrap().color_overrides().palette[196],
+            Some(Rgb { r: 2, g: 3, b: 4 })
+        );
+
+        output(b"\x1b]52;c;YW");
+        palette("#abcdef");
+        session.handle_line(json!({"event": "vt-state", "surface": 7, "data": ""}));
+        output(b"new screen");
+        assert_eq!(surface.term.lock().unwrap().color_overrides().palette[196], None);
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
+    fn clipboard_write_is_committed_only_once_at_handoff() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        session.test_clipboard_output(7, "committed");
+        let delivery = session.take_clipboard_write(7);
+        session.test_clipboard_output(7, "pending");
+        session.disconnect_transport();
+        assert_eq!(delivery.as_deref(), Some("committed"));
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
+    fn clipboard_write_cannot_span_a_focus_or_permission_change() {
+        let (session, _) = test_unleased_view_surface(7);
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }));
+        };
+        session.set_clipboard_surface(Some(7));
+        for away in [None, Some(8)] {
+            output(b"\x1b]52;c;YW");
+            session.set_clipboard_surface(away);
+            session.set_clipboard_surface(Some(7));
+            output(b"Jj\x07");
+            assert_eq!(session.take_clipboard_write(7), None);
+            output(b"\x1b]52;c;YW");
+            session.set_clipboard_surface(Some(7));
+            output(b"Jj\x07");
+            assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+        }
+    }
+
+    #[test]
+    fn clipboard_write_is_discarded_when_the_surface_stream_is_replaced() {
+        for event in ["vt-state", "resized", "detached", "overflow", "retire"] {
+            let (session, _) = test_unleased_view_surface(7);
+            session.set_clipboard_surface(Some(7));
+            session.test_clipboard_output(7, "queued");
+            if event == "retire" {
+                session.retire_surface(7);
+            } else {
+                session.handle_line(
+                    json!({"event": event, "surface": 7, "scope": "surface", "data": ""}),
+                );
+            }
+            assert_eq!(session.take_clipboard_write(7), None, "{event}");
+            if matches!(event, "vt-state" | "resized") {
+                session.test_clipboard_output(7, "fresh");
+                assert_eq!(session.take_clipboard_write(7).as_deref(), Some("fresh"));
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_write_does_not_survive_transport_shutdown() {
+        let (session, _) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        session.test_clipboard_output(7, "queued");
+        session.disconnect_transport();
+        assert_eq!(session.take_clipboard_write(7), None);
+    }
+
+    #[test]
+    fn clipboard_write_must_start_after_the_replay_boundary() {
+        let (session, surface) = test_unleased_view_surface(7);
+        session.set_clipboard_surface(Some(7));
+        let output = |bytes: &[u8]| {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }));
+        };
+        let prefix = b"\x1b]52;c;YW";
+        let replay = || {
+            surface
+                .apply_stream_resize_with_colors(80, 24, Some(b""), &[], None, None, prefix)
+                .unwrap();
+        };
+        replay();
+        output(b"Jj");
+        output(b"\x07");
+        assert_eq!(session.take_clipboard_write(7), None);
+
+        // A live write in the same frame as the replay terminator still counts.
+        replay();
+        output(b"Jj\x1b\\\x1b]52;c;bmV3\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("new"));
+
+        output(prefix);
+        output(b"Jj\x07");
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn clipboard_write_is_scoped_to_live_output_and_revoked_on_reload() {
+        let (session, surface) = test_unleased_view_surface(7);
+        let copy = b"\x1b]52;c;YWJj\x07";
+        let output = || {
+            session.handle_line(json!({
+                "event": "output", "surface": 7,
+                "data": base64::engine::general_purpose::STANDARD.encode(copy),
+            }));
+        };
+        output();
+        assert_eq!(session.take_clipboard_write(7), None);
+        session.set_clipboard_surface(Some(7));
+        surface.apply_stream_resize(80, 24, Some(copy), &[]).unwrap();
+        assert_eq!(session.take_clipboard_write(7), None);
+        output();
+        assert_eq!(session.take_clipboard_write(8), None);
+        assert_eq!(session.take_clipboard_write(7).as_deref(), Some("abc"));
+        assert_eq!(session.take_clipboard_write(7), None);
+        output();
+        session.set_clipboard_surface(None);
+        session.set_clipboard_surface(Some(7));
+        assert_eq!(session.take_clipboard_write(7), None);
     }
 
     #[test]
@@ -5484,6 +5967,7 @@ mod tests {
             tree_stale: AtomicBool::new(true),
             subscription_started: AtomicBool::new(false),
             event_surface_filter: AtomicU64::new(0),
+            clipboard: Mutex::default(),
             subscription_recovery: Mutex::new(SubscriptionRecoveryState::default()),
             subscribers: MuxEventBroadcaster::default(),
             primed_subscription: Mutex::new(None),
@@ -5630,6 +6114,7 @@ mod tests {
             term: Mutex::new(term),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new(cell_pixels),
@@ -8488,6 +8973,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8578,6 +9064,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8641,6 +9128,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8704,6 +9192,7 @@ mod tests {
             term: Mutex::new(Terminal::new(10, 5, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8774,6 +9263,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8823,6 +9313,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -8867,6 +9358,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9182,6 +9674,7 @@ mod tests {
             term: Mutex::new(Terminal::new(20, 6, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9406,6 +9899,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9529,6 +10023,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9565,6 +10060,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 4, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -9781,6 +10277,7 @@ mod tests {
             term: Mutex::new(Terminal::new(80, 24, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),
@@ -10031,6 +10528,7 @@ mod tests {
             term: Mutex::new(Terminal::new(12, 3, 100, Callbacks::default()).unwrap()),
             mouse_encoders: Mutex::new(MouseEncoders::new().unwrap()),
             cursor_provenance: Mutex::new(CursorStyleProvenance::default()),
+            deferred_colors: Mutex::default(),
             dirty: AtomicBool::new(false),
             geometry_lifecycle: Mutex::new(()),
             cell_pixels: Mutex::new((8, 16)),

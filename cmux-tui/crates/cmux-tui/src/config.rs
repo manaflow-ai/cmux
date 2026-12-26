@@ -254,6 +254,7 @@ struct RawNotifications {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPane {
+    allow_clipboard_write: Option<bool>,
     /// Blank cells between the pane border and the terminal content.
     padding: Option<u16>,
 }
@@ -3273,6 +3274,8 @@ pub const MAX_PANE_PADDING: u16 = 4;
 /// Pane presentation options.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PaneOptions {
+    /// Let programs in the focused pane replace the host clipboard.
+    pub allow_clipboard_write: bool,
     /// Blank cells between the pane border and the terminal content,
     /// applied on every side, clamped to `MAX_PANE_PADDING`.
     pub padding: u16,
@@ -4047,6 +4050,7 @@ pub fn load() -> Config {
     if let Some(dim) = raw.theme.dim_inactive {
         config.theme.dim_inactive = dim;
     }
+    config.pane.allow_clipboard_write = raw.pane.allow_clipboard_write.unwrap_or_default();
     if let Some(padding) = raw.pane.padding {
         config.pane.padding = padding.min(MAX_PANE_PADDING);
     }
