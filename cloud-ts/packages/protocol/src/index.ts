@@ -249,9 +249,10 @@ export type ToControl =
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
+  // `has`: how far its client has the shell's output; what it lacks is sent again. No shell yet: it only says that it counts.
   // `wake: false`: its client is back after a lost connection and nobody typed. A machine asleep is not woken for it: it
   // is asked for the terminal when it links next.
-  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom; wake?: false }
+  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom; wake?: false; has?: TermSeq }
   // `wake: false`: a program's own keys (the redraw after a new size), not a person's.
   | { op: "term.input"; termId: string; data: string; typed?: TypedAt; wake?: false }
   // `wake: false`: a window that changed size is nobody typing. A machine asleep is not woken for it, and has it when it links next.
@@ -264,7 +265,9 @@ export type FromControl =
   | { op: "event"; threadId: string; e: StoredEvent }
   | { op: "thread"; thread: ThreadInfo }
   | { op: "machine"; machine: MachineInfo }
-  | { op: "term.data"; termId: string; data: string }
+  // `seq`: where `data` begins, for a client that counts (`has`). Empty: that is all there is to send again. Beyond what
+  // the client has: what lies between is gone, and it draws its screen anew.
+  | { op: "term.data"; termId: string; data: string; seq?: TermSeq }
   | { op: "term.exit"; termId: string; code: number | null }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
   | { op: "term.typed"; termId: string; w: string; at: number | null }

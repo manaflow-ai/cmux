@@ -41,8 +41,11 @@ type LiveAtt = {
   p: Principal | null;
   all?: boolean;
   subs?: string[];
-  /** `ask`: opened without waking its machine (`term.open` with `wake: false`), which may not have heard of it yet. */
-  terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk }[];
+  /**
+   * `counts`: its client counts its output (`term.open` with `has`). `ask`: opened without waking its machine
+   * (`wake: false`), which has said nothing of it since.
+   */
+  terms?: { termId: string; machineId: string; out?: TermSeq; ask?: TermAsk; counts?: true }[];
   over?: boolean; // too much to remember: on a wake-up the socket is closed and the client re-subscribes by seq
 };
 /**
@@ -390,7 +393,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
           const outs = by.get(sub);
           const att = outs && (ws.deserializeAttachment() as LiveAtt | null);
           if (!att?.terms) continue;
-          ws.serializeAttachment(fitting({ ...att, terms: att.terms.map((t) => (outs!.has(t.termId) ? { ...t, out: outs!.get(t.termId) } : t)) }));
+          ws.serializeAttachment(fitting({ ...att, terms: att.terms.map((t) => (outs!.has(t.termId) ? { ...t, out: outs!.get(t.termId), ask: undefined } : t)) }));
         }
       }, OUT_SAVE_MS);
     }
@@ -406,7 +409,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         if (m.threadId === "*") next = att.all ? null : { ...att, all: true };
         else if (!att.subs?.includes(m.threadId)) next = { ...att, subs: [...(att.subs ?? []), m.threadId] };
       } else if (m.op === "unsub") next = { ...att, subs: att.subs?.filter((id) => id !== m.threadId) };
-      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId, ...(m.wake === false ? { ask: { cols: m.cols, rows: m.rows, threadId: m.threadId } } : {}) }] };
+      else if (m.op === "term.open") next = { ...att, terms: [...(att.terms ?? []).filter((t) => t.termId !== m.termId), { termId: m.termId, machineId: m.machineId, ...(m.has ? { counts: true as const, ...(m.has[0] ? { out: m.has } : {}) } : {}), ...(m.wake === false ? { ask: { cols: m.cols, rows: m.rows, threadId: m.threadId } } : {}) }] };
       else if (m.op === "term.close") next = { ...att, terms: att.terms?.filter((t) => t.termId !== m.termId) };
       if (!next) return;
       next = fitting(next);
