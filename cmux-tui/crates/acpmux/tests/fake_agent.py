@@ -1924,6 +1924,20 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "current_mode_update", "currentModeId": text[9:].strip()})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # "leave-running: <path>": a program put in the background by a shell that then exits, as a
+    # tool's `server &` is; its pid and this agent's go to <path>. "leave-owner: <path>" leaves one
+    # that is called as a cmux that holds terminals is, with a program of its own under it.
+    if text.startswith(("leave-running:", "leave-owner:")):
+        import subprocess
+        out = text.split(":", 1)[1].strip()
+        owner = "exec -a cmux bash -c 'sleep 600; :' --headless" if text.startswith("leave-owner") else "exec sleep 600"
+        shell = subprocess.run(["bash", "-c", f"({owner}) >/dev/null 2>&1 & echo $!"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+        with open(f"{out}.tmp", "wb") as f:
+            f.write(shell.stdout + str(os.getpid()).encode())
+        os.replace(f"{out}.tmp", out)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "auto-shell: <path>": a running tool call whose shell is in a session of its own, as a
     # tool's detached shell is, and appends a line to <path> every 50 ms; its pid goes to
     # <path>.pid. The turn then waits as "until-cancel" (module docs, tests/auto_session.rs).

@@ -1,4 +1,4 @@
-use super::under_in;
+use super::{marked_of_user, under_in};
 
 const TABLE: &str = "  1     0     1 Ss   /sbin/init
  100     1   100 S    claude --print
@@ -224,4 +224,20 @@ fn a_host_snapshot_never_follows_a_recycled_pid_or_a_returned_orphan() {
     table.remove(1);
     assert!(descendants_in(&roots, &table).is_empty());
     assert_eq!(descendants_in(&[(host, None)], &table), table[2..4]);
+}
+
+/// A process list that could not be read is no answer, never "none left".
+#[test]
+fn a_failed_process_list_is_not_an_empty_one() {
+    let row = |pid: u32| {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        format!("{uid} {pid} 1 Fri Dec 25 11:00:00 2026\n").into_bytes()
+    };
+    let (name, value) = ("ACPMUX_TEST_NO_SUCH_MARK", "none");
+    let own = std::process::id();
+    assert_eq!(marked_of_user((true, row(own)), name, value), Some(Vec::new()));
+    assert_eq!(marked_of_user((false, row(own)), name, value), None, "ps failed");
+    assert_eq!(marked_of_user((true, Vec::new()), name, value), None, "ps listed nothing");
+    assert_eq!(marked_of_user((true, row(own + 1)), name, value), None, "ps was cut short");
 }

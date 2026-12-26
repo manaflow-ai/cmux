@@ -66,6 +66,7 @@ mod group;
 pub mod job;
 #[cfg(unix)]
 pub mod pid;
+pub mod serves_more;
 #[cfg(target_vendor = "apple")]
 mod spawn_apple;
 mod stdio;
