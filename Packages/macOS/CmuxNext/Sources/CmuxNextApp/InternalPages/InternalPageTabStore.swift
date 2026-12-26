@@ -219,14 +219,10 @@ final class InternalPageTabStore {
         return view
     }
 
-    /// Opens `page` as a store tab after `pane`'s selected tab. The tab and
-    /// its view show at once (the store's provisional tab) and keep the
-    /// view when the store's tab replaces it. Selects it when `focus`. Nil
-    /// when the pane's daemon cannot hold page tabs. A failed creation keeps
-    /// the page as an app-only tab. `key` is the provider key to use (a
-    /// provider that set up its tab under it first); `created` gets the
-    /// store tab's surface once the daemon made it. `requiresSurface` opts out of the app-only
-    /// fallback; `failed` it receives the creation error, or nil if the provisional tab was closed.
+    /// Shows a provisional page after the selected tab, then keeps its view when the daemon
+    /// returns the surface to `created`. A provider can prepare its tab under `key` first.
+    /// Nil if the daemon cannot hold page tabs. On failure, `requiresSurface` suppresses the
+    /// local fallback. `failed` receives the error or nil if the provisional tab was closed.
     func openStoreTab(_ page: InternalPageID, in pane: PaneController, window: WindowController,
                       focus: Bool, key given: String? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
@@ -242,12 +238,13 @@ final class InternalPageTabStore {
     func openStoreTab(_ page: InternalPageID, in model: PaneModel, of daemon: DaemonService, services: AppServices,
                       controller pane: PaneController?, window: WindowController, focus: Bool, key given: String? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
-                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false) -> InternalPageView? {
+                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false,
+                      splitRightFor action: ActionID? = nil) -> InternalPageView? {
         let store = daemon.store
         let homePlacement = HomeDockOpens.opensBeside(model, services: services)
-        // Home's dock alone (taking tabs or not), no caller's placement: made in its new column right of it in one commit, shown in this turn (as a link, #33548).
-        let splits = onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
-            && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
+        // A requested split or Home's lone dock creates the page and its right column in one commit.
+        let splits = action != nil || (onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
+            && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) })
         // A foreground page in Home is selected by its destination placement, never while its
         // provisional tab still belongs to the dock: that would release OutboundTab too early.
         let selectHere = focus && !homePlacement
@@ -290,7 +287,7 @@ final class InternalPageTabStore {
         // fallback must still honor a foreground open, unless the person chose something else.
         let fallbackIntent = split != nil ? focusIntent : focus && !selectHere ? pane?.workspace?.beginFocusIntent() : nil
         let create = createStoreTab, handle = model.handle, paneKey = model.id
-        services.registry.track(Task { @MainActor [weak self, weak pane] () -> ActionWorkFailure? in
+        let work: ActionWork = Task { @MainActor [weak self, weak pane] in
             do {
                 let (created, sequence) = try await create(handle, daemon, page.rawValue, route, transaction, split)
                 content?.expectFocus(on: created.surface, generation: focusIntent)
@@ -303,19 +300,22 @@ final class InternalPageTabStore {
             } catch {
                 if homePlacement, !splits { HomeDockOpens.cancel(model, services: services) }
                 daemon.logger.error("new-conversation-tab (page) failed: \(String(describing: error), privacy: .public)")
-                onFailed?(store.creations.wasCancelled(transaction) ? nil : error)
-                if requiresSurface {
+                let cancelled = store.creations.wasCancelled(transaction)
+                onFailed?(cancelled ? nil : error)
+                if requiresSurface || action != nil {
                     self?.setKey(provisional.id, nil)
                     self?.storeTabStores[provisional.id] = nil
                     self?.forget(key)
-                } else if !store.creations.wasCancelled(transaction) {
+                } else if !cancelled {
                     self?.keepAsLocalTab(provisional.id, key: key, page: page, in: paneKey, controller: pane, store: store, window: window,
                                         focus: fallbackIntent.map { pane?.workspace?.focus.state.generation == $0 } == true)
                 }
                 store.rejectIntent(transaction)
+                if action != nil, !cancelled { return .create("new-conversation-tab", error) }
             }
             return nil
-        })
+        }
+        if let action { services.registry.trackOrReport(work, as: action) } else { services.registry.track(work) }
         return view
     }
 
