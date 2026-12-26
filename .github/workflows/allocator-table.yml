@@ -1,0 +1,41 @@
+name: allocator table (measurement, not for merge)
+on:
+  push:
+    branches: ["lane/allocator-override-measure"]
+permissions:
+  contents: read
+concurrency:
+  group: allocator-override
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [mi332, mi332-over, mi373-over]
+    name: build ${{ matrix.arm }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - run: bash scripts/measure/table_run.sh build ${{ matrix.arm }} "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "arm-${{ matrix.arm }}", path: "${{ runner.temp }}/out", if-no-files-found: error, retention-days: 3 }
+  measure:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["mem 1", "mem 2", "mem 3", "speed 8 a", "speed 8 b"]
+    name: ${{ matrix.what }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with: { pattern: "arm-*", merge-multiple: true, path: "${{ runner.temp }}/arms" }
+      - run: |
+          set -- ${{ matrix.what }}
+          bash scripts/measure/table_run.sh "$1" "$RUNNER_TEMP/arms" "$2"
