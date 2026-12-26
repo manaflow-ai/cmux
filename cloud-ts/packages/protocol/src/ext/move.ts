@@ -125,7 +125,23 @@ export type MachineReadyResponse =
 
 export type MachineHavesRequest = { chatId: string };
 export type MachineHavesResponse = { haves: string[] };
-export type MachineRestoreRequest = { chatId: string; sessionId: string; manifest: MoveManifest; skipUserTurns: number };
+/**
+ * `reportAt`: somebody waits for this load, and wants to hear where it is at these moments (ms from now), see
+ * MachineLoadReport. Absent when nobody waits: then the machine says nothing.
+ */
+export type MachineRestoreRequest = { chatId: string; sessionId: string; manifest: MoveManifest; skipUserTurns: number; reportAt?: number[] };
+/** The steps of a moved chat's load on its machine, in order. Each names what is done; the next one is under way. */
+export const MOVE_LOAD_STEPS = ["restoring", "files_unpacked", "program_started", "program_answered", "load_requested", "session_loaded"] as const;
+export type MoveLoadStep = (typeof MOVE_LOAD_STEPS)[number];
+/** machine -> control plane, type "load": fixed words and numbers only, never text, a path or a name. */
+export type MachineLoadReport = {
+  sessionId: string;
+  step: MoveLoadStep;
+  atMs: number; // since the machine was asked
+  inStepMs: number;
+  /** Since the harness process last printed anything; null when it has not, or is not there yet. */
+  outputAgoMs: number | null;
+};
 export type MachineRestoreResponse = { cwd: string; backupRef: string | null };
 export type MachineExportRequest = { chatId: string; sessionId: string; haves: string[] };
 export type MachineExportResponse = { manifest: MoveManifest };
