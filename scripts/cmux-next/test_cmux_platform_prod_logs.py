@@ -2101,6 +2101,98 @@ class CountTests(unittest.TestCase):
         self.assertNotIn("start_s", json.dumps(rows) + json.dumps(header))
         self.assertNotIn(VM, json.dumps(rows) + json.dumps(header))
 
+    def after(self, lines, without="", days_since=3):
+        """What `after` publishes for `lines`: (minute, team, message and fields)."""
+        evs = []
+        for i, (minute, team, log) in enumerate(lines):
+            e = event({**log, "team": team}, status=200)
+            e["timestamp"], e["$metadata"]["id"] = self.T0 + minute * 60_000, f"a{i}"
+            evs.append(e)
+
+        def answer(token, service, frm, to, offset=None, needle=None):
+            got = [e for e in evs if needle in e["$metadata"]["message"] and frm <= e["timestamp"] < to]
+            return {"result": {"events": {"events": got}}}
+        path = event_file({"service": PROD, "id": "after", "needles": "after", "days": "3", "without_teams": without,
+                           "start": "2026-11-23T00:00:00Z"})
+        try:
+            with patch.object(logs, "query", side_effect=answer), \
+                    patch.object(logs.base, "private_destination", return_value="t"), \
+                    patch.object(logs.base, "private_upload", return_value="https://x/issues/1") as up, \
+                    patch.object(logs.time, "time", return_value=self.T0 / 1000 + days_since * 86_400), \
+                    patch.dict(logs.os.environ, {"GITHUB_EVENT_NAME": "workflow_dispatch"}), \
+                    patch("sys.stdin", io.StringIO("tok\n")), patch("sys.stdout", io.StringIO()), \
+                    patch("sys.argv", ["x", "--from-event", path]):
+                self.assertEqual(logs.main(), 0)
+        finally:
+            os.unlink(path)
+        _, header, rows = up.call_args.args
+        return header, rows
+
+    NO_ACCOUNT = {"msg": "vm api tenant not ready", "code": "platform.machines_off"}
+    NO_ANSWER = {"msg": "vm api tenant not ready", "code": "timeout"}
+
+    def test_after_says_how_many_teams_had_a_machine_later_and_names_none(self):
+        no, slow = self.NO_ACCOUNT, self.NO_ANSWER
+        made = {"msg": "workspace_machine.ensure", "machine": VM, "state": "running"}
+        create = {"msg": "platform machine call", "op": "create"}
+        soon, day, late, never, before, new = (f"team_{c * 20}" for c in "abcdef")
+        header, rows = self.after([
+            (60, soon, no), (65, soon, made),
+            (60, day, no), (61, day, no), (60 + 600, day, {**create, "ok": True, "id": VM}),
+            (60, late, no), (60 + 1_500, late, {"msg": "cloud.spare.claimed", "machine": VM}),
+            # A refused create, another call that worked, or a machine that failed while it started is no machine.
+            (60, never, no), (62, never, {**create, "ok": False, "code": "cloud.platform.provision_failed"}),
+            (63, never, {"msg": "platform machine call", "op": "destroy", "ok": True}),
+            (64, never, {**made, "state": "failed"}),
+            (10, before, made), (60, before, slow), (3 * 1_440 - 60, new, no)])
+        self.assertEqual((header["id_kind"], header["teams"]), ("after", 6))
+        self.assertEqual(header["teams_by_cause"], {"no_account": 5, "timeout": 1})
+        self.assertEqual(rows, [
+            {"first_day": "2026-11-23", "cause": "no_account", "teams": 4, "lines": 5, "had_one_before": 0,
+             "tried_once": 3, "reads_cut": 0, "placed": {"no_placement": 5},
+             "within_10_min": 1, "within_a_day": 1, "later": 1, "never": 1},
+            {"first_day": "2026-11-23", "cause": "timeout", "teams": 1, "lines": 1, "had_one_before": 1,
+             "tried_once": 1, "reads_cut": 0, "placed": {"no_placement": 1}, "never": 1},
+            {"first_day": "2026-11-25", "cause": "no_account", "teams": 1, "lines": 1, "had_one_before": 0,
+             "tried_once": 1, "reads_cut": 0, "placed": {"no_placement": 1}, "not_yet": 1}])
+        self.assertEqual(header["by_hour"], [
+            {"hour": "2026-11-23T01Z", "cause": "no_account", "lines": 5, "teams": 4},
+            {"hour": "2026-11-23T01Z", "cause": "timeout", "lines": 1, "teams": 1},
+            {"hour": "2026-11-25T23Z", "cause": "no_account", "lines": 1, "teams": 1}])
+        said = json.dumps(rows) + json.dumps(header)
+        for team in (soon, day, late, never, before, new, VM):
+            self.assertNotIn(team, said)
+            self.assertNotIn(logs.base.tag(team), said)
+
+    def test_after_groups_by_the_lines_own_reason_and_leaves_our_own_teams_out(self):
+        theirs, ours = "team_" + "a" * 20, "team_" + "b" * 20
+        line = {**self.NO_ACCOUNT, "reason": "no_record"}
+        header, rows = self.after([(60, theirs, line), (61, ours, line)], without=ours)
+        self.assertEqual([(r["cause"], r["teams"], r["never"]) for r in rows], [("no_record", 1, 1)])
+        self.assertEqual((header["without_teams"], header["events_left_out"]), (1, 1))
+
+    def test_after_says_what_placement_chose_and_a_paused_machine_is_not_never(self):
+        a, b = "team_" + "a" * 20, "team_" + "b" * 20
+        placed = {"msg": "machine placement", "providers": [], "skipped": [], "eligible": 1, "admitted": "admit"}
+        _, rows = self.after([
+            (60, a, self.NO_ANSWER), (60.1, a, {**placed, "chosen": "freestyle"}),
+            (70, a, self.NO_ANSWER), (70.2, a, {**placed, "chosen": None, "admitted": "queue"}),
+            (80, a, self.NO_ANSWER), (82, a, {**placed, "chosen": "freestyle"}),
+            (80, b, self.NO_ANSWER), (400, b, {"msg": "cloud.machine.pausing_told", "machine": VM})])
+        self.assertEqual(rows[0]["placed"], {"freestyle": 1, "none": 1, "no_placement": 2})
+        self.assertEqual((rows[0]["never"], rows[0]["had_one_paused_later"]), (1, 1))
+
+    def test_after_says_how_the_busiest_team_asks_and_when_a_read_was_cut(self):
+        a, b = "team_" + "a" * 20, "team_" + "b" * 20
+        lines = [(60 + 5 * i, a, self.NO_ACCOUNT) for i in range(25)] + [(60, b, self.NO_ANSWER)]
+        with patch.object(logs, "fetch_split", side_effect=lambda read, x, y, n: (read(x, y, n)[0], 1, 1)):
+            header, rows = self.after(lines)
+        self.assertEqual(header["busiest"][0], {
+            "cause": "no_account", "lines": 25, "first": "2026-11-23T01:00Z", "last": "2026-11-23T03:00Z",
+            "hours_with_lines": 3, "hours_of_day": 3, "wait_s_p10_p50_p90": [300, 300, 300], "end": "never"})
+        self.assertGreater(header["reads_cut"], 0)
+        self.assertEqual({r["reads_cut"] for r in rows}, {header["reads_cut"]})
+
     def unasked(self, lines, without=""):
         """What `gaps` publishes for `lines`: (minute, msg, team, machine)."""
         told, woke = "cloud.machine.pausing_told", "cloud.machine.woken_behind_ledger"
