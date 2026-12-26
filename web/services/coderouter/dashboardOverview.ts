@@ -200,7 +200,7 @@ export function selectCoderouterTeam(
 /**
  * Whether a key that works, an account of any kind or a machine is on this one, so its person can still see and change
  * it. A machine uses the accounts of the one it was created under; a deleted one counts too. An answer that failed or
- * came late reads as yes: something that may cost money never drops out of sight.
+ * came late reads as yes, so nothing a person set up drops out of sight.
  */
 async function hasContents(team: DashboardCoderouterTeam, accessToken: string, userId: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
