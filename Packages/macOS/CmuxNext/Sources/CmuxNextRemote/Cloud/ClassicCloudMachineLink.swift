@@ -1,4 +1,3 @@
-import CmuxNextCloud
 public import Foundation
 
 /// The route and completed WireGuard config returned by classic's attach and
