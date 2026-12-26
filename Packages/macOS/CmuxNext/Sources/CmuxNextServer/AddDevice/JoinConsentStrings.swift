@@ -25,7 +25,7 @@ public nonisolated struct JoinConsentStrings {
         switch surface {
         case .screen: s("devices.join.screenHelp", "Your team's machines can see this screen")
         case .control: s("devices.join.controlHelp", "Your team's machines can move the pointer and type here")
-        case .signedInMachines: s("devices.join.signedInMachinesHelp", "Your other Macs signed in to this account can open workspaces and terminals here")
+        case .signedInMachines: s("devices.join.signedInMachinesHelp", "Your other Macs signed in to this account can open workspaces and terminals here. When you turn this off, their connections end. Programs they started in a terminal continue to run.")
         }
     }
     /// Settings search's words for a switch, beside its title and help: the localized ones, then the English
