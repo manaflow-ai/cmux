@@ -653,7 +653,9 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
+      # feat-cmux-next, which this job checks out, has no such script: as in the journey job, the build goes on without it.
       - name: Free cmux-tui target disk before build
+        continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
         run: python3 scripts/ci/cargo-disk-room.py
