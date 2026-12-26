@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51917498888",
+  "recorded_at": "2026-12-26T07:58:39Z",
+  "reason": "cmux-tui 86afc1cf39e9 changes the image's cmux-tui (pinned e1890dd72bd4)",
+  "dry_run": false,
+  "cmux_tui": "86afc1cf39e95d7e6b21e1a1ee998d271a8b6ebf",
+  "fixes": [
+    {
+      "sha": "86afc1cf39e95d7e6b21e1a1ee998d271a8b6ebf",
+      "mergedAt": "2026-12-26T07:30:46Z",
+      "subject": "cmux-host: the machine's own asks dial a fresh connection after a pause (#89598)"
+    },
+    {
+      "sha": "e9abbe16b10c9b73c115015e8557c6a4c3909df8",
+      "mergedAt": "2026-12-25T22:58:33-08:00",
+      "subject": "Open App in Pane says why it has no right-click menu row (#89183)"
+    },
+    {
+      "sha": "0755042503c29271ec45c804e00b750bba30af51",
+      "mergedAt": "2026-12-26T06:56:35Z",
+      "subject": "perf(cmux-app-host): zero-alloc particles/motion scene sanitization and profile parsing, plus batched host_loop writes and skipped redundant read deadlines (#89583)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T07:58:39Z",
+    "snapshot_id": "sh-a6737797cecf4ed49119a8d79b61df6a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51917498888): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "14aa9851053a77ebd9c847f56eed388c1924243a",
+    "image": "cloud-native-auto-86afc1cf-51917498888-1",
+    "revision": "ci-51917498888-1",
+    "at": "2026-12-26T07:58:39Z"
+  },
+  "rolled_back": false
+}
