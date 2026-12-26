@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextCloudUI
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
+import Foundation
 import Testing
 
 /// Every state of the Cloud v1 pane draws, in light and dark. `CMUX_OFFSCREEN_PROOF_DIR` keeps the
@@ -41,11 +42,16 @@ import Testing
     @Test func everyStateOfThePaneDraws() throws {
         let proof = OffscreenProofSession(suite: "ClassicCloudRenderTests.pane")
         for appearance in OffscreenAppearance.allCases {
+            var seen: [Data: String] = [:]
             for (name, content) in states {
                 try themed(appearance) {
                     let pane = pane()
-                    pane.render(content)
-                    let image = try OffscreenViewRenderHarness.render(pane, size: Self.size, appearance: appearance, backdrop: appearance.defaultBackdrop, settlePasses: 2)
+                    let image = try OffscreenViewRenderHarness.withStage(view: pane, size: Self.size, appearance: appearance, backdrop: appearance.defaultBackdrop) { stage, _ in
+                        pane.render(content) // in the window: the pane draws its controller's content on the way in
+                        return try stage.capture(settlePasses: 2)
+                    }
+                    let twin = image.bitmap.representation(using: .png, properties: [:]).flatMap { seen.updateValue(name, forKey: $0) }
+                    #expect(twin == nil, "\(name) \(appearance) draws what \(twin ?? "") does")
                     let ink = try OffscreenViewRenderHarness.inkRatio(in: image, against: appearance.defaultBackdrop)
                     #expect(ink.nonEmptyPixelCount > 500, "\(name) \(appearance)")
                     try proof.saveRender(image, label: name, filename: "pane-\(name)-\(appearance.rawValue).png", ink: ink)
