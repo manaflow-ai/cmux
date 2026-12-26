@@ -341,14 +341,9 @@ extension AppOnboardingServices {
             }
             do {
                 let name = SidebarGroup.named(group.classic.name)
-                var id = GroupID.make().rawValue
-                if await connection.supportsProfiles { // recorded before it is made, as a workspace
-                    try await client.record(.group(classic: group.classic.id, next: id))
-                    _ = try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
-                } else {
-                    id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color, index: Int(Int32.max)).id
-                    try await client.record(.group(classic: group.classic.id, next: id))
-                }
+                let id = GroupID.make().rawValue
+                try await client.record(.group(classic: group.classic.id, next: id)) // before it is made, as a workspace
+                try await connection.createPersonalGroup(name: name, id: WorkspaceGroupID(rawValue: id), room: .defaultProfile, color: group.classic.color, index: Int(Int32.max))
                 made[group.classic.id] = WorkspaceGroupID(rawValue: id)
                 try await connection.state.restoreGroupLook(id, collapsed: group.classic.collapsed,
                                                             icon: local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil,
