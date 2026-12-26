@@ -140,3 +140,28 @@ fn numbered_antigravity_profiles_move_to_the_default_only_when_requested() {
         );
     }
 }
+
+#[test]
+fn a_numbered_alias_needs_the_same_name_and_family_unless_explicitly_mapped()
+-> serde_json::Result<()> {
+    let cfg: Config = serde_json::from_value(json!({"harnesses": {
+        "antigravity": {"argv": ["agy", "acp"]},
+        "work": {"family": "antigravity-2", "argv": ["agy", "acp"]},
+    }}))?;
+    let select =
+        |name, family, dest| received_harness(&cfg, name, dest, Some(family), Some("antigravity"));
+    assert_eq!(select("work", "antigravity-2", None).ok(), Some(None));
+    assert!(select("work", "antigravity-6", None).is_err());
+    assert!(select("work", "antigravity", None).is_err());
+    assert!(select("missing", "antigravity-2", None).is_err());
+    assert_eq!(
+        select("missing", "antigravity-2", Some("antigravity")).ok().flatten().as_deref(),
+        Some("antigravity")
+    );
+
+    let alias_only: Config = serde_json::from_value(json!({"harnesses": {
+        "antigravity-work": {"family": "antigravity-2", "argv": ["agy", "acp"]},
+    }}))?;
+    assert!(received_harness(&alias_only, "antigravity", None, None, Some("antigravity")).is_err());
+    Ok(())
+}

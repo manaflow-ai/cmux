@@ -74,26 +74,24 @@ impl Hub {
             // harness runs: with `--as` and neither side knowing it, only the name is checked
             // here, and `transfer_receive` checks the agent with the real manifest.
             let unknown = preflight && family.is_none() && cfg.family(harness).is_none();
-            match as_harness.filter(|_| unknown) {
+            let lands = match as_harness.filter(|_| unknown) {
                 Some(name)
                     if cfg.family(name).is_some()
-                        && !(numbered_antigravity_profile(name)
+                        && !(configured_numbered_profile(&cfg, name).is_some()
                             && cfg.unavailable.contains_key(name)) =>
                 {
                     Some(name.to_owned())
                 }
                 _ => received_harness(&cfg, harness, as_harness, family, agent)?,
+            };
+            // Check the selected profile again on receive, even if the client skipped preview.
+            let target = lands.as_deref().unwrap_or(harness);
+            if !preflight && configured_numbered_profile(&cfg, target).is_some() {
+                self.preflight_auth_check(&cfg, manifest, lands.as_deref())?;
             }
+            lands
         };
-        // The harness the chat starts on here must be signed in here, on this machine's own
-        // login: refused before the source freezes anything (`transfer_own_login.rs`).
-        let target = lands.as_deref().unwrap_or(harness);
-        // The preview checks the target's own row below. Check it again on receive: the
-        // account may have expired since then, or this client may have skipped the preview.
-        if !preflight && numbered_antigravity_profile(target) {
-            self.preflight_auth_check(manifest, lands.as_deref())?;
-        }
-        self.own_login_here(target).await?;
+        self.own_login_here(lands.as_deref().unwrap_or(harness)).await?;
         let files = manifest["files"].as_array().cloned().unwrap_or_default();
         for f in &files {
             inside(Path::new("/"), f["path"].as_str().unwrap_or(""))?;
@@ -111,8 +109,22 @@ impl Hub {
     }
 }
 
-pub(super) fn numbered_antigravity_profile(name: &str) -> bool {
-    crate::config::canonical_antigravity_agent(name) != name
+// A profile can have a local name like "work" and declare its account in its family.
+// Older manifests may only have a numbered name. These are machine-local labels.
+// Neither the manifest nor cached health proves the same Google identity on both machines.
+fn numbered_antigravity_profile<'a>(name: &'a str, family: Option<&'a str>) -> Option<&'a str> {
+    family
+        .into_iter()
+        .chain([name])
+        .find(|&id| crate::config::canonical_antigravity_agent(id) != id)
+}
+
+pub(super) fn configured_numbered_profile<'a>(
+    cfg: &'a crate::config::Config,
+    name: &'a str,
+) -> Option<&'a str> {
+    let family = cfg.harnesses.get(name).and_then(|p| p.family.as_deref());
+    numbered_antigravity_profile(name, family)
 }
 
 /// Where a chat on the source's harness `source` (of the family `family` and running the agent
@@ -147,8 +159,13 @@ pub(super) fn received_harness(
     // A numbered Antigravity profile names an account. Only an explicit --as can map
     // it to a different profile, even when the same agent is installed on both machines.
     let requested = as_harness.unwrap_or(source);
-    if numbered_antigravity_profile(requested)
-        && (!cfg.harnesses.contains_key(requested) || cfg.unavailable.contains_key(requested))
+    let from = numbered_antigravity_profile(source, family);
+    let to = configured_numbered_profile(cfg, requested);
+    // The same alias can name different accounts on different machines.
+    let mismatch = requested == source && (family.is_some() || from.is_some()) && from != to;
+    if mismatch
+        || (to.is_some()
+            && (!cfg.harnesses.contains_key(requested) || cfg.unavailable.contains_key(requested)))
     {
         return Err(transfer_error(
             "harness",
@@ -167,7 +184,8 @@ pub(super) fn received_harness(
                 .harnesses
                 .iter()
                 .filter(|(n, p)| {
-                    !numbered_antigravity_profile(n) && crate::config::base_agent(n, p) == want
+                    numbered_antigravity_profile(n, p.family.as_deref()).is_none()
+                        && crate::config::base_agent(n, p) == want
                 })
                 .map(|(n, _)| n)
                 .collect();

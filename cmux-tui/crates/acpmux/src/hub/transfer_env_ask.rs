@@ -8,7 +8,7 @@
 //! Before, a move to a machine without the chat's key showed only at the start there (step 4's
 //! `manifest-env` line), after the chat had moved. Off unless `ACPMUX_SESSION_MANIFEST=1` here.
 
-use super::admission::numbered_antigravity_profile;
+use super::admission::configured_numbered_profile;
 use super::*;
 
 impl Hub {
@@ -24,7 +24,11 @@ impl Hub {
         as_harness: Option<&str>,
         answer: &mut Value,
     ) -> Result<(), RpcError> {
-        if let Some(auth) = self.preflight_auth_check(manifest, as_harness)? {
+        let auth = {
+            let cfg = self.config.read().await;
+            self.preflight_auth_check(&cfg, manifest, as_harness)?
+        };
+        if let Some(auth) = auth {
             answer.set("auth", json!(auth));
         }
         let lacking = self.env_lacking_here(manifest, as_harness).await;
@@ -36,6 +40,7 @@ impl Hub {
 
     pub(in crate::hub) fn preflight_auth_check(
         &self,
+        cfg: &crate::config::Config,
         manifest: &Value,
         as_harness: Option<&str>,
     ) -> Result<Option<&'static str>, RpcError> {
@@ -49,7 +54,9 @@ impl Hub {
         let rows = self.health.rows();
         let agent = crate::config::name_agent(harness);
         let exact = rows.iter().find(|r| r.id == harness);
-        if numbered_antigravity_profile(harness) && exact.is_none_or(|r| r.auth == Auth::Unknown) {
+        if configured_numbered_profile(cfg, harness).is_some()
+            && exact.is_none_or(|r| r.auth == Auth::Unknown)
+        {
             return Err(transfer_error(
                 "auth",
                 format!(
@@ -59,7 +66,8 @@ impl Hub {
         }
         let row = exact.or_else(|| {
             rows.iter().find(|r| {
-                !numbered_antigravity_profile(&r.id) && crate::config::name_agent(&r.id) == agent
+                crate::config::name_agent(&r.id) == agent
+                    && configured_numbered_profile(cfg, &r.id).is_none()
             })
         });
         let Some(row) = row else {
