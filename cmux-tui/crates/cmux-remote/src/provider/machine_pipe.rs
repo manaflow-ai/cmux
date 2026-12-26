@@ -44,16 +44,24 @@ pub struct MachinePipeDialer {
     socket: PathBuf,
     machine: String,
     stagger: Duration,
-    /// The next dial serves a person's act ([`Dialer::in_use`]): the first does, the command that
-    /// made this dialer. Kept until a dial opens.
+    /// The next dial serves a person's act ([`Self::for_act`], [`Dialer::in_use`]). Kept until a
+    /// dial opens.
     in_use: Arc<AtomicBool>,
 }
 
 impl MachinePipeDialer {
     /// `machine`: an acpmux peer name or the machine's node key (`wgPublicKey`).
     pub fn new(socket: PathBuf, machine: String) -> Self {
-        let in_use = Arc::new(AtomicBool::new(true));
+        let in_use = Arc::default();
         Self { socket, machine, stagger: PIPE_STAGGER, in_use }
+    }
+
+    /// The first dial serves a person's act, the command they gave: a machine cmux paused is
+    /// started for it. Every other maker of a pipe (a link kept up, a forward, a poll) leaves this
+    /// out and starts nothing.
+    pub fn for_act(self) -> Self {
+        self.in_use();
+        self
     }
 
     #[cfg(test)]

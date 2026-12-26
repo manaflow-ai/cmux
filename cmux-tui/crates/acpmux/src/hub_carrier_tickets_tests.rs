@@ -401,9 +401,17 @@ async fn what_a_daemon_asks_by_itself_never_starts_a_machine() {
 
 /// A machine its owner paused: the act is refused, and later dials are not held for it.
 #[tokio::test(start_paused = true)]
-async fn a_refused_act_holds_no_dial() {
+async fn a_refused_act_holds_no_dial_and_the_next_one_hears_why_too() {
     let platform = Paused::new(Err("the hub answered 409 cloud.machine.paused"));
     let cache = TicketCache::new(platform.clone());
-    assert!(cache.in_use("A").await.is_err());
+    let refused = Err("the hub answered 409 cloud.machine.paused".to_owned());
+    for _ in 0..3 {
+        assert_eq!(cache.in_use("A").await, refused);
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    assert_eq!(platform.counts(), (0, 1), "one ask, whose refusal answers the next commands");
     assert_eq!(cache.connect("A").await.unwrap().ticket, "t0");
+    *platform.answer.lock().unwrap() = Ok(true);
+    tokio::time::advance(super::WAKE_AGAIN).await;
+    assert_eq!(cache.in_use("A").await, Ok(true), "its owner started it");
 }

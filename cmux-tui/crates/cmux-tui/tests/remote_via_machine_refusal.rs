@@ -98,6 +98,25 @@ impl Scratch {
         (socket, dials)
     }
 
+    /// The same, answering a refusal no redial cures, and handing out each pipe request.
+    fn recording_acpmux(&self) -> (PathBuf, mpsc::Receiver<String>) {
+        let socket = self.path("acpmux.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (asked, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let _ = reader.into_inner().write_all(format!("{CONSENT_REFUSED}\n").as_bytes());
+                if asked.send(request).is_err() {
+                    return;
+                }
+            }
+        });
+        (socket, requests)
+    }
+
     /// `cmux-tui remote ARGS --state-dir S --via-machine mac --invite-file F TAIL`: the connect
     /// options before `TAIL`, which holds `exec`'s `-- COMMAND`.
     fn command(&self, acpmux: &Path, invitation: &Path, args: &[&str], tail: &[&str]) -> Command {
@@ -279,4 +298,37 @@ fn a_stalled_first_dial_says_it_is_still_connecting() {
     let _ = child.kill();
     let _ = child.wait();
     assert!(found, "no `still connecting` line within 7 s; stderr: {seen:?}");
+}
+
+/// Which commands start a machine that cmux paused: the ones a person gives for it. Those that keep
+/// a link up or run beside something else ask for the same pipe without `use`.
+#[test]
+fn only_a_command_a_person_gives_starts_a_paused_machine() {
+    let request = r#"{"method":"workspace.list"}"#;
+    let cases: [(&str, &[&str], &[&str], bool); 9] = [
+        ("exec", &["exec", ROUTE], &["--", "true"], true),
+        ("cp", &["cp", ROUTE, "remote:/etc/hostname", "/tmp/never-written"], &[], true),
+        ("connect", &["connect", ROUTE], &[], true),
+        ("connect --headless", &["connect", ROUTE, "--headless"], &[], false),
+        ("connect --exit-with-parent", &["connect", ROUTE, "--exit-with-parent"], &[], false),
+        ("rpc", &["rpc", ROUTE], &[], false),
+        ("rpc --request", &["rpc", ROUTE, "--request", request], &[], false),
+        ("forward", &["forward", ROUTE, "--workspace-root", "/tmp", "--port", "80"], &[], false),
+        ("browser-proxy", &["browser-proxy", ROUTE], &[], false),
+    ];
+    for (name, args, tail, starts) in cases {
+        let scratch = Scratch::new();
+        let (acpmux, asked) = scratch.recording_acpmux();
+        let invitation = scratch.invitation();
+        let mut child = scratch.command(&acpmux, &invitation, args, tail).spawn().unwrap();
+        let (lines, _stdout) = watch(&mut child);
+        let request = asked.recv_timeout(HANG_GUARD);
+        let _ = child.kill();
+        let _ = child.wait();
+        let stderr: Vec<String> = lines.try_iter().collect();
+        let request = request.unwrap_or_else(|_| panic!("{name}: no pipe asked for: {stderr:?}"));
+        let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["params"]["machine"], "mac", "{name}: {request}");
+        assert_eq!(request["params"]["use"] == true, starts, "{name}: {request}");
+    }
 }

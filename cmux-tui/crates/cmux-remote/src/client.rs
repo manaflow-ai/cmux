@@ -52,7 +52,7 @@ const UUID_VARIANT_MASK: u128 = 0x3 << UUID_VARIANT_SHIFT;
 const UUID_VARIANT_VALUE: u128 = 0x2 << UUID_VARIANT_SHIFT;
 
 pub struct WorkspaceClient {
-    multiplexer: Arc<ServiceMultiplexer>,
+    pub(crate) multiplexer: Arc<ServiceMultiplexer>,
     process_input: WorkspaceRpcChannel,
     process_control: WorkspaceRpcChannel,
     control: WorkspaceRpcChannel,

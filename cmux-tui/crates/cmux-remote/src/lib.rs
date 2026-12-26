@@ -6,6 +6,8 @@ pub mod admin;
 pub mod bridge;
 #[cfg(feature = "workspace")]
 pub mod client;
+#[cfg(feature = "workspace")]
+mod client_typed;
 pub mod connection;
 pub mod crypto;
 pub mod daemon;

@@ -408,6 +408,11 @@ impl fmt::Debug for ServiceMultiplexer {
 }
 
 impl ServiceMultiplexer {
+    /// A person acts on this session now ([`SessionEndpoint::person_acts`]).
+    pub fn person_acts(&self) {
+        self.endpoint.person_acts();
+    }
+
     pub fn new(endpoint: Arc<dyn SessionEndpoint>, role: EndpointRole) -> Arc<Self> {
         Self::new_with_incoming_budget(endpoint, role, MAX_BUFFERED_STREAM_BYTES)
     }

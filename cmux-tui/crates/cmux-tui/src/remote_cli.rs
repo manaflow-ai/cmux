@@ -306,6 +306,10 @@ struct ConnectFlags {
     /// `--via-machine M`: dial the route, a loopback daemon on machine M, through this
     /// machine's acpmux and its hub carrier (`MachinePipeDialer`).
     via_machine: Option<String>,
+    /// A person gave this command for that machine, so it is started if cmux paused it: `exec`,
+    /// `cp` and a `connect` they sit at. Set by the command, never by an argument; a command that
+    /// keeps a link up or runs beside something (`rpc`, `forward`, `dial-tcp`) leaves it out.
+    person_asks: bool,
     /// Dial `ws`/`wss` routes with carrier authentication: no enrollment, no
     /// invitation. Only a daemon serving a trusted-network listener accepts it.
     carrier: bool,
@@ -688,10 +692,11 @@ fn run_connect(
 }
 
 fn connect_with_flags(
-    flags: ConnectFlags,
+    mut flags: ConnectFlags,
     load_config: impl FnOnce() -> crate::config::StartupConfigSnapshot,
 ) -> anyhow::Result<()> {
     let headless = flags.headless;
+    flags.person_asks = !headless && !flags.exit_with_parent;
     let json = flags.json;
     let owner = flags.exit_with_parent.then(current_parent_process_id);
     let vm_owner = flags.vm_owner;
@@ -778,6 +783,12 @@ fn connect_with_flags(
 struct ConnectedRuntime {
     runtime: crate::remote_runtime::ClientRuntimeHandle,
     route: String,
+}
+
+/// [`start_connected`] for a command a person gives for that machine ([`ConnectFlags::person_asks`]).
+fn start_for_person(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRuntime> {
+    flags.person_asks = true;
+    start_connected(flags)
 }
 
 /// Starts the connection `connect`, `exec`, `cp` and the rest share. A far machine's refusal no
@@ -872,7 +883,8 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 Some(machine) => {
                     let socket = crate::acp::daemon_socket_path()
                         .ok_or_else(|| anyhow!(catalog().remote_client.acpmux_socket_unknown))?;
-                    Some(Arc::new(MachinePipeDialer::new(socket, machine)))
+                    let dialer = MachinePipeDialer::new(socket, machine);
+                    Some(Arc::new(if flags.person_asks { dialer.for_act() } else { dialer }))
                 }
                 None => None,
             },

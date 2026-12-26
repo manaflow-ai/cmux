@@ -212,7 +212,7 @@ async fn the_dial_returns_the_connection_after_the_reply_line() {
     assert_eq!(&echo, b"ping");
     let request: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
     assert_eq!(request["method"], MACHINE_PIPE_METHOD);
-    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781, "use": true}));
+    assert_eq!(request["params"], json!({"machine": "mac", "port": 7781}));
     assert!(dialer.dial("10.0.0.1", 7781).await.is_err());
 }
 
@@ -236,7 +236,7 @@ async fn a_pipe_says_whether_a_person_asked_for_it() {
             stream.write_all(format!("{OPENED}\n").as_bytes()).await.unwrap();
         }
     });
-    let dialer = MachinePipeDialer::new(socket, "mac".into());
+    let dialer = MachinePipeDialer::new(socket, "mac".into()).for_act();
     let plain = json!({"machine": "mac", "port": 7781});
     let used = json!({"machine": "mac", "port": 7781, "use": true});
     dialer.dial("127.0.0.1", 7781).await.unwrap();

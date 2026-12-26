@@ -94,7 +94,7 @@ fn typed(text: Option<&str>, bytes: Option<&str>) -> bool {
 /// Whether BYTES are nothing but what a terminal writes by itself: focus reports, a pointer that
 /// moves with no button down, and answers to a program's questions (device attributes, cursor
 /// position, modes, colors, versions). Nothing at all is that too.
-fn only_reports(mut bytes: &[u8]) -> bool {
+pub(crate) fn only_reports(mut bytes: &[u8]) -> bool {
     while !bytes.is_empty() {
         let Some(rest) = after_report(bytes) else { return false };
         bytes = rest;
