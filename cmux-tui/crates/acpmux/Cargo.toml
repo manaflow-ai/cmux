@@ -449,6 +449,12 @@ name = "hub_carrier"
 path = "tests/hub_carrier.rs"
 required-features = ["hub-carrier"]
 
+# A machine removed or whose consent went off: its circuits end and it gets no new one.
+[[test]]
+name = "hub_carrier_revocation"
+path = "tests/hub_carrier_revocation.rs"
+required-features = ["hub-carrier"]
+
 [[test]]
 name = "handoff_gap_path5"
 path = "tests/handoff_gap_path5.rs"

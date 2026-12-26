@@ -556,7 +556,7 @@ async fn heartbeats(
                         log_refused("heartbeat", &e, options.refused_retry);
                         if let Some(hub) = hub.upgrade() {
                             #[cfg(feature = "hub-carrier")]
-                            hub.set_mesh_book_machines(Default::default());
+                            hub.end_mesh_book_machines();
                             hub.set_mesh_book(Default::default(), Vec::new());
                         }
                     }
@@ -621,7 +621,7 @@ async fn heartbeats(
     drop(book_read);
     if let Some(hub) = hub.upgrade() {
         #[cfg(feature = "hub-carrier")]
-        hub.set_mesh_book_machines(Default::default());
+        hub.end_mesh_book_machines();
         hub.set_mesh_book(Default::default(), Vec::new());
     }
     let last = Heartbeat { host, sessions: Vec::new(), leaving: true, health: None };

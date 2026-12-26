@@ -1456,42 +1456,9 @@ async fn hub_carrier_pipe_numbers() {
     );
 }
 
-/// What machine B lets a session circuit reach: its consent, decided as a daemon decides it
-/// (`session_service::decide`), and its own cmux-tui session socket. Counts the asks it records.
-struct TestSessionGate {
-    consent: std::sync::Mutex<Value>,
-    socket: std::path::PathBuf,
-    asks: std::sync::Mutex<Vec<String>>,
-}
-
-#[async_trait::async_trait]
-impl acpmux::hub_carrier::SessionGate for TestSessionGate {
-    async fn admit(
-        &self,
-        from: &str,
-    ) -> Result<std::path::PathBuf, acpmux::hub_carrier::ServiceRefusal> {
-        use acpmux::session_service::{Decision, decide, session_socket};
-        let consent = self.consent.lock().unwrap().clone();
-        match decide(&consent, Some("user-1"), false) {
-            Decision::Admit => session_socket(Some(&self.socket)),
-            Decision::Refuse { refusal, ask } => {
-                if ask {
-                    self.asks.lock().unwrap().push(from.to_owned());
-                }
-                Err(refusal)
-            }
-        }
-    }
-}
-
-fn session_consent(signed_in: &str, answered: bool) -> Value {
-    let mut consent = json!({"screen": "none", "control": "none", "signedInMachines": signed_in});
-    if answered {
-        consent["signedInMachinesAnsweredAt"] = json!("1");
-        consent["signedInMachinesUser"] = json!("user-1");
-    }
-    json!({"consentRequired": true, "consent": consent})
-}
+#[path = "hub_carrier_cases/session_gate.rs"]
+mod session_gate;
+use session_gate::{TestSessionGate, session_consent};
 
 /// New Workspace on a joined Mac, at the carrier: A dials B naming the cmux-tui session service.
 /// With nothing granted B refuses with the reason and records its one ask (naming A's key); after

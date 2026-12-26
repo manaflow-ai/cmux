@@ -124,6 +124,9 @@ pub struct CarrierAnswer {
     /// Register: the keys this machine lets in.
     #[serde(default)]
     pub peers: Vec<String>,
+    /// Register: the machines the platform could not check for this answer (`Allowed::set`).
+    #[serde(default)]
+    pub unread_peers: Vec<String>,
     /// Connect: the far machine's join name (`cmux16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
     /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).
@@ -343,6 +346,9 @@ pub trait SessionGate: Send + Sync + 'static {
     /// The socket a circuit from the machine whose hub `daemonId` is `from` reaches, or why it
     /// may not. `from` is the dialer's key as the Noise handshake proved it.
     async fn admit(&self, from: &str) -> Result<std::path::PathBuf, ServiceRefusal>;
+    /// Whether the consent [`Self::admit`] read still holds, for the circuits already open. It
+    /// records no ask.
+    async fn still_admits(&self) -> bool;
 }
 
 /// Whether this machine runs calls for another of the person's machines
@@ -627,6 +633,12 @@ pub struct Timings {
     /// How long a serving carrier's registration may stay down before it registers on the
     /// platform's next relay (`hub_carrier_rehome.rs`); only when the platform names another.
     pub rehome_after: Duration,
+    /// How often the consent behind the open session circuits is read again
+    /// ([`SessionGate::still_admits`]).
+    pub consent_check: Duration,
+    /// How old the platform's last answer may be while it still admits a machine the platform
+    /// cannot be asked about now, and while it still holds that machine's circuits open.
+    pub lapse: Duration,
 }
 
 impl Default for Timings {
@@ -647,6 +659,10 @@ impl Default for Timings {
             // A relay that restarts is back in about a second (the registration's first retry);
             // past this one that went away is taken as gone, and the host moves.
             rehome_after: Duration::from_secs(3),
+            consent_check: Duration::from_secs(1),
+            // A Register ticket's own life: the registration asks again before it ends, so an
+            // answer older than this means the platform did not answer a whole ticket long.
+            lapse: Duration::from_secs(300),
         }
     }
 }
@@ -806,13 +822,18 @@ pub struct HubCarrier {
     routes: Mutex<HashMap<String, String>>,
     /// The keys the last Register ticket let in (`peers`): the machines that reach this one
     /// under its current key.
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
+    allowed: Arc<peers::Allowed>,
+    /// The circuits open here with those machines (`hub_carrier_live.rs`).
+    live: live::Live,
+    /// [`Self::keep_through_outages`].
+    outages_kept: std::sync::atomic::AtomicBool,
     /// The services each of those machines serves, as the last Register ticket named them
     /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
     peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
     /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
-    /// this machine's peers again ([`Self::admits`]); held across the ask, so one runs at a time.
-    peer_refresh: tokio::sync::Mutex<Option<Instant>>,
+    /// this machine's peers again ([`Self::admits`]); held across every ask, so one runs at a
+    /// time.
+    peer_refresh: tokio::sync::Mutex<peers::Asks>,
     timings: Timings,
     stats: Arc<Stats>,
     key_check: Option<KeyCheck>,
@@ -874,8 +895,17 @@ pub type HubStream = tokio::io::DuplexStream;
 impl HubCarrier {
     /// A carrier with `private_key` (the node key) as its Noise static key.
     pub fn new(tickets: Arc<dyn Tickets>, private_key: [u8; 32], timings: Timings) -> Arc<Self> {
+        Self::build(tickets, private_key, timings, None)
+    }
+
+    fn build(
+        tickets: Arc<dyn Tickets>,
+        private_key: [u8; 32],
+        timings: Timings,
+        key_check: Option<KeyCheck>,
+    ) -> Arc<Self> {
         let ticket_cache = tickets::TicketCache::new(tickets);
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             tickets: Arc::new(tickets::CachedTickets(ticket_cache.clone())),
             ticket_cache,
             preminting: std::sync::atomic::AtomicBool::new(false),
@@ -884,11 +914,13 @@ impl HubCarrier {
             rekeyed: tokio::sync::Notify::new(),
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
+            live: live::Live::new(me.clone()),
+            outages_kept: std::sync::atomic::AtomicBool::new(false),
             peer_services: Arc::default(),
-            peer_refresh: tokio::sync::Mutex::new(None),
+            peer_refresh: tokio::sync::Mutex::default(),
             timings,
             stats: Arc::default(),
-            key_check: None,
+            key_check,
             cmux_tui: RwLock::new(None),
             session: RwLock::new(None),
             consent: RwLock::new(None),
@@ -921,11 +953,7 @@ impl HubCarrier {
         timings: Timings,
         check: KeyCheck,
     ) -> Arc<Self> {
-        let mut carrier = Self::new(tickets, private_key, timings);
-        if let Some(inner) = Arc::get_mut(&mut carrier) {
-            inner.key_check = Some(check);
-        }
-        carrier
+        Self::build(tickets, private_key, timings, Some(check))
     }
 
     /// False once the machine's node key is no longer this carrier's. Checked under the key's
@@ -968,37 +996,6 @@ impl HubCarrier {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.rekeyed.notify_one();
         Ok(())
-    }
-
-    /// The keys of the machines the platform's last Register ticket let reach this one
-    /// (standard base64, sorted). Empty before the first registration.
-    pub fn registered_peers(&self) -> Vec<String> {
-        let allowed = self.allowed.read().unwrap_or_else(|e| e.into_inner());
-        let mut keys: Vec<String> =
-            allowed.iter().map(|k| base64::engine::general_purpose::STANDARD.encode(k)).collect();
-        keys.sort();
-        keys
-    }
-
-    /// The services machine `daemon` advertised in the last Register ticket; None when the ticket
-    /// named none for it (then nothing is refused locally).
-    pub fn peer_services(&self, daemon: &str) -> Option<Vec<String>> {
-        let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
-        let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
-        names.sort();
-        Some(names)
-    }
-
-    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
-    /// the freshest kept link first, then those with none, each group by key.
-    pub fn peers_serving(&self, service: &str) -> Vec<String> {
-        let mut keys: Vec<String> = {
-            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
-            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
-        };
-        keys.sort();
-        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
-        keys
     }
 
     /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
@@ -1262,11 +1259,6 @@ fn set_peer_services(known: &RwLock<HashMap<String, HashSet<String>>>, answer: &
         .map(|(key, names)| (key.clone(), names.iter().cloned().collect()))
         .collect();
     *known.write().unwrap_or_else(|e| e.into_inner()) = named;
-}
-
-fn set_allowed(allowed: &RwLock<HashSet<[u8; 32]>>, peers: &[String]) {
-    let keys = peers.iter().filter_map(|k| key_bytes(k)).collect();
-    *allowed.write().unwrap_or_else(|e| e.into_inner()) = keys;
 }
 
 /// A 32-byte key in standard or URL-safe base64.
@@ -1565,6 +1557,7 @@ pub async fn start_configured(
     // The lane-gh broker, to the machines the hub names, only once the owner names its socket.
     carrier.set_lane_gh_broker_gate(Arc::new(broker::ConfiguredBrokerGate::new(hub)));
     hub.set_transfer_dial(Arc::new(crate::transfer_service::CarrierDial::new(hub)));
+    carrier.keep_through_outages_as_joined().await;
     hub.hub_carrier.set(carrier.clone());
     carrier.keep_reopening();
     // Off unless `ACPMUX_HUB_HOLD_CIRCUITS` names machines (`hub_carrier_hold.rs`).
@@ -1785,9 +1778,14 @@ mod saved;
 #[path = "hub_carrier_kept_hedge.rs"]
 mod hedge;
 
+#[path = "hub_carrier_knocks.rs"]
+mod knocks;
 #[path = "hub_carrier_peers.rs"]
 mod peers;
-use peers::PeerKeys;
+use peers::{Asked, PeerKeys};
+
+#[path = "hub_carrier_live.rs"]
+mod live;
 
 /// Which path a kept circuit runs on.
 #[derive(Clone, Copy, Debug)]

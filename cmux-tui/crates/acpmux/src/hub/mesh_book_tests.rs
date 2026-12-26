@@ -56,6 +56,7 @@ fn book() -> AddressBook {
             ),
             session("0198f2a4-0000-7000-8000-00000000000d", "linked", "ssh-box", "d-s", "ready"),
         ],
+        asleep: None,
     }
 }
 

@@ -46,7 +46,7 @@ use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 
 use super::{
     CHUNK_BYTES, DUPLEX_BYTES, HubStream, Incoming, SERVICE_HELLO, ServiceRefusal, Stats,
-    connect_session, named_service, read_service_answer, service_answer,
+    named_service, read_service_answer, service_answer,
 };
 use super::{CircuitLane as Lane, CircuitService, broker};
 
@@ -384,8 +384,8 @@ impl Mux {
     }
 
     /// Read the circuit's records until it ends, then close it. `incoming` (the serving side)
-    /// answers each OPEN; `from` is the dialer's key as the handshake proved it.
-    async fn read(self: Arc<Self>, incoming: Option<(Arc<Incoming>, Option<String>)>) {
+    /// answers each OPEN.
+    async fn read(self: Arc<Self>, incoming: Option<Serving>) {
         loop {
             let record = match self.link.receive().await {
                 Ok(Some(record)) => record,
@@ -431,16 +431,10 @@ impl Mux {
                 PONG => {}
                 OPEN => {
                     // Only the dialer opens streams, on odd ids.
-                    let Some((incoming, from)) = incoming.as_ref() else { break };
-                    if id % 2 == 0 {
+                    let Some(serving) = incoming.as_ref() else { break };
+                    if id % 2 == 0 || !serving.open(&self, id, payload).await {
                         break;
                     }
-                    let Some((events, credit)) = self.register(id, None) else { break };
-                    let mux = self.clone();
-                    let (incoming, from) = (incoming.clone(), from.clone());
-                    scope().spawn_named("hub carrier kept stream (serving)", async move {
-                        mux.serve_open(incoming, from, id, payload, events, credit).await
-                    });
                 }
                 ANSWER => {
                     let answer = read_service_answer(&payload);
@@ -530,18 +524,9 @@ impl Mux {
                 }
             }
             Ok(CircuitService::CmuxTuiSession) => {
-                let local = match incoming.admit_session(from).await {
-                    Ok(socket) => connect_session(&socket).await.map_err(|e| {
-                        ServiceRefusal::new(
-                            "service.unreachable",
-                            format!("this machine's cmux-tui session is not running: {e}"),
-                        )
-                    }),
-                    Err(refusal) => Err(refusal),
-                };
-                match local {
-                    Ok(local) => self.carry_admitted(id, local, events, credit).await,
-                    Err(refusal) => refuse(refusal).await,
+                if let Err(refusal) = self.carry_session(&incoming, from, id, events, credit).await
+                {
+                    refuse(refusal).await
                 }
             }
             Ok(CircuitService::MachineCall) => match incoming.machine_call(from).await {
@@ -985,19 +970,6 @@ pub(crate) fn start_dialer(
     (mux, answer)
 }
 
-/// Serve a kept circuit whose `mux` hello this machine answered, until it ends.
-pub(crate) async fn serve(
-    link: Box<dyn FrameLink>,
-    incoming: Arc<Incoming>,
-    from: Option<String>,
-    stats: Arc<Stats>,
-) {
-    let mux = Mux::new(link, Role::Server, stats);
-    debug_assert!(mux.role == Role::Server);
-    serving(&mux);
-    mux.read(Some((incoming, from))).await;
-}
-
 /// The kept circuit to one machine, or why there is none.
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -1215,6 +1187,11 @@ impl KeptCircuits {
 
 #[path = "hub_carrier_resume.rs"]
 mod resume;
+
+#[path = "hub_carrier_mux_serving.rs"]
+mod mux_serving;
+use mux_serving::Serving;
+pub(crate) use mux_serving::serve;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_mux_live_tests.rs"]

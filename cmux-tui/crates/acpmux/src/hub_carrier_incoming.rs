@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How long the close of a circuit this machine ends may take.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// How long a circuit past its machine's limit has to read why: a round trip.
+const REFUSE_WAIT: Duration = Duration::from_secs(1);
+
 impl Incoming {
     /// The connection to this machine's cmux-tui remote daemon on `port`, as its gate admits.
     pub(super) async fn cmux_tui(
@@ -82,13 +87,26 @@ impl Incoming {
     }
 
     /// The session socket a circuit from `from` (its proven key) may reach, as the session gate
-    /// admits.
-    pub(super) async fn admit_session(
+    /// admits, and the circuit's place: it ends once the consent it was admitted on is off.
+    async fn admit_session(
         &self,
         from: Option<String>,
-    ) -> Result<std::path::PathBuf, ServiceRefusal> {
+    ) -> Result<(std::path::PathBuf, live::SessionPlace), ServiceRefusal> {
         match (self.carrier.session_gate(), from) {
-            (Some(gate), Some(from)) => gate.admit(&from).await,
+            (Some(gate), Some(from)) => {
+                let socket = gate.admit(&from).await?;
+                let place = self.carrier.session_place();
+                // Read again now that the circuit is watched: the consent may have gone off
+                // since `admit` read it (it may start a session after).
+                if !gate.still_admits().await {
+                    return Err(ServiceRefusal::new(
+                        crate::session_service::CONSENT_DECLINED,
+                        "the person on that machine just turned off workspaces from their other \
+                         machines",
+                    ));
+                }
+                Ok((socket, place))
+            }
             (None, _) => Err(ServiceRefusal::new(
                 "service.off",
                 "this machine does not open workspaces for its other machines",
@@ -98,6 +116,27 @@ impl Incoming {
                 "the circuit's machine key is not one this machine admitted",
             )),
         }
+    }
+}
+
+impl Incoming {
+    /// This machine's own session daemon for a circuit from `from`, and the circuit's place, or
+    /// why it may not have them.
+    pub(super) async fn open_session(
+        &self,
+        from: Option<String>,
+    ) -> Result<
+        (impl AsyncRead + AsyncWrite + Send + Unpin + 'static + use<>, live::SessionPlace),
+        ServiceRefusal,
+    > {
+        let (socket, place) = self.admit_session(from).await?;
+        let local = connect_session(&socket).await.map_err(|e| {
+            ServiceRefusal::new(
+                "service.unreachable",
+                format!("this machine's cmux-tui session is not running: {e}"),
+            )
+        })?;
+        Ok((local, place))
     }
 }
 
@@ -116,19 +155,39 @@ impl Incoming {
         // every refused, timed-out or admitted circuit's line carries it. Fire 62, 2026-12-06:
         // about a thousand scanner connections to *:47791 were refused, and no log said from where.
         let via = link.description().to_owned();
-        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
+        let keys = PeerKeys {
+            carrier: self.carrier.clone(),
+            proved: Mutex::new(None),
+            knock: self.carrier.live.knocks.knock(peer == NetworkPeer::Relay),
+        };
         let identity = self.carrier.identity();
-        let accepted = tokio::time::timeout(
-            self.carrier.timings.handshake,
-            accept_secure_link(link, &identity, &keys, InboundAuthEvidence::Network(peer)),
-        )
+        // timeout: the handshake's own bound; dropped past it.
+        let accepted = tokio::time::timeout(self.carrier.timings.handshake, async {
+            tokio::select! {
+                accepted = accept_secure_link(
+                    link,
+                    &identity,
+                    &keys,
+                    InboundAuthEvidence::Network(peer),
+                ) => Some(accepted),
+                () = keys.knock.over() => None,
+            }
+        })
         .await;
         let accepted = match accepted {
-            Ok(Ok(accepted)) => accepted,
+            Ok(Some(Ok(accepted))) => accepted,
             // Both are said at info: the dialer sees only "link closed during handshake", so
             // this line is the one place a refused move's real reason shows (session-move-gcp,
             // 2026-11-30 19:09Z).
-            Ok(Err(e)) => {
+            Ok(None) => {
+                tracing::info!(
+                    peer = ?peer,
+                    via = %via,
+                    "hub carrier: a circuit that proved no key made room for newer ones"
+                );
+                return;
+            }
+            Ok(Some(Err(e))) => {
                 tracing::info!(peer = ?peer, via = %via, "hub carrier: a circuit was refused: {e}");
                 if matches!(peer, NetworkPeer::Relay)
                     && super::slot_faults::is_slot_fault(&e.to_string())
@@ -154,9 +213,13 @@ impl Incoming {
         }
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
         let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
-        let from = proved
-            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
-            .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
+        let proved =
+            proved.filter(|(key, _)| public_key_fingerprint(key) == accepted.grant.device_id);
+        let Some((key, listed)) = proved else {
+            let _ = accepted.link.close().await;
+            return;
+        };
+        let from = Some(base64::engine::general_purpose::STANDARD.encode(key));
         if peer != NetworkPeer::Relay {
             // A direct (TCP or iroh) circuit is rare next to the relay's: say each one admitted,
             // with the machine key that proved itself, beside the refused ones above.
@@ -167,7 +230,58 @@ impl Incoming {
                 "hub carrier: a circuit was admitted"
             );
         }
-        let link = accepted.link;
+        let link = match self.carrier.seat(Arc::new(accepted.link), key, listed) {
+            Ok(link) => link,
+            Err(link) => {
+                tracing::warn!(
+                    via = %via,
+                    key = %accepted.grant.device_id,
+                    "hub carrier: a circuit was refused: its machine holds {} already",
+                    live::CIRCUITS_PER_MACHINE
+                );
+                self.refuse_busy(link).await;
+                return;
+            }
+        };
+        // Seated: it no longer counts as waiting.
+        drop(keys);
+        let seat = link.seat().clone();
+        tokio::select! {
+            biased;
+            why = seat.ended() => {
+                tracing::info!(
+                    target: "audit",
+                    via = %via,
+                    key = %accepted.grant.device_id,
+                    "hub carrier: a live circuit was ended: {why}"
+                );
+                // timeout: the circuit is over either way; a far end that takes no close is dropped.
+                let _ = tokio::time::timeout(CLOSE_WAIT, link.close()).await;
+            }
+            () = self.serve_admitted(link.clone(), from) => {}
+        }
+    }
+
+    /// End a circuit past its machine's limit. It is told why without a wait for what it is for;
+    /// then it has one round trip, as its own hello may still be on the way.
+    async fn refuse_busy(&self, link: Arc<dyn FrameLink>) {
+        let refusal = ServiceRefusal::new(
+            "service.busy",
+            "this machine holds as many circuits from the asking machine as it takes",
+        );
+        let refuse = async {
+            if link.send(service_answer(&Err(refusal))).await.is_ok() {
+                let _ = link.receive().await;
+            }
+        };
+        // timeout: `REFUSE_WAIT`, then the close's own bound.
+        let _ = tokio::time::timeout(REFUSE_WAIT, refuse).await;
+        // timeout: a far end that takes no close is dropped.
+        let _ = tokio::time::timeout(CLOSE_WAIT, link.close()).await;
+    }
+
+    /// Serve an admitted circuit until it ends.
+    async fn serve_admitted(self: Arc<Self>, link: live::SeatedLink, from: Option<String>) {
         // The acpmux listener is reached at once, as before services were named: a circuit with
         // no hello may send nothing for a while, and its listener counts it from the start. A
         // session circuit never uses it, so one that fails to connect refuses only the others.
@@ -199,7 +313,7 @@ impl Incoming {
                 return;
             }
             let stats = self.carrier.stats.clone();
-            mux::serve(Box::new(link), self, from, stats).await;
+            mux::serve(link, self, from, stats).await;
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::MachineCall)) {
@@ -227,17 +341,7 @@ impl Incoming {
             // A session circuit reaches the cmux-tui session socket; the acpmux listener's
             // connection closes unused.
             drop(listener);
-            let admitted = self.admit_session(from).await;
-            let local = match admitted {
-                Ok(socket) => connect_session(&socket).await.map_err(|e| {
-                    ServiceRefusal::new(
-                        "service.unreachable",
-                        format!("this machine's cmux-tui session is not running: {e}"),
-                    )
-                }),
-                Err(refusal) => Err(refusal),
-            };
-            let local = match local {
+            let (local, place) = match self.open_session(from).await {
                 Ok(local) => local,
                 Err(refusal) => {
                     tracing::info!("hub carrier: a session circuit was refused: {refusal}");
@@ -251,7 +355,14 @@ impl Incoming {
                 return;
             }
             self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
+            tokio::select! {
+                biased;
+                () = place.withdrawn() => {
+                    tracing::info!(target: "audit", "hub carrier: a session circuit was ended: its consent is off");
+                    let _ = link.close().await;
+                }
+                () = pump(Box::new(link.clone()), local, &self.carrier.stats) => {}
+            }
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::Echo)) {

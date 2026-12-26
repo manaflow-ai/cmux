@@ -39,6 +39,7 @@ fn book() -> AddressBook {
             session(OWN, "d_me", "reader", "working"),
             session(OTHER, "d_peer", "reviewer", "idle"),
         ],
+        asleep: None,
     }
 }
 

@@ -454,6 +454,7 @@ impl Hub {
         #[cfg(feature = "hub-carrier")]
         {
             self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
+            self.tell_carrier_whose_machines(&book, own_user);
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
             book.hub_failure = None;
@@ -471,8 +472,7 @@ impl Hub {
         self.set_mesh_book_with_health(hosts, sessions, pushed);
     }
 
-    /// Replace the machines the book lists by `daemonId` (`mine_by_key`). Empty when the relay
-    /// stops.
+    /// Replace the machines the book lists by `daemonId` (`mine_by_key`).
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
         let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
