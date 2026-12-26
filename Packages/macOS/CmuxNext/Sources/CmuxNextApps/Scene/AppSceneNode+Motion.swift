@@ -42,8 +42,9 @@ extension AppSceneNode {
     /// `scale`: 1 is the identity; clamped to [0, 100].
     var scaleFactor: CGFloat { CGFloat(Self.finite(number("scale"), in: 0...100) ?? 1) }
 
-    /// `rotation`: degrees clockwise.
-    var rotationDegrees: CGFloat { CGFloat(Self.finite(number("rotation"), in: -36_000...36_000) ?? 0) }
+    /// `rotation`: degrees clockwise. Whole turns are kept, however many: a clock's hands only ever grow, so that
+    /// they pass 12 forward, and count from 1970 (180 million degrees).
+    var rotationDegrees: CGFloat { CGFloat(Self.finite(number("rotation"), in: -1e12...1e12) ?? 0) }
 
     /// `offset`: `{ x?, y? }` points, +y down; it does not move the node's layout.
     var offset: CGPoint {
