@@ -96,26 +96,26 @@ extension SSHService {
         return handed
     }
 
-    /// cx-3r9mt: on connect, an older remote build (`cmux-tui remote update-need`) gets this app's
-    /// build, daemons handed over; any other answer or a failure leaves the machine as it was.
+    /// cx-3r9mt: on connect, an older remote build gets this app's, daemons handed over; any other answer or a failure leaves the machine as it was.
     func updateIfOlder(_ session: SSHMachineSession) async {
         guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
               let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
         let tried = session.machineID + "|" + commit
         guard autoUpdated.mayTry(tried), !installing.contains(session.machineID) else { return }
         let update = await automaticUpdate(session, binary: binary)
-        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
         if update != .unreadable { session.updateOffered = update == .offer }
         guard let identity = autoUpdated.identityToInstall(update, for: tried) else { return }
         do { try await install(session, automatic: identity) } catch {
             autoUpdated.retry(tried, after: .seconds(120))
-            logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(String(describing: error), privacy: .public)")
         }
     }
 
     /// cx-3r9mt: the update the machine may get by itself, with this app's own person key known.
     func automaticUpdate(_ session: SSHMachineSession, binary: URL) async -> RemoteAutomaticUpdate {
-        await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
+        let update = await session.host.automaticUpdate(binary: binary, ownInstance: AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID), environment: await Self.environment())
+        logger.info("update check for \(session.host.destination.description, privacy: .public): \(String(describing: update), privacy: .public)")
+        return update
     }
 
     /// The same update for a machine whose older cmux-tui cannot start the link (it refuses a session
