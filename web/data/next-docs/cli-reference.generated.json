@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 924,
-    "mcp": 846
+    "verbs": 925,
+    "mcp": 847
   },
   "nouns": [
     {
@@ -2220,6 +2220,13 @@
           "id": "helper.open",
           "mcp": true,
           "mcpTool": "app_helper_open"
+        },
+        {
+          "command": "cmux helper open-named",
+          "title": "Open Helper…",
+          "id": "helper.openNamed",
+          "mcp": true,
+          "mcpTool": "app_helper_open_named"
         },
         {
           "command": "cmux helper quit",

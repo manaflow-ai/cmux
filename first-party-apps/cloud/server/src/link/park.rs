@@ -16,6 +16,9 @@
 //! its op on the push; its reads are only a fallback, every
 //! [`PUSHED_READ_DELAY`], at most [`MAX_PUSHED_READS`].
 //!
+//! A port forward waits the same way for its machine's answer, which a worker
+//! asks for (crate::ports::question), at most that module's `LIMIT`.
+//!
 //! A paused machine's start that fails (`cloud.machine.start`, which Resume
 //! and the app's Reconnect run, or the start inside a connect) parks the same way when the
 //! refusal is transient (a 503 or 502): the op runs again after its backoff
@@ -28,6 +31,7 @@ use crate::api::{CloudError, ControlPlane, Request};
 use crate::clock::Timer;
 use crate::ops::Server;
 use crate::ops::start_retry::{self, Tries};
+use crate::ports::question::{self, PORT_WAIT, Reply};
 use cmux_cloud_wire::CloudMachineStatus;
 use serde_json::Value;
 use std::sync::Arc;
@@ -83,6 +87,12 @@ enum Wait {
     /// op cancels it).
     Running {
         attempt: u32,
+        due: Arc<AtomicBool>,
+        _timer: Timer,
+    },
+    /// The machine's answer about a port, or `due` (by `_timer`) when none came.
+    Port {
+        reply: Reply,
         due: Arc<AtomicBool>,
         _timer: Timer,
     },
@@ -223,6 +233,32 @@ impl<C: ControlPlane> Server<C> {
                 });
                 None
             }
+            (Err(error), _) if error.code == PORT_WAIT => {
+                let Some(question) = self.edge_parts().0.port_question.take() else {
+                    return Some(Err(CloudError::new(LINK_UNAVAILABLE, "nothing to ask")));
+                };
+                if full {
+                    return too_many();
+                }
+                let machine = question.carrier.target.clone();
+                let reply = match question.ask_on_worker(self.attach().wake.clone()) {
+                    Ok(reply) => reply,
+                    Err(e) => {
+                        return Some(Err(CloudError {
+                            retryable: true,
+                            ..CloudError::new(LINK_UNAVAILABLE, format!("no worker: {e}"))
+                        }));
+                    }
+                };
+                let (due, timer) = due_after(self, question::LIMIT);
+                self.attach_mut().parked_ops.push(Parked {
+                    id: id.clone(),
+                    request: request.clone(),
+                    machine,
+                    wait: Wait::Port { reply, due, _timer: timer },
+                });
+                None
+            }
             (Err(error), _) if error.code == crate::fs::jobs::FILE_WAIT => {
                 // A file op: its worker answers later (take_settled).
                 self.edge_parts().0.file_jobs.start(id.clone()).err().map(Err)
@@ -274,6 +310,22 @@ impl<C: ControlPlane> Server<C> {
                 let outcome = self.run_once(&op.request);
                 if let Some(answer) =
                     self.park_or_answer(&op.id, &op.request, outcome, reads, Tries::default())
+                {
+                    settled.push((op.id, answer));
+                }
+                continue;
+            }
+            if let Wait::Port { reply, due, .. } = &op.wait {
+                let Some(answer) = reply.take(due.load(Ordering::Acquire)) else {
+                    self.attach_mut().parked_ops.push(op);
+                    continue;
+                };
+                // The same request again, with the machine's answer.
+                self.edge_parts().0.port_answer = Some(answer);
+                let outcome = self.run_once(&op.request);
+                self.edge_parts().0.port_answer = None;
+                if let Some(answer) =
+                    self.park_or_answer(&op.id, &op.request, outcome, 0, Tries::default())
                 {
                     settled.push((op.id, answer));
                 }

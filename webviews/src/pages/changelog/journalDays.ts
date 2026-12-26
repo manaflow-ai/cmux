@@ -1,5 +1,6 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   useCallback,
@@ -166,17 +167,16 @@ export function loadNear(builds: IndexEntry[], store: ChangelogStore, pending: b
   return (el: HTMLElement | null) => {
     if (!el || !pending) return;
     const load = () => builds.forEach((b) => void store.ensure(b.build));
-    if (typeof IntersectionObserver === "undefined" || nearViewport(el)) return load();
-    const observer = new IntersectionObserver(
-      (records) => {
-        if (!records.some((r) => r.isIntersecting)) return;
-        observer.disconnect();
+    if (!hasIntersectionObserver(el) || nearViewport(el)) return load();
+    return observeElementIntersection(
+      el,
+      (entry, stop) => {
+        if (!entry.isIntersecting) return;
+        stop();
         load();
       },
       { rootMargin: `${NEAR_MARGIN}px 0px` },
     );
-    observer.observe(el);
-    return () => observer.disconnect();
   };
 }
 
