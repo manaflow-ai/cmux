@@ -60,9 +60,21 @@ if [[ "${SWIFT_SUITES_ONLY:-}" == 1 ]]; then
   fi
   xcode=()
   [[ -z "${XCODE_APP:-}" ]] || xcode=(--env "CMUX_CI_XCODE_APP=$XCODE_APP")
+  # The head's test bundles, packed on the Linux pool after its one compile. Wait for them here, not on a Mac, and only
+  # while they are expected sooner than a Mac builds. The Mac is asked in any case; when it starts it takes bundles that
+  # are ready by then, without waiting, and else builds, as before. "unproven": this Xcode cannot take them.
+  products=()
+  if [[ "${CMUX_SWIFT_TEST_PRODUCTS:-}" == fleet && "${PR_NUMBER:-}" =~ ^[0-9]+$ ]]; then
+    state="$(python3 scripts/ci/fleet-test-products.py --await CmuxNext --sha "$REF" --pr "$PR_NUMBER" \
+      --xcode "$(basename "${XCODE_APP:-}" .app)" --wait "${CMUX_TEST_PRODUCTS_WAIT_SECONDS:-720}" 2>>"$log.products")" || state=""
+    echo "- Test bundles of this head: ${state:-no answer}" >>"$summary"
+    case "$state" in
+      pass|queued|running) products=(--env CMUX_SWIFT_TEST_PRODUCTS=fleet --env "CMUX_PR_NUMBER=$PR_NUMBER" --env CMUX_TEST_PRODUCTS_WAIT_SECONDS=0) ;;
+    esac
+  fi
   status=0
   "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" --timeout 8100 --queue-timeout 1800 \
-    --arg=suite --arg=Packages/macOS/CmuxNext "--arg=${kept//|/,}" --env SWIFT_SUITES_ONLY=1 ${xcode[@]+"${xcode[@]}"} \
+    --arg=suite --arg=Packages/macOS/CmuxNext "--arg=${kept//|/,}" --env SWIFT_SUITES_ONLY=1 ${xcode[@]+"${xcode[@]}"} ${products[@]+"${products[@]}"} \
     2>&1 | tee "$log" || status=${PIPESTATUS[0]}
   # The lane's closing table: a line per suite, `NAME  RESULT  Ns`.
   table="$(awk '/^Swift suite results \(/ { text = ""; on = 1 } on { text = text $0 "\n" } END { printf "%s", text }' "$log")"

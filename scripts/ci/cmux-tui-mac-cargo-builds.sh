@@ -48,8 +48,6 @@ if [[ -f ../scripts/ci/lib/rust-cache-env.sh ]]; then
 fi
 
 # The script prints one `--features=...` argument or nothing.
-# Package-qualified on acpmux-standalone so it works both when folded into group 1 alongside
-# cmux-tui and when invoked alone in the sequential fallback.
 acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
 
 cas_script="../scripts/cmux-next/tui_binary_cas.py"
@@ -75,16 +73,16 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # The terminal holder (std and libc only) is its own invocation so its features do not unify
   # with the daemon's; the daemon starts every holder from a copy found beside its executable.
   # The app host runs each app's JS next to the daemon (cmux-tui-core::apps). Unix only.
-  # acpmux-standalone builds in group 1 alongside cmux-tui so the acpmux crate and its ~600
-  # shared deps compile once instead of twice (matching the Linux musl legs, #67153). When
-  # per-binary CAS already has a verified hit for acpmux-standalone, omit it from group 1 and
-  # restore it afterwards so a TUI-only edit does not relink acpmux-standalone.
-  lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
-  lead_cmd="$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
+  # acpmux-standalone is its own cargo call: one cargo unifies features, and on macOS acpmux takes `tailnet`, so built
+  # beside cmux-tui it put the embedded Tailscale (its Go runtime) into cmux-tui too: +24.8 MB on arm64, measured
+  # 2026-12-25 against the published build of the same Rust sources. Linux has no `tailnet`, so its legs may share one.
+  # A verified per-binary CAS hit drops the group; the binary is restored below.
+  # The two bins' LTO rustc (18.0 GiB for cmux_tui, 15.5 for acpmux_standalone on arm64) never run at once below
+  # CARGO_GROUPS_UNLOCK_GIB: the lock is around each rustc, so it holds across cargo calls.
+  acpmux_group=()
   giant_lock_env=()
   if [[ "$acpmux_cas_hit" != true ]]; then
-    lead_bins="$lead_bins acpmux-standalone"
-    lead_cmd="$lead_cmd -p acpmux-standalone --bin acpmux-standalone${acpmux_features:+ $acpmux_features}"
+    acpmux_group=("acpmux-standalone" "$(cb) -p acpmux-standalone --bin acpmux-standalone${acpmux_features:+ $acpmux_features}")
     if [[ "${CARGO_PROFILE_RELEASE_LTO:-}" != off ]]; then
       giant_lock_env=(
         CARGO_GROUPS_HEAVY="${CARGO_GROUPS_HEAVY:-1}"
@@ -93,18 +91,19 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
       )
     fi
   else
-    echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from macOS lead cargo group"
+    echo "[tui-binary-cas] HIT acpmux-standalone -> omitted from the macOS cargo groups"
   fi
   # cmux-tui leads: group 1 gets the critical path's tokens, the others one each (the preread
   # first left cmux-tui at one token, scripts/ci/macos-cross.sh's job 141196300186).
   env ${giant_lock_env[@]+"${giant_lock_env[@]}"} \
     ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
-    "$lead_bins" "$lead_cmd" \
+    "cmux-tui cmux-tui-hook cmux-tui-host" "$(cb) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
     ${preread_group[@]+"${preread_group[@]}"} \
     "cmux-holder" "$(cb) -p cmux-holder --bin cmux-holder" \
     "cmux-app-host" "$(cb) -p cmux-app-host --bin cmux-app-host" \
     "cmux-relay" "$(cb) -p cmux-relay --bin cmux-relay" \
-    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay"
+    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay" \
+    ${acpmux_group[@]+"${acpmux_group[@]}"}
   # cargo-groups.sh gathers the binaries only; the dSYM upload reads every .dSYM from
   # target/<triple>/release, so bring each group's beside its binary.
   # Each group's release/<bin>.dSYM is cargo's relative link to deps/<bin>-<hash>.dSYM in that group's dir.
@@ -112,11 +111,13 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   # does not exist: the Sentry upload skipped it and build_result.py pack failed on it (cmux run
   # 49114832138, "acpmux-standalone.dSYM does not exist"), so no at-once Mac leg ever stored a result.
   # -L copies the bundle the link names. tests/test_ci_mac_dsym_gather.py.
-  # Warm APFS clones from before acpmux-standalone folded into group 1 may still carry a stale
-  # target/groups/{6,7}/<triple>/release/acpmux-standalone.dSYM; prune any stale copy before the
-  # gather loop so it never clobbers group 1's fresh target/<triple>/release/acpmux-standalone.dSYM.
+  # A warm clone may carry an acpmux-standalone.dSYM in another group's directory (group 1 while the two were built as
+  # one, or another number without the preread): only this run's group keeps its own.
+  acpmux_dir=""
+  ((${#acpmux_group[@]} == 0)) || acpmux_dir="target/groups/$((6 + ${#preread_group[@]} / 2))/"
   for stale_acpmux_dsym in target/groups/*/"$t"/release/acpmux-standalone.dSYM; do
     [[ -e "$stale_acpmux_dsym" || -L "$stale_acpmux_dsym" ]] || continue
+    [[ -z "$acpmux_dir" || "$stale_acpmux_dsym" != "$acpmux_dir"* ]] || continue
     rm -rf "$stale_acpmux_dsym"
   done
   for dsym in target/groups/*/"$t"/release/*.dSYM; do
