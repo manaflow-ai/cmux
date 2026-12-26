@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ esac
 class TipTestCompileTests(unittest.TestCase):
     def run_script(self, *, log: str = "", exit: int = 0, state: str = "running", runs: list | None = None,
                    queue_limit: int = 600, client: bool = True, start_after: float | None = None,
-                   help_text: str | None = None):
+                   help_text: str | None = None, closed_log: bool = False):
         scratch = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(scratch)])
         fake = scratch / "cmux-ci"
@@ -67,15 +68,39 @@ class TipTestCompileTests(unittest.TestCase):
         env.update(REF="a" * 40, BASE="b" * 40, RUN_ID="100", GITHUB_REPOSITORY="manaflow-ai/cmux",
                    WORKFLOW_FILE="cmux-next-tip-test-compile.yml", CMUX_CI_CLIENT=str(fake), TIP_GH_API=str(api),
                    TIP_POLL_SECONDS="0.1", TIP_QUEUE_LIMIT_SECONDS=str(queue_limit), OUT_DIR=str(scratch / "out"))
-        proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if closed_log:
+            # Close the reader before bash starts: even its first write gets EPIPE.
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=writer,
+                                        stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            finally:
+                os.close(writer)
+        else:
+            proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
         if start_after is not None:
             # The step leaves the queue and starts after a while (a worker took it).
             try:
                 proc.wait(timeout=start_after)
             except subprocess.TimeoutExpired:
                 (scratch / "state").write_text("running\n")
-        out, _ = proc.communicate(timeout=60)
-        verdict = (scratch / "out" / "verdict").read_text().strip()
+        try:
+            out, _ = proc.communicate(timeout=60)
+        finally:
+            if closed_log:
+                # The broken guard can die while the fake queued client is still
+                # alive. Reap only this fixture's private process group.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait(timeout=5)
+        out = out or ""
+        verdict_path = scratch / "out" / "verdict"
+        self.assertTrue(verdict_path.exists(), f"guard exited {proc.returncode} without a durable verdict: {out}")
+        verdict = verdict_path.read_text().strip()
         report = (scratch / "out" / "report.md").read_text()
         calls = (scratch / "calls").read_text() if (scratch / "calls").exists() else ""
         run_args = (scratch / "run-args").read_text() if (scratch / "run-args").exists() else ""
@@ -153,6 +178,21 @@ class TipTestCompileTests(unittest.TestCase):
         self.assertEqual((code, verdict), (0, "none"), out)
         self.assertIn(f"cancel {STEP}", calls)
         self.assertIn("::warning", out)
+
+    def test_closed_log_cannot_skip_queued_cancellation(self):
+        runs = [{"id": 101, "status": "pending", "head_sha": "c" * 40}]
+        for kwargs, expected in (({"runs": runs}, "superseded"), ({"queue_limit": 0}, "none")):
+            with self.subTest(expected=expected):
+                code, verdict, _, calls, _, _ = self.run_script(state="queued", closed_log=True, **kwargs)
+                self.assertEqual((code, verdict), (0, expected))
+                self.assertEqual(calls.splitlines().count(f"cancel {STEP}"), 1)
+
+    def test_closed_log_preserves_terminal_verdicts_and_exit_codes(self):
+        for kwargs, expected in (({}, (0, "pass")), ({"log": MARKER, "exit": 1}, (1, "fail")),
+                                 ({"exit": 124}, (0, "none")), ({"client": False}, (0, "none"))):
+            with self.subTest(kwargs=kwargs):
+                code, verdict, *_ = self.run_script(closed_log=True, **kwargs)
+                self.assertEqual((code, verdict), expected)
 
     def test_no_client_is_no_verdict(self) -> None:
         code, verdict, _, _, _, out = self.run_script(client=False)
