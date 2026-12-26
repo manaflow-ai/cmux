@@ -61,7 +61,7 @@ impl std::error::Error for RestartWindow {}
 
 /// Why the host refused a push (`push_update`): its restart window, the cmux app there, a newer
 /// build installed, or the script's own failure. Nothing was changed.
-pub(super) fn push_refused(host: &str, out: &RemoteOut) -> anyhow::Error {
+pub(crate) fn push_refused(host: &str, out: &RemoteOut) -> anyhow::Error {
     let said = |code: &str| {
         let line = format!("{REFUSED}{code}");
         out.stdout.lines().any(|l| l.trim() == line)
