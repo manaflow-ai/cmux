@@ -49,7 +49,7 @@
  *   ready standby is claimed and the guest confirms its CPU, memory, and disk before the stub starts.
  *   --v2-wakes SHORT,LONG (as in 8,5) on the same leg: once the v2 chat has its reply, its machine is paused and woken
  *   by a message to that chat this often, after a short pause and after a long one (cloud-journey-v2-start.ts). A message with no answer is red. About 17 minutes for 8,5.
- *   --v2-pause-lab ROUNDS (1 to 10, staging only) on the same leg: four machines of its own are paused side by side, each its own way,
+ *   --v2-pause-lab ROUNDS (1 to 10, staging only) on the same leg: five machines of its own are paused side by side, each its own way,
  *   and left alone for 90 s. Each wake nobody asked for is printed with the packets around it (cloud-journey-v2-pause-lab.ts). 19 minutes for 10.
  *   A machine that does not stay paused is red too. --v2-wake-pauses N (2 to 5) with it, to time the wakes all the same:
  *   it is paused again, N times at most for each wake, and each time is printed with what the machine says of it.

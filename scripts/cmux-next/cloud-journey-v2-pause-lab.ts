@@ -2,10 +2,11 @@
  * What wakes a paused Cloud v2 machine that nobody asked for (cloud-journey.ts --v2-pause-lab ROUNDS, staging only).
  *
  * A paused VM is resumed by any packet that arrives for it (cmuxterm-hq docs/handbook/paused-machine-woken-by-inbound-traffic.md).
- * Four machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
+ * Five machines of the run's own are paused side by side, each its own way, and nobody asks them for anything for HOLD_MS:
  *   today    as the platform pauses: the machine is told, its links close, and it is frozen a moment later
  *   settled  told some seconds earlier, so every close is answered at least 2 s before the freeze
  *   cut      told earlier too, then every connection left is ended and no new one can be opened
+ *   dialing  no link, but a connection attempt under way: nothing answers its dial until after the freeze
  *   unheard  the announcement gets lost, so the links stay open (the pause goes on all the same)
  * A recorder in the machine (cloud-journey-v2-pause-lab.py) holds the packets on both sides of each gap in its clock.
  */
@@ -13,7 +14,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type V2Call, V2_PREFIX, V2_SIZE, v2Exec, v2WriteFile } from "./cloud-journey-v2-start";
 
-export const LAB_VARIANTS = ["today", "settled", "cut", "unheard"] as const;
+export const LAB_VARIANTS = ["today", "settled", "cut", "dialing", "unheard"] as const;
 export type LabVariant = (typeof LAB_VARIANTS)[number];
 /** How long a paused machine is left alone. The wakes seen so far came after 1.3 s and after 45 to 50 s. */
 export const LAB_HOLD_MS = 90_000;
@@ -25,10 +26,17 @@ const OPEN_S = (LAB_HOLD_MS + LAB_LEAD_MS) / 1000 + 1;
 const GUEST = "/tmp/journey-pause-lab.py";
 const OUT = "/tmp/journey-pause-lab.jsonl";
 
+/** The sockets a pause froze with, over a variant's rounds: `program state` and in how many pauses. A dial under way is SYN-SENT. */
+export function labOpen(rounds: LabRound[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rounds) for (const k of Object.keys((r.gaps[0] ?? r.held)?.open ?? {})) out[k] = (out[k] ?? 0) + 1;
+  return out;
+}
+
 export type LabPacket = { ms: number; dir: "in" | "out"; proto: string; port: number; flags: string; len: number; peer: string; who: string };
 export type LabGap = { from_ms: number; to_ms: number; slept_ms: number; open: Record<string, number>; before: LabPacket[]; after: LabPacket[] };
 /** One pause. `gaps`: each sleep that ended before we asked the machine anything, so each is a wake nobody asked for. `asleep`: it slept when we asked. */
-export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; gaps: LabGap[] };
+export type LabRound = { variant: LabVariant; round: number; refused?: string; error?: string; slept: boolean; asleep: boolean; gaps: LabGap[]; held?: LabGap };
 
 export function parseLabRounds(value: string): number {
   const n = Number(value);
@@ -46,7 +54,7 @@ export function labRound(variant: LabVariant, round: number, out: string, askedM
       return [];
     }
   });
-  return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), gaps: all.filter((g) => g.to_ms < askedMs) };
+  return { variant, round, slept: all.length > 0, asleep: all.some((g) => g.to_ms >= askedMs), gaps: all.filter((g) => g.to_ms < askedMs), held: all.find((g) => g.to_ms >= askedMs) };
 }
 
 const packet = (p: LabPacket) => `${p.dir} ${p.proto}${p.port ? `/${p.port}` : ""}${p.flags ? ` ${p.flags}` : ""} ${p.len} B${p.peer ? ` ${p.peer}` : ""}${p.who ? ` ${p.who}` : ""}`;
@@ -60,7 +68,7 @@ export function labText(rounds: LabRound[]): string {
     const woke = ran.filter((r) => r.gaps.length);
     const first = woke.map((r) => `${r.gaps[0]!.slept_ms} ms: ${r.gaps[0]!.after.find((p) => p.dir === "in") ? packet(r.gaps[0]!.after.find((p) => p.dir === "in")!) : "no packet seen"}`);
     const lost = all.length - ran.length;
-    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}`];
+    return [`${v}: ${woke.length} of ${ran.length} pauses ended by themselves, ${ran.reduce((n, r) => n + r.gaps.length, 0)} wakes${lost ? `, ${lost} rounds without a pause` : ""}${first.length ? ` (first wake after ${first.join("; ")})` : ""}; open at the freeze: ${JSON.stringify(labOpen(ran))}`];
   }).join(". ");
 }
 
@@ -90,7 +98,7 @@ export async function v2PauseLab(call: V2Call, o: {
           if (p.status >= 300) r.refused = said(p);
           await pause(r.refused ? 1_000 : LAB_HOLD_MS);
           const asked = now() - t0;
-          const out = await run(`sleep 1.5; sudo -n cat ${OUT}; sudo -n pkill -TERM -f '^python3 ${GUEST}' || true; for t in iptables ip6tables; do while sudo -n $t -D OUTPUT ! -o lo -p tcp --syn -j REJECT 2>/dev/null; do :; done; done`, 90_000);
+          const out = await run(`sleep 1.5; sudo -n cat ${OUT}; sudo -n pkill -TERM -f '^python3 ${GUEST}' || true; for t in iptables ip6tables; do while sudo -n $t -D OUTPUT ! -o lo -p tcp --syn -j REJECT 2>/dev/null || sudo -n $t -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP 2>/dev/null; do :; done; done`, 90_000);
           r = { ...labRound(variant, round, out.stdout, asked - 300), ...(r.refused ? { refused: r.refused } : {}) };
         } catch (e) {
           r.error = (e as Error).message.slice(0, 200);

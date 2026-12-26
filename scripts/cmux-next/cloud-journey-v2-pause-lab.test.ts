@@ -8,7 +8,7 @@ const gap = (from_ms: number, to_ms: number, who = "cmux-host"): LabGap => ({
   after: [{ ms: to_ms, dir: "out", proto: "tcp", port: 443, flags: "A", len: 0, peer: "cloudflare", who }, { ms: to_ms, dir: "in", proto: "tcp", port: 443, flags: "FA", len: 0, peer: "cloudflare", who }],
 });
 
-// Four machines; `wakes` says at which times a variant's machine wakes by itself.
+// One machine per variant; `wakes` says at which times a variant's machine wakes by itself.
 function plane(wakes: Partial<Record<string, number[]>>, refuse = new Set<string>()) {
   const variant = new Map<string, string>();
   const deleted: string[] = [];
@@ -46,15 +46,15 @@ describe("the pause lab", () => {
     const r = labRound("today", 1, `${out}\nnot a line\n`, 98_200);
     expect(r.gaps.map((g) => g.slept_ms)).toEqual([1_314]);
     expect(r.asleep).toBe(true);
-    expect(labText([r])).toBe("today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host)");
+    expect(labText([r])).toBe("today: 1 of 1 pauses ended by themselves, 1 wakes (first wake after 1314 ms: in tcp/443 FA 0 B cloudflare cmux-host); open at the freeze: {"cmux-host ESTAB":1}");
   });
   test("a machine that never slept is no pause that held", () => {
-    expect(labText([labRound("cut", 1, "", 98_200)])).toBe("cut: 0 of 0 pauses ended by themselves, 0 wakes, 1 rounds without a pause");
+    expect(labText([labRound("cut", 1, "", 98_200)])).toBe("cut: 0 of 0 pauses ended by themselves, 0 wakes, 1 rounds without a pause; open at the freeze: {}");
   });
   test("each variant has a machine of its own, and each machine is deleted, also after a refused pause", async () => {
     const p = plane({}, new Set(["cut"]));
     const rounds = await v2PauseLab(p.call, { rounds: 3, name: "lab", variants: LAB_VARIANTS, recorder: Buffer.from("x"), now: () => 0, pause: async () => {} });
-    expect(p.pauses).toEqual({ today: 3, settled: 3, cut: 3, unheard: 3 });
+    expect(p.pauses).toEqual({ today: 3, settled: 3, cut: 3, dialing: 3, unheard: 3 });
     expect(p.deleted.sort()).toEqual([...LAB_VARIANTS].sort());
     expect(rounds.filter((r) => r.refused).map((r) => [r.variant, r.refused])).toEqual([1, 2, 3].map(() => ["cut", 'HTTP 402 "cloud.machine.not_running"']));
   });

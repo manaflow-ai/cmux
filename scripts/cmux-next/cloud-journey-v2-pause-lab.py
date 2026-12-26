@@ -5,11 +5,12 @@ Its memory is kept, so a recorder that runs over the pause holds both sides of i
 clock, and the first ones after it. Headers only: direction, ports, TCP flags, payload length. A peer is named by kind, never
 by address. One JSON line per gap goes to the output file.
 
-  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, unheard. OPEN_AT: when `cut` lets connections out again
+  python3 lab.py VARIANT SECONDS OPEN_AT OUT     variants: today, settled, cut, dialing, unheard. OPEN_AT: when `cut` and `dialing` let connections through again
 """
 import collections, glob, ipaddress, json, os, re, select, socket, struct, subprocess, sys, time
 
 MARK = "/run/cmux-pausing"
+DIAL_AT = 7.0  # the pause is asked for 8 s after the start
 CLOUDFLARE = [ipaddress.ip_network(n) for n in ("104.16.0.0/12", "162.158.0.0/15", "172.64.0.0/13", "188.114.96.0/20", "2606:4700::/32")]
 FLAGS = ((1, "F"), (2, "S"), (4, "R"), (8, "P"), (16, "A"))
 
@@ -49,7 +50,7 @@ def parse(frame):
 
 
 def sockets():
-    """Local port -> (program, state) for every TCP and UDP socket that does not end on this machine."""
+    """Local port -> (program, state) for every TCP and UDP socket that does not end on this machine. SYN-SENT is a dial under way."""
     out = {}
     said = subprocess.run(["ss", "-tunapH"], capture_output=True, text=True).stdout
     for line in said.splitlines():
@@ -88,6 +89,13 @@ def prepare(variant):
         run("ss -K state connected not dst 127.0.0.0/8 and not dst [::1]")
         for ipt in ("iptables", "ip6tables"):
             run(f"{ipt} -I OUTPUT ! -o lo -p tcp --syn -j REJECT")
+    if variant == "dialing":
+        # The agent's link ends a moment before the pause and no answer to its next dial gets through: the machine
+        # freezes with a connection attempt under way, which park() does not close.
+        time.sleep(DIAL_AT)
+        for ipt in ("iptables", "ip6tables"):
+            run(f"{ipt} -I INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP")
+        run("ss -K state connected dport = 443")
     if variant == "unheard" and not os.path.isdir(MARK):
         # The announcement gets lost: the mark cannot be written, and the signal is not sent.
         run(f"mkdir -p /run/lab-mark && touch -d @1000 /run/lab-mark && rm -f {MARK} && mv -T /run/lab-mark {MARK}")
@@ -100,6 +108,9 @@ def restore(variant):
     if variant == "cut":
         for ipt in ("iptables", "ip6tables"):
             run(f"while {ipt} -D OUTPUT ! -o lo -p tcp --syn -j REJECT; do :; done")
+    if variant == "dialing":
+        for ipt in ("iptables", "ip6tables"):
+            run(f"while {ipt} -D INPUT ! -i lo -p tcp --sport 443 --tcp-flags SYN,ACK SYN,ACK -j DROP; do :; done")
 
 
 def record(variant, seconds, open_at, path):
