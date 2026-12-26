@@ -66,18 +66,28 @@ public struct PagedListSection<Item: Identifiable>: Identifiable {
     /// into the middle of another run splits it rather than leaving its place.
     public static func runs(of items: [Item], key: (Item) -> String, header: (String) -> String? = { _ in nil },
                             footer: (String) -> String? = { _ in nil }) -> [PagedListSection<Item>] {
+        // Called on every change of a long list: the run's key is compared as a string and its rows
+        // gathered apart, so a row costs its key and an append (no boxing, no section copy).
         var sections: [PagedListSection<Item>] = []
         var seen: [String: Int] = [:]
-        for item in items {
-            let k = key(item)
-            if let last = sections.last, last.info == AnyHashable(k) {
-                sections[sections.count - 1].items.append(item)
-                continue
-            }
+        var runKey: String?
+        var run: [Item] = []
+        func close() {
+            guard let k = runKey else { return }
             let n = seen[k, default: 0] + 1
             seen[k] = n
-            sections.append(PagedListSection(n == 1 ? k : "\(k)#\(n)", items: [item], header: header(k), footer: footer(k), info: AnyHashable(k)))
+            sections.append(PagedListSection(n == 1 ? k : "\(k)#\(n)", items: run, header: header(k), footer: footer(k), info: AnyHashable(k)))
         }
+        for item in items {
+            let k = key(item)
+            if k != runKey {
+                close()
+                runKey = k
+                run = []
+            }
+            run.append(item)
+        }
+        close()
         return sections
     }
 }
@@ -550,6 +560,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var scrollingToTop = false
     private var lastReported: Item.ID?
     private(set) var applies = 0
+    /// Snapshots built whole, every section and row of the list (tests count them: a page that lands
+    /// or a row that arrives changes the shown one in place).
+    private(set) var fullSnapshots = 0
+    /// The snapshot the last apply showed and its sections' rows (``changing(_:from:to:)``).
+    private var shown: NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>?
+    private var shownKeys: [(key: PagedListSectionKey, ids: [CellID])] = []
     private var refreshAction: (() async -> Void)?
     /// Pull to refresh under the search drawer (`ListPullToRefresh` says why not `UIRefreshControl`).
     private var pullToRefresh: ListPullToRefresh?
@@ -718,6 +734,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Rows
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
+        if !stale.isEmpty { stale.remove(id) }
         guard let item = items[id] else { return }
         let row = row
         if appearance == .insetGrouped {
@@ -797,10 +814,63 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// A section of the list: the screen's sections in the list's look, with a header and a footer
     /// when they have one; the edges and the list's own header and footer plain and ungrouped.
+    ///
+    /// The layout asks for every section again on every invalidation that changes the data (each
+    /// apply), so a section is built once per look (header, footer, first) and environment and
+    /// copied after: building a list section from its configuration for each of a few hundred
+    /// sections on every apply held the main thread (PagedList stress, up-medium-sections: 280-390 ms
+    /// a second of hitches, against 2-8 for the same flood in one section).
     private func layoutSection(_ index: Int, _ environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
-        guard case .rows(_, let header, let footer)? = dataSource.sectionIdentifier(for: index) else {
-            return Self.plainSection(environment)
+        let key = dataSource.sectionIdentifier(for: index)
+        let look: SectionLook
+        if case .rows(_, let header, let footer)? = key {
+            look = SectionLook(rows: true, header: header, footer: footer, first: index == firstRowsSection, spacing: sectionSpacing)
+        } else {
+            look = SectionLook(rows: false, header: false, footer: false, first: false, spacing: nil)
         }
+        let place = SectionEnvironment(environment)
+        if place != builtFor {
+            builtFor = place
+            built.removeAll(keepingCapacity: true)
+        }
+        if let section = built[look], let copy = section.copy() as? NSCollectionLayoutSection { return copy }
+        let section = look.rows ? makeSection(look, environment) : Self.plainSection(environment)
+        built[look] = section
+        return section.copy() as? NSCollectionLayoutSection ?? section
+    }
+
+    /// What a section's layout is built from: whether it holds the screen's rows, its header and
+    /// footer, and whether it is the first of the screen's sections (no gap above it).
+    private struct SectionLook: Hashable {
+        var rows: Bool
+        var header: Bool
+        var footer: Bool
+        var first: Bool
+        var spacing: CGFloat?
+    }
+
+    /// The parts of the layout environment a list section is built for: the container's size and
+    /// insets and the traits (text size, size class, scale, direction).
+    private struct SectionEnvironment: Equatable {
+        var size: CGSize
+        var insets: NSDirectionalEdgeInsets
+        var traits: UITraitCollection
+
+        init(_ environment: any NSCollectionLayoutEnvironment) {
+            size = environment.container.effectiveContentSize
+            insets = environment.container.effectiveContentInsets
+            traits = environment.traitCollection
+        }
+    }
+
+    /// Sections built per look, for ``builtFor``.
+    private var built: [SectionLook: NSCollectionLayoutSection] = [:]
+    private var builtFor: SectionEnvironment?
+    /// The index of the first of the screen's sections (nil: none), as of the last update.
+    private var firstRowsSection: Int?
+
+    private func makeSection(_ look: SectionLook, _ environment: any NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+        let header = look.header, footer = look.footer
         var config = UICollectionLayoutListConfiguration(appearance: appearance == .insetGrouped ? .insetGrouped : .plain)
         config.backgroundColor = .clear
         // A plain list's rows draw their own separators (a list separator asks each hosted row for
@@ -813,10 +883,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         config.leadingSwipeActionsConfigurationProvider = nil
         config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in self?.swipeConfiguration(at: indexPath) }
         let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        if let sectionSpacing {
+        if let spacing = look.spacing {
             // The gap between the screen's sections, none above the first.
-            let first = shape.firstIndex { if case .rows = $0.key { true } else { false } }
-            section.contentInsets.top = index == first ? 0 : sectionSpacing
+            section.contentInsets.top = look.first ? 0 : spacing
         }
         return section
     }
@@ -833,14 +902,34 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The start of each section in the list's flat order of cells (rows, edges, the list's header
     /// and footer), as the collection view has them now: the anchor and the shift measure compare
     /// rows' places across sections by it.
+    ///
+    /// Kept from one apply of the data source to the next: it changes only there, and it was counted
+    /// again on every call, a walk of every section's count through the collection view several times
+    /// a layout pass and once per row the layout corrected (``ledgerKey(_:)``). On a list of a few
+    /// hundred sections under a flood that held the main thread (PagedList stress, up-medium-sections:
+    /// the UI test's query timed out or the main thread stayed busy 30 s; 300-500 ms a second of
+    /// hitches in the sections cases, against 2-8 for the same flood in one section).
     private func sectionStarts() -> [Int] {
+        if let starts = keptStarts, starts.count == collectionView.numberOfSections { return starts }
         var starts: [Int] = []
+        starts.reserveCapacity(collectionView.numberOfSections)
         var at = 0
         for section in 0 ..< collectionView.numberOfSections {
             starts.append(at)
             at += collectionView.numberOfItems(inSection: section)
         }
+        keptStarts = starts
+        keptTotal = at
         return starts
+    }
+
+    /// ``sectionStarts()`` as of the last apply (nil: count again), and the cells in all.
+    private var keptStarts: [Int]?
+    private var keptTotal = 0
+
+    /// The cells in `section`, from the kept starts.
+    private func count(inSection section: Int, _ starts: [Int]) -> Int {
+        (section + 1 < starts.count ? starts[section + 1] : keptTotal) - starts[section]
     }
 
     private func flat(_ indexPath: IndexPath, _ starts: [Int]) -> Int {
@@ -848,9 +937,15 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func indexPath(flat: Int, _ starts: [Int]) -> IndexPath? {
-        guard flat >= 0, let section = starts.lastIndex(where: { $0 <= flat }) else { return nil }
-        let item = flat - starts[section]
-        return item < collectionView.numberOfItems(inSection: section) ? IndexPath(item: item, section: section) : nil
+        guard flat >= 0, flat < keptTotal, !starts.isEmpty else { return nil }
+        // The last section starting at or before `flat` (starts ascend; an empty section shares its start).
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if starts[mid] <= flat { low = mid } else { high = mid - 1 }
+        }
+        let item = flat - starts[low]
+        return item < count(inSection: low, starts) ? IndexPath(item: item, section: low) : nil
     }
 
     /// The ledger's key for a row (its place in the flat order) or a section header or footer
@@ -893,15 +988,76 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// states, as ``update(items:edge:newerEdge:)`` does for one: a section header or footer whose
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
+    ///
+    /// At most one snapshot reaches the data source a display frame: after one applies, the updates in
+    /// the rest of that frame wait, and the last of them shows on the next frame (each one
+    /// holds every section, so the last holds the ones before it). Under the sections stress load the
+    /// model flushed changes about 23 times a second, and the SwiftUI redraws around the list handed
+    /// it sections again between them: each apply diffed and laid out the whole list.
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        if loaded, appliedThisFrame {
+            pendingUpdate = PendingUpdate(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+            deferredUpdates += 1
+            runFrameLink()
+            return
+        }
+        pendingUpdate = nil
+        show(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+    }
+
+    /// The update a frame's earlier one held back (``update(sections:edge:newerEdge:)``).
+    private struct PendingUpdate {
+        var sections: [PagedListSection<Item>]
+        var edge: PagedListEdge
+        var newerEdge: PagedListEdge
+    }
+    private var pendingUpdate: PendingUpdate?
+    /// A snapshot reached the data source since the last display frame.
+    private var appliedThisFrame = false
+    private var frameLink: CADisplayLink?
+    /// Updates held back to the next frame (tests).
+    private(set) var deferredUpdates = 0
+
+    private func runFrameLink() {
+        if let frameLink {
+            frameLink.isPaused = false
+            return
+        }
+        let link = CADisplayLink(target: PagedListFrameTick(self), selector: #selector(PagedListFrameTick.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+    }
+
+    /// A display frame: the update held back shows now; with none, the link rests until the next apply.
+    fileprivate func frameTick() {
+        appliedThisFrame = false
+        if let pending = pendingUpdate {
+            pendingUpdate = nil
+            show(sections: pending.sections, edge: pending.edge, newerEdge: pending.newerEdge)
+        }
+        if !appliedThisFrame { frameLink?.isPaused = true }
+    }
+
+    private func show(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge) {
+        // SwiftUI hands the list its sections whenever the screen around it redraws, often with
+        // nothing changed: compare them with the last ones first, without the tables below.
+        let input = UpdateInput(edge: newEdge, newerEdge: newNewerEdge, listHeader: listHeader != nil,
+                                listFooter: listFooter != nil, edgeHasEndView: edgeHasEndView)
+        if loaded, input == lastInput, Self.same(given, lastGiven) { return }
+        lastInput = input
+        lastGiven = given
         // The diffable data source raises on a repeated id (a row or a section): a source that sends
         // one twice shows it once (the first).
-        var seen = Set<Item.ID>()
         var seenSections = Set<String>()
         var newSections: [(key: PagedListSectionKey, ids: [Item.ID])] = []
+        newSections.reserveCapacity(given.count)
         var newHeads: [String: Head] = [:]
+        newHeads.reserveCapacity(given.count)
         var newOrder: [Item.ID] = []
+        newOrder.reserveCapacity(order.count)
+        // The new rows by id, which also tells a repeated id (the first one stays).
         var next: [Item.ID: Item] = [:]
+        next.reserveCapacity(items.count)
         var changed: [CellID] = []
         querying += 1
         var stillQuerying = true
@@ -909,7 +1065,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         for section in given where seenSections.insert(section.id).inserted {
             var ids: [Item.ID] = []
             ids.reserveCapacity(section.items.count)
-            for item in section.items where seen.insert(item.id).inserted {
+            for item in section.items where next[item.id] == nil {
                 ids.append(item.id)
                 // A changed row's cached height stays until its cell measures the new value: the cache reads
                 // a height back only for the value it was measured for (``KnownHeight``), one rule for a row
@@ -982,29 +1138,56 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
         let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && (!follows || slidesDown || holdsForSlide)
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
+        // What the last apply showed (the rows of `items`, the edges it showed), read before the new
+        // state replaces it: cheaper than reading the data source's snapshot back into a set.
+        let edgeShown = loaded && showsEdge
+        let newerEdgeShown = loaded && showsNewerEdge
         items = next
         order = newOrder
         shape = newShape
+        firstRowsSection = newShape.firstIndex { if case .rows = $0.key { true } else { false } }
         heads = newHeads
         showsEdge = newShowsEdge
         showsNewerEdge = newShowsNewerEdge
-        if rowsChanged { heights = heights.filter { next[$0.key] != nil } }
+        // Heights of rows that left go once they outnumber the rows (a row that comes back with the
+        // same value and width measures the same, so one kept meanwhile is still right): filtering on
+        // every change cost a pass over every row's height.
+        if rowsChanged, heights.count > 2 * max(64, next.count) { heights = heights.filter { next[$0.key] != nil } }
         if !changedHeads.isEmpty || headHeights.count > 4 * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
             }
         }
 
+        // A changed row was in the old `items`, so the last apply showed it.
+        var reconfigure = changed
+        if edgeChanged, edgeShown, newShowsEdge { reconfigure.append(.edge) }
+        if newerEdgeChanged, newerEdgeShown, newShowsNewerEdge { reconfigure.append(.newerEdge) }
+        // Only rows' values changed (the same rows in the same sections, the same edges): the data
+        // source keeps what it has, and the changed rows draw their new values in their cells. A whole
+        // snapshot apply diffs every row of the list (about 6 ms a change under the sections stress
+        // load) to tell it what it already knows.
+        let contentOnly = loaded && !rowsChanged && !edgeChanged && !newerEdgeChanged
         var snapshot = NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>()
-        for (key, ids) in keys {
-            snapshot.appendSections([key])
-            snapshot.appendItems(ids, toSection: key)
+        if !contentOnly {
+            // A page that lands at an end, a row that arrives, a section that comes or goes, an edge
+            // that changes state: the shown snapshot changes where the sections did. A whole one of
+            // every section and row only when the sections changed order, or most of them changed.
+            if loaded, let shown, let changedInPlace = Self.changing(shown, from: shownKeys, to: keys) {
+                snapshot = changedInPlace
+            } else {
+                fullSnapshots += 1
+                for (key, ids) in keys {
+                    snapshot.appendSections([key])
+                    snapshot.appendItems(ids, toSection: key)
+                }
+            }
+            self.shown = nil
         }
-        let present = Set(dataSource.snapshot().itemIdentifiers)
-        var reconfigure = changed.filter { present.contains($0) }
-        if edgeChanged, present.contains(.edge), newShowsEdge { reconfigure.append(.edge) }
-        if newerEdgeChanged, present.contains(.newerEdge), newShowsNewerEdge { reconfigure.append(.newerEdge) }
-        snapshot.reconfigureItems(reconfigure)
+        // What the list shows after the apply, without the rows to draw again (the next change starts
+        // from it, and would draw them again too).
+        let showing = snapshot
+        if !contentOnly { snapshot.reconfigureItems(reconfigure) }
         applies += 1
         // The new rows' move to the newest end is the slide (or, without motion, the jump) below,
         // the list's own: the layout pass doesn't pin them first.
@@ -1021,7 +1204,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         placing = anchor != nil
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
-        dataSource.apply(snapshot, animatingDifferences: false)
+        keptStarts = nil
+        if contentOnly {
+            redrawRows(reconfigure)
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+            stale.removeAll()
+            shown = showing
+            shownKeys = keys
+            // A whole-list diff and layout ran: the next update with sections waits for the next frame.
+            appliedThisFrame = true
+            runFrameLink()
+        }
+        keptStarts = nil
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         collectionView.layoutIfNeeded()
         arriving = false
@@ -1089,8 +1284,109 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         queueReadAhead()
     }
 
+    /// `snapshot` (showing `old`) changed to show `new`, where they differ: the sections the two
+    /// share at both ends stay as they are, and only those between change (a page that lands at the
+    /// older end, a row that arrives at the newest, a section that comes, goes or changes rows). Nil
+    /// when the sections that stay changed order, or the change spans most of the list: a whole
+    /// snapshot then.
+    private static func changing(_ snapshot: NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>,
+                                 from old: [(key: PagedListSectionKey, ids: [CellID])],
+                                 to new: [(key: PagedListSectionKey, ids: [CellID])]) -> NSDiffableDataSourceSnapshot<PagedListSectionKey, CellID>? {
+        let shared = min(old.count, new.count)
+        var head = 0
+        while head < shared, old[head].key == new[head].key, old[head].ids == new[head].ids { head += 1 }
+        var tail = 0
+        while tail < shared - head, old[old.count - 1 - tail].key == new[new.count - 1 - tail].key,
+              old[old.count - 1 - tail].ids == new[new.count - 1 - tail].ids { tail += 1 }
+        let oldMiddle = old[head ..< old.count - tail]
+        let newMiddle = new[head ..< new.count - tail]
+        var snapshot = snapshot
+        if oldMiddle.isEmpty, newMiddle.isEmpty { return snapshot }
+        guard oldMiddle.count + newMiddle.count <= max(16, (old.count + new.count) / 4) else { return nil }
+        var oldIDs: [PagedListSectionKey: [CellID]] = [:]
+        for section in oldMiddle { oldIDs[section.key] = section.ids }
+        let newKeys = Set(newMiddle.map(\.key))
+        // Sections in both keep their order (a section that moved: a whole snapshot).
+        guard oldMiddle.map(\.key).filter(newKeys.contains) == newMiddle.map(\.key).filter({ oldIDs[$0] != nil }) else { return nil }
+        var newIDs: [PagedListSectionKey: [CellID]] = [:]
+        for section in newMiddle { newIDs[section.key] = section.ids }
+        // Rows and sections that go first, so a row that moves to another section is in one at a time.
+        for section in oldMiddle {
+            guard let ids = newIDs[section.key] else {
+                snapshot.deleteSections([section.key])
+                continue
+            }
+            if !section.ids.isEmpty, !ids.starts(with: section.ids), !ids.reversed().starts(with: section.ids.reversed()) {
+                snapshot.deleteItems(section.ids)
+            }
+        }
+        // The first section that stays, before which a new first section goes.
+        var previous: PagedListSectionKey? = head > 0 ? new[head - 1].key : nil
+        let firstStaying = oldMiddle.first { newKeys.contains($0.key) }?.key ?? (tail > 0 ? old[old.count - tail].key : nil)
+        for section in newMiddle {
+            if let was = oldIDs[section.key] {
+                if was.isEmpty || section.ids.starts(with: was) {
+                    snapshot.appendItems(Array(section.ids.dropFirst(was.count)), toSection: section.key)
+                } else if section.ids.reversed().starts(with: was.reversed()) {
+                    snapshot.insertItems(Array(section.ids.dropLast(was.count)), beforeItem: was[0])
+                } else {
+                    snapshot.appendItems(section.ids, toSection: section.key)
+                }
+            } else {
+                if let previous {
+                    snapshot.insertSections([section.key], afterSection: previous)
+                } else if let firstStaying {
+                    snapshot.insertSections([section.key], beforeSection: firstStaying)
+                } else {
+                    snapshot.appendSections([section.key])
+                }
+                snapshot.appendItems(section.ids, toSection: section.key)
+            }
+            previous = section.key
+        }
+        return snapshot
+    }
+
     /// Whether `.end` shows a row (an end label).
     var edgeHasEndView = false
+
+    /// Rows whose value changed with no apply while no cell on screen showed them: a cell made
+    /// ahead of showing draws the new value as it shows (``collectionView(_:willDisplay:forItemAt:)``).
+    private var stale = Set<Item.ID>()
+
+    /// Draws changed rows' new values without a snapshot apply: a cell on screen now, one made
+    /// ahead of showing as it shows, and one not made yet when the data source makes it.
+    private func redrawRows(_ ids: [CellID]) {
+        for id in ids {
+            guard case .row(let rowID) = id, let indexPath = dataSource.indexPath(for: id) else { continue }
+            if let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewCell & PagedListSizingView {
+                configure(cell, rowID)
+            } else {
+                stale.insert(rowID)
+            }
+        }
+    }
+
+    /// What the last update was given (``update(sections:edge:newerEdge:)`` skips the same again).
+    private struct UpdateInput: Equatable {
+        var edge: PagedListEdge
+        var newerEdge: PagedListEdge
+        var listHeader: Bool
+        var listFooter: Bool
+        var edgeHasEndView: Bool
+    }
+    private var lastInput: UpdateInput?
+    private var lastGiven: [PagedListSection<Item>] = []
+
+    /// The same sections: ids, heads and rows, in order (no hashing, no tables).
+    private static func same(_ a: [PagedListSection<Item>], _ b: [PagedListSection<Item>]) -> Bool {
+        guard a.count == b.count else { return false }
+        for (x, y) in zip(a, b) where x.id != y.id || x.header != y.header || x.footer != y.footer
+            || x.info != y.info || x.items != y.items {
+            return false
+        }
+        return true
+    }
 
     /// Draws the headers and footers of `ids` again (their text or info changed) and has the layout
     /// size them again, inside the update that keeps the reader in place.
@@ -1788,6 +2084,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard !stale.isEmpty, case .row(let id)? = dataSource.itemIdentifier(for: indexPath), stale.contains(id),
+              let cell = cell as? UICollectionViewCell & PagedListSizingView else { return }
+        configure(cell, id)
+    }
+
     // MARK: Prefetching
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
@@ -2033,4 +2335,24 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         return item
     }
 }
+/// Breaks the display link's retain of the controller (``PagedListController/update(sections:edge:newerEdge:)``).
+@MainActor
+private final class PagedListFrameTick: NSObject {
+    weak var controller: (any PagedListFrameTicking)?
+    init(_ controller: any PagedListFrameTicking) { self.controller = controller }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let controller else {
+            link.invalidate()
+            return
+        }
+        controller.frameTick()
+    }
+}
+
+@MainActor
+private protocol PagedListFrameTicking: AnyObject {
+    func frameTick()
+}
+
+extension PagedListController: PagedListFrameTicking {}
 #endif
