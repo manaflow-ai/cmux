@@ -96,6 +96,22 @@ fn app_output_reaches_the_parser_and_input_and_resize_reach_the_app() {
 }
 
 #[test]
+fn local_sgr_pixel_probe_reports_unavailable() {
+    let f = fixture("backend-terminal-sgr-pixel-probe");
+    let query = b"\x1b[?1016$p";
+    f.app_sends(FrameBody::Data { offset: query.len() as u64, bytes: query.to_vec() });
+    f.app_got("mode report", |line| line["t"] == "data");
+    let lines = f.lines.lock().unwrap();
+    let reply = lines.iter().find(|line| line["t"] == "data").unwrap();
+    let frame = crate::terminal_backend::wire::frame_from_json(reply).unwrap();
+    let expected = b"\x1b[?1016;0$y";
+    assert_eq!(
+        frame.body,
+        FrameBody::Data { offset: expected.len() as u64, bytes: expected.to_vec() }
+    );
+}
+
+#[test]
 fn the_apps_exit_ends_the_terminal_after_its_last_output() {
     let f = fixture("backend-terminal-exit");
     let surface = f.mux.surface(f.surface).unwrap();
