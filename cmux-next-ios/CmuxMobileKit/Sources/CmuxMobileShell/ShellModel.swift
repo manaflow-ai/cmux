@@ -328,10 +328,14 @@ final class ShellModel {
         // `CMUX_MOBILE_MOCK_FORK_FAIL=<words>`: the next Fork Conversation is refused in those words.
         // The environment, not a launch argument: the arguments' defaults domain parses a value as
         // a property list, so an apostrophe in a refusal arrived as "cant\ copy\ it" (2026-12-05).
+        // The same words refuse a message that switches the chat to another agent.
         mock.failNextFork = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_FORK_FAIL"]
         // Mock mode, as the live coordinator does: a chat of a workspace still being created is
         // starting; once made, it is rebuilt as a new session, which then gets the task.
         if mockMode {
+            mock.onSwitched = { [weak store] tab, start, workspace in
+                store?.updateTab(tab.id, in: workspace.id) { $0.harness = start.harness }
+            }
             let base = AgentSessionDirectory.shared.makeSource
             AgentSessionDirectory.shared.makeSource = { [weak store] summary in
                 if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {

@@ -988,6 +988,7 @@ public final class AcpmuxHub {
 public final class AcpmuxSessionSource: AgentSessionSource {
     public private(set) var summary: AgentSessionSummary
     let sessionID: String
+    public var boundSessionID: String? { sessionID }
     private weak var hub: AcpmuxHub?
     private let records: AcpmuxRecords
     private var continuations: [UUID: AsyncStream<AgentSessionEvent>.Continuation] = [:]

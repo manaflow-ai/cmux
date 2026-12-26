@@ -248,6 +248,7 @@ Several comparisons still need more than the linked tests cover.
 | `browser-mirror-file-url` | BR-01 | `BrowserFileTest#decodesOnlyTheMacPath` |
 | `browser-pinch-zoom-safari-rule` | BR-02 | `BrowserPinchTest#zoomedPageKeepsTheWholePinchAndOnlyANewPinchOpensTheGrid BrowserDeviceTest#inwardPinchAtMinimumZoomOpensTheGrid` |
 | `browser-site-data-destination` | BR-01 | `BrowserSiteDataTest#bindsReceiptToTheExactConsentedPageAndSite BrowserProfilesTest#profileIdentityIsStableAndOpaque` |
+| `chat-model-switch-in-place` | AC-02 | Missing |
 | `chat-audit-plain-words` | AC-08 | `AgentAuditTest#turnAndPausedQueueNeverEchoErrorBodies AgentAuditTest#failedEditRemovesAnEarlierOptimisticDiff` |
 | `chat-content-pinned-to-composer` | GE-09 | `AgentComposerDeviceTest#newestMessageTracksDock ChiefComposerDeviceTest#chatContentPinnedToComposerKeepsLatestReplyVisible` |
 | `chat-dock-drawn-height-no-commit` | AC-07 | `AgentComposerDeviceTest#dockDoesNotMutateDraftDuringRelayout` |
