@@ -6,6 +6,15 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { apply, rollback, status, verify } from "./apply.ts"
+import { buildCohortReport, cohortCovered, readCohort, renderCohortText } from "./cohort.ts"
+import {
+  auditBilling,
+  billingBlockers,
+  planMirrorOf,
+  renderBillingText,
+  type BillingAudit,
+  type PlanMirror,
+} from "./entitlement.ts"
 import { httpLegacyVmApi, httpPlatform, type PlatformImports } from "./clients.ts"
 import { Ledger } from "./ledger.ts"
 import { buildPlan, renderPlanMarkdown, renderPlanText, type Plan } from "./plan.ts"
@@ -15,6 +24,7 @@ import {
   fixtureSource,
   postgresSource,
   readFixture,
+  withReadOnlyTransaction,
   type ClassicSource,
   type Subject,
 } from "./source.ts"
@@ -23,9 +33,11 @@ const USAGE = `usage: bun scripts/cmux-next/classic-migrate/main.ts <command> [o
 
   plan      --user STACK_USER_ID | --team STACK_TEAM_ID
             [--source postgres | --source fixture FILE] [--stack-project ID] [--out DIR]
-            [--allow-production-read]
+            [--allow-production-read] [--read-sign-in-record]
+  cohort    [--source postgres | --source fixture FILE] [--stack-project ID] [--out DIR]
+            [--allow-production-read] [--json]     counts only, every subject; writes nothing anywhere
   apply     --plan plan.json --ledger FILE [--only CLASSIC_VM_ID] [--dry-run] [--fresh]
-            [--platform ORIGIN] [--json]
+            [--platform ORIGIN] [--json] [--accept-billing-blockers]
   rollback  --ledger FILE [--platform ORIGIN] [--vm-api ORIGIN] [--json]
   verify    --ledger FILE [--platform ORIGIN] [--json]
   status    --ledger FILE [--plan plan.json] [--json]
@@ -36,6 +48,23 @@ env: CLASSIC_DATABASE_URL, CLASSIC_DB_HOST_ALLOW (plan --source postgres);
 `
 
 class UsageError extends Error {}
+
+/** The subject's plan values from the sign-in service: one GET with the server key, nothing written. */
+const signInMirror = async (subject: Subject, project: string, env: NodeJS.ProcessEnv): Promise<PlanMirror> => {
+  const key = env["STACK_SECRET_SERVER_KEY"]
+  if (!key) throw new UsageError("missing STACK_SECRET_SERVER_KEY (--read-sign-in-record)")
+  const base = (env["STACK_API_URL"] || "https://api.stack-auth.com").replace(/\/+$/, "")
+  const res = await fetch(`${base}/api/v1/${subject.kind === "user" ? "users" : "teams"}/${encodeURIComponent(subject.id)}`, {
+    headers: { "x-stack-access-type": "server", "x-stack-project-id": project, "x-stack-secret-server-key": key },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (res.status !== 200) throw new Error(`sign-in record of ${subject.kind} ${subject.id}: HTTP ${res.status}`)
+  const body = (await res.json()) as { client_read_only_metadata?: Record<string, never> | null }
+  return planMirrorOf(body.client_read_only_metadata ?? null)
+}
+
+/** plan.json: the plan, and the billing audit of the same read (absent in a plan an earlier CLI wrote). */
+type PlanFile = Plan & { billing?: BillingAudit }
 
 const need = (v: string | undefined, what: string) => {
   if (v === undefined || v === "") throw new UsageError(`missing ${what}`)
@@ -55,11 +84,13 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
       "stack-project": { type: "string" },
       out: { type: "string" },
       "allow-production-read": { type: "boolean" },
+      "read-sign-in-record": { type: "boolean" },
       plan: { type: "string" },
       ledger: { type: "string" },
       only: { type: "string" },
       "dry-run": { type: "boolean" },
       fresh: { type: "boolean" },
+      "accept-billing-blockers": { type: "boolean" },
       platform: { type: "string" },
       "vm-api": { type: "string" },
       json: { type: "boolean" },
@@ -106,22 +137,62 @@ export const main = async (argv: string[], env: NodeJS.ProcessEnv = process.env)
         source = postgresSource(bunPostgresConnect(url), `postgres ${host} (read only)`)
       } else throw new UsageError(`unknown --source ${sourceKind}`)
       project ??= env["STACK_PROJECT_ID"]
-      const plan = buildPlan(
-        await source.read(subject),
-        need(project, "--stack-project (or STACK_PROJECT_ID)"),
-        source.label,
+      const rows = await source.read(subject)
+      const base = buildPlan(rows, need(project, "--stack-project (or STACK_PROJECT_ID)"), source.label)
+      // The billing audit rides in plan.json beside the entries: apply reads it and refuses a blocker.
+      // Classic's database copy of the sign-in record misses accounts it has not seen; --read-sign-in-record reads
+      // the record itself (one GET, read only) so the audit knows the plan NEXT will answer.
+      const billing = auditBilling(
+        rows,
+        values["read-sign-in-record"] ? await signInMirror(subject, need(project, "--stack-project"), env) : undefined,
       )
+      const plan: PlanFile = { ...base, billing }
       const out = values.out ?? "."
       mkdirSync(out, { recursive: true })
       writeFileSync(join(out, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`)
-      writeFileSync(join(out, "plan.md"), renderPlanMarkdown(plan))
-      process.stdout.write(renderPlanText(plan))
+      writeFileSync(join(out, "plan.md"), `${renderPlanMarkdown(base)}\n\`\`\`\n${renderBillingText(billing)}\`\`\`\n`)
+      process.stdout.write(renderPlanText(base))
+      process.stdout.write(renderBillingText(billing))
       log(`wrote ${join(out, "plan.json")} and ${join(out, "plan.md")}`)
       return 0
     }
+    case "cohort": {
+      const sourceKind = values.source ?? (values.fixture ? "fixture" : "postgres")
+      let project = values["stack-project"]
+      let report
+      if (sourceKind === "fixture") {
+        const file = need(values.fixture ?? positionals[0], "fixture FILE (--source fixture FILE)")
+        const fixture = readFixture(file)
+        project ??= fixture.stack_project_id ?? env["STACK_PROJECT_ID"]
+        report = await buildCohortReport(fixture, need(project, "--stack-project (or STACK_PROJECT_ID)"), `fixture ${file}`)
+      } else if (sourceKind === "postgres") {
+        const url = need(env["CLASSIC_DATABASE_URL"], "CLASSIC_DATABASE_URL")
+        project = need(project ?? env["STACK_PROJECT_ID"], "--stack-project (or STACK_PROJECT_ID)")
+        const { host, via } = checkClassicHost(url, env["CLASSIC_DB_HOST_ALLOW"], values["allow-production-read"] ?? false)
+        if (via === "allow-production-read") log(`reading classic at ${host} under --allow-production-read (READ ONLY, counts only)`)
+        // One READ ONLY transaction for the whole cohort: one consistent picture, and nothing can write.
+        const { fixture, open_grants } = await withReadOnlyTransaction(await bunPostgresConnect(url)(), readCohort, 120_000)
+        // The report names no host: it is counts only, and it may be pasted into a review.
+        report = await buildCohortReport(fixture, project, "classic postgres (read only)", open_grants)
+      } else throw new UsageError(`unknown --source ${sourceKind}`)
+      if (values.out !== undefined) {
+        mkdirSync(values.out, { recursive: true })
+        writeFileSync(join(values.out, "cohort.json"), `${JSON.stringify(report, null, 2)}\n`)
+        writeFileSync(join(values.out, "cohort.txt"), renderCohortText(report))
+      }
+      if (values.json) printJson(report)
+      else process.stdout.write(renderCohortText(report))
+      return cohortCovered(report) ? 0 : 1
+    }
     case "apply": {
-      const plan = JSON.parse(readFileSync(need(values.plan, "--plan"), "utf8")) as Plan
+      const plan = JSON.parse(readFileSync(need(values.plan, "--plan"), "utf8")) as PlanFile
       const dryRun = values["dry-run"] ?? false
+      const blockers = plan.billing ? billingBlockers(plan.billing) : []
+      for (const b of blockers) log(`billing blocker ${b.code}: ${b.detail}`)
+      if (blockers.length > 0 && !dryRun && !(values["accept-billing-blockers"] ?? false))
+        throw new Error(
+          `the plan has ${blockers.length} billing blocker(s); resolve them and re-plan, or pass --accept-billing-blockers`,
+        )
       const ledger = new Ledger(dryRun && !values.ledger ? "/dev/null" : need(values.ledger, "--ledger"))
       const offline: PlatformImports = {
         importMachine: () => Promise.reject(new Error("dry run")),
