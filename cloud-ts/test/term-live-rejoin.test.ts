@@ -60,8 +60,11 @@ function socket() {
   const pid = async (termId: string, mark: string) => {
     await until(() => app.control.termOwner(termId));
     await until(() => text(termId).length > 0 || undefined, 15_000).catch(() => undefined);
-    live.send({ op: "term.input", termId, data: b64(`echo ${mark}-$$-end\n`) });
-    return Number(await until(() => text(termId).match(new RegExp(`${mark}-(\\d+)-end`))?.[1]));
+    // Asked again until it answers: a shell throws away what was typed before it had set up its terminal.
+    const ask = () => live.send({ op: "term.input", termId, data: b64(`echo ${mark}-$$-end\n`) });
+    ask();
+    const again = setInterval(ask, 1_000);
+    return Number(await until(() => text(termId).match(new RegExp(`${mark}-(\\d+)-end`))?.[1]).finally(() => clearInterval(again)));
   };
   return { live, got, text, pid };
 }

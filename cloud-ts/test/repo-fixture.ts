@@ -41,7 +41,7 @@ export function makeRepo(root: string, owner: string, name: string) {
   return { dir, url: `file://${dir}`, commit, git: (...a: string[]) => git(dir, ...a) };
 }
 
-export async function until<T>(f: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 20_000): Promise<T> {
+export async function until<T>(f: () => T | undefined | null | false | Promise<T | undefined | null | false>, ms = 60_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await f();

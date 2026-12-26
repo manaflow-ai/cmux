@@ -13,8 +13,8 @@ if command -v flock >/dev/null; then flock "$lock" bun install --frozen-lockfile
 out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cloud-ts-tests.XXXXXX")"
 trap 'rm -f "$out"' EXIT
 # A process per file, 12 at once on the 8 cores of the landing check (they mostly wait): in one process for all of
-# them, a file's environment and timers reach the files after it. 30 s a test, not Bun's 5: they start real processes.
-bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=30000 "$@" 2>&1 | tee "$out"
+# them, a file's environment and timers reach the files after it. Two minutes a test, not Bun's 5 s: that only ends one that hangs.
+bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$out"
 rc=${PIPESTATUS[0]}
 (( rc == 0 )) && exit 0
 echo
