@@ -19,8 +19,8 @@ final class ClassicCloudMachineRow: NSView {
             var isOpen = false
         }
         let id, name: String
-        let state: ClassicCloudMachineSession.State
-        let workspaces: [Workspace]
+        var state: ClassicCloudMachineSession.State
+        var workspaces: [Workspace]
         var details = ClassicCloudMachineDetails()
         var limits = ClassicCloudLimits()
         var isPinned = false
