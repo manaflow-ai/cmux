@@ -21,6 +21,8 @@ struct WindowTitleLifecycleTests {
         tree.personal = personal
         let fixture = try await SidebarMultiViewWindowTests.Fixture(keys: ["k0", "k1"], tree: tree, capabilities: Self.spaces)
         defer { fixture.close() }
+        // The app registers its pages as it binds its actions: without it there is no stats page to show.
+        AppActions.bind(fixture.services)
 
         let store = fixture.services.machines.local.store
         try await Self.until(fixture, title: "Personal — k0")
