@@ -365,7 +365,7 @@ struct NewTabHoldCloseKeyTests {
             let gestures = page.model.transport.gestures
             // One more Return, as the HID system sends the person's (source pid 0): the page's gesture record takes
             // such a key in each build, and the replay of the hold gives it to the page that gets the key.
-            let source = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+            let source = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)?.withoutHeldKeys())
             source.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
             let personsReturn = try #require(NSEvent(cgEvent: source))
             try #require(held.services.keyRouter.interceptKeyDown(personsReturn, in: held.window) && held.input.isHolding(in: held.window), "the hold did not take the person's Return: \(held.input.log)")

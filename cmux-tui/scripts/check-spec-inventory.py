@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -169,6 +170,36 @@ def command_names() -> set[str]:
     return {camel_to_kebab(variant) for variant in variants}
 
 
+_RUST_BODY_SCAN_RE = re.compile(
+    r"(?P<raw>(?:br|cr|r)#*\")"
+    r"|(?P<str>\"(?:\\[\s\S]?|[^\"\\])*(?:\"|$))"
+    r"|(?P<brace>[{}])"
+)
+
+
+def _iter_rs_files(root: Path, *, skip_tests_dir: bool = False) -> list[Path]:
+    found: list[Path] = []
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if skip_tests_dir and entry.name == "tests":
+                                continue
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".rs") and entry.is_file(follow_symlinks=False):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort()
+    return found
+
+
 def rust_function_body(source: str, name: str) -> str:
     match = re.search(
         rf"\bfn\s+{re.escape(name)}(?:\s*<[^>]*>)?\s*\([^)]*\)[^{{]*\{{",
@@ -178,31 +209,31 @@ def rust_function_body(source: str, name: str) -> str:
         fail(f"cannot find Rust function {name}")
     start = match.end()
     depth = 1
-    index = start
-    while index < len(source):
-        raw_end = rust_raw_string_end(source, index)
-        if raw_end is not None:
-            index = raw_end
-            continue
-        if source[index] == '"':
-            index += 1
-            while index < len(source):
-                if source[index] == "\\":
-                    index += 2
-                elif source[index] == '"':
-                    index += 1
-                    break
-                else:
-                    index += 1
-            continue
-        char = source[index]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start:index]
-        index += 1
+    pos = start
+    scan = _RUST_BODY_SCAN_RE.search
+    while True:
+        hit = scan(source, pos)
+        if hit is None:
+            break
+        kind = hit.lastgroup
+        if kind == "brace":
+            if hit.group() == "{":
+                depth += 1
+            else:
+                depth -= 1
+                if depth == 0:
+                    return source[start : hit.start()]
+            pos = hit.end()
+        elif kind == "raw":
+            token = hit.group()
+            hashes = len(token) - (3 if token[0] != "r" else 2)
+            terminator = '"' + ("#" * hashes)
+            closing = source.find(terminator, hit.end())
+            if closing < 0:
+                break
+            pos = closing + len(terminator)
+        else:
+            pos = hit.end()
     fail(f"unterminated Rust function {name}")
     return ""
 
@@ -340,59 +371,101 @@ RUST_CHARACTER_LITERAL_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_
 # the spec inventory read the same server sources about 5,000 times, so its checker tests took about
 # 2 minutes of every spec checks job (job 141534511100, 2026-11-29: 34 tests in 122.9 s).
 RUST_COMMENT_SCAN_RE = re.compile(r"""[rbc'"/]""")
+_RUST_COMMENT_OPENER_RE = re.compile(
+    r"(?P<line>//[^\n]*)"
+    r"|(?P<block>/\*)"
+    r"|(?P<raw>(?:br|cr|r)#*\")"
+    r"|(?P<str>\"(?:\\[\s\S]?|[^\"\\])*(?:\"|$))"
+    r"|(?P<chr>'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])')"
+)
+_BLOCK_COMMENT_EDGE_RE = re.compile(r"/\*|\*/")
+_NON_NEWLINE_RE = re.compile(r"[^\n]")
+_RUST_TOKEN_FLAT_RE = re.compile(
+    r'(?:br|cr|r)(?:"[^"]*(?:"|$)|#"[\s\S]*?(?:"#|$)|##"[\s\S]*?(?:"##|$))'
+    r'|"(?:\\[\s\S]?|[^"\\])*(?:"|$)'
+    r"|'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'"
+    r"|[A-Za-z_][A-Za-z0-9_]*"
+    r"|[{}()\[\],:;!.=#]"
+)
+_RUST_TOKEN_RE = re.compile(
+    r"(?P<raw>(?:br|cr|r)#*\")"
+    r"|(?P<other>"
+    r"\"(?:\\[\s\S]?|[^\"\\])*(?:\"|$)"
+    r"|'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'"
+    r"|[A-Za-z_][A-Za-z0-9_]*"
+    r"|[{}()\[\],:;!.=#]"
+    r")"
+)
+_RUST_LINE_COMMENT_SUB_RE = re.compile(
+    r'(?:br|cr|r)(?:"[^"]*(?:"|$)|#"[\s\S]*?(?:"#|$)|##"[\s\S]*?(?:"##|$))'
+    r'|"(?:\\[\s\S]?|[^"\\])*(?:"|$)'
+    r"|'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'"
+    r"|(?P<line>//[^\n]*)"
+)
+_PLAIN_JSON_STR_RE = re.compile(r'^"[^"\\\x00-\x1f]*"$')
+_RUST_RAW_STR_FULL_RE = re.compile(r'(?:br|cr|r)(#*)"(.*)"\1', re.DOTALL)
+_WIRE_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
+_SERIALIZED_EVENT_RE = re.compile(r'\bevent\s*:\s*"([a-z]+(?:-[a-z]+)*)"')
+_ESCAPED_EVENT_RE = re.compile(r'\\"event\\":\\"([a-z]+(?:-[a-z]+)*)\\"')
+_CFG_TEST_FAST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+
+
+def _blank_line_comment(match: re.Match[str]) -> str:
+    if match.lastgroup == "line":
+        return " " * (match.end() - match.start())
+    return match.group()
 
 
 @functools.lru_cache(maxsize=None)
 def strip_rust_comments(source: str) -> str:
-    output = list(source)
-    index = 0
-    while index < len(source):
-        raw_end = rust_raw_string_end(source, index)
-        if raw_end is not None:
-            index = raw_end
-            continue
-        character = RUST_CHARACTER_LITERAL_RE.match(source, index) if source[index] == "'" else None
-        if character:
-            index = character.end()
-            continue
-        if source[index] == '"':
-            index += 1
-            while index < len(source):
-                if source[index] == "\\":
-                    index += 2
-                elif source[index] == '"':
-                    index += 1
-                    break
-                else:
-                    index += 1
-            continue
-        if source.startswith("//", index):
-            end = source.find("\n", index)
-            end = len(source) if end < 0 else end
-            for offset in range(index, end):
-                output[offset] = " "
-            index = end
-            continue
-        if source.startswith("/*", index):
+    if "//" not in source and "/*" not in source:
+        return source
+    if "/*" not in source and "r###" not in source:
+        return _RUST_LINE_COMMENT_SUB_RE.sub(_blank_line_comment, source)
+    pieces: list[str] = []
+    last = 0
+    pos = 0
+    scan = _RUST_COMMENT_OPENER_RE.search
+    edge_scan = _BLOCK_COMMENT_EDGE_RE.search
+    while True:
+        hit = scan(source, pos)
+        if hit is None:
+            break
+        kind = hit.lastgroup
+        if kind == "line":
+            start, end = hit.span()
+            if start > last:
+                pieces.append(source[last:start])
+            pieces.append(" " * (end - start))
+            last = pos = end
+        elif kind == "block":
+            start = hit.start()
             depth = 1
-            end = index + 2
-            while end < len(source) and depth:
-                if source.startswith("/*", end):
-                    depth += 1
-                    end += 2
-                elif source.startswith("*/", end):
-                    depth -= 1
-                    end += 2
-                else:
-                    end += 1
-            for offset in range(index, end):
-                if output[offset] != "\n":
-                    output[offset] = " "
-            index = end
-            continue
-        following = RUST_COMMENT_SCAN_RE.search(source, index + 1)
-        index = following.start() if following else len(source)
-    return "".join(output)
+            cur = hit.end()
+            while depth:
+                edge = edge_scan(source, cur)
+                if edge is None:
+                    cur = len(source)
+                    break
+                depth += 1 if edge.group() == "/*" else -1
+                cur = edge.end()
+            if start > last:
+                pieces.append(source[last:start])
+            pieces.append(_NON_NEWLINE_RE.sub(" ", source[start:cur]))
+            last = pos = cur
+        elif kind == "raw":
+            token = hit.group()
+            hashes = len(token) - (3 if token[0] != "r" else 2)
+            terminator = '"' + ("#" * hashes)
+            closing = source.find(terminator, hit.end())
+            pos = len(source) if closing < 0 else closing + len(terminator)
+        else:
+            pos = hit.end()
+    if last == 0:
+        return source
+    if last < len(source):
+        pieces.append(source[last:])
+    return "".join(pieces)
 
 
 def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
@@ -402,83 +475,94 @@ def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
 
 @functools.lru_cache(maxsize=None)
 def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
+    if "r###" not in source:
+        return tuple((m.group(), m.start(), m.end()) for m in _RUST_TOKEN_FLAT_RE.finditer(source))
     tokens: list[tuple[str, int, int]] = []
-    identifier_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-    index = 0
-    while index < len(source):
-        if source[index].isspace():
-            index += 1
-            continue
-        raw_end = rust_raw_string_end(source, index)
-        if raw_end is not None:
-            tokens.append((source[index:raw_end], index, raw_end))
-            index = raw_end
-            continue
-        if source[index] == '"':
-            end = index + 1
-            while end < len(source):
-                if source[end] == "\\":
-                    end += 2
-                elif source[end] == '"':
-                    end += 1
-                    break
-                else:
-                    end += 1
-            tokens.append((source[index:end], index, end))
-            index = end
-            continue
-        character = RUST_CHARACTER_LITERAL_RE.match(source, index) if source[index] == "'" else None
-        if character:
-            tokens.append((character.group(0), index, character.end()))
-            index = character.end()
-            continue
-        # Use the regex position argument. Slicing ``source[index:]`` copies
-        # the remaining source on every byte and makes tokenization quadratic
-        # for the 800KB server source.
-        identifier = identifier_re.match(source, index)
-        if identifier:
-            token = identifier.group(0)
-            tokens.append((token, index, index + len(token)))
-            index += len(token)
-            continue
-        if source[index] in "{}()[],:;!.=#":
-            tokens.append((source[index], index, index + 1))
-        index += 1
+    append = tokens.append
+    scan = _RUST_TOKEN_RE.search
+    pos = 0
+    source_len = len(source)
+    while True:
+        hit = scan(source, pos)
+        if hit is None:
+            break
+        if hit.lastgroup == "raw":
+            start = hit.start()
+            token = hit.group()
+            hashes = len(token) - (3 if token[0] != "r" else 2)
+            terminator = '"' + ("#" * hashes)
+            closing = source.find(terminator, hit.end())
+            end = source_len if closing < 0 else closing + len(terminator)
+            append((source[start:end], start, end))
+            pos = end
+        else:
+            start, end = hit.span()
+            append((hit.group(), start, end))
+            pos = end
     return tuple(tokens)
+
+
+@functools.lru_cache(maxsize=None)
+def _rust_tokens_tuple(source: str) -> tuple[str, ...]:
+    if "r###" not in source:
+        return tuple(_RUST_TOKEN_FLAT_RE.findall(source))
+    return tuple(token for token, _, _ in _rust_token_spans(source))
 
 
 def rust_tokens(source: str) -> list[str]:
     """Tokenize the Rust subset needed to inspect JSON event construction."""
-    return [token for token, _, _ in rust_token_spans(source)]
+    return list(_rust_tokens_tuple(source))
+
+
+@functools.lru_cache(maxsize=None)
+def _rust_string_constants_for_source(cleaned_source: str) -> dict[str, str]:
+    return rust_string_constants(_rust_tokens_tuple(cleaned_source))
 
 
 @functools.lru_cache(maxsize=None)
 def strip_rust_test_modules(source: str) -> str:
     """Blank cfg(test) modules, retaining production code on either side."""
-    spans = rust_token_spans(strip_rust_comments(source))
+    if "cfg" not in source or "test" not in source or "mod" not in source:
+        return source
+    cleaned = strip_rust_comments(source)
+    if _CFG_TEST_FAST_RE.search(cleaned) is None:
+        return source
+    spans = _rust_token_spans(cleaned)
     tokens = [token for token, _, _ in spans]
-    output = list(source)
-    marker = ["#", "[", "cfg", "(", "test", ")", "]"]
-    index = 0
-    while index < len(tokens):
-        if tokens[index:index + len(marker)] != marker:
-            index += 1
+    n_tokens = len(tokens)
+    blank_ranges: list[tuple[int, int]] = []
+    search_from = 2
+    while search_from < n_tokens - 4:
+        try:
+            cfg_pos = tokens.index("cfg", search_from)
+        except ValueError:
+            break
+        index = cfg_pos - 2
+        if (
+            tokens[index] != "#"
+            or tokens[index + 1] != "["
+            or tokens[cfg_pos + 1] != "("
+            or tokens[cfg_pos + 2] != "test"
+            or tokens[cfg_pos + 3] != ")"
+            or tokens[cfg_pos + 4] != "]"
+        ):
+            search_from = cfg_pos + 1
             continue
-        item = index + len(marker)
+        item = index + 7
         # More attributes and visibility may occur between cfg(test) and mod.
-        while tokens[item:item + 2] == ["#", "["]:
+        while item + 1 < n_tokens and tokens[item] == "#" and tokens[item + 1] == "[":
             end = matching_token(tokens, item + 1)
             if end is None:
                 break
             item = end + 1
-        if tokens[item:item + 1] == ["pub"]:
+        if item < n_tokens and tokens[item] == "pub":
             item += 1
-            if tokens[item:item + 1] == ["("]:
+            if item < n_tokens and tokens[item] == "(":
                 end = matching_token(tokens, item)
                 if end is not None:
                     item = end + 1
-        if tokens[item:item + 1] != ["mod"] or item + 2 >= len(tokens):
-            index += len(marker)
+        if item >= n_tokens or tokens[item] != "mod" or item + 2 >= n_tokens:
+            search_from = index + 9
             continue
         opening = item + 2
         if tokens[opening] == ";":
@@ -488,24 +572,40 @@ def strip_rust_test_modules(source: str) -> str:
         else:
             closing = None
         if closing is None:
-            index += len(marker)
+            search_from = index + 9
             continue
-        for offset in range(spans[index][1], spans[closing][2]):
-            if output[offset] != "\n":
-                output[offset] = " "
-        index = closing + 1
-    return "".join(output)
+        blank_ranges.append((spans[index][1], spans[closing][2]))
+        search_from = closing + 3
+    if not blank_ranges:
+        return source
+    pieces: list[str] = []
+    last = 0
+    for start, end in blank_ranges:
+        if start > last:
+            pieces.append(source[last:start])
+        pieces.append(_NON_NEWLINE_RE.sub(" ", source[start:end]))
+        last = end
+    if last < len(source):
+        pieces.append(source[last:])
+    return "".join(pieces)
 
 
 def rust_string_value(token: str) -> str | None:
-    if token.startswith('"'):
+    if not token:
+        return None
+    first = token[0]
+    if first == '"':
+        if _PLAIN_JSON_STR_RE.match(token):
+            return token[1:-1]
         try:
             value = json.loads(token)
         except json.JSONDecodeError:
             return None
         return value if isinstance(value, str) else None
-    raw = re.fullmatch(r"(?:br|cr|r)(#*)\"(.*)\"\1", token, re.DOTALL)
-    return raw.group(2) if raw else None
+    if first in "rbc" and '"' in token:
+        raw = _RUST_RAW_STR_FULL_RE.fullmatch(token)
+        return raw.group(2) if raw else None
+    return None
 
 
 def matching_token(tokens: list[str], start: int) -> int | None:
@@ -562,11 +662,18 @@ def split_rust_arguments(tokens: list[str]) -> list[list[str]]:
     return arguments
 
 
-def rust_string_constants(tokens: list[str]) -> dict[str, str]:
+def rust_string_constants(tokens: list[str] | tuple[str, ...]) -> dict[str, str]:
     constants: dict[str, str] = {}
-    for index, token in enumerate(tokens):
-        if token != "const" or index + 1 >= len(tokens):
-            continue
+    n_tokens = len(tokens)
+    pos = 0
+    while pos < n_tokens - 1:
+        try:
+            index = tokens.index("const", pos)
+        except ValueError:
+            break
+        pos = index + 1
+        if index + 1 >= n_tokens:
+            break
         name = tokens[index + 1]
         try:
             equals = tokens.index("=", index + 2)
@@ -583,26 +690,35 @@ def rust_string_constants(tokens: list[str]) -> dict[str, str]:
 
 def wire_names_from_tokens(tokens: list[str], constants: dict[str, str]) -> set[str]:
     names: set[str] = set()
+    fullmatch = _WIRE_NAME_RE.fullmatch
     for token in tokens:
         value = rust_string_value(token)
         if value is None:
             value = constants.get(token)
-        if value is not None and re.fullmatch(r"[a-z][a-z0-9-]*", value):
+        if value is not None and fullmatch(value):
             names.add(value)
     return names
 
 
-def json_macro_event_names(tokens: list[str], constants: dict[str, str]) -> set[str]:
+def json_macro_event_names(tokens: list[str] | tuple[str, ...], constants: dict[str, str]) -> set[str]:
     names: set[str] = set()
-    for index in range(len(tokens) - 2):
-        if tokens[index : index + 2] != ["json", "!"]:
+    limit = len(tokens) - 2
+    pos = 0
+    while pos < limit:
+        try:
+            index = tokens.index("json", pos)
+        except ValueError:
+            break
+        pos = index + 1
+        if index >= limit or tokens[index + 1] != "!":
             continue
         close = matching_token(tokens, index + 2)
         if close is None:
             continue
         body = tokens[index + 3 : close]
-        for key_index in range(len(body) - 2):
-            if rust_string_value(body[key_index]) != "event" or body[key_index + 1] != ":":
+        body_len = len(body) - 2
+        for key_index in range(body_len):
+            if body[key_index + 1] != ":" or rust_string_value(body[key_index]) != "event":
                 continue
             names.update(
                 wire_names_from_tokens(
@@ -613,10 +729,17 @@ def json_macro_event_names(tokens: list[str], constants: dict[str, str]) -> set[
     return names
 
 
-def inserted_event_names(tokens: list[str], constants: dict[str, str]) -> set[str]:
+def inserted_event_names(tokens: list[str] | tuple[str, ...], constants: dict[str, str]) -> set[str]:
     names: set[str] = set()
-    for index, token in enumerate(tokens[:-1]):
-        if token != "insert" or tokens[index + 1] != "(":
+    limit = len(tokens) - 1
+    pos = 0
+    while pos < limit:
+        try:
+            index = tokens.index("insert", pos)
+        except ValueError:
+            break
+        pos = index + 1
+        if index >= limit or tokens[index + 1] != "(":
             continue
         close = matching_token(tokens, index + 1)
         if close is None:
@@ -633,13 +756,21 @@ def inserted_event_names(tokens: list[str], constants: dict[str, str]) -> set[st
     return names
 
 
-def assigned_event_names(tokens: list[str], constants: dict[str, str]) -> set[str]:
+def assigned_event_names(tokens: list[str] | tuple[str, ...], constants: dict[str, str]) -> set[str]:
     names: set[str] = set()
-    for index in range(len(tokens) - 3):
+    limit = len(tokens) - 3
+    pos = 0
+    while pos < limit:
+        try:
+            index = tokens.index("[", pos)
+        except ValueError:
+            break
+        pos = index + 1
         if (
-            tokens[index] == "["
+            index < limit
+            and tokens[index + 2] == "]"
+            and tokens[index + 3] == "="
             and rust_string_value(tokens[index + 1]) == "event"
-            and tokens[index + 2 : index + 4] == ["]", "="]
         ):
             names.update(
                 wire_names_from_tokens(
@@ -652,11 +783,10 @@ def assigned_event_names(tokens: list[str], constants: dict[str, str]) -> set[st
 
 def serialized_literal_event_names(source: str) -> set[str]:
     """Find event discriminants in struct serializers and manual JSON writers."""
-
-    names = set(re.findall(r'\bevent\s*:\s*"([a-z]+(?:-[a-z]+)*)"', source))
-    names.update(
-        re.findall(r'\\"event\\":\\"([a-z]+(?:-[a-z]+)*)\\"', source)
-    )
+    if "event" not in source:
+        return set()
+    names = set(_SERIALIZED_EVENT_RE.findall(source))
+    names.update(_ESCAPED_EVENT_RE.findall(source))
     return names
 
 
@@ -727,13 +857,13 @@ def server_module_sources() -> list[str]:
             sources.append(strip_rust_test_modules(module.read_text()))
         directory = module.with_suffix("")
         if directory.is_dir():
-            for path in sorted(directory.rglob("*.rs")):
+            for path in _iter_rs_files(directory, skip_tests_dir=True):
                 if not path.name.endswith("_tests.rs") and "tests" not in path.parts:
                     sources.append(strip_rust_test_modules(path.read_text()))
     root = TUI / "crates/cmux-tui-core/src/server"
     if not root.is_dir():
         return sources
-    for path in sorted(root.rglob("*.rs")):
+    for path in _iter_rs_files(root, skip_tests_dir=True):
         parts = path.relative_to(root).parts
         if (
             path.name.endswith("_tests.rs")
@@ -795,7 +925,7 @@ def event_names() -> set[str]:
 
     # TreeDeltaKind may live in mux.rs or in any module under src/mux/.
     mux_root = TUI / "crates/cmux-tui-core/src"
-    mux_sources = [mux_root / "mux.rs", *sorted((mux_root / "mux").rglob("*.rs"))]
+    mux_sources = [mux_root / "mux.rs", *(_iter_rs_files(mux_root / "mux") if (mux_root / "mux").is_dir() else ())]
     mux = strip_rust_comments("\n".join(strip_rust_test_modules(path.read_text()) for path in mux_sources if path.exists()))
     delta_impl = mux.split("impl TreeDeltaKind", 1)
     if len(delta_impl) != 2:
@@ -806,9 +936,10 @@ def event_names() -> set[str]:
 
 
 def function_event_names(source: str, name: str) -> set[str]:
-    body = rust_function_body(strip_rust_comments(source), name)
-    tokens = rust_tokens(body)
-    constants = rust_string_constants(rust_tokens(strip_rust_comments(source)))
+    cleaned = strip_rust_comments(source)
+    body = rust_function_body(cleaned, name)
+    tokens = _rust_tokens_tuple(body)
+    constants = _rust_string_constants_for_source(cleaned)
     names = json_macro_event_names(tokens, constants)
     names.update(inserted_event_names(tokens, constants))
     names.update(assigned_event_names(tokens, constants))
@@ -825,9 +956,10 @@ def first_function_event_names(source: str, *names: str) -> set[str]:
 
 
 def runtime_event_stream_hints() -> dict[str, set[str]]:
-    server = strip_rust_test_modules((TUI / "crates/cmux-tui-core/src/server.rs").read_text())
+    parts = [strip_rust_comments(strip_rust_test_modules((TUI / "crates/cmux-tui-core/src/server.rs").read_text()))]
     for module_source in server_module_sources():
-        server += "\n" + module_source
+        parts.append(strip_rust_comments(module_source))
+    server = "\n".join(parts)
     hints: dict[str, set[str]] = {}
 
     def add(names: set[str], stream: str) -> None:
@@ -875,8 +1007,9 @@ def runtime_event_stream_hints() -> dict[str, set[str]]:
     return hints
 
 
-def event_streams() -> dict[str, set[str]]:
-    runtime_events = event_names()
+def event_streams(runtime_events: set[str] | None = None) -> dict[str, set[str]]:
+    if runtime_events is None:
+        runtime_events = event_names()
     sdk_events = load_sdk_catalog().get("events")
     if not isinstance(sdk_events, dict):
         fail("raw SDK catalog events must be an object")
@@ -1409,7 +1542,7 @@ def validate_events(inventory: dict) -> set[str]:
     events = inventory["events"]
     inventory_events = unique([event["name"] for event in events], "event")
     runtime_events = event_names()
-    policy_streams = event_streams()
+    policy_streams = event_streams(runtime_events)
     inventory_streams = {
         event["name"]: set(event["streams"])
         for event in events

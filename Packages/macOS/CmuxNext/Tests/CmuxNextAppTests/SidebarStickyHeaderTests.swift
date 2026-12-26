@@ -158,7 +158,7 @@ struct SidebarStickyHeaderTests {
     }
 
     @Test func aDropOnTheStuckHeaderLandsOnTheHeaderNotTheRowUnderIt() throws {
-        let bench = SidebarScrollBench(count: 300, shape: .oneGroup)
+        let bench = Self.sticky(SidebarScrollBench(count: 300, shape: .oneGroup))
         defer { bench.close() }
         _ = bench.frame(to: 2_000)
         let (view, header) = try Self.header(bench)
@@ -183,7 +183,7 @@ struct SidebarStickyHeaderTests {
     }
 
     @Test func rowsUnderTheStuckHeaderLeaveVoiceOverAndTheKeyLoopWhileCovered() throws {
-        let bench = SidebarScrollBench(count: 300, shape: .oneGroup)
+        let bench = Self.sticky(SidebarScrollBench(count: 300, shape: .oneGroup))
         defer { bench.close() }
         _ = bench.frame(to: 2_000)
         let (view, header) = try Self.header(bench)

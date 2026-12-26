@@ -1,4 +1,5 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
+public import CmuxNextCompat
 public import CmuxNextDaemon
 
 /// The engine a new browser tab gets, and why.

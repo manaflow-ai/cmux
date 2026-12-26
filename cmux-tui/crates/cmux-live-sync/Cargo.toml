@@ -32,11 +32,20 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Two names swapped in one step, and a rename that only takes a free name (`names`).
+# And whether the process a temporary file names still runs.
+rustix = { version = "1", features = ["fs", "process"] }
+
 [dev-dependencies]
 tempfile = "3"
 
 [[test]]
 name = "live"
+required-features = ["watch"]
+
+[[test]]
+name = "round_races"
 required-features = ["watch"]
 
 [[example]]

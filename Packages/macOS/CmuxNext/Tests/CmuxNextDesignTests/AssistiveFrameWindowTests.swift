@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// cmux#87856, 2026-12-23: once an assistive app has turned on `AXEnhancedUserInterface` (cua-driver does), AppKit
 /// animates a size or place set on a window for about 0.1 s while it already reports the new frame. Peekaboo, run right
 /// after a resize, read the window's bounds before and after its look, found them changing and refused 4 of 10 clicks.
 /// The cmux window (``AssistiveFrameWindow``) takes such a set at once; a plain window shows the animation is AppKit's.
-@MainActor @Suite(.serialized) struct AssistiveFrameWindowTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct AssistiveFrameWindowTests {
     private static let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
     private static let content = CGRect(x: 200, y: 200, width: 600, height: 400)
 

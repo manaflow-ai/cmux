@@ -11,8 +11,8 @@ name: cmux-next base linux
 #
 # It reports and holds nothing: no pull request waits on it and no status is posted on one. A red run names
 # the merges since the last green tip and their authors in its summary; it starts no bisect and opens no
-# revert. Up to ten runs at a time per branch (ten run-number lanes); pushes that land while they run collapse into one
-# pending run per lane on the newest tip, and base-coalesce starts at most one per 20-minute window.
+# revert. At most two runs at a time per branch (two run-number lanes); pushes that land while they run collapse into
+# one pending run per lane on the newest tip, and base-coalesce starts at most one per 20-minute window.
 #
 # Each run routes the steps by the paths changed since the last green run, so a red step runs again on
 # every tip until the base is green, and a run after a green one costs only the steps the new commits
@@ -46,16 +46,15 @@ env:
 # a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
 # the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
 # tests/test_ci_push_runs_coalesce.py.
-# Ten lanes, by the run number's last digit (2026-12-13; two lanes from 2026-12-12): a run on a red base takes 62 to 87
-# min. With one group a verdict landed once per run (runs 48991046578, 48998441955, 49005353888 ended 16:38, 17:43,
-# 18:50Z; 55 push runs between them were replaced while pending); with two lanes and a 30-minute window, verdicts on
-# 2026-12-13 10:21-16:49Z came 19 to 56 min apart (mean 39), since both lanes were busy whenever a run outlasted two
-# windows. Now the coalesce job's 20-minute window starts one run per window (a lane's run in a taken window skips its
-# legs in seconds) and a lane is free at every window (10 x 20 min > the slowest run), so a verdict lands about every
-# 20 min and within 30. Each lane keeps one pending run that a newer push of its lane replaces (RFD 0045). The legs'
-# groups carry the lane too. tests/test_ci_base_verdict_cadence.py.
+# Two lanes, by the run number's parity (2026-12-26; ten from 2026-12-13). A red base runs every step, so a run holds
+# its machines for 83 min (median) and 110 at most, and with ten lanes a new run started every 20 min on a newer tip
+# while four older ones were still at work. On 107 runs of 12-25, replayed with the same pushes: two at a time take
+# about half the machine time, and the first verdict at or after a push comes 106 min later (median; 96 with ten lanes)
+# and 133 at the 90th percentile (111). One at a time would take a quarter, but one hung leg would then stop every
+# verdict. A started run always finishes; a waiting one is replaced by the next push of its lane, so what waits is at
+# most a few pushes behind the tip. The legs' groups carry the lane too. tests/test_ci_base_verdict_cadence.py.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-base-linux-run-push-{0}-lane-{1}', github.ref, (endsWith(format('{0}', github.run_number), '1') && '1' || endsWith(format('{0}', github.run_number), '2') && '2' || endsWith(format('{0}', github.run_number), '3') && '3' || endsWith(format('{0}', github.run_number), '4') && '4' || endsWith(format('{0}', github.run_number), '5') && '5' || endsWith(format('{0}', github.run_number), '6') && '6' || endsWith(format('{0}', github.run_number), '7') && '7' || endsWith(format('{0}', github.run_number), '8') && '8' || endsWith(format('{0}', github.run_number), '9') && '9' || '0')) || format('cmux-next-base-linux-run-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-base-linux-run-push-{0}-lane-{1}', github.ref, ((endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '3') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '7') || endsWith(format('{0}', github.run_number), '9')) && '1' || '0')) || format('cmux-next-base-linux-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -120,7 +119,7 @@ jobs:
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
     # per run-number lane, as the workflow's group: one group for all lanes would queue the other lanes' legs.
     concurrency:
-      group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}-${{ (endsWith(format('{0}', github.run_number), '1') && '1' || endsWith(format('{0}', github.run_number), '2') && '2' || endsWith(format('{0}', github.run_number), '3') && '3' || endsWith(format('{0}', github.run_number), '4') && '4' || endsWith(format('{0}', github.run_number), '5') && '5' || endsWith(format('{0}', github.run_number), '6') && '6' || endsWith(format('{0}', github.run_number), '7') && '7' || endsWith(format('{0}', github.run_number), '8') && '8' || endsWith(format('{0}', github.run_number), '9') && '9' || '0') }}
+      group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}-${{ ((endsWith(format('{0}', github.run_number), '1') || endsWith(format('{0}', github.run_number), '3') || endsWith(format('{0}', github.run_number), '5') || endsWith(format('{0}', github.run_number), '7') || endsWith(format('{0}', github.run_number), '9')) && '1' || '0') }}
       cancel-in-progress: false
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -260,7 +259,7 @@ jobs:
           start="$(date +%s)"
           set +e
           export CI_ALONE_DEADLINE=$(( start + 55 * 60 ))
-          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
+          ci/run run --job "$TABLE_JOB" --tier push ${PATHS_FILE:+--paths-file "$PATHS_FILE"} 2>&1 | tee "$RUNNER_TEMP/linux-first.log"
           statuses=("${PIPESTATUS[@]}")
           first="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1
@@ -294,7 +293,7 @@ jobs:
           fi
           export CI_ALONE_DEADLINE=$(( start + 78 * 60 ))
           set +e
-          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
+          ci/run run --job "$TABLE_JOB" --tier push ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
           statuses=("${PIPESTATUS[@]}")
           second="${statuses[0]}"
           [[ "${statuses[1]}" -eq 0 ]] || exit 1
