@@ -38,6 +38,9 @@ struct Store {
     slow: &'static str,
     release: Arc<tokio::sync::Notify>,
     slowed: Arc<AtomicUsize>,
+    /// It refuses every tree.
+    refuses: bool,
+    refused: Arc<AtomicUsize>,
 }
 
 impl Store {
@@ -85,6 +88,9 @@ impl Store {
                     files.push((named(&head), body));
                     let version = version(&files);
                     ("200 OK", serde_json::json!({ "version": version }).to_string().into_bytes())
+                } else if self.refuses {
+                    self.refused.fetch_add(1, Ordering::SeqCst);
+                    ("403 Forbidden", br#"{"code":"memory.forbidden"}"#.to_vec())
                 } else if head.contains("/batch") {
                     ("404 Not Found", b"{}".to_vec())
                 } else if head.contains("/file/") {
@@ -296,6 +302,34 @@ async fn a_pause_cuts_a_download_and_it_comes_whole_after_body() {
     store.until("the machine is back", |_, watches| watches >= 1).await;
     assert_eq!(sync.notes(), there);
     assert_eq!(store.puts.load(Ordering::SeqCst), 0, "sent back what it got");
+    sync.stop().await;
+}
+
+/// A store that refuses this machine is asked again after 1 s, 2 s, 4 s and so on: not while the
+/// machine is about to pause, and no connection of the last ask stays open.
+#[test]
+fn a_refused_sync_asks_nothing_during_a_pause() {
+    crate::pause_quiet::tests::isolated(
+        module_path!(),
+        "a_refused_sync_asks_nothing_during_a_pause",
+        a_refused_sync_asks_nothing_during_a_pause_body,
+    );
+}
+
+async fn a_refused_sync_asks_nothing_during_a_pause_body() {
+    let store = Store { refuses: true, ..Store::default() };
+    let sync = Loop::over(&store, &[]).await;
+    let refused = || store.refused.load(Ordering::SeqCst);
+    store.until("the first ask", |_, _| refused() == 1).await;
+
+    crate::pause_quiet::enter();
+    store.until("the machine is about to pause", |open, _| open == 0).await;
+    // The next ask is due 1 s after the first.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!((refused(), store.open.load(Ordering::SeqCst)), (1, 0), "asked before the pause");
+
+    crate::pause_quiet::end_for_test();
+    store.until("the machine is back", |_, _| refused() == 2).await;
     sync.stop().await;
 }
 
