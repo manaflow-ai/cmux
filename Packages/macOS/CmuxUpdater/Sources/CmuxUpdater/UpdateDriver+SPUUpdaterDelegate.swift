@@ -138,9 +138,11 @@ extension UpdateDriver: @preconcurrency SPUUpdaterDelegate {
     func handleDidFinishUpdateCycle(_ updateCheck: SPUUpdateCheck, error: (any Error)?) {
         let errorText = error.map(formatErrorForLog) ?? "none"
         log.append("update cycle finished (check=\(updateCheck.rawValue), error=\(errorText))")
-        // Sparkle ends a check that found nothing with SUNoUpdateError (1001); any other error is a failed check.
+        // Sparkle ends a check that found nothing with SUNoUpdateError (1001), and one whose found update the
+        // person cancelled or put off with 4007 or 4008; any other error is a failed check.
         let nsError = error.map { $0 as NSError }
-        settleEditionChoice(checkFailed: nsError.map { !($0.domain == SUSparkleErrorDomain && $0.code == 1001) } ?? false)
+        let quietCodes = nextUpdateFoundThisCycle ? [1001, 4007, 4008] : [1001]
+        settleEditionChoice(checkFailed: nsError.map { !($0.domain == SUSparkleErrorDomain && quietCodes.contains($0.code)) } ?? false)
         eventDelegate?.updateDriverDidFinishCycle(updateCheck, error: error.map { $0 as NSError })
     }
 
