@@ -1,13 +1,16 @@
 // The chat's subagents as acpmux lists them (listedSubagents.ts), read while the Background tasks
-// panel is open: once on open, then again every few seconds while it stays open, since a subagent
-// that starts or ends far from the page's rows changes nothing the page sees. One read is a few
+// panel is open: once on open and when a turn starts or ends, and again every few seconds while the
+// chat works or a listed subagent runs, since a subagent that starts or ends far from the page's rows
+// changes nothing the page sees. A chat at rest is not asked again: nothing there can change, and on a
+// Cloud machine each read is a packet that wakes the machine its person or its idle pause put to
+// sleep, every 4 s for as long as the panel stayed open. One read is a few
 // kilobytes whatever the chat's size (acpmux bounds the ended ones), so a closed panel reads none
 // and an open one costs the same for a chat of ten subagents or four thousand.
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useState } from "react";
 import type { ListedSubagent, SubagentListing } from "./listedSubagents";
 
-/// How often an open panel reads the list again.
+/// How often an open panel reads the list again while something runs.
 export const LISTED_REFRESH_MS = 4000;
 
 export type ListedSubagents = {
@@ -24,6 +27,7 @@ export function useListedSubagents(
   read: (() => Promise<SubagentListing | undefined>) | undefined,
   open: boolean,
   sessionId: string | undefined,
+  working: boolean,
 ): ListedSubagents {
   const [state, setState] = useState<{ sessionId?: string; listed: ListedSubagents }>({ listed: NONE });
   useEffect(() => {
@@ -62,7 +66,9 @@ export function useListedSubagents(
         .then(settle, failed)
         .finally(() => {
           inFlight = false;
-          if (live && !isPageHidden()) timer = setTimeout(once, LISTED_REFRESH_MS);
+          // A failed first read is asked again: nothing says yet that the chat rests.
+          const rests = !working && last !== undefined && last.running.length === 0;
+          if (live && !rests && !isPageHidden()) timer = setTimeout(once, LISTED_REFRESH_MS);
         });
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
@@ -79,7 +85,7 @@ export function useListedSubagents(
       stopVisibility();
       clearPending();
     };
-  }, [read, open, sessionId]);
+  }, [read, open, sessionId, working]);
   return open && state.sessionId === sessionId ? state.listed : NONE;
 }
 

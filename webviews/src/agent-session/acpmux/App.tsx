@@ -4214,6 +4214,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     connected && clientEpoch > 0 ? listSubagents : undefined,
     backgroundOpen,
     shownSessionId,
+    snapshot.isWorking,
   );
   const backgroundList = useMemo(
     () =>
