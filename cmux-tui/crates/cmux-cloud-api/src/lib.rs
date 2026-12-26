@@ -101,9 +101,6 @@ pub mod machine_destroy;
 pub mod machine_fork;
 pub mod machine_io;
 pub mod machine_resume;
-mod machines_v3;
-#[cfg(test)]
-mod machines_v3_tests;
 pub mod me_flags;
 #[cfg(test)]
 mod me_flags_tests;
@@ -176,47 +173,29 @@ pub fn effective_cloud_backend(raw: Option<&str>, api: &str, call: &str) -> Opti
     effective_cloud_backend_with_gate(raw, api, call, allows_debug_cloud_backend_override())
 }
 
-/// The machine calls with a route on Cloud v3: a call joins this list with its route.
-const ON_CLOUD_V3: &[&str] = &[machines_v3::READ, machines_v3::CHANGE];
+/// The machine calls with a route on Cloud v3. None yet: a call joins this list with its route.
+const ON_CLOUD_V3: &[&str] = &[];
 
-/// The refusal of a machine call that would not reach Cloud v3 though a development build chose it:
-/// the call has no route there, or `api` is an address no backend is named to. Without it the call
-/// runs on the default backend and nobody is told. None for a build that chose no backend, and for
-/// a released build, which has no such choice.
-pub fn refused_on_cloud_v3(raw: Option<&str>, api: &str, call: &str) -> Option<Failure> {
-    refused_on_cloud_v3_with_gate(raw, api, call, allows_debug_cloud_backend_override())
+/// The refusal of a machine call that has no route on Cloud v3, for a development build that chose
+/// v3: without it the call runs on the default backend and nobody is told. None for a build that
+/// chose no backend, and for a released build, which has no such choice.
+pub fn refused_on_cloud_v3(raw: Option<&str>, call: &str) -> Option<Failure> {
+    refused_on_cloud_v3_with_gate(raw, call, allows_debug_cloud_backend_override())
 }
 
 fn refused_on_cloud_v3_with_gate(
     raw: Option<&str>,
-    api: &str,
     call: &str,
     allow_debug_override: bool,
 ) -> Option<Failure> {
     let chosen = allow_debug_override && parse_cloud_backend(raw) == Some("v3");
-    if !chosen || !is_cloud_vm_call(call) {
-        return None;
-    }
-    let (code, message) = if !ON_CLOUD_V3.contains(&call) {
-        (
-            "cloud.not_available",
-            format!("This is not available on Cloud v3 yet ({call}). Nothing was sent."),
+    (chosen && is_cloud_vm_call(call) && !ON_CLOUD_V3.contains(&call)).then(|| {
+        Failure::http(
+            501,
+            Some("cloud.not_available".to_owned()),
+            Some(format!("This is not available on Cloud v3 yet ({call}). Nothing was sent.")),
         )
-    } else if effective_cloud_backend_with_gate(raw, api, call, allow_debug_override).is_none() {
-        // The origin alone: an address may carry a name and password.
-        let address = reqwest::Url::parse(api.trim())
-            .map_or_else(|_| "this address".to_owned(), |url| url.origin().ascii_serialization());
-        (
-            "cloud.backend_not_for_address",
-            format!(
-                "Cloud v3 was chosen, but {address} is not an address a development build may name \
-                 it to. Nothing was sent."
-            ),
-        )
-    } else {
-        return None;
-    };
-    Some(Failure::http(501, Some(code.to_owned()), Some(message)))
+    })
 }
 
 pub(crate) fn diagnostics_from_headers(
@@ -298,9 +277,7 @@ pub async fn perform_with_diagnostics(
     request: &Request,
     tail: Zeroizing<Vec<u8>>,
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
-    if let Some(refusal) =
-        refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.api, &request.call)
-    {
+    if let Some(refusal) = refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.call) {
         return (Err(refusal), None);
     }
     // The GitHub App status, repository list and clone token send Authorization alone: their team
@@ -346,8 +323,6 @@ pub async fn perform_with_diagnostics(
         chat_secrets::CALL => chat_secrets::run(request, args, tail).await,
         "artifacts.read" if request.auth == Auth::Stack => Err(not_on_this_cloud("artifacts.read")),
         "artifacts.read" => artifacts::read(&http, args).await,
-        machines_v3::READ => machines_v3::read(&http, args).await,
-        machines_v3::CHANGE => machines_v3::change(&http, args).await,
         "vm.networks" => network::networks(&http, request.auth).await,
         "vm.scp_endpoint" => machine::scp_endpoint(&http, args).await,
         "vm.agent_key_create" => vm_agent_key::create(&http, args).await,
@@ -419,7 +394,7 @@ pub fn answer_line_with_diagnostics(
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 58] = [
+pub const CALLS: [&str; 56] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -475,8 +450,6 @@ pub const CALLS: [&str; 58] = [
     "machine.chief_resize",
     "machine.setup_desktop",
     "machine.fork",
-    "machine.personal_read",
-    "machine.personal_change",
     "artifacts.read",
 ];
 

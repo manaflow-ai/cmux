@@ -145,11 +145,9 @@ pub(super) fn call_socket_with_diagnostics(
     request: &Request,
     key: &[u8],
 ) -> (Result<Value, Failure>, Option<CloudBackendDiagnostics>) {
-    if let Some(refusal) = cmux_cloud_api::refused_on_cloud_v3(
-        request.cloud_backend.as_deref(),
-        &request.api,
-        &request.call,
-    ) {
+    if let Some(refusal) =
+        cmux_cloud_api::refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.call)
+    {
         return (Err(refusal), None);
     }
     let connect = || -> Result<_, Failure> {
