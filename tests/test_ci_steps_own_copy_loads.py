@@ -7,9 +7,10 @@ while this copy refused the key, so every such job died in `ci/run` with
 Run in a subprocess on the checkout's own files, so a laid copy in sys.modules cannot hide the mismatch.
 
 A job that lays ci-stable has replaced scripts/ci in the working tree by the time this test runs, so the working tree
-only proves the laid copy. The commit still holds the checkout's own: the second test loads that one (a lay never replaces the table). cmux#88740
-(2026-12-26) gave five steps `tier = "full"`, which ci-stable's copy knows and this repository's did not; every check
-laid first, and the fleet steps that keep the checkout's copy died with TableError after the merge.
+only proves the laid copy. The commit still holds the checkout's own: the second test loads that one (a lay never
+replaces the table). cmux#88740 (2026-12-26) gave five steps `tier = "full"`, which ci-stable's copy knows and this
+repository's did not; every check laid first, and the fleet steps that keep the checkout's copy died with TableError
+after the merge.
 """
 from __future__ import annotations
 
