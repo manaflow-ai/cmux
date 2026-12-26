@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextBrowserImport
 public import Foundation
 import os
@@ -210,7 +211,7 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
     /// The file's ledger; an empty one when it is missing, from a newer schema or unreadable.
     public static func load(from url: URL) -> ImportJobLedger {
         guard let data = try? Data(contentsOf: url),
-              let ledger = try? JSONDecoder.importJobs.decode(ImportJobLedger.self, from: data),
+              let ledger = try? JSONCoders.decodeMillisecondsSince1970(ImportJobLedger.self, from: data),
               ledger.schema == currentSchema else { return ImportJobLedger() }
         return ledger
     }
@@ -230,14 +231,6 @@ extension JSONEncoder {
         encoder.dateEncodingStrategy = .millisecondsSince1970
         encoder.outputFormatting = [.sortedKeys]
         return encoder
-    }
-}
-
-extension JSONDecoder {
-    nonisolated static var importJobs: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        return decoder
     }
 }
 

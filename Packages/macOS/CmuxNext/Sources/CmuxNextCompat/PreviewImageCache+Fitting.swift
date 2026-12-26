@@ -25,7 +25,7 @@ extension PreviewImageCache {
     /// `image` drawn once into a bitmap of its own size.
     private nonisolated static func redrawn(_ image: CGImage) -> CGImage {
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: image.colorSpace ?? CGColorSpace.cachedDeviceRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return context.makeImage() ?? image
@@ -38,7 +38,7 @@ extension PreviewImageCache {
         guard scale < 1 else { return image }
         let size = CGSize(width: max(1, (width * scale).rounded()), height: max(1, (height * scale).rounded()))
         guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: image.colorSpace ?? CGColorSpace.cachedDeviceRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(origin: .zero, size: size))

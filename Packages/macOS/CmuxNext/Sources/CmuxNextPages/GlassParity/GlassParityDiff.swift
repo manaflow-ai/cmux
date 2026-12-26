@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CoreGraphics
 import Foundation
 
@@ -87,7 +88,7 @@ nonisolated struct GlassParityDiff: Equatable, Sendable {
     /// length: what ``compare(_:_:width:height:bytesPerRow:excluded:)`` reads.
     static func pixels(of image: CGImage, in rect: CGRect) -> (bytes: [UInt8], width: Int, height: Int)? {
         let box = rect.integral
-        guard let crop = image.cropping(to: box), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let crop = image.cropping(to: box) else { return nil }; let space = CGColorSpace.cachedSRGB
         let width = crop.width, height = crop.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in

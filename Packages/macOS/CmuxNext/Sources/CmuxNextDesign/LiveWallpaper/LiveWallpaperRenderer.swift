@@ -145,7 +145,7 @@ nonisolated final class LiveWallpaperRenderer: @unchecked Sendable {
         }
         guard drawn else { return nil }
         let data = Data(bytes: target.buffer.contents(), count: bytesPerRow * height)
-        guard let provider = CGDataProvider(data: data as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }; let space = CGColorSpace.cachedSRGB
         // BGRA in memory, premultiplied, sRGB-encoded by the program's epilogue.
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,

@@ -15,9 +15,10 @@ nonisolated struct ITermThemeWriter: Sendable {
     }
 
     /// The theme name for `profile`: letters, digits, spaces, dashes and dots only.
+    private static let spaceDot = CharacterSet(charactersIn: " .")
     static func name(_ profile: String) -> String {
         let kept = profile.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " -_.".unicodeScalars.contains($0) }
-        let clean = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        let clean = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: Self.spaceDot)
         return "iTerm2 \(clean.isEmpty ? "Default" : String(clean.prefix(64)))"
     }
 

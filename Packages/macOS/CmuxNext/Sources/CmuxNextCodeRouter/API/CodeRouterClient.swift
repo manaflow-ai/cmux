@@ -91,13 +91,14 @@ public struct CodeRouterClient: Sendable {
     /// One control-plane request with an optional team override, returning
     /// the raw JSON body. Internal: callers outside the client use
     /// ``request(_:_:body:team:)``, which redacts account identities.
+    private static let slashes = CharacterSet(charactersIn: "/")
     func send(_ method: String, _ path: String, body: [String: any Sendable]? = nil,
                      team override: String? = nil) async throws -> Data {
         let (access, refresh): (String, String)
         do { (access, refresh) = try await tokens() }
         catch let error as CodeRouterError { throw error }
         catch { throw CodeRouterError.notSignedIn }
-        guard let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
+        guard let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: Self.slashes) + path) else {
             throw CodeRouterError.transport("bad path")
         }
         var request = URLRequest(url: url, timeoutInterval: TimeInterval(timeout.components.seconds) + 1)

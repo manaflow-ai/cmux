@@ -15,8 +15,10 @@ package nonisolated struct FeedOwnerCall: Sendable {
         case read
 
         /// `v1/ops` or `v1/read`, the paths the feed's callers name.
+        private static let slashes = CharacterSet(charactersIn: "/")
+
         package init?(path: String) {
-            switch path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
+            switch path.trimmingCharacters(in: Self.slashes) {
             case "v1/ops": self = .ops
             case "v1/read": self = .read
             default: return nil

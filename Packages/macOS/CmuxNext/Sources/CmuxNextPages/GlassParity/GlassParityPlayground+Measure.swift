@@ -216,8 +216,8 @@ extension GlassParityPlayground {
     }
 
     private nonisolated static func image(_ crop: Pixels) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let provider = CGDataProvider(data: Data(crop.bytes) as CFData) else { return nil }
+        let space = CGColorSpace.cachedSRGB
+        guard let provider = CGDataProvider(data: Data(crop.bytes) as CFData) else { return nil }
         return CGImage(width: crop.width, height: crop.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: crop.width * 4,
                        space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)

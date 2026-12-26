@@ -67,8 +67,10 @@ public struct BrowserPageCookie: Sendable, Hashable {
 
     /// Whether the cookie belongs to `domain` or one of its subdomains
     /// (dots and case ignored), as the old `cookies clear --domain` matched.
+    private static let dots = CharacterSet(charactersIn: ".")
+
     func isIn(domain other: String) -> Bool {
-        let other = other.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        let other = other.trimmingCharacters(in: Self.dots).lowercased()
         return !other.isEmpty && (host == other || host.hasSuffix("." + other))
     }
 }

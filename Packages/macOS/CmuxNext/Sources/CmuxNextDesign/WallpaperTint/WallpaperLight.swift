@@ -1,5 +1,6 @@
 public import AppKit
 import CCmuxMotionFFI
+import CmuxNextCompat
 import CmuxNextWakeups
 
 /// The wallpaper as a light source (`appearance.wallpaperLighting`; Leo 2026-11-17: "what if you
@@ -26,7 +27,7 @@ public nonisolated struct WallpaperLightField: Equatable, Sendable {
     /// nil for an empty or fully transparent picture. The draw converts the picture's own color space
     /// (Display P3, an embedded profile) to sRGB, which the field decodes to linear light.
     public static func read(_ image: CGImage) -> WallpaperLightField? {
-        guard image.width > 0, image.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard image.width > 0, image.height > 0 else { return nil }; let space = CGColorSpace.cachedSRGB
         let long = 64
         let width = image.width >= image.height ? long : max(1, long * image.width / image.height)
         let height = image.width >= image.height ? max(1, long * image.height / image.width) : long

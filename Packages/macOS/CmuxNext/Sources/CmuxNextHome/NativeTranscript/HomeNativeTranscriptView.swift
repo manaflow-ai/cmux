@@ -183,10 +183,10 @@ public final class HomeNativeTranscriptView: NSView {
     public var welcomesInChat = false { didSet { if welcomesInChat != oldValue { updateFirstRun() } } }
     /// Automation (DEBUG socket): the transcript sits this far from this view's origin, with no size change
     /// (a pane on a fraction of a point; MessagesLab b6760b6's typing snap). Zero in the product.
-    public var debugTranscriptOffset = CGPoint.zero { didSet { needsLayout = true } }
+    public var debugTranscriptOffset = CGPoint.zero { didSet { guard debugTranscriptOffset != oldValue else { return }; needsLayout = true } }
     /// Automation (DEBUG socket): the transcript is this much narrower than this view (a pane's width
     /// change, as a divider drag or a live resize makes it). Zero in the product.
-    public var debugTranscriptWidthTrim: CGFloat = 0 { didSet { needsLayout = true } }
+    public var debugTranscriptWidthTrim: CGFloat = 0 { didSet { guard debugTranscriptWidthTrim != oldValue else { return }; needsLayout = true } }
     /// A click on a header panel toggle (``setHeaderPanels(_:)``), by its id.
     public var onHeaderPanel: (String) -> Void = { _ in }
     /// The header's top-right panel toggles (HomeNativeTranscriptView+HeaderPanels.swift).

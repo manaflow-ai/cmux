@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 
 public nonisolated extension CGImage {
@@ -11,9 +12,9 @@ public nonisolated extension CGImage {
         guard IconPack.bundled.drawing(for: name) != nil,
               case .drawing(let layers) = IconPack.bundled.resolve(name, style: drawn) else { return nil }
         let pixels = Int((side * scale).rounded())
-        guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+        guard pixels > 0, let context = CGContext(
             data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: CGColorSpace.cachedSRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         // `drawIcon` draws y-down.
         context.translateBy(x: 0, y: CGFloat(pixels))

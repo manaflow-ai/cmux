@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextBrowserImport
 @testable import CmuxNextImportSuggestions
 import Foundation
@@ -96,10 +97,10 @@ struct ImportCardDeckTests {
     @Test func aRequestKeepsWhoRaisedIt() throws {
         let raised = ImportRequest(browser: .chrome, site: "github.com", reason: "", requestedAt: Self.now, raisedBy: "mcp",
                                    agentSession: "session-1", terminal: nil)
-        let decoded = try JSONDecoder.importJobs.decode(ImportRequest.self, from: JSONEncoder.importJobs.encode(raised))
+        let decoded = try JSONCoders.decodeMillisecondsSince1970(ImportRequest.self, from: JSONEncoder.importJobs.encode(raised))
         #expect(decoded == raised)
         let older = try JSONEncoder.importJobs.encode(ImportRequest(browser: .chrome, site: "github.com", reason: "", requestedAt: Self.now))
-        let legacy = try JSONDecoder.importJobs.decode(ImportRequest.self, from: older)
+        let legacy = try JSONCoders.decodeMillisecondsSince1970(ImportRequest.self, from: older)
         #expect(legacy.raisedBy == nil && legacy.agentSession == nil && legacy.terminal == nil)
     }
 

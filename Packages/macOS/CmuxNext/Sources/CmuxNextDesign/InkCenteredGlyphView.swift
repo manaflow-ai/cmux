@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// A glyph drawn with its ink, not its image, in the middle of the view, on whole pixels of the screen it is on (Lucas
 /// 2026-11-18: "the containers/hover is not centered within the icon for majority if not all. we need consistency in
@@ -105,6 +106,6 @@ public final class InkCenteredGlyphView: NSImageView {
 
     private static func context(width: Int, height: Int) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                  space: CGColorSpace.cachedDeviceRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }

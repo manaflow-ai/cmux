@@ -256,7 +256,6 @@ nonisolated final class ScreenFrameStream: NSObject, SCStreamOutput, SCStreamDel
     }
 
     /// A copy of a BGRA pixel buffer as an image.
-    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     private static func image(of buffer: CVPixelBuffer) -> CGImage? {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -264,7 +263,7 @@ nonisolated final class ScreenFrameStream: NSObject, SCStreamOutput, SCStreamDel
         guard let base = CVPixelBufferGetBaseAddress(buffer),
               let context = CGContext(data: base, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
                                       bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                      space: Self.sRGBColorSpace,
+                                      space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
         return context.makeImage()

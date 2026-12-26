@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import AppKit
 import QuartzCore
 
@@ -127,7 +128,6 @@ final class NewMessageSpotlightOverlay {
     static let beamHighlightAlpha: CGFloat = 0.065
     static let featherWidth: CGFloat = 28
 
-    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     let rootLayer = CALayer()
     private let gradientLayer = CAGradientLayer()
@@ -341,7 +341,7 @@ final class NewMessageSpotlightOverlay {
     }
 
     private static func shadeColor(white: CGFloat, alpha: CGFloat) -> CGColor {
-        CGColor(colorSpace: srgbSpace, components: [white, white, white, alpha]) // colour-allow: approved immersive onboarding studio palette
+        CGColor(colorSpace: CGColorSpace.cachedSRGB, components: [white, white, white, alpha]) // colour-allow: approved immersive onboarding studio palette
             ?? NSColor(calibratedWhite: white, alpha: alpha).cgColor // colour-allow: approved immersive onboarding studio palette
     }
 

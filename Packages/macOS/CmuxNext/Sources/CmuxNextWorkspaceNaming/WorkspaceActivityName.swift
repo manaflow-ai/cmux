@@ -11,6 +11,8 @@ import Foundation
 /// auto-naming, hq#1957) and applies ``name(fromReply:)`` as a user rename. Only titles and short
 /// snippets go out, never a transcript.
 public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
+    private static let leadingMarkers = CharacterSet(charactersIn: "\"'`“”‘’*#").union(.whitespaces)
+    private static let trailingPunctuation = CharacterSet(charactersIn: ".!")
     /// The cheapest model; the completion runs on the person's own Claude login.
     public static let model = "claude-haiku-5-5"
     public static let harness = "claude"
@@ -128,8 +130,7 @@ public nonisolated struct WorkspaceActivityName: Equatable, Sendable {
         if let colon = line.firstIndex(of: ":"), line[..<colon].lowercased() == "name" {
             line = String(line[line.index(after: colon)...])
         }
-        let trimmed = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`“”‘’*#").union(.whitespaces))
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
+        let trimmed = line.trimmingCharacters(in: Self.leadingMarkers).trimmingCharacters(in: Self.trailingPunctuation)
         let words = trimmed.split(whereSeparator: \.isWhitespace).prefix(maxWords)
         return NewWorkspaceName.clean(words.joined(separator: " "))
     }

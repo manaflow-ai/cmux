@@ -263,7 +263,7 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
                 out.append("-")
             }
         }
-        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
+        let trimmed = out.trimmingCharacters(in: buildIdentitySlugTrimChars)
         return trimmed.isEmpty ? nil : trimmed
     }
 
@@ -279,7 +279,10 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
                 slug.append("-")
             }
         }
-        let trimmed = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let trimmed = slug.trimmingCharacters(in: buildIdentityDashChars)
         return trimmed.isEmpty ? nil : trimmed
     }
 }
+
+private let buildIdentitySlugTrimChars = CharacterSet(charactersIn: "-.")
+private let buildIdentityDashChars = CharacterSet(charactersIn: "-")

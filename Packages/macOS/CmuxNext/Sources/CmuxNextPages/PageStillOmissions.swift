@@ -72,7 +72,7 @@ nonisolated struct PageStillOmissions: Sendable {
               let reply = BrowserLinkRulesFFI.callData("browser_rules_page_still_rects", request),
               let rects = try? JSONCoders.decode([CGRect].self, from: reply), !rects.isEmpty else { return image }
         // The picture's own color space when a bitmap with alpha can take it (an indexed or gray one cannot), else sRGB.
-        let spaces = [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
+        let spaces = [image.colorSpace, CGColorSpace.cachedSRGB].compactMap { $0 }
         guard let context = spaces.lazy.compactMap({ space in
             CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)

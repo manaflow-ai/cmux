@@ -5,6 +5,7 @@ import Foundation
 /// Platform read glue; no phone authorization or registrable-domain policy lives here.
 @MainActor
 public struct MobileSiteDataExporter {
+    private static let dots = CharacterSet(charactersIn: ".")
     /// Engine-neutral state sampled around each asynchronous engine read.
     public struct Snapshot: Equatable {
         public let profileID: String
@@ -89,7 +90,7 @@ public struct MobileSiteDataExporter {
         // The engine API reads a profile jar. Keep unrelated sites out of hostd's bounded
         // control line; Rust independently applies its authoritative site filter again.
         let siteCookies = cookies.filter {
-            let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            let domain = $0.domain.trimmingCharacters(in: Self.dots).lowercased()
             return domain == request.site || domain.hasSuffix("." + request.site)
         }
         return try MobileHostSiteData(profileID: initial.profileID, agentsProfile: initial.agentsProfile,

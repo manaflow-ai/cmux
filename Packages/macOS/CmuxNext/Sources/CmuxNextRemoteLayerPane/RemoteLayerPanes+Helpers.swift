@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import AppKit
 public import CmuxNextControl
 import CmuxNextSettings
@@ -359,9 +360,8 @@ extension RemoteLayerPanes {
     /// the main actor, as ``encoded(_:)``: a pane's picture can be megapixels.
     @concurrent nonisolated static func composite(_ image: CGImage, over ground: CGColor) async -> CGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace.cachedSRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.setFillColor(ground)
         context.fill(rect)
         context.draw(image, in: rect)

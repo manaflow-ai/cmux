@@ -28,9 +28,9 @@ public enum ReauthPlan: Sendable, Equatable {
         }
     }
 
+    private static let safeWordChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./=:@"))
     static func quoted(_ word: String) -> String {
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./=:@"))
-        if !word.isEmpty, word.unicodeScalars.allSatisfy(safe.contains) { return word }
+        if !word.isEmpty, word.unicodeScalars.allSatisfy(Self.safeWordChars.contains) { return word }
         return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

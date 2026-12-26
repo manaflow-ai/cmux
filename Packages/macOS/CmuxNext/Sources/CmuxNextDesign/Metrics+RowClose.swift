@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextIcons
 
@@ -87,7 +88,7 @@ public extension Metrics {
         let image = NSImage.icon(.statePinned, size: probe, style: .solid)
         guard pixels > 0,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: CGColorSpace.cachedDeviceRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return 1 }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)

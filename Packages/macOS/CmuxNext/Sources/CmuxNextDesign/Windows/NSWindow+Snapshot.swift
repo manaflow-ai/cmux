@@ -269,7 +269,7 @@ extension NSWindow {
     /// transparent elsewhere.
     nonisolated static func masked(_ image: CGImage, by coverage: CGImage) -> CGImage? {
         let width = image.width, height = image.height
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard width > 0, height > 0 else { return nil }; let space = CGColorSpace.cachedSRGB
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
         func pixels(_ source: CGImage) -> [UInt8]? {
             var bytes = [UInt8](repeating: 0, count: width * height * 4)

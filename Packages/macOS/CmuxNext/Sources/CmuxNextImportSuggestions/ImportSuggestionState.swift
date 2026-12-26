@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextBrowserImport
 public import Foundation
 
@@ -125,7 +126,7 @@ public nonisolated struct ImportSuggestionState: Codable, Sendable, Equatable {
 
     public static func load(from defaults: UserDefaults) -> ImportSuggestionState {
         guard let data = defaults.data(forKey: defaultsKey),
-              let state = try? JSONDecoder.importJobs.decode(ImportSuggestionState.self, from: data) else { return ImportSuggestionState() }
+              let state = try? JSONCoders.decodeMillisecondsSince1970(ImportSuggestionState.self, from: data) else { return ImportSuggestionState() }
         return state
     }
 

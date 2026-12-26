@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -41,7 +42,7 @@ public nonisolated struct RemoteLayerHelperLook: Sendable, Equatable {
     private static func png(_ image: NSImage) -> Data? {
         let side = 64
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)

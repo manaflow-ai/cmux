@@ -5,7 +5,7 @@ import AppKit
 /// scene pill, a list row), with no bezel of its own; a press dims its fill as the app's press-fill buttons do.
 final class EnvClickArea: NSView {
     private let onPress: @MainActor (EnvClickArea) -> Void
-    private var pressed = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { guard pressed != oldValue else { return }; needsDisplay = true } }
 
     /// - Parameters:
     ///   - content: what the area draws; it fills the area.

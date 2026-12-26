@@ -218,11 +218,12 @@ public nonisolated struct GitHubJobFailure: Equatable, Sendable {
 
     /// The lines before and at the log's last `##[error]` (else its last lines), without the
     /// runner's timestamps, at most ``maximumLines`` and ``maximumCharacters``.
+    private static let carriageReturn = CharacterSet(charactersIn: "\r")
     static func excerpt(of data: Data) -> String {
         let tail = data.count > maximumLog ? data.suffix(maximumLog) : data
         let text = String(decoding: tail, as: UTF8.self)
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            var line = String(line.trimmingCharacters(in: CharacterSet(charactersIn: "\r")))
+            var line = String(line.trimmingCharacters(in: Self.carriageReturn))
             // `2026-11-07T08:01:02.1234567Z text`: the runner's timestamp says nothing here.
             if line.count > 29, line.prefix(4).allSatisfy(\.isNumber), let space = line.firstIndex(of: " "),
                line.distance(from: line.startIndex, to: space) <= 30 {

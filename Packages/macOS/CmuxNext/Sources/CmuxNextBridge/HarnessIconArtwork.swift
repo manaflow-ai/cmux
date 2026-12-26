@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextSidebar
 import CmuxNextTabs
 import CoreText
@@ -66,8 +67,7 @@ public final class HarnessIconArtwork {
     /// reads on both themes).
     static func monogram(_ letters: String, hue: Int) -> CGImage? {
         let side = CGFloat(pixels)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let fill = NSColor(hue: CGFloat(hue) / 360, saturation: 0.62, brightness: 0.70, alpha: 1)
         context.setFillColor(fill.cgColor)

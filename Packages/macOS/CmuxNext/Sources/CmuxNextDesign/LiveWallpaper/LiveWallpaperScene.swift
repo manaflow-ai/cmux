@@ -1,4 +1,5 @@
 import CCmuxWallpaperFFI
+import CmuxNextCompat
 import CoreGraphics
 import CoreText
 public import Foundation
@@ -105,7 +106,7 @@ nonisolated extension LiveWallpaperSceneImage {
     /// `image` drawn into premultiplied sRGB BGRA pixels of its size.
     init?(_ image: CGImage) {
         let (width, height) = (image.width, image.height)
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard width > 0, height > 0 else { return nil }; let space = CGColorSpace.cachedSRGB
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
@@ -171,8 +172,8 @@ nonisolated struct LiveWallpaperBadge: Sendable {
     /// Nil when CoreGraphics cannot make the bitmap or one of the theme's colors.
     func image() -> CGImage? {
         let (width, height) = (Self.width, Self.height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let linear = CGColorSpace(name: CGColorSpace.linearSRGB),
-              let accent = Self.color(colors.accent, in: linear), let paper = Self.color(colors.paper, in: linear),
+        let space = CGColorSpace.cachedSRGB, linear = CGColorSpace.cachedLinearSRGB
+        guard let accent = Self.color(colors.accent, in: linear), let paper = Self.color(colors.paper, in: linear),
               let ink = Self.color(colors.ink, in: linear),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)

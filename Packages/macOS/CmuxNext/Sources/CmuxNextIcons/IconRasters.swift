@@ -129,9 +129,9 @@ nonisolated final class IconRasters: Sendable {
     /// Draws `drawing` in black on a clear `side` x `side` point square at `scale`.
     private static func draw(_ drawing: IconResolution, side: CGFloat, scale: CGFloat) -> CGImage? {
         let pixels = Int((side * scale).rounded())
-        guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+        guard pixels > 0, let context = CGContext(
             data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: CGColorSpace.cachedSRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
         switch drawing {

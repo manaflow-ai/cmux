@@ -192,7 +192,7 @@ public final class SystemNowPlaying: NowPlayingSource {
         guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = decodedArtwork(from: source, targetSide: side),
               let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      space: CGColorSpace.cachedDeviceRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))

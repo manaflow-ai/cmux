@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CoreGraphics
 import WebKit
 
@@ -61,7 +62,7 @@ struct WebKitPageAutomation {
                 scale = CGFloat(tile.width) / windowWidth
                 context = CGContext(data: nil, width: Int((plan.contentSize.width * scale).rounded(.up)),
                                     height: Int((plan.contentSize.height * scale).rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                    space: CGColorSpace.cachedSRGB,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             }
             guard let context else { throw BrowserTabError.snapshotUnavailable }

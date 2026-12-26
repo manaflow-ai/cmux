@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 public import Foundation
 
@@ -23,9 +24,8 @@ public nonisolated final class RemoteCursorShape: Sendable, Hashable {
         guard (1...Self.maxSide).contains(width), (1...Self.maxSide).contains(height),
               rgba.count == width * height * 4,
               let provider = CGDataProvider(data: rgba as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  space: CGColorSpace.cachedSRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return nil }
         self.init(id: id, image: image,

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -92,7 +93,7 @@ nonisolated struct AgentPaneReplyImages {
         let scale = CGFloat(thumbnailSide) / max(box.width, box.height)
         let width = max(1, Int((box.width * scale).rounded())), height = max(1, Int((box.height * scale).rounded()))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: Self.deviceRGBColorSpace,
+                                      space: CGColorSpace.cachedDeviceRGB,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return .failure(.imageFailed) }
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
@@ -122,9 +123,6 @@ nonisolated struct AgentPaneReplyImages {
     }
 
     /// Whether `data` is a GIF of more than one frame, at most ``maximumBytes``.
-    private nonisolated static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
-    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-
     static func isAnimatedGIF(_ data: Data) -> Bool {
         guard data.count <= maximumBytes,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
@@ -161,7 +159,7 @@ nonisolated struct AgentPaneReplyImages {
         // bitmap layouts cannot turn the browser's image surface black. Preserve alpha; the
         // WebKit file preview supplies the page background when a PNG has transparent pixels.
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: Self.sRGBColorSpace,
+                                      bytesPerRow: 0, space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return .failure(.imageFailed)
         }

@@ -14,11 +14,6 @@ public actor ImportedDataStore {
         encoder.dateEncodingStrategy = .secondsSince1970
         return encoder
     }()
-    private let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        return decoder
-    }()
 
     public init(directory: URL) {
         self.directory = directory
@@ -51,7 +46,7 @@ public actor ImportedDataStore {
         try encoder.encode(batch).write(to: file, options: .atomic)
         var displaced: ImportBatch?
         for old in sources() where old.sourceKey == batch.source.sourceKey && old.targetProfileID != batch.source.targetProfileID {
-            displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? decoder.decode(ImportBatch.self, from: $0) }
+            displaced = (try? Data(contentsOf: batchFile(old))).flatMap { try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: $0) }
             try? FileManager.default.removeItem(at: batchFile(old))
         }
         var records = sources().filter { $0.sourceKey != batch.source.sourceKey }
@@ -63,7 +58,7 @@ public actor ImportedDataStore {
     /// Every source mapping saved so far.
     public func sources() -> [ImportSourceRecord] {
         guard let data = try? Data(contentsOf: sourcesFile) else { return [] }
-        return (try? decoder.decode([ImportSourceRecord].self, from: data)) ?? []
+        return (try? JSONCoders.decodeSecondsSince1970([ImportSourceRecord].self, from: data)) ?? []
     }
 
     /// The proposed profile id already given to a source, so re-imports keep it.
@@ -93,7 +88,7 @@ public actor ImportedDataStore {
         var moved = old
         moved.targetProfileID = profile
         let from = batchFile(old), to = batchFile(moved)
-        if let data = try? Data(contentsOf: from), var batch = try? decoder.decode(ImportBatch.self, from: data) {
+        if let data = try? Data(contentsOf: from), var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) {
             batch.source = moved
             try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
             try encoder.encode(batch).write(to: to, options: .atomic)
@@ -127,7 +122,7 @@ public actor ImportedDataStore {
     public func replaceHistory(_ sourceKey: String, with read: [ImportedHistoryEntry]) throws
         -> (record: ImportSourceRecord, changed: [ImportedHistoryEntry])? {
         guard let record = sources().first(where: { $0.sourceKey == sourceKey && $0.syncedHistoryFile != nil }),
-              let data = try? Data(contentsOf: batchFile(record)), var batch = try? decoder.decode(ImportBatch.self, from: data) else { return nil }
+              let data = try? Data(contentsOf: batchFile(record)), var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) else { return nil }
         let pages = read.filter(record.keeps)
         let old = Set(batch.history)
         let changed = pages.filter { !old.contains($0) }
@@ -194,7 +189,7 @@ public actor ImportedDataStore {
             add(&records[index])
             records[index] = records[index].compacted()
             guard let data = try? Data(contentsOf: batchFile(records[index])),
-                  var batch = try? decoder.decode(ImportBatch.self, from: data) else { continue }
+                  var batch = try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data) else { continue }
             let kept = batch.history.filter(records[index].keeps)
             guard kept.count != batch.history.count else { continue }
             batch.history = kept
@@ -221,7 +216,7 @@ public actor ImportedDataStore {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }.compactMap { file in
             guard let data = try? Data(contentsOf: file) else { return nil }
-            return try? decoder.decode(ImportBatch.self, from: data)
+            return try? JSONCoders.decodeSecondsSince1970(ImportBatch.self, from: data)
         }
     }
 }

@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextCompat
 
 /// A page window's clip shape in window coordinates (``WindowImageLayer/page(_:_:holes:clip:)``),
 /// held as its path elements: a `CGPath` is not `Sendable`, and the redraw runs off the main actor.
@@ -126,9 +127,8 @@ package nonisolated enum WindowImageLayer: Sendable {
         let width = base.width
         let height = base.height
         // sRGB, the space the written PNG is tagged with.
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: width * 4, space: space,
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let scaleX = CGFloat(width) / size.width
         let scaleY = CGFloat(height) / size.height

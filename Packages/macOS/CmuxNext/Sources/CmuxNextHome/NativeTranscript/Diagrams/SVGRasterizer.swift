@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// Draws an SVG document into a bitmap with the system's SVG decoder (CoreSVG,
 /// through `NSImage`).
@@ -14,8 +15,7 @@ nonisolated struct SVGRasterizer: Sendable {
         guard size.width > 0, size.height > 0, scale > 0, let decoded = NSImage(data: Data(svg.utf8)), decoded.isValid else { return nil }
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0, width <= 16_384, height <= 16_384,
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { return nil }
         context.scaleBy(x: CGFloat(width) / size.width, y: CGFloat(height) / size.height)

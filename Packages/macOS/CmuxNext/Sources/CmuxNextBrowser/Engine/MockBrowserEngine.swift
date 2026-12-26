@@ -1,4 +1,5 @@
 public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextWakeups
+import CmuxNextCompat
 import CmuxNextDesign
 public import Foundation
 public import Observation
@@ -246,7 +247,7 @@ public final class MockBrowserTab: BrowserTab {
         let width = Int(snapshotPixelSize.width), height = Int(snapshotPixelSize.height)
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            space: CGColorSpace.cachedSRGB,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         context?.setFillColor(gray: 0.5, alpha: 1)

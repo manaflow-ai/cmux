@@ -20,11 +20,13 @@ public nonisolated enum StaticURL: String, CaseIterable {
 
     /// Help > Documentation's page: cmux.com/next/docs, or `topic`'s page under it when the topic is a plain path
     /// (letters, digits, `-`, `_`, `/`); anything else opens the docs home.
+    private static let allowedTopicChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_/"))
+    private static let topicTrimChars = CharacterSet(charactersIn: "/ ")
+
     public static func documentationURL(topic: String?) -> URL {
         var url = StaticURL.documentation.url
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_/"))
-        if let topic = topic?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")), !topic.isEmpty,
-           topic.unicodeScalars.allSatisfy(allowed.contains) {
+        if let topic = topic?.trimmingCharacters(in: Self.topicTrimChars), !topic.isEmpty,
+           topic.unicodeScalars.allSatisfy(Self.allowedTopicChars.contains) {
             url.append(path: topic)
         }
         return url

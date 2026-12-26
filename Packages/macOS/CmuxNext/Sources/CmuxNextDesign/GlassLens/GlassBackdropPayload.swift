@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 import Foundation
 public import CmuxNextDesignTokens
@@ -49,8 +50,7 @@ public nonisolated struct GlassBackdropPayload: Equatable, Sendable {
 
     /// `rgba(r, g, b, a)` for `color` in sRGB, or `transparent` for none or a clear one.
     public static func css(_ color: CGColor?) -> String {
-        guard let color, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let srgb = color.converted(to: space, intent: .defaultIntent, options: nil),
+        guard let color, let srgb = color.converted(to: CGColorSpace.cachedSRGB, intent: .defaultIntent, options: nil),
               let parts = srgb.components, parts.count >= 3, srgb.alpha > 0 else { return "transparent" }
         return WebTheme.css(ThemeRGB(red: Double(parts[0]), green: Double(parts[1]), blue: Double(parts[2]), alpha: Double(srgb.alpha)))
     }

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -85,8 +86,7 @@ public final class GlassBackdropImages {
         let scale = min(1, Double(maxPixelSize) / Double(longest))
         let width = max(Int((Double(image.width) * scale).rounded()), 1)
         let height = max(Int((Double(image.height) * scale).rounded()), 1)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))

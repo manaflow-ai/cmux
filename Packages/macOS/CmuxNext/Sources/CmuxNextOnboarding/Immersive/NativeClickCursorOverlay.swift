@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import AppKit
 import QuartzCore
 
@@ -28,11 +29,10 @@ public final class NativeClickCursorOverlay {
     static let reducedFadeDuration: CFTimeInterval = 0.12
     static let hoverTileSide: CGFloat = 26
 
-    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let hoverColor = whiteColor(alpha: 0.11)
     private static let pressColor = whiteColor(alpha: 0.22)
     private static let rippleColor = whiteColor(alpha: 0.34)
-    private static let shadowColor = CGColor(colorSpace: srgbSpace, components: [0, 0, 0, 1]) // colour-allow: approved immersive onboarding studio palette
+    private static let shadowColor = CGColor(colorSpace: CGColorSpace.cachedSRGB, components: [0, 0, 0, 1]) // colour-allow: approved immersive onboarding studio palette
         ?? NSColor.black.cgColor // colour-allow: approved immersive onboarding studio palette
 
     public let rootLayer = CALayer()
@@ -345,7 +345,7 @@ public final class NativeClickCursorOverlay {
     }
 
     private static func whiteColor(alpha: CGFloat) -> CGColor {
-        CGColor(colorSpace: srgbSpace, components: [1, 1, 1, alpha]) // colour-allow: approved immersive onboarding studio palette
+        CGColor(colorSpace: CGColorSpace.cachedSRGB, components: [1, 1, 1, alpha]) // colour-allow: approved immersive onboarding studio palette
             ?? NSColor(calibratedWhite: 1, alpha: alpha).cgColor // colour-allow: approved immersive onboarding studio palette
     }
 }

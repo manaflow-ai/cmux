@@ -46,7 +46,7 @@ extension PreviewImageCache {
         if [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
         let side = 32
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      space: CGColorSpace.cachedDeviceRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let pixels = context.data?.bindMemory(to: UInt8.self, capacity: side * side * 4) else { return false }
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         return stride(from: 3, to: side * side * 4, by: 4).allSatisfy { pixels[$0] == 255 }

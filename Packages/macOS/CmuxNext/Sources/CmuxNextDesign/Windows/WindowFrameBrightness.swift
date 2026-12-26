@@ -41,7 +41,7 @@ public nonisolated final class WindowFrameBrightness: Sendable {
     public nonisolated static func cells(of image: CGImage) -> String {
         let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return "" }
+        let space = CGColorSpace.cachedSRGB
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
                                           bytesPerRow: side * 4, space: space,
@@ -69,7 +69,7 @@ public nonisolated final class WindowFrameBrightness: Sendable {
     public nonisolated static func brightness(of image: CGImage) -> (mean: Double, peak: Double) {
         let side = 8
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (0, 0) }
+        let space = CGColorSpace.cachedSRGB
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
                                           bytesPerRow: side * 4, space: space,

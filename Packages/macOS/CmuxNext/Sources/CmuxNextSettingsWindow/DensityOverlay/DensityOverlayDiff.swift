@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CoreGraphics
 
 /// How two images of the same chrome differ, pixel by pixel: the Density Overlay Playground's count of where cmux's
@@ -54,9 +55,8 @@ public nonisolated struct DensityOverlayDiff: Equatable, Sendable {
     private static func pixels(_ image: CGImage, width: Int, height: Int, offset: CGPoint) -> [UInt8]? {
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: space,
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpace.cachedSRGB,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)) // colour-allow: the diff buffer's ground, data not UI
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))

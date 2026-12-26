@@ -74,8 +74,7 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
     /// `text` when it is a short reason code (letters, digits, `._-`, at most 64), as the machine sends one; never prose.
     static func reasonCode(_ text: String?) -> String? {
         guard let text, (1...64).contains(text.count) else { return nil }
-        let code = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
-        return text.unicodeScalars.allSatisfy(code.contains) ? text : nil
+        return text.utf8.allSatisfy { ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 || $0 == 95 || $0 == 45 } ? text : nil
     }
 
     /// The refusal's typed facts for the page (`data` of its JSON-RPC error): an agent not signed in
@@ -212,9 +211,9 @@ nonisolated extension AgentRemoteStartRefusal: DaemonRefusalReason {
 
 nonisolated extension AgentRemoteStartRefusal {
     /// `text` as one shell word: as it is when it needs no quoting, else in single quotes.
+    private static let plainShellChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+,:@%")
     static func shellWord(_ text: String) -> String {
-        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+,:@%")
-        guard !text.isEmpty, text.unicodeScalars.allSatisfy(plain.contains) else {
+        guard !text.isEmpty, text.unicodeScalars.allSatisfy(Self.plainShellChars.contains) else {
             return "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
         return text

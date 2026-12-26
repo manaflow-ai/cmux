@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextHomeModel
 public import CoreGraphics
 public import Foundation
@@ -102,7 +103,7 @@ public nonisolated struct HomeChiefPictureCrop: Hashable, Sendable {
 
     private static func png(_ square: CGImage, pixels: Int) throws -> ChiefAvatarPicture {
         guard let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { throw CocoaError(.fileWriteUnknown) }
         context.interpolationQuality = .high

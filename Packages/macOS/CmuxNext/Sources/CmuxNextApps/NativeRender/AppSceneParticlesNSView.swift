@@ -405,7 +405,7 @@ enum ParticlePresets {
 enum ParticleImages {
     static let dot = draw(side: 16) { context, rect in
         let colors = [NSColor.white.cgColor, NSColor.white.withAlphaComponent(0).cgColor] as CFArray
-        if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0.2, 1]) {
+        if let gradient = CGGradient(colorsSpace: CGColorSpace.cachedSRGB, colors: colors, locations: [0.2, 1]) {
             let center = CGPoint(x: rect.midX, y: rect.midY)
             context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: rect.width / 2, options: [])
         }
@@ -433,9 +433,8 @@ enum ParticleImages {
 
     private static func draw(width: Int, height: Int, _ body: (CGContext, CGRect) -> Void) -> CGImage? {
         let scale = 2
-        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let context = CGContext(data: nil, width: width * scale, height: height * scale, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                space: CGColorSpace.cachedSRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         guard let context else { return nil }
         context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         context.setFillColor(NSColor.white.cgColor)

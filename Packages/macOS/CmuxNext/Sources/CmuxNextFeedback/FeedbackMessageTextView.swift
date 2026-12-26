@@ -22,8 +22,8 @@ final class FeedbackMessageTextView: NSTextView {
     /// Raw clipboard image data (PNG/TIFF) pasted directly from screenshot tools.
     var onPasteImageData: ((FeedbackPastedImage) -> Void)?
     /// Drawn in the text's place while the message is empty.
-    var placeholder = "" { didSet { needsDisplay = true } }
-    var placeholderColor: NSColor = .placeholderTextColor { didSet { needsDisplay = true } }
+    var placeholder = "" { didSet { guard placeholder != oldValue else { return }; needsDisplay = true } }
+    var placeholderColor: NSColor = .placeholderTextColor { didSet { guard placeholderColor != oldValue else { return }; needsDisplay = true } }
 
     override func insertTab(_ sender: Any?) { onTab?(false) }
     override func insertBacktab(_ sender: Any?) { onTab?(true) }

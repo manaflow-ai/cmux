@@ -167,15 +167,16 @@ extension WebKitDriver {
     /// Whether a clear on `host` covers a cookie of `domain`: the host's
     /// own cookies, its parent domains' (they are sent to the host), and
     /// its subdomains'. A sibling subdomain is not covered.
+    private static let dots = CharacterSet(charactersIn: ".")
     static func inScope(_ domain: String, host: String) -> Bool {
-        let cookieDomain = domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let cookieDomain = domain.lowercased().trimmingCharacters(in: Self.dots)
         guard !cookieDomain.isEmpty else { return false }
         return cookieDomain == host || host.hasSuffix("." + cookieDomain) || cookieDomain.hasSuffix("." + host)
     }
 
     private static func cookie(_ cookie: HTTPCookie, matches url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
-        let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let domain = cookie.domain.lowercased().trimmingCharacters(in: Self.dots)
         guard host == domain || host.hasSuffix("." + domain) else { return false }
         if cookie.isSecure, url.scheme != "https" { return false }
         let path = url.path.isEmpty ? "/" : url.path

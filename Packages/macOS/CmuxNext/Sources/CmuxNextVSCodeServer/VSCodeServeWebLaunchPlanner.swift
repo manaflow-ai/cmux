@@ -120,6 +120,6 @@ public struct VSCodeServeWebLaunchPlanner: Sendable {
 
     private func isSafeComponent(_ component: String) -> Bool {
         !component.isEmpty && component != "." && component != ".."
-            && component.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\")) == nil
+            && !component.utf8.contains(where: { $0 == 47 || $0 == 92 })
     }
 }

@@ -52,7 +52,7 @@ nonisolated enum GlyphMask {
         let (width, height) = pixels(size, scale: scale)
         guard width > 0, height > 0,
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: srgbSpace,
+                                  space: CGColorSpace.cachedSRGB,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: scale, y: -scale)
@@ -83,7 +83,6 @@ nonisolated enum GlyphMask {
         if glyphs.contentsScale != scale { glyphs.contentsScale = scale }
     }
 
-    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let weights = Mutex<[UInt32: Int]>([:])
 
     /// True when `layer`'s space runs top-down on screen (the flags of the layer and its
@@ -104,7 +103,7 @@ nonisolated enum GlyphMask {
 
     private static func components(of ink: CGColor?) -> [CGFloat] {
         guard let ink,
-              let converted = ink.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
+              let converted = ink.converted(to: CGColorSpace.cachedSRGB, intent: .defaultIntent, options: nil),
               let parts = converted.components, parts.count >= 3 else { return [0, 0, 0] }
         return parts.prefix(3).map { min(max($0, 0), 1) }
     }
@@ -134,7 +133,7 @@ nonisolated enum GlyphMask {
         }
         for face in faces {
             guard let ctx = CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: srgbSpace,
+                                      space: CGColorSpace.cachedSRGB,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
             ctx.scaleBy(x: 2, y: 2)
             ctx.setAllowsFontSmoothing(true)
@@ -151,7 +150,7 @@ nonisolated enum GlyphMask {
     private static func measure(_ rgb: [CGFloat], smoothing: ProcessFontSmoothing) -> Int {
         let width = 96, height = 40
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: srgbSpace,
+                                  space: CGColorSpace.cachedSRGB,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
         ctx.scaleBy(x: 2, y: 2)
         ctx.setAllowsFontSmoothing(true)
