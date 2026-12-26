@@ -173,6 +173,37 @@ Codex and OpenCode push their flags); legacy encoding sends nothing for it on ma
 
 `send-key` gained the `super` / `cmd` / `command` modifier (cmux-tui `ghostty_vt::key_input_from_chord`).
 
+## Control keys a terminal program reads, 2026-12-16
+
+Report (cmux 2.0.0 build 117): "Ctrl+G breaks the CLI and opens VS Code". Ctrl+G is not cmux's
+in a terminal: `cmux keybinding resolve ctrl+g` on 2.0.0 answers outcome `none` (its only
+default, Editor: Go to Line, requires `codeEditorFocused`), and the unbound chord reaches the
+program through `TerminalKeyEquivalent`. Claude Code and Codex bind Ctrl+G to "edit the prompt in
+an external editor": `$VISUAL`, else `$EDITOR`, else `code -w` when VS Code's CLI is on `PATH`,
+then wait ("Save and close the editor to continue…"). Measured on Claude Code 2.1.348 with
+`TERM_PROGRAM` set to cmux, ghostty, Apple_Terminal and iTerm.app: the same `code -w -g FILE:1`
+each time. A cmux terminal keeps the person's `$EDITOR` from their startup files (a 2.0.0 daemon
+with a scratch home whose `.zshrc` exports `EDITOR` printed it in a new terminal). Answer for the
+person: `export EDITOR=nvim` (or their editor), or rebind Ctrl+G in Claude Code.
+
+Every Ctrl-only default and where it fires (2.0.0 `cmux keybinding list`):
+
+| Keys | Action | In a focused terminal |
+| --- | --- | --- |
+| Ctrl-G | Editor: Go to Line | no (`codeEditorFocused`) |
+| Ctrl-N / Ctrl-P | palette, diff hunks, list items | no (`paletteOpen`, `diffViewerFocused`, `listFocus`) |
+| Ctrl-J / Ctrl-K | list items | no (`listFocus`) |
+| Ctrl-D / Ctrl-U | diff half page | no (`diffViewerFocused`) |
+| Ctrl-- / Ctrl-Shift-- | Go Back / Forward aliases | no (`surfaceKind != terminal`; Ctrl-_ is readline undo) |
+| Ctrl-Tab / Ctrl-Shift-Tab | next / previous tab in pane | yes, as the shipping cmux and Ghostty |
+| Ctrl-1…9 | select tab N | yes, as the shipping cmux |
+| Ctrl-Shift-H/J/K/L | resize pane | yes, as the shipping cmux |
+| Ctrl-` | New Terminal Tab | yes |
+
+Guard: `plain_control_chords_reach_a_terminal_program` (cmux-action-catalog
+`tests/default_keymap_conflicts.rs`) fails when a default takes a plain Control chord (Ctrl-A … Z,
+Ctrl-[ \ ] ^ _ @ space / -) without a context a terminal never has.
+
 ## Decisions (earlier cmux-next choices that differ from the shipping cmux; the chief kept them, 2026-10-11)
 
 - Workspace-wide terminal font size: the shipping cmux uses Ctrl-Cmd-=/-/0; cmux-next uses
