@@ -62,8 +62,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cloud_moved_chat.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cloud_moved_chat.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cloud_pair_proof.py"
