@@ -24,7 +24,9 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
     if taken_back() {
         // The platform took this pause back while its hold was still on the way here.
         lift();
-        return serde_json::json!({ "held": false, "until_resume": false, "taken_back": true });
+        return serde_json::json!({
+            "held": false, "until_resume": false, "lifts": true, "taken_back": true,
+        });
     }
     #[cfg(feature = "hub-carrier")]
     let (told, dialer_closed, registrations) = tokio::join!(
@@ -39,6 +41,9 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
     serde_json::json!({
         "held": held,
         "until_resume": held,
+        // The platform cancels a pause for someone who connects only on a daemon that says so: an
+        // older one kept its hub links closed for minutes after its mark went.
+        "lifts": cfg!(target_os = "linux"),
         "kept_circuits_told": told,
         "dialer_circuits_closed": dialer_closed,
         "relay_registrations_told": registrations,
@@ -403,7 +408,11 @@ pub(crate) mod mark_watch {
             use super::super::{on_mark, watchdog_hold_reply};
             tokio::time::pause();
             // A hold with no mark at all, as a platform without one asks for it.
-            assert_eq!(watchdog_hold_reply().await["taken_back"], serde_json::Value::Null);
+            let held = watchdog_hold_reply().await;
+            assert_eq!(
+                (&held["taken_back"], &held["lifts"]),
+                (&serde_json::Value::Null, &true.into())
+            );
             assert!(crate::pause_quiet::quiet());
             on_mark(MarkWord::Pausing).await;
             on_mark(MarkWord::Lifted).await;
