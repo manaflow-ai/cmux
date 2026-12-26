@@ -15,7 +15,7 @@ e2(){ env -i HOME=$W/h2 TMPDIR=$W/t2 PATH=$P USER=$USER LOGNAME=$USER SHELL=/bin
 cat > $W/ssh <<S
 #!/bin/bash
 echo "ssh \$*" >> $W/ssh.log
-for a in "\$@"; do case "\$a" in -N) echo cmux-ssh-master-ready; exec sleep 600;; -O|-G|-M) exit 255;; esac; done
+for a in "\$@"; do case "\$a" in -N) echo cmux-ssh-master-ready; exec -a cmux-proof-master sleep 600;; -O|-G|-M) exit 255;; esac; done
 while [ \$# -gt 0 ]; do a="\$1"; shift; case "\$a" in serving-mac|*@serving-mac) break;; esac; done
 T=\$(cat $W/sshtmp); set -- "\$*"
 if [ "\$T" = unset ]; then exec env -i HOME=$W/h5 PATH=$P USER=$USER SHELL=/bin/zsh /bin/zsh -c "\$1"; fi
@@ -28,7 +28,7 @@ procs(){ ps -axww -o pid=,ppid=,args= | grep -F "$W" | grep -v grep | sed "s#$W#
 owner(){ ps -axww -o pid=,args= | grep -F "$W/b/$APP" | grep -- --headless | grep -v grep | awk '{print $1}' | head -1; }
 state(){ echo "-- $1: owner=$(owner) shell=$(cat $W/shellpid 2>/dev/null) shell_alive=$(kill -0 $(cat $W/shellpid) 2>/dev/null && echo yes || echo no) ticks=$(wc -l < $W/ticks | tr -d ' ')"; }
 wss(){ e5 $O workspace list 2>&1 | cut -c1-400 | head -12; }
-finish(){ echo "== cleanup"; pkill -f "$W/" ; sleep 1; pkill -9 -f "$W/"; pkill -f "^sleep 600$"; rm -rf $W; echo done; }
+finish(){ echo "== cleanup"; pkill -f "$W/" ; sleep 1; pkill -9 -f "$W/"; pkill -f "^cmux-proof-master 600"; rm -rf $W; echo done; }
 trap finish EXIT
 echo "== 0 app daemon"; sw_vers -productVersion
 e5 $W/b/$APP --session cmux-app --json server ensure --terminal-reap-grace-seconds 30 | cut -c1-400
