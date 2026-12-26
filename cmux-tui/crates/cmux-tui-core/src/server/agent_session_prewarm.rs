@@ -285,6 +285,8 @@ pub(in crate::server::agent_session_attach) fn prewarm(
         Some(surface) => mux.surface_workspace_key(surface),
         None => workspace_key,
     };
+    let elsewhere =
+        super::super::agent_session_trust::answered_elsewhere(mux, client, &params.vm_kind);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let worker_id = id.clone();
@@ -296,7 +298,8 @@ pub(in crate::server::agent_session_attach) fn prewarm(
             // the start then refuses (`keyed_gate`); with nothing listening, nothing is warmed.
             let answer = match AcpmuxLink::connect(&socket, |_| {}) {
                 Ok(link) => {
-                    let answer = hint(&worker_mux, &link, &params, &cwd, workspace, skip_warm);
+                    let answer =
+                        hint(&worker_mux, &link, &params, &cwd, workspace, skip_warm, elsewhere);
                     link.close();
                     answer
                 }
@@ -322,11 +325,19 @@ fn hint(
     cwd: &str,
     workspace: Option<String>,
     skip_warm: bool,
+    elsewhere: bool,
 ) -> Result<Value, Refusal> {
     // The copied folder's trust first, as `agent-session-trust` records it (its home rule held in
     // `prewarm`, on this same folder): the check below then reads it, and endpoint/unbound starts
     // still save the trust RPC even though they do not warm.
     if params.trust_copied {
+        // On a Mac somebody uses, that person answers first: no `trusted`, so the app sends
+        // `agent-session-trust`, which says the same and lets the chat wait.
+        if elsewhere
+            && super::super::agent_session_trust::ask_here(link, cwd, false).map_err(Refusal::of)?
+        {
+            return Ok(json!({"accepted": false}));
+        }
         link.call("acp.trust.set", json!({"cwd": cwd, "level": "trusted"}), PREWARM_PATIENCE)
             .map_err(Refusal::of)?;
         if skip_warm {

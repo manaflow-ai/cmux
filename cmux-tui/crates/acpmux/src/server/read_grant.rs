@@ -3,7 +3,8 @@
 //! - `_acpmux/read_grant_set {machine, name?, folder, expiresAt?}` -> `{grant}`: the person makes
 //!   a grant here.
 //! - `_acpmux/read_grant_answer {id, allow, expiresAt?}` -> `{grant?}`: the person's answer to a
-//!   card. Allow on a read ask makes its grant; on an owner ask it lets that one call run once.
+//!   card. Allow on a read ask makes its grant; on an owner ask it lets that one call run once; on
+//!   a trust ask it trusts the folder (`trust_ask.rs`).
 //! - `_acpmux/read_grant_revoke {id}` -> `{revoked}`: drops a grant or a pending ask.
 //!
 //! Reading and widening are the app's person-proven connection on this machine's own socket only
@@ -17,6 +18,7 @@ use crate::rpc::{RpcError, method};
 
 /// The read-grant methods: `None` for every other method.
 pub(super) async fn dispatch(
+    hub: &std::sync::Arc<crate::hub::Hub>,
     conn: &Conn,
     m: &str,
     params: &Value,
@@ -30,6 +32,11 @@ pub(super) async fn dispatch(
     };
     if let Err(refused) = allowed(conn.is_person(), conn.origin, narrowing) {
         return Some(Err(refused));
+    }
+    if m == method::MUX_READ_GRANT_ANSWER
+        && let Some(reply) = super::trust_ask::answer(hub, params).await
+    {
+        return Some(reply);
     }
     let params = params.clone();
     let m = m.to_owned();
@@ -66,10 +73,9 @@ fn run(m: &str, params: &Value) -> Result<Value, RpcError> {
     let home = dirs::home_dir().unwrap_or_default();
     let expires_at = params.get("expiresAt").and_then(Value::as_u64);
     match m {
-        method::MUX_READ_GRANTS_GET => crate::machine_files::with_store(|store, now| {
-            let asks: Vec<_> = store.pending(now).cloned().collect();
-            json!({"grants": store.grants, "asks": asks})
-        })
+        method::MUX_READ_GRANTS_GET => crate::machine_files::with_store(
+            |store, now| json!({"grants": store.grants, "asks": store.shown(now)}),
+        )
         .map_err(store_error),
         method::MUX_READ_GRANT_SET => {
             let machine = text(params, "machine")?.to_owned();

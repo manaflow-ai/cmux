@@ -28,6 +28,16 @@
 //! (this daemon's), on the same line as the start, so the start that follows
 //! the person's answer finds it.
 //!
+//! Whose answer it is: the client answered at another computer, and a Mac somebody uses is trusted
+//! into a folder by that person there. So before a set that trusts, the daemon asks its acpmux to
+//! show the folder at this Mac (`_acpmux/trust_ask`). When it does, nothing is recorded and the
+//! answer is `{cwd, level: "unknown", asked: true}`; a read then has `asked: true` until the
+//! person here answered. With nobody to ask (a server, a Mac with no cmux app, an older acpmux)
+//! the set records the trust. Not asked for, each by proof ([`answered_elsewhere`]): this
+//! machine's own app, the lane of a paired phone (it has its own Full access rule) and the
+//! owner's own Cloud VM. `untrusted` and `unknown` only narrow, so they record at once. A program that runs as this user can still set the trust
+//! in acpmux itself; this stops an honest app's click elsewhere, not such a program.
+//!
 //! Folder rule, as for a chat on the Mac (`workspace.agent_start.get`): a
 //! trust answer for `/` or a folder above this user's home folder is refused
 //! (`agent_session.above_home`), and the home folder itself is trusted only
@@ -41,7 +51,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::agent_session_link::{AcpmuxSocket, LinkError};
+use super::agent_session_link::{AcpmuxLink, AcpmuxSocket, LinkError};
 use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
 use super::agent_session_start::{acpmux_reason, connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
@@ -137,6 +147,7 @@ pub(super) fn trust(
     let Some(slot) = CallSlot::take() else {
         return refuse(writer, id, Refusal::Limit);
     };
+    let elsewhere = answered_elsewhere(mux, client, &params.vm_kind);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let worker_id = id.clone();
@@ -144,7 +155,7 @@ pub(super) fn trust(
         .name("mux-agent-trust".into())
         .stack_size(THREAD_STACK_BYTES)
         .spawn(move || {
-            let result = run(&worker_mux, &socket, &params);
+            let result = run(&worker_mux, &socket, &params, elsewhere);
             drop(slot);
             match result {
                 Ok(data) => ok(&worker_writer, worker_id, data),
@@ -340,7 +351,9 @@ pub(super) fn routed(
     // A phone's daemon lane sends this as a page request too: its link names the phone.
     let socket = AcpmuxSocket::for_client(mux, client, socket);
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
-    run(mux, &socket, &params).map_err(|TrustRefused(refusal, _)| fail(refusal))
+    // A page's set carries this machine's own app's confirmation of the person's gesture.
+    let elsewhere = !setting && answered_elsewhere(mux, client, &params.vm_kind);
+    run(mux, &socket, &params, elsewhere).map_err(|TrustRefused(refusal, _)| fail(refusal))
 }
 
 /// A trust call's refusal, with acpmux's reason code when acpmux refused it (`data.reason`, as a
@@ -354,7 +367,49 @@ impl From<Refusal> for TrustRefused {
     }
 }
 
-fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, TrustRefused> {
+/// Whether the answer `client` sends was given at another computer. By proof only, never by what
+/// the caller declares (`app_host`, a phone lane's capability): this machine's own verified app, a
+/// lane this build's own mobile host spliced (a phone has its own Full access rule), and the
+/// owner's own Cloud VM are not elsewhere.
+pub(super) fn answered_elsewhere(mux: &Mux, client: u64, vm_kind: &Option<Option<String>>) -> bool {
+    !callers_own_cloud_vm(mux, vm_kind)
+        && !super::origin_gate::is_user(mux, client)
+        && !super::origin_gate::is_mobile_host_lane(mux, client)
+}
+
+/// Asks the person at this machine to trust `cwd` (with `peek`, only whether that ask waits):
+/// false when nobody can be asked here, also with an acpmux from before the method.
+pub(super) fn ask_here(link: &AcpmuxLink, cwd: &str, peek: bool) -> Result<bool, LinkError> {
+    let mut params = json!({"cwd": cwd});
+    if peek {
+        params["peek"] = json!(true);
+    }
+    // timeout: `CALL_TIMEOUT`, as each acpmux call of this verb.
+    match link.call("_acpmux/trust_ask", params, CALL_TIMEOUT) {
+        Ok(answer) => Ok(answer.get("asked").and_then(Value::as_bool) == Some(true)),
+        Err(LinkError::MethodNotFound(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// A read's `answer`, with `asked` while the person here has not answered the folder's ask.
+fn with_ask(link: &AcpmuxLink, cwd: &str, mut answer: Value) -> Value {
+    let trusted = answer.get("level").and_then(Value::as_str) == Some("trusted");
+    if !trusted
+        && ask_here(link, cwd, true) == Ok(true)
+        && let Some(fields) = answer.as_object_mut()
+    {
+        fields.insert("asked".into(), json!(true));
+    }
+    answer
+}
+
+fn run(
+    mux: &Mux,
+    socket: &AcpmuxSocket,
+    params: &TrustParams,
+    elsewhere: bool,
+) -> Result<Value, TrustRefused> {
     if params.level.as_deref() == Some("trusted") {
         home_rule(&params.cwd, params.home_confirmed)?;
     }
@@ -363,10 +418,18 @@ fn run(mux: &Mux, socket: &AcpmuxSocket, params: &TrustParams) -> Result<Value, 
     let result = match &params.level {
         None => link
             .call("acp.trust.get", json!({"cwd": params.cwd}), CALL_TIMEOUT)
-            .map(|answer| owner_cloud_trust(own, answer)),
-        Some(level) => {
-            link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
+            .map(|answer| owner_cloud_trust(own, answer))
+            .map(|answer| if elsewhere { with_ask(&link, &params.cwd, answer) } else { answer }),
+        Some(level) => match elsewhere && level == "trusted" {
+            true => ask_here(&link, &params.cwd, false),
+            false => Ok(false),
         }
+        .and_then(|asked| match asked {
+            true => Ok(json!({"cwd": params.cwd, "level": "unknown", "asked": true})),
+            false => {
+                link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
+            }
+        }),
     }
     .map_err(|error| {
         let reason = match &error {

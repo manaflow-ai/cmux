@@ -10,13 +10,14 @@ import type { FolderTrustAsk } from "../useFolderTrustAsk";
 import type { StringKey } from "../i18n";
 import type { PermissionGroupState } from "../permissions/protocol";
 
-export type WaitingOn = "trust" | "trustRemote" | "permission" | "secret" | "question";
+export type WaitingOn = "trust" | "trustAsked" | "trustRemote" | "permission" | "secret" | "question";
 
 export const WaitingOnContext = createContext<WaitingOn | undefined>(undefined);
 
 /// The line's words for each wait.
 export const WAITING_LABEL: Record<WaitingOn, StringKey> = {
   trust: "turn.waiting.trust",
+  trustAsked: "trust.asked",
   trustRemote: "turn.waiting.trustRemote",
   permission: "turn.waiting.permission",
   secret: "turn.waiting.secret",
@@ -33,6 +34,7 @@ export function waitingOn(asks: {
 }): WaitingOn | undefined {
   const trust = asks.trust?.state;
   if (trust === "ask" || trust === "failed") return "trust";
+  if (trust === "asked") return "trustAsked";
   if (trust === "remote") return "trustRemote";
   if (asks.permission) return "permission";
   if (asks.secret) return "secret";

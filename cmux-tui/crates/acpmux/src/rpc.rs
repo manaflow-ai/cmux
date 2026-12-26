@@ -1276,6 +1276,10 @@ pub mod method {
     pub const MUX_READ_GRANT_ANSWER: &str = "_acpmux/read_grant_answer";
     /// `{id}` -> `{revoked}`: drops a grant or a pending ask. Any local, non-web caller.
     pub const MUX_READ_GRANT_REVOKE: &str = "_acpmux/read_grant_revoke";
+    /// `{cwd, peek?}` -> `{asked}` (`server/trust_ask.rs`): this machine's cmux-tui daemon asks the
+    /// person here to trust a folder for the app on another computer, or with `peek` only says
+    /// whether that ask waits. The local socket only.
+    pub const MUX_TRUST_ASK: &str = "_acpmux/trust_ask";
     /// The share host's status (`share_host/`): `{}` -> `acpmux.share-host.status/1`, what
     /// `acpmux share-host status` prints. Local socket only.
     pub const MUX_SHARE_HOST_STATUS: &str = "_acpmux/share_host_status";

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "trust.askedDeclined" : {
+      "comment" : "Agent pane: the request to trust a folder on another Mac ended there without an Allow; Trust sends a new request",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لم يُسمح بالمجلد على جهاز Mac الآخر. يرسل زر الوثوق طلبًا جديدًا إلى هناك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Folder nije dozvoljen na drugom Macu. Dugme za povjerenje tamo šalje novi zahtjev."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mappen blev ikke tilladt på den anden Mac. Knappen Hav tillid sender en ny anmodning dertil."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Ordner wurde auf dem anderen Mac nicht erlaubt. „Vertrauen“ fragt dort erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder was not allowed on the other Mac. Trust sends a new request there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La carpeta no se permitió en el otro Mac. Confiar envía allí una nueva solicitud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Le dossier n’a pas été autorisé sur l’autre Mac. Faire confiance y envoie une nouvelle demande."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La cartella non è stata consentita sull’altro Mac. Autorizza invia lì una nuova richiesta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "もう一方のMacでこのフォルダは許可されませんでした。「信頼」を押すと、そのMacに新しい確認が送られます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ថតនេះមិនត្រូវបានអនុញ្ញាតនៅ Mac ផ្សេងទេ។ ប៊ូតុងទុកចិត្តផ្ញើសំណើថ្មីទៅទីនោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "다른 Mac에서 이 폴더를 허용하지 않았습니다. 신뢰를 누르면 그 Mac에 새 요청을 보냅니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mappen ble ikke tillatt på den andre Macen. Stol på sender en ny forespørsel dit."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Folder nie został dozwolony na drugim Macu. Przycisk zaufania wysyła tam nową prośbę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A pasta não foi permitida no outro Mac. Confiar envia um novo pedido para lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На другом Mac эту папку не разрешили. Кнопка доверия отправит туда новый запрос."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "โฟลเดอร์ไม่ได้รับอนุญาตที่ Mac อีกเครื่อง ปุ่มเชื่อถือจะส่งคำขอใหม่ไปที่เครื่องนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klasöre diğer Mac’te izin verilmedi. Güven düğmesi oraya yeni bir istek gönderir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На іншому Mac цю папку не дозволили. Кнопка довіри надішле туди новий запит."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thư mục không được cho phép trên máy Mac kia. Nút Tin cậy gửi yêu cầu mới tới đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一台 Mac 未允许此文件夹。点按“信任”会向那台 Mac 发送新的请求。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一台 Mac 未允許此檔案夾。按一下「信任」會向那台 Mac 傳送新的要求。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

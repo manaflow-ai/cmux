@@ -11809,6 +11809,18 @@ chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
 
+The answer was given at another computer, so on a Mac whose person uses the cmux app a `trusted`
+answer only asks that person: the daemon calls its acpmux's `_acpmux/trust_ask {cwd}`, the app
+there shows a card for the folder, and the reply is `{cwd, level: "unknown", asked: true}` with
+nothing recorded. A read then has `asked: true` until that person answered: Allow (Touch ID or the
+login password) records the trust, so the next read is `trusted`; Not Now, an answer given at that
+Mac, or 24 h end the ask. `asked` is left out where nobody can be asked (a server, a Mac with no
+cmux app and nobody signed in, an older acpmux), and for a caller that proves itself: this Mac's
+own app, a phone's lane through this build's mobile host, the owner's own Cloud VM. There the
+answer is recorded as above. `app_host` proves nothing. `untrusted` and `unknown` are recorded at once.
+`agent-session-prewarm`'s `trust_copied` asks the same way and answers `{accepted: false}`. A
+program that runs as this user can still set the trust in acpmux itself.
+
 `agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
 `app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
 digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac

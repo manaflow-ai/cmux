@@ -69,6 +69,10 @@ pub struct Store {
     pub asks: Vec<Ask>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<Approval>,
+    /// The folders another computer wants trusted here ([`AskKind::Trust`]): apart from `asks`,
+    /// so an acpmux from before them still reads this file, and neither fills the other's room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_asks: Vec<Ask>,
 }
 
 /// The store in `path`: empty when it is missing or unreadable (default deny).
@@ -216,6 +220,9 @@ pub enum AskKind {
     /// A call touched credentials or startup files (the hand's policy asks the owner): the card
     /// offers to allow that one call, once.
     Owner,
+    /// The app on another computer wants a chat's folder here trusted (`server/trust_ask.rs`):
+    /// the card's Allow records that trust. Kept apart, in [`Store::trust_asks`].
+    Trust,
 }
 
 /// One pending ask the app here shows as a card: who asked, for what. Never a grant by itself.
@@ -296,7 +303,8 @@ impl Store {
     pub fn revoke(&mut self, id: &str) -> bool {
         let asks = self.asks.len();
         self.asks.retain(|a| a.id != id);
-        revoke(&mut self.grants, id) || asks != self.asks.len()
+        let trust = self.take_trust_ask(id).is_some();
+        revoke(&mut self.grants, id) || asks != self.asks.len() || trust
     }
 
     /// The asks still pending at `now`.
@@ -347,7 +355,7 @@ impl Store {
             a.kind == ask.kind
                 && a.machine == ask.machine
                 && match a.kind {
-                    AskKind::Read => a.folder == ask.folder,
+                    AskKind::Read | AskKind::Trust => a.folder == ask.folder,
                     AskKind::Owner => a.call == ask.call,
                 }
         }) {
@@ -397,6 +405,11 @@ impl Store {
                 });
                 Ok(Some(self.add_grant(made, now)))
             }
+            // Never in `asks`: `server/trust_ask.rs` takes its answer.
+            AskKind::Trust => {
+                self.asks.remove(at);
+                Ok(None)
+            }
             AskKind::Owner => {
                 self.asks.remove(at);
                 self.approvals.push(Approval {
@@ -407,6 +420,46 @@ impl Store {
                 Ok(None)
             }
         }
+    }
+
+    /// Every ask the card shows at `now`, the trust asks among them.
+    pub fn shown(&self, now: u64) -> Vec<Ask> {
+        let trust = self.trust_asks.iter().filter(|a| now < a.at.saturating_add(ASK_TTL));
+        self.pending(now).chain(trust).cloned().collect()
+    }
+
+    /// Records that another computer wants `folder` trusted here; one ask per folder.
+    pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) {
+        self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
+        if self.trust_asked(folder, now) {
+            return;
+        }
+        if self.trust_asks.len() >= MAX_ASKS {
+            self.trust_asks.remove(0);
+        }
+        self.trust_asks.push(Ask {
+            id,
+            kind: AskKind::Trust,
+            machine: String::new(),
+            name: None,
+            action: "trust".to_owned(),
+            folder: folder.to_owned(),
+            paths: Vec::new(),
+            argv: None,
+            call: String::new(),
+            at: now,
+        });
+    }
+
+    /// Whether a trust ask for `folder` still waits for its answer.
+    pub fn trust_asked(&self, folder: &Path, now: u64) -> bool {
+        self.trust_asks.iter().any(|a| a.folder == folder && now < a.at.saturating_add(ASK_TTL))
+    }
+
+    /// Takes the trust ask with this `id`, when there is one.
+    pub fn take_trust_ask(&mut self, id: &str) -> Option<Ask> {
+        let at = self.trust_asks.iter().position(|a| a.id == id)?;
+        Some(self.trust_asks.remove(at))
     }
 
     /// Takes the person's one-call approval of exactly this call, when there is a live one.

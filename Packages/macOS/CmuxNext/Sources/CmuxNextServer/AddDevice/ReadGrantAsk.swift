@@ -5,13 +5,17 @@ import os
 
 /// One ask acpmux recorded for the person at this Mac (`machine_read_grant.rs`): another of their
 /// machines (a Cloud VM, say) wanted to read a folder here no read grant covers, or a call it made
-/// touched credentials or startup files, which only the person here may allow.
+/// touched credentials or startup files, which only the person here may allow. Or the app on another
+/// computer answered Trust for a chat's folder here (`trust_ask.rs`), which counts once allowed here.
 public nonisolated struct ReadGrantAsk: Equatable, Sendable, Identifiable {
     public enum Kind: String, Sendable {
         /// Allow makes a read grant of ``folder`` for the asking machine.
         case read
         /// Allow lets that one call run once.
         case owner
+        /// Allow trusts ``folder``: agents work there. The asking computer is not proven, so the card
+        /// names none.
+        case trust
     }
 
     public let id: String
@@ -181,6 +185,7 @@ public struct ReadGrantAskStrings {
         switch ask.kind {
         case .read: String(localized: "readGrantAsk.title.read", defaultValue: "\(ask.who) wants to read a folder on this Mac")
         case .owner: String(localized: "readGrantAsk.title.owner", defaultValue: "\(ask.who) wants to use a protected file on this Mac")
+        case .trust: String(localized: "readGrantAsk.title.trust", defaultValue: "Trust this folder for a chat from another computer?")
         }
     }
 
@@ -192,6 +197,9 @@ public struct ReadGrantAskStrings {
         case .owner:
             [ask.action + " " + (ask.paths.isEmpty ? [ask.folder] : ask.paths).map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "),
              String(localized: "readGrantAsk.note.owner", defaultValue: "This touches credentials or startup files. Allow lets this one call run once, within 10 minutes.")]
+        case .trust:
+            [(ask.folder as NSString).abbreviatingWithTildeInPath,
+             String(localized: "readGrantAsk.note.trust", defaultValue: "Someone using cmux on another computer that can reach this Mac chose Trust. Allow lets agents run commands and change files in this folder.")]
         }
     }
 
@@ -199,6 +207,9 @@ public struct ReadGrantAskStrings {
     public static let allowOnce = String(localized: "readGrantAsk.allowOnce", defaultValue: "Allow Once")
     public static let notNow = String(localized: "readGrantAsk.notNow", defaultValue: "Not Now")
     public static let confirmReason = String(localized: "readGrantAsk.confirmReason", defaultValue: "let another of your machines read files on this Mac")
+    public static let confirmTrustReason = String(localized: "readGrantAsk.confirmTrustReason", defaultValue: "let agents work in this folder")
+    /// What Allow does, for the Touch ID or password prompt.
+    public static func confirm(_ ask: ReadGrantAsk) -> String { ask.kind == .trust ? confirmTrustReason : confirmReason }
     public static let confirmCancelled = String(localized: "readGrantAsk.confirmCancelled", defaultValue: "Not allowed: the confirm was cancelled.")
     public static let confirmUnavailable = String(localized: "readGrantAsk.confirmUnavailable", defaultValue: "This Mac can't ask for Touch ID or your password, so nothing was allowed.")
     public static let notTaken = String(localized: "readGrantAsk.notTaken", defaultValue: "cmux could not save your answer, so nothing was allowed. The request stays open here.")
