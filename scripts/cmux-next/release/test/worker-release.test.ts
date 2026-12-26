@@ -293,6 +293,8 @@ describe("cmux-vm push trigger", () => {
 })
 
 describe("guard", () => {
+  // A dozen real git fetches: 1.1 s on a quiet runner, over the default 5 s on a loaded one.
+  const REAL_GIT = 60_000
   // main: old - mid - tip. `other` left main at old and is on no deploying branch.
   const [old, mid, tip, other] = ["a", "b", "c", "d"].map((c) => c.repeat(40)) as [string, string, string, string]
   const line = [old, mid, tip]
@@ -386,7 +388,7 @@ describe("guard", () => {
       const r = await spent(candidate, serving, extra)
       expect({ code: r.code, words: r.said.includes(words) }).toEqual({ code: 1, words: true })
     }
-  })
+  }, REAL_GIT)
   it("history that is cut off stops a deploy, it is never read as an ancestor", async () => {
     const origin = join(dir, "guard-aged", "acme", "app")
     mkdirSync(origin, { recursive: true })
@@ -406,7 +408,7 @@ describe("guard", () => {
     // Both are true ancestors, only not provably so in what was fetched.
     expect((await spent(tipNow, aged)).code).toBe(1)
     expect((await spent(aged, recent)).code).toBe(1)
-  })
+  }, REAL_GIT)
   it("stops a commit from another branch, with or without a reason, and one that serves from another branch", async () => {
     expect((await guard(other)).said).toContain("is not on feat-cmux-next")
     expect((await guard(other, {}, ["--older-reason", "please"])).code).toBe(1)
