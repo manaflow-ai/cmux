@@ -17,4 +17,21 @@ impl Hub {
             })
             .collect()
     }
+
+    /// Writes the restart's pause line (`update_turns::pause_line`) into every chat the restart
+    /// `last` handed over, so its turn reads as one turn with a pause, never a stop. Nothing when
+    /// the pause was too short to see. Returns how many chats got it.
+    pub(crate) fn append_restart_pauses(&self, last: &serde_json::Value) -> usize {
+        let Some(line) = crate::update_turns::pause_line(last) else { return 0 };
+        let mut n = 0;
+        for id in crate::update_turns::kept_ids(last) {
+            let Some(session) = self.session_by_id(&id) else { continue };
+            if session.status().as_str() == "closed" {
+                continue;
+            }
+            self.append(&session, "mux", crate::update_turns::PAUSE_KIND, line.clone());
+            n += 1;
+        }
+        n
+    }
 }
