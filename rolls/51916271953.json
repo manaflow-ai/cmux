@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51916271953",
+  "recorded_at": "2026-12-26T07:45:05Z",
+  "reason": "cmux-tui e1890dd72bd4 changes the image's cmux-tui (pinned 8a3ccdcd72dd)",
+  "dry_run": false,
+  "cmux_tui": "e1890dd72bd4c42c15878d39c18a6d486cbab4c3",
+  "fixes": [
+    {
+      "sha": "b132f732966cd9c03eb3b82384a0b1ba9caf1f2b",
+      "mergedAt": "2026-12-26T06:52:38Z",
+      "subject": "build(rust): consolidate cmux-team-messaging, cmux-auth-coordinator, cmux-palette-eval, cmux-git-cache, and cmux-pane-protocol test binaries from 36 to 5 (wave 55) (#89579)"
+    },
+    {
+      "sha": "5713b370516428f8dba4c0fcfe8d8447a38b242d",
+      "mergedAt": "2026-12-26T06:52:33Z",
+      "subject": "perf(cmux-chat-index): SIMD/SWAR zero-DOM JSONL scanners, zero-copy folding, direct RFC3339, O(120) titles, and zero-alloc index (#89588)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T07:45:05Z",
+    "snapshot_id": "sh-1af8e2261e644dc79e19fedc2b4b77c9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51916271953): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d969abbc28d10a98b78db605420a8a5664f33256",
+    "image": "cloud-native-auto-e1890dd7-51916271953-1",
+    "revision": "ci-51916271953-1",
+    "at": "2026-12-26T07:45:05Z"
+  },
+  "rolled_back": false
+}
