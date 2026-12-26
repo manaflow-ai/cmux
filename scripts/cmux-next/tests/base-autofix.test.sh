@@ -513,6 +513,27 @@ ABI_REQUIRE_LOCK=1 CARGO_ARGS="$tmp/abi-args" PATH="$tmp/abibin:$PATH" \
   || fail "combined lock and daemon repair failed"
 [[ "$(cat "$abi/$surface")" == new ]] || fail "daemon refresh ran before lock repair"
 grep -q "^fixed: refreshed $surface" "$tmp/out" || fail "combined daemon repair was not reported"
+# A repair whose test is gone is named as failed, which ends the run red. Cargo passes when a filter matches no test.
+mkdir -p "$tmp/gonebin"
+cat > "$tmp/gonebin/cargo" <<'SH'
+#!/bin/sh
+case "$GONE" in
+  filter) printf 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n' ;;
+  target) echo 'error: no test target named `wire_lockstep` in `acpmux` package' >&2; exit 101 ;;
+  "") printf 'running 0 tests\n\nrunning 1 test\ntest result: ok. 1 passed; 0 failed\n' ;;
+esac
+SH
+chmod +x "$tmp/gonebin/cargo"
+for gone in filter target ""; do
+  status=0
+  GONE="$gone" PATH="$tmp/gonebin:$PATH" bash "$FIX" --cargo-only --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || status=$?
+  if [[ -n "$gone" ]]; then
+    [[ "$status" == 3 ]] || fail "a repair with no test ($gone) exits $status, want 3: $(cat "$tmp/out")"
+    grep -q '^failed: cargo test .*-p acpmux --lib -- protocol::: its test is missing$' "$tmp/out" || fail "a repair with no test ($gone) is not named as failed: $(cat "$tmp/out")"
+  else
+    [[ "$status" == 0 ]] || fail "a repair whose test ran is named as failed: $(cat "$tmp/out")"
+  fi
+done
 # --cargo-only: the cargo repairs alone, for the base autofix workflow's cargo-repairs job on a warm pool target (the
 # autofix job's one-shot VM built the acpmux bless cold past its 900 s budget); --no-api-compat: the autofix job after
 # that job's patch, where --sdk still makes the bindings. base-autofix-cargo-repairs.test.sh tests the hand-off.

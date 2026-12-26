@@ -93,8 +93,10 @@ On every push to `feat-cmux-next`, CI job `deploy-staging` in `.github/workflows
 1. `migrate-mysql.ts --url-env VITESS_STAGING_URL --phase expand`: applies the pending expand
    files, and stops before the first contract file. The old Worker survives these.
 2. Deploys and smokes the staging Worker (automatic rollback on red).
-3. `migrate-mysql.ts --phase all`, then `--verify`: applies the contract files after the new code
-   serves, then checks that the staging history equals the tree.
+3. `migrate-mysql.ts --phase all --settle-seconds 360`, then `--verify`: applies the contract files
+   after the new code serves, then checks that the staging history equals the tree. Only when a
+   contract file is pending it waits 6 minutes first: the smoke proves the Worker's front, while
+   running Durable Objects may be on the version before it for up to 5 minutes.
 
 Without the secret `CMUX_NEXT_VITESS_STAGING_ADMIN_URL` (environment `cmux-next-staging`), step 1
 refuses the deploy when the push changes `drizzle-mysql/`, and passes with a notice otherwise.
@@ -139,7 +141,8 @@ per database (the deploy queue).
 
 The deploy request may contain only expand changes, or only contract changes, never both (the same
 rule as the files). A contract deploy request opens only after the Worker that stopped using the old
-shape serves production (check the source tag with `prod-promote.ts`).
+shape serves production (check the source tag with `prod-promote.ts`), at least 5 minutes after that
+deploy: running Durable Objects may be on the version before it until then.
 
 ## 6. Revert window
 

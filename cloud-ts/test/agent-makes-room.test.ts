@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { judge } from "../apps/machine/src/room.ts";
+import { PROTOCOL_MIN_VERSION, PROTOCOL_VERSION, speaksProtocol } from "../packages/protocol/src/index.ts";
 import { start } from "../server/control/src/main.ts";
 import type { MachineDriver } from "../server/control/src/drivers/types.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -97,6 +98,12 @@ async function machine(tool = "") {
     },
   };
 }
+
+test("a peer's protocol version is taken from a range, not one number", () => {
+  for (let v = PROTOCOL_MIN_VERSION; v <= PROTOCOL_VERSION; v++) expect(speaksProtocol(v)).toBe(true);
+  expect(speaksProtocol(PROTOCOL_MIN_VERSION - 1)).toBe(false);
+  expect(speaksProtocol(PROTOCOL_VERSION + 1)).toBe(false);
+});
 
 test("it stays while nothing lies beside it, and ends for the next one when idle; the next message is answered once", async () => {
   const m = await machine();
@@ -339,7 +346,7 @@ for (const [how, command] of FORMS)
 test.skipIf(!existsSync("/proc/self/stat"))("a chat's own tool servers, also one that npm starts late, do not", async () => {
   const dir = tempDir("tools");
   server(dir);
-  const m = await machine(`(sleep 1001; true) & ${NPM} ${dir} run tool & wait`);
+  const m = await machine(`${NPM} ${dir} run tool & (sleep 1001 & touch "$TOOL_UP"; wait) & wait`);
   try {
     await Bun.sleep(2_500);
     m.next();

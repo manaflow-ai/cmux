@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
-import type { FromControl } from "@cloud-ts/protocol";
+import type { FromControl, ToControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
 import { serveShared } from "./browser-shared.ts";
 import { type Dial, egressAsk, streamDial } from "./browser.ts";
@@ -170,12 +170,18 @@ async function term(f: Record<string, string | true>) {
   const live = client.live(
     (m: FromControl) => run?.message(m),
     (s) => run?.socket(s),
+    { onSilent: (silent) => run?.silent(silent) },
   );
   // `--clear`: a host that types this command into a shell (twice, when the shell was still starting) has it
   // on the screen; wipe the screen and its scrollback just before the machine's first bytes, on a real terminal.
   // `--run COMMAND`: typed for the person once the shell answers; the shell stays for more.
   // The line drawn while the chat was looked up is handed on: the shell's first bytes erase it.
-  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, wipe: termWipes(f, tty), run: typeof f.run === "string" && f.run.trim() ? f.run : undefined, shown });
+  // Keys are something to answer: a connection that died without a word is noticed by the first of them.
+  const send = (m: ToControl) => {
+    live.send(m);
+    if (m.op === "term.input" || m.op === "term.open") live.expect();
+  };
+  run = runTerm({ io, send, machineId, newTermId, threadId, wipe: termWipes(f, tty), run: typeof f.run === "string" && f.run.trim() ? f.run : undefined, shown });
   const ticking = run;
   // Whether the machine sleeps, to say that it wakes at once. Asked beside the open, never before it: only a hint.
   void client

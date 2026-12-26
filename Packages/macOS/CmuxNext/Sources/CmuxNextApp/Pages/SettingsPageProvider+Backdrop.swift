@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettings
@@ -17,14 +18,10 @@ extension SettingsPageProvider {
     /// the work `key`, copy it into the backgrounds folder and set it).
     func museumArt(_ op: String, params: JSONValue) async throws -> JSONValue {
         guard let museumArt else { throw PageError(code: "cmux.page.unavailable", message: "no museum search") }
-        if op == "cmux.settings.art.search" {
-            return await museumArt.find(params["query"]?.stringValue ?? "")
-        }
+        if op == "cmux.settings.art.search" { return await museumArt.find(params["query"]?.stringValue ?? "") }
         guard let key = params["key"]?.stringValue else { throw PageError.invalidParams("key is required") }
-        guard let file = await museumArt.download(key: key) else {
-            throw PageError(code: "cmux.settings.art.download", message: "\(key) could not be downloaded")
-        }
-        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        guard let file = await museumArt.download(key: key) else { throw PageError(code: "cmux.settings.art.download", message: "\(key) could not be downloaded") }
+        defer { let dir = file.deletingLastPathComponent(); Task.detached(priority: .utility) { try? FileManager.checked.removeItem(at: dir) } }
         return ["id": .string(try await useBackdropImage(file))]
     }
 

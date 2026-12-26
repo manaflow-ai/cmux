@@ -1504,18 +1504,18 @@ class CloudMachineFinishFirst(unittest.TestCase):
         self.assertGreaterEqual(len(after), 9)
         self.assertLessEqual(max(minutes), 240)
 
-    def test_a_build_that_stands_still_makes_room_after_three_hours(self):
+    def test_a_build_that_stands_still_makes_room_after_twelve_hours(self):
         first = self.build(1)
         self.offer(first)
         self.failed.add(first["commit"])  # the ring gate holds it
-        for minutes in range(10, 180, 10):
+        for minutes in range(60, 720, 60):
             self.now = self.T0 + minutes * 60
             self.step()
             self.assertFalse(self.offer(self.build(1 + minutes)), minutes)
         self.assertIn("waits: 000000000000 is at 0% of customers", self.summary.read_text())
-        self.assertEqual(len(self.summary.read_text().splitlines()), 17)  # one line for every run that waited
-        self.now = self.T0 + 180 * 60
-        self.assertTrue(self.offer(self.build(500)))
+        self.assertEqual(len(self.summary.read_text().splitlines()), 11)  # one line for every run that waited
+        self.now = self.T0 + 720 * 60
+        self.assertTrue(self.offer(self.build(900)))
 
     def test_what_never_waits(self):
         self.offer(self.build(1))

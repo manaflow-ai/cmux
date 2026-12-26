@@ -1,4 +1,5 @@
 import type { FromControl, MachineState, TermSeq, ToControl } from "@cloud-ts/protocol";
+import { TYPING_NOTES, Typing, stillTyped, type Early } from "../../../packages/client/src/typing.ts";
 
 // A Cloud machine's terminal in this terminal (cli.ts `term`): what it shows before the machine's shell
 // answers, what it does with keys typed meanwhile, and how it ends. Apart from cli.ts so a test drives it
@@ -63,6 +64,8 @@ export type TermRun = {
   message(m: FromControl): void;
   /** The live socket opened or closed. */
   socket(state: "open" | "closed"): void;
+  /** The live socket is silent (keys wait here), or it answered after all (they go). Nothing is said on the screen. */
+  silent(silent: boolean): void;
   /** Keys from this terminal. */
   input(d: Uint8Array): void;
   /** This terminal changed size. */
@@ -91,6 +94,8 @@ export type TermRun = {
  * link), so each tick changes the size and sets it back: a shell or an editor repaints on that, and its bytes
  * say so. Keys typed meanwhile wait for those bytes, or `TERM_REJOIN_QUIET_MS` under a program that prints nothing.
  * Only a socket that stays away for `TERM_REJOIN_MS` ends the terminal.
+ * What is typed is kept until the machine has it (`Typing`), and goes again when a connection died under it. With a
+ * machine or a control plane that does not number input, nothing is kept or sent again.
  * `run`: a command typed for the person as the shell's first input, which then stays interactive.
  * `shown`: a status line the caller already drew, so the first bytes erase it too.
  * An error stays on the screen: nothing wipes it, and on a terminal it waits for a key before the program ends.
@@ -107,6 +112,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   // A running terminal whose socket closed: `lost` until the next socket, `rejoin` until the terminal is back.
   let lost: number | undefined;
   let rejoin: number | undefined;
+  // The socket took keys and answers nothing: what is typed from now on waits, so that a dead one takes no more.
+  let silent = false;
   let now = 0;
   // The shell shows nothing but its own prompt: it answered and nobody has typed into it. Never with `run`. Such a
   // shell is asked to redraw (`TERM_REDRAW`) after every change of size, however late: bash redraws a prompt that
@@ -119,14 +126,36 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     const size = io.size();
     send({ op: "term.resize", termId, ...size, wake: false });
     openedAt = size;
-    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW), false);
+    if (pristine && io.tty) own(Buffer.from(TERM_REDRAW));
   };
-  // `wake`: a person typed them. What this program sends by itself leaves a paused machine asleep.
-  const keys = (d: Uint8Array, wake = true) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), ...(wake ? {} : { wake: false }) });
+  // What this program sends by itself: it leaves a paused machine asleep.
+  const own = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), wake: false });
+  // The machine numbers input, and says so with its answer to an open (`term.typed`), before the terminal's first bytes.
+  let numbered = false;
+  let linked = true;
+  let asked = false;
+  const typing = new Typing({
+    // Sent again, it wakes nobody: a person typed it once, and that woke the machine.
+    send(d, typed) {
+      if (linked) send({ op: "term.input", termId, data: Buffer.from(d).toString("base64"), typed, ...(typed.again ? { wake: false } : {}) });
+      return linked;
+    },
+    reopen: () => open(),
+    note: (text) => note(text),
+  });
+  const note = (text: string) => (io.tty ? io.out(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`) : io.err(`Cloud terminal: ${text}`));
+  const keys = (d: Uint8Array, typed?: number) => (numbered ? typing.type(d, typed) : send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") }));
+  /** What was typed while there was no terminal to type it into. */
+  const typeAhead = () => {
+    const waited = ahead.splice(0);
+    const typed = stillTyped(waited);
+    if (waited.length && !typed.length) note(TYPING_NOTES.late);
+    for (const e of typed) keys(e.data, e.typed);
+  };
   const joined = () => {
     rejoin = undefined;
     send({ op: "term.resize", termId, ...io.size(), wake: false });
-    for (const d of ahead.splice(0)) keys(d);
+    typeAhead();
   };
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
   let asleep = false;
@@ -149,11 +178,12 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   const open = () => {
     openedAt = io.size();
     // Back after a lost connection with nothing typed meanwhile: that is nobody asking, and a paused machine sleeps on.
-    asleep = rejoin !== undefined && !ahead.length;
-    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}), ...(asleep ? { wake: false } : {}), has });
+    asleep = rejoin !== undefined && !ahead.length && !typing.unconfirmed;
+    asked = true;
+    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}), ...(asleep ? { wake: false } : {}), has, typed: typing.from });
   };
   let wipe = o.wipe === true;
-  const ahead: Uint8Array[] = [];
+  const ahead: Early[] = [];
   const status = (line: string | undefined) => {
     if (!line || line === shown) return;
     // On a terminal the line redraws in place; piped, each new wording is one line on stderr (never the seconds).
@@ -185,16 +215,29 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
           const size = io.size();
           if (size.cols !== openedAt?.cols || size.rows !== openedAt?.rows) resized();
           if (o.run || ahead.length) pristine = false;
-          for (const d of ahead.splice(0)) keys(d);
+          typeAhead();
           if (o.run) keys(Buffer.from(`${o.run}\n`));
         } else if (rejoin !== undefined) joined();
         io.out(rest ?? data);
+      } else if (m.op === "term.typed" && m.termId === termId) {
+        if (!m.repeats) {
+          // An older control plane took over (it went back a version): as with one from the start.
+          if (numbered) typing.restart();
+          numbered = false;
+          return;
+        }
+        numbered = true;
+        if (asked && m.w === typing.from.w) {
+          asked = false;
+          typing.opened(m.at);
+        } else typing.typed(m.at, m.w);
       } else if (m.op === "term.exit" && m.termId === termId) io.exit(m.code ?? 0);
       else if (m.op === "error") {
         // The socket that went still holds the id for the control plane: a new id, a new shell.
         if (rejoin !== undefined && m.message === ID_TAKEN) {
           termId = o.newTermId();
           has = ["", 0];
+          typing.restart();
           return open();
         }
         run.fail(m.message);
@@ -202,11 +245,13 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     },
     socket(state) {
       if (failed) return;
+      linked = state === "open";
       if (state === "closed") {
         if (answered) {
           lost ??= now;
           rejoin = undefined;
         } else if (opened) dropped = true;
+        silent = false;
         return;
       }
       opened = true;
@@ -219,17 +264,29 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       dropped = false;
       termId = o.newTermId();
       has = ["", 0];
+      typing.restart();
       open();
+    },
+    silent(is) {
+      silent = is;
+      if (!is && answered && lost === undefined && rejoin === undefined) typeAhead();
     },
     input(d) {
       if (failed) return io.exit(1);
+      // Numbered input may go into a connection that is dead or only coming back: what the machine does not confirm goes again.
+      if (answered && numbered) {
+        pristine = false;
+        return typing.type(d);
+      }
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
       if (lost !== undefined || rejoin !== undefined) {
-        ahead.push(d);
+        ahead.push({ data: d, typed: Date.now() });
         // Asked for as nobody's until now: it is somebody's, and its machine may have to wake.
         if (rejoin !== undefined && asleep) open();
         return;
       }
+      // A silent socket may be a dead one: it gets nothing more until it answers.
+      if (silent && answered) return void ahead.push({ data: d, typed: Date.now() });
       if (answered) {
         pristine = false;
         return keys(d);
@@ -239,7 +296,7 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
         send({ op: "term.close", termId });
         return io.exit(130);
       }
-      ahead.push(d);
+      ahead.push({ data: d, typed: Date.now() });
     },
     resize() {
       if (!answered || lost !== undefined) return;
@@ -249,8 +306,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     tick(waitedMs) {
       now = waitedMs;
       if (failed) return;
+      if (numbered) typing.tick();
       if (lost !== undefined && waitedMs - lost >= TERM_REJOIN_MS) return run.fail("the connection to the Cloud machine was lost");
-      if (rejoin !== undefined) {
+      // On a silent socket nothing is joined: what waits would go into a dead one.
+      if (rejoin !== undefined && !silent) {
         // A repaint also says that the terminal is back. Where the control plane says so itself, nothing is drawn twice.
         if (waitedMs - rejoin >= TERM_REJOIN_QUIET_MS) joined();
         else if (waitedMs > rejoin && !has[0]) repaint();

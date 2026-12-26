@@ -7,6 +7,7 @@
 #
 #   TOKEN=... images/cmux-vm/image-roll-push.sh roll --candidate F --revision R --run ID --attempt N [--pin SHA] [--message-file M] [--dry-run]
 #   TOKEN=... images/cmux-vm/image-roll-push.sh rollback --image ID --message-file M [--dry-run]
+#   TOKEN=... images/cmux-vm/image-roll-push.sh next --image ID --message-file M [--dry-run]   (a rollback's image failed too)
 #   TOKEN=... images/cmux-vm/image-roll-push.sh widen [--hold REASON] --message-file M [--dry-run]
 #
 # CLOUD_VM_IMAGE_FIRST_PCT (cloud-vm-image-roll.yml: vars.CLOUD_VM_IMAGE_FIRST_PCT), when set, is the share of teams a
@@ -101,6 +102,19 @@ if [ -n "$platform_wrangler" ]; then
   pins_args=(--platform-wrangler "$platform_wrangler")
 fi
 
+# What each listed image showed in production: a rollback puts a proven one first (auto-roll.ts provenFirst).
+records_args=()
+if [ "$action" = rollback ] || [ "$action" = next ]; then
+  # A depth only where the checkout is shallow already, as below.
+  depth_args=()
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth_args=(--depth 1); fi
+  if git fetch -q ${depth_args[@]+"${depth_args[@]}"} origin "+refs/heads/${CMUX_IMAGE_ROLL_BRANCH:-cloud-image-rolls}:refs/cmux/roll-records"; then
+    records_args=(--records-ref refs/cmux/roll-records)
+  else
+    echo "::warning title=Image rollback::the roll records could not be read; only cmux-platform's pins and the fallback image count as proven" >&2
+  fi
+fi
+
 platform_mode=0
 if [ -n "$platform_checkout" ]; then
   platform_mode=1
@@ -174,7 +188,7 @@ for push_try in 1 2 3 4 5; do
         git add images/cmux-vm/inputs.lock.json
       fi
       ;;
-    rollback|widen)
+    rollback|next|widen)
       rollback_wrangler="workers/cmux-vm/wrangler.jsonc"
       rollback_repo="."
       if [ "$platform_mode" = 1 ] && [ "$platform_done" = 0 ]; then
@@ -189,10 +203,13 @@ for push_try in 1 2 3 4 5; do
         bun images/cmux-vm/auto-roll.ts widen --hold "$hold" --wrangler "$rollback_wrangler" > "$RUNNER_TEMP/rollback.json"
         changed=widened
       else
-        bun images/cmux-vm/auto-roll.ts rollback --image "$image" --wrangler "$rollback_wrangler" "${pins_args[@]}" > "$RUNNER_TEMP/rollback.json"
+        bun images/cmux-vm/auto-roll.ts "$action" --image "$image" --wrangler "$rollback_wrangler" ${pins_args[@]+"${pins_args[@]}"} ${records_args[@]+"${records_args[@]}"} > "$RUNNER_TEMP/rollback.json"
         changed=rolledBack
+        [ "$action" = rollback ] || changed=moved
       fi
       cat "$RUNNER_TEMP/rollback.json"
+      warning="$(jq -r '.warning // empty' "$RUNNER_TEMP/rollback.json")"
+      [ -z "$warning" ] || echo "::warning title=Image rollback::${warning}" >&2
       if [ "$(jq -r ".$changed" "$RUNNER_TEMP/rollback.json")" != true ]; then
         report nothing "$(jq -r .reason "$RUNNER_TEMP/rollback.json")" ""
         exit 0
