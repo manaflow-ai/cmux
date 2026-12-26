@@ -944,7 +944,7 @@ def upstream_turn(rid, sid, text):
 # A Cloud chat's turn that asks for the model login again, for a look at the page's notices. By the prompt's words:
 # "tests": the login is here to send again; "lint": the same, and the agent does not start for the next prompt;
 # "release": no login here.
-CLOUD_LOOK_GONE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloud-look-gone")
+CLOUD_LOOK_GONE = os.path.abspath(__file__) + ".gone"
 
 
 def cloud_look(rid, sid, text):
