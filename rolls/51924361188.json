@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51924361188",
+  "recorded_at": "2026-12-26T09:09:18Z",
+  "reason": "cmux-tui 13842cedf685 changes the image's cmux-tui (pinned 86df3c5feb65)",
+  "dry_run": false,
+  "cmux_tui": "13842cedf6859552294512839ed2f77592dc11df",
+  "fixes": [
+    {
+      "sha": "13842cedf6859552294512839ed2f77592dc11df",
+      "mergedAt": "2026-12-26T08:36:38Z",
+      "subject": "cmux automation: fork and bind a webhook's machine through the generated client (#89076)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-26T09:09:18Z",
+    "snapshot_id": "sh-a8f6627b47be4e07929a91e656d0794f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 51924361188): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "39a259ee3abc2dc3bb26cb5857ace2d5c5574ae5",
+    "image": "cloud-native-auto-13842ced-51924361188-1",
+    "revision": "ci-51924361188-1",
+    "at": "2026-12-26T09:09:18Z"
+  },
+  "rolled_back": false
+}
