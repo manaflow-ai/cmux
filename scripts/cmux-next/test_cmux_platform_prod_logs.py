@@ -217,6 +217,23 @@ class GuardTests(unittest.TestCase):
                          [{"log": {"key_refused": True, "msg": msg, "why": "expired"}, "machines": 2}])
         self.assertNotRegex(json.dumps([head, rows]), r"vm_|aaaa|\"machine\"")
 
+    def test_a_pause_counts_how_its_signal_to_the_agent_went(self):
+        hold, failed = "cloud.pause.watchdog_hold", "cloud.pause.agent_signal"
+        said = ["ok", "ok", "no_unit", "denied", "Jane's words", ["ok"]]
+        holds = [event({"msg": hold, "machine": VM, "outcome": "held", "ms": 10, "guest": {"held": True, "agent_signal": w}})
+                 for w in said]
+        # A guest from before the word, and one that never answered.
+        holds += [event({"msg": hold, "outcome": "held", "guest": {"held": True}}), event({"msg": hold, "outcome": "failed"})]
+        lines = [event({"msg": failed, "machine": VM, "outcome": "denied"})]
+        for i, e in enumerate(holds + lines):
+            e["$metadata"]["id"] = f"n{i}"
+        self.assertTrue(logs.count_needle_ok(failed))
+        _, rows = logs.count_totals({hold: (holds, 1, 0), failed: (lines, 1, 0)}, 1)
+        self.assertEqual({(r["msg"], r["outcome"], r.get("agent_signal")): r["n"] for r in rows}, {
+            (hold, "held", "ok"): 2, (hold, "held", "no_unit"): 1, (hold, "held", "denied"): 1,
+            (hold, "held", "unknown"): 2, (hold, "held", None): 1, (hold, "failed", None): 1, (failed, "denied", None): 1})
+        self.assertNotRegex(json.dumps(rows), r"vm_|Jane|\"machine\"|\"guest\"")
+
     def test_a_plan_read_with_no_account_counts_its_teams_and_names_none(self):
         msg = "cloud.entitlement.no_stack_user"
         self.assertTrue(logs.count_needle_ok(msg))
@@ -2035,6 +2052,13 @@ class CountTests(unittest.TestCase):
         self.assertEqual(fields, {"msg": msg, "level": "warn", "state": "starting", "resend": 1})
         fields, _ = logs.vm_log(f'level=WARN message="{msg}" state={VM} resend=12')
         self.assertEqual(fields, {"msg": msg, "level": "warn"})
+
+    def test_vm_log_keeps_the_state_of_a_vm_the_provider_would_not_delete(self):
+        msg = "cmux-vm delete failed and the VM is still there"
+        for state, kept in (("stopped", "stopped"), (VM, "other")):
+            fields, why = logs.vm_log(f'level=WARN message="{msg}" state={state} status=500 vmId={VM}')
+            self.assertIsNone(why)
+            self.assertEqual(fields, {"msg": msg, "level": "warn", "status": 500, "state": kept})
 
     def test_gaps_keeps_each_machines_pauses_and_wakes_with_no_id(self):
         def ev(ms, msg, machine, eid, **extra):
