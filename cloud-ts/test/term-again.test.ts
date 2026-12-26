@@ -146,7 +146,7 @@ async function world(o: { seqs?: boolean } = {}) {
       exits: () => heard.filter((x) => x.op === "term.exit"),
     };
   };
-  return { c, id: m.id, got, wire, drops, pong: (at: number) => say({ op: "pong", at }), print, end, dial, late, sleep, woken, connect, screen: () => screen, shells: () => shells, waits: () => slow ?? [], opens: () => got.filter((x) => x.op === "term.open").length };
+  return { c, driver, id: m.id, got, wire, drops, pong: (at: number) => say({ op: "pong", at }), print, end, dial, late, sleep, woken, connect, screen: () => screen, shells: () => shells, waits: () => slow ?? [], opens: () => got.filter((x) => x.op === "term.open").length };
 }
 
 /** A terminal that shows "a". */
@@ -260,6 +260,54 @@ test("a paused machine sleeps on: what the control plane kept is shown, the rest
   await kept.w.sleep();
   await kept.w.connect().open({ wake: false });
   expect([kept.w.screen(), kept.w.woken]).toEqual(["ab", []]);
+});
+
+test("a machine that wakes on the connection it kept: a terminal nobody types into gets its output again", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("b");
+  a.gone();
+  // Paused, and its connection stays open: it says no hello when it wakes.
+  await w.c.pauseMachine(w.id);
+  const b = w.connect();
+  await b.open({ wake: false });
+  expect([w.screen(), w.woken]).toEqual(["a", []]);
+  // Another terminal is typed into.
+  await w.c.resumeMachine(w.id);
+  await settled();
+  w.print("c");
+  expect(w.screen()).toBe("abc");
+  expect(w.shells()).toBe(1);
+});
+
+test("the plane lost its memory and the machine kept its connection: its next output brings the rest", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("b");
+  a.gone();
+  // As the edge has it from its sockets: a terminal asked for without waking, and nothing heard of it yet.
+  const heard: FromControl[] = [];
+  w.c.adoptSubscriber({ principal: ANN, send: (x) => void heard.push(x) }, { terms: [{ termId: "t1", machineId: w.id, out: ["s1", 1], ask: { cols: 80, rows: 24 }, counts: true }] });
+  w.print("c");
+  await settled();
+  w.print("d");
+  expect(heard.map((x) => (x.op === "term.data" ? Buffer.from(x.data, "base64").toString() : x.op)).join("")).toBe("bcd");
+});
+
+test("a pause that failed: a terminal asked for meanwhile gets its output again", async () => {
+  const { w, a } = await running();
+  a.dies();
+  w.print("b");
+  a.gone();
+  let refuse!: (e: Error) => void;
+  w.driver.pause = () => new Promise<void>((_, rej) => (refuse = rej));
+  const pausing = w.c.pauseMachine(w.id).catch(() => "failed");
+  await w.connect().open({ wake: false });
+  refuse(new Error("provider said no"));
+  expect(await pausing).toBe("failed");
+  await settled();
+  w.print("c");
+  expect(w.screen()).toBe("abc");
 });
 
 /** Somebody types while the machine is asked for what the screen lacks; the question is still on its way. */

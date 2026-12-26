@@ -676,6 +676,8 @@ export class Control {
     } catch (e) {
       // Not paused: it runs on. Left as "pausing" nothing paused it again, and no request woke it.
       if ((m.state as MachineInfo["state"]) === "pausing") this.setMachine(m, { state: "ready" });
+      const link = this.links.get(id);
+      if (link) this.termsAwake(id, link);
       throw e;
     } finally {
       this.pausing.delete(id);
@@ -928,7 +930,9 @@ export class Control {
     if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: this.links.has(m.id) ? "ready" : this.unanswered(true) });
     // An agent that kept its socket through the pause says no hello: the link it has is the one. (A prompt's wake
     // ends at its turn_start, which a held socket that is dead never sends.)
-    if (w && !w.promptId && this.links.has(m.id)) this.wakeLinked(m.id);
+    const kept = this.links.get(m.id);
+    if (w && !w.promptId && kept) this.wakeLinked(m.id);
+    if (kept) this.termsAwake(m.id, kept);
   }
 
   /**
@@ -1467,16 +1471,7 @@ export class Control {
     if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
     for (const w of this.linkWaiters.get(machineId) ?? []) w.res(link);
     this.linkWaiters.delete(machineId);
-    // A terminal asked for on a link that went before the machine answered: asked for again on this one.
-    for (const [termId, o] of this.termOwners)
-      if (o.machineId === machineId && o.behind) void this.termResume(termId, o, link);
-      else if (o.machineId === machineId && o.open) {
-        link.send(o.open);
-        o.on = link;
-      }
-    // Sizes that changed while it slept, for which nobody woke it.
-    for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
-    this.whenLinked.delete(machineId);
+    this.termsAwake(machineId, link, true);
     this.resendStarts(machineId, link);
     this.resendUnheard(machineId, link);
   }
@@ -1557,6 +1552,8 @@ export class Control {
         owner?.unmet?.said();
         if (owner) owner.unmet = undefined;
         if (msg.op === "term.data" && msg.seq && owner) {
+          // It speaks, so it is awake, whatever led here without its hello: what this terminal still waits to ask is asked.
+          if (owner.behind) void this.termResume(msg.termId, owner, link);
           // Which of it its client has is not known here any more: better a gap than all of it twice.
           if (msg.again && !owner.out && !nothingHeard) return;
           pass(owner, msg.termId, msg.data, msg.seq);
@@ -2451,6 +2448,24 @@ export class Control {
   /** `teamId`'s person `userId` has no access any more: what waits for them ends now. */
   endTermsOf(teamId: string, userId: string) {
     for (const [termId, o] of this.waitingTerms()) if (o.sub.principal?.teamId === teamId && o.sub.principal.userId === userId) this.termClose(termId);
+  }
+
+  /**
+   * The machine takes messages on `link` now: a new link, or the one it kept while it slept. A terminal asked for
+   * meanwhile, or on a link that went before the machine answered, is asked for on this one. Until then nothing of
+   * its output is passed on (`pass`), and one that nobody types into has nothing else to ask for it.
+   * `hello`: the machine began anew on it, so what was asked on it before is asked again.
+   */
+  private termsAwake(machineId: string, link: Link, hello = false) {
+    for (const [termId, o] of this.termOwners)
+      if (o.machineId === machineId && o.behind) void this.termResume(termId, o, link);
+      else if (o.machineId === machineId && o.open && (hello || o.on !== link)) {
+        link.send(o.open);
+        o.on = link;
+      }
+    // Sizes that changed while it slept, for which nobody woke it.
+    for (const send of this.whenLinked.get(machineId)?.values() ?? []) send(link);
+    this.whenLinked.delete(machineId);
   }
 
   private termForget(termId: string, o: TermOwner) {
