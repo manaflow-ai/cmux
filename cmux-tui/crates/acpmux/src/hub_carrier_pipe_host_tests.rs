@@ -52,6 +52,8 @@ struct Daemons {
     header: Header,
     hops: StdMutex<Vec<JoinHandle<()>>>,
     open: AtomicBool,
+    /// The connections of an open pipe that `restart` ended while they still carried it.
+    cuts: AtomicUsize,
 }
 
 impl Daemons {
@@ -84,8 +86,11 @@ impl Daemons {
         if !self.open.load(Ordering::SeqCst) {
             return;
         }
-        if let Some(hop) = self.hops.lock().unwrap().last() {
+        if let Some(hop) = self.hops.lock().unwrap().last()
+            && !hop.is_finished()
+        {
             hop.abort();
+            self.cuts.fetch_add(1, Ordering::SeqCst);
         }
     }
 }
@@ -114,6 +119,7 @@ async fn a_held_pipe_lives_through_its_far_daemon_restarting() {
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
         open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     let (near_app, near_local) = tokio::io::duplex(8 * 1024);
     let near_got = tokio::spawn(exchange(near_app, to_far.clone()));
@@ -177,6 +183,7 @@ fn held_pipe(
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
         open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     let (app, local) = tokio::io::duplex(8 * 1024);
     let held = {
@@ -337,6 +344,7 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
             header: broker_header("held-broker-under-load", &broker_socket),
             hops: StdMutex::new(Vec::new()),
             open: AtomicBool::new(false),
+            cuts: AtomicUsize::new(0),
         });
         all_daemons.push(daemons.clone());
         let mut request =
@@ -352,8 +360,11 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
     let updates = {
         let all_daemons = all_daemons.clone();
         tokio::spawn(async move {
-            // The first update comes as soon as every call has its first hop, some not open yet.
-            while all_daemons.iter().any(|d| d.hops.lock().map_or(true, |h| h.is_empty())) {
+            // Updates from before the pipes open until each has lost a connection it was using.
+            while all_daemons.iter().any(|d| d.cuts.load(Ordering::SeqCst) == 0) {
+                for daemons in &all_daemons {
+                    daemons.restart();
+                }
                 tokio::task::yield_now().await;
             }
             for i in 0..UPDATES {
@@ -372,7 +383,7 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
         assert_eq!(answer, pattern(1000 + n, 2 << 20), "call {n}'s answer lost or doubled bytes");
         requests.push(request);
     }
-    updates.await.unwrap();
+    tokio::time::timeout(BOUND, updates).await.expect("a call was never cut while open").unwrap();
     let mut got = broker_task.await.unwrap();
     got.sort();
     requests.sort();
@@ -380,7 +391,11 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
     assert_eq!(connections.load(Ordering::SeqCst), CALLS, "a call reached the broker twice");
     let hops: usize = all_daemons.iter().map(|d| d.hops.lock().unwrap().len()).sum();
     eprintln!("{CALLS} calls rode {hops} daemon hops through {UPDATES} updates");
-    assert!(hops > CALLS, "no update landed inside a call");
+    for (n, daemons) in all_daemons.iter().enumerate() {
+        let (cuts, hops) =
+            (daemons.cuts.load(Ordering::SeqCst), daemons.hops.lock().unwrap().len());
+        assert!(cuts > 0 && hops > 1, "call {n} lost {cuts} open connections and used {hops}");
+    }
     serving.abort();
 }
 
@@ -558,6 +573,7 @@ async fn dial_seed(seed: u64) -> Result<(), String> {
         header: header("near", target),
         hops: StdMutex::new(Vec::new()),
         open: AtomicBool::new(false),
+        cuts: AtomicUsize::new(0),
     });
     // This machine: its dial host and its daemon.
     let near_dir = tempfile::tempdir().unwrap();
