@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 
 use super::Failure;
 
+#[cfg(all(test, unix))]
+mod tests;
+
 const HELPER: &[u8] = include_bytes!("classic_display/cmux-display.py");
-/// Installs the helper when it is missing or older, starts its service, and asks it for one thing.
+/// Asks the VM's helper for one thing, after installing and starting it when none answers.
 const RUN: &str = include_str!("classic_display/run.sh");
 
 /// The refusal code of a VM that cannot add a display.
