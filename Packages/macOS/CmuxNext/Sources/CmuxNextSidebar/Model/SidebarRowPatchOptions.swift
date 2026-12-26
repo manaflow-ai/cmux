@@ -11,6 +11,8 @@ struct SidebarModelCaches {
     var transientTopItemsRevision: UInt64 = 0
     var dayBounds: (start: Date, end: Date, timeZone: TimeZone, calendar: Calendar.Identifier)?
     var resolvedItemInfo: (revision: UInt64, infos: [LayoutItemID: SidebarItemInfo])?
+    /// The last `itemOrder` of each space the window showed (`SidebarSpaceItemOrder`).
+    var spaceItemOrders: [ProfileKey: SidebarSpaceItemOrder] = [:]
 
     /// Start of today in the current calendar and timezone, cached until midnight or a calendar/timezone change.
     mutating func startOfToday(now: Date = Date()) -> Date {
