@@ -1456,9 +1456,17 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          # neovim: the OSC 7577 Neovim test (terminal_host_recovery program_resume). apt-ensure.sh installs only what
-          # is missing, and names the host when it cannot.
-          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config bubblewrap neovim
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config bubblewrap
+          # The OSC 7577 Neovim test (terminal_host_recovery program_resume) skips itself without nvim. A host without
+          # one gets Neovim's own pinned build in the job's temp folder: nothing is installed on the machine.
+          if ! command -v nvim >/dev/null; then
+            curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/nvim.tar.gz" \
+              https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.tar.gz
+            echo "b2f91117be5b5ea39edd7297156dc2a4a8df4add6c95a90809a8df19e7ab6f52  $RUNNER_TEMP/nvim.tar.gz" | sha256sum -c -
+            tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/nvim.tar.gz"
+            "$RUNNER_TEMP/nvim-linux-x86_64/bin/nvim" --version | head -1
+            echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+          fi
           # A host that refuses user namespaces is named and the job stops: it changes no setting of the machine.
           if ! bwrap --unshare-all --ro-bind / / true; then
             echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap: it allows no unprivileged user namespaces"
