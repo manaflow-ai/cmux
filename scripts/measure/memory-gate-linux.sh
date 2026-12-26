@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Per-PR memory check, no Mac: does this head grow what a hibernated item costs in acpmux + cmux-tui?
+# Memory check of a head by hand, no Mac: does it grow what a hibernated item costs in acpmux + cmux-tui? Once a day
+# memory_item_nightly.py asks the same of the published builds (memory-per-item-nightly.yml).
 #
 # Leo, 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and
 # workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs the exclusive
-# class (it launches the app) and waits about 17 h at p90; this runs on any Linux runner in about 20 minutes.
+# class (it launches the app) and waits about 17 h at p90; this runs on any Linux runner in about 70 minutes, 25 of them builds.
 #
 #   memory-gate-linux.sh [base=REF] [repeat=3] [counts=100] [days=1] [tolerance=0.10] [floor_mb=0.05]
 #
@@ -11,8 +12,7 @@
 # with no LTO into a target folder of its own (infinite-items-linux.sh before=ref: builds the base incrementally
 # over the head in that folder), runs them interleaved `repeat` times on this runner, and has memory_gate.py judge
 # infinite_items.n<count>.mb_per_item. The base differs from the head only by its cmux-tui/, so when that folder and
-# its harness are the same in both, there is nothing to build or measure: flat at once. On a base
-# leg most commits are such ones (7 of 11 on 2026-12-25), and each took the leg's whole 50 minutes.
+# its harness are the same in both, there is nothing to build or measure: flat at once. 
 # Exit 0 flat, 1 grew, 2 harness failed. To find which landing grew it:
 # memory_bisect.py --good BASE --bad HEAD.
 set -uo pipefail
