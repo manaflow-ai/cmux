@@ -65,6 +65,15 @@ pub(super) async fn relay(input: &[u8]) -> Value {
         Ok(routed) => routed,
         Err(refusal) => return refusal,
     };
+    // The one way an automation's secret is saved, whoever asks (CLI, page or tool).
+    if request.get("op").and_then(Value::as_str) == Some("automation.secret.set")
+        && cmux_config::managed::credentials::upload_locked(
+            request.pointer("/params/name").and_then(Value::as_str),
+        )
+    {
+        let why = crate::localization::catalog().app_control.cloud_team_keys_managed_off;
+        return automation::refusal("policy.credential_upload_disabled", why);
+    }
     let Some(credential) =
         envelope.get("credential").and_then(Value::as_str).filter(|c| !c.trim().is_empty())
     else {

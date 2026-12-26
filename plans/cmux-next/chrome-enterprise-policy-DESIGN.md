@@ -83,9 +83,9 @@ Forced under `com.cmuxterm.app` or `com.manaflow.cmux` (which wins); the key tab
 | `BrowserURLAllowlist`, `BrowserAllowLocalhost`, `BrowserAllowLocalFiles`, `DisableEmbeddedBrowser` | `BrowserOriginPolicy`, asked for each main-frame navigation: WebKit's `decidePolicyFor`, Chromium's `OnBeforeBrowse` (redirects included) |
 | `DisableTLSTrustBypass` | no Proceed in either engine; Chromium's `OnCertificateError` cancels, and earlier choices are forgotten |
 | `SocketControlMode` | `ControlService.managedAccessMode`; a changed profile restarts the listener |
-| `DisableFileTransfer` | every `cmux link` command that copies a folder (`link/managed.rs`; a live sync stops), `cmux remote cp`, terminal paste, chat uploads and media to and from another machine or phone, the Cloud scp endpoint |
+| `DisableFileTransfer` | every `cmux link` command that copies a folder (`link/managed.rs`; a live sync stops), `cmux ssh --repo`, the folder of `acpmux session move`, `cmux remote cp`, terminal paste, chat uploads and media to and from another machine or phone, the Cloud scp endpoint |
 | `DisableDeviceDiscovery` | the host candidates acpmux lists, `cmux device list` and Add Device |
-| `DisableAICredentialUpload` | team keys (CLI and app), a provider's key saved as a vault or Cloud environment secret, the key a new Cloud chat carries, the login a moved chat carries |
+| `DisableAICredentialUpload` | team keys (CLI and app), a provider's key saved as a vault, Cloud environment or automation secret, the key a new Cloud chat carries, the login a moved chat carries |
 | `DisableCustomSidebars` | `DisabledFeatures`: `apps` |
 
 - A page open when a lock arrives is covered by the reason it is blocked; its document stays loaded underneath.

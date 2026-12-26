@@ -447,29 +447,55 @@ fn check_secret_names(action: &str, params: &Value) -> anyhow::Result<()> {
     if !cmux_config::managed::credentials::upload_locked(saved_secret_names(action, params)) {
         return Ok(());
     }
-    Err(CloudError::Rejected {
+    Err(credential_refused())
+}
+
+fn credential_refused() -> anyhow::Error {
+    CloudError::Rejected {
         code: "policy.credential_upload_disabled".into(),
         message: "Saving AI provider keys to cmux is turned off by your organization.".into(),
         retryable: false,
     }
-    .into())
+    .into()
 }
 
 /// The names `action` saves a secret under: the vault's `set`, and the secrets of a Cloud
-/// environment that is created or updated, its plain variables included.
+/// environment that is created or updated. An update's plain variables are [`check_new_variables`]'.
 fn saved_secret_names<'a>(action: &str, params: &'a Value) -> Vec<&'a str> {
-    let fields = match action {
+    let lists = match action {
         "set" => return params["name"].as_str().into_iter().collect(),
-        "create" => &params["environment"],
-        "update" => &params["patch"],
+        "create" => [&params["environment"]["secrets"], &params["environment"]["env_vars"]],
+        "update" => [&params["patch"]["set_secrets"], &Value::Null],
         _ => return Vec::new(),
     };
-    ["secrets", "set_secrets", "env_vars"]
+    let entries = lists.into_iter().filter_map(Value::as_array).flatten();
+    entries.filter_map(|entry| entry["name"].as_str()).collect()
+}
+
+/// An update sends every plain variable the environment keeps, so a provider's key among them is
+/// refused only when `stored` (asked for only under the policy) does not hold it as it is.
+/// Changing or removing another variable, or removing the key, stays.
+fn check_new_variables(
+    action: &str,
+    params: &Value,
+    stored: impl FnOnce() -> anyhow::Result<Value>,
+) -> anyhow::Result<()> {
+    let sent = params["patch"]["env_vars"].as_array().filter(|_| action == "update");
+    let name = |entry: &Value| entry["name"].as_str().unwrap_or_default().to_owned();
+    let keys: Vec<&Value> = sent
         .into_iter()
-        .filter_map(|list| fields[list].as_array())
         .flatten()
-        .filter_map(|entry| entry["name"].as_str())
-        .collect()
+        .filter(|entry| cmux_config::managed::credentials::is_ai_credential(&name(entry)))
+        .collect();
+    if keys.is_empty() || !cmux_config::managed::locked("DisableAICredentialUpload") {
+        return Ok(());
+    }
+    let stored = stored()?;
+    let kept = stored["env_vars"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let is_kept = |key: &&Value| {
+        kept.iter().any(|entry| entry["name"] == key["name"] && entry["value"] == key["value"])
+    };
+    if keys.iter().all(is_kept) { Ok(()) } else { Err(credential_refused()) }
 }
 
 /// The verified app, or a local process with its own install token
@@ -481,7 +507,12 @@ pub(super) fn environment(
 ) -> anyhow::Result<Value> {
     check_install_token_forwarder(mux, client)?;
     check_secret_names(&params.action, &params.params)?;
-    Ok(service(mux, client)?.environment(
+    let service = service(mux, client)?;
+    check_new_variables(&params.action, &params.params, || {
+        let id = json!({"id": params.params["id"]});
+        Ok(service.environment("get", &id, &params.platform_origin, &params.access_token)?)
+    })?;
+    Ok(service.environment(
         &params.action,
         &params.params,
         &params.platform_origin,

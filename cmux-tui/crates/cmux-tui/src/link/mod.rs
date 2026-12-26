@@ -40,6 +40,9 @@ mod seed_cli;
 /// `socket` serves, as `cmux link seed push --since-last` and then a full push when
 /// there is no previous push. The answer is `link seed push`'s JSON line.
 pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json::Value {
+    if let Some(refusal) = managed::refusal() {
+        return refusal;
+    }
     let pushed = match seed_cli::push_since_last(socket, local, remote) {
         Err(error) if seed_cli::failure_code(&error) == "seed.no_previous" => {
             seed_cli::push(socket, local, remote, None)

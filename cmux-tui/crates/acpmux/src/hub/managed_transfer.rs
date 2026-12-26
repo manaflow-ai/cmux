@@ -22,3 +22,23 @@ pub(crate) fn check_allowed(m: &str) -> Result<(), RpcError> {
     Err(RpcError::invalid_params("file transfer is turned off by your organization")
         .with_data(json!({"reason": "policy.fileTransfer"})))
 }
+
+/// The refusal of a command that would copy a chat's folder or bundle to or from another machine.
+#[derive(Debug)]
+pub(crate) struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("file transfer is turned off by your organization, so the files stay here")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Refuses copying files to or from another machine while an administrator forbids that.
+pub(crate) fn check_copy() -> anyhow::Result<()> {
+    if cmux_config::managed::locked("DisableFileTransfer") {
+        return Err(Refused.into());
+    }
+    Ok(())
+}

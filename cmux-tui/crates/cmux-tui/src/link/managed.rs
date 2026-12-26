@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 const POLICY: &str = "DisableFileTransfer";
 /// How often a server that keeps copying looks at the policy again.
@@ -13,11 +13,7 @@ const RECHECK: Duration = Duration::from_secs(5);
 /// The exit code of `cmux link ARGS` when it would copy files and an administrator forbids that.
 /// Says so as these commands say every refusal: one JSON line on stdout, exit 1.
 pub(super) fn refused(args: &[String]) -> Option<i32> {
-    if !copies_files(args) || !cmux_config::managed::locked(POLICY) {
-        return None;
-    }
-    let error = crate::localization::catalog().remote_client.cp_managed_off;
-    let line = json!({"ok": false, "error": error, "error_code": "policy.file_transfer_disabled"});
+    let line = copies_files(args).then(refusal).flatten()?;
     // `offload`'s stdout is the command's own: its line goes to stderr.
     if args.first().is_some_and(|action| action == "offload") {
         eprintln!("{line}");
@@ -25,6 +21,14 @@ pub(super) fn refused(args: &[String]) -> Option<i32> {
         println!("{line}");
     }
     Some(1)
+}
+
+/// The JSON line of a copy that an administrator forbids; None when nobody does.
+pub(super) fn refusal() -> Option<Value> {
+    let error = crate::localization::catalog().remote_client.cp_managed_off;
+    cmux_config::managed::locked(POLICY).then(
+        || json!({"ok": false, "error": error, "error_code": "policy.file_transfer_disabled"}),
+    )
 }
 
 /// Whether `cmux link ARGS` copies files between this machine and another. Help, status, stopping,

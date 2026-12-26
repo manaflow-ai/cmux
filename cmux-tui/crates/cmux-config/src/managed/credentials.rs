@@ -2,21 +2,39 @@
 //! the person picks (the vault, a Cloud environment): `DisableAICredentialUpload` refuses these and
 //! leaves every other secret alone.
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 32] = [
+    "AI_GATEWAY_API_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "AWS_BEARER_TOKEN_BEDROCK",
+    "AZURE_OPENAI_API_KEY",
+    "CEREBRAS_API_KEY",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CMUX_CHATGPT_ACCESS_TOKEN",
     "CMUX_CODEX_AUTH",
     "CODEX_API_KEY",
     "COPILOT_GITHUB_TOKEN",
+    "DEEPINFRA_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "FIREWORKS_API_KEY",
     "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "GROK_CODE_XAI_API_KEY",
     "GROQ_API_KEY",
+    "HF_TOKEN",
+    "KIMI_API_KEY",
+    "MINIMAX_API_KEY",
     "MISTRAL_API_KEY",
+    "MOONSHOT_API_KEY",
+    "NOUS_API_KEY",
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
+    "PERPLEXITY_API_KEY",
+    "TOGETHER_AI_API_KEY",
+    "TOGETHER_API_KEY",
     "XAI_API_KEY",
+    "ZAI_API_KEY",
 ];
 
 /// Whether `name` is an AI provider's key or sign-in, in any letter case.

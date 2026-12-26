@@ -40,6 +40,8 @@ pub(super) async fn stage(of: &FolderOf<'_>, chat_name: &str) -> Result<Option<S
     match make(of, chat_name, None, None, true).await {
         Ok(made) => Ok(made.staged),
         Err(e) if crate::server::ssh_carry::not_connected(&format!("{e:#}")) => Err(e),
+        // Freezing the chat would only meet the same policy.
+        Err(e) if e.is::<crate::hub::managed_transfer::Refused>() => Err(e),
         Err(e) => {
             tracing::debug!("move: the folder was not made before the freeze: {e:#}");
             Ok(None)
@@ -127,6 +129,7 @@ async fn make(
                     bail!("its branches and tags did not read");
                 }
                 // No origin: the repository goes itself, read after the freeze.
+                crate::hub::managed_transfer::check_copy()?;
                 let read = tokio::task::spawn_blocking({
                     let (top, ssh) = (c.top.clone(), source.ssh().map(str::to_owned));
                     move || read_bundle(ssh.as_deref(), &top)
@@ -177,6 +180,7 @@ async fn make(
                     if staging && print.is_none() {
                         bail!("its files did not read");
                     }
+                    crate::hub::managed_transfer::check_copy()?;
                     let read = tokio::task::spawn_blocking({
                         let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
                         move || files::pack_folder(ssh.as_deref(), &dir)
@@ -310,6 +314,9 @@ async fn make(
             }
         }
     }
+    if base.as_ref().is_some_and(|(_, dirty, _)| *dirty) && args.carries_changes() {
+        crate::hub::managed_transfer::check_copy()?;
+    }
     if staging && from.is_none() {
         // A folder that is only named there, or the home folder: one step under the freeze.
         bail!("nothing of this folder is made ahead");
@@ -430,6 +437,7 @@ async fn make(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
+        crate::hub::managed_transfer::check_copy()?;
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
             move || apply_carry(&host, &there, &carry)

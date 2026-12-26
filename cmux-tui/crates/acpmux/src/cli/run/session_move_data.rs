@@ -638,6 +638,7 @@ async fn precopy_in(
     let top = plain_top(top)?;
     let prep = async {
         let Some(bytes) = manifest(source_ssh, top).await? else { return Ok(None) };
+        crate::hub::managed_transfer::check_copy()?;
         let roots = parse_manifest(&bytes)?;
         validate(source_ssh, top, &roots).await?;
         output(source_ssh, "command -v rsync >/dev/null").await?;

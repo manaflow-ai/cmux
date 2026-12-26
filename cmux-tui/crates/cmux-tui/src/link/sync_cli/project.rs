@@ -611,6 +611,11 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
         if let Err(error) = stop_server(&served) {
             eprintln!("cmux link project: could not stop: {error:#}");
         }
+        // Still here: no record names this server yet (it is starting, or was started by hand).
+        let own = std::process::id().to_string();
+        if let Err(error) = cmux_process::Command::new("kill").args(["-TERM", &own]).status() {
+            eprintln!("cmux link project: could not stop: {error}");
+        }
     });
     let use_head = head_first.unwrap_or_else(|| {
         identity.as_ref().is_some_and(|id| supports(id, PROJECTION_EXTEND_CAPABILITY))
