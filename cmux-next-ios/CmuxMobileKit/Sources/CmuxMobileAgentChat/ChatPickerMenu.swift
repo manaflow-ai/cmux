@@ -2,6 +2,7 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import struct CmuxMobileModel.AgentHarnessChoice
+import struct CmuxMobileModel.AgentModelChoice
 import struct CmuxMobileModel.AgentNewChatChoices
 import CmuxMobileRealtime
 import CmuxMobileSupport
