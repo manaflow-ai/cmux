@@ -53,7 +53,8 @@ extension CmuxConfigFile {
             return [try await write(items)]
         } catch let error as any SettingsEditRefusal where error.refusesEdit {
             guard items.count > 1 else {
-                Self.classicLog.error("classic setting refused: \(keys(first).map { $0.joined(separator: ".") }.joined(separator: ", "), privacy: .public)")
+                let refused = keys(first).map { $0.joined(separator: ".") }.joined(separator: ", ")
+                Self.classicLog.error("classic setting refused: \(refused, privacy: .public)")
                 return []
             }
             let half = items.count / 2
