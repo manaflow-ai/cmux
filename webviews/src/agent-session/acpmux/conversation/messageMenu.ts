@@ -4,6 +4,7 @@
 // An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
 // A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
 import { Lexer, lexer, type Token, walkTokens } from "marked";
+import { fastInlinePlainText, fastPlainText, fastWebLinks, LinearLheadingTokenizer } from "./fastMarkedLex";
 import { turnRows } from "../diff";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { findSession } from "../sessionIndex";
@@ -132,12 +133,35 @@ export function forkToTarget(snapshot: AcpmuxSnapshot): { live: true } | { throu
 export function forksAnyTurn(snapshot: Pick<AcpmuxSnapshot, "summary" | "sessions" | "sessionId">): boolean {
   const id = snapshot.summary?.sessionId ?? snapshot.sessionId;
   const listed = id ? findSession(snapshot.sessions ?? [], id)?.forksAnyTurn : undefined;
-  if (id && listed !== undefined) knownForksAnyTurn.set(id, listed);
-  return listed ?? (id ? knownForksAnyTurn.get(id) : undefined) ?? familyForksAnyTurn(snapshot.summary?.family);
+  if (id && listed !== undefined) rememberKnownForksAnyTurn(id, listed);
+  if (listed !== undefined) return listed;
+  const cached = id ? readKnownForksAnyTurn(id) : undefined;
+  return cached ?? familyForksAnyTurn(snapshot.summary?.family);
 }
 
-/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; one boolean per chat opened in this page.
+export const MAX_KNOWN_FORKS_ANY_TURN = 512;
+
+/// Each chat's last `forksAnyTurn` from acpmux, for later rows that omit it; bounded in LRU order.
 const knownForksAnyTurn = new Map<string, boolean>();
+
+function rememberKnownForksAnyTurn(id: string, value: boolean): void {
+  knownForksAnyTurn.delete(id);
+  knownForksAnyTurn.set(id, value);
+  while (knownForksAnyTurn.size > MAX_KNOWN_FORKS_ANY_TURN) {
+    const oldest = knownForksAnyTurn.keys().next().value;
+    if (oldest === undefined) break;
+    knownForksAnyTurn.delete(oldest);
+  }
+}
+
+function readKnownForksAnyTurn(id: string): boolean | undefined {
+  const value = knownForksAnyTurn.get(id);
+  if (value !== undefined) {
+    knownForksAnyTurn.delete(id);
+    knownForksAnyTurn.set(id, value);
+  }
+  return value;
+}
 
 /// Tests: forget every remembered answer.
 export function resetKnownForksAnyTurnForTests(): void {
@@ -258,12 +282,15 @@ const HTML_TAG_RE = /<[^>]*>/g;
 const HTML_BR_RE = /^<br\s*\/?>$/i;
 const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
 const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)](?:\s|$)|https?:\/\/|www\./i;
+const sharedMenuLexerOptions = { gfm: true, tokenizer: new LinearLheadingTokenizer() };
 
 export function webLinks(markdown: string): string[] {
   if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
+  const fast = fastWebLinks(markdown);
+  if (fast !== null) return fast;
   const links: string[] = [];
   const seen = new Set<string>();
-  void walkTokens(lexer(markdown), (token) => {
+  void walkTokens(lexer(markdown, sharedMenuLexerOptions), (token) => {
     if (token.type !== "link" && token.type !== "image") return;
     const href = String(token.href);
     if (HTTP_HREF.test(href) && !seen.has(href)) {
@@ -278,7 +305,9 @@ export function webLinks(markdown: string): string[] {
 export function plainText(markdown: string): string {
   if (!markdown) return "";
   if (!BLOCK_PLAIN_SPECIAL.test(markdown)) return markdown.trim();
-  return blocks(lexer(markdown)).join("\n\n").trim();
+  const fast = fastPlainText(markdown);
+  if (fast !== null) return fast;
+  return blocks(lexer(markdown, sharedMenuLexerOptions)).join("\n\n").trim();
 }
 
 function blocks(tokens: Token[]): string[] {
@@ -319,6 +348,8 @@ function blocks(tokens: Token[]): string[] {
 /// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
   if (!markdown || !INLINE_PLAIN_SPECIAL.test(markdown)) return markdown;
+  const fast = fastInlinePlainText(markdown);
+  if (fast !== null) return fast;
   return inline(Lexer.lexInline(markdown));
 }
 
