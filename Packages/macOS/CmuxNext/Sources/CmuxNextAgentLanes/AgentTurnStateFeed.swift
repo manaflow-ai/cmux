@@ -1,4 +1,5 @@
 public import CmuxNextAgentActivity
+public import CmuxNextAgentPane
 public import CmuxNextBridge
 import CmuxNextWakeups
 import Foundation
@@ -30,7 +31,7 @@ public final class AgentTurnStateFeed {
         params["kind"] as? String == "purged" && params["peer"] == nil && params["replaced"] as? Bool != true
     }
 
-    private let socket: String
+    let socket: String
     private let turns: AgentTurnStateStore
     /// The store's source of this watch (``AgentTurnStateStore/localSource`` for the app's
     /// own acpmux, else the mirrored host).
@@ -42,10 +43,15 @@ public final class AgentTurnStateFeed {
     /// (`DaemonUpdates.peerSessionChanged`). Called once per such change: keep it O(1).
     private let peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)?
     private var subscription: AgentActivityLineConnection?
-    private var directoryWatch: (any DispatchSourceFileSystemObject)?
-    private var watchedDirectory: String?
-    private var reconnect: Task<Void, Never>?
-    private var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    var directoryWatch: (any DispatchSourceFileSystemObject)?
+    var watchedDirectory: String?
+    var reconnect: Task<Void, Never>?
+    var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    var refusedSocket: SocketIdentity?
+    var refusedAttempts = 0
+    var parkedStaleSocket: SocketIdentity?
+    var maxRefusedAttempts = 3
+    var connectAttempts = 0
     /// This connection's usage read (``usageRequest(cursor:)``): its numbers until the watch's page
     /// arrives (the page would replace them), whether the page did, and the pages it read.
     private var usageRead: (numbers: [String: AgentChatDetail], paged: Bool, pages: Int) = ([:], false, 0)
@@ -72,7 +78,9 @@ public final class AgentTurnStateFeed {
     /// opened): a follow then lays only the rows it changed (``applyPage(_:keeping:keepingPeers:only:)``).
     /// A closed watch clears the live states (``lost(_:)``), so its first follow lays every row.
     private var storeWhole = false
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
+    private var censusRows: [String: AgentWatchSessionFacts] = [:]
+    private var idleFactsSupported = false
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
 
     /// - Parameters:
     ///   - socketPath: The acpmux socket to watch.
@@ -100,6 +108,14 @@ public final class AgentTurnStateFeed {
     /// Called once per change (the daemon sends one only when a state changes): keep it O(1).
     public var peerStateChanged: (@MainActor (_ peer: String?, _ state: String?) -> Void)?
 
+    /// Live local session census from this connected `_acpmux/watch` stream, or `nil` while
+    /// disconnected, reading initial pages, or resyncing after lag.
+    public var liveCensus: AcpmuxSessionCensus? {
+        guard !isMirror, storeWhole, !resyncing, paging == nil else { return nil }
+        return AgentWatchSessionFacts.summarize(censusRows.values, idleFactsKnown: idleFactsSupported)
+    }
+    /// Live census when this feed watches `socketPath`, else `nil`.
+    public func liveCensus(for socketPath: String) -> AcpmuxSessionCensus? { socket == socketPath ? liveCensus : nil }
     /// Whether this watch mirrors another acpmux than the app's own (it leaves `watching` alone).
     private var isMirror: Bool { source != AgentTurnStateStore.localSource }
 
@@ -123,9 +139,10 @@ public final class AgentTurnStateFeed {
 
     // MARK: Watch
 
-    private func connect() {
+    func connect() {
         reconnect = nil
-        guard FileManager.default.fileExists(atPath: socket) else { return watchForSocket() }
+        guard prepareConnectOnSocket() else { return }
+        connectAttempts += 1
         directoryWatch?.cancel()
         directoryWatch = nil
         watchedDirectory = nil
@@ -136,6 +153,8 @@ public final class AgentTurnStateFeed {
         paging = nil
         pageAsked = nil
         resyncing = false
+        storeWhole = false
+        idleFactsSupported = false
         // Lines decode on the socket queue; one main-actor batch at a time, never a Task per
         // line (MainActorLineBatch), and a chat's pushes while one waits are its newest alone
         // (`Message.key`). The main actor only sets the states that changed.
@@ -210,104 +229,6 @@ public final class AgentTurnStateFeed {
         return line
     }
 
-    /// One decoded line of the watch (decoded off the main actor).
-    nonisolated enum Message: Sendable {
-        /// A page of the watch result: every session's state, last message and the muted sessions;
-        /// `continued` for a later page of a result too large for one message (id 4).
-        case page(AgentWatchPage, continued: Bool = false)
-        /// One `_acpmux/session_changed`: the session's new state (nil: none, or purged), last
-        /// message and mute, the session that started it (nil for a root, or purged), whether this
-        /// acpmux deleted it (``deletesSession(_:)``), and for a session of an acpmux peer, that
-        /// peer and whether its row went stale (the peer dropped); nil for a purged one. `peerRow` is
-        /// that peer's row of the session, nil when the peer purged it.
-        /// `listSeq`: the list position it took (nil from an acpmux that stamps none).
-        case change(session: String, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
-                    generatedTitle: String?, detail: AgentChatDetail?, lane: AgentActivityLane?, startedBy: String?,
-                    deleted: Bool = false, peer: (name: String, stale: Bool)? = nil, sessionName: String? = nil,
-                    peerRow: (name: String, row: AgentPeerRow?)? = nil, listSeq: UInt64? = nil, identity: AgentSessionIdentity? = nil)
-        /// A page of the usage read (id 3): each listed chat's usage numbers that acpmux read, and
-        /// the cursor of the next page (nil: the last).
-        case usage([String: AgentChatDetail], next: String?)
-        /// One `_acpmux/peer_state_changed`: peer `peer`'s link is now `state` (connected,
-        /// connecting, degraded, reconnecting or offline; a removed peer's last is offline).
-        case peerState(peer: String, state: String)
-        /// acpmux refused a list page (id 2 or 4): it paces list reads (`list.paced`).
-        case pageRefused
-        /// acpmux answered a list page (id 2 or 4) with any other error (bad params, a cursor it no
-        /// longer knows): asking the same page again fails the same way, so the watch starts over.
-        case pageFailed
-        /// The `initialize` result (id 1): whether acpmux follows a list cursor.
-        case initialized(follows: Bool)
-        /// A follow's reply (id 2, ``AgentWatchFollow``).
-        case follow(AgentWatchFollow)
-        /// `_acpmux/lagged` with no `sessionIds` (acpmux sends `{dropped}`, `server/fanout.rs`;
-        /// `{watch: true}` too): acpmux dropped pushes of the watch.
-        case lagged
-
-        /// A pending push of a chat (or of a peer's row of it) is replaced by a newer one of the
-        /// same: each carries the chat's whole row. A purge is never replaced, nor anything else.
-        @Sendable static func key(_ message: Message) -> String? {
-            guard case .change(let session, _, _, _, _, _, _, _, _, let deleted, _, _, let peerRow, _, _) = message, !deleted else {
-                return nil
-            }
-            return session + "\u{0}" + (peerRow?.name ?? "")
-        }
-
-        init?(line: Data) {
-            guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
-            let id = (message["id"] as? NSNumber)?.intValue
-            if id == 1, let result = message["result"] as? [String: Any] {
-                self = .initialized(follows: AgentListFollow.follows(result))
-            } else if id == 2, let result = message["result"] as? [String: Any], let follow = AgentWatchFollow(result: result) {
-                self = .follow(follow)
-            } else if id == 2 || id == 4, let result = message["result"] as? [String: Any] {
-                self = .page(AgentWatchPage(result: result), continued: id == 4)
-            } else if id == 2 || id == 4, let error = message["error"] {
-                let reason = ((error as? [String: Any])?["data"] as? [String: Any])?["reason"] as? String
-                self = reason == "list.paced" ? .pageRefused : .pageFailed
-            } else if (message["id"] as? NSNumber)?.intValue == 3, let result = message["result"] as? [String: Any] {
-                let next = (result["nextCursor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                self = .usage(AgentChatDetail.details(result).filter(\.value.hasUsage), next: next)
-            } else if message["method"] as? String == "_acpmux/session_changed", let params = message["params"] as? [String: Any],
-                      let change = AgentTurnStates.change(params) {
-                let purged = params["kind"] as? String == "purged"
-                let summary = purged ? nil : params["session"] as? [String: Any]
-                self = .change(session: change.session, state: change.state, lastMessage: change.lastMessage, muted: change.muted,
-                               title: change.title, generatedTitle: change.generatedTitle,
-                               detail: (params["session"] as? [String: Any]).flatMap(AgentChatDetail.of(summary:)),
-                               lane: summary.flatMap { AgentActivityLane.of(summary: $0, id: change.session) },
-                               startedBy: summary.flatMap(AgentTurnStateStore.startedBy(summary:)),
-                               deleted: AgentTurnStateFeed.deletesSession(params),
-                               peer: (params["peer"] as? String).flatMap { name in
-                                   summary.map { (name: name, stale: $0["stale"] as? Bool == true) }
-                               }, sessionName: change.sessionName,
-                               // Only a purge removes a peer row (that peer's session id left); any other
-                               // change of the peer's session is its row, named by the push's `peer`.
-                               peerRow: (params["peer"] as? String).flatMap { name -> (name: String, row: AgentPeerRow?)? in
-                                   purged ? (name: name, row: nil)
-                                       : summary.map { (name: name, row: AgentPeerRow.of(summary: $0, peer: name)) }
-                               }, listSeq: AgentWatchPage.listSeq(params["listSeq"]), identity: change.identity)
-            } else if message["method"] as? String == "_acpmux/peer_state_changed", let params = message["params"] as? [String: Any],
-                      let peer = params["peer"] as? String, !peer.isEmpty, let state = params["state"] as? String {
-                self = .peerState(peer: peer, state: state)
-            } else if message["method"] as? String == "_acpmux/lagged",
-                      (message["params"] as? [String: Any])?["sessionIds"] == nil {
-                self = .lagged
-            } else {
-                return nil
-            }
-        }
-
-        /// The lane of every session of a watch result (this Mac's and its acpmux peers').
-        static func lanes(_ result: [String: Any]) -> [String: AgentActivityLane] {
-            var lanes: [String: AgentActivityLane] = [:]
-            for summary in (result["sessions"] as? [Any] ?? []).compactMap({ $0 as? [String: Any] }) {
-                if let lane = AgentActivityLane.of(summary: summary) { lanes[lane.id] = lane }
-            }
-            return lanes
-        }
-    }
-
     /// Lays a whole watch result over the store: every session of this watch is the result's, but the
     /// `keeping` ones, which a push changed while its later pages were read.
     /// `only`: a follow's changed sessions, laid alone over a store that holds the rest.
@@ -322,9 +243,15 @@ public final class AgentTurnStateFeed {
         turns.replaceStartedBy(page.startedBy, source: source, keeping: keeping, only: only)
         storeWhole = true
         if let only {
-            for id in only { lanes.setIfChanged(id, page.lanes[id]) }
+            for id in only {
+                lanes.setIfChanged(id, page.lanes[id])
+                censusRows[id] = page.censusRows[id]
+            }
             return
         }
+        var rows = page.censusRows
+        for id in keeping { rows[id] = censusRows[id] }
+        censusRows = rows
         // A session's lane is one per id, whichever row pushed it last: a push of this Mac's
         // session or of a peer's row is newer than the page, a purge's missing lane included.
         var lanes = page.lanes
@@ -386,14 +313,15 @@ public final class AgentTurnStateFeed {
                 return
             }
             listRead()
-        case .initialized(let follows):
+        case .initialized(let follows, let idleFacts):
             listFollow.follows = follows
+            idleFactsSupported = idleFacts
         case .lagged:
             // acpmux dropped pushes of the watch: an acpmux that follows a cursor answers the rows
             // changed since the last applied. An older one's lag is left as before.
             if listFollow.canFollow { resync() }
         case .change(let session, let state, let lastMessage, let muted, let title, let generatedTitle, let detail, let lane,
-                     let startedBy, let deleted, let peer, let sessionName, let peerRow, let listSeq, let identity):
+                     let startedBy, let deleted, let peer, let sessionName, let peerRow, let listSeq, let identity, let census):
             // A push older than the row held (a reply built after it) changes nothing.
             guard listFollow.admits(AgentListRow(session: session, peer: peerRow?.name), listSeq: listSeq) else { return }
             if paging != nil {
@@ -413,6 +341,7 @@ public final class AgentTurnStateFeed {
             if let peerRow, peerRow.row == nil { turns.removePeerRow(peerRow.name, session: session) }
             turns.setStartedBy(startedBy, session: session, source: source)
             lanes.setIfChanged(session, lane)
+            if peerRow == nil { censusRows[session] = census }
             if deleted { turns.sessionEnded(session) } // the chat is gone: its record goes too
             if deleted, !isMirror { Self.purged?(session) }
             if let peer, !isMirror { peerSessionChanged?(peer.name, peer.stale) }
@@ -454,11 +383,11 @@ public final class AgentTurnStateFeed {
     /// Lays push `message` over `page`, the list held for a follow, as the store takes it.
     static func hold(_ message: Message, in page: inout AgentWatchPage) {
         guard case .change(let session, let state, let lastMessage, let muted, let title, let generatedTitle, let detail, let lane,
-                           let startedBy, _, _, let sessionName, let peerRow, _, let identity) = message else { return }
+                           let startedBy, _, _, let sessionName, let peerRow, _, let identity, let census) = message else { return }
         // A peer's row keeps this Mac's state of the id as it is, as the store does.
         page.setSession(session, state: peerRow == nil ? state : page.states[session], lastMessage: lastMessage, muted: muted, title: title,
                         generatedTitle: generatedTitle, sessionName: sessionName, identity: identity, detail: detail, lane: lane,
-                        startedBy: startedBy)
+                        startedBy: startedBy, census: peerRow == nil ? census : page.censusRows[session])
         if let peerRow { page.setPeerRow(session, peer: peerRow.name, row: peerRow.row) }
     }
 
@@ -476,10 +405,14 @@ public final class AgentTurnStateFeed {
         // Titles stay: a tab keeps reading as its chat while the watch reconnects.
         turns.clearLive(source: source)
         storeWhole = false
+        censusRows = [:]
+        idleFactsSupported = false
         lanes.live = false // first: the store keeps the sessions it listed for the gap (`AgentLaneStore.beforeGap`)
         lanes.lanes = [:]
         logger.info("agent turn states: watch closed")
         reconnect?.cancel()
+        reconnect = nil
+        if parkIfSocketUnavailable(connectError: connection.connectError) { return }
         reconnect = Task { [weak self] in
             guard var backoff = self?.backoff else { return }
             // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
@@ -487,29 +420,5 @@ public final class AgentTurnStateFeed {
             self?.backoff = backoff
             self?.connect()
         }
-    }
-
-    /// Waits for the socket to appear: watches the nearest directory on its
-    /// path that exists (the daemon's home, else the folder it will be made
-    /// in) and connects on each change there. An event, not a poll.
-    private func watchForSocket() {
-        var directory = (socket as NSString).deletingLastPathComponent
-        while !FileManager.default.fileExists(atPath: directory), directory != "/" {
-            directory = (directory as NSString).deletingLastPathComponent
-        }
-        guard directory != watchedDirectory else { return }
-        logger.info("agent turn states: waiting for the socket in \(directory, privacy: .public)")
-        directoryWatch?.cancel()
-        directoryWatch = nil
-        let fd = open(directory, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in
-            Task { @MainActor in self?.connect() }
-        }
-        source.setCancelHandler { close(fd) }
-        directoryWatch = source
-        watchedDirectory = directory
-        source.resume()
     }
 }

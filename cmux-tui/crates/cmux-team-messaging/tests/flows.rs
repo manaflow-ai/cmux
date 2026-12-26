@@ -1,6 +1,6 @@
 //! The RFD 0170 phase 0 flows end to end over the fake backends.
 
-mod common;
+use crate::common;
 
 use cmux_forum_hosted::model as wire;
 use cmux_sync::presence::{Activity, Beat, DeviceKind, Kind, Member};

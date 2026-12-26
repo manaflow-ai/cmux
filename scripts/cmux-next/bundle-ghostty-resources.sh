@@ -30,39 +30,124 @@ on_exit() {
 trap on_exit EXIT
 rm -f "$stamp"
 
-sha256_stdin() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  else
-    sha256sum | awk '{print $1}'
-  fi
-}
+# Single-process tree hashing: replaces 11x hash_dir_tree subshells (~154
+# find/sort/xargs/shasum/awk forks and 33 tree walks on every warm build) with
+# one python3 -I call using os.scandir + C hashlib.sha256.
+ghostty_cache_eval() {
+  python3 -I - "$@" <<'PY'
+import hashlib
+import os
+import sys
 
-sha256_file() {
-  if [[ -f "$1" ]]; then
-    sha256_stdin < "$1"
-  else
-    printf 'missing\n'
-  fi
-}
+CHUNK = 65536
 
-hash_dir_tree() {
-  local dir="$1" hash_cmd="sha256sum"
-  if [[ -z "$dir" || ! -d "$dir" ]]; then
-    printf 'absent\n'
-    return 0
-  fi
-  if command -v shasum >/dev/null 2>&1; then
-    hash_cmd="shasum -a 256"
-  fi
-  {
-    printf 'dirs:\n'
-    (cd "$dir" && find . -type d -print0 | LC_ALL=C sort -z | tr '\0' '\n')
-    printf 'links:\n'
-    (cd "$dir" && find . -type l -exec sh -c 'for l do printf "%s -> %s\n" "$l" "$(readlink "$l")"; done' _ {} + 2>/dev/null | LC_ALL=C sort || true)
-    printf 'files:\n'
-    (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec '"$hash_cmd"' "$@"; fi' _)
-  } | sha256_stdin
+
+def sha256_file(path: str) -> str:
+    if not os.path.isfile(path):
+        return "missing"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            buf = f.read(CHUNK)
+            if not buf:
+                break
+            h.update(buf)
+    return h.hexdigest()
+
+
+def hash_dir_tree(root: str) -> str:
+    if not root or not os.path.isdir(root):
+        return "absent"
+    dirs = ["."]
+    links = []
+    files = []
+    stack = [("", root)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+                rel_dot = f"./{rel}"
+                if entry.is_symlink():
+                    try:
+                        target = os.readlink(entry.path)
+                    except OSError:
+                        target = ""
+                    links.append((rel_dot, target))
+                elif entry.is_dir(follow_symlinks=False):
+                    dirs.append(rel_dot)
+                    stack.append((rel, entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    files.append((rel_dot, entry.path))
+    dirs.sort()
+    links.sort()
+    files.sort()
+    h = hashlib.sha256()
+    h.update(b"dirs:\n")
+    for d in dirs:
+        h.update(d.encode("utf-8", "surrogateescape"))
+        h.update(b"\n")
+    h.update(b"links:\n")
+    for rel_dot, target in links:
+        h.update(f"{rel_dot} -> {target}\n".encode("utf-8", "surrogateescape"))
+    h.update(b"files:\n")
+    for rel_dot, full_path in files:
+        fh = hashlib.sha256()
+        with open(full_path, "rb") as f:
+            while True:
+                buf = f.read(CHUNK)
+                if not buf:
+                    break
+                fh.update(buf)
+        h.update(f"{fh.hexdigest()}  {rel_dot}\n".encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
+
+def output_sig(dest: str) -> str:
+    h = hashlib.sha256()
+    for sub in ("ghostty", "terminfo", "shell-integration", "cmux-cli-path"):
+        p = os.path.join(dest, sub)
+        if os.path.isdir(p) and not os.path.islink(p):
+            line = f"{sub}=dir:{hash_dir_tree(p)}\n"
+        elif os.path.lexists(p):
+            line = f"{sub}=non-dir\n"
+        else:
+            line = f"{sub}=absent\n"
+        h.update(line.encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
+
+
+mode = sys.argv[1]
+if mode == "check":
+    key_file, script_path, dest = sys.argv[2], sys.argv[3], sys.argv[4]
+    names = ("ghostty", "cmux_themes", "ghostty_shell", "terminfo", "terminfo_overlay", "shell", "cli_path")
+    srcs = sys.argv[5 : 5 + len(names)]
+    ih = hashlib.sha256()
+    ih.update(f"v=1\ndest={dest}\nscript={sha256_file(script_path)}\n".encode("utf-8", "surrogateescape"))
+    for name, src_dir in zip(names, srcs):
+        ih.update(f"{name}={src_dir}:{hash_dir_tree(src_dir)}\n".encode("utf-8", "surrogateescape"))
+    in_key = ih.hexdigest()
+    if os.path.isfile(key_file):
+        try:
+            cached = open(key_file, "r", encoding="utf-8", errors="replace").read().strip()
+        except OSError:
+            cached = ""
+        if cached.startswith(in_key + " ") and cached == f"{in_key} {output_sig(dest)}":
+            print("MATCH")
+            raise SystemExit(0)
+    print(f"MISS {in_key}")
+elif mode == "write":
+    key_file, in_key, dest = sys.argv[2], sys.argv[3], sys.argv[4]
+    parent = os.path.dirname(key_file)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{key_file}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(f"{in_key} {output_sig(dest)}\n")
+    os.replace(tmp_path, key_file)
+else:
+    raise SystemExit(f"unknown mode: {mode}")
+PY
 }
 
 ghostty_src=""
@@ -88,47 +173,17 @@ shell_src=""
 cli_path_src=""
 [[ -d "$SRCROOT/Resources/cmux-cli-path" ]] && cli_path_src="$SRCROOT/Resources/cmux-cli-path"
 
-ghostty_input_key() {
-  {
-    printf 'v=1\n'
-    printf 'dest=%s\n' "$dest"
-    printf 'script=%s\n' "$(sha256_file "$script_path")"
-    printf 'ghostty=%s:%s\n' "$ghostty_src" "$(hash_dir_tree "$ghostty_src")"
-    printf 'cmux_themes=%s:%s\n' "$cmux_themes_src" "$(hash_dir_tree "$cmux_themes_src")"
-    printf 'ghostty_shell=%s:%s\n' "$ghostty_shell_src" "$(hash_dir_tree "$ghostty_shell_src")"
-    printf 'terminfo=%s:%s\n' "$terminfo_src" "$(hash_dir_tree "$terminfo_src")"
-    printf 'terminfo_overlay=%s:%s\n' "$terminfo_overlay_src" "$(hash_dir_tree "$terminfo_overlay_src")"
-    printf 'shell=%s:%s\n' "$shell_src" "$(hash_dir_tree "$shell_src")"
-    printf 'cli_path=%s:%s\n' "$cli_path_src" "$(hash_dir_tree "$cli_path_src")"
-  } | sha256_stdin
-}
-
-ghostty_output_sig() {
-  local sub
-  {
-    for sub in ghostty terminfo shell-integration cmux-cli-path; do
-      if [[ -d "$dest/$sub" && ! -L "$dest/$sub" ]]; then
-        printf '%s=dir:%s\n' "$sub" "$(hash_dir_tree "$dest/$sub")"
-      elif [[ -e "$dest/$sub" || -L "$dest/$sub" ]]; then
-        printf '%s=non-dir\n' "$sub"
-      else
-        printf '%s=absent\n' "$sub"
-      fi
-    done
-  } | sha256_stdin
-}
-
 # Warm builds skip the five rsync --delete passes and both overlay loops when
 # all source trees, this script, and the bundled output trees are unchanged.
 # The key lives outside the app bundle so code signing sees no extra files.
-input_key="$(ghostty_input_key)"
-if [[ -f "$key_file" ]]; then
-  cached_pair="$(cat "$key_file" 2>/dev/null || true)"
-  if [[ "$cached_pair" == "$input_key $(ghostty_output_sig)" ]]; then
-    echo "Ghostty resources: unchanged ($dest)"
-    exit 0
-  fi
+cache_status="$(ghostty_cache_eval check "$key_file" "$script_path" "$dest" \
+  "$ghostty_src" "$cmux_themes_src" "$ghostty_shell_src" \
+  "$terminfo_src" "$terminfo_overlay_src" "$shell_src" "$cli_path_src")"
+if [[ "$cache_status" == "MATCH" ]]; then
+  echo "Ghostty resources: unchanged ($dest)"
+  exit 0
 fi
+input_key="${cache_status#MISS }"
 rm -f "$key_file"
 
 # Keep all declared resource directories present even when a source tree is
@@ -234,8 +289,5 @@ if [[ -d "$SRCROOT/Resources/cmux-cli-path" ]]; then
 else
   rm -rf "$dest/cmux-cli-path"
 fi
-mkdir -p "$(dirname "$key_file")"
-tmp_key="$(mktemp "$(dirname "$key_file")/.bundle-ghostty-resources.key.XXXXXX")"
-printf '%s %s\n' "$input_key" "$(ghostty_output_sig)" > "$tmp_key"
-mv -f "$tmp_key" "$key_file"
+ghostty_cache_eval write "$key_file" "$input_key" "$dest"
 echo "bundled Ghostty resources into $dest"

@@ -4,6 +4,7 @@ import AppKit
 import CmuxNextBrowserCore
 import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Foundation
 import Observation
 import Testing
@@ -27,7 +28,7 @@ import Testing
 /// then the tab list of ONE other workspace is written. A tracking that fires read that workspace. The number of
 /// switches that read another workspace must be 0, and every count must be the same at 200 and at 2,000 workspaces.
 /// A tracking of the walk is armed beside them, to show that the fixture sees a read of another workspace.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct BrowserChromeBindReadsNoOtherWorkspaceTests {
     nonisolated final class Counter: @unchecked Sendable { var value = 0 }
 

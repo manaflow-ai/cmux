@@ -23,11 +23,30 @@ pub const WELL_KNOWN: [(&str, &str, &str); 8] = [
 
 /// The well-known engine one of `names` names ("google@search.mozilla.orgdefault",
 /// "com.google.www").
+/// Whether `haystack` contains lowercase ASCII `needle` ignoring ASCII case.
+#[inline]
+fn contains_ascii_icase(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    let Some(&first) = n.first() else { return true };
+    if h.len() < n.len() {
+        return false;
+    }
+    let last = h.len().saturating_sub(n.len());
+    for i in 0..=last {
+        if h.get(i).is_some_and(|b| b.to_ascii_lowercase() == first)
+            && h.get(i..i.saturating_add(n.len())).is_some_and(|w| w.eq_ignore_ascii_case(n))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn well_known(names: &[Option<&str>]) -> Option<SearchEngine> {
-    let lowered: Vec<String> =
-        names.iter().flatten().map(|name| name.to_lowercase()).filter(|n| !n.is_empty()).collect();
-    let (_, name, search) =
-        WELL_KNOWN.iter().find(|(key, _, _)| lowered.iter().any(|name| name.contains(key)))?;
+    let (_, name, search) = WELL_KNOWN.iter().find(|(key, _, _)| {
+        names.iter().flatten().any(|n| !n.is_empty() && contains_ascii_icase(n, key))
+    })?;
     Some(SearchEngine {
         name: (*name).to_owned(),
         keyword: None,
@@ -38,7 +57,12 @@ pub fn well_known(names: &[Option<&str>]) -> Option<SearchEngine> {
 
 /// A template's host, lowercased, without `www.`.
 pub fn host(template: &str) -> Option<String> {
-    let host = url::host(&template.replace(SEARCH_TERMS, "x").replace("%s", "x"))?;
+    let host = if template.contains(SEARCH_TERMS) || template.contains("%s") {
+        let replaced = template.replace(SEARCH_TERMS, "x").replace("%s", "x");
+        url::host(&replaced)?
+    } else {
+        url::host(template)?
+    };
     Some(host.strip_prefix("www.").map_or_else(|| host.clone(), str::to_owned))
 }
 
@@ -78,7 +102,8 @@ pub fn engine(
     suggest: Option<&str>,
 ) -> Option<SearchEngine> {
     let usable = |template: &str| {
-        template.contains(SEARCH_TERMS) && template.to_lowercase().starts_with("https://")
+        template.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+            && template.contains(SEARCH_TERMS)
     };
     let search = clean(search?);
     if !usable(&search) {

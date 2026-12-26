@@ -1,6 +1,6 @@
-import Foundation
+public import Foundation
 #if canImport(AppKit)
-import AppKit
+public import AppKit
 #endif
 
 /// The colors a prompt floating over every app draws (a device asking to see or control this Mac, an agent asking to

@@ -569,7 +569,7 @@ struct ChiefComposerFieldSurfaceTests {
             #expect(abs(surface.minX - field.minX) <= pixel / 2 + 0.001 && abs(surface.minY - field.minY) <= pixel / 2 + 0.001
                     && abs(surface.maxX - field.maxX) <= pixel / 2 + 0.001 && abs(surface.maxY - field.maxY) <= pixel / 2 + 0.001,
                     "\(lines) lines: the surface \(surface) on the field \(field)")
-            #expect(surface == ComposerFieldSurfaceView.pixelAligned(field, scale: composer.traitCollection.displayScale))
+            #expect(Self.same(surface, ComposerFieldSurfaceView.pixelAligned(field, scale: composer.traitCollection.displayScale)))
             #expect(composer.fieldSurface.cornerRadius == composer.fieldGlass.layer.cornerRadius)
             if let surface = composer.fieldSurface.superview?.subviews.firstIndex(of: composer.fieldSurface),
                let glass = composer.fieldGlass.superview?.subviews.firstIndex(of: composer.fieldGlass) {

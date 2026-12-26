@@ -1,4 +1,4 @@
-// Verifies that the ~89 kB base64 PNG tool mention tiles (computerUseTile.png, browserUseTile.png)
+// Verifies that the base64 WebP tool mention tiles (computerUseTile.webp, browserUseTile.webp)
 // stay out of pane.js's eager startup import closure and load via lazyChunk.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -39,12 +39,12 @@ function staticClosure(start: string): Set<string> {
   return seen;
 }
 
-test("toolMentionTiles.ts and tile PNGs are not in pane.js eager startup closure", () => {
+test("toolMentionTiles.ts and tile images are not in pane.js eager startup closure", () => {
   const closure = staticClosure(entry);
   expect(closure.size).toBeGreaterThan(500);
   expect(closure.has(path.join(webviews, "src/agent-session/acpmux/toolMentionTiles.ts"))).toBe(false);
-  expect(closure.has(path.join(webviews, "src/agent-session/acpmux/icons/computerUseTile.png"))).toBe(false);
-  expect(closure.has(path.join(webviews, "src/agent-session/acpmux/icons/browserUseTile.png"))).toBe(false);
+  expect(closure.has(path.join(webviews, "src/agent-session/acpmux/icons/computerUseTile.webp"))).toBe(false);
+  expect(closure.has(path.join(webviews, "src/agent-session/acpmux/icons/browserUseTile.webp"))).toBe(false);
 });
 
 test("loadToolMentionTiles populates TOOL_MENTIONS and toolSlashCommands image getters", async () => {

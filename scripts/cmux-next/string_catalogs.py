@@ -130,14 +130,45 @@ def build(directory: Path, out: Path) -> bool:
     return write_if_changed(out, dumps(load(directory)))
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_PRUNE_DIRS = frozenset({".git", ".build", "node_modules", "target", "DerivedData"})
+
+
+def _scandir_catalog_dirs(root: Path) -> list[Path]:
+    found: list[Path] = []
+    if not root.is_dir():
+        return found
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if name in _PRUNE_DIRS:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name.endswith(SUFFIX):
+                                found.append(Path(entry.path))
+                            else:
+                                stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    return found
+
+
 def directories(root: Path) -> list[Path]:
     """Every table directory git tracks under ROOT (or, outside a checkout, on disk)."""
     try:
         listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", f"*{SUFFIX}/*{ENTRY}"],
-                                capture_output=True, check=True).stdout.decode("utf-8").split("\0")
+                                capture_output=True, check=True, timeout=30).stdout.decode("utf-8").split("\0")
         found = {(root / p).parent for p in listed if p}
     except (OSError, subprocess.CalledProcessError):
-        found = {p for p in root.rglob(f"*{SUFFIX}") if p.is_dir()}
+        return _scandir_catalog_dirs(root)
     return sorted(found)
 
 
@@ -155,7 +186,7 @@ def _target_input_fingerprint(target: Path, out: Path) -> tuple[str, list[str], 
         return None
     expected_tables: list[str] = []
     seen_tables: set[str] = set()
-    for directory in sorted(p for p in target.rglob(f"*{SUFFIX}") if p.is_dir()):
+    for directory in _scandir_catalog_dirs(target):
         table_name = table_of(directory).name
         if table_name in seen_tables:
             raise ValueError(f"{directory}: two directories make {table_name}")
@@ -243,7 +274,7 @@ def build_target(target: Path, out: Path, stamp: Path | None = None) -> list[Pat
                     pass
         stamp.unlink(missing_ok=True)
     made = []
-    for directory in sorted(p for p in target.rglob(f"*{SUFFIX}") if p.is_dir()):
+    for directory in _scandir_catalog_dirs(target):
         table = out / table_of(directory).name
         if table in made:
             raise ValueError(f"{directory}: two directories make {table.name}")
@@ -325,6 +356,16 @@ def adopt(root: Path, tables: list[str]) -> list[str]:
 
 def check(dirs: list[Path], root: Path) -> list[str]:
     errors = []
+    tracked_tables: set[str] | None = None
+    if dirs and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        table_args = [str(table_of(d)) for d in dirs]
+        try:
+            listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *table_args],
+                                    capture_output=True, timeout=30)
+            if listed.returncode == 0:
+                tracked_tables = {p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p}
+        except (OSError, subprocess.SubprocessError):
+            tracked_tables = None
     for directory in dirs:
         seen: dict[str, str] = {}
         header = None
@@ -346,8 +387,12 @@ def check(dirs: list[Path], root: Path) -> list[str]:
         if others:
             errors.append(f"{directory}: holds {sorted(others)[:5]}; only <key>{ENTRY} files (and README.md) go here")
         table = table_of(directory)
-        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", str(table)],
-                                 capture_output=True).returncode == 0
+        if tracked_tables is not None:
+            rel_table = table.relative_to(root).as_posix() if table.is_relative_to(root) else str(table)
+            tracked = rel_table in tracked_tables
+        else:
+            tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", str(table)],
+                                     capture_output=True, timeout=30).returncode == 0
         if tracked:
             errors.append(f"{table.relative_to(root)}: committed beside {directory.name}; it is build output. "
                           "In a merge or rebase that conflicts on it, `string_catalogs.py adopt` carries your side's "

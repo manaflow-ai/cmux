@@ -42,9 +42,9 @@ extension ActionRegistry {
     /// Sets a chord override (replacing any single-key override and alternates).
     public func setChordOverride(_ chord: ShortcutChord, for id: ActionID) {
         let id = canonicalID(for: id)
-        shortcutOverrides.removeValue(forKey: id)
-        alternateShortcuts.removeValue(forKey: id)
-        chordOverrides[id] = chord
+        if shortcutOverrides.index(forKey: id) != nil { shortcutOverrides.removeValue(forKey: id) }
+        if alternateShortcuts[id] != nil { alternateShortcuts.removeValue(forKey: id) }
+        if chordOverrides[id] != chord { chordOverrides[id] = chord }
     }
 
     /// The action the second key of a chord started by `prefix` runs, plus

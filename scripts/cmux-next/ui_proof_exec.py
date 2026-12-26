@@ -18,6 +18,10 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import control_settings  # noqa: E402
 DEFAULT_HOT_VERIFY = HERE / "hot-verify.py"
 DEFAULT_CLIP_TOOL = HERE / "ui_proof_clip.py"
 DEFAULT_VISUAL_PROOF_DAEMON = REPO_ROOT / "webviews" / "scripts" / "visual-proof-daemon.ts"
@@ -96,8 +100,8 @@ def _translate_step(raw: dict[str, Any]) -> list[dict[str, Any]]:
         if theme_val:
             step.pop("action", None)
             step.pop("args", None)
-            step["rpc"] = "settings.set"
-            step["params"] = {"key": "appearance.theme", "value": theme_val}
+            step["rpc"] = control_settings.METHOD  # hot-verify sends it with control_settings.send
+            step["params"] = {"path": "appearance.theme", "value": theme_val}
 
     out = [step]
     wait_ms = raw.get("wait_ms")

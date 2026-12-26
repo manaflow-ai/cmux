@@ -4,7 +4,7 @@
  * and its provider rules, the peer map, budgets, audit rows, and tenant
  * isolation on every mesh endpoint.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_SCOPES, allScopesExcept, bearer, MESH_ENDPOINTS } from "../support/endpoints.ts";
 import { makeHarness, type HarnessOptions } from "../support/harness.ts";
 import { enrollBody, makeInstallKey, rotateBody, type InstallKey } from "../support/mesh-signing.ts";
@@ -396,6 +396,44 @@ describe("ACL", () => {
     expect(retried.status).toBe(200);
     expect(await json(retried)).toMatchObject({ version: 1, ruleCount: 2 });
     expect(h.mesh.rules.size).toBe(2);
+  });
+
+  it("discards created tunnel rules upstream when recording their rows fails, so none are left unrevocable", async () => {
+    const { key, meshId } = await meshWithPeers();
+    const rules = [{ src: ["device:*"], dst: ["vm:*"], allow: ["icmp", "tcp:22"] }];
+    const before = h.upstreamRequests.length;
+    h.mesh.failRuleRecords(1);
+    expect((await putAcl(key, meshId, 0, rules)).status).toBe(503);
+    expect(await json(await call(`/v1/meshes/${meshId}/acl`, key))).toMatchObject({ version: 0 });
+    expect(h.mesh.store.rules).toHaveLength(0);
+    // Both tunnel rules were created upstream and then discarded via DELETE /v5/firewall/rules/{id}.
+    const ruleCalls = h.upstreamRequests.slice(before).filter((request) => request.path.startsWith("/v5/firewall/rules"));
+    expect(ruleCalls.filter((request) => request.method === "POST")).toHaveLength(2);
+    expect(ruleCalls.filter((request) => request.method === "DELETE")).toHaveLength(2);
+    expect(h.mesh.rules.size).toBe(0);
+    // A subsequent apply records cleanly and a later empty ACL revokes every rule.
+    expect((await putAcl(key, meshId, 0, rules)).status).toBe(200);
+    expect(h.mesh.rules.size).toBe(2);
+    expect((await putAcl(key, meshId, 1, [])).status).toBe(200);
+    expect(h.mesh.rules.size).toBe(0);
+  });
+
+  it("logs mesh_rule_discard_failed with public ids only when discarding an unrecorded tunnel rule fails", async () => {
+    const { key, meshId } = await meshWithPeers();
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" ")));
+    try {
+      h.mesh.failRuleRecords(1);
+      h.mesh.failRuleDeletes(503);
+      expect((await putAcl(key, meshId, 0, [{ src: ["device:*"], dst: ["vm:*"], allow: ["icmp"] }])).status).toBe(503);
+    } finally {
+      h.mesh.failRuleDeletes(null);
+      spy.mockRestore();
+    }
+    const discardLog = lines.find((line) => line.includes("mesh_rule_discard_failed"));
+    expect(discardLog).toBeDefined();
+    expect(discardLog).toContain(meshId);
+    expect(discardLog).not.toContain("fwr-");
   });
 
   it("maps the provider's account rule limit to firewallRule.account", async () => {

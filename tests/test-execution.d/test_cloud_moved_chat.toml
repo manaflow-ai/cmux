@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cloud_moved_chat.py"
+lane = "linux-guard"

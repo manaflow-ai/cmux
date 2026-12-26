@@ -70,18 +70,33 @@ pub fn scan_root(
     if let Some(entries) = adapters::read_store(config.kind, &config.root)? {
         return Ok(RootScan { entries, files: Vec::new(), skipped: 0, database: true });
     }
-    let mut files: Vec<(PathBuf, i64)> = adapters::list_files(config.kind, &config.root)?
+    let listed = adapters::list_root(config.kind, &config.root)?;
+    let mut files: Vec<(PathBuf, crate::stamp::FileStamp)> = listed
+        .files
         .into_iter()
         .filter_map(|path| {
             let meta = fs::metadata(&path).ok()?;
-            Some((path, crate::stamp::FileStamp::of(&meta).mtime_ms))
+            if !meta.is_file() {
+                return None;
+            }
+            Some((path, crate::stamp::FileStamp::of(&meta)))
         })
         .collect();
-    files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    files.truncate(config.max_files);
+    let order = |a: &(PathBuf, crate::stamp::FileStamp), b: &(PathBuf, crate::stamp::FileStamp)| {
+        b.1.mtime_ms.cmp(&a.1.mtime_ms).then_with(|| a.0.cmp(&b.0))
+    };
+    if config.max_files == 0 {
+        files.clear();
+    } else if files.len() > config.max_files {
+        files.select_nth_unstable_by(config.max_files, order);
+        files.truncate(config.max_files);
+    }
+    files.sort_by(order);
     let mut scan = RootScan::default();
-    for (path, _) in files {
-        match read_file(config.kind, &path, prior.get(&path)) {
+    let sidecar_dirs = listed.sidecar_dirs.as_ref();
+    for (path, stamp) in files {
+        match adapters::read_file_stamped(config.kind, &path, stamp, prior.get(&path), sidecar_dirs)
+        {
             Ok(read) => {
                 if let Some(entry) = read.entry {
                     scan.entries.push(entry);
@@ -121,20 +136,21 @@ fn is_probe_session(entry: &ChatEntry) -> bool {
 }
 
 fn is_probe_folder(cwd: &str) -> bool {
-    let parts: Vec<&str> =
-        cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    // The temp fallback: `acpmux-unattended-<uid>` (older builds: `acpmux-unattended`).
-    let temp = |part: &&str| {
-        part.strip_prefix("acpmux-unattended").is_some_and(|rest| {
-            rest.is_empty()
-                || rest
-                    .strip_prefix('-')
-                    .is_some_and(|uid| !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()))
-        })
+    let mut rev = cwd.trim_end_matches('/').rsplit('/').filter(|part| !part.is_empty());
+    let Some(last) = rev.next() else {
+        return false;
     };
-    parts.last().is_some_and(temp)
-        || (parts.last() == Some(&"unattended")
-            && parts.iter().any(|part| part.starts_with(".acpmux")))
+    // The temp fallback: `acpmux-unattended-<uid>` (older builds: `acpmux-unattended`).
+    if let Some(rest) = last.strip_prefix("acpmux-unattended") {
+        let is_temp = rest.is_empty()
+            || rest
+                .strip_prefix('-')
+                .is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()));
+        if is_temp {
+            return true;
+        }
+    }
+    last == "unattended" && rev.any(|part| part.starts_with(".acpmux"))
 }
 
 pub(crate) fn is_chief_session(entry: &ChatEntry) -> bool {
@@ -145,18 +161,24 @@ pub(crate) fn is_chief_session(entry: &ChatEntry) -> bool {
         return true;
     }
     let Some(cwd) = entry.cwd.as_deref() else { return false };
-    let parts: Vec<&str> =
-        cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    if parts.windows(2).any(|pair| pair == ["optchat", "session"]) {
-        return true;
+    if !cwd.contains("optchat") {
+        return false;
     }
-    match parts.as_slice() {
-        [.., compact, slot] => {
-            compact.starts_with("optchat-compact-")
-                && (*slot == "shared" || slot.starts_with("slot-"))
+    let mut prev: Option<&str> = None;
+    let mut last: Option<&str> = None;
+    for part in cwd.trim_end_matches('/').split('/').filter(|part| !part.is_empty()) {
+        if last == Some("optchat") && part == "session" {
+            return true;
         }
-        _ => false,
+        prev = last;
+        last = Some(part);
     }
+    matches!(
+        (prev, last),
+        (Some(compact), Some(slot))
+            if compact.starts_with("optchat-compact-")
+                && (slot == "shared" || slot.starts_with("slot-"))
+    )
 }
 
 /// The Chief's prompt markup as a first line: `<n>+<m>|user: …` (its rendered message index) or a

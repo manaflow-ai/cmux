@@ -322,24 +322,26 @@ fn a_create_in_another_workspace_after_a_restart_leaves_the_journal_equal_to_the
         let workspace = state.workspaces.iter().find(|w| w.name == "workspace-9").unwrap();
         workspace.public_id.to_string()
     });
-    // As an older daemon stored and journaled it: the person's name, never renamed.
+    // As an older daemon stored and journaled it: the person's name, never renamed. A name asked
+    // for today starts at revision 1 (#56422); that daemon stored it at 0.
     {
         let registry = mux.workspace_registry.lock().unwrap();
         let changed = registry
             .connection
             .get()
             .execute(
-                "UPDATE workspaces SET name_source = 'user'
-                 WHERE name = 'workspace-9' AND name_revision = 0",
+                "UPDATE workspaces SET name_source = 'user', name_revision = 0
+                 WHERE name = 'workspace-9'",
                 [],
             )
             .unwrap();
-        assert_eq!(changed, 1, "the row of workspace-9 is not at name revision 0");
+        assert_eq!(changed, 1, "there is no row of workspace-9");
     }
     {
         let mut state = mux.state.lock().unwrap();
         let workspace = state.workspaces.iter_mut().find(|w| w.name == "workspace-9").unwrap();
         workspace.name_source = NameSource::User;
+        workspace.name_revision = 0;
     }
     restate(&mux, "older-daemon-values");
     assert_eq!(journal_workspaces(&mux)[&named]["extra"]["name_source"], "user");

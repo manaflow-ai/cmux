@@ -106,7 +106,7 @@ fn pristine_source(out: &Path) -> PathBuf {
     run(Command::new("git").args(["init", "-q"]).arg(&tmp));
     fetch_with_retry(&tmp);
     run(Command::new("git").arg("-C").arg(&tmp).args(["checkout", "-q", "FETCH_HEAD"]));
-    std::fs::write(tmp.join(DONE), PINNED).expect("pristine marker");
+    write_if_changed(&tmp.join(DONE), PINNED.as_bytes(), "pristine marker");
     if std::fs::rename(&tmp, &cached).is_err() {
         // Another build script renamed its fetch in first: use that one.
         let _ = std::fs::remove_dir_all(&tmp);
@@ -190,7 +190,7 @@ fn patch(source: &Path, key: &str) {
             .args(["apply", "--whitespace=nowarn"])
             .arg(&patch));
     }
-    std::fs::write(marker, key).expect("patch marker");
+    write_if_changed(&marker, key.as_bytes(), "patch marker");
 }
 
 fn build(source: &Path, out: &Path) -> PathBuf {
@@ -283,6 +283,15 @@ fn configure_target(go: &mut Command) {
 fn tracked_env(key: &str) -> Option<String> {
     println!("cargo:rerun-if-env-changed={key}");
     std::env::var(key).ok().filter(|value| !value.is_empty())
+}
+
+/// Writes `content` to `path` only when the file is missing or its bytes differ,
+/// keeping mtimes stable across reruns.
+fn write_if_changed(path: &Path, content: &[u8], context: &str) {
+    if std::fs::read(path).is_ok_and(|old| old == content) {
+        return;
+    }
+    std::fs::write(path, content).expect(context);
 }
 
 fn run(command: &mut Command) {

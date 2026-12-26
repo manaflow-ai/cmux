@@ -16,6 +16,7 @@ import { fileName, type DiffItem } from "../diff-stream";
 import type { PageClient } from "../pages/shared/pageClient";
 import type { DiffViewerLabelKey, DiffViewerLabelResolver } from "../labels";
 import { diffViewerLanguage } from "../labels";
+import { intl } from "../ui/intl";
 import {
   diffAnnotations,
   diffSendTargets,
@@ -258,7 +259,7 @@ export function DiffChatAnnotations({
     scroller: host.scroller,
     sendAll: (target, items) => sendDiffAnnotations(page, target, items),
   });
-  const rules = new Intl.PluralRules(diffViewerLanguage());
+  const rules = intl.PluralRules(diffViewerLanguage());
   return (
     <>
       <AnnotationOverlay enabled={root != null} surface={surface} store={overlayStore} labels={labels} />

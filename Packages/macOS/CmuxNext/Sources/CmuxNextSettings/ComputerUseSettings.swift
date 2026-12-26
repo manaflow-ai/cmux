@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// How much agents may do with the apps on this Mac (`computerUse.mode`). The raw values are the
@@ -126,10 +127,8 @@ public nonisolated struct ComputerUseSettings: Sendable, Equatable {
                                   pauseOnTakeover: pauseOnTakeover, allowForeground: allowForeground,
                                   showCursor: showCursor, cursorTag: cursorTag.rawValue, settle: settle.rawValue, cloudVm: false,
                                   menus: menus.rawValue, livePreview: livePreview, whileLocked: whileLocked)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         // A struct of strings and booleans always encodes; an empty object is the engine's default.
-        return (try? encoder.encode(config)) ?? Data("{}".utf8)
+        return (try? JSONCoders.encodeSorted(config)) ?? Data("{}".utf8)
     }
 
     private struct PolicyConfig: Encodable {

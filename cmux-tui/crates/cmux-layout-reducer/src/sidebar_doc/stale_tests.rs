@@ -194,6 +194,9 @@ fn a_replayed_change_is_a_no_op() {
 #[test]
 fn an_impossible_move_is_still_refused() {
     let mut doc = doc();
+    let remote_group =
+        json!({"op": "section.update", "id": machine_section_id(B), "patch": {"host_group": true}});
+    assert_eq!(run(&mut doc, &[remote_group]), Ok(true));
     let into_b =
         json!({"op": "move", "items": [ws(A, "a1")], "to": {"section": machine_section_id(B)}});
     assert_eq!(run(&mut doc, &[into_b]), Err(Refusal::CrossMachine));

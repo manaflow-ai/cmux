@@ -74,19 +74,41 @@ function firstWord(lowered: string): string {
 /// the word is a whole id or first name word ("codex", "claude"): only then do its rows lead and
 /// take Return, as Chrome's omnibox enters a keyword only on the whole keyword. A prefix still lists
 /// them, in their section, so the top row does not change on every letter of "clarify".
+type FoldedLaunchAgent = {
+  agent: LaunchAgent;
+  idLower: string;
+  nameLower: string;
+  nameFirst: string;
+  hasSpace: boolean;
+};
+
+function getFoldedAgents(agents: readonly LaunchAgent[]): readonly FoldedLaunchAgent[] {
+  return foldedTexts(agents, "launchAgents", (list) =>
+    list.map((agent) => {
+      const nameLower = foldLocale(agent.name);
+      return {
+        agent,
+        idLower: foldLocale(agent.id),
+        nameLower,
+        nameFirst: firstWord(nameLower),
+        hasSpace: nameLower.includes(" "),
+      };
+    }),
+  );
+}
+
 function agentsNamed(word: string, agents: readonly LaunchAgent[]): { agents: LaunchAgent[]; exact: boolean } {
   const needle = foldLocale(word);
   if (needle.length < MIN_AGENT_WORD) return { agents: [], exact: false };
+  const foldedAgents = getFoldedAgents(agents);
   const exact: LaunchAgent[] = [];
   const prefix: LaunchAgent[] = [];
-  for (let i = 0; i < agents.length; i += 1) {
-    const agent = agents[i]!;
-    const idLower = foldLocale(agent.id);
-    const nameFirst = firstWord(foldLocale(agent.name));
-    if (idLower === needle || nameFirst === needle) {
-      exact.push(agent);
-    } else if (exact.length === 0 && (idLower.startsWith(needle) || nameFirst.startsWith(needle))) {
-      prefix.push(agent);
+  for (let i = 0; i < foldedAgents.length; i += 1) {
+    const entry = foldedAgents[i]!;
+    if (entry.idLower === needle || entry.nameFirst === needle) {
+      exact.push(entry.agent);
+    } else if (exact.length === 0 && (entry.idLower.startsWith(needle) || entry.nameFirst.startsWith(needle))) {
+      prefix.push(entry.agent);
     }
   }
   if (exact.length > 0) return { agents: exact, exact: true };
@@ -133,12 +155,16 @@ export function launchIntent(
   }
   // A whole name of several words leads ("claude code ~/x"), else the first word ("claude ~/x").
   const folded = foldLocale(query);
+  const foldedAgents = getFoldedAgents(agents);
   let whole: LaunchAgent | undefined;
-  for (let i = 0; i < agents.length; i += 1) {
-    const agent = agents[i]!;
-    const name = foldLocale(agent.name);
-    if (name.includes(" ") && (folded === name || folded.startsWith(`${name} `))) {
-      whole = agent;
+  for (let i = 0; i < foldedAgents.length; i += 1) {
+    const entry = foldedAgents[i]!;
+    if (
+      entry.hasSpace &&
+      (folded === entry.nameLower ||
+        (folded.startsWith(entry.nameLower) && folded.charCodeAt(entry.nameLower.length) === 32))
+    ) {
+      whole = entry.agent;
       break;
     }
   }
@@ -207,11 +233,11 @@ export function folderMatches(
       const name = foldLocale(full.slice(full.lastIndexOf("/") + 1));
       const base = listing.parent === "/" ? "" : listing.parent;
       const listingFolders = listing.folders;
+      const foldedListing = foldedTexts(listingFolders, "listingLower", (list) => list.map(foldLocale));
       for (let index = 0; index < listingFolders.length; index += 1) {
-        const child = listingFolders[index]!;
-        const childLower = foldLocale(child);
+        const childLower = foldedListing[index]!;
         if (!childLower.startsWith(name)) continue;
-        add(`${base}/${child}`, childLower === name ? 3 : 1.5, known.length + index);
+        add(`${base}/${listingFolders[index]!}`, childLower === name ? 3 : 1.5, known.length + index);
       }
     }
   } else {

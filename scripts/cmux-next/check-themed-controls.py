@@ -53,10 +53,20 @@ def tracked(root: pathlib.Path) -> list[str]:
     return [line for line in out.splitlines() if line.endswith(".swift") and "/Tests/" not in line]
 
 
+_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_NON_NL_RE = re.compile(r"[^\n]")
+
+
+def _blank_block_comment(match: re.Match[str]) -> str:
+    s = match.group(0)
+    return " " * len(s) if "\n" not in s else _NON_NL_RE.sub(" ", s)
+
+
 def code_lines(text: str) -> list[str]:
     """The file's lines with comments blanked (a doc comment that names a control is not one), one per source line."""
-    text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-    return [re.sub(r"//.*$", "", line) for line in text.split("\n")]
+    if "/*" in text:
+        text = _BLOCK_COMMENT_RE.sub(_blank_block_comment, text)
+    return [line.split("//", 1)[0] if "//" in line else line for line in text.split("\n")]
 
 
 _SYSTEM_NEEDLES_B = (
@@ -64,12 +74,55 @@ _SYSTEM_NEEDLES_B = (
     b"NSSlider", b"NSStepper", b"Picker", b".menuStyle",
 )
 _PROMINENT_NEEDLES_B = (b".borderedProminent", b"controlAccentColor")
+_ALL_NEEDLES_S = tuple(n.decode("ascii") for n in (*_SYSTEM_NEEDLES_B, *_PROMINENT_NEEDLES_B))
+
+
+def _has_system_b(raw_b: bytes) -> bool:
+    return (
+        b"NSPopUpButton" in raw_b
+        or b"NSSegmentedControl" in raw_b
+        or b"NSSearchField" in raw_b
+        or b"NSSlider" in raw_b
+        or b"NSStepper" in raw_b
+        or b"Picker" in raw_b
+        or b".menuStyle" in raw_b
+    )
+
+
+def _has_prominent_b(raw_b: bytes) -> bool:
+    return b".borderedProminent" in raw_b or b"controlAccentColor" in raw_b
+
+
+def _git_grep_candidates(root: pathlib.Path) -> list[str] | None:
+    """Use multi-threaded C `git grep -a -l -F -z` over tracked Swift files to skip ~99% of files unread."""
+    cmd = ["git", "-c", "core.quotePath=false", "-C", str(root), "grep", "-a", "-l", "-F", "-z"]
+    for needle in _ALL_NEEDLES_S:
+        cmd.extend(["-e", needle])
+    cmd.extend(["--", f"{SCOPE}/*.swift"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode not in (0, 1):
+        return None
+    if not proc.stdout:
+        return []
+    paths = [
+        line
+        for line in proc.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+        if line and line.endswith(".swift") and "/Tests/" not in line
+    ]
+    paths.sort()
+    return paths
 
 
 def hits(root: pathlib.Path) -> dict[tuple[str, str], list[int]]:
     found: dict[tuple[str, str], list[int]] = {}
     root_str = str(root)
-    for path in tracked(root):
+    candidates = _git_grep_candidates(root)
+    if candidates is None:
+        candidates = tracked(root)
+    for path in candidates:
         if THEMED_HOME.match(path):
             continue
         full = os.path.join(root_str, path)
@@ -77,8 +130,8 @@ def hits(root: pathlib.Path) -> dict[tuple[str, str], list[int]]:
             continue
         with open(full, "rb") as handle:
             raw_b = handle.read()
-        has_system = any(n in raw_b for n in _SYSTEM_NEEDLES_B)
-        has_prominent = any(n in raw_b for n in _PROMINENT_NEEDLES_B)
+        has_system = _has_system_b(raw_b)
+        has_prominent = _has_prominent_b(raw_b)
         if not has_system and not has_prominent:
             continue
         raw = raw_b.decode("utf-8", errors="replace")

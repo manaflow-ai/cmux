@@ -104,7 +104,7 @@ pub(crate) struct ProgramStatusAlert {
 pub(crate) struct ProgramStatusRecords {
     records: BTreeMap<String, ProgramStatusRecord>,
     /// Raised by `apply`, taken by the terminal's reader.
-    alerts: Vec<ProgramStatusAlert>,
+    alerts: std::collections::VecDeque<ProgramStatusAlert>,
     next_seq: u64,
     /// Bumped on every visible change; `published` is the value last handed
     /// to the public graph.
@@ -226,14 +226,14 @@ impl ProgramStatusRecords {
             state: record.state,
         };
         if self.alerts.len() == MAX_PENDING_ALERTS {
-            self.alerts.remove(0);
+            self.alerts.pop_front();
         }
-        self.alerts.push(alert);
+        self.alerts.push_back(alert);
     }
 
     /// The alerts raised since the last take, oldest first.
     pub(crate) fn take_alerts(&mut self) -> Vec<ProgramStatusAlert> {
-        std::mem::take(&mut self.alerts)
+        std::mem::take(&mut self.alerts).into()
     }
 
     /// The app record `id` shows: its own, else that of its nearest ancestor

@@ -4,6 +4,7 @@
 // At rest (empty search and All filter), rows are grouped into Settings cards by category; while
 // searching or filtering they auto-flatten into one Settings card. Virtualization stays active in
 // both modes so 1,000+ bindings mount only the viewport plus overscan and kept rows.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
   useCallback,
@@ -187,11 +188,10 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     const read = () => setScrollMargin(SCROLL_PAD + node.offsetTop);
     read();
     const head = node.previousElementSibling;
-    if (typeof ResizeObserver === "undefined" || !head) return;
-    const observer = new ResizeObserver(read);
-    observer.observe(head);
+    if (!head) return;
+    const stopResize = observeElementResize(head, read);
     return () => {
-      observer.disconnect();
+      stopResize();
       listBody.current = null;
     };
   }, []);

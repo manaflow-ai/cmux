@@ -282,7 +282,7 @@ public final class ImportStepModel {
             awaitingAccess = awaiting
             // Checked like the rest the first time it is offered; Import asks before anything is read.
             if store, !passwordStore, presetKinds?.contains(.passwords) ?? true { kinds.insert(.passwords) }
-            if !store { kinds.remove(.passwords) }
+            if !store, kinds.contains(.passwords) { kinds.remove(.passwords) }
             passwordStore = store
             // A folder grant or rescan can discover new profiles without changing existing selections.
             let keptSelection = selectedProfiles.intersection(profileIDs).union(newProfileIDs)
@@ -353,7 +353,7 @@ public final class ImportStepModel {
     public func setTarget(_ target: String?, for profile: BrowserSourceProfile) {
         guard canEditSelection, mergeTarget == nil, profiles.contains(profile) else { return }
         guard let target, targetChoices.contains(where: { $0.id == target }) else {
-            targets[profile.id] = nil
+            if targets[profile.id] != nil { targets[profile.id] = nil }
             return
         }
         targets[profile.id] = target

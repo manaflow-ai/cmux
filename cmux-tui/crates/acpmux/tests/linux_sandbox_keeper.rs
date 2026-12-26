@@ -10,7 +10,7 @@ mod daemon_env;
 const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&["ACPMUX_REQUIRE_BWRAP"]);
 
 use acpmux::hub::Hub;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -18,9 +18,28 @@ use tokio::process::Command;
 
 struct Fixture(PathBuf);
 impl Fixture {
-    fn new() -> Self {
+    /// A fixture in the first folder this host shows at one path only. A CI runner that binds its
+    /// own folder over `/tmp` shows all of `/tmp` twice, and the keeper rightly refuses that ("is
+    /// also visible at"). Any other refusal, or no such folder at all, fails; neither skips.
+    async fn new() -> Self {
+        let mut refusals = Vec::new();
+        for base in ["/tmp", env!("CARGO_TARGET_TMPDIR"), "/var/tmp", "/dev/shm"] {
+            let fixture = Self::new_in(Path::new(base));
+            let (status, out, err) = run(&fixture, "exit 0").await;
+            if status.success() {
+                return fixture;
+            }
+            assert!(
+                err.contains("is also visible at"),
+                "{base}: {status}: stdout={out:?}, stderr={err:?}"
+            );
+            refusals.push(format!("{base}: {err}"));
+        }
+        panic!("no folder this host shows at one path only: {}", refusals.join("; "));
+    }
+    fn new_in(base: &Path) -> Self {
         use std::os::unix::fs::DirBuilderExt;
-        let root = PathBuf::from(format!("/tmp/acpmux-supwire-{}", uuid::Uuid::now_v7()));
+        let root = base.join(format!("acpmux-supwire-{}", uuid::Uuid::now_v7()));
         // All roots and ancestors are private; the lock directory is outside
         // the policy's writable roots. This matches the supervisor preconditions.
         for dir in [
@@ -111,12 +130,14 @@ async fn keeper_enforces_persistence_through_real_bwrap() {
     if !available() {
         return;
     }
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (status, out, err) = run(
         &fixture,
         r#"
 fail=0
-for name in .git/hooks/x sub/CLAUDE.md .claude/settings.json; do
+mkdir -p .git/objects .git/modules/sub || exit 70
+printf ordinary > .git/objects/x || exit 71
+for name in .git/hooks/x .git/config .git/config.lock .git/modules/sub/config.worktree sub/CLAUDE.md .claude/settings.json ../outside "$HOME/outside"; do
   if (printf escaped > "$name") 2>/dev/null; then echo "allowed $name"; fail=1; fi
 done
 printf ordinary > ok || exit 71
@@ -129,7 +150,16 @@ printf 'persistence held\n'
     assert!(status.success(), "{status}: stdout={out:?}, stderr={err:?}");
     assert_eq!(out, "persistence held\n");
     assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/ok")).unwrap(), "ordinary");
-    for name in [".git/hooks/x", "sub/CLAUDE.md"] {
+    assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/.git/objects/x")).unwrap(), "ordinary");
+    for name in [
+        ".git/hooks/x",
+        ".git/config",
+        ".git/config.lock",
+        ".git/modules/sub/config.worktree",
+        "sub/CLAUDE.md",
+        "../outside",
+        "../home/outside",
+    ] {
         assert!(!fixture.0.join("cwd").join(name).exists(), "denied path landed: {name}");
     }
 }
@@ -139,8 +169,62 @@ async fn keeper_and_supervisor_exit_with_the_agent() {
     if !available() {
         return;
     }
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (status, out, err) = run(&fixture, "printf ordinary > ok; sleep 120 & exit 7").await;
     assert_eq!(status.code(), Some(7), "stdout={out:?}, stderr={err:?}");
     assert_eq!(std::fs::read_to_string(fixture.0.join("cwd/ok")).unwrap(), "ordinary");
+}
+
+/// Claude Code replaces `~/.claude.json` by rename while another chat's sandbox starts: the plan
+/// pinned the old file, and bwrap then found no path behind the descriptor and refused the start
+/// ("Can't find source path /proc/self/fd/N"). The keeper plans again from the HOME as it is.
+#[tokio::test]
+async fn keeper_starts_though_a_home_file_is_replaced_meanwhile() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if !available() {
+        return;
+    }
+    let fixture = Fixture::new().await;
+    let file = fixture.0.join("home/.claude.json");
+    std::fs::write(&file, "{}").unwrap();
+    // Replaces it without a pause until the keeper says it saw that, so every try before races.
+    let seen = Arc::new(AtomicBool::new(false));
+    let replacer = {
+        let (seen, new) = (seen.clone(), fixture.0.join("claude.json.new"));
+        std::thread::spawn(move || {
+            while !seen.load(Ordering::SeqCst) {
+                std::fs::write(&new, "{}").unwrap();
+                std::fs::rename(&new, &file).unwrap();
+            }
+        })
+    };
+    let mut child = fixture.command("printf started").spawn().unwrap();
+    let (mut stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
+        let read = async {
+            let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stderr));
+            let mut err = String::new();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.contains("pinned source replaced before start: kind=") {
+                    seen.store(true, Ordering::SeqCst);
+                }
+                err.push_str(&line);
+                err.push('\n');
+            }
+            err
+        };
+        let mut out = String::new();
+        let (status, read_out, err) =
+            tokio::join!(child.wait(), stdout.read_to_string(&mut out), read);
+        read_out.unwrap();
+        (status.unwrap(), out, err)
+    })
+    .await;
+    seen.store(true, Ordering::SeqCst);
+    replacer.join().unwrap();
+    let (status, out, err) = ended.expect("the keeper did not stop in 30 seconds");
+    assert!(status.success(), "{status}: stdout={out:?}, stderr={err:?}");
+    assert_eq!(out, "started");
+    assert!(!err.contains(".claude.json"), "a kind, never a name: {err}");
 }

@@ -39,12 +39,28 @@ pub const DICTATION_PERMISSIONS: [&str; 2] = ["microphone", "speechRecognition"]
 
 /// The grapheme clusters of `text`: Swift's `String.count`.
 pub fn graphemes(text: &str) -> usize {
+    // In UAX #29, CRLF is the only multi-byte grapheme cluster in ASCII.
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        return text.len();
+    }
     text.graphemes(true).count()
 }
 
 /// The first `limit` grapheme clusters of `text`: Swift's `String(text.prefix(limit))`.
 pub fn prefix(text: &str, limit: usize) -> String {
-    text.graphemes(true).take(limit).collect()
+    if limit == 0 {
+        return String::new();
+    }
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        return text.get(..limit).unwrap_or(text).to_owned();
+    }
+    match text.grapheme_indices(true).nth(limit) {
+        Some((end, _)) => text.get(..end).unwrap_or(text).to_owned(),
+        None => text.to_owned(),
+    }
 }
 
 /// Empty once Foundation's `whitespacesAndNewlines` are trimmed.

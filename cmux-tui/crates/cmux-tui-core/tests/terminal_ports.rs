@@ -1,4 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
 //! Terminal ports over a real session socket: a program in a workspace's
 //! terminal that listens on a TCP port and prints where (a dev server's
 //! `Local: http://localhost:PORT/`) shows as that workspace's status entry

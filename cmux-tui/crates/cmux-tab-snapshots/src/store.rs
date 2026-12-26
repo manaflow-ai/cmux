@@ -19,6 +19,13 @@ pub struct StoredBlob {
     refs: u32,
 }
 
+#[derive(Debug)]
+struct BlobEntry {
+    stored: StoredBlob,
+    /// Non-zero generation while this blob is in the recent-eviction queue.
+    recent_gen: u64,
+}
+
 /// Counters for reports and the bench.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoreStats {
@@ -36,8 +43,12 @@ pub struct StoreStats {
 
 #[derive(Debug)]
 pub struct BlobStore {
-    blobs: HashMap<BlobHash, StoredBlob>,
-    recent: VecDeque<BlobHash>,
+    blobs: HashMap<BlobHash, BlobEntry>,
+    /// Generation-stamped FIFO queue of dropped blobs so re-acquire is O(1)
+    /// without linearly scanning `VecDeque::retain`.
+    recent: VecDeque<(BlobHash, u64)>,
+    recent_len: usize,
+    recent_seq: u64,
     recent_cap: usize,
     stats: StoreStats,
 }
@@ -48,6 +59,8 @@ impl BlobStore {
         Self {
             blobs: HashMap::new(),
             recent: VecDeque::new(),
+            recent_len: 0,
+            recent_seq: 0,
             recent_cap,
             stats: StoreStats::default(),
         }
@@ -63,21 +76,31 @@ impl BlobStore {
     /// [`BlobStore::insert`] for a caller that already hashed `bytes`.
     pub(crate) fn insert_hashed(&mut self, hash: BlobHash, mime: Mime, bytes: &[u8]) -> BlobHash {
         match self.blobs.entry(hash) {
-            Entry::Occupied(_) => {
-                self.stats.dedupe_hits += 1;
-                self.stats.dedupe_saved_bytes += bytes.len() as u64;
+            Entry::Occupied(mut slot) => {
+                self.stats.dedupe_hits = self.stats.dedupe_hits.saturating_add(1);
+                self.stats.dedupe_saved_bytes =
+                    self.stats.dedupe_saved_bytes.saturating_add(bytes.len() as u64);
+                let entry = slot.get_mut();
+                entry.stored.refs = entry.stored.refs.saturating_add(1);
+                if entry.recent_gen != 0 {
+                    entry.recent_gen = 0;
+                    self.recent_len = self.recent_len.saturating_sub(1);
+                }
             }
             Entry::Vacant(slot) => {
-                slot.insert(StoredBlob { mime, bytes: Arc::from(bytes), refs: 0 });
-                self.stats.stored_bytes += bytes.len() as u64;
+                slot.insert(BlobEntry {
+                    stored: StoredBlob { mime, bytes: Arc::from(bytes), refs: 1 },
+                    recent_gen: 0,
+                });
+                self.stats.stored_bytes =
+                    self.stats.stored_bytes.saturating_add(bytes.len() as u64);
             }
         }
-        self.acquire(hash);
         hash
     }
 
     pub fn get(&self, hash: &BlobHash) -> Option<&StoredBlob> {
-        self.blobs.get(hash)
+        self.blobs.get(hash).map(|entry| &entry.stored)
     }
 
     pub fn contains(&self, hash: &BlobHash) -> bool {
@@ -86,44 +109,72 @@ impl BlobStore {
 
     /// One more row references `hash`. Returns false when it is not stored.
     pub fn acquire(&mut self, hash: BlobHash) -> bool {
-        let Some(blob) = self.blobs.get_mut(&hash) else {
+        let Some(entry) = self.blobs.get_mut(&hash) else {
             return false;
         };
-        blob.refs = blob.refs.saturating_add(1);
-        if blob.refs == 1 {
-            self.recent.retain(|h| *h != hash);
+        entry.stored.refs = entry.stored.refs.saturating_add(1);
+        if entry.recent_gen != 0 {
+            entry.recent_gen = 0;
+            self.recent_len = self.recent_len.saturating_sub(1);
         }
         true
     }
 
     /// One fewer row references `hash`. At zero it joins the recent set.
     pub fn release(&mut self, hash: BlobHash) {
-        let Some(blob) = self.blobs.get_mut(&hash) else {
+        let Some(entry) = self.blobs.get_mut(&hash) else {
             return;
         };
-        if blob.refs == 0 {
+        if entry.stored.refs == 0 {
             return;
         }
-        blob.refs -= 1;
-        if blob.refs == 0 {
-            self.push_recent(hash);
+        entry.stored.refs -= 1;
+        if entry.stored.refs == 0 {
+            if self.recent_cap == 0 {
+                if let Some(removed) = self.blobs.remove(&hash) {
+                    self.stats.stored_bytes =
+                        self.stats.stored_bytes.saturating_sub(removed.stored.bytes.len() as u64);
+                }
+                return;
+            }
+            self.recent_seq = self.recent_seq.wrapping_add(1);
+            if self.recent_seq == 0 {
+                self.recent_seq = 1;
+            }
+            entry.recent_gen = self.recent_seq;
+            self.recent.push_back((hash, self.recent_seq));
+            self.recent_len = self.recent_len.saturating_add(1);
+            self.evict_recent();
         }
     }
 
-    fn push_recent(&mut self, hash: BlobHash) {
-        self.recent.push_back(hash);
-        while self.recent.len() > self.recent_cap {
-            let Some(old) = self.recent.pop_front() else {
+    fn evict_recent(&mut self) {
+        while self.recent_len > self.recent_cap {
+            let Some((old, stamp)) = self.recent.pop_front() else {
+                self.recent_len = 0;
                 break;
             };
-            if let Some(blob) = self.blobs.remove(&old) {
-                self.stats.stored_bytes -= blob.bytes.len() as u64;
+            let is_live_recent =
+                self.blobs.get(&old).is_some_and(|e| e.stored.refs == 0 && e.recent_gen == stamp);
+            if is_live_recent {
+                if let Some(removed) = self.blobs.remove(&old) {
+                    self.stats.stored_bytes =
+                        self.stats.stored_bytes.saturating_sub(removed.stored.bytes.len() as u64);
+                }
+                self.recent_len = self.recent_len.saturating_sub(1);
             }
+        }
+        let max_queue = self.recent_cap.saturating_mul(2).saturating_add(64);
+        if self.recent.len() > max_queue {
+            let blobs = &self.blobs;
+            self.recent.retain(|&(h, stamp)| {
+                blobs.get(&h).is_some_and(|e| e.stored.refs == 0 && e.recent_gen == stamp)
+            });
         }
     }
 
     pub fn stats(&self) -> StoreStats {
-        StoreStats { blobs: self.blobs.len(), recent: self.recent.len(), ..self.stats }
+        StoreStats { blobs: self.blobs.len(), recent: self.recent_len, ..self.stats }
     }
 }
 

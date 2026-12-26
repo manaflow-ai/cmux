@@ -507,8 +507,7 @@ impl Peer {
         }
         // Time this daemon kept the loop from reading is not the peer's silence (`ReaderHeld`).
         let mut reader = crate::peer_link::ReaderHeld::default();
-        // The starvation meter runs while this loop does (`peer_starved.rs`).
-        let _starved = crate::peer_starved::watch();
+        let mut starved_watch = crate::peer_starved::DemandWatch::new();
         // The stamped pings still out and when each left, on the runtime's clock, so their pongs
         // time the link's round trip (`peer_link_quality.rs`). Bounded: the oldest goes first.
         let mut pinged: std::collections::VecDeque<(Vec<u8>, tokio::time::Instant)> =
@@ -523,17 +522,10 @@ impl Peer {
         let handshake_started = tokio::time::Instant::now();
         let handshake_deadline = tokio::time::sleep(timings.handshake);
         tokio::pin!(handshake_deadline);
-        // After this computer slept, the link's monotonic timers say its last frame came moments
-        // ago, while its ssh tunnel has often died: a ping goes out at once, and the link is
-        // dropped (and redialed) when nothing answers within `peer_link::wake_probe` (2 s; 30 s
-        // for a peer that proved slow), rather than after the ssh keepalive or the whole silence
-        // budget. Stops with the link.
+        // Post-sleep detection (`SleepWatch`): `ping.tick()` checks on every ping; `wake_check`
+        // only runs when `ping` cannot guarantee a check within `SleepWatch::EVERY`.
         let mut wake_watch = SleepWatch::now();
-        let mut wake_check = tokio::time::interval_at(
-            tokio::time::Instant::now() + SleepWatch::EVERY,
-            SleepWatch::EVERY,
-        );
-        wake_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut wake_check = crate::peer_starved::wake_check_interval(&timings);
         let mut wake_probe: Option<tokio::time::Instant> = None;
         // Why `wake_probe` is set when a network change set it, not a wake.
         let mut probe_cause: Option<String> = None;
@@ -707,7 +699,7 @@ impl Peer {
             }
             tokio::select! {
                 _ = self.stop_signal.notified() => break Ok(LinkEnd::Stopped),
-                _ = wake_check.tick() => check_wake!(),
+                () = crate::peer_starved::next_wake_check(wake_check.as_mut()) => check_wake!(),
                 _ = tokio::time::sleep_until(wake_probe.unwrap_or_else(tokio::time::Instant::now)), if wake_probe.is_some() => {
                     let now = tokio::time::Instant::now();
                     let wait = self.probe_wait();
@@ -856,11 +848,14 @@ impl Peer {
                         break Ok(LinkEnd::Switching);
                     }
                     let now = tokio::time::Instant::now();
+                    // Tick lateness (`now - due`) is this process/loop stalling, not peer silence
+                    // (a loaded Mac at load 100 dropped 493 links in 3 h for 6 to 19 s of it).
+                    let late = now.saturating_duration_since(due);
                     // A gap this daemon made by not reading teaches the budget nothing.
                     let gap = heard.as_ref().map_or_else(|| std::mem::take(&mut frame_gap), Heard::take_gap).min(reader.reading());
                     // Nor a gap this process was starved through (`peer_starved.rs`).
                     let starved_now = std::time::Instant::now();
-                    let gap = gap.saturating_sub(crate::peer_starved::global().within(starved_now, gap));
+                    let gap = gap.saturating_sub(late.max(crate::peer_starved::global().within(starved_now, gap)));
                     // Nor a quiet link's rest.
                     let gap = gap.saturating_sub(std::mem::replace(&mut rested_in_gap, resting));
                     let (was, silence) = self.with_silence(|b| {
@@ -876,11 +871,6 @@ impl Peer {
                     let silent = silent.saturating_sub(resting);
                     // Not under what the link's round trip asks for (`peer_link_quality.rs`).
                     let silence = self.silence_for(silence);
-                    // The time this tick came late, this loop stuck (a loaded Mac, a write or a
-                    // full notice queue), was no read of the peer: not its silence. Bytes it sent
-                    // meanwhile wait unread. cosmic-gray at load 100 dropped 493 links in 3 h for
-                    // 6 to 19 s of such "silence".
-                    let late = now.saturating_duration_since(due);
                     // Nor the time this process was starved over the silence, tick by tick: each
                     // tick a little late sums past a 2 s floor (`peer_starved.rs`).
                     let starved = crate::peer_starved::global().within(starved_now, silent);
@@ -895,6 +885,8 @@ impl Peer {
                         let left = due_at.saturating_sub(silent.saturating_sub(late));
                         silence_due = (left < timings.ping_every).then(|| now + left);
                     }
+                    let probing = replacing.is_some() || wake_probe.is_some() || silence_due.is_some();
+                    starved_watch.on_ping_tick(now, late, !pinged.is_empty(), probing);
                     let overdue = silent >= timings.ping_every;
                     let tier_moved = self.with_quality(|q| {
                         let before = q.tier();
@@ -996,6 +988,7 @@ impl Peer {
                             // back a whole quiet interval, and a link that died then was dropped
                             // 3.5 s after the frame, not 2 s.
                             let settled = pinged.is_empty() && !sent_since_ping && replacing.is_none() && wake_probe.is_none();
+                            starved_watch.on_settled(tokio::time::Instant::now(), settled && silence_due.is_none());
                             if let Some(rest) = self.quiet_rest(rtt, settled) {
                                 ping.reset_after(timings.ping_every + rest);
                                 (resting, rested_in_gap) = (rest, rested_in_gap.max(rest));

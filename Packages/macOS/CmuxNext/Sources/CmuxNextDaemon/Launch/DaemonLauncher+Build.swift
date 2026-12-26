@@ -29,7 +29,7 @@ extension DaemonLauncher {
     }
 
     /// Build commit of the bundled binary (`cmux 0.1.0 (<commit>; ghostty …)`).
-    public func bundledBuildCommit() async throws -> String? {
+    @concurrent public func bundledBuildCommit() async throws -> String? {
         let result = try await ProcessRunner.run(executable: configuration.binary, arguments: ["--version"],
                                                  environment: nil, timeout: .seconds(5), clock: clock)
         return Self.parseBuildCommit(String(decoding: result.stdout, as: UTF8.self))
@@ -44,7 +44,7 @@ extension DaemonLauncher {
     /// 768 ms cold, 322 ms warm). Without the file, or when it does not parse, the binary runs.
     /// A binary older than `--version --json` (an external `CMUX_NEXT_TUI_BIN`) gets its commit
     /// from the `--version` text, as before.
-    public func bundledBuild() async throws -> DaemonBuildStamp? {
+    @concurrent public func bundledBuild() async throws -> DaemonBuildStamp? {
         let timings = DaemonLaunchTimings.shared
         timings.mark("daemon.bundled_build_start")
         defer { timings.mark("daemon.bundled_build_end") }

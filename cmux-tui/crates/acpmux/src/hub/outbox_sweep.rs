@@ -53,6 +53,7 @@ impl Book {
                 now,
             );
             crate::attach::strip(&mut d.request);
+            d.strip_settled_payload(now);
             d.updated_at = now;
             // The journal gets its failed state too, not only the next snapshot.
             self.dirty.insert(d.id.clone());
@@ -67,5 +68,64 @@ impl Book {
         self.cap_settled();
         self.sweep_at = self.deliveries.values().map(Delivery::sweep_due).min().unwrap_or(u64::MAX);
         self.cap_room = self.cap_room();
+    }
+}
+
+impl Delivery {
+    /// Open on its peer past [`OPEN_ON_PEER_FOR_MS`].
+    pub fn open_lapsed(&self, now: u64) -> bool {
+        self.open_on_peer && now >= self.created_at.saturating_add(OPEN_ON_PEER_FOR_MS)
+    }
+
+    /// Closes an open delivery that cannot be delivered again (it lapsed, or the peer refused it
+    /// for good): failed, with `error` and its proof cleared, never a quiet drop.
+    pub fn fail_open(&mut self, error: String) {
+        self.open_on_peer = false;
+        self.proof = None;
+        self.state = State::Failed;
+        self.error = Some(error);
+    }
+
+    /// Strips heavy payload fields (`request.prompt`, `proof`, `relay_post`) once a delivery is
+    /// terminal and closed (`!open_on_peer`), preserving `_meta.acpmux.promptId` and status fields
+    /// for `send --status` and `promptId` deduplication. Retryable watch wakes (failed within
+    /// [`RETRY_FOR_MS`] with `_meta.acpmux.watchId`), team receipts, projection intents, `Held`
+    /// deliveries, and deliveries still `open_on_peer` keep their payloads untouched.
+    pub(super) fn strip_settled_payload(&mut self, now: u64) -> bool {
+        if self.open_on_peer
+            || !matches!(self.state, State::Delivered | State::Failed)
+            || self.is_team_receipt()
+            || self.projection_only()
+        {
+            return false;
+        }
+        if self.state == State::Failed
+            && acpmux_meta(&self.request, "watchId").is_some()
+            && !self.past_retry_window(now)
+        {
+            return false;
+        }
+        let mut stripped = false;
+        if self.proof.take().is_some() {
+            stripped = true;
+        }
+        if self.relay_post.take().is_some() {
+            stripped = true;
+        }
+        if let Some(obj) = self.request.as_object_mut()
+            && obj.remove("prompt").is_some()
+        {
+            stripped = true;
+        }
+        stripped
+    }
+}
+
+impl Book {
+    /// Compacts settled closed deliveries in memory on startup without forcing an eager snapshot.
+    pub(super) fn strip_settled_loaded(&mut self, now: u64) {
+        for d in self.deliveries.values_mut() {
+            d.strip_settled_payload(now);
+        }
     }
 }

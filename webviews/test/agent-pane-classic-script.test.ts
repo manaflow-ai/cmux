@@ -143,7 +143,7 @@ test("a lazy chunk's import() of another lazy chunk resolves from that chunk's f
 });
 
 /** Splits SRC's main.js into OUTDIR as bundle.mjs --split does and runs the classic pass. */
-async function splitAndClassic(src: string, outdir: string): Promise<void> {
+async function splitAndClassic(src: string, outdir: string, options?: { emitClassicLazy?: boolean }): Promise<void> {
   const result = await build({
     entryPoints: [path.join(src, "main.js")],
     bundle: true,
@@ -161,7 +161,7 @@ async function splitAndClassic(src: string, outdir: string): Promise<void> {
   const staticOut = (outputs[entryOut].imports ?? [])
     .filter((item) => item.kind === "import-statement" && !item.external)
     .map((item) => item.path);
-  await classicScript({ outdir, outputs, staticOut, entryOut, maps: false });
+  await classicScript({ outdir, outputs, staticOut, entryOut, maps: false, ...options });
 }
 
 /** Runs OUTDIR's pane.js as the page would, a classic script at BASE, with the flag set to FLAG. A <script> it
@@ -227,7 +227,7 @@ test("the flag loads the classic copies of the lazy chunks; off, the ES modules"
     'import { shared } from "./shared.js";\nshared();\nglobalThis.loadA = () => import("./a.js");\nglobalThis.loadB = () => import("./b.js");\n',
   );
   const outdir = path.join(root, "flag", "pane");
-  await splitAndClassic(src, outdir);
+  await splitAndClassic(src, outdir, { emitClassicLazy: true });
   const copies = readdirSync(path.join(outdir, "chunks", "c"));
   // a, b, grammar and the lazy chunk a and b share.
   expect(copies.length).toBe(4);
@@ -256,4 +256,35 @@ test("the flag loads the classic copies of the lazy chunks; off, the ES modules"
   expect(off.appended).toEqual([]);
   expect(off.imported.length).toBe(1);
   expect(off.imported[0]).toMatch(/^cmux-page:\/\/cmux\.agent\/chunks\/a-[A-Z0-9]+\.js$/);
+});
+
+test("default classicScript omits chunks/c/ and keeps native import() without classic-lazy banner", async () => {
+  const src = path.join(root, "default-no-c-src");
+  mkdirSync(src, { recursive: true });
+  writeFileSync(path.join(src, "shared.js"), "export const shared = () => 7;\n");
+  writeFileSync(
+    path.join(src, "lazy.js"),
+    'import { shared } from "./shared.js";\nexport const lazy = () => shared();\n',
+  );
+  writeFileSync(
+    path.join(src, "main.js"),
+    'import { shared } from "./shared.js";\nshared();\nglobalThis.loadLazy = () => import("./lazy.js");\n',
+  );
+  const outdir = path.join(root, "default-no-c", "pane");
+  // Seed a stale chunks/c/ directory to verify default rebuild removes it.
+  mkdirSync(path.join(outdir, "chunks", "c"), { recursive: true });
+  writeFileSync(path.join(outdir, "chunks", "c", "stale.js"), "/* stale */");
+
+  await splitAndClassic(src, outdir);
+
+  expect(existsSync(path.join(outdir, "chunks", "c"))).toBe(false);
+  const pane = readFileSync(path.join(outdir, "pane.js"), "utf8");
+  expect(pane).not.toContain("cmux.paneClassicChunks");
+  expect(pane).not.toContain("__pImp");
+
+  const run = await runPane(outdir, "1");
+  await (run.sandbox.loadLazy as () => Promise<unknown>)();
+  expect(run.appended).toEqual([]);
+  expect(run.imported.length).toBe(1);
+  expect(run.imported[0]).toMatch(/^\.\/chunks\/lazy-[A-Z0-9]+\.js$/);
 });

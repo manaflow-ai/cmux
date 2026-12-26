@@ -49,6 +49,10 @@ public final class RemoteLayerSurface {
     var sizeCommitted = false
     var lastTextState: RemoteLayerMessage.TextState?
     var accessibilityPending = false
+    /// Waiting for cmux's keyboard (``takeHostKeyboard()``).
+    var takingKeyboard = false
+    /// cmux's process, whose elements the pane's stand in (``standInHost(_:)``).
+    var hostPID: (() -> pid_t?)?
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
     var trackingLoops: RemoteLayerTrackingLoops?
     /// Tells cmux after each commit, so its window shows the helper's new picture (``RemoteLayerFrameSignal``).
@@ -82,6 +86,7 @@ public final class RemoteLayerSurface {
         window.contentView = canvas
         window.initialFirstResponder = view
         stage.onChange = { [weak self] in self?.contentChanged() }
+        stage.onClientFocus = { [weak self] in self?.takeHostKeyboard() }
         input.hover.onCursor = { [weak self] in self?.send(.cursor($0)) }
     }
 
@@ -114,6 +119,7 @@ public final class RemoteLayerSurface {
         pause(true)
         window.hostActive = false
         window.hostFocused = false
+        stage.host = nil
         window.orderOut(nil)
     }
 
@@ -141,7 +147,7 @@ public final class RemoteLayerSurface {
         // After each pass's commit, at most once a refresh of the pane's screen: cmux commits its window then, or the
         // window server would not show this one. The send is a write on this thread; it never wakes the run loop, so it
         // cannot keep it from sleeping.
-        frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
+        frameSignal = RemoteLayerFrameSignal(clock: linkHelper?.frameClock ?? RemoteLayerFrameClock(), interval: { [weak self] in
             self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
         }, trace: { [weak self] in RemoteLayerLatencyTrace(pane: self?.sentContext ?? 0) }) { [weak self] in
             guard let self, !self.drawingPaused else { return }
@@ -205,7 +211,9 @@ public final class RemoteLayerSurface {
     func handle(_ message: RemoteLayerMessage) {
         if drawingPaused {
             switch message {
-            case .geometry, .snapshot: return
+            case .snapshot: return
+            // An assistive app reads the elements of a covered pane too, so they stay where the pane is.
+            case .geometry where stage.host == nil: return
             default: break
             }
         }
@@ -277,8 +285,11 @@ public final class RemoteLayerSurface {
             handleDrag(drag)
             acknowledge(drag.seq)
         case .accessibilityAction(let action):
+            stage.showToClient()
             accessibility.perform(action)
             acknowledge(action.seq)
+        case .accessibilityHost(let host):
+            standInHost(host)
         case .ping(let ping):
             acknowledge(ping.seq)
         case .snapshot(let request):

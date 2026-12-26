@@ -2,6 +2,7 @@
 // the active row (`activeIndex`), so `aria-activedescendant` never names a missing element, and the
 // list scrolls to the active row (only if it is out of view) when it changes. Each row gets
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
+import { observeElementsResize } from "./sharedResizeObserver";
 import {
   isValidElement,
   useCallback,
@@ -67,25 +68,26 @@ function useScrollToIndex(index: number | undefined, key: string, scrollTo: (ind
   });
 }
 
-export function VirtualList({
-  count,
-  estimateSize,
-  activeIndex,
-  activeScrollKey,
-  renderRow,
-  className,
-  id,
-  role = "listbox",
-  label,
-  overscan = 6,
-  scrollParent,
-  fade = false,
-  measureRows = false,
-  rowCount,
-  tabIndex,
-  onKeyDown,
-  itemKey,
-}: VirtualListProps) {
+export function VirtualList(props: VirtualListProps) {
+  const {
+    count,
+    estimateSize,
+    activeIndex,
+    activeScrollKey,
+    renderRow,
+    className,
+    id,
+    role = "listbox",
+    label,
+    overscan = 6,
+    scrollParent,
+    fade = false,
+    measureRows = false,
+    rowCount,
+    tabIndex,
+    onKeyDown,
+    itemKey,
+  } = props;
   const scroller = useRef<HTMLDivElement | null>(null);
   const scrollEdges = useScrollEdges();
   const mounted = useCallback(
@@ -96,33 +98,60 @@ export function VirtualList({
     [fade, scrollParent, scrollEdges],
   );
   const space = useRef<HTMLDivElement | null>(null);
-  const [scrollMargin, setScrollMargin] = useState(0);
+  const [measuredMargin, setMeasuredMargin] = useState<number | null>(null);
+  const marginReady = !scrollParent || measuredMargin !== null;
+  const scrollMargin = scrollParent ? (measuredMargin ?? 0) : 0;
   const parent = useCallback(
     () => (scrollParent ? (scroller.current?.closest<HTMLElement>(scrollParent) ?? null) : scroller.current),
     [scrollParent],
   );
-  // The list may follow a growing composer or cards. Observe each ancestor whose size can move
-  // its origin, and measure after renders too. No animation loop; all observers disconnect.
+  // The list may follow a growing composer or cards. Observe each ancestor and preceding sibling
+  // whose size can move its origin, and measure after parent renders too (skipping scroll-only
+  // re-renders from useVirtualizer so scrolling never forces synchronous layout). No animation
+  // loop; all observers disconnect.
   const measureMargin = useCallback(() => {
+    if (!scrollParent || !space.current) return;
     const viewport = parent();
-    if (!scrollParent || !viewport || !space.current) return;
+    if (!viewport) {
+      setMeasuredMargin((previous) => (previous === 0 ? previous : 0));
+      return;
+    }
     const next =
       space.current.getBoundingClientRect().top -
       viewport.getBoundingClientRect().top +
       viewport.scrollTop -
       viewport.clientTop;
-    setScrollMargin((previous) => (previous === next ? previous : next));
+    setMeasuredMargin((previous) => (previous === next ? previous : next));
   }, [parent, scrollParent]);
-  useLayoutEffect(measureMargin);
+  const prevProps = useRef<VirtualListProps | null>(null);
   useLayoutEffect(() => {
-    if (!scrollParent || typeof ResizeObserver === "undefined") return;
+    const sameProps = prevProps.current === props;
+    prevProps.current = props;
+    if (!scrollParent) return;
+    if (sameProps && measuredMargin !== null) return;
+    measureMargin();
+  });
+  useLayoutEffect(() => {
+    if (!scrollParent) return;
     const viewport = parent();
-    const observer = new ResizeObserver(measureMargin);
+    const targets: Element[] = [];
+    const pushSibling = (el: Element) => {
+      const style = el.ownerDocument?.defaultView?.getComputedStyle?.(el);
+      if (el.firstElementChild && style?.display === "contents") {
+        for (let child: Element | null = el.firstElementChild; child; child = child.nextElementSibling)
+          pushSibling(child);
+      } else {
+        targets.push(el);
+      }
+    };
     for (let node: HTMLElement | null = scroller.current; node; node = node.parentElement) {
-      observer.observe(node);
+      targets.push(node);
       if (node === viewport) break;
+      for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling) {
+        pushSibling(prev);
+      }
     }
-    return () => observer.disconnect();
+    return observeElementsResize(targets, measureMargin);
   }, [measureMargin, parent, scrollParent]);
   const virtualizer = useVirtualizer({
     count,
@@ -142,9 +171,26 @@ export function VirtualList({
   });
   // The range extractor adds the active row to a measured range; before the first measure (no
   // viewport yet) there is no range, so the active row is added here from its estimated place.
-  const items = virtualizer
-    .getVirtualItems()
-    .map((item) => ({ index: item.index, start: item.start, size: item.size }));
+  // When `scrollParent` is set, wait for the synchronous layout measure of `scrollMargin` before
+  // mounting rows and skip mounting rows while the entire list is more than a viewport away from
+  // the scroll viewport (TanStack Virtual otherwise clamps startIndex/endIndex to 0 and mounts
+  // `overscan + 1` offscreen rows).
+  const scrollOffset = virtualizer.scrollOffset;
+  const viewportHeight = virtualizer.scrollRect?.height ?? 0;
+  const totalSize = virtualizer.getTotalSize();
+  const offscreenBuffer = Math.max(viewportHeight, overscan * (count > 0 ? estimateSize(0) : 0));
+  const offscreen =
+    Boolean(scrollParent) &&
+    marginReady &&
+    scrollOffset !== null &&
+    viewportHeight > 0 &&
+    count > 0 &&
+    (scrollOffset + viewportHeight + offscreenBuffer < scrollMargin ||
+      scrollOffset - offscreenBuffer > scrollMargin + totalSize);
+  const items =
+    marginReady && !offscreen
+      ? virtualizer.getVirtualItems().map((item) => ({ index: item.index, start: item.start, size: item.size }))
+      : [];
   if (
     activeIndex !== undefined &&
     activeIndex >= 0 &&
@@ -188,11 +234,7 @@ export function VirtualList({
       tabIndex={tabIndex}
       onKeyDown={onKeyDown}
     >
-      <div
-        ref={space}
-        className="ui-virtual-space"
-        style={{ position: "relative", width: "100%", height: virtualizer.getTotalSize() }}
-      >
+      <div ref={space} className="ui-virtual-space" style={{ position: "relative", width: "100%", height: totalSize }}>
         {rows}
       </div>
     </div>

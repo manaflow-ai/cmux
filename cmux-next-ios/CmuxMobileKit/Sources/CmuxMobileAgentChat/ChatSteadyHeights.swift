@@ -220,7 +220,8 @@ final class ChatSteadyHeights {
     /// How many queued rows' long bodies are laid out ahead at once.
     static let warmAhead = 16
     /// Frames a row waits for its body's layout before it is measured anyway (about half a second).
-    static let bodyWaitFrames = 30
+    /// A test that asserts the wait itself raises it, so a busy machine never ends the wait first.
+    var bodyWaitFrames = 30
     /// Whether measuring `row` in a cell `width` wide lays out no long body on the main thread; when it
     /// would, the body is laid out off it from now (`ChatNativeMarkdownBody.isReady`). At the text size
     /// the off-screen cells measure at (the transcript's).
@@ -277,7 +278,7 @@ final class ChatSteadyHeights {
                     let waited = bodyWaits[id, default: 0] + 1
                     bodyWaits[id] = waited
                     // Not forever: a layout dropped from the cache before its row was measured.
-                    if waited <= Self.bodyWaitFrames {
+                    if waited <= bodyWaitFrames {
                         later.append(id)
                         if later.count >= Self.warmAhead { break }
                         continue

@@ -101,3 +101,59 @@ fn a_damaged_compressed_copy_reads_as_none() {
     assert_eq!(lines_of(&table, &header), None);
     assert_eq!(lines_of(&bytes[..bytes.len() - 1], &header), None);
 }
+
+/// On macOS APFS, `st_dev` can shift across reboots while `(ino, born_ns)` stay invariant.
+/// Existing `events-index` files must still validate and append without rewriting, while
+/// `COLD_DEV` and changed `(ino, born_ns)` still invalidate.
+#[test]
+fn kind_index_survives_shifted_st_dev_across_reboot() {
+    let root = std::env::temp_dir().join(format!("acpmux-kind-dev-{}", uuid::Uuid::now_v7()));
+    let store = LocalStore::new(root.clone(), 8 << 20).unwrap();
+    std::fs::create_dir_all(store.dir("c")).unwrap();
+    let line = b"{\"seq\":1,\"at\":10,\"dir\":\"mux\",\"kind\":\"queued\",\"msg\":{}}\n";
+    let before_reboot =
+        Stamp { id: (16_777_230, 372_742_727, 1_793_665_237_312_853_768), len: 512 };
+    let after_reboot = Stamp { id: (16_777_232, 372_742_727, 1_793_665_237_312_853_768), len: 512 };
+    let wrong_ino = Stamp { id: (16_777_232, 372_742_728, 1_793_665_237_312_853_768), len: 512 };
+    let wrong_birth = Stamp { id: (16_777_232, 372_742_727, 1_793_665_237_312_853_769), len: 512 };
+    let cold = Stamp { id: (COLD_DEV, 372_742_727, 1_793_665_237_312_853_768), len: 512 };
+
+    let check =
+        store.write_kind_index("c", 1, &before_reboot, 512, true, line).unwrap().expect("written");
+    store.kind_index_checks.set("c", 1, check);
+
+    let copied = store
+        .read_kind_index("c", 1, &after_reboot)
+        .expect("shifted st_dev must hit existing kind index");
+    assert_eq!(copied.lines, line);
+    assert_eq!(copied.len, 512);
+    assert!(
+        store.kind_index_window("c", 1, &after_reboot).is_some(),
+        "kind_index_window must also accept shifted st_dev"
+    );
+    assert!(store.read_kind_index("c", 1, &wrong_ino).is_none());
+    assert!(store.read_kind_index("c", 1, &wrong_birth).is_none());
+    assert!(store.read_kind_index("c", 1, &cold).is_none());
+
+    let more = b"{\"seq\":2,\"at\":20,\"dir\":\"mux\",\"kind\":\"dequeued\",\"msg\":{}}\n";
+    let grown = Stamp { id: after_reboot.id, len: 1024 };
+    assert!(
+        store
+            .append_kind_index(
+                "c",
+                1,
+                &grown,
+                1024,
+                true,
+                (copied.lines.len() as u64, copied.hash),
+                more,
+            )
+            .unwrap()
+            .is_some(),
+        "append_kind_index must extend an index written before a st_dev shift"
+    );
+    let updated = store.read_kind_index("c", 1, &grown).expect("appended copy reads");
+    assert_eq!(updated.len, 1024);
+    assert_eq!(updated.lines, [line.as_slice(), more.as_slice()].concat());
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -14,37 +14,55 @@ pub struct Entry {
 /// Lower is hotter.
 pub fn heat(e: &Entry) -> u32 {
     let p = e.path.as_str();
-    let name = p.rsplit('/').next().unwrap_or(p);
-    let depth = p.matches('/').count() as u32;
+    let bytes = p.as_bytes();
+    let mut depth = 0u32;
+    let mut seg_start = 0usize;
+    let mut cold_dir = false;
+    let mut prev_is_dot_git = false;
+
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'/' {
+            depth += 1;
+            if !cold_dir {
+                let seg = bytes.get(seg_start..i).unwrap_or_default();
+                if matches!(
+                    seg,
+                    b"node_modules"
+                        | b"target"
+                        | b"dist"
+                        | b"build"
+                        | b"vendor"
+                        | b".next"
+                        | b"DerivedData"
+                ) || (prev_is_dot_git && seg == b"objects")
+                {
+                    cold_dir = true;
+                }
+                prev_is_dot_git = seg == b".git";
+            }
+            seg_start = i + 1;
+        }
+    }
+
+    let name = p.get(seg_start..).unwrap_or(p);
     // What an agent opens on its first turn: the instructions, the manifests, the readme.
-    const FIRST: &[&str] = &[
-        "AGENTS.md",
-        "CLAUDE.md",
-        "README.md",
-        "package.json",
-        "Cargo.toml",
-        "pyproject.toml",
-        "go.mod",
-        "Makefile",
-        "tsconfig.json",
-        ".gitignore",
-        "Package.swift",
-    ];
-    if FIRST.contains(&name) {
+    if matches!(
+        name,
+        "AGENTS.md"
+            | "CLAUDE.md"
+            | "README.md"
+            | "package.json"
+            | "Cargo.toml"
+            | "pyproject.toml"
+            | "go.mod"
+            | "Makefile"
+            | "tsconfig.json"
+            | ".gitignore"
+            | "Package.swift"
+    ) {
         return depth.min(3);
     }
-    let cold_dir = [
-        "node_modules/",
-        "target/",
-        "dist/",
-        "build/",
-        ".git/objects/",
-        "vendor/",
-        ".next/",
-        "DerivedData/",
-    ]
-    .iter()
-    .any(|d| p.starts_with(d) || p.contains(&format!("/{d}")));
+
     let mut h = 10 + depth * 2;
     if cold_dir {
         h += 1000;
@@ -60,7 +78,37 @@ pub fn heat(e: &Entry) -> u32 {
 
 /// `entries` sorted hottest first, path as the tie-break so the order is stable.
 pub fn fill_order(entries: &mut [Entry]) {
-    entries.sort_by(|a, b| heat(a).cmp(&heat(b)).then_with(|| a.path.cmp(&b.path)));
+    if entries.len() <= 1 {
+        return;
+    }
+    let mut order: Vec<(u32, usize)> =
+        entries.iter().enumerate().map(|(i, e)| (heat(e), i)).collect();
+    order.sort_unstable_by(|(ha, ia), (hb, ib)| {
+        ha.cmp(hb)
+            .then_with(|| {
+                let pa = entries.get(*ia).map_or("", |e| e.path.as_str());
+                let pb = entries.get(*ib).map_or("", |e| e.path.as_str());
+                pa.cmp(pb)
+            })
+            .then_with(|| ia.cmp(ib))
+    });
+    // Apply the target permutation in place via O(n) cycle chasing without cloning `Entry`.
+    for i in 0..order.len() {
+        let mut cur = i;
+        while let Some(&(_, next)) = order.get(cur) {
+            if next == cur {
+                break;
+            }
+            if let Some(slot) = order.get_mut(cur) {
+                slot.1 = cur;
+            }
+            if next == i {
+                break;
+            }
+            entries.swap(cur, next);
+            cur = next;
+        }
+    }
 }
 
 #[cfg(test)]

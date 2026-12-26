@@ -28,7 +28,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/store/**",
   "cmux-tui/crates/acpmux/tests/transfer_cli.rs",
   "cmux-tui/crates/acpmux/tests/transfer_cli/**",
-  "cmux-tui/crates/acpmux/tests/support/daemon_env.rs",
+  "cmux-tui/crates/acpmux/tests/support/**",
   "cmux-tui/crates/acpmux/tests/fake_agent.py",
   "cmux-tui/Cargo.lock",
   "cmux-tui/rust-toolchain.toml",
@@ -38,7 +38,7 @@ inputs = [
   "scripts/ci/cargo-giant-lock.sh",
   "scripts/ci/cmux-tui-test-target.sh",
 ]
-ignore = ["**/*.md"]
+# acpmux compiles SKILL.md and docs/*.md via include_str!, so **/*.md must not be ignored wholesale (Wave 16 false-hit closure).
 run = '''
 set -euo pipefail
 root="$PWD"

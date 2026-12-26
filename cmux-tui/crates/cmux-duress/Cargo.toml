@@ -37,7 +37,6 @@ hex.workspace = true
 # replay: a frame's own CPU time (CLOCK_THREAD_CPUTIME_ID) for `dropped_frames`.
 libc.workspace = true
 
-[dev-dependencies]
-# examples/duress_paths.rs: the generated load through the phone's Rust paths.
-cmux-agent-cli-render = { path = "../cmux-agent-cli-render" }
-ghostty-vt.workspace = true
+[[example]]
+name = "duress_paths"
+required-features = ["paths"]

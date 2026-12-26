@@ -223,15 +223,16 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
     let directory = tempfile::tempdir().unwrap();
     let auth = AuthDatabase::load_or_create(directory.path(), "relay-pausing", true).unwrap();
     let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config =
+        RelayDaemonConfig { slot: "pings-once-slot".into(), ..test_daemon_config(address) };
     let credentials = RelayCredentialSource::callback(|| async {
         Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
     });
     let _registration =
-        register_relay_daemon_with_credentials(daemon, test_daemon_config(address), credentials)
-            .await
-            .unwrap();
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
 
-    assert!(announce_registrations_pausing(Duration::from_secs(2)).await >= 1);
+    let own = |slot: &str| slot == "pings-once-slot";
+    assert_eq!(registration_loop::announce_pausing_where(Duration::from_secs(2), own).await, 1);
     // Young heartbeats may come before it; the pausing Ping is answered, then nothing.
     loop {
         let pausing = tokio::time::timeout(Duration::from_secs(1), heard.recv())
@@ -307,20 +308,21 @@ async fn a_registration_told_its_vm_pauses_closes_its_standbys() {
     let auth =
         AuthDatabase::load_or_create(directory.path(), "relay-standby-pausing", true).unwrap();
     let (daemon, _clients) = RemoteDaemon::new(auth, SessionLimits::default());
+    let config =
+        RelayDaemonConfig { slot: "closes-standbys-slot".into(), ..test_daemon_config(address) };
     let credentials = RelayCredentialSource::callback(|| async {
         Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
     });
     let registration =
-        register_relay_daemon_with_credentials(daemon, test_daemon_config(address), credentials)
-            .await
-            .unwrap();
+        register_relay_daemon_with_credentials(daemon, config, credentials).await.unwrap();
 
     tokio::time::timeout(Duration::from_secs(5), ready_rx)
         .await
         .expect("all Standby sockets registered")
         .unwrap();
 
-    assert!(announce_registrations_pausing(Duration::from_secs(2)).await >= 1);
+    let own = |slot: &str| slot == "closes-standbys-slot";
+    assert_eq!(registration_loop::announce_pausing_where(Duration::from_secs(2), own).await, 1);
     for _ in 0..standby::STANDBY_SOCKETS {
         tokio::time::timeout(Duration::from_secs(2), closed_rx.recv())
             .await

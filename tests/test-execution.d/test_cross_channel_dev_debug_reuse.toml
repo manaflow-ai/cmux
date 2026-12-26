@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_cross_channel_dev_debug_reuse.py"
+lane = "manual"
+reason = "Guards cross-channel Dev/Debug/PR/Nightly/RC build-flag and cache-key reuse (shared helper caches, SwiftPM artifact-store seeding, xcodebuild_env scrubbing, unified Release/Debug CAS, and Rust incremental/cache-key unification); run via cmux-ci test after editing build or cache scripts."

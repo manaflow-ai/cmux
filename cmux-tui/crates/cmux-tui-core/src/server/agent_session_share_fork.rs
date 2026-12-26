@@ -270,7 +270,7 @@ pub(super) fn bundle(
         }
         body.set("repo", out);
     }
-    let size = serde_json::to_vec(&body).map_or(usize::MAX, |bytes| bytes.len());
+    let size = crate::json_bytes::json_bytes(&body);
     if size > MAX_BUNDLE {
         return Err("share.too_large");
     }

@@ -98,6 +98,14 @@ final class GestureCanvas: NSView, NSMenuDelegate {
         let menu = NSMenu(title: "Canvas")
         menu.addItem(withTitle: "Reset", action: #selector(reset), keyEquivalent: "").target = self
         menu.delegate = self
+        return Self.systemFree(menu)
+    }
+
+    /// `menu` with none of AppKit's own rows (Services, Writing Tools, the "Ask Siri" field): the app's
+    /// `NSMenu.withoutSystemItems(_:)` (CmuxNextDesign), which this sample does not link.
+    private static func systemFree(_ menu: NSMenu) -> NSMenu {
+        menu.allowsContextMenuPlugIns = false
+        if #available(macOS 15.2, *) { menu.automaticallyInsertsWritingToolsItems = false }
         return menu
     }
 

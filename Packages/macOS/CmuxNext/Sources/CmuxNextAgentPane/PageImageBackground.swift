@@ -56,11 +56,13 @@ enum PageImageBackground {
 
     /// `image` drawn over `color` when `color` is opaque (the page's clear pixels take it); `image` itself, clear
     /// pixels kept, when it is not (the window's backdrop shows through, as it does through the live page).
+    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     @MainActor
     static func flattened(_ image: CGImage, over color: ThemeRGB) -> CGImage {
         guard isOpaque(color), image.width > 0, image.height > 0,
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.sRGBColorSpace,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         context.setFillColor(color.cgColor)
@@ -75,7 +77,7 @@ enum PageImageBackground {
     nonisolated static func laid(_ page: CGImage, over background: CGImage) -> CGImage {
         guard page.width > 0, page.height > 0,
               let context = CGContext(data: nil, width: page.width, height: page.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.sRGBColorSpace,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return page }
         let bounds = CGRect(x: 0, y: 0, width: page.width, height: page.height)
         context.interpolationQuality = .high
@@ -99,7 +101,7 @@ enum PageImageBackground {
         let alpha: CGImageAlphaInfo = opaque || !image.keepsClearPixels ? .noneSkipLast : .premultipliedLast
         guard image.width > 0, image.height > 0,
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      space: Self.sRGBColorSpace,
                                       bitmapInfo: alpha.rawValue) else { return (image, onMain) }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         if opaque {

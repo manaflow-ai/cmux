@@ -1,5 +1,5 @@
 import CmuxNextActions
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Foundation
 
 /// Share with Guest's and Invite People's refusals and notices (Resources/AgentShare.xcstrings).
@@ -90,12 +90,16 @@ enum AgentShareStrings {
     }
 
     /// How long the link lasts and how many times it works, in the sheet's words.
-    static func consentTerms(ttlSecs: UInt64, uses: UInt32) -> String {
+    private static let ttlFormatter: DateComponentsFormatter = {
         let formatter = DateComponentsFormatter()
         formatter.unitsStyle = .full
         formatter.allowedUnits = [.day, .hour, .minute]
         formatter.maximumUnitCount = 2
-        let lasts = formatter.string(from: TimeInterval(ttlSecs)) ?? "\(ttlSecs)s"
+        return formatter
+    }()
+
+    static func consentTerms(ttlSecs: UInt64, uses: UInt32) -> String {
+        let lasts = ttlFormatter.string(from: TimeInterval(ttlSecs)) ?? "\(ttlSecs)s"
         if uses == 1 {
             return String(format: String(localized: "agentShare.consent.termsOnce", defaultValue: "The link lasts %@ and works once.", table: "AgentShare", bundle: .localizedModule), lasts)
         }

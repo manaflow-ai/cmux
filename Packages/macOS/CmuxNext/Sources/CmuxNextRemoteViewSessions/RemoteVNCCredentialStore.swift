@@ -30,7 +30,7 @@ nonisolated struct RemoteVNCCredentialStore {
               let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let mode = attributes[.posixPermissions] as? Int, mode & 0o077 == 0,
               let data = FileManager.default.contents(atPath: path),
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
+              let stored = try? JSONCoders.decode(Stored.self, from: data) else { return nil }
         return VNCCredentials(username: stored.username, password: stored.password)
     }
 
@@ -42,12 +42,12 @@ nonisolated struct RemoteVNCCredentialStore {
         // No UI: the service is shared by every development build, so another build's item is
         // refused (and the sign-in asked for again), never prompted for.
         guard loginKeychain.withoutUI({ SecItemCopyMatching(query as CFDictionary, &result) }) == errSecSuccess, let data = result as? Data,
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
+              let stored = try? JSONCoders.decode(Stored.self, from: data) else { return nil }
         return VNCCredentials(username: stored.username, password: stored.password)
     }
 
     func save(_ credentials: VNCCredentials, for endpoint: VNCEndpoint) {
-        guard let data = try? JSONEncoder().encode(Stored(username: credentials.username, password: credentials.password)) else { return }
+        guard let data = try? JSONCoders.encode(Stored(username: credentials.username, password: credentials.password)) else { return }
         let query = baseQuery(endpoint)
         let update = [kSecValueData as String: data]
         // No UI: a refused update is not errSecItemNotFound, so it never adds a second item.

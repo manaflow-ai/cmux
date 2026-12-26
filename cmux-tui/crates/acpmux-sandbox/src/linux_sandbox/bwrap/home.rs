@@ -165,6 +165,25 @@ pub(super) fn denied_paths(
     Ok((snapshot.inside, snapshot.outside))
 }
 
+/// [`HIDDEN_BY_NAME_START`] of `home`, by the name given and the one it resolves to.
+fn hidden_by_name_start(home: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut files = BTreeSet::new();
+    for file in HIDDEN_BY_NAME_START.iter().map(|p| home.join(p)) {
+        files.insert(resolve_missing(&file)?);
+        files.insert(file);
+    }
+    Ok(files)
+}
+
+/// Whether `child` lies beside one of `files` and its name starts with that file's.
+fn starts_like(files: &BTreeSet<PathBuf>, child: &Path) -> bool {
+    let Some(child_name) = child.file_name() else { return false };
+    files.iter().any(|file| {
+        file.parent() == child.parent()
+            && file.file_name().is_some_and(|n| child_name.as_bytes().starts_with(n.as_bytes()))
+    })
+}
+
 /// Rebuild denied ancestors; new host entries remain invisible (stricter than Seatbelt).
 pub(super) fn home_view(home: &Path, denied: &BTreeSet<PathBuf>) -> Result<BwrapPlan, String> {
     home_view_pinned(home, denied, None)
@@ -235,6 +254,7 @@ fn rebuild_at(
         denied_owned.insert(resolve_missing(&path)?);
     }
     let denied = &denied_owned;
+    let by_name_start = hidden_by_name_start(home)?;
     let mut dirs = BTreeSet::from([home.to_owned()]);
     // Include every denied name: an ancestor is rebuilt even when another
     // denial makes its leaf redundant, so Linux additions (including Claude's
@@ -290,7 +310,7 @@ fn rebuild_at(
             ));
         }
         for (child, meta) in children {
-            if denied.iter().any(|d| child.starts_with(d)) {
+            if denied.iter().any(|d| child.starts_with(d)) || starts_like(&by_name_start, &child) {
                 continue;
             }
             let name = child.file_name().ok_or("HOME child has no filename")?;

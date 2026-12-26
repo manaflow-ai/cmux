@@ -1,3 +1,4 @@
+import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { useEscapingList } from "../../ui/popupHost";
 import { Listbox } from "../../ui/Listbox";
@@ -80,19 +81,19 @@ export function SlashMenu({
       }
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
     const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
-    if (row) observer.observe(row);
-    return () => observer.disconnect();
+    return observeElementsResize([node, row], measure);
   }, [virtual, matches.length]);
+
+  // Leaving virtual mode clears any prior scroll offset so re-entering it starts fresh.
+  if (!virtual && scrollTop !== 0) setScrollTop(0);
 
   useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
     if (virtual) {
       if (Math.abs(node.scrollTop - view.scrollTop) > 0.5) node.scrollTop = view.scrollTop;
+      setScrollTop((prev) => (Math.abs(prev - view.scrollTop) > 0.5 ? view.scrollTop : prev));
       return;
     }
   }, [virtual, view.scrollTop]);

@@ -563,7 +563,7 @@ impl Hub {
                     cfg.profile(&parent_meta.harness)
                         .is_some_and(|p| super::policy_mode::is_opencode(&parent_meta, p))
                 },
-                offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref()),
+                offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_deref()),
                 cwd == parent_meta.cwd,
             );
         // The chat's input, held from the cut until the fork's agent asks for the fork.
@@ -703,7 +703,7 @@ impl Hub {
             // The fork happens when the new session's process starts with
             // --resume <parent> --fork-session; no agent call now.
             Made::ClaudeResume
-        } else if !offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref())
+        } else if !offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_deref())
             || !self.offers_fork_once_started(session).await?
         {
             // An agent that does not offer session/fork (pi, Kimi, DeepSeek) is not asked: the
@@ -739,7 +739,7 @@ impl Hub {
                 &id,
                 all,
                 crate::agent_tools::takes_http(
-                    session.read_meta(|m| m.agent_capabilities.clone()).as_ref(),
+                    session.read_meta(|m| m.agent_capabilities.clone()).as_deref(),
                 ),
                 std::path::Path::new(&cwd),
                 codex,
@@ -961,7 +961,7 @@ impl Hub {
             opened_for_person: false,
             // A new chat: never its parent's native session ids (parent_id reaches its history).
             previous_agent_session_ids: Vec::new(),
-            retired_agent_session_ids: Vec::new(),
+            retired_agent_session_ids: std::collections::VecDeque::new(),
             // The id was produced by this fork's actual harness, not by the parent's creation
             // family (which can be stale after a profile switch).
             agent_session_family: new_sid
@@ -1003,11 +1003,11 @@ impl Hub {
             modes: parent_meta
                 .modes
                 .clone()
-                .or_else(|| res.get("modes").cloned().filter(|v| !v.is_null())),
+                .or_else(|| res.get("modes").cloned().filter(|v| !v.is_null()).map(Into::into)),
             config_options: parent_meta.config_options.clone().or_else(|| {
                 res.get("configOptions").cloned().filter(|v| !v.is_null()).map(Into::into)
             }),
-            models: super::fork_model::fork_models(parent_meta.models.as_ref(), res.get("models")),
+            models: super::fork_model::for_fork(&parent_meta, res.get("models")),
             permission_policy: parent_meta.permission_policy.clone(),
             policy_source: parent_meta.policy_source.clone(),
             title,
@@ -1110,7 +1110,7 @@ impl Hub {
             totals: None,
             pull_requests: vec![],
             pull_request_times: Default::default(),
-            closed_pull_requests: vec![],
+            closed_pull_requests: std::collections::VecDeque::new(),
             touched_files: vec![],
             taint: Default::default(),
             harness_cost_usd: if matches!(made, Made::ClaudeResume) {
@@ -1603,7 +1603,7 @@ impl Hub {
             let modes: Vec<Value> =
                 crate::claude_stdio::MODES.iter().map(|(id, ..)| json!({"id": id})).collect();
             fork.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner).modes =
-                Some(json!({"availableModes": modes}));
+                Some(json!({"availableModes": modes}).into());
             let mode = if let Some(mode) = requested_mode {
                 super::fork_subagent::check_mode(&fork.meta(), mode)?;
                 Some(mode.to_owned())
@@ -1614,7 +1614,7 @@ impl Hub {
             };
             if let Some(mode) = mode {
                 let mut meta = fork.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                meta.modes.get_or_insert_with(|| json!({}))["currentModeId"] = json!(mode);
+                meta.modes.get_or_insert_with(|| json!({}).into())["currentModeId"] = json!(mode);
             }
         }
         // The chat's effort, where the new harness has that level: Claude Code takes it at spawn,
@@ -1817,7 +1817,7 @@ impl Hub {
         }
         self.touch(session);
         self.child_for(session).await?;
-        Ok(offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref()))
+        Ok(offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_deref()))
     }
 }
 

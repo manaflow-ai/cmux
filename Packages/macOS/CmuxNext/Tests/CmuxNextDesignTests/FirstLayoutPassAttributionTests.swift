@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// startup-under-100ms: the launch's first window layout pass (about 100 ms of a 120-workspace relaunch, nothing marked
 /// inside it) is timed by view class, each class's own `layout()` time with its subviews' taken out, plus the rest of
 /// the pass, and handed once to `LayoutPassGuard.onFirstPass` (the launch-times row's `binders`, `layout.*`).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .closesItsWindows)
 struct FirstLayoutPassAttributionTests {
     final class SlowParent: NSView {
         override func layout() {

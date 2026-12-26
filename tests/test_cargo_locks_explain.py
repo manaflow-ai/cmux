@@ -610,8 +610,6 @@ PASSES_THROUGH = {
         "set -e stops at cargo; ::error judges its output",
     ".github/workflows/cmux-mobile-ffi.yml#apple/Build static libraries":
         "set -e stops at cargo; ::error judges the library",
-    ".github/workflows/cmux-tui-spec.yml#clippy/Cloud host identity tests":
-        "bash -e and pipefail stop at cargo; ::error judges its output",
     ".github/workflows/cmux-tui-testbox-warmup.yml#cmux-tui-rust/Record runner, toolchain, and Ghostty identity":
         "set -e stops at cargo metadata; ::error is about the runner",
     ".github/workflows/cmux-tui.yml#cdp-browser-smoke/Run configured Chrome CDP smoke":
@@ -624,6 +622,7 @@ PASSES_THROUGH = {
     "scripts/ci/cmux-next-steps/swift-test-fleet-step.sh": "step() streams cargo; ::error gives its exit code",
     "scripts/ci/cmux-tui-test-target.sh": "cargo streams to the log; ::error is about runner disk",
     "scripts/ci/cmux_tui_lib_changed_tests.py": "cargo's output is printed before each ::error",
+    OVERLAY + "cmux_tui_unit_checks.py": "cargo's errors stream to the log; ::error gives its exit code",
     "scripts/ci/head_compile.py": "each check's output goes to the log; FAIL is a verdict name",
     "scripts/ci/nightly_pr_build.py": "cargo streams to the log; ::error gives its exit code",
     "scripts/cmux-next/base-autofix-push.sh": "set -e stops at cargo test; ::error lines are git's",
@@ -638,8 +637,6 @@ PASSES_THROUGH = {
         "set -e stops at cargo; ::error judges the built binary",
     ".github/workflows/cmux-tui-spec.yml#acpmux-tests/v2 row 8 gates: 20 live chats against 500, 30 peers (timed)":
         "the step greps cargo's error lines into the log first",
-    ".github/workflows/cmux-tui-spec.yml#clippy/visible-only frame work contracts":
-        "cargo is teed into the log before ::error",
     ".github/workflows/cmux-tui-spec.yml#acpmux-tests/cargo test -p acpmux --lib --test hub_integration":
         "run_all tees cargo into the log; ::error names an out-of-time run",
     "scripts/cmux-next/tests/cmux-tui-package-selectors.test.sh":

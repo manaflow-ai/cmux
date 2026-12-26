@@ -31,7 +31,7 @@ struct HomeSidebarNeutralSelectionTests {
         #expect(Self.same(controller.palette.selectionInactive, grey), "the inactive selection is not the system grey")
     }
 
-    /// The compact list (avatars only) selects as a row does: the rounded selection across the row.
+    /// The compact list (avatars only) selects a pinned tile as it does a row: the rounded slab behind the avatar.
     @Test func theCompactSelectionIsTheRows() throws {
         let list = CmuxSidebarView(frame: NSRect(x: 0, y: 0, width: 100, height: 600))
         list.neutralSelection = true
@@ -46,10 +46,14 @@ struct HomeSidebarNeutralSelectionTests {
         list.select("a")
         let tile = try #require(list.controller.tileLayers.first { $0.conversationID == "a" })
         #expect(!tile.selection.isHidden)
-        // Messages' narrow list: the row's rounded selection across the row, behind the avatar.
+        // Messages' narrow list: a rounded selection as tall as the row, hugging the avatar and scaled with the strip,
+        // never a bar across it (#53545).
+        let metrics = list.controller.metrics
         let slab = tile.selection.frame
-        #expect(slab == tile.bounds)
-        #expect(tile.selection.cornerRadius == SidebarMetrics.selectionRadius)
+        #expect(slab.width == metrics.compactSelectionWidth, "the selection is \(slab.width) pt wide")
+        #expect(slab.minY == 0 && slab.height == tile.bounds.height, "the selection \(slab) is not as tall as the row \(tile.bounds)")
+        #expect(abs(slab.midX - tile.avatar.frame.midX) <= 1, "the selection \(slab) is not centred on the avatar \(tile.avatar.frame)")
+        #expect(tile.selection.cornerRadius == metrics.compactSelectionRadius)
         #expect(slab.contains(CGPoint(x: tile.avatar.frame.midX, y: tile.avatar.frame.midY)), "the selection is not behind the avatar")
     }
 

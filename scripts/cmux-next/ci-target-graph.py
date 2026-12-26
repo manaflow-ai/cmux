@@ -234,10 +234,22 @@ def literal_reads(source_dir: Path) -> list[str]:
     fixed_bases = (str(ROOT), str(PACKAGE), source_dir_str)
     exists_cache: dict[tuple[str, str], str | None] = {}
     swift_files: list[str] = []
-    for dirpath, _, filenames in os.walk(source_dir_str):
-        for fname in filenames:
-            if fname.endswith(".swift"):
-                swift_files.append(os.path.join(dirpath, fname))
+    stack = [source_dir_str]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif name.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                            swift_files.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     swift_files.sort()
     for source_str in swift_files:
         with open(source_str, "rb") as handle:

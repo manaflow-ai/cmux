@@ -19,9 +19,11 @@ baseline then (it never raises a count).
 
 Usage: check-menu-actions.py [--update] [ROOT]
 """
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 BASELINE = "scripts/cmux-next/check-menu-actions-baseline.txt"
@@ -37,22 +39,101 @@ EXEMPT = (
 ROW = re.compile(r"(NSMenuItem\s*\(|addItem\s*\(\s*withTitle\s*:)[^;{}]*?action\s*:\s*#selector", re.S)
 
 
-def counts(root):
-    found = {}
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _collect_swift(root):
     base = os.path.join(root, SOURCES)
-    for directory, _, files in os.walk(base):
-        for name in files:
-            if not name.endswith(".swift"):
+    if not os.path.isdir(base):
+        return []
+    sep = os.sep
+    root_prefix = root.rstrip(sep) + sep
+    prefix_len = len(root_prefix)
+    exempt_dirs = tuple(os.path.join(root, prefix.rstrip("/")) + sep for prefix in EXEMPT)
+    items = []
+    stack = [base]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
                 continue
-            path = os.path.join(directory, name)
-            rel = os.path.relpath(path, root)
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link and not (entry.path + sep).startswith(exempt_dirs):
+                    stack.append(entry.path)
+                continue
+            if not entry.name.endswith(".swift"):
+                continue
+            path = entry.path
+            rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
             if rel.startswith(EXEMPT):
                 continue
-            with open(path, encoding="utf-8") as handle:
-                n = len(ROW.findall(handle.read()))
-            if n:
-                found[rel] = n
-    return found
+            items.append((rel, path))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def _scan_batch(items):
+    row_re = ROW
+    out = []
+    for rel, path in items:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"#selector" not in raw or (b"NSMenuItem" not in raw and b"addItem" not in raw):
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        n = len(row_re.findall(text))
+        if n:
+            out.append((rel, n))
+    return out
+
+
+def counts(root):
+    items = _collect_swift(root)
+    workers = min(_usable_cpus(), 8)
+    if (
+        len(items) >= 256
+        and workers >= 2
+        and sys.platform != "win32"
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_batch", None) is _scan_batch
+    ):
+        chunk_size = max(64, (len(items) + workers * 4 - 1) // (workers * 4))
+        chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+        except (OSError, ValueError):
+            pairs = _scan_batch(items)
+        else:
+            try:
+                parts = pool.map(_scan_batch, chunks)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            pairs = [pair for part in parts for pair in part]
+    else:
+        pairs = _scan_batch(items)
+    return dict(pairs)
 
 
 def read_baseline(root):

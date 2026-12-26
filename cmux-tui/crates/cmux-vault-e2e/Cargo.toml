@@ -33,4 +33,4 @@ rand_core = { version = "0.9", default-features = false, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }
-zeroize.workspace = true
+zeroize = { version = "1", default-features = false, features = ["alloc"] }

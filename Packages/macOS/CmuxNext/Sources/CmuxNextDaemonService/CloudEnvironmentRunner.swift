@@ -1,4 +1,5 @@
 public import CmuxNextAgentPane
+import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 
@@ -19,7 +20,7 @@ extension AgentPaneCloudEnvironmentRequest {
                 CloudEnvironmentRequest(action: action, params: params,
                                         platformOrigin: platform.absoluteString, accessToken: try await accessToken()),
                 timeout: .seconds(30))
-            return AgentPaneReply.success(try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: [.fragmentsAllowed]))
+            return AgentPaneReply.success(try JSONSerialization.jsonObject(with: JSONCoders.encode(value), options: [.fragmentsAllowed]))
         } catch DaemonError.command(_, let message, let code, _, _) {
             return AgentPaneReply.failure(code: code ?? "cloud_environment.failed", message: message)
         } catch {

@@ -47,6 +47,7 @@ pub enum Event {
         took: Duration,
     },
     /// Both changed it and the edits overlap (or it is binary): the Mac's copy is kept at `copy`.
+    /// Or two saves met a write of the same path on one side: the first of them is kept there.
     Conflict {
         path: String,
         copy: String,
@@ -395,12 +396,13 @@ impl Leader {
     ) -> anyhow::Result<()> {
         let started = Instant::now();
         let paths = std::mem::take(dirty);
-        let mut decisions: BTreeMap<String, Decision<Hash>> = BTreeMap::new();
+        let mut decisions: BTreeMap<String, Due> = BTreeMap::new();
         for p in paths {
-            let d =
-                three_tree::decide(self.synced.get(&p), self.replica.get(&p), self.remote.get(&p));
-            if d != Decision::Nothing {
-                decisions.insert(p, d);
+            let local = self.replica.get(&p).cloned();
+            let remote = self.remote.get(&p).cloned();
+            let decision = three_tree::decide(self.synced.get(&p), local.as_ref(), remote.as_ref());
+            if decision != Decision::Nothing {
+                decisions.insert(p, Due { decision, local, remote });
             }
         }
         if decisions.is_empty() {
@@ -410,9 +412,9 @@ impl Leader {
         // One fetch for every remote byte the round needs.
         let want: Vec<String> = decisions
             .iter()
-            .filter(|(_, d)| {
+            .filter(|(_, due)| {
                 matches!(
-                    d,
+                    due.decision,
                     Decision::Apply(Some(_))
                         | Decision::Conflict(
                             Conflict::Content { .. } | Conflict::LocalDeleted { .. }
@@ -433,27 +435,26 @@ impl Leader {
             for (Item { path, hash, .. }, bytes) in
                 items.into_iter().zip(proto::split_body(&body, lens)?)
             {
-                if hash.as_ref() == self.remote.get(&path) {
-                    fetched.insert(path, bytes.to_vec());
+                if decisions.get(&path).is_some_and(|due| due.remote == hash) {
+                    fetched.insert(path.clone(), bytes.to_vec());
                 } else {
-                    // The VM moved on since its report: decide again with what it holds now.
-                    match hash {
-                        Some(h) => self.remote.insert(path.clone(), h),
-                        None => self.remote.remove(&path),
-                    };
+                    // The VM moved on since the decision: decide again with what it holds now.
                     dirty.insert(path.clone());
                     decisions.remove(&path);
                 }
+                match hash {
+                    Some(h) => self.remote.insert(path, h),
+                    None => self.remote.remove(&path),
+                };
             }
         }
 
         let mut plan = Plan::default();
         let mut to_local = 0usize;
         let mut merged = 0usize;
-        for (p, d) in &decisions {
-            let l = self.replica.get(p).cloned();
-            let r = self.remote.get(p).cloned();
-            match d {
+        for (p, due) in &decisions {
+            let (l, r) = (due.local.clone(), due.remote.clone());
+            match &due.decision {
                 Decision::Nothing => {}
                 Decision::RecordSynced(h) => plan.synced(p, h.clone(), &[]),
                 Decision::Push(Some(h)) => {
@@ -469,6 +470,7 @@ impl Leader {
                     );
                     plan.synced(p, Some(h.clone()), &[op]);
                     plan.base(h, bytes);
+                    plan.conflicts.extend(self.copy_of(p));
                 }
                 Decision::Push(None) => {
                     let Some(r) = r else { continue };
@@ -483,6 +485,7 @@ impl Leader {
                     to_local += 1;
                     plan.synced(p, Some(h.clone()), &[]);
                     plan.base(h, bytes);
+                    plan.conflicts.extend(self.copy_of(p));
                 }
                 Decision::Apply(None) => {
                     let Some(l) = l else { continue };
@@ -547,6 +550,13 @@ impl Leader {
                     // the VM's version takes the path on the Mac.
                     let copy = self.conflict_name(p, &decisions, &plan);
                     if !self.local_write(&copy, None, local, &lbytes, dirty) {
+                        // Someone made a file of that name meanwhile: the next round takes the next
+                        // name. A write that failed outright waits, as `refused` has it.
+                        if self.failed.contains(&copy) {
+                            self.failed.insert(p.clone());
+                        } else {
+                            dirty.insert(p.clone());
+                        }
                         continue;
                     }
                     let aside = plan.remote(
@@ -570,7 +580,7 @@ impl Leader {
         }
 
         // The VM's writes, in batches under the frame size.
-        let mut outcomes: Vec<Outcome> = Vec::with_capacity(plan.ops.len());
+        let mut ok: Vec<bool> = Vec::with_capacity(plan.ops.len());
         let mut pending = plan.ops.iter().zip(&plan.bodies).peekable();
         while pending.peek().is_some() {
             let mut ops: Vec<WireOp> = vec![];
@@ -591,41 +601,13 @@ impl Leader {
             if got.len() != sent {
                 anyhow::bail!("apply answered {} outcomes for {sent} ops", got.len());
             }
-            outcomes.extend(got);
-        }
-        let mut to_remote = 0usize;
-        let mut ok = vec![true; plan.ops.len()];
-        for (i, (op, outcome)) in plan.ops.iter().zip(&outcomes).enumerate() {
-            let path = match op {
-                WireOp::Write { path, .. } | WireOp::Delete { path, .. } => path.clone(),
-            };
-            match outcome {
-                Outcome::Done => {
-                    to_remote += 1;
-                    match op {
-                        WireOp::Write { hash, .. } => self.remote.insert(path, hash.clone()),
-                        WireOp::Delete { .. } => self.remote.remove(&path),
-                    };
-                }
-                Outcome::Changed(now) => {
-                    if let Some(landed) = ok.get_mut(i) {
-                        *landed = false;
-                    }
-                    match now {
-                        Some(h) => self.remote.insert(path.clone(), h.clone()),
-                        None => self.remote.remove(&path),
-                    };
-                    dirty.insert(path);
-                }
-                Outcome::Failed(why) => {
-                    if let Some(landed) = ok.get_mut(i) {
-                        *landed = false;
-                    }
-                    self.alert(format!("VM write failed for {path}: {why}"));
-                    self.failed.insert(path);
-                }
+            // Taken in before the next batch goes out: while that one is waited for, the VM may
+            // already report a save made after this one, and the newer state has to stand.
+            for (op, outcome) in plan.ops.iter().skip(ok.len()).zip(got) {
+                ok.push(self.applied(op, outcome, dirty));
             }
         }
+        let to_remote = ok.iter().filter(|landed| **landed).count();
 
         // Synced moves only where every write for the path landed.
         let mut changes: Vec<(String, Option<Hash>)> = vec![];
@@ -658,6 +640,31 @@ impl Leader {
         let _ =
             self.events.send(Event::Round { to_remote, to_local, merged, took: started.elapsed() });
         Ok(())
+    }
+
+    /// Takes in the VM's answer to one write; whether it landed.
+    fn applied(&mut self, op: &WireOp, outcome: Outcome, dirty: &mut BTreeSet<String>) -> bool {
+        let (path, landed) = match op {
+            WireOp::Write { path, hash, .. } => (path.clone(), Some(hash.clone())),
+            WireOp::Delete { path, .. } => (path.clone(), None),
+        };
+        let (now, done) = match outcome {
+            Outcome::Done => (landed, true),
+            Outcome::Changed(now) => {
+                dirty.insert(path.clone());
+                (now, false)
+            }
+            Outcome::Failed(why) => {
+                self.alert(format!("VM write failed for {path}: {why}"));
+                self.failed.insert(path);
+                return false;
+            }
+        };
+        match now {
+            Some(h) => self.remote.insert(path, h),
+            None => self.remote.remove(&path),
+        };
+        done
     }
 
     /// The Mac's bytes at `p` if it still holds `h`; else the path goes back to dirty.
@@ -723,12 +730,17 @@ impl Leader {
         diffy::merge(b, l, r).ok().map(String::into_bytes)
     }
 
-    fn conflict_name(
-        &self,
-        p: &str,
-        decisions: &BTreeMap<String, Decision<Hash>>,
-        plan: &Plan,
-    ) -> String {
+    /// The synced path that `p`, a file neither side had, is a conflict copy of, with `p`: a
+    /// replica that had to keep a save beside its path leaves such a file (`replica::put`).
+    fn copy_of(&self, p: &str) -> Option<(String, String)> {
+        let (path, number) = p.rsplit_once(CONFLICT_SUFFIX)?;
+        let ours = number.is_empty()
+            || (number.starts_with('-') && number.bytes().all(|b| b == b'-' || b.is_ascii_digit()));
+        let new = ours && !self.synced.contains_key(p) && self.synced.contains_key(path);
+        new.then(|| (path.to_owned(), p.to_owned()))
+    }
+
+    fn conflict_name(&self, p: &str, decisions: &BTreeMap<String, Due>, plan: &Plan) -> String {
         let taken = |n: &str| {
             self.replica.get(n).is_some()
                 || self.remote.contains_key(n)
@@ -742,6 +754,15 @@ impl Leader {
         }
         (2u64..).map(|n| format!("{first}-{n}")).find(|n| !taken(n)).unwrap_or(first)
     }
+}
+
+/// What a round does with a path, and the two states it was decided on. A write expects exactly
+/// these: the VM's reports go on arriving while the round fetches, and a state from one of them
+/// would let the write go over a save the decision never saw.
+struct Due {
+    decision: Decision<Hash>,
+    local: Option<Hash>,
+    remote: Option<Hash>,
 }
 
 #[derive(Default)]

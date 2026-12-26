@@ -56,7 +56,7 @@ impl Hub {
         let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
-            meta.models.as_ref(),
+            meta.models.as_deref(),
             fingerprint,
             now,
         );
@@ -809,7 +809,7 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed = self.probe_failures_to_reprobe();
+        let failed = self.probe_reprobe_ages();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.acp_ages
             .lock()

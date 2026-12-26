@@ -116,16 +116,40 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
         base = os.path.join(root, top)
         if not os.path.isdir(base):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.lower().endswith("playground"))
-            for name in sorted(filenames):
-                if not name.endswith(suffixes) or name.endswith(".d.ts") or SKIP_FILE.search(name):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
-                if rel in ROUTE_FILES:
-                    continue
-                items.append((path, rel, is_swift))
+        top_clean = top.strip("/")
+        init_prefix = "" if not top_clean or top_clean == "." else f"{top_clean}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            matched = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS and not name.lower().endswith("playground"):
+                                    subdirs.append((name, entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(suffixes) or name.endswith(".d.ts") or SKIP_FILE.search(name):
+                            continue
+                        rel = f"{rel_prefix}{name}"
+                        if rel in ROUTE_FILES:
+                            continue
+                        matched.append((name, entry.path, rel))
+            except OSError:
+                continue
+            if matched:
+                matched.sort(key=lambda item: item[0])
+                for _, path, rel in matched:
+                    items.append((path, rel, is_swift))
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath, dprefix in subdirs:
+                    stack.append((dpath, dprefix))
     workers = min(os.cpu_count() or 1, 16)
     if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
             and threading.active_count() == 1

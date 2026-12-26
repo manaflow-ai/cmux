@@ -166,7 +166,9 @@ mod linux {
     use tokio::sync::Semaphore;
 
     const MAX_CONNS: usize = 256;
+    // timeout: bounds a single AF_VSOCK reply write so a stalled peer that stops reading is dropped and its MAX_CONNS permit reclaimed.
     const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+    // timeout: bounds post-close writer/server teardown on an AF_VSOCK connection so cleanup releases its MAX_CONNS permit promptly.
     const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
     pub(crate) struct BoundVsock {

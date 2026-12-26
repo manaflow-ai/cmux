@@ -98,3 +98,14 @@ def scrub_xcodebuild_env(env: Mapping[str, str] | None = None) -> dict[str, str]
         for k, v in source.items()
         if (k in keep and k != "CMUX_XCODEBUILD_KEEP_ENV") or not is_volatile_xcodebuild_env(k)
     }
+
+
+if __name__ == "__main__":
+    import sys
+
+    argv = sys.argv[1:]
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    if not argv:
+        raise SystemExit("usage: xcodebuild_env.py -- <command> [args...]")
+    os.execvpe(argv[0], argv, scrub_xcodebuild_env(os.environ))

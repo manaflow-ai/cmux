@@ -42,6 +42,7 @@ mod external;
 mod finished_memo;
 mod git;
 pub mod inventory;
+mod inventory_fs;
 pub mod ledger;
 pub mod made;
 pub mod never_delete;

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 extension HomeStore {
     /// Reads where agents `peers` of `conversation` run now (the owner's ``HomeSource/agentSessions(_:of:)``) and

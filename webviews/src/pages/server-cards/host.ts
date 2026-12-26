@@ -1,6 +1,7 @@
 // The server page's host: the menu bar item's popover (ServerPanelPopover.swift), one route at a time
 // (`#/server-panel`). The page measures its route and the popover takes that size in the same frame.
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { PageClient } from "../shared/pageClient";
 
 export const CardOps = {
@@ -16,15 +17,14 @@ export function cardOfHash(hash: string): string | null {
 
 /** Reports `ref`'s size to the popover whenever it changes (the first layout included). */
 export function useCardSize(client: PageClient | null, card: string, ref: RefObject<HTMLElement | null>): void {
-  const last = useRef("");
+  const last = useRef<{ width: number; height: number } | undefined>(undefined);
   const report = () => {
     const element = ref.current;
     if (!client || !element) return;
     const width = Math.ceil(element.offsetWidth);
     const height = Math.ceil(element.offsetHeight);
-    const key = JSON.stringify([width, height]);
-    if (key === last.current || height === 0) return;
-    last.current = key;
+    if (height === 0 || (last.current?.width === width && last.current?.height === height)) return;
+    last.current = { width, height };
     void client.call(CardOps.resize, { card, width, height }).catch(() => {});
   };
   const latest = useRef(report);
@@ -33,9 +33,7 @@ export function useCardSize(client: PageClient | null, card: string, ref: RefObj
   useLayoutEffect(() => latest.current());
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => latest.current());
-    observer.observe(element);
-    return () => observer.disconnect();
+    if (!element) return;
+    return observeElementResize(element, () => latest.current());
   }, [ref]);
 }

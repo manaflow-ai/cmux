@@ -28,8 +28,11 @@ use serde_json::json;
 use super::Inspector;
 
 /// The React page, one self-contained file (scripts/cmux-next/build-optchat-inspector-web.sh),
-/// copied into OUT_DIR by build.rs; a placeholder when the bundle was not built.
-pub const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/inspector.html"));
+/// raw-deflated into OUT_DIR by build.rs and inflated lazily on first request; a placeholder when
+/// the bundle was not built.
+pub fn page() -> &'static str {
+    crate::packed_assets::inspector_page()
+}
 /// Whether this binary carries the placeholder page instead of the inspector
 /// (build.rs set `optchat_inspector_placeholder`: nothing built the bundle).
 pub const PAGE_IS_PLACEHOLDER: bool = cfg!(optchat_inspector_placeholder);
@@ -494,7 +497,7 @@ fn route(shared: &Shared, req: &Request) -> Reply {
             if !shared.authorized(req) {
                 return reply(401, "text/html; charset=utf-8", LOCKED);
             }
-            reply(200, "text/html; charset=utf-8", PAGE)
+            reply(200, "text/html; charset=utf-8", page())
         }
         path if path.starts_with("/api/") => {
             if !shared.authorized(req) {

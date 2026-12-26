@@ -247,6 +247,13 @@ export function FindPill(props: FindPillProps) {
   ]
     .filter(Boolean)
     .join(" ");
+  const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      props.onClose();
+    }
+  };
   return (
     <search
       id={ids?.root}
@@ -255,6 +262,7 @@ export function FindPill(props: FindPillProps) {
       data-host-glass={props.hostGlass ? "popover" : undefined}
       data-host-glass-role={props.hostGlass ? "toast" : undefined}
       data-host-glass-cover={props.hostGlass ? "" : undefined}
+      onKeyDown={onRootKeyDown}
     >
       {replace ? (
         <>

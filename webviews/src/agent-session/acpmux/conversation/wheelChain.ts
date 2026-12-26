@@ -14,12 +14,17 @@ export function wheelScrollsDown(event: Pick<WheelEvent, "composedPath" | "delta
   for (const node of event.composedPath()) {
     if (node === scroller) return true;
     const element = node as Element;
-    if (typeof element.getAttribute !== "function" || typeof element.scrollHeight !== "number") continue;
-    if (element.scrollHeight <= element.clientHeight + 0.5) continue;
-    const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+    // Check property presence (`in`) and computed overflow BEFORE scrollHeight/clientHeight:
+    // reading layout geometry first forces synchronous layout on every non-scrolling ancestor
+    // in `composedPath()` (20-40 nodes per 120Hz downward wheel tick).
+    if (!element || typeof element.getAttribute !== "function" || !("scrollHeight" in element)) continue;
+    const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
     if (!style || !SCROLLABLE.has(style.overflowY)) continue;
+    const scrollHeight = element.scrollHeight;
+    const clientHeight = element.clientHeight;
+    if (typeof scrollHeight !== "number" || scrollHeight <= clientHeight + 0.5) continue;
     // Room left below: the wheel scrolls this element, not the transcript.
-    if (element.scrollTop + element.clientHeight < element.scrollHeight - 1) return false;
+    if (element.scrollTop + clientHeight < scrollHeight - 1) return false;
     // At its bottom, it passes the wheel on unless it contains its overscroll.
     if (style.overscrollBehaviorY === "contain" || style.overscrollBehaviorY === "none") return false;
   }

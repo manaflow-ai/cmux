@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 public import Foundation
@@ -8,7 +9,7 @@ public import Foundation
 /// the real sidebar with 0.0 px drift across every density, text size, custom font, and width.
 private nonisolated struct SidebarSplashPayload: Encodable, Sendable {
     /// The payload as JSON for the splash page.
-    func encoded() -> Data? { try? JSONEncoder().encode(self) }
+    func encoded() -> Data? { try? JSONCoders.encode(self) }
 
     var dividerX: Double
     var sidebarWidth: Double

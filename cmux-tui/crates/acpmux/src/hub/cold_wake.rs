@@ -349,7 +349,7 @@ impl Session {
     /// Restore under the batch lock on first use, before either scheduling or consuming it.
     /// An urgent first turn after restart must clear the saved deadline even if no inbox
     /// review has hydrated the batch yet. Read current metadata, not an admission snapshot.
-    fn restored_cold_batch(&self) -> std::sync::MutexGuard<'_, Option<Batch>> {
+    fn restored_cold_batch(&self) -> parking_lot::MutexGuard<'_, Option<Batch>> {
         let mut batch = self.cold_batch.lock().unwrap_or_else(|e| e.into_inner());
         if batch.is_none() {
             *batch = self

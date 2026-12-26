@@ -107,7 +107,7 @@ pub struct Undos {
     /// `newest`: the step registered (attached) last.
     pub newest: Option<StepId>,
     /// `queue`: undos asked for before their inverses came, in the order asked.
-    pub queue: Vec<StepId>,
+    pub queue: std::collections::VecDeque<StepId>,
     /// `registered`: steps put on an undo stack so far.
     pub registered: u64,
 }
@@ -435,7 +435,7 @@ impl Undos {
             if let Some(step) = self.step_mut(id) {
                 step.requested = Some(Requested::Toast);
             }
-            self.queue.push(id);
+            self.queue.push_back(id);
             return;
         }
         if self.mode(manager.as_deref()) == Mode::Idle {
@@ -447,16 +447,16 @@ impl Undos {
         if let Some(step) = self.step_mut(id) {
             step.requested = Some(Requested::Stack { redo: next });
         }
-        self.queue.push(id);
+        self.queue.push_back(id);
     }
 
     /// `drain()`: runs the asked-for undos at the head of the queue whose inverses are there.
     fn drain(&mut self, effects: &mut Vec<Effect>) {
-        while let Some(&first) = self.queue.first() {
+        while let Some(&first) = self.queue.front() {
             if self.step(first).is_none_or(|s| s.inverse.is_none()) {
                 break;
             }
-            self.queue.remove(0);
+            self.queue.pop_front();
             self.run_requested(first, effects);
         }
     }

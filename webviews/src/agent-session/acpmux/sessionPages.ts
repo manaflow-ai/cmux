@@ -7,6 +7,7 @@
 // A daemon that ignores `limit` answers the whole list with no cursor, or (past its largest reply) its first rows and a cursor.
 
 import { translate } from "./i18n";
+import { sameJson, sameJsonObjectsWithoutKey } from "../../sameJson";
 
 /** Sessions per reply, first page and later ones. */
 export const SESSION_PAGE = 200;
@@ -177,17 +178,33 @@ export function onWantAllSessions(want: () => void): () => void {
 const goneKey = (sessionId: string, peer: unknown) => `${sessionId}\u0000${typeof peer === "string" ? peer : ""}`;
 
 /** One shared copy of `modes` and `configOptions` per distinct shape. Most chats share their harness's, but each wire row
- *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded: past
- *  many shapes only the first are kept. Rows are never mutated, so sharing is safe. */
-const SHARED_SHAPES = 64;
+ *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded with O(1)
+ *  LRU eviction so recent shapes stay deduplicated without unbounded growth. Rows are never mutated, so sharing is safe. */
+export const MAX_SHARED_SHAPES = 64;
 const sharedShapes = new Map<string, unknown>();
+
+export function sharedShapesCacheSizeForTest(): number {
+  return sharedShapes.size;
+}
+
+export function resetSharedShapesCacheForTest(): void {
+  sharedShapes.clear();
+}
 
 function shared(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const key = JSON.stringify(value);
   const held = sharedShapes.get(key);
-  if (held !== undefined) return held;
-  if (sharedShapes.size < SHARED_SHAPES) sharedShapes.set(key, value);
+  if (held !== undefined) {
+    sharedShapes.delete(key);
+    sharedShapes.set(key, held);
+    return held;
+  }
+  if (sharedShapes.size >= MAX_SHARED_SHAPES) {
+    const oldest = sharedShapes.keys().next().value;
+    if (oldest !== undefined) sharedShapes.delete(oldest);
+  }
+  sharedShapes.set(key, value);
   return value;
 }
 
@@ -785,78 +802,6 @@ export class SessionPager<S extends Summary> {
   }
 }
 
-function isOmittedJsonProp(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  let current = value;
-  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
-    const toJson = (current as { toJSON?: unknown }).toJSON;
-    if (typeof toJson === "function") current = toJson.call(current, key);
-  }
-  if (current !== null && typeof current === "object") {
-    const proto = Object.getPrototypeOf(current);
-    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
-      if (current instanceof Number) return Number(current);
-      if (current instanceof String) return String(current);
-      if (current instanceof Boolean) return current.valueOf();
-    }
-  }
-  return current;
-}
-
-function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
-  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (!inArray) {
-    const aOmitted = isOmittedJsonProp(a);
-    const bOmitted = isOmittedJsonProp(b);
-    if (aOmitted || bOmitted) return aOmitted && bOmitted;
-  }
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
-    const aNullish = a === null || (inArray && isOmittedJsonProp(a)) || (typeof a === "number" && !Number.isFinite(a));
-    const bNullish = b === null || (inArray && isOmittedJsonProp(b)) || (typeof b === "number" && !Number.isFinite(b));
-    return aNullish && bNullish;
-  }
-  const aArr = Array.isArray(a);
-  if (aArr !== Array.isArray(b)) return false;
-  if (aArr) {
-    const left = a as readonly unknown[];
-    const right = b as readonly unknown[];
-    if (left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i += 1) {
-      if (!sameJsonValue(left[i], right[i], String(i), true)) return false;
-    }
-    return true;
-  }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  let leftDefined = 0;
-  for (const key in left) {
-    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
-    const lv = normalizeJsonValue(left[key], key);
-    if (isOmittedJsonProp(lv)) continue;
-    leftDefined += 1;
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
-    const rv = normalizeJsonValue(right[key], key);
-    if (isOmittedJsonProp(rv) || !sameNormalizedJsonValue(lv, rv, false)) return false;
-  }
-  let rightDefined = 0;
-  for (const key in right) {
-    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
-    if (!isOmittedJsonProp(normalizeJsonValue(right[key], key))) rightDefined += 1;
-  }
-  return leftDefined === rightDefined;
-}
-
 /** Whether two `usageStats` read the same but for when acpmux read them. */
 function sameBut(a: unknown, b: unknown): boolean {
   if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
@@ -866,24 +811,9 @@ function sameBut(a: unknown, b: unknown): boolean {
   const leftOwnToJson = Object.prototype.hasOwnProperty.call(left, "toJSON") && typeof left.toJSON === "function";
   const rightOwnToJson = Object.prototype.hasOwnProperty.call(right, "toJSON") && typeof right.toJSON === "function";
   if (leftOwnToJson || rightOwnToJson) {
-    return sameJsonValue({ ...left, updatedAt: 0 }, { ...right, updatedAt: 0 });
+    return sameJson({ ...left, updatedAt: 0 }, { ...right, updatedAt: 0 });
   }
-  let leftDefined = 0;
-  for (const key in left) {
-    if (key === "updatedAt" || !Object.prototype.hasOwnProperty.call(left, key)) continue;
-    const lv = normalizeJsonValue(left[key], key);
-    if (isOmittedJsonProp(lv)) continue;
-    leftDefined += 1;
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
-    const rv = normalizeJsonValue(right[key], key);
-    if (isOmittedJsonProp(rv) || !sameNormalizedJsonValue(lv, rv, false)) return false;
-  }
-  let rightDefined = 0;
-  for (const key in right) {
-    if (key === "updatedAt" || !Object.prototype.hasOwnProperty.call(right, key)) continue;
-    if (!isOmittedJsonProp(normalizeJsonValue(right[key], key))) rightDefined += 1;
-  }
-  return leftDefined === rightDefined;
+  return sameJsonObjectsWithoutKey(left, right, "updatedAt");
 }
 
 /**

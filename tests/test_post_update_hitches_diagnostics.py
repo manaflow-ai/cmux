@@ -3,6 +3,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import socket
 import stat
@@ -47,7 +48,7 @@ def helpers(names, assign_names=(), extra_ns=None):
     want = set(names) | set(assign_names)
     if found != want:
         raise AssertionError(f"missing helpers in {path}: {sorted(want - found)}")
-    namespace = {"json": json, "os": os, "re": re, "stat": stat, "subprocess": subprocess, "Path": Path}
+    namespace = {"json": json, "os": os, "pwd": pwd, "re": re, "stat": stat, "subprocess": subprocess, "Path": Path}
     if extra_ns:
         namespace.update(extra_ns)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
@@ -106,15 +107,26 @@ class IsolationExclusionTests(unittest.TestCase):
                 "_normalize_socket_path",
                 "is_non_gui_bundled_cli",
                 "is_fleet_nightly_cu_daemon",
+                "is_fleet_nightly_cloud_plugin",
+                "account_home_dir",
                 "is_fleet_acpmux_launch_agent",
+                "is_fleet_acpmux_pipe_host",
                 "is_non_interfering_bundled_daemon",
                 "_fleet_cu_daemon_sockets",
                 "_is_fleet_cu_daemon_socket",
                 "other_copies",
                 "preflight",
             ],
-            assign_names=("BUNDLE_ID", "NIGHTLY_BUNDLE_ID", "CANONICAL_NIGHTLY_APP", "NON_GUI_BUNDLED_CLI_PREFIXES"),
+            assign_names=(
+                "_BUNDLE_RE",
+                "BUNDLE_ID",
+                "NIGHTLY_BUNDLE_ID",
+                "CANONICAL_NIGHTLY_APP",
+                "NON_GUI_BUNDLED_CLI_PREFIXES",
+                "CANONICAL_ACPMUX_PIPE_HOST_SOCKETS",
+            ),
         )
+        self.api["account_home_dir"] = lambda: "/Users/example"
 
     def test_non_gui_cli_and_fleet_daemons_excluded_from_other_copies(self):
         uid = os.getuid()
@@ -125,7 +137,11 @@ class IsolationExclusionTests(unittest.TestCase):
             (104, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux machine broker-forward peer-b"),
             (105, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /var/folders/x/T/cmux-tui-{uid}/cmux-app-nightly.sock"),
             (106, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session=cmux-app-nightly"),
+            (111, 105, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin"),
             (107, 1, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run"),
+            (108, 107, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock"),
+            (109, 107, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host.sock"),
+            (110, 107, uid, 0.1, 1000, f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-broker.sock"),
         ]
         self.api["bundle_id_of"] = lambda b: self.api["NIGHTLY_BUNDLE_ID"] if b.endswith("cmux NIGHTLY.app") else None
         copies = self.api["other_copies"](self.api["NIGHTLY_BUNDLE_ID"], Path("/var/tmp/puh-current"), rows=rows)
@@ -141,10 +157,19 @@ class IsolationExclusionTests(unittest.TestCase):
             f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-cmux-next",
             f"{self.NIGHTLY}/Contents/Resources/bin/cmux-tui --headless --session cmux-chief-abc",
             f"{self.EPHEMERAL}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly",
+            f"{self.EPHEMERAL}/Contents/Resources/bin/cmux-cloud-plugin",
+            f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin --extra",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --ready-fd 12",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux daemon run --take-over",
             f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __agent-host",
-            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock",
+            f"{self.EPHEMERAL}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /tmp/cmux-puh-123/h/.acpmux/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /var/folders/aa/bb/T/h/.acpmux/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/other/.acpmux/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/builds/dev/pipe-host-dial.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe.sock",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock --extra",
+            f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host",
             f"{self.EPHEMERAL}/Contents/Resources/bin/acpmux daemon run",
         ]
         for idx, cmd in enumerate(interfering, start=200):
@@ -182,9 +207,17 @@ class IsolationExclusionTests(unittest.TestCase):
                     301, 1, uid, 0.1, 1000,
                     f"{self.NIGHTLY}/Contents/Resources/bin/cmux --headless --session cmux-app-nightly --socket /private{cu_sock}",
                 )
-                self.api["ps_rows"] = lambda: [cu_row]
+                pipe_host_row = (
+                    302, 1, uid, 0.1, 1000,
+                    f"{self.NIGHTLY}/Contents/Resources/bin/acpmux __pipe-host /Users/example/.acpmux/pipe-host-dial.sock",
+                )
+                cloud_plugin_row = (
+                    303, 301, uid, 0.1, 1000,
+                    f"{self.NIGHTLY}/Contents/Resources/bin/cmux-cloud-plugin",
+                )
+                self.api["ps_rows"] = lambda: [cu_row, pipe_host_row, cloud_plugin_row]
                 self.api["subprocess"] = FakeSubprocess(f'"cmuxNext.daemonSocket.default" = "{cu_sock}";')
-                # Live fleet CU daemon + remembered unscoped socket -> preflight passes.
+                # Live fleet CU daemon + canonical acpmux __pipe-host + remembered unscoped socket -> preflight passes.
                 self.api["preflight"](self.api["NIGHTLY_BUNDLE_ID"], Path(tmpdir) / "run")
 
                 # No fleet CU daemon running -> remembered socket fails preflight.

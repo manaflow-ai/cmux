@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The browser import's reads on the daemon (`browser_import.read`, the `cmux-browser-import`
 /// crate): another browser's bookmarks, history, open tabs, search engine and extensions. Only the
@@ -15,11 +16,11 @@ public struct BrowserImportClient: Sendable {
 
     /// One read: `request` is the operation's fields as JSON (`reader` names the reader), and the
     /// reply is its result as JSON, `{ok}` or `{error: {kind, message}}`.
-    public func read(_ request: Data) async throws -> Data {
-        let fields = try JSONDecoder().decode([String: JSONValue].self, from: request)
+    @concurrent public func read(_ request: Data) async throws -> Data {
+        let fields = try JSONCoders.decode([String: JSONValue].self, from: request)
         let reply = try await connection.resourceRequest({ id in
             ResourceRequestEnvelope(id: id, operation: "browser_import.read", params: fields, idempotencyKey: nil)
         }, as: JSONValue.self, requiring: Self.capability)
-        return try JSONEncoder().encode(reply)
+        return try JSONCoders.encode(reply)
     }
 }

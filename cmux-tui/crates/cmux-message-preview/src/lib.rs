@@ -80,7 +80,7 @@ impl Words {
     /// The words of a POSIX locale (`ja_JP.UTF-8`): Japanese for `ja`, else English,
     /// as cmux-tui picks its own catalog.
     pub fn for_locale(locale: &str) -> Self {
-        if locale.to_ascii_lowercase().starts_with("ja") {
+        if locale.as_bytes().get(..2).is_some_and(|head| head.eq_ignore_ascii_case(b"ja")) {
             Self::japanese()
         } else {
             Self::english()

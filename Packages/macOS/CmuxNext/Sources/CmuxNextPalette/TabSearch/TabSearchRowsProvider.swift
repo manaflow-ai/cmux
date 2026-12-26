@@ -5,6 +5,7 @@ final class TabSearchSnapshot {
     private weak var source: (any TabSearchSource)?
     private let style: TabSearchStyle
     private let now: @MainActor () -> Date
+    private let relativeFormatter = TabSearchPlan.makeRelativeFormatter()
     private(set) var last: [TabSearchRow] = []
 
     init(source: any TabSearchSource, style: TabSearchStyle, now: @escaping @MainActor () -> Date) {
@@ -15,7 +16,7 @@ final class TabSearchSnapshot {
 
     /// Reads the source again and keeps the rows for `last`.
     func fresh() -> [TabSearchRow] {
-        last = source.map { TabSearchPlan.rows($0.tabSearchEntries(), style: style, now: now()) } ?? []
+        last = source.map { TabSearchPlan.rows($0.tabSearchEntries(), style: style, now: now(), relativeFormatter: relativeFormatter) } ?? []
         return last
     }
 }

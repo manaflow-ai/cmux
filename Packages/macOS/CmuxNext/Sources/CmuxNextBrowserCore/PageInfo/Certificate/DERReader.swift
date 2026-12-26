@@ -17,6 +17,31 @@ package nonisolated struct DERElement: Hashable, Sendable {
 
     /// OBJECT IDENTIFIER in dotted form.
     package var objectIdentifier: String? {
+        guard tag == 0x06, !content.isEmpty else { return nil }
+        return content.withUnsafeBytes { raw -> String in
+            let count = raw.count
+            let first = Int(raw[0])
+            var out: [UInt8] = []
+            out.reserveCapacity(count * 3 + 4)
+            Self.appendDecimal(first / 40, to: &out)
+            out.append(0x2E) // .
+            Self.appendDecimal(first % 40, to: &out)
+            var value = 0
+            for i in 1..<count {
+                let byte = raw[i]
+                value = (value << 7) | Int(byte & 0x7F)
+                if byte & 0x80 == 0 {
+                    out.append(0x2E)
+                    Self.appendDecimal(value, to: &out)
+                    value = 0
+                }
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+    }
+
+    /// Reference OID implementation for parity testing.
+    package var objectIdentifierSlowPath: String? {
         guard tag == 0x06, let first = content.first else { return nil }
         var parts = [Int(first) / 40, Int(first) % 40]
         var value = 0
@@ -40,17 +65,34 @@ package nonisolated struct DERElement: Hashable, Sendable {
         }
     }
 
+    private static let makeDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); return f
+    }
+
     /// UTCTime or GeneralizedTime.
     package var date: Date? {
-        guard let text = String(data: content, encoding: .ascii) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        switch tag {
-        case 0x17: formatter.dateFormat = text.count > 11 && text.dropLast().count == 12 ? "yyMMddHHmmss" : "yyMMddHHmm"
-        case 0x18: formatter.dateFormat = "yyyyMMddHHmmss"
-        default: return nil
+        guard tag == 0x17 || tag == 0x18 else { return nil }
+        if let parsed = content.withUnsafeBytes({ raw -> Date? in
+            let buf = raw.bindMemory(to: UInt8.self)
+            return BrowserCivilTime.parseASN1UTCDate(tag: tag, bytes: buf)
+        }) {
+            return parsed
         }
+        return dateSlowPath
+    }
+
+    /// Reference `DateFormatter` path used as fallback and for parity tests.
+    package var dateSlowPath: Date? {
+        guard let text = String(data: content, encoding: .ascii) else { return nil }
+        let format = switch tag {
+        case 0x17: text.count > 11 && text.dropLast().count == 12 ? "yyMMddHHmmss" : "yyMMddHHmm"
+        case 0x18: "yyyyMMddHHmmss"
+        default: ""
+        }
+        guard !format.isEmpty else { return nil }
+        let dict = Thread.current.threadDictionary, key = "cmux.DERElement.date"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = Self.makeDateFormatter(); dict[key] = f; return f }()
+        if formatter.dateFormat != format { formatter.dateFormat = format }
         let trimmed = text.hasSuffix("Z") ? String(text.dropLast()) : text
         guard var date = formatter.date(from: trimmed) else { return nil }
         // RFC 5280: UTCTime years 50...99 are 19xx; DateFormatter may pick 20xx.
@@ -73,6 +115,28 @@ package nonisolated struct DERElement: Hashable, Sendable {
         self.encoded = encoded
         self.content = content
     }
+
+    private static func appendDecimal(_ value: Int, to out: inout [UInt8]) {
+        if value < 10 {
+            out.append(UInt8(0x30 + value))
+            return
+        }
+        var n = value
+        var digits: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        var count = 0
+        withUnsafeMutableBytes(of: &digits) { buf in
+            while n > 0 {
+                buf[count] = UInt8(0x30 + (n % 10))
+                n /= 10
+                count += 1
+            }
+            var i = count - 1
+            while i >= 0 {
+                out.append(buf[i])
+                i -= 1
+            }
+        }
+    }
 }
 
 package nonisolated enum DERError: Error, Hashable, Sendable {
@@ -81,7 +145,7 @@ package nonisolated enum DERError: Error, Hashable, Sendable {
     case unexpected(String)
 }
 
-/// Sequential reader over DER bytes.
+/// Sequential reader over DER bytes (zero-copy `Data` slices).
 package nonisolated struct DERReader {
     private let data: Data
     private var offset: Data.Index
@@ -106,12 +170,17 @@ package nonisolated struct DERReader {
             let count = length & 0x7F
             guard count > 0, count <= 4 else { throw .unsupportedLength }
             guard data.endIndex - offset >= count else { throw .truncated }
-            length = data[offset ..< offset + count].reduce(0) { ($0 << 8) | Int($1) }
+            var decoded = 0
+            for i in offset ..< (offset + count) {
+                decoded = (decoded << 8) | Int(data[i])
+            }
+            length = decoded
             offset += count
         }
         guard data.endIndex - offset >= length else { throw .truncated }
-        let content = data[offset ..< offset + length]
-        offset += length
-        return DERElement(tag: tag, encoded: Data(data[start ..< offset]), content: Data(content))
+        let contentEnd = offset + length
+        let contentSlice = data[offset ..< contentEnd]
+        offset = contentEnd
+        return DERElement(tag: tag, encoded: data[start ..< offset], content: contentSlice)
     }
 }

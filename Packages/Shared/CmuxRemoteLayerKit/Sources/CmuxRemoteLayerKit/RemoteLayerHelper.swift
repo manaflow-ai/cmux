@@ -38,6 +38,8 @@ public final class RemoteLayerHelper {
     /// called once per surface, never for a process-only hello.
     public typealias Factory = @MainActor (RemoteLayerMessage.SurfaceOpen, RemoteLayerCmux) -> RemoteLayerSurface
     private let makeSurface: Factory?
+    /// The run loop passes and timer all its panes share.
+    let frameClock = RemoteLayerFrameClock()
     private lazy var legacy = RemoteLayerSurface(view: view)
     private(set) var surfaces: [String: RemoteLayerSurface] = [:]
     private var channel: RemoteLayerMainChannel?
@@ -69,6 +71,8 @@ public final class RemoteLayerHelper {
     /// Whether the connected cmux opens this app's web links (`hello.links`): false with an older cmux and while
     /// disconnected, when ``open(_:background:)`` opens them itself (RemoteLayerHelper+Links.swift).
     var cmuxOpensLinks = false
+    /// What it asked cmux about its tabs (RemoteLayerHelper+Tabs.swift).
+    let tabs = RemoteLayerTabQuestions()
     /// Opens a link outside cmux: the default browser, or the app for the URL's scheme. Tests replace it.
     var openOutside: @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
 
@@ -203,6 +207,7 @@ public final class RemoteLayerHelper {
                 RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
             }
             channel.send(.ready(.init(version: 1, pid: getpid(), name: name, fenceInbox: legacy.fenceInbox?.name)))
+            legacy.hostPID = { [weak channel] in channel?.peerPID }
             legacy.bind { [weak channel] in channel?.send($0) }
         } else {
             channel.send(.ready(.init(version: 2, pid: getpid(), name: name)))
@@ -221,6 +226,7 @@ public final class RemoteLayerHelper {
     private func disconnected() {
         channel = nil
         cmuxOpensLinks = false
+        tabs.disconnected()
         isActive = false
         isIdle = false
         cmux.disconnected()
@@ -277,6 +283,8 @@ public final class RemoteLayerHelper {
                 apply(hello.appearance)
                 onConnection?(true)
             }
+            if hello.tabs == true { tabs.connected { [weak channel] in channel?.send($0) ?? false } }
+        case .tabsStatus(let status): tabs.answered(status)
         case .access(let access): cmux.apply(access)
         case .surfaceOpen(let open):
             guard let makeSurface, surfaces[open.id] == nil else { return }
@@ -285,10 +293,12 @@ public final class RemoteLayerHelper {
             surface.linkHelper = self
             if let title, surface.title == nil { surface.setTitle(title) }
             if badge > 0, surface.badge == 0 { surface.setBadge(badge) }
+            surface.hostPID = { [weak channel] in channel?.peerPID }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
             surface.handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
                                         focused: open.focus.focused, active: isActive, canvas: true)))
             onSurfaceOpen?(open)
+            tabs.runCleanUp()
         case .surface(let id, let nested): surfaces[id]?.handle(nested)
         case .surfaceState(let state):
             guard let surface = surfaces[state.id] else { return }

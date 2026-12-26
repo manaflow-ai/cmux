@@ -278,13 +278,15 @@ fn the_whole_call_has_one_deadline() {
 
 /// The deadline holds the answer's body too: a control plane whose headers come well inside it and
 /// whose body then stalls ends the call at the deadline as `timed_out`, not at a bound of the
-/// body's own that starts with the headers (which would end it 1.2 s later).
+/// body's own that starts with the headers (which would end it 1.2 s later). The clock is paused:
+/// it moves only while the call waits for time, never while the server has something to do.
 #[test]
 fn the_deadline_holds_a_body_that_stalls_after_its_headers() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let started = std::time::Instant::now();
-    let (sent, headers_at) = std::sync::mpsc::channel();
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    let (answer, may_answer) = std::sync::mpsc::channel::<()>();
+    let (sent, was_sent) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let Ok((mut stream, _)) = listener.accept() else { return };
         let mut head = Vec::new();
@@ -292,23 +294,42 @@ fn the_deadline_holds_a_body_that_stalls_after_its_headers() {
         while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
             head.push(byte[0]);
         }
-        std::thread::sleep(Duration::from_millis(1_200));
+        let _ = asked.send(());
+        let _ = may_answer.recv();
         let part = concat!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 64\r\n\r\n",
             r#"{"state":"#
         );
-        let _ = stream.write_all(part.as_bytes());
-        let _ = sent.send(started.elapsed());
+        let _ = sent.send(stream.write_all(part.as_bytes()).is_ok());
         // The rest of the body never comes; the connection stays open until the client drops it.
         let _ = stream.read_to_end(&mut Vec::new());
     });
     let args = json!({ "method": "GET", "path": "v1/model-route/inference", "timeout_ms": 2_000 });
-    let failure = account(&origin, args).unwrap_err();
-    let waited = started.elapsed();
+    let call = request(&origin, Auth::Owner, "owner.account", args);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let (failure, waited) = runtime.block_on(async {
+        // The clock stands still while a blocking task runs.
+        let server = tokio::spawn(async move {
+            tokio::task::spawn_blocking(move || was_asked.recv().unwrap()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(1_200)).await;
+            let wrote = tokio::task::spawn_blocking(move || {
+                answer.send(()).unwrap();
+                was_sent.recv().unwrap()
+            });
+            assert!(wrote.await.unwrap(), "the headers came before the deadline");
+        });
+        let started = tokio::time::Instant::now();
+        let failure = perform(&call, Zeroizing::new(Vec::new())).await.unwrap_err();
+        let waited = started.elapsed();
+        server.await.unwrap();
+        (failure, waited)
+    });
     assert_eq!(failure, Failure::TimedOut("/v1/model-route/inference".into()));
     let deadline = Duration::from_secs(2);
-    let headers_at = headers_at.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(headers_at < deadline, "the headers came before the deadline: {headers_at:?}");
     assert!(waited >= deadline && waited < deadline + Duration::from_millis(800), "{waited:?}");
 }
 

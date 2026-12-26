@@ -1,0 +1,36 @@
+# cmux-next-tooling-tests-batch.yml (tooling-tests) Rust daemon build-on-miss shell unit suite:
+# runs scripts/cmux-next/tests/rust-daemon-miss-builds.test.sh directly in the step-table linux job and land gates.
+[step.rust-daemon-miss-builds-unit]
+job = "linux"
+# reads_diff = false: pure-tree bash unittest suite over build-acpmux.sh and build-optchat-chief.sh using fake cargo/rustup; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 120
+title = "Rust daemon cache-miss build script unit tests"
+about = "run scripts/cmux-next/tests/rust-daemon-miss-builds.test.sh from cmux-next-tooling-tests-batch.yml"
+needs = []
+inputs = [
+  "ci/steps.d/rust-daemon-miss-builds-unit.toml",
+  "scripts/cmux-next/build-acpmux.sh",
+  "scripts/cmux-next/build-optchat-chief.sh",
+  "scripts/ci/acpmux-build-features.sh",
+  "scripts/ci/tailnet-go.sh",
+  "scripts/lib/rust-targets.sh",
+  "scripts/lib/cargo-heal.sh",
+  "scripts/lib/helper-caches.sh",
+  "scripts/lib/rust_cache_env.py",
+  "scripts/cmux-next/lib/rust-cache-env.sh",
+  "cmux-tui/crates/cmux-tailnet/go-version",
+  "scripts/cmux-next/tests/lib/git-fixture.sh",
+  "scripts/cmux-next/tests/rust-daemon-miss-builds.test.sh",
+]
+ignore = [
+  "**/*.md",
+]
+run = '''
+set -euo pipefail
+bash scripts/cmux-next/tests/rust-daemon-miss-builds.test.sh
+'''

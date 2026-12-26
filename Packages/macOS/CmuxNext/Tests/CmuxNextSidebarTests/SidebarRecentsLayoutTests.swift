@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 /// Projects and Recents (`sidebar.groupBy` = recents): every group under one "Projects" header, the first five then
-/// "Show N more", and every workspace in no group under one "Recents" header, the newest activity first (Lawrence
+/// "Show N more", and every workspace in no group under one "Recents" header, in the model's order (#80655) (Lawrence
 /// 2026-11-05: "similar thing in sidebar as chatgpt app ... projects/groups at the top, and show more, and you have
 /// recents as well").
 @MainActor @Suite(.serialized) struct SidebarRecentsLayoutTests {
@@ -56,11 +56,21 @@ import Testing
         [SidebarSection(kind: .machine(local), nodes: (0..<count).map { group("g\($0)", [ws("m\($0)")]) } + [.workspace(ws("x"))])]
     }
 
-    @Test func groupsListUnderProjectsThenLooseRowsUnderRecentsNewestFirst() {
-        #expect(Self.keys(Self.options()) == [
+    /// Recents keeps the model's order (#80655): c is the newest and still lists last, and new activity in any row
+    /// moves none of them.
+    @Test func groupsListUnderProjectsThenLooseRowsUnderRecentsInTheModelsOrder() {
+        let order: [SidebarRowKey] = [
             .listHeader(.projects), Self.g("g"), Self.w("g1"),
-            .listHeader(.recents), Self.w("c"), Self.w("a"), Self.w("b"),
-        ])
+            .listHeader(.recents), Self.w("a"), Self.w("b"), Self.w("c"),
+        ]
+        #expect(Self.keys(Self.options()) == order)
+        for active in ["a", "b", "c"] {
+            let nodes: [SidebarNode] = [.workspace(Self.ws("a", minutesAgo: active == "a" ? 0 : 10)), Self.group("g", [Self.ws("g1")]),
+                                        .workspace(Self.ws("b", minutesAgo: active == "b" ? 0 : nil)),
+                                        .workspace(Self.ws("c", minutesAgo: active == "c" ? 0 : 1))]
+            #expect(Self.keys(Self.options(), [SidebarSection(kind: .machine(Self.local), nodes: nodes)]) == order,
+                    "new activity in \(active) moved a row")
+        }
     }
 
     @Test func theHeadersCountTheirLists() throws {
@@ -113,7 +123,7 @@ import Testing
         o.flattensMachines = true
         #expect(Self.keys(o, sections) == [
             .listHeader(.projects), Self.g("g"), Self.w("g1"), Self.g("h"), Self.w("h1"),
-            .listHeader(.recents), Self.w("x"), Self.w("a"),
+            .listHeader(.recents), Self.w("a"), Self.w("x"),
         ])
     }
 

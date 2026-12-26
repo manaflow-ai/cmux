@@ -5,6 +5,7 @@
 // Worker, or the engine cannot draw in one, the work runs on the page as before; a worker that fails
 // or stops answering fails its jobs (the file then goes as a file) and is replaced, never handing
 // them to the page.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { prepareImage, thumbnailOf, type PreparedImage, type Thumb } from "./imageWork";
 
 /// The worker's file, beside the bundled page.
@@ -12,6 +13,9 @@ export const IMAGE_WORKER_FILE = "image-worker.js";
 /// A job the worker has not answered in this long fails, and the worker is replaced (a test may
 /// shorten it).
 export const imageJobDeadline = { ms: 20_000 };
+/// How long idle image workers stay warm after their last job on a visible page before terminating
+/// to release DedicatedWorker V8 isolates (a test may shorten it).
+export const imageIdleTerminate = { ms: 30_000 };
 
 export type ImageJob =
   | { id: number; kind: "prepare"; file: Blob }
@@ -28,6 +32,8 @@ const MAX_WORKERS = 4;
 type WorkerSlot = { worker: Worker; active: number };
 /// The worker pool; null when workers are unsupported on this page (the page does the work).
 let pool: WorkerSlot[] | null | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let stopLifecycle: (() => void) | undefined;
 let nextId = 1;
 /// Each job a worker holds, with the worker it went to: a late event of a worker already
 /// replaced never touches its successor's jobs.
@@ -61,6 +67,7 @@ function spawnWorker(): WorkerSlot | null {
       waiting.delete(data.id);
       slot.active = Math.max(0, slot.active - 1);
       job.settle(data.value);
+      scheduleIdleCleanup();
     };
     // A worker that failed (its script did not load, or it crashed): its jobs fail, never rerun on
     // the page, and the next job starts a new one. Only a worker that says it cannot draw hands
@@ -72,8 +79,67 @@ function spawnWorker(): WorkerSlot | null {
   }
 }
 
+function clearIdleTimer(): void {
+  if (idleTimer !== undefined) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+}
+
+/// Terminates every idle image worker (active === 0) while leaving pool reusable (`[]`, not `null`).
+function terminateIdleWorkers(): void {
+  clearIdleTimer();
+  if (!pool || pool.length === 0) return;
+  for (let i = pool.length - 1; i >= 0; i -= 1) {
+    const slot = pool[i]!;
+    if (slot.active === 0) {
+      slot.worker.terminate();
+      pool.splice(i, 1);
+    }
+  }
+}
+
+function scheduleIdleCleanup(): void {
+  clearIdleTimer();
+  if (!pool || pool.length === 0) return;
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (isPageHidden(doc)) {
+    terminateIdleWorkers();
+    return;
+  }
+  if (waiting.size > 0) return;
+  const wait = imageIdleTerminate.ms;
+  if (wait <= 0) {
+    terminateIdleWorkers();
+    return;
+  }
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (waiting.size === 0) terminateIdleWorkers();
+  }, wait);
+}
+
+function ensureLifecycle(): void {
+  if (stopLifecycle || typeof document === "undefined") return;
+  const doc = document;
+  const onPageHide = () => terminateIdleWorkers();
+  const unsubscribe = onPageVisibilityChange((hidden) => {
+    if (hidden) terminateIdleWorkers();
+    else scheduleIdleCleanup();
+  }, doc);
+  const view = doc.defaultView;
+  view?.addEventListener("pagehide", onPageHide);
+  stopLifecycle = () => {
+    clearIdleTimer();
+    unsubscribe();
+    view?.removeEventListener("pagehide", onPageHide);
+  };
+}
+
 function pickWorker(): WorkerSlot | null {
   if (pool === null) return null;
+  clearIdleTimer();
+  ensureLifecycle();
   if (!pool) pool = [];
   let best: WorkerSlot | undefined;
   for (const slot of pool) {
@@ -105,6 +171,8 @@ function stopWorker(stopped: WorkerSlot, then: "page" | "fresh") {
       }
     }
     pool = null;
+    stopLifecycle?.();
+    stopLifecycle = undefined;
   } else if (pool) {
     const index = pool.indexOf(stopped);
     if (index >= 0) pool.splice(index, 1);
@@ -146,6 +214,7 @@ function run(job: Job): Promise<PreparedImage | Thumb | undefined> {
       waiting.delete(id);
       slot.active = Math.max(0, slot.active - 1);
       clearTimeout(deadline);
+      scheduleIdleCleanup();
       resolve(undefined);
     }
   });

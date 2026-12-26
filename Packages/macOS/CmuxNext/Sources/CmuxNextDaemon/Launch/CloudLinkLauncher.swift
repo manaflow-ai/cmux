@@ -148,7 +148,7 @@ public nonisolated struct CloudLinkLauncher: Sendable {
     /// Starts the link unless one of this build runs. Off the main actor.
     @concurrent public func ensure(install: String) async throws -> Ensured {
         let result = try await run(ensureArguments(install: install))
-        guard let ensured = try? JSONDecoder().decode(Ensured.self, from: Self.lastLine(result.stdout)) else {
+        guard let ensured = try? JSONCoders.decode(Ensured.self, from: Self.lastLine(result.stdout)) else {
             throw Failure.badAnswer
         }
         if ensured.status != "running" {

@@ -1,20 +1,17 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextIcons
 import CmuxNextPages
 import CmuxNextRemoteLayerPane
 import CmuxNextTabs
 
-extension InternalPageID {
-    /// An any-content pane: a helper process's window in a pane (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md).
-    nonisolated static let remoteLayer = InternalPageID(rawValue: "remote-layer")
-}
-
 extension RemoteLayerPaneView: InternalPageFocusing { var focusTarget: NSView { self } }
 
 /// Any-content page tabs, the App's side (where tabs open and retitle); the panes are ``RemoteLayerPanes``.
-final class RemoteLayerPageService: InternalPageProvider {
+final class RemoteLayerPageService: InternalPageProvider, DaemonTabPage {
     private weak var services: AppServices?
     private let tabImages = TabImageCache()
     let panes: RemoteLayerPanes
@@ -22,7 +19,7 @@ final class RemoteLayerPageService: InternalPageProvider {
     init(services: AppServices) {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
-                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }))
+                                 ownCode: .of(.main), sourcePolicy: .init(settings: { [weak services] in services?.settings }), helperTabs: RemoteLayerHelperTabs(defaults: .standard))
         panes.onSurfaceRequest = { [weak self, weak services] source in
             guard let self, let services else { return }
             _ = self.open(["focus": false], source: source, services: services)
@@ -31,8 +28,9 @@ final class RemoteLayerPageService: InternalPageProvider {
         // A helper's notification goes as `cmux notify`'s, on its tab (PROTOCOL.md, "Notifications and badges").
         panes.onNotify = { [weak services] key, name, title, body in guard let services else { return }; let pane = services.paneController(showingTab: key), note = RemoteLayerPanes.notification(name: name, title: title, body: body), surface = pane.flatMap { pane in services.pages.stripID(showing: key, in: pane).flatMap(pane.tab) }?.surface
             (pane?.daemon ?? services.daemon).send("helper notification") { _ = try await $0.notify(title: note.title, body: note.body, surface: surface, source: "cli") } }
-        // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
-        panes.storeTabID = { [weak services] key in guard let services, let pane = services.paneController(showingTab: key), let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }; return id.rawValue }
+        panes.openLink = { LinkRouter.shared.open($0, background: $1, source: LinkRouter.shared.sourceTab($2)) }; panes.tabLink = { [weak services] in services?.linkText(DeepLink(.tab($0))) }
+        panes.isIncognito = { [weak services] key, workspace in guard let services else { return true }; return workspace.map(services.windows.isIncognito(workspace:)) ?? services.pages.windows[key].map { services.windows.isIncognito(window: $0.state.id) } ?? true }
+        panes.findTabs = RemoteLayerPanes.findTabs(link: services.daemon.cloudAPILink)
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
@@ -47,6 +45,7 @@ final class RemoteLayerPageService: InternalPageProvider {
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }
     func restore(_ route: String, for key: String) { panes.restore(route, for: key) }
+    func tab(_ key: String, is id: String, in store: DaemonStore) { panes.place(key, as: id, in: store, own: services?.daemon.store) }
     func tabClosed(_ key: String) { panes.close(key); tabImages.remove(key) }
     func badgeCount(for key: String) -> Int? { panes.badge(for: key) }
     func tabImage(for key: String) -> TabImage? { tabImages.image(key, panes.icon(for: key)) }
@@ -72,9 +71,7 @@ final class RemoteLayerPageService: InternalPageProvider {
         guard let pane = named == nil ? services.windows.active?.content?.pageTabPane ?? services.windows.controllers.first?.content?.pageTabPane : shown ?? held.flatMap({ services.paneController(for: $0.pane) }) else {
             guard let (daemon, model) = held else { return RemoteLayerControlMethods.noPane(named) }
             panes.prepare(key, source: source)
-            if let window = services.windows.active ?? services.windows.controllersActingFirst.first,
-               services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: window, focus: false, key: key) != nil { return RemoteLayerControlMethods.parked(key) }
-            services.pages.open(.remoteLayer, in: model.id, of: daemon.store, key: key)
+            if (services.windows.active ?? services.windows.controllersActingFirst.first).flatMap({ services.pages.openStoreTab(.remoteLayer, in: model, of: daemon, services: services, controller: nil, window: $0, focus: false, key: key) }) == nil { services.pages.open(.remoteLayer, in: model.id, of: daemon.store, key: key) }
             return RemoteLayerControlMethods.parked(key)
         }
         let focus = (params["focus"] as? Bool) == true

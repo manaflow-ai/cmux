@@ -11,6 +11,7 @@
 // a step is picked from measured widths before paint (no flicker), and again when the line's box
 // resizes; a step grows back only with room to spare (hysteresis), so a boundary never flaps. The
 // line fills the header's free room, so the time and the controls after it never move or clip.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Translate } from "../i18n";
 import { PHASE_DWELL_MS } from "./hatStep";
@@ -82,10 +83,7 @@ export function HeadSummary({
     };
     setWidths(measured);
     fit();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(fit);
-    observer.observe(box);
-    return () => observer.disconnect();
+    return observeElementResize(box, fit);
   }, [kinds, countOnly]);
   const step =
     widths && level !== undefined && widths.kinds.length === kinds.length

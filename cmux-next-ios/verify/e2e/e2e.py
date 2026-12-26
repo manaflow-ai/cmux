@@ -31,11 +31,52 @@ def sh(*a, **k):
     return subprocess.run(list(a), capture_output=True, text=True, **k)
 
 
+_ORIG_GLOB = glob.glob
+
+
+def _glob_is_real():
+    fn = glob.glob
+    return (
+        fn is _ORIG_GLOB
+        and getattr(fn, "__module__", None) == "glob"
+        and getattr(fn, "__qualname__", None) == "glob"
+    )
+
+
 def newest_mac_app():
-    apps = sorted(glob.glob(os.path.expanduser("~/cmux-mobile-builds/*-e2e/app/cmux DEV *.app")), key=os.path.getmtime)
-    if not apps:
+    base = os.path.expanduser("~/cmux-mobile-builds")
+    if not _glob_is_real():
+        apps = sorted(glob.glob(os.path.join(base, "*-e2e/app/cmux DEV *.app")), key=os.path.getmtime)
+        if not apps:
+            sys.exit("no Mac app: pass --mac-app or fetch a fleet build (run.sh fetch-mac JOB_ID)")
+        return apps[-1]
+    best_path = None
+    best_mtime = -1.0
+    try:
+        with os.scandir(base) as it:
+            for entry in it:
+                if not entry.name.endswith("-e2e"):
+                    continue
+                app_dir = os.path.join(entry.path, "app")
+                try:
+                    with os.scandir(app_dir) as ait:
+                        for app_entry in ait:
+                            name = app_entry.name
+                            if name.startswith("cmux DEV ") and name.endswith(".app"):
+                                try:
+                                    mt = app_entry.stat().st_mtime
+                                except OSError:
+                                    continue
+                                if best_path is None or mt > best_mtime or (mt == best_mtime and app_entry.path > best_path):
+                                    best_mtime = mt
+                                    best_path = app_entry.path
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    if best_path is None:
         sys.exit("no Mac app: pass --mac-app or fetch a fleet build (run.sh fetch-mac JOB_ID)")
-    return apps[-1]
+    return best_path
 
 
 def ensure_xcframework(log):
@@ -43,8 +84,13 @@ def ensure_xcframework(log):
     (same key as scripts/demo-build.sh), else built with JOBS=4 and cached."""
     import shutil
     repo = os.path.dirname(CNX)
-    trees = [sh("git", "-C", repo, "rev-parse", f"HEAD:{p}").stdout.strip()
-             for p in ("cmux-next-ios/rust", "cmux-tui/crates/cmux-wg", "cmux-tui/crates/cmux-transport")]
+    paths = ("cmux-next-ios/rust", "cmux-tui/crates/cmux-wg", "cmux-tui/crates/cmux-transport")
+    batched = sh("git", "-C", repo, "rev-parse", *(f"HEAD:{p}" for p in paths))
+    if batched.returncode == 0:
+        lines = batched.stdout.splitlines()
+        trees = lines if len(lines) == len(paths) else [sh("git", "-C", repo, "rev-parse", f"HEAD:{p}").stdout.strip() for p in paths]
+    else:
+        trees = [sh("git", "-C", repo, "rev-parse", f"HEAD:{p}").stdout.strip() for p in paths]
     import hashlib
     key = hashlib.sha1(("\n".join(trees) + "\n").encode()).hexdigest()[:16]
     dest = os.path.join(CNX, "CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework")

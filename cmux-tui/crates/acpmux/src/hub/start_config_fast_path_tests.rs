@@ -43,10 +43,13 @@ fn already_on_start_model_matches_reported_legacy_and_config_option() {
     assert!(!already_on_start_model(&meta, "gpt-6.2-sol"));
 
     // Legacy ACP `models.currentModelId` match (Codex / Antigravity / Gemini).
-    meta.models = Some(json!({
-        "currentModelId": "gpt-6.2-sol",
-        "availableModels": [{"modelId": "gpt-6.2-sol", "name": "GPT-6.2 Sol"}]
-    }));
+    meta.models = Some(
+        json!({
+            "currentModelId": "gpt-6.2-sol",
+            "availableModels": [{"modelId": "gpt-6.2-sol", "name": "GPT-6.2 Sol"}]
+        })
+        .into(),
+    );
     assert!(already_on_start_model(&meta, "gpt-6.2-sol"));
     assert!(!already_on_start_model(&meta, "gpt-6-luna"));
 
@@ -70,7 +73,7 @@ fn already_on_start_model_matches_reported_legacy_and_config_option() {
     assert!(!already_on_start_model(&meta, "gpt-6-luna"));
 
     // Disagreeing legacy `models.currentModelId` forces the RPC so both stay in sync.
-    meta.models = Some(json!({"currentModelId": "gpt-6-luna"}));
+    meta.models = Some(json!({"currentModelId": "gpt-6-luna"}).into());
     assert!(!already_on_start_model(&meta, "gpt-6.2-sol"));
 }
 

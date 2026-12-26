@@ -6,6 +6,7 @@
 //
 // `createMockClient` connects a page client to it over the protocol's in-memory transport
 // pair, so the page's calls cross the real envelope (call/ok/err/sub/ev).
+import { sameJson } from "../../sameJson";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { runMockAgentKeys } from "./mockAgentKeys";
 import { mockAutocloudState, runMockAutocloud } from "./mockAutocloud";
@@ -458,7 +459,7 @@ export type MockHistoryEntry = {
 
 function sameValues(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>): boolean {
   if (a.size !== b.size) return false;
-  for (const [key, value] of a) if (!b.has(key) || JSON.stringify(b.get(key)) !== JSON.stringify(value)) return false;
+  for (const [key, value] of a) if (!b.has(key) || !sameJson(b.get(key), value)) return false;
   return true;
 }
 

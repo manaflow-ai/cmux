@@ -96,28 +96,15 @@ struct LaunchShellTests {
         #expect(LaunchShellPaths.build(info: [:]) == "unknown")
     }
 
-    /// Even when stage 0 does not open a window (`showsWindow: false`), `LaunchShell.prepare` still
-    /// loads `layout-cache/v1.json` and exposes `launchFrame`, and `willPresent` applies that exact
-    /// frame before the real window is ordered on screen.
-    @Test func preparedLayoutCachePinsWindowFrameBeforeOrderingOnScreen() throws {
-        guard let screen = NSScreen.screens.first else { return }
-        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-frame-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: support) }
-        let visible = screen.visibleFrame
-        let saved = CGRect(
-            x: (visible.minX + 44).rounded(),
-            y: (visible.minY + 38).rounded(),
-            width: min(940, visible.width - 88).rounded(),
-            height: min(610, visible.height - 76).rounded()
-        )
+    /// Writes a layout cache with one themed window at `frame` on `screen`, as the app's last run leaves it.
+    private static func saveLayoutCache(in support: URL, window frame: CGRect, on screen: NSScreen) throws {
         let displayID = LayoutCacheDisplay.id(of: screen)
         let cache = LayoutCacheDocument(
             buildKey: "old-build+1",
             displays: [LayoutCacheDisplay(id: displayID, frame: LayoutCacheRect(screen.frame), backingScale: screen.backingScaleFactor)],
             windows: [LayoutCacheWindow(
                 id: "w-1",
-                frame: LayoutCacheRect(saved),
+                frame: LayoutCacheRect(frame),
                 displayId: displayID,
                 backingScale: screen.backingScaleFactor,
                 fullscreen: false,
@@ -135,6 +122,26 @@ struct LaunchShellTests {
         let cacheURL = URL(fileURLWithPath: cachePath)
         try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(try #require(LayoutCacheFFI.json(cache)).utf8).write(to: cacheURL)
+    }
+
+    /// Even when stage 0 does not open a window (`showsWindow: false`), `LaunchShell.prepare` still
+    /// loads `layout-cache/v1.json` and exposes `launchFrame`, and `willPresent` applies that exact
+    /// frame before the real window is ordered on screen.
+    @Test func preparedLayoutCachePinsWindowFrameBeforeOrderingOnScreen() throws {
+        guard let screen = NSScreen.screens.first else { return }
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-frame-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let visible = screen.visibleFrame
+        let saved = CGRect(
+            x: (visible.minX + 44).rounded(),
+            y: (visible.minY + 38).rounded(),
+            width: min(940, visible.width - 88).rounded(),
+            height: min(610, visible.height - 76).rounded()
+        )
+        try Self.saveLayoutCache(in: support, window: saved, on: screen)
+        // An earlier run's state: without it the plan is a first launch ever, which restores no frame.
+        try Data("{}\n".utf8).write(to: support.appending(path: "launch-times.jsonl"))
 
         let marks = LaunchShellMarks()
         // New build key ("new-build+2" != "old-build+1"), simulating a nightly update with no stage 0 window.
@@ -194,11 +201,15 @@ struct LaunchShellTests {
 
     /// When stage 0 is already dismissed or swapped before a content wait expires, its timers are
     /// cancelled and no stale swap runs afterwards.
-    @Test func dismissCancelsPendingTimersCleanly() async {
+    /// Stage 0 opens only with a saved look (``noSavedLookMakesNoWindow()``), so the last run's layout cache is there.
+    @Test func dismissCancelsPendingTimersCleanly() async throws {
         _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first else { return }
         let marks = LaunchShellMarks()
         let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-dismiss-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: support) }
+        try Self.saveLayoutCache(in: support, window: screen.visibleFrame.insetBy(dx: 40, dy: 40).integral, on: screen)
         let shell = LaunchShell.prepare(support: support, build: "build+1", showsWindow: true, mark: { marks.append($0) })
         shell.content.bare = { frame, _ in NSView(frame: frame) }
         shell.content.bareReady = { _ in }
@@ -211,6 +222,65 @@ struct LaunchShellTests {
         shell.dismiss(swappedTo: real)
         #expect(shell.window == nil)
         #expect(marks.all.contains { $0.hasPrefix("launch_shell.swapped") })
+    }
+    /// Stage 0 hands its decoded launch image to its window view and drops `LaunchShellPrepared`'s copy,
+    /// and `dismiss` clears the stage-0 window's contentView so the full-window Retina CGImage is freed.
+    @Test func stageZeroShowAndDismissReleasesDecodedLaunchImage() async throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appending(path: "launch-shell-img-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let cgImage = try #require(context.makeImage())
+        let png = try #require(NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]))
+        let url = folder.appending(path: "frame.png")
+        try png.write(to: url)
+
+        let marks = LaunchShellMarks()
+        let prepared = LaunchShellPrepared(frame: CGRect(x: 100, y: 100, width: 640, height: 400),
+                                           look: LaunchShellLook(background: .black, bar: .black, dark: true), imagePath: url.path)
+        prepared.decode(url.path, mark: { marks.append($0) })
+        let deadline = ContinuousClock.now + .seconds(5)
+        while prepared.isDecoding, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(prepared.image() != nil, "background decode populates the launch image")
+
+        let shell = LaunchShell(prepared: prepared, mark: { marks.append($0) })
+        shell.show(title: "cmux")
+        let stage0 = try #require(shell.window)
+        #expect(stage0.contentView?.layer?.contents != nil, "stage 0 draws the launch image with no blank cover")
+        #expect(prepared.image() == nil, "prepared drops its duplicate CGImage once stage 0 owns it")
+
+        shell.dismiss()
+        #expect(shell.window == nil)
+        #expect(stage0.contentView == nil, "dismiss clears the image view so the Retina CGImage is released")
+    }
+
+    /// If `presented` or `dismiss` releases the prepared image while background decode is still running,
+    /// the late decode result is discarded rather than retained for the lifetime of `LaunchShell`.
+    @Test func releaseImageDiscardsLateBackgroundDecode() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "launch-shell-late-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let context = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let cgImage = try #require(context.makeImage())
+        let png = try #require(NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]))
+        let url = folder.appending(path: "frame.png")
+        try png.write(to: url)
+
+        let prepared = LaunchShellPrepared(frame: CGRect(x: 100, y: 100, width: 640, height: 400),
+                                           look: LaunchShellLook(background: .black, bar: .black, dark: true), imagePath: url.path)
+        prepared.decode(url.path, mark: { _ in })
+        prepared.releaseImage()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while prepared.isDecoding, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(prepared.image() == nil, "discarded decode must not retain a CGImage")
+        var delivered: CGImage?
+        prepared.whenDecoded { delivered = $0 }
+        #expect(delivered == nil)
     }
 }
 

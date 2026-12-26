@@ -397,7 +397,7 @@ pub(crate) fn family_of(m: &SessionMeta) -> String {
 /// the default Claude row, but runs Claude Code with Claude Code's modes: keyed by that family,
 /// the mode tables knew no mode that asks, and a chat under deny-all or review stayed in `auto`.
 pub(crate) fn mode_family(m: &SessionMeta) -> String {
-    mode_family_by(m.agent_info.as_ref(), m.family.as_deref(), &m.harness)
+    mode_family_by(m.agent_info.as_deref(), m.family.as_deref(), &m.harness)
 }
 
 /// The one rule of every gate that lets a mode through without the person (the Web gates, and the

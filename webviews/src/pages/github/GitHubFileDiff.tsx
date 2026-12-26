@@ -5,6 +5,7 @@
 // (added and removed tints, no syntax colours) rather than tokenized on the page's main thread;
 // the full diff viewer, one click away, has them.
 import { useEffect, useMemo, useState } from "react";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { getSingularPatch, setLanguageOverride } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import {
@@ -35,11 +36,7 @@ const inlineUnsafeCSS = `${diffUnsafeCSS}
 export function GitHubFileDiff({ patch }: { patch: string }) {
   registerAgentDiffTheme();
   const [themeType, setThemeType] = useState(pageThemeType);
-  useEffect(() => {
-    const theme = new MutationObserver(() => setThemeType(pageThemeType()));
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => theme.disconnect();
-  }, []);
+  useEffect(() => observeRootAttributes(document, ["data-theme"], () => setThemeType(pageThemeType())), []);
   const fileDiff = useMemo(() => setLanguageOverride(getSingularPatch(patch), "text"), [patch]);
   const options = useMemo(
     () => ({

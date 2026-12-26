@@ -9,10 +9,8 @@
 //! cells to show as the real ones, and spans whose override goes because the records now draw
 //! them right. Each delta names the record seq it was computed against.
 
-use std::hash::{Hash, Hasher};
-
 use crate::wire::{Reader, put, put_shift, put_style, put_text};
-use crate::{Cell, Grid, INVERSE, Style};
+use crate::{Cell, Color, Grid, INVERSE, Style};
 
 // The v1 empty cell marker is the v2 run marker.
 const EMPTY: u8 = 2;
@@ -47,10 +45,12 @@ pub struct Overlay {
     cells: Vec<Vec<Option<Cell>>>,
 }
 
-enum Change {
+#[derive(Clone, Copy)]
+enum CellChange {
     Keep,
     Clear,
-    Set(Cell),
+    Set,
+    SetRightHalf,
 }
 
 fn cell_at(grid: &Grid, y: usize, x: usize) -> Option<&Cell> {
@@ -90,29 +90,57 @@ impl Overlay {
     /// stays as it is, one the records draw right loses its override, and any other is set to
     /// the real cell.
     pub fn diff(&self, drawn: &Grid, real: &Grid) -> Vec<Span> {
-        let blank = Cell::default();
         let mut spans = Vec::new();
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
         for (y, row) in self.cells.iter().enumerate() {
             let Ok(row_no) = u16::try_from(y) else { break };
-            let changes: Vec<Change> = row
-                .iter()
-                .enumerate()
-                .map(|(x, over)| {
-                    let want = cell_at(real, y, x).unwrap_or(&blank);
-                    let under = cell_at(drawn, y, x).unwrap_or(&blank);
-                    let shown = over.as_ref().unwrap_or(under);
-                    if shown.looks_same(want) {
-                        Change::Keep
-                    } else if under.looks_same(want) {
-                        Change::Clear
-                    } else {
-                        Change::Set(want.clone())
-                    }
-                })
-                .collect();
-            row_spans(real, y, row_no, changes, &mut spans);
+            changes.clear();
+            for (x, over) in row.iter().enumerate() {
+                let want = cell_at(real, y, x).unwrap_or(&BLANK);
+                let under = cell_at(drawn, y, x).unwrap_or(&BLANK);
+                let shown = over.as_ref().unwrap_or(under);
+                let change = if shown.looks_same(want) {
+                    CellChange::Keep
+                } else if under.looks_same(want) {
+                    CellChange::Clear
+                } else {
+                    CellChange::Set
+                };
+                changes.push(change);
+            }
+            row_spans(|x| cell_at(real, y, x), row_no, &mut changes, &mut spans);
         }
         spans
+    }
+
+    /// Keyframe delta of this overlay over a blank drawn screen (shift is always 0, since
+    /// scrolling a blank overlay over a blank screen is a no-op).
+    pub(crate) fn keyframe_delta_over_blank(&self, seq: u64, at_ms: u64) -> Delta {
+        let mut spans = Vec::new();
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
+        for (y, row) in self.cells.iter().enumerate() {
+            let Ok(row_no) = u16::try_from(y) else { break };
+            changes.clear();
+            let mut any_change = false;
+            for over in row {
+                let want = over.as_ref().unwrap_or(&BLANK);
+                if BLANK.looks_same(want) {
+                    changes.push(CellChange::Keep);
+                } else {
+                    changes.push(CellChange::Set);
+                    any_change = true;
+                }
+            }
+            if any_change {
+                row_spans(
+                    |x| row.get(x).map(|slot| slot.as_ref().unwrap_or(&BLANK)),
+                    row_no,
+                    &mut changes,
+                    &mut spans,
+                );
+            }
+        }
+        Delta { seq, at_ms, shift: 0, spans }
     }
 
     /// Scroll the shown screen up by `by` rows (down when negative), blank rows coming in. A
@@ -212,6 +240,21 @@ impl Overlay {
         at_ms: u64,
         scratch: &mut Vec<u8>,
     ) -> Option<Delta> {
+        self.delta_over_blank_encoded(real, shown, real_hashes, seq, at_ms, scratch)
+            .map(|(delta, _)| delta)
+    }
+
+    /// Like [`Overlay::delta_over_blank`], also returning the winning delta's encoded bytes so
+    /// [`crate::stream::HybridStream::update`] does not encode it a second time.
+    pub(crate) fn delta_over_blank_encoded(
+        &self,
+        real: &Grid,
+        shown: &[u64],
+        real_hashes: &[u64],
+        seq: u64,
+        at_ms: u64,
+        scratch: &mut Vec<u8>,
+    ) -> Option<(Delta, Vec<u8>)> {
         if shown == real_hashes {
             return None;
         }
@@ -229,7 +272,8 @@ impl Overlay {
                 .filter(|(y, want)| shifted(by, *y).unwrap_or(blank_row) == **want)
                 .count()
         };
-        let mut tries = [(0i16, lined_up(0)); SHIFT_TRIES + 1];
+        let base_score = lined_up(0);
+        let mut tries = [(0i16, base_score); SHIFT_TRIES + 1];
         let limit = i16::try_from(self.rows).unwrap_or(i16::MAX);
         for by in (-(limit / 4)..limit).filter(|by| *by != 0) {
             let score = lined_up(by);
@@ -243,9 +287,10 @@ impl Overlay {
                 }
             }
         }
-        let mut best: Option<(Delta, usize)> = None;
+        let mut best: Option<(Delta, Vec<u8>)> = None;
+        let mut changes = Vec::with_capacity(usize::from(self.cols));
         for (by, score) in tries {
-            if best.is_some() && score <= tries[0].1 {
+            if best.is_some() && score <= base_score {
                 continue;
             }
             let mut spans = Vec::new();
@@ -254,16 +299,18 @@ impl Overlay {
                     continue;
                 }
                 let source = from(by, y).and_then(|y| self.cells.get(y));
-                self.diff_row_over_blank(y, source, real, &mut spans);
+                self.diff_row_over_blank(y, source, real, &mut changes, &mut spans);
             }
             let candidate = Delta { seq, at_ms, shift: by, spans };
             scratch.clear();
             candidate.encode_into(scratch);
-            if best.as_ref().is_none_or(|(_, len)| scratch.len() < *len) {
-                best = Some((candidate, scratch.len()));
+            if best.as_ref().is_none_or(|(_, bytes)| scratch.len() < bytes.len()) {
+                let mut encoded = Vec::with_capacity(scratch.len());
+                encoded.extend_from_slice(scratch);
+                best = Some((candidate, encoded));
             }
         }
-        best.map(|(delta, _)| delta)
+        best
     }
 
     /// [`Overlay::diff`]'s spans for row `y`, its overrides `source` (a shifted row, `None`
@@ -273,24 +320,25 @@ impl Overlay {
         y: usize,
         source: Option<&Vec<Option<Cell>>>,
         real: &Grid,
+        changes: &mut Vec<CellChange>,
         spans: &mut Vec<Span>,
     ) {
         let Ok(row_no) = u16::try_from(y) else { return };
-        let changes: Vec<Change> = (0..usize::from(self.cols))
-            .map(|x| {
-                let want = cell_at(real, y, x).unwrap_or(&BLANK);
-                let shown =
-                    source.and_then(|row| row.get(x)).and_then(Option::as_ref).unwrap_or(&BLANK);
-                if shown.looks_same(want) {
-                    Change::Keep
-                } else if BLANK.looks_same(want) {
-                    Change::Clear
-                } else {
-                    Change::Set(want.clone())
-                }
-            })
-            .collect();
-        row_spans(real, y, row_no, changes, spans);
+        changes.clear();
+        for x in 0..usize::from(self.cols) {
+            let want = cell_at(real, y, x).unwrap_or(&BLANK);
+            let shown =
+                source.and_then(|row| row.get(x)).and_then(Option::as_ref).unwrap_or(&BLANK);
+            let change = if shown.looks_same(want) {
+                CellChange::Keep
+            } else if BLANK.looks_same(want) {
+                CellChange::Clear
+            } else {
+                CellChange::Set
+            };
+            changes.push(change);
+        }
+        row_spans(|x| cell_at(real, y, x), row_no, changes, spans);
     }
 
     /// Apply a delta: its scroll, then its spans.
@@ -323,9 +371,14 @@ impl Overlay {
     }
 }
 
-/// One row's spans from its per-cell `changes` against `real`: a wide glyph's right half that
-/// changes goes as its own set, ahead of the glyph's, and runs of one style are one span.
-fn row_spans(real: &Grid, y: usize, row_no: u16, mut changes: Vec<Change>, spans: &mut Vec<Span>) {
+/// One row's spans from its per-cell `changes` against `cell_fn`: a wide glyph's right half
+/// that changes goes as its own set, ahead of the glyph's, and runs of one style are one span.
+fn row_spans<'a>(
+    cell_fn: impl Fn(usize) -> Option<&'a Cell>,
+    row_no: u16,
+    changes: &mut [CellChange],
+    spans: &mut Vec<Span>,
+) {
     // A glyph that is not one ASCII character and the empty cell right of it (the right
     // half of a wide glyph): a blank written or erased over the right half erases the
     // glyph in the viewer's terminal (a right half that looks blank, as one with only a
@@ -336,9 +389,8 @@ fn row_spans(real: &Grid, y: usize, row_no: u16, mut changes: Vec<Change>, spans
     // it, so the two go in one span. A right half of another style (a blank right of a
     // narrow glyph, or a wide glyph's spacer the grid left plain) goes as its own span
     // before the glyph's, so the glyph is written over it and stays.
-    let mut right_half = vec![false; changes.len()];
     for x in 0..changes.len().saturating_sub(1) {
-        let (Some(glyph), Some(right)) = (cell_at(real, y, x), cell_at(real, y, x + 1)) else {
+        let (Some(glyph), Some(right)) = (cell_fn(x), cell_fn(x + 1)) else {
             break;
         };
         let paired = right.text.is_empty()
@@ -346,48 +398,53 @@ fn row_spans(real: &Grid, y: usize, row_no: u16, mut changes: Vec<Change>, spans
             && !matches!(glyph.text.as_bytes(), [b] if (0x20..=0x7e).contains(b));
         if paired
             && let [this, next, ..] = changes.get_mut(x..).unwrap_or_default()
-            && !matches!(next, Change::Keep)
+            && !matches!(next, CellChange::Keep)
         {
-            *this = Change::Set(glyph.clone());
-            *next = Change::Set(right.clone());
-            if let [_, half, ..] = right_half.get_mut(x..).unwrap_or_default() {
-                *half = true;
-            }
+            *this = CellChange::Set;
+            *next = CellChange::SetRightHalf;
         }
     }
     let mut open: Option<Span> = None;
-    for (x, change) in changes.into_iter().enumerate() {
+    for (x, &change) in changes.iter().enumerate() {
         let Ok(col) = u16::try_from(x) else { break };
-        if let (Change::Set(cell), Some(Span::Set { cells, .. })) = (&change, &mut open)
-            && right_half.get(x).copied().unwrap_or(false)
-            && cells.first().is_some_and(|first| first.style != cell.style)
+        if matches!(change, CellChange::SetRightHalf)
+            && let Some(Span::Set { cells, .. }) = &mut open
         {
-            let glyph: Vec<Cell> = cells.pop().into_iter().collect();
-            if cells.is_empty() {
-                // The glyph was the span's only cell: nothing is left of it to send.
-                open = None;
-            } else {
-                spans.extend(open.take());
+            let cell = cell_fn(x).unwrap_or(&BLANK);
+            if cells.first().is_some_and(|first| first.style != cell.style) {
+                let glyph: Vec<Cell> = cells.pop().into_iter().collect();
+                if cells.is_empty() {
+                    // The glyph was the span's only cell: nothing is left of it to send.
+                    open = None;
+                } else {
+                    spans.extend(open.take());
+                }
+                spans.push(Span::Set { row: row_no, col, cells: vec![cell.clone()] });
+                // The glyph's span ends here: it starts left of this cell, so the next cell
+                // cannot join it.
+                spans.push(Span::Set { row: row_no, col: col.saturating_sub(1), cells: glyph });
+                continue;
             }
-            spans.push(Span::Set { row: row_no, col, cells: vec![cell.clone()] });
-            // The glyph's span ends here: it starts left of this cell, so the next cell
-            // cannot join it.
-            spans.push(Span::Set { row: row_no, col: col.saturating_sub(1), cells: glyph });
-            continue;
         }
         match (change, &mut open) {
-            (Change::Clear, Some(Span::Clear { len, .. })) => *len += 1,
-            (Change::Set(cell), Some(Span::Set { cells, .. }))
-                if cells.first().is_some_and(|first| first.style == cell.style) =>
+            (CellChange::Clear, Some(Span::Clear { len, .. })) => *len += 1,
+            (CellChange::Set | CellChange::SetRightHalf, Some(Span::Set { cells, .. }))
+                if cells
+                    .first()
+                    .is_some_and(|first| first.style == cell_fn(x).unwrap_or(&BLANK).style) =>
             {
-                cells.push(cell);
+                cells.push(cell_fn(x).unwrap_or(&BLANK).clone());
             }
             (change, open) => {
                 spans.extend(open.take());
                 *open = match change {
-                    Change::Keep => None,
-                    Change::Clear => Some(Span::Clear { row: row_no, col, len: 1 }),
-                    Change::Set(cell) => Some(Span::Set { row: row_no, col, cells: vec![cell] }),
+                    CellChange::Keep => None,
+                    CellChange::Clear => Some(Span::Clear { row: row_no, col, len: 1 }),
+                    CellChange::Set | CellChange::SetRightHalf => Some(Span::Set {
+                        row: row_no,
+                        col,
+                        cells: vec![cell_fn(x).unwrap_or(&BLANK).clone()],
+                    }),
                 };
             }
         }
@@ -400,26 +457,76 @@ const SHIFT_TRIES: usize = 2;
 
 static BLANK: Cell = Cell { text: String::new(), style: Style::PLAIN };
 
+#[inline]
+fn pack_color(color: Color) -> u32 {
+    match color {
+        Color::Default => 0,
+        Color::Palette(i) => (1 << 24) | u32::from(i),
+        Color::Rgb(r, g, b) => {
+            (2 << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+        }
+    }
+}
+
+#[inline]
+fn fx_mix(h: u64, v: u64) -> u64 {
+    (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+
 /// A row's hash, equal for rows whose cells [`Cell::looks_same`]: a cell that draws no glyph
 /// hashes as one blank, its foreground only under inverse.
 pub fn row_hash<'a>(cells: impl Iterator<Item = &'a Cell>) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut h = 0x9e37_79b9_7f4a_7c15u64;
     for cell in cells {
         let style = cell.style;
+        let bg = pack_color(style.bg);
+        let attrs = u64::from(style.attrs);
         if cell.is_blank() {
-            0u8.hash(&mut hasher);
-            if style.attrs & INVERSE != 0 {
-                style.fg.hash(&mut hasher);
-            }
+            let fg = if style.attrs & INVERSE != 0 { pack_color(style.fg) } else { 0 };
+            h = fx_mix(h, (u64::from(fg) << 32) | u64::from(bg));
+            h = fx_mix(h, attrs);
         } else {
-            1u8.hash(&mut hasher);
-            cell.text.hash(&mut hasher);
-            style.fg.hash(&mut hasher);
+            let fg = pack_color(style.fg);
+            h = fx_mix(h, (u64::from(fg) << 32) | u64::from(bg));
+            let bytes = cell.text.as_bytes();
+            match bytes {
+                [b] => {
+                    h = fx_mix(h, (1u64 << 63) | (attrs << 8) | u64::from(*b));
+                }
+                _ => {
+                    h = fx_mix(h, (1u64 << 62) | (attrs << 16) | (bytes.len() as u64));
+                    let mut chunks = bytes.chunks_exact(8);
+                    for chunk in &mut chunks {
+                        let word = u64::from_le_bytes([
+                            chunk.first().copied().unwrap_or(0),
+                            chunk.get(1).copied().unwrap_or(0),
+                            chunk.get(2).copied().unwrap_or(0),
+                            chunk.get(3).copied().unwrap_or(0),
+                            chunk.get(4).copied().unwrap_or(0),
+                            chunk.get(5).copied().unwrap_or(0),
+                            chunk.get(6).copied().unwrap_or(0),
+                            chunk.get(7).copied().unwrap_or(0),
+                        ]);
+                        h = fx_mix(h, word);
+                    }
+                    let rem = chunks.remainder();
+                    if !rem.is_empty() {
+                        let mut tail = 0u64;
+                        for (idx, &b) in rem.iter().enumerate() {
+                            tail |= u64::from(b) << (idx * 8);
+                        }
+                        h = fx_mix(h, tail);
+                    }
+                }
+            }
         }
-        style.bg.hash(&mut hasher);
-        style.attrs.hash(&mut hasher);
     }
-    hasher.finish()
+    // SplitMix64 final avalanche.
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
 }
 
 /// [`row_hash`] of each of `grid`'s rows, `cols` cells each (a missing cell is blank), into `out`.
@@ -474,7 +581,7 @@ impl Delta {
         let at_ms = r.varint()?;
         let shift = r.shift()?;
         let count = r.varint()?;
-        let mut spans = Vec::new();
+        let mut spans = Vec::with_capacity(usize::try_from(count).unwrap_or(0).min(1024));
         for _ in 0..count {
             let row = r.u16()?;
             let col = r.u16()?;

@@ -12,7 +12,10 @@
 //! cubics, so the count never changes and a far neighbour leaves the rest
 //! outline untouched.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::FRAC_1_SQRT_2;
+
+/// Cubic Bezier handle scale for an eighth-circle arc: `4/3 * tan(pi / 16)`.
+const EIGHTH_ARC_K: f64 = 0.265_216_489_839_543_93;
 
 use super::{GOO_OUTLINE_POINTS, Outline, Point, finite_or, length_or_zero};
 
@@ -122,31 +125,34 @@ impl Shape {
             feet_leading: fl,
             feet_trailing: ft,
         } = *self;
+        let s = FRAC_1_SQRT_2;
         let mut pen = Pen::new(Point::new(l - fl, b));
-        // Leading fillet: center (l - fl, b - fl), from straight down to straight right.
-        pen.arc(Point::new(l - fl, b - fl), fl, FRAC_PI_2, 0., 2);
+        // Leading fillet: center (l - fl, b - fl), pi/2 -> 0 (CCW, dir = -1).
+        pen.quarter_arc(Point::new(l - fl, b - fl), fl, (0., 1.), (s, s), (1., 0.), -1.);
         pen.line(Point::new(l, t + c), 3);
-        pen.arc(Point::new(l + c, t + c), c, 2. * FRAC_PI_2, 3. * FRAC_PI_2, 2);
+        // Top-left corner: pi -> 3*pi/2 (CW, dir = +1).
+        pen.quarter_arc(Point::new(l + c, t + c), c, (-1., 0.), (-s, -s), (0., -1.), 1.);
         pen.line(Point::new(r - c, t), 6);
-        pen.arc(Point::new(r - c, t + c), c, 3. * FRAC_PI_2, 4. * FRAC_PI_2, 2);
+        // Top-right corner: 3*pi/2 -> 2*pi (CW, dir = +1).
+        pen.quarter_arc(Point::new(r - c, t + c), c, (0., -1.), (s, -s), (1., 0.), 1.);
         pen.line(Point::new(r, b - ft), 3);
-        // Trailing fillet: center (r + ft, b - ft), from straight left to straight down.
-        pen.arc(Point::new(r + ft, b - ft), ft, 2. * FRAC_PI_2, FRAC_PI_2, 2);
+        // Trailing fillet: center (r + ft, b - ft), pi -> pi/2 (CCW, dir = -1).
+        pen.quarter_arc(Point::new(r + ft, b - ft), ft, (-1., 0.), (-s, s), (0., 1.), -1.);
         pen.line(Point::new(l - fl, b), 4);
         let mut out = pen.out;
         let h = b - t;
         if lean != 0. && lean.is_finite() && h > 0. {
+            let inv_h = lean / h;
             for p in &mut out.p {
-                p.x += lean * (b - p.y) / h;
+                p.x += (b - p.y) * inv_h;
             }
         }
         out
     }
 
-    /// Signed distance (negative inside) to the rest shape: the body's
-    /// rounded-top box, unioned with each fillet (its corner square less the
-    /// disc that rounds it). 1-Lipschitz, exact on the boundary.
-    pub(crate) fn sd(&self, p: Point) -> f64 {
+    /// Precomputed signed-distance evaluator for the rest shape: the body's
+    /// rounded-top box, unioned with each fillet. 1-Lipschitz, exact on the boundary.
+    fn sdf(&self) -> ShapeSdf {
         let Shape {
             left: l,
             right: r,
@@ -156,16 +162,15 @@ impl Shape {
             feet_leading: fl,
             feet_trailing: ft,
         } = *self;
-        let mut d = sd_box(p, l, t, r, b, c, 0.);
-        if fl > 0. {
-            let square = sd_box(p, l - fl, b - fl, l, b, 0., 0.);
-            d = d.min(square.max(fl - p.sub(Point::new(l - fl, b - fl)).len()));
+        ShapeSdf {
+            body: BoxSdf::new(l, t, r, b, c, 0.),
+            lead: (fl > 0.).then(|| {
+                (BoxSdf::new(l - fl, b - fl, l, b, 0., 0.), Point::new(l - fl, b - fl), fl)
+            }),
+            trail: (ft > 0.).then(|| {
+                (BoxSdf::new(r, b - ft, r + ft, b, 0., 0.), Point::new(r + ft, b - ft), ft)
+            }),
         }
-        if ft > 0. {
-            let square = sd_box(p, r, b - ft, r + ft, b, 0., 0.);
-            d = d.min(square.max(ft - p.sub(Point::new(r + ft, b - ft)).len()));
-        }
-        d
     }
 }
 
@@ -183,27 +188,79 @@ impl RoundedRect {
         Self { x, y, w, h, radius: length_or_zero(self.radius).min(w * 0.5).min(h * 0.5) }
     }
 
-    pub(crate) fn sd(&self, p: Point) -> f64 {
-        sd_box(p, self.x, self.y, self.x + self.w, self.y + self.h, self.radius, self.radius)
+    fn sdf(&self) -> BoxSdf {
+        BoxSdf::new(self.x, self.y, self.x + self.w, self.y + self.h, self.radius, self.radius)
     }
 
     /// Edge-to-edge distance to the box `l..r` x `t..b` (0 when they touch).
     pub(crate) fn gap_to(&self, l: f64, t: f64, r: f64, b: f64) -> f64 {
         let dx = (self.x - r).max(l - (self.x + self.w)).max(0.);
         let dy = (self.y - b).max(t - (self.y + self.h)).max(0.);
-        dx.hypot(dy)
+        (dx * dx + dy * dy).sqrt()
     }
 }
 
-/// Signed distance to the box `x0..x1` x `y0..y1` whose top corners (smaller
-/// y) round by `top_r` and bottom corners by `bottom_r`.
-fn sd_box(p: Point, x0: f64, y0: f64, x1: f64, y1: f64, top_r: f64, bottom_r: f64) -> f64 {
-    let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-    let (hw, hh) = ((x1 - x0) * 0.5, (y1 - y0) * 0.5);
-    let rr = if p.y < cy { top_r } else { bottom_r };
-    let qx = (p.x - cx).abs() - hw + rr;
-    let qy = (p.y - cy).abs() - hh + rr;
-    qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - rr
+/// Precomputed signed-distance parameters for a rounded box.
+#[derive(Clone, Copy)]
+struct BoxSdf {
+    cx: f64,
+    cy: f64,
+    hw: f64,
+    hh: f64,
+    top_r: f64,
+    bottom_r: f64,
+}
+
+impl BoxSdf {
+    #[inline]
+    fn new(x0: f64, y0: f64, x1: f64, y1: f64, top_r: f64, bottom_r: f64) -> Self {
+        Self {
+            cx: (x0 + x1) * 0.5,
+            cy: (y0 + y1) * 0.5,
+            hw: (x1 - x0) * 0.5,
+            hh: (y1 - y0) * 0.5,
+            top_r,
+            bottom_r,
+        }
+    }
+
+    #[inline]
+    fn sd(&self, p: Point) -> f64 {
+        let rr = if p.y < self.cy { self.top_r } else { self.bottom_r };
+        let qx = (p.x - self.cx).abs() - self.hw + rr;
+        let qy = (p.y - self.cy).abs() - self.hh + rr;
+        let ox = qx.max(0.);
+        let oy = qy.max(0.);
+        (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.) - rr
+    }
+}
+
+/// Precomputed signed-distance parameters for a [`Shape`].
+#[derive(Clone, Copy)]
+struct ShapeSdf {
+    body: BoxSdf,
+    lead: Option<(BoxSdf, Point, f64)>,
+    trail: Option<(BoxSdf, Point, f64)>,
+}
+
+impl ShapeSdf {
+    #[inline]
+    fn sd(&self, p: Point) -> f64 {
+        let mut d = self.body.sd(p);
+        if let Some((sq, center, fl)) = self.lead {
+            let square = sq.sd(p);
+            let dx = p.x - center.x;
+            let dy = p.y - center.y;
+            d = d.min(square.max(fl - (dx * dx + dy * dy).sqrt()));
+        }
+        if let Some((sq, center, ft)) = self.trail {
+            let square = sq.sd(p);
+            let dx = p.x - center.x;
+            let dy = p.y - center.y;
+            d = d.min(square.max(ft - (dx * dx + dy * dy).sqrt()));
+        }
+        d
+    }
 }
 
 /// The polynomial smooth minimum: `min(a, b)`, rounded by up to `k / 4`
@@ -260,21 +317,28 @@ impl Pen {
         }
     }
 
-    /// `n` cubics along the circle `center`, `radius` from angle `a0` to
-    /// `a1` (y down: angle 0 is +x, pi/2 is +y).
-    fn arc(&mut self, center: Point, radius: f64, a0: f64, a1: f64, n: u32) {
-        let nf = f64::from(n.max(1));
-        let step = (a1 - a0) / nf;
-        let k = 4. / 3. * (step / 4.).tan() * radius;
-        for i in 0..n.max(1) {
-            let t0 = a0 + step * f64::from(i);
-            let t1 = t0 + step;
-            let p0 = Point::new(center.x + radius * t0.cos(), center.y + radius * t0.sin());
-            let p1 = Point::new(center.x + radius * t1.cos(), center.y + radius * t1.sin());
-            let c1 = p0.add(Point::new(-t0.sin(), t0.cos()).scale(k));
-            let c2 = p1.sub(Point::new(-t1.sin(), t1.cos()).scale(k));
-            self.cubic(c1, c2, p1);
-        }
+    /// Two eighth-circle cubics along `center`, `radius` through unit
+    /// `(cos, sin)` triples `u0 -> um -> u1` (`dir`: `+1.` CW, `-1.` CCW),
+    /// eliminating all runtime `sin`/`cos`/`tan` calls from outline generation.
+    fn quarter_arc(
+        &mut self,
+        center: Point,
+        radius: f64,
+        (c0, s0): (f64, f64),
+        (cm, sm): (f64, f64),
+        (c1, s1): (f64, f64),
+        dir: f64,
+    ) {
+        let k = dir * EIGHTH_ARC_K * radius;
+        let p0 = Point::new(center.x + radius * c0, center.y + radius * s0);
+        let pm = Point::new(center.x + radius * cm, center.y + radius * sm);
+        let p1 = Point::new(center.x + radius * c1, center.y + radius * s1);
+        let a_c1 = Point::new(p0.x - s0 * k, p0.y + c0 * k);
+        let a_c2 = Point::new(pm.x + sm * k, pm.y - cm * k);
+        self.cubic(a_c1, a_c2, pm);
+        let b_c1 = Point::new(pm.x - sm * k, pm.y + cm * k);
+        let b_c2 = Point::new(p1.x + s1 * k, p1.y - c1 * k);
+        self.cubic(b_c1, b_c2, p1);
     }
 }
 
@@ -311,9 +375,10 @@ pub fn neck(b: &Blob, other: &RoundedRect, k: f64) -> Outline {
 /// contour (stopping half a point inside `other`, which draws itself), then
 /// adds the displacements, Catmull-Rom fitted, to the rest cubics.
 pub(crate) fn merge(rest: &Outline, shape: &Shape, other: &RoundedRect, k: f64) -> Outline {
-    let field = |p: Point| smooth_min(shape.sd(p), other.sd(p), k);
-    let far = Point::new(other.x + other.w * 0.5, other.y + other.h * 0.5);
-    let reach = other.w.hypot(other.h) + k;
+    let shape_sdf = shape.sdf();
+    let other_sdf = other.sdf();
+    let far = Point::new(other_sdf.cx, other_sdf.cy);
+    let reach = (other.w * other.w + other.h * other.h).sqrt() + k;
     let mut anchors = [Point::default(); GOO_OUTLINE_POINTS];
     let mut c1s = [Point::default(); GOO_OUTLINE_POINTS];
     let mut c2s = [Point::default(); GOO_OUTLINE_POINTS];
@@ -341,7 +406,7 @@ pub(crate) fn merge(rest: &Outline, shape: &Shape, other: &RoundedRect, k: f64) 
         }
         *pin = false;
         let max_len = (a.sub(far).len() + reach).min(4000.);
-        let t = march(a, n, &field, |p| other.sd(p), max_len);
+        let t = march(a, n, &shape_sdf, &other_sdf, k, max_len);
         if t > 0.01 {
             *slot = n.scale(t);
         }
@@ -394,24 +459,26 @@ fn normal(c_in: Point, a: Point, c_out: Point, prev: Point, next: Point) -> Opti
     Some(Point::new(t.y / l, -t.x / l))
 }
 
-/// Distance along `n` from `o` to the first exit of `field`'s zero contour,
-/// or to half a point inside `stop`'s shape, whichever comes first.
+/// Distance along `n` from `o` to the first exit of the smooth-union zero
+/// contour, or to half a point inside `other_sdf`, whichever comes first.
+/// Evaluates `other_sdf.sd(p)` once per march step (shared by stop + smooth_min).
 fn march(
     o: Point,
     n: Point,
-    field: &impl Fn(Point) -> f64,
-    stop: impl Fn(Point) -> f64,
+    shape_sdf: &ShapeSdf,
+    other_sdf: &BoxSdf,
+    k: f64,
     max_len: f64,
 ) -> f64 {
-    let at_t = |t: f64| o.add(n.scale(t));
     let mut prev = 0.;
     let mut t = 0.;
     for _ in 0..256 {
-        let p = at_t(t);
-        if stop(p) <= -0.5 {
+        let p = Point::new(o.x + n.x * t, o.y + n.y * t);
+        let od = other_sdf.sd(p);
+        if od <= -0.5 {
             return t;
         }
-        let f = field(p);
+        let f = smooth_min(shape_sdf.sd(p), od, k);
         if !f.is_finite() {
             return prev;
         }
@@ -419,7 +486,12 @@ fn march(
             let (mut lo, mut hi) = (prev, t);
             for _ in 0..24 {
                 let mid = (lo + hi) * 0.5;
-                if field(at_t(mid)) > 0. { hi = mid } else { lo = mid }
+                let mp = Point::new(o.x + n.x * mid, o.y + n.y * mid);
+                if smooth_min(shape_sdf.sd(mp), other_sdf.sd(mp), k) > 0. {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
             }
             return lo;
         }

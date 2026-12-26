@@ -11,8 +11,6 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-const TABLE: &str = include_str!("../../../../cmux-tui/crates/acpmux/src/pricing/prices.json");
-
 /// USD per million tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rates {
@@ -31,7 +29,8 @@ struct Table {
 fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(|| {
-        let doc: Value = serde_json::from_str(TABLE).unwrap_or(Value::Null);
+        let doc: Value =
+            serde_json::from_str(crate::packed_assets::prices_json()).unwrap_or(Value::Null);
         let aliases = doc
             .get("aliases")
             .and_then(Value::as_object)

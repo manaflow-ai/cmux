@@ -131,7 +131,7 @@ export function installFocusModality(doc: Document = document): () => void {
     if (root.getAttribute(FOCUS_MODALITY_ATTRIBUTE) === next) return;
     root.setAttribute(FOCUS_MODALITY_ATTRIBUTE, next);
     anchor = null;
-    if (next === "keyboard") view.addEventListener("pointermove", onPointerMove, true);
+    if (next === "keyboard") view.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
     else view.removeEventListener("pointermove", onPointerMove, true);
   };
 

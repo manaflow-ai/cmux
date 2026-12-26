@@ -184,3 +184,103 @@ fn only_the_persons_own_daemon_counts_as_their_own_machine_for_control() {
     assert_eq!(requester(ConnAuth::Device), Requester::Other);
     assert_eq!(requester(ConnAuth::CarrierTeam), Requester::Other);
 }
+
+#[test]
+fn parse_handles_non_ascii_and_malformed_payloads_without_panicking() {
+    for payload in [
+        json!(null),
+        json!(123),
+        json!([]),
+        json!("click"),
+        json!({"name": "1é", "session": "s", "call_id": "c"}),
+        json!({"name": "90€", "session": "s", "call_id": "c"}),
+    ] {
+        let err = parse(&payload).err().expect("malformed payload must fail");
+        assert_eq!(
+            err.data.as_ref().and_then(|d| d.get("code")).and_then(Value::as_str),
+            Some("unknown_tool"),
+            "payload={payload}"
+        );
+    }
+
+    let oversized_utf8 = "é".repeat(130);
+    for (key, value) in [
+        ("session", json!(oversized_utf8)),
+        ("call_id", json!("é\u{0000}")),
+        ("label", json!("€".repeat(50))),
+        ("tag", json!("😀".repeat(70))),
+        ("scope", json!({"app_id": "é".repeat(130), "window_id": "1"})),
+    ] {
+        let mut p = base();
+        p[key] = value.clone();
+        let err = parse(&p).err().expect("oversized/control utf8 must fail");
+        assert_eq!(
+            err.data.as_ref().and_then(|d| d.get("code")).and_then(Value::as_str),
+            Some("invalid_arguments"),
+            "{key}={value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn call_refuses_unauthorized_callers_before_parsing_params() {
+    use std::time::Duration;
+
+    use super::super::conn_auth::ConnAuth;
+    use super::super::{Origin, serve_connection_authed};
+    use crate::config::{Config, StoreMode};
+    use crate::rpc::Message;
+    use tokio::sync::mpsc;
+
+    let mut config = Config::default();
+    config.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+
+    let payloads = [
+        json!({}),
+        json!({"name": "not_a_real_tool", "session": "s", "call_id": "c"}),
+        json!({"name": "click", "arguments": "bad", "session": "s", "call_id": "c"}),
+        json!({"name": "1é", "session": "90€\u{0000}", "call_id": "é"}),
+        json!({"origin": {"kind": "local"}}),
+    ];
+
+    for (origin, auth) in [
+        (Origin::Web, ConnAuth::ListenerToken),
+        (Origin::LocalApp, ConnAuth::LocalApp),
+        (Origin::Peer, ConnAuth::Device),
+    ] {
+        let Admission::Refused(expected_msg) = admit(origin, auth, None) else {
+            panic!("expected refused for {origin:?} {auth:?}");
+        };
+        for params in &payloads {
+            let (input, incoming) = mpsc::channel(16);
+            let (output, mut outgoing) = mpsc::channel(16);
+            tokio::spawn(serve_connection_authed(hub.clone(), incoming, output, origin, auth));
+            let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+            input.send(Message::request(1, method::INITIALIZE, hello).to_line()).await.unwrap();
+            let req = Message::request(2, method::MUX_COMPUTER_USE_CALL, params.clone());
+            input.send(req.to_line()).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let msg: Value = serde_json::from_str(&outgoing.recv().await.unwrap()).unwrap();
+                    if msg["id"] == 2 {
+                        return msg;
+                    }
+                }
+            })
+            .await
+            .expect("RPC answered");
+            assert_eq!(
+                reply["error"]["data"]["code"],
+                json!("computer_use_remote_denied"),
+                "origin={origin:?} auth={auth:?} params={params} reply={reply}"
+            );
+            assert_eq!(
+                reply["error"]["message"],
+                json!(expected_msg),
+                "origin={origin:?} auth={auth:?} params={params} reply={reply}"
+            );
+        }
+    }
+}

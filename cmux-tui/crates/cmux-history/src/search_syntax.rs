@@ -133,8 +133,26 @@ impl<K: PartialEq> SearchFilter<K> {
             return true;
         }
         let folded = fold(haystack);
-        self.words.iter().all(|word| folded.contains(fold(word).as_str()))
-            && !self.excluded.iter().any(|word| folded.contains(fold(word).as_str()))
+        let mut word_buf = String::new();
+        for word in &self.words {
+            word_buf.clear();
+            crate::fold::fold_into(word, &mut word_buf);
+            if !folded.contains(word_buf.as_str()) {
+                return false;
+            }
+        }
+        for word in &self.excluded {
+            word_buf.clear();
+            crate::fold::fold_into(word, &mut word_buf);
+            if folded.contains(word_buf.as_str()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn has_text_terms(&self) -> bool {
+        !self.words.is_empty() || !self.excluded.is_empty()
     }
 }
 

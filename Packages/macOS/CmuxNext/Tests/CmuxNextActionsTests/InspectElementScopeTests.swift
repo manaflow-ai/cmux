@@ -33,12 +33,14 @@ struct InspectElementScopeTests {
         }
     }
 
-    /// The workspace row's menu keeps it in the palette only (#66977: the row menu lists its everyday rows
-    /// and a short More, ContextMenuEssentials.workspaceMore).
-    @Test func eachPlacedMenuShowsPointAtElement() throws {
+    /// The short menus (the workspace row's, a tab's, a pane's: ContextMenuEssentials, #76346) leave it to the
+    /// palette and the agent pane's own menu; every other menu it is placed in shows it.
+    @Test func eachPlacedMenuShowsPointAtElementButTheShortOnes() throws {
         let catalog = ContextMenuCatalog.shared
-        for context in try placed where context != .workspaceRow {
-            #expect(catalog.referencedIDs(catalog.entries(for: context)).contains(Self.inspector), "\(context)")
+        for context in try placed {
+            let shows = catalog.referencedIDs(catalog.entries(for: context)).contains(Self.inspector)
+            #expect(shows == (ContextMenuEssentials.menus[context] == nil), "\(context)")
         }
+        #expect(try #require(ActionCatalog.all.first { $0.id == Self.inspector }).isPaletteVisible)
     }
 }

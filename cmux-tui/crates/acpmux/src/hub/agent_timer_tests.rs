@@ -117,7 +117,12 @@ async fn a_pending_loop_timer_keeps_its_machine_up_until_it_fires() {
     let child = session.child.lock().await.clone().unwrap();
     session
         .inbound_tx()
-        .send(Inbound::Exited { pid: child.pid, code: None, host_seq: None })
+        .send(Inbound::Exited {
+            agent: child.generation,
+            pid: child.pid,
+            code: None,
+            host_seq: None,
+        })
         .await
         .unwrap();
     let (done, applied) = tokio::sync::oneshot::channel();

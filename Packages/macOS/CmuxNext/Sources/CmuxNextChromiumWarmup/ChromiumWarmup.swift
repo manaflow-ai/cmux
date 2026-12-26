@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextBrowser
 public import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
@@ -69,38 +68,7 @@ public final class ChromiumWarmup {
         public init() {}
     }
 
-    /// The engine's load and start steps the warm-up drives: the App's are the engine's own
-    /// (`init(engine:)`); tests record which runs when.
-    struct Loading {
-        var isAvailable: @MainActor () -> Bool
-        /// Starts the framework map on a background thread (`CEFEngine.preload`).
-        var preload: @MainActor () -> Void
-        var usedRecently: @MainActor (TimeInterval) async -> Bool
-        var libraryLoadEnded: @MainActor () async -> Void
-        /// `CefInitialize` on the main thread (`CEFEngine.warmStart`).
-        var warmStart: @MainActor (String) async -> Void
-
-        init(isAvailable: @escaping @MainActor () -> Bool, preload: @escaping @MainActor () -> Void,
-             usedRecently: @escaping @MainActor (TimeInterval) async -> Bool,
-             libraryLoadEnded: @escaping @MainActor () async -> Void, warmStart: @escaping @MainActor (String) async -> Void) {
-            self.isAvailable = isAvailable
-            self.preload = preload
-            self.usedRecently = usedRecently
-            self.libraryLoadEnded = libraryLoadEnded
-            self.warmStart = warmStart
-        }
-
-        init(engine: CEFEngine) {
-            self.init(isAvailable: { [weak engine] in engine?.availability == .available },
-                      preload: { [weak engine] in engine?.preload() },
-                      usedRecently: { [weak engine] window in await engine?.usedRecently(within: window) ?? false },
-                      libraryLoadEnded: { [weak engine] in await engine?.libraryLoadEnded() },
-                      warmStart: { [weak engine] reason in await engine?.warmStart(reason: reason) })
-        }
-    }
-
-    private let engine: CEFEngine
-    private let loading: Loading
+    private let engine: ChromiumWarmupEngine
     private let policy: Policy
     private let now: @MainActor () -> TimeInterval
     private let isTrackingMenu: @MainActor () -> Bool
@@ -135,22 +103,8 @@ public final class ChromiumWarmup {
     /// - Parameter memoryPressure: the app's memory pressure events (`AppServices.memoryPressure`): a
     ///   warning or critical level closes the spare Chromium page and none is made until a reading is normal
     ///   again (`CEFEngine.followMemoryPressure`). Nil (tests): no such hold.
-    public convenience init(
-        engine: CEFEngine,
-        policy: Policy = Policy(),
-        clock: any Clock<Duration> = ContinuousClock(),
-        now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        isTrackingMenu: @escaping @MainActor () -> Bool = { RunLoop.main.currentMode == .eventTracking },
-        memoryPressure: MemoryPressureEvents? = nil
-    ) {
-        self.init(engine: engine, loading: Loading(engine: engine), policy: policy, clock: clock, now: now,
-                  isTrackingMenu: isTrackingMenu, memoryPressure: memoryPressure)
-    }
-
-    /// `init(engine:...)` with the load and start steps of `loading` (tests).
-    init(
-        engine: CEFEngine,
-        loading: Loading,
+    public init(
+        engine: ChromiumWarmupEngine,
         policy: Policy = Policy(),
         clock: any Clock<Duration> = ContinuousClock(),
         now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -159,7 +113,6 @@ public final class ChromiumWarmup {
     ) {
         if let memoryPressure { engine.followMemoryPressure(memoryPressure) }
         self.engine = engine
-        self.loading = loading
         self.policy = policy
         launchTimer = DemandTimer(owner: "ChromiumWarmup.preload", clock: clock)
         idleTimer = DemandTimer(owner: "ChromiumWarmup.idle", clock: clock)
@@ -178,15 +131,15 @@ public final class ChromiumWarmup {
         pagesPending: @escaping @MainActor () -> Bool = { false },
         webTabsOpen: @escaping @MainActor () -> Bool = { true }
     ) {
-        guard !launchTimer.isScheduled, loading.isAvailable() else { return }
+        guard !launchTimer.isScheduled, engine.isAvailable() else { return }
         self.defaultIsChromium = defaultIsChromium
         self.pagesPending = pagesPending
         self.webTabsOpen = webTabsOpen
         // Whenever no spare window is ready (taken, or a tab started Chromium itself), the next
         // idle moment makes one, so a new Chromium tab joins a live window (CEFSpareWindow, PL-cef-tab).
-        engine.onSpareWindowNeeded = { [weak self] in self?.spareNeeded() }
+        engine.setSpareWindowNeeded { [weak self] in self?.spareNeeded() }
         // The page the person waits for arrived: a spare that waited for it is made at the next idle moment.
-        engine.onPagesArrived = { [weak self] in self?.pagesSettled() }
+        engine.setPagesArrived { [weak self] in self?.pagesSettled() }
         launchTimer.schedule(after: policy.launchPreloadDelay) { @MainActor [weak self] in
             guard let self, !stopped else { return }
             // While new browser tabs open in Chromium, any browser tab is a Chromium tab: start it
@@ -204,12 +157,12 @@ public final class ChromiumWarmup {
     /// only once the frame committed (`CEFRuntime.initializeAfter`), so the frame pays nothing. A page
     /// that asks meanwhile shares this start (`CEFRuntime.start` is one start for all callers).
     private func startAtFirstFrame() {
-        guard reason == nil, !engine.isRunning else { return }
+        guard reason == nil, !engine.isRunning() else { return }
         reason = .launch
         // task-owner: one warm start per process; CEFEngine owns its lifetime
         Task { [weak self] in
             guard let self, !stopped else { return }
-            await loading.warmStart("firstFrame")
+            await engine.warmStart("firstFrame")
             warmStarted()
         }
     }
@@ -220,18 +173,18 @@ public final class ChromiumWarmup {
     /// page first asks for Chromium (or the warm start's idle moment), so the first Chromium page of
     /// the launch's first seconds no longer waits for a load that began 3 s after the frame.
     private func mapAtFirstFrame() {
-        if defaultIsChromium() { return loading.preload() }
+        if defaultIsChromium() { return engine.preload() }
         // task-owner: one launch check per process; reads one small file off the main thread
         Task { [weak self] in
-            guard let self, await loading.usedRecently(policy.recentUse), !stopped else { return }
-            loading.preload()
+            guard let self, await engine.usedRecently(policy.recentUse), !stopped else { return }
+            engine.preload()
         }
     }
 
     /// No spare Chromium window is ready: the next idle moment makes one, unless a warm start
     /// already waits for one (it ends with the spare).
     private func spareNeeded() {
-        guard !stopped, engine.isRunning, !waiting else { return }
+        guard !stopped, engine.isRunning(), !waiting else { return }
         warmStarted()
     }
 
@@ -239,19 +192,19 @@ public final class ChromiumWarmup {
     /// `CefInitialize` at the next idle moment. Once per process.
     public func chromiumLikely(_ reason: Reason) {
         if Self.signalsWebTab(reason) { webTabLikely() }
-        guard self.reason == nil, loading.isAvailable(), !engine.isRunning else { return }
+        guard self.reason == nil, engine.isAvailable(), !engine.isRunning() else { return }
         self.reason = reason
-        loading.preload()
+        engine.preload()
         // The idle wait starts once the framework is mapped, so CefInitialize
         // never waits on a cold load and then lands in input.
         // task-owner: one warm start per process; CEFEngine owns its lifetime
         Task { [weak self] in
-            await self?.loading.libraryLoadEnded()
+            await self?.engine.libraryLoadEnded()
             guard let self, !stopped else { return }
             waitForIdle { [weak self] in
                 // task-owner: one warm start per process; CEFEngine owns its lifetime
                 Task { [weak self] in
-                    await self?.loading.warmStart(reason.rawValue)
+                    await self?.engine.warmStart(reason.rawValue)
                     self?.warmStarted()
                 }
             }
@@ -262,27 +215,27 @@ public final class ChromiumWarmup {
     /// idle moment, a main-thread step of its own, so neither step lands in
     /// the first tab's open.
     private func warmStarted() {
-        guard !stopped, engine.isRunning else { return }
+        guard !stopped, engine.isRunning() else { return }
         // Chromium also runs for agent chats and cmux pages, which never use the web tabs' spare: it is a
         // web tab's window and page. With none open or likely, Home held both (a hidden window, an
         // about:blank placeholder and a frozen spare page, each with its renderer) for nothing. Once a
         // cmux page opened, the pages' own store keeps a spare window for the next page (CEFSpareWindow).
         let webSpare = Self.makesSpare(webTabsOpen: webTabsOpen(), webTabIntent: webTabIntent)
         spareDeferred = !webSpare
-        guard webSpare || engine.wantsPageSpareWindow else { return }
+        guard webSpare || engine.wantsPageSpareWindow() else { return }
         waitForIdle { [weak self] in
             guard let self else { return }
             // A page being made builds its own window: the spare waits until the pages settle
             // (`pagesSettled`) instead of racing that window (os-smoke 2026-10-18). So does a page the
             // person waits for (`CEFEngine.pagesArriving`): a window built or a spare page made in its
             // load held its first paint for seconds under load (Leo 2026-11-05).
-            if pagesPending() || engine.pagesArriving {
+            if pagesPending() || engine.pagesArriving() {
                 spareWaitsForPages = true
                 return
             }
             // One window per idle moment: the pages' spare first (a cmux page opens more often than a
             // web tab's pane); its window coming up asks for the next idle moment (`onSpareWindowNeeded`).
-            if engine.wantsPageSpareWindow, engine.preparePageSpareWindow() { return }
+            if engine.wantsPageSpareWindow(), engine.preparePageSpareWindow() { return }
             if webSpare { engine.prepareSpareWindow() }
         }
     }

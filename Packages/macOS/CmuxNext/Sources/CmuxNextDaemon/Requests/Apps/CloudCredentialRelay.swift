@@ -220,7 +220,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
         // Backend and team are local credential checks. Only the backend's
         // declared optimistic-concurrency field crosses the HTTP boundary.
         if let revision = fence.revision { envelope["expected_revision"] = .string(revision) }
-        guard let body = try? JSONEncoder().encode(JSONValue.object(envelope)) else {
+        guard let body = try? JSONCoders.encode(JSONValue.object(envelope)) else {
             return Self.failure("validation.invalid", "credential.relay params are not JSON")
         }
         let step = Step()
@@ -340,7 +340,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
     /// the server can reconcile it by its original key.
     private static func validateResponse(_ status: Int, body: Data, op: String, key: String?) -> Answer? {
         guard status == 200 else { return nil }
-        guard let reply = try? JSONDecoder().decode(JSONValue.self, from: body),
+        guard let reply = try? JSONCoders.decode(JSONValue.self, from: body),
               case .object = reply,
               reply["op"]?.stringValue == op else {
             return failure("credential.response_invalid", "the cmux API answered a different or malformed operation", retryable: true)
@@ -397,7 +397,7 @@ public nonisolated struct CloudCredentialRelay: Sendable {
     /// its `{code, message}`, retryable as its body says (cmux-platform#1192 sends
     /// `retryable` on every refusal; an answer without one: a 503).
     static func answer(status: Int, body: Data) -> Answer {
-        let reply = try? JSONDecoder().decode(JSONValue.self, from: body)
+        let reply = try? JSONCoders.decode(JSONValue.self, from: body)
         guard status == 200 else {
             let code = reply?["code"]?.stringValue ?? "http_\(status)"
             let message = reply?["message"]?.stringValue ?? "the cmux API answered HTTP \(status)"

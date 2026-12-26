@@ -288,8 +288,8 @@ extension NotificationCenterService {
         let newest = tabs.filter(\.hasUnread).map { $0.notification?.notification.rawValue ?? 1 }.max() ?? 0
         let key = highlightKey(for: workspace)
         // A restarted daemon has new notification IDs; discard only that machine's old session.
-        dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session }
-        dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session }
+        if dismissedHighlights.contains(where: { $0.key.machine == key.machine && $0.key.session != key.session }) { dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session } }
+        if dismissedMarks.contains(where: { $0.key.machine == key.machine && $0.key.session != key.session }) { dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session } }
         // Hide first (a refused read must not bring the ring back), then read and blink.
         for tab in tabs where tab.showsUnread || agentFinished[tab.id] != nil {
             if key.machine == MachineRegistry.localID, agentFinished[tab.id] != nil { agentFinished[tab.id] = nil; quietAgentFinishes.remove(tab.id) }

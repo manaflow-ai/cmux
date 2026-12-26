@@ -40,10 +40,12 @@ public nonisolated struct HardwareClass: Codable, Sendable, Equatable {
                       cores: ProcessInfo.processInfo.activeProcessorCount, memoryBytes: ProcessInfo.processInfo.physicalMemory)
     }
 
+    private static let appleSiliconRegex = try? NSRegularExpression(pattern: #"^Apple M[0-9]{1,2}( (Pro|Max|Ultra))?$"#)
+
     /// `Apple M4 Pro` stays; any other brand string becomes `Intel` or `other`.
     static func chipFamily(_ raw: String?) -> String {
         guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return "other" }
-        if raw.range(of: #"^Apple M[0-9]{1,2}( (Pro|Max|Ultra))?$"#, options: .regularExpression) != nil { return raw }
+        if appleSiliconRegex?.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil { return raw }
         return raw.localizedCaseInsensitiveContains("intel") ? "Intel" : "other"
     }
 

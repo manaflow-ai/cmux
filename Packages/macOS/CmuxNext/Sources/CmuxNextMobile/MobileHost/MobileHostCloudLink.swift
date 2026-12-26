@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// One of the account's Cloud machines, passed only over the supervised child's stdin.
 /// Rust checks ownership and chooses the exact machine; socket paths never reach a phone.
@@ -74,7 +75,7 @@ extension MobileHostLaunch {
             let desktops: Bool
             let links: [MobileHostCloudLink]
         }
-        guard var data = try? JSONEncoder().encode(Reply(request: request, paid: paid, desktops: desktops, links: links)) else { return nil }
+        guard var data = try? JSONCoders.encode(Reply(request: request, paid: paid, desktops: desktops, links: links)) else { return nil }
         data.append(0x0a)
         return data
     }

@@ -1,6 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextHostedChief
 import CmuxNextMobileHost
 import CmuxNextPages

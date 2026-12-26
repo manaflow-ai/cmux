@@ -38,8 +38,11 @@ class LiveUnits(unittest.TestCase):
                 os.utime(f, (1, 1))
             msg = json.dumps({"reason": "compiler-artifact", "fresh": True, "filenames": [str(used)]})
             self.assertEqual(loop.touch_live_units(prof, msg + "\nnot json\n"), 1)
-            self.assertGreater(used.stat().st_mtime, 1)
-            self.assertEqual(stale.stat().st_mtime, 1)
+            # The mark is the access time: a dependency whose modification time moved made cargo rerun every
+            # build script above it on every build (#83846).
+            self.assertGreater(used.stat().st_atime, 1)
+            self.assertEqual(used.stat().st_mtime, 1)
+            self.assertEqual((stale.stat().st_atime, stale.stat().st_mtime), (1, 1))
 
 
 class OntoBase(unittest.TestCase):

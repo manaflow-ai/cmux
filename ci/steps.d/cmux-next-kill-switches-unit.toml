@@ -1,0 +1,26 @@
+# cmux-next.yml per-PR kill-switches lint unit suite:
+# runs tests/test_cmux_next_kill_switches.py directly in the step-table linux job.
+[step.cmux-next-kill-switches-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite exercising scripts/cmux-next/check-kill-switches.py on temp fixtures; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "cmux-next kill-switches lint unit tests"
+about = "run tests/test_cmux_next_kill_switches.py from cmux-next.yml"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-next-kill-switches-unit.toml",
+  "scripts/cmux-next/check-kill-switches.py",
+  "tests/test_cmux_next_kill_switches.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+python3 tests/test_cmux_next_kill_switches.py
+"""

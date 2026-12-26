@@ -11,7 +11,7 @@ struct RemoteLayerSurfaceTests {
     /// Needs a display: reports skipped, not passed, on a headless runner.
     @Test(.enabled("needs a display") { await MainActor.run { !NSScreen.screens.isEmpty } })
     func oneConnectionHasSeparateWindowsAndKeepsAccessAfterClosing() async throws {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         var pair: [Int32] = [-1, -1]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
         let control = try FakeControlSocket { line in
@@ -120,7 +120,7 @@ extension RemoteLayerSurfaceTests {
     /// observer, so a pane shown again would keep hover frozen and keys raw (PR #86827 review).
     /// Headless: an off-screen window and the input state only, no display or real tracking loop.
     @Test func hidingDuringTrackingLoopResetsTracking() {
-        _ = NSApplication.shared
+        RemoteLayerApplication.adopt(.shared)
         let surface = RemoteLayerSurface(view: NSView())
         surface.pause(false)
         surface.input.tracking = true

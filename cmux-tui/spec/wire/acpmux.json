@@ -80,6 +80,7 @@
     "field:_meta.acpmux#restricted",
     "field:_meta.acpmux#roles",
     "field:_meta.acpmux#route",
+    "field:_meta.acpmux#routeId",
     "field:_meta.acpmux#senderHarness",
     "field:_meta.acpmux#senderHarnessChecked",
     "field:_meta.acpmux#sessionChangedDelta",
@@ -307,7 +308,6 @@
     "method:_acpmux/register",
     "method:_acpmux/registry",
     "method:_acpmux/reload_config",
-    "method:_acpmux/remote.circuit",
     "method:_acpmux/report",
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
@@ -776,6 +776,7 @@
     "param:acp.session.fork#mode",
     "param:acp.session.fork#model",
     "param:acp.session.fork#requestId",
+    "param:acp.session.fork#routeId",
     "param:acp.session.fork#sessionId",
     "param:acp.session.fork#subagentId",
     "param:acp.session.fork#throughSeq",
@@ -996,6 +997,12 @@
     "feature:cancelRequestV2": [
       "method:$/cancel_request"
     ],
+    "feature:cancelRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
+    ],
+    "feature:cancelTextAtRevision": [
+      "field:_meta.acpmux#ifTextAtRevision"
+    ],
     "feature:filePut": [
       "method:_acpmux/file_put"
     ],
@@ -1107,6 +1114,9 @@
     ],
     "feature:steerInterrupt": [
       "field:_meta.acpmux#interrupt"
+    ],
+    "feature:steerRunningPrompt": [
+      "field:_meta.acpmux#ifRunningPromptId"
     ],
     "feature:stopIfIdle": [
       "param:_acpmux/kill#ifIdle"
@@ -1267,6 +1277,9 @@
     ],
     "read-through-v1": [
       "method:_acpmux/seen"
+    ],
+    "remote-circuit-v1": [
+      "method:_acpmux/remote.circuit"
     ],
     "remote-pipe-v1": [
       "method:_acpmux/remote.pipe"

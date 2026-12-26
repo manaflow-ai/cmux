@@ -35,6 +35,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod preview;
 mod tree;
+mod tree_import;
 
 pub use tree::{Applied, Tree};
 
@@ -349,13 +350,22 @@ pub fn validate_title(title: &str) -> Result<(), BookmarkError> {
 /// parser) it must start with a scheme ([`has_url_scheme`]): that accepts
 /// every URL the parser accepts, so an edit the daemon would take is never
 /// refused in the app; one the daemon refuses comes back as its refusal.
+#[inline]
+fn has_control(value: &str) -> bool {
+    if value.is_ascii() {
+        value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    } else {
+        value.chars().any(char::is_control)
+    }
+}
+
 pub fn validate_url(url: &str) -> Result<(), BookmarkError> {
     ensure_valid!(InvalidUrl;
         url.len() <= MAX_BOOKMARK_URL_BYTES,
         "url exceeds {MAX_BOOKMARK_URL_BYTES} bytes"
     );
     ensure_valid!(InvalidUrl;
-        !url.chars().any(char::is_control),
+        !has_control(url),
         "url contains a control character"
     );
     ensure_valid!(InvalidUrl; parses_as_absolute_url(url), "url must be an absolute URL");
@@ -403,7 +413,7 @@ pub fn validate_key(label: &str, value: Option<&str>) -> Result<(), BookmarkErro
             value.len() <= MAX_BOOKMARK_KEY_BYTES,
             "{label} exceeds {MAX_BOOKMARK_KEY_BYTES} bytes"
         );
-        ensure_valid!(!value.chars().any(char::is_control), "{label} contains a control character");
+        ensure_valid!(!has_control(value), "{label} contains a control character");
     }
     Ok(())
 }

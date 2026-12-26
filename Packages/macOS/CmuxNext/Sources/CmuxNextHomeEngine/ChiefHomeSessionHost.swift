@@ -53,4 +53,8 @@ public nonisolated struct ChiefHomeSessionHost: AgentPaneHostProviding {
         fallback.acpmuxAnswers()
     }
 
+    public func answerEnvironment(socket: String) async -> AcpmuxEnvironment? {
+        await resolved().answerEnvironment(socket: socket)
+    }
+
 }

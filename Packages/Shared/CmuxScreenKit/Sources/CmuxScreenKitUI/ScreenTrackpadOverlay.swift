@@ -1,8 +1,8 @@
 #if os(iOS)
 import CCmuxScreenKit
-import CmuxScreenKit
+public import CmuxScreenKit
 import SwiftUI
-import UIKit
+public import UIKit
 
 /// Connects the trackpad drawer's pad to the screen it drives. `ScreenView`
 /// fills in the controller; the pad sends its touches through it, so the pad

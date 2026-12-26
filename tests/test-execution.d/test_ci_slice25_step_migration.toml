@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice25_step_migration.py"
+lane = "manual"
+reason = "YAML-Exodus Slice 25 step-table structural guard for access-levels-unit, tailnet-go-unit, webviews-tests-per-file-unit, rust-daemon-miss-builds-unit, and actions-artifact-prune-unit."

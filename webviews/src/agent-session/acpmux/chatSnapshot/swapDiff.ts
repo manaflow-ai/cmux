@@ -5,6 +5,7 @@
 // layout_watch` (layoutWatch.ts) and the relaunch-shift bench, which ask after the swap may be over.
 // Leo, 2026-11-14: "too much render shift when the thing restarts to update".
 
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { SNAPSHOT_CHROME_ONLY_ATTRIBUTE } from "./shared";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -156,14 +157,15 @@ export function noteSwap(
       after: [],
     };
     last = diff;
-    if (!dock || typeof ResizeObserver !== "function") return;
+    if (!dock) return;
     const start = view.performance.now();
     let height = Math.round(dock.getBoundingClientRect().height);
-    const observer = new ResizeObserver(() => {
+    let stopResize: () => void = () => {};
+    stopResize = observeElementResize(dock, () => {
       const at = view.performance.now() - start;
       const now = Math.round(dock.getBoundingClientRect().height);
       if (at > AFTER_MS || diff.after.length >= MAX_CHANGES) {
-        observer.disconnect();
+        stopResize();
         return;
       }
       if (now === height) return;
@@ -175,8 +177,7 @@ export function noteSwap(
         diff.vars.liveDetail = scaleVars(live.querySelector(".acpmux-trust-ask-detail"));
       }
     });
-    observer.observe(dock);
-    view.setTimeout(() => observer.disconnect(), AFTER_MS);
+    view.setTimeout(() => stopResize(), AFTER_MS);
   } catch {
     // A report only: the swap goes on.
   }

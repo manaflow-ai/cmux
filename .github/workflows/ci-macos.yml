@@ -1608,12 +1608,21 @@ jobs:
               ;;
           esac
 
-          NU_DIR="$RUNNER_TEMP/cmux-nushell"
-          mkdir -p "$NU_DIR"
-          curl -fsSL --retry 3 -o "$NU_DIR/nu.tar.gz" \
-            "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}.tar.gz"
-          echo "$NU_SHA256  $NU_DIR/nu.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$NU_DIR/nu.tar.gz" -C "$NU_DIR" --strip-components=1
+          NU_DIR="$HOME/Library/Caches/cmux-ci/nushell/${NU_VERSION}-${NU_ARCH}"
+          if [[ ! -x "$NU_DIR/nu" ]]; then
+            work="$(mktemp -d "$RUNNER_TEMP/cmux-nushell.XXXXXX")"
+            curl -fsSL --retry 3 -o "$work/nu.tar.gz" \
+              "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}.tar.gz"
+            echo "$NU_SHA256  $work/nu.tar.gz" | shasum -a 256 -c -
+            mkdir -p "$(dirname "$NU_DIR")" "$work/extract"
+            tar -xzf "$work/nu.tar.gz" -C "$work/extract" --strip-components=1
+            test -x "$work/extract/nu"
+            rm -rf "$NU_DIR.part"
+            mv "$work/extract" "$NU_DIR.part"
+            rm -rf "$NU_DIR"
+            mv "$NU_DIR.part" "$NU_DIR"
+            rm -rf "$work"
+          fi
           test -x "$NU_DIR/nu"
           "$NU_DIR/nu" --version
           echo "$NU_DIR" >> "$GITHUB_PATH"

@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import CmuxNextCompat
 
 /// What a chat page holds that acpmux does not (#20162 follow-up): the composer's attachments,
 /// shell mode with its unrun command, and where the transcript rests. A hidden chat whose page
@@ -159,7 +160,7 @@ public nonisolated struct AgentPaneWakeState: Codable, Sendable, Equatable {
     init(page value: Any?) {
         guard let object = value as? [String: Any], JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object),
-              let state = try? JSONDecoder().decode(Self.self, from: data) else {
+              let state = try? JSONCoders.decode(Self.self, from: data) else {
             self.init()
             return
         }

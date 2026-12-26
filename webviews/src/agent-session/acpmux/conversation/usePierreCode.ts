@@ -1,5 +1,6 @@
 // Pierre's `File` painted into a host element in the pane's worker pool, with the pane's syntax theme:
 // what the fenced card (HighlightedCode.tsx) and a read's bare lines (HighlightedLines.tsx) share.
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DIFFS_TAG_NAME, File as PierreFile } from "@pierre/diffs";
 import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../diffTheme";
@@ -20,7 +21,8 @@ const paneThemeType = () => (document.documentElement.dataset.theme === "light" 
 export function usePierreCode(code: string, lang: string, unsafeCSS: string, wrap: boolean, open = false) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<PierreFile | undefined>(undefined);
-  const pool = paneHighlightPool("word-alt", isHighlighted(lang) ? lang : "text");
+  // Pierre's File ignores lineDiffType (`getFileRenderOptions`), so sharing the "none" pool with EditDiffHunks halves per-tab highlight workers and AST caches.
+  const pool = paneHighlightPool("none", isHighlighted(lang) ? lang : "text");
   const workerFailed = useSyncExternalStore(subscribeHighlightWorker, highlightWorkerFailed, () => false);
   const [painted, setPainted] = useState(false);
   // A highlight job past its budget (highlightWatchdog.ts) draws the card as plain text.
@@ -51,10 +53,9 @@ export function usePierreCode(code: string, lang: string, unsafeCSS: string, wra
       true,
     );
     view.current = file;
-    const theme = new MutationObserver(() => file.setThemeType(paneThemeType()));
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const stopTheme = observeRootAttributes(document, ["data-theme"], () => file.setThemeType(paneThemeType()));
     return () => {
-      theme.disconnect();
+      stopTheme();
       view.current = undefined;
       file.cleanUp();
       el.shadowRoot?.replaceChildren();

@@ -27,10 +27,28 @@ from pathlib import Path
 
 SUFFIX = ".deflate"
 # The file types the page handler serves from chunks/ (CEFShim cmux_page_path.h PageMimeType).
-PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm")
-ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs")
+PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm", ".ttf")
+ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs", "agent-session.html")
 PACKED_DIRS = ("chunks", "assets", "locales", "pane-locales")
 NESTED_LOCALE_DIRS = ("locales", "pane-locales")
+# App-level layout under Contents/Resources when invoked with --app-resources.
+APP_RESOURCE_FOLDERS = (
+    "markdown-viewer/webviews-app",
+    "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane",
+    "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages",
+)
+# Cold SwiftPM resource-bundle text files whose Swift readers inflate `<name>.deflate` on demand
+# (NSData.decompressed(using: .zlib)) while falling back to the raw file in `swift test` and dev trees.
+SWIFT_BUNDLE_ASSETS = (
+    ("CmuxNext_CmuxNextIcons.bundle/Contents/Resources", ("cmux-icons.json", "icon-catalog.json", "cmux-icons-custom.json")),
+    ("CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources", ("agent-activity/index.html",)),
+    (
+        "CmuxNext_CmuxNextBrowser.bundle/Contents/Resources",
+        ("BrowserDesignModeRuntime.js", "PublicSuffixList.dat", "cmux_cef_shim.h", "TopLevelDomains.txt"),
+    ),
+    ("CmuxNext_CmuxNextBrowserImport.bundle/Contents/Resources", ("browser-sources.json",)),
+    ("CmuxNext_CmuxNextServer.bundle/Contents/Resources", ("pairing-words.txt",)),
+)
 BLOCK = 4096
 
 
@@ -100,11 +118,25 @@ def pack_path(path: Path, app: Path, cache: Path | None = None) -> tuple[str, in
 def _collect_dir(directory: Path, candidates: list[Path]) -> None:
     if directory.is_symlink() or not directory.is_dir():
         return
-    for path in sorted(directory.rglob("*")):
-        if path.suffix not in PACKED_EXTENSIONS:
-            continue
-        if not path.is_symlink() and path.is_file():
-            candidates.append(path)
+    found: list[Path] = []
+    stack = [os.fspath(directory)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif name.endswith(PACKED_EXTENSIONS) and entry.is_file(follow_symlinks=False):
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    found.sort()
+    candidates.extend(found)
 
 
 def pack_folder(app: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
@@ -124,17 +156,72 @@ def pack_folder(app: Path, cache: Path | None = None) -> list[tuple[str, int, in
             continue
         for locale_dir in NESTED_LOCALE_DIRS:
             _collect_dir(child / locale_dir, candidates)
+    return _pack_candidates(candidates, app, cache=cache)
+
+
+def _pack_candidates(candidates: list[Path], base: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
     if not candidates:
         return []
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
     if len(candidates) == 1:
-        result = pack_path(candidates[0], app, cache=cache)
+        result = pack_path(candidates[0], base, cache=cache)
         return [result] if result is not None else []
     workers = min(len(candidates), os.cpu_count() or 1, 8)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda p: pack_path(p, app, cache=cache), candidates))
+        results = list(pool.map(lambda p: pack_path(p, base, cache=cache), candidates))
     return [item for item in results if item is not None]
+
+
+def pack_files(root: Path, rel_paths: list[str] | tuple[str, ...], cache: Path | None = None) -> list[tuple[str, int, int]]:
+    """Pack an explicit list of relative file paths under `root` when doing so saves a disk block."""
+    if root.is_symlink() or not root.is_dir():
+        return []
+    resolved_root = root.resolve()
+    candidates: list[Path] = []
+    for rel in rel_paths:
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            path.resolve().relative_to(resolved_root)
+        except ValueError:
+            continue
+        candidates.append(path)
+    return _pack_candidates(candidates, root, cache=cache)
+
+
+def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[tuple[str, int, int]]:
+    """Pack all webview chunk directories and eligible cold Swift bundle resources under Contents/Resources."""
+    if resources_dir.is_symlink() or not resources_dir.is_dir():
+        return []
+    done: list[tuple[str, int, int]] = []
+    for rel_folder in APP_RESOURCE_FOLDERS:
+        folder = resources_dir / rel_folder
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for rel, raw, packed in pack_folder(folder, cache=cache):
+            done.append((f"{rel_folder}/{rel}", raw, packed))
+    resolved_root = resources_dir.resolve()
+    swift_candidates: list[Path] = []
+    for rel_bundle, rel_files in SWIFT_BUNDLE_ASSETS:
+        bundle_dir = resources_dir / rel_bundle
+        if bundle_dir.is_symlink() or not bundle_dir.is_dir():
+            continue
+        resolved_bundle = bundle_dir.resolve()
+        for rel_file in rel_files:
+            path = bundle_dir / rel_file
+            if path.is_symlink() or not path.is_file():
+                continue
+            try:
+                resolved = path.resolve()
+                resolved.relative_to(resolved_bundle)
+                resolved.relative_to(resolved_root)
+            except ValueError:
+                continue
+            swift_candidates.append(path)
+    done.extend(_pack_candidates(swift_candidates, resources_dir, cache=cache))
+    return done
 
 
 def _resolve_cache(args: argparse.Namespace) -> Path | None:
@@ -150,14 +237,28 @@ def _resolve_cache(args: argparse.Namespace) -> Path | None:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("app", type=Path, help="the built app's markdown-viewer/webviews-app or agent-pane folder")
+    parser.add_argument("app", type=Path, nargs="?", help="the built app's markdown-viewer/webviews-app or agent-pane folder")
+    parser.add_argument("--app-resources", type=Path, default=None, help="pack all webview folders and cold Swift bundle resources under Contents/Resources")
+    parser.add_argument("--files", nargs="+", default=None, help="explicit relative file paths inside APP to pack")
     parser.add_argument("--cache", type=Path, default=None, help="content-addressed cache directory for packed chunks")
     parser.add_argument("--no-cache", action="store_true", help="disable the default TARGET_TEMP_DIR cache")
     args = parser.parse_args(argv)
-    if not args.app.is_dir():
-        print(f"pack-webviews-chunks: no {args.app}; nothing to pack")
-        return 0
-    done = pack_folder(args.app, cache=_resolve_cache(args))
+    cache = _resolve_cache(args)
+    if args.app_resources is not None:
+        if not args.app_resources.is_dir():
+            print(f"pack-webviews-chunks: no {args.app_resources}; nothing to pack")
+            return 0
+        done = pack_app_resources(args.app_resources, cache=cache)
+    elif args.app is not None:
+        if not args.app.is_dir():
+            print(f"pack-webviews-chunks: no {args.app}; nothing to pack")
+            return 0
+        if args.files:
+            done = pack_files(args.app, args.files, cache=cache)
+        else:
+            done = pack_folder(args.app, cache=cache)
+    else:
+        parser.error("either APP or --app-resources is required")
     raw = sum(item[1] for item in done)
     packed = sum(item[2] for item in done)
     print(f"pack-webviews-chunks: packed {len(done)} assets, {raw} -> {packed} bytes")

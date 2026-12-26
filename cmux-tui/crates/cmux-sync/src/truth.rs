@@ -25,26 +25,31 @@ pub struct Report {
 /// The index of the most truthful report, and the indexes of the others holding edits it lacks
 /// (to pull deltas from). `None` when `reports` is empty.
 pub fn most_truthful(reports: &[Report], stale_ms: u64) -> Option<(usize, Vec<usize>)> {
-    let fresh: Vec<usize> = reports
+    if reports.is_empty() {
+        return None;
+    }
+    let only_fresh = reports.iter().any(|r| r.age_ms < stale_ms);
+    let totals: Vec<u64> = reports.iter().map(|r| r.vv.total()).collect();
+    let best = reports
         .iter()
         .enumerate()
-        .filter(|(_, report)| report.age_ms < stale_ms)
-        .map(|(i, _)| i)
-        .collect();
-    let pool: Vec<usize> = if fresh.is_empty() { (0..reports.len()).collect() } else { fresh };
-    let best = *pool.iter().max_by(|&&a, &&b| {
-        let (Some(ra), Some(rb)) = (reports.get(a), reports.get(b)) else {
-            return std::cmp::Ordering::Equal;
-        };
-        let a_dominates = ra.vv.dominates(&rb.vv) && ra.vv != rb.vv;
-        let b_dominates = rb.vv.dominates(&ra.vv) && ra.vv != rb.vv;
-        a_dominates
-            .cmp(&b_dominates)
-            .then(ra.vv.total().cmp(&rb.vv.total()))
-            .then(rb.age_ms.cmp(&ra.age_ms))
-            // Reverse so that among full ties the first listed wins.
-            .then(b.cmp(&a))
-    })?;
+        .filter(|(_, r)| !only_fresh || r.age_ms < stale_ms)
+        .max_by(|&(a, ra), &(b, rb)| {
+            let (a_dominates, b_dominates) = match ra.vv.partial_cmp_vv(&rb.vv) {
+                Some(std::cmp::Ordering::Greater) => (true, false),
+                Some(std::cmp::Ordering::Less) => (false, true),
+                _ => (false, false),
+            };
+            let ta = totals.get(a).copied().unwrap_or(0);
+            let tb = totals.get(b).copied().unwrap_or(0);
+            a_dominates
+                .cmp(&b_dominates)
+                .then(ta.cmp(&tb))
+                .then(rb.age_ms.cmp(&ra.age_ms))
+                // Reverse so that among full ties the first listed wins.
+                .then(b.cmp(&a))
+        })?
+        .0;
     let best_report = reports.get(best)?;
     let lacking = reports
         .iter()

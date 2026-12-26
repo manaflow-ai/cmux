@@ -52,4 +52,27 @@ struct VisibleRectTrackingAreaTests {
         #expect(view.trackingAreas.contains { $0 === other })
         #expect(view.trackingAreas.count == 2)
     }
+
+    @Test func designControlsKeepTheirVisibleRectTrackingAreas() throws {
+        let views: [NSView] = [
+            CmuxDialogButtonView(CmuxDialogButton(id: "ok", title: "OK", role: .default), hint: nil, target: nil, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            CmuxDialogFieldBox(field: NSTextField(), height: 28),
+            CmuxDialogHeaderCloseButton(target: nil, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            SignInButton(onSignIn: {}),
+        ]
+        for view in views {
+            view.frame = NSRect(x: 0, y: 0, width: 120, height: 28)
+            view.updateTrackingAreas()
+            let initial = view.trackingAreas.filter { $0.owner === view }
+            let area = try #require(initial.first, "\(type(of: view)) registered no owned tracking area")
+            #expect(initial.count == 1)
+            #expect(area.options.contains(.inVisibleRect))
+            for step in 1...5 {
+                view.frame = NSRect(x: 0, y: 0, width: 120 + CGFloat(step * 4), height: 28)
+                view.updateTrackingAreas()
+            }
+            let after = view.trackingAreas.filter { $0.owner === view }
+            #expect(after.count == 1 && after.first === area, "\(type(of: view)) churned its tracking area across updates")
+        }
+    }
 }

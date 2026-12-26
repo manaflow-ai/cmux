@@ -177,7 +177,7 @@ fn fixed_entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
     if family.per_child {
         let Ok(children) = std::fs::read_dir(&family.root) else { return };
         let mut paths: Vec<PathBuf> =
-            children.flatten().map(|child| child.path()).filter(|p| real_dir(p)).collect();
+            children.flatten().filter(entry_is_real_dir).map(|child| child.path()).collect();
         paths.sort();
         let now = crate::inventory::now_ms();
         for path in paths {
@@ -254,14 +254,20 @@ fn counted_activity(folder: &Path) -> (Option<u64>, u64) {
 
 fn tmp_entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
     let Ok(children) = std::fs::read_dir(&family.root) else { return };
-    let mut paths: Vec<PathBuf> = children.flatten().map(|c| c.path()).collect();
+    let mut paths: Vec<PathBuf> = children
+        .flatten()
+        .filter(|c| {
+            let name = c.file_name();
+            if tmp_protected(&name.to_string_lossy()) {
+                return false;
+            }
+            c.file_type().is_ok_and(|t| t.is_dir() || t.is_file())
+        })
+        .map(|c| c.path())
+        .collect();
     paths.sort();
     let now = crate::inventory::now_ms();
     for path in paths {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if tmp_protected(&name) {
-            continue;
-        }
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
         if !mine(&meta) || is_special(&meta) || !(meta.is_dir() || meta.is_file()) {
             continue;
@@ -283,16 +289,19 @@ fn build_entries(index: usize, search: &[PathBuf], exclude: &[PathBuf], found: &
         let Ok(level1) = std::fs::read_dir(base) else { continue };
         let mut checkouts = Vec::new();
         for child in level1.flatten() {
+            if child.file_name().to_string_lossy().starts_with('.') || !entry_is_real_dir(&child) {
+                continue;
+            }
             let path = child.path();
-            let hidden = child.file_name().to_string_lossy().starts_with('.');
-            if hidden || guarded_folder(base, &path) || !real_dir(&path) {
+            if guarded_folder(base, &path) {
                 continue;
             }
             if path.join(".git").exists() {
                 checkouts.push(path);
             } else if let Ok(level2) = std::fs::read_dir(&path) {
-                checkouts.extend(level2.flatten().map(|e| e.path()).filter(|p| {
-                    !guarded_folder(base, p) && real_dir(p) && p.join(".git").exists()
+                checkouts.extend(level2.flatten().filter(entry_is_real_dir).filter_map(|e| {
+                    let p = e.path();
+                    (!guarded_folder(base, &p) && p.join(".git").exists()).then_some(p)
                 }));
             }
         }
@@ -363,7 +372,7 @@ fn projected_reals(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut reals = Vec::new();
     let children = |dir: &Path| -> Vec<PathBuf> {
         let Ok(list) = std::fs::read_dir(dir) else { return Vec::new() };
-        list.flatten().map(|e| e.path()).filter(|p| real_dir(p)).collect()
+        list.flatten().filter(entry_is_real_dir).map(|e| e.path()).collect()
     };
     for root in roots.iter().filter(|r| real_dir(r)) {
         for owner in children(root) {
@@ -400,7 +409,7 @@ fn cargo_target(path: &Path) -> bool {
 /// `.fingerprint` folder.
 fn has_fingerprint(target: &Path) -> bool {
     let Ok(children) = std::fs::read_dir(target) else { return false };
-    children.flatten().any(|child| {
+    children.flatten().filter(entry_is_real_dir).any(|child| {
         let path = child.path();
         real_dir(&path.join(".fingerprint"))
             || ["debug", "release"].iter().any(|p| real_dir(&path.join(p).join(".fingerprint")))
@@ -431,10 +440,9 @@ fn projected_entries(index: usize, roots: &[PathBuf], found: &mut Vec<Entry>) {
                 .filter(|e| {
                     let name = e.file_name();
                     let name = name.to_string_lossy();
-                    !name.starts_with('.') && name != "node_modules"
+                    !name.starts_with('.') && name != "node_modules" && entry_is_real_dir(e)
                 })
                 .map(|e| e.path())
-                .filter(|p| real_dir(p))
                 .collect();
             next.sort();
             stack.extend(next.into_iter().rev().map(|p| (p, depth + 1)));
@@ -459,10 +467,11 @@ fn projected_activity(checkout: &Path, build: &Path) -> Option<u64> {
 fn cargo_busy(target: &Path) -> Option<String> {
     let mut locks = vec![target.join(".cargo-lock")];
     if let Ok(list) = std::fs::read_dir(target) {
-        for entry in list.flatten() {
-            locks.push(entry.path().join(".cargo-lock"));
-            locks.push(entry.path().join("debug/.cargo-lock"));
-            locks.push(entry.path().join("release/.cargo-lock"));
+        for entry in list.flatten().filter(entry_is_real_dir) {
+            let p = entry.path();
+            locks.push(p.join(".cargo-lock"));
+            locks.push(p.join("debug/.cargo-lock"));
+            locks.push(p.join("release/.cargo-lock"));
         }
     }
     locks.into_iter().find(|lock| held(lock)).map(|lock| {
@@ -492,14 +501,17 @@ fn clone_entries(index: usize, roots: &[PathBuf], found: &mut Vec<Entry>) {
         let Ok(level1) = std::fs::read_dir(root) else { continue };
         let mut clones = Vec::new();
         for child in level1.flatten() {
-            let path = child.path();
-            if !real_dir(&path) {
+            if !entry_is_real_dir(&child) {
                 continue;
             }
-            if is_plain_clone(&path) {
+            let path = child.path();
+            if real_dir(&path.join(".git")) {
                 clones.push(path);
             } else if let Ok(level2) = std::fs::read_dir(&path) {
-                clones.extend(level2.flatten().map(|e| e.path()).filter(|p| is_plain_clone(p)));
+                clones.extend(level2.flatten().filter(entry_is_real_dir).filter_map(|e| {
+                    let p = e.path();
+                    real_dir(&p.join(".git")).then_some(p)
+                }));
             }
         }
         clones.sort();
@@ -540,6 +552,10 @@ fn clone_activity(clone: &Path) -> Option<u64> {
         }
     }
     Some(newest)
+}
+
+fn entry_is_real_dir(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 fn real_dir(path: &Path) -> bool {

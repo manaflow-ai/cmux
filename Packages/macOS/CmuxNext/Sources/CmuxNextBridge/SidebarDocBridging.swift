@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextCompat
 public import CmuxNextSidebar
 public import Foundation
 
@@ -13,8 +14,7 @@ public final class DaemonSidebarDocRemote: SidebarDocRemote {
     /// `connection`: the home daemon's connection; `serves`: whether it
     /// advertises `sidebar-doc-v1`.
     public init(connection: @escaping @MainActor () -> DaemonConnection?, serves: @escaping @MainActor () -> Bool) {
-        self.connection = connection
-        self.serves = serves
+        (self.connection, self.serves) = (connection, serves)
     }
 
     public var isAvailable: Bool { connection() != nil && serves() }
@@ -24,10 +24,10 @@ public final class DaemonSidebarDocRemote: SidebarDocRemote {
         return SidebarDocClient(connection: connection)
     }
 
-    public func get() async throws -> Data { try JSONEncoder().encode(try await client().get()) }
+    public func get() async throws -> Data { try JSONCoders.encode(try await client().get()) }
 
     public func move(_ items: [String], to target: SidebarDocTarget, key: String) async throws -> SidebarDocReply {
-        let to = try await SidebarDocWire.json(JSONValue.self, from: JSONEncoder().encode(target))
+        let to = try await SidebarDocWire.json(JSONValue.self, from: JSONCoders.encode(target))
         return try await Self.answered { try Self.reply(try await client().move(items: items, to: to, idempotencyKey: key)) }
     }
 
@@ -40,7 +40,7 @@ public final class DaemonSidebarDocRemote: SidebarDocRemote {
     }
 
     public func adopt(_ refs: [SidebarDocWorkspaceRef], key: String) async throws -> SidebarDocReply {
-        let values = try await SidebarDocWire.json([JSONValue].self, from: JSONEncoder().encode(refs))
+        let values = try await SidebarDocWire.json([JSONValue].self, from: JSONCoders.encode(refs))
         return try Self.reply(try await client().adopt(refs: values, idempotencyKey: key))
     }
 
@@ -72,13 +72,13 @@ public final class DaemonSidebarDocRemote: SidebarDocRemote {
     }
 
     private static func reply(_ mutation: SidebarDocMutation) throws -> SidebarDocReply {
-        SidebarDocReply(revision: mutation.revision, inverse: try JSONEncoder().encode(JSONValue.array(mutation.inverse)))
+        SidebarDocReply(revision: mutation.revision, inverse: try JSONCoders.encode(JSONValue.array(mutation.inverse)))
     }
 
     /// Forwards the home session's document batches and stream snapshots to `store`.
     public static func follow(_ session: SessionStateStore, into store: SidebarDocStore) {
         session.onSidebarBatch = { [weak store] batch in
-            guard let data = try? JSONEncoder().encode(batch.json) else { return }
+            guard let data = try? JSONCoders.encode(batch.json) else { return }
             store?.receive(batch: data)
         }
         session.onSidebarResync = { [weak store] in store?.refresh() }
@@ -437,6 +437,6 @@ public final class SidebarDocSections {
 /// `apply`'s ops and `adopt`'s refs grow with the workspaces one drop moves.
 nonisolated enum SidebarDocWire {
     @concurrent static func json<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
-        try JSONDecoder().decode(type, from: data)
+        try JSONCoders.decode(type, from: data)
     }
 }

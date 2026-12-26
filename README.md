@@ -129,7 +129,7 @@ build named by cmux's signed release file. Both the commit and the sha256 come f
 cmux.com:
 
 ```bash
-d="$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/manaflow-ai/cmux/1bbe36058aa72302b52c4e6fd49ef8c669d71140/web/public/tui/install-static.sh -o "$d/install.sh" && echo "2050d00553e82de1c51a2f890ce8fca3f944b71b6cdc62641ba2630d82ec1323  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c && sh "$d/install.sh"; rm -rf "$d"
+d="$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/manaflow-ai/cmux/1bbe36058aa72302b52c4e6fd49ef8c669d71140/web/public/tui/install-static.sh -o "$d/install.sh" && echo "2050d00553e82de1c51a2f890ce8fca3f944b71b6cdc62641ba2630d82ec1323  $d/install.sh" | $(command -v sha256sum || echo shasum -a 256) -c - && sh "$d/install.sh"; rm -rf "$d"
 ```
 
 Script arguments go after `sh "$d/install.sh"` (`--server` also keeps a cmux session running there as a service;

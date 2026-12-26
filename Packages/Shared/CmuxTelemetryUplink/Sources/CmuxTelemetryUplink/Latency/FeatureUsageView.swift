@@ -1,5 +1,5 @@
 #if canImport(SwiftUI)
-import SwiftUI
+public import SwiftUI
 
 extension View {
     /// Counts this view's time on screen as `feature`'s usage (``FeatureUsage``): it begins when

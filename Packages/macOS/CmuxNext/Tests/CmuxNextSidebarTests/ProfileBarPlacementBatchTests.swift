@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -10,7 +11,7 @@ import Testing
 /// `rebuildAccessibility()` / `ProfileBarLogic.strip` passes per layout (captured in
 /// `hang-2026-12-14T01-40-09.856Z.txt` during launch layout).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .closesItsWindows)
 struct ProfileBarPlacementBatchTests {
     static func makeSidebar(profileCount: Int = 8) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared

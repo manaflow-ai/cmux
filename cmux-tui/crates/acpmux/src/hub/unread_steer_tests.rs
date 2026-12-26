@@ -300,12 +300,13 @@ async fn an_unread_scan_cannot_skip_a_reserved_but_unpublished_stop_boundary() {
         tx.send(()).unwrap();
         sent.send(hub.steer_scan_boundary(&other)).unwrap();
     });
-    started.recv().unwrap();
+    let bound = std::time::Duration::from_secs(10);
+    started.recv_timeout(bound).expect("the scan thread starts");
     let early = rx.recv_timeout(std::time::Duration::from_millis(150));
     drop(order);
-    task.join().unwrap();
     assert!(early.is_err(), "used an unpublished append: {early:?}");
-    assert_eq!(rx.recv().unwrap(), reserved);
+    assert_eq!(rx.recv_timeout(bound).expect("the scan ends once the append is out"), reserved);
+    task.join().unwrap();
 }
 
 #[tokio::test]

@@ -36,6 +36,18 @@ struct RemoteLayerNilTargetTests {
         return window
     }
 
+    /// An assistive app focused a field and read it back as not focused while cmux was in the background (2026-12-22).
+    @Test("the app names the focused element while cmux is inactive, and none without cmux's keyboard")
+    func focusedElementWhileInactive() throws { try Self.alone {
+        let text = NSTextView()
+        let window = Self.window(with: text)
+        defer { window.close() }
+        #expect(!window.hostActive)
+        #expect(NSApp.accessibilityFocusedUIElement as? NSObject === text)
+        window.hostFocused = false
+        #expect(NSApp.accessibilityFocusedUIElement as? NSObject !== text)
+    } }
+
     @Test("an action sent to no target reaches the first responder")
     func sendActionToNil() throws { try Self.alone {
         let copier = Copier()

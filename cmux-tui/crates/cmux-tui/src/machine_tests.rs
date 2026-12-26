@@ -328,7 +328,7 @@ fn dropping_update_stream_cancels_and_joins_a_blocked_worker() {
         active: None,
         capabilities: MachineCapabilities::default(),
     });
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let (sender, receiver) = crossbeam_channel::bounded(1);
     sender.send(MachineUpdate::Ui(Box::new(update.clone()))).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let exited = Arc::new(AtomicBool::new(false));
@@ -339,6 +339,26 @@ fn dropping_update_stream_cancels_and_joins_a_blocked_worker() {
         worker_exited.store(true, Ordering::Release);
     });
     let stream = MachineUpdateStream::new(receiver, stop.clone(), worker);
+
+    drop(stream);
+
+    assert!(stop.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
+}
+
+#[test]
+fn dropping_update_stream_fires_on_stop_wake_for_idle_worker() {
+    let (_sender, receiver) = crossbeam_channel::bounded::<MachineUpdate>(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (cancel_tx, cancel_rx) = crossbeam_channel::bounded::<()>(0);
+    let exited = Arc::new(AtomicBool::new(false));
+    let worker_exited = exited.clone();
+    let worker = std::thread::spawn(move || {
+        let _ = cancel_rx.recv();
+        worker_exited.store(true, Ordering::Release);
+    });
+    let stream = MachineUpdateStream::new(receiver, stop.clone(), worker)
+        .with_on_stop(move || drop(cancel_tx));
 
     drop(stream);
 

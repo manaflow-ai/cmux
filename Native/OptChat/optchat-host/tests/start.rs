@@ -6,7 +6,7 @@
 //! cargo test --release --test start -- --ignored --nocapture
 //! ```
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -223,7 +223,7 @@ fn a_million_message_memory_opens_in_under_half_a_second() {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "a_million_message_memory_opens_in_under_half_a_second",
+            "start::a_million_message_memory_opens_in_under_half_a_second",
             "--ignored",
             "--nocapture",
         ])

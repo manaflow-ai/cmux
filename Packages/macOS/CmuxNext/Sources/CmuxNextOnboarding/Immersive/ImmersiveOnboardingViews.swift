@@ -138,7 +138,7 @@ final class SplashOpeningTerminalView: NSView {
     private let glowLayer = CALayer()
     private let nearShadowLayer = CALayer()
     private let farShadowLayer = CALayer()
-    private let contentView = SplashOpeningTerminalContentView()
+    private let contentView = SplashOpeningTerminalContentView(); private var lastShadowSize: CGSize?
 
     init(frame: NSRect, opticalScale: CGFloat = 0.64) {
         self.optScale = max(0.35, min(1.0, opticalScale))
@@ -205,10 +205,10 @@ final class SplashOpeningTerminalView: NSView {
 
     override func layout() {
         super.layout()
-        let path = CGPath(roundedRect: bounds, cornerWidth: 15, cornerHeight: 15, transform: nil)
-        for shadowLayer in [glowLayer, nearShadowLayer, farShadowLayer] {
-            shadowLayer.frame = bounds
-            shadowLayer.shadowPath = path
+        if lastShadowSize != bounds.size || glowLayer.shadowPath == nil {
+            lastShadowSize = bounds.size; let r = min(15, min(bounds.width, bounds.height) / 2)
+            let path = bounds.width > 0 && bounds.height > 0 ? CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil) : nil
+            for shadowLayer in [glowLayer, nearShadowLayer, farShadowLayer] { shadowLayer.frame = bounds; shadowLayer.shadowPath = path }
         }
         contentView.frame = bounds
         contentView.needsDisplay = true

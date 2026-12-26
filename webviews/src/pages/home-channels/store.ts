@@ -819,8 +819,9 @@ export class HomeChannelsStore {
       .filter((entry) => entry.chain === chain && entry.failed)
       .map((entry) => ({ ...entry, failed: false }));
     if (sends.length === 0) return;
+    const sendsByKey = new Map(sends.map((send) => [send.key, send]));
     this.set({
-      pending: this.snapshot.pending.map((entry) => sends.find((send) => send.key === entry.key) ?? entry),
+      pending: this.snapshot.pending.map((entry) => sendsByKey.get(entry.key) ?? entry),
     });
     void this.deliverInOrder(sends);
   }
@@ -1265,9 +1266,11 @@ export class HomeChannelsStore {
       : [];
     if (view && threadIncoming.length > 0) {
       // Only what follows the loaded pages: a reply between pages comes with the next page.
-      const tail = view.hasMore
-        ? threadIncoming.filter((m) => view.messages.some((k) => k.seq === m.seq))
-        : threadIncoming;
+      let tail = threadIncoming;
+      if (view.hasMore) {
+        const loadedSeqs = new Set(view.messages.map((k) => k.seq));
+        tail = threadIncoming.filter((m) => loadedSeqs.has(m.seq));
+      }
       patch.threadView = {
         ...view,
         messages: this.withRetracting(mergeMessages(view.messages, tail, Number.MAX_SAFE_INTEGER)),

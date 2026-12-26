@@ -244,8 +244,13 @@ fn sub(a: V2, b: V2) -> V2 {
 fn scale(a: V2, k: f32) -> V2 {
     [a[0] * k, a[1] * k]
 }
+#[inline(always)]
+fn len_sq(a: V2) -> f32 {
+    a[0] * a[0] + a[1] * a[1]
+}
+#[inline(always)]
 fn len(a: V2) -> f32 {
-    a[0].hypot(a[1])
+    len_sq(a).sqrt()
 }
 fn cross(a: V2, b: V2) -> f32 {
     a[0] * b[1] - a[1] * b[0]
@@ -291,8 +296,8 @@ struct Body {
     inv_mass: f32,
     inv_inertia: f32,
     half: V2,
-    /// The share of velocity kept per second.
-    keep: f32,
+    /// The share of velocity kept per fixed step (`keep.powf(STEP_S)`).
+    keep_step: f32,
     draggable: bool,
     prev: Snap,
 }
@@ -331,15 +336,20 @@ impl Body {
     }
 }
 
+const MAX_ROPE_PTS: usize = MAX_ROPE_SEGMENTS + 1;
+
 #[derive(Clone, Debug)]
 struct Rope {
     /// Points, first (anchor) to last, shorter sides.
-    pts: Vec<V2>,
+    pts: [V2; MAX_ROPE_PTS],
     /// Their places one step ago (Verlet velocity).
-    old: Vec<V2>,
+    old: [V2; MAX_ROPE_PTS],
     /// Their places at the previous step, for blending.
-    prev: Vec<V2>,
+    prev: [V2; MAX_ROPE_PTS],
+    /// Active point count (`segments + 1 <= MAX_ROPE_PTS`).
+    len: usize,
     seg: f32,
+    seg_sq: f32,
     body: Option<usize>,
     /// The attach point in the body frame, shorter sides.
     attach: V2,
@@ -423,7 +433,7 @@ impl World {
                 inv_mass: 1.0 / mass,
                 inv_inertia: 1.0 / inertia,
                 half: [w * 0.5, h * 0.5],
-                keep: (1.0 - b.damping).clamp(0.0, 1.0),
+                keep_step: (1.0 - b.damping).clamp(0.0, 1.0).powf(STEP_S as f32),
                 draggable: b.draggable,
                 prev: Snap { p, angle: 0.0, twist: 0.0 },
             };
@@ -448,9 +458,21 @@ impl World {
                 }
                 _ => ([0.0, 1.0], seg),
             };
-            let pts: Vec<V2> = (0..=n).map(|k| add(anchor, scale(dir, step * k as f32))).collect();
-            let mut rope =
-                Rope { old: pts.clone(), prev: pts.clone(), pts, seg, body, attach, anchor };
+            let mut pts = [[0.0; 2]; MAX_ROPE_PTS];
+            for (k, slot) in pts.iter_mut().take(n + 1).enumerate() {
+                *slot = add(anchor, scale(dir, step * k as f32));
+            }
+            let mut rope = Rope {
+                old: pts,
+                prev: pts,
+                pts,
+                len: n + 1,
+                seg,
+                seg_sq: seg * seg,
+                body,
+                attach,
+                anchor,
+            };
             if let Some(e) = end {
                 put(&mut rope.pts, n, e);
                 put(&mut rope.old, n, e);
@@ -553,7 +575,7 @@ impl World {
             b.prev = b.snap();
         }
         for r in &mut self.ropes {
-            r.prev.clone_from(&r.pts);
+            r.prev = r.pts;
         }
         // Anchors follow the current size.
         for (r, spec) in self.ropes.iter_mut().zip(&self.spec.ropes) {
@@ -567,16 +589,16 @@ impl World {
             b.p = add(b.p, scale(b.v, dt));
             b.angle += b.spin * dt;
         }
+        let g_dt2 = scale(g, dt * dt);
         for r in &mut self.ropes {
-            let last_free =
-                if r.body.is_some() { r.pts.len().saturating_sub(1) } else { r.pts.len() };
-            for (k, (x, o)) in r.pts.iter_mut().zip(r.old.iter_mut()).enumerate() {
-                if k == 0 || k >= last_free {
+            let last_free = if r.body.is_some() { r.len.saturating_sub(1) } else { r.len };
+            for (k, (x, o)) in r.pts.iter_mut().zip(r.old.iter_mut()).take(last_free).enumerate() {
+                if k == 0 {
                     continue;
                 }
                 let vel = scale(sub(*x, *o), ROPE_KEEP_PER_STEP);
                 *o = *x;
-                *x = add(add(*x, vel), scale(g, dt * dt));
+                *x = add(add(*x, vel), g_dt2);
             }
         }
 
@@ -603,7 +625,7 @@ impl World {
             }
         }
         for rope in &mut self.ropes {
-            let n = rope.pts.len().saturating_sub(1);
+            let n = rope.len.saturating_sub(1);
             if let Some(b) = rope.body.and_then(|i| self.bodies.get(i)) {
                 let e = b.world_point(rope.attach);
                 put(&mut rope.pts, n, e);
@@ -622,7 +644,7 @@ impl World {
         };
         let held = self.held.map(|g| g.body);
         for (i, b) in self.bodies.iter_mut().enumerate() {
-            let keep = b.keep.powf(dt) * if held == Some(i) { DRAG_KEEP_PER_STEP } else { 1.0 };
+            let keep = b.keep_step * if held == Some(i) { DRAG_KEEP_PER_STEP } else { 1.0 };
             b.v = scale(sub(b.p, b.prev.p), keep / dt);
             b.spin = (b.angle - b.prev.angle) * keep / dt;
             let accel = -TWIST_STIFFNESS * b.twist - TWIST_DAMPING * b.twist_v
@@ -652,14 +674,21 @@ impl World {
         }
 
         // Rest and sleep.
+        let rest_speed_sq = REST_SPEED * REST_SPEED;
+        let rest_step_sq = (REST_SPEED * dt) * (REST_SPEED * dt);
         let resting = self.held.is_none()
             && self.bodies.iter().all(|b| {
-                len(b.v) < REST_SPEED && b.spin.abs() < REST_SPIN && b.twist_v.abs() < REST_SPIN
+                len_sq(b.v) < rest_speed_sq
+                    && b.spin.abs() < REST_SPIN
+                    && b.twist_v.abs() < REST_SPIN
             })
-            && self
-                .ropes
-                .iter()
-                .all(|r| r.pts.iter().zip(&r.old).all(|(x, o)| len(sub(*x, *o)) < REST_SPEED * dt));
+            && self.ropes.iter().all(|r| {
+                r.pts
+                    .iter()
+                    .zip(&r.old)
+                    .take(r.len)
+                    .all(|(x, o)| len_sq(sub(*x, *o)) < rest_step_sq)
+            });
         self.rest_s = if resting { self.rest_s + dt } else { 0.0 };
         if self.rest_s >= REST_HOLD_S {
             self.sleep();
@@ -674,7 +703,10 @@ impl World {
                 && b.spin.is_finite()
                 && b.twist.is_finite()
                 && b.twist_v.is_finite()
-        }) && self.ropes.iter().all(|r| r.pts.iter().chain(&r.old).all(|p| finite2(*p)))
+        }) && self
+            .ropes
+            .iter()
+            .all(|r| r.pts.iter().take(r.len).chain(r.old.iter().take(r.len)).all(|p| finite2(*p)))
     }
 
     /// Stops: the blended pose is the current one, nothing moves on.
@@ -689,8 +721,8 @@ impl World {
             b.prev = b.snap();
         }
         for r in &mut self.ropes {
-            r.old.clone_from(&r.pts);
-            r.prev.clone_from(&r.pts);
+            r.old = r.pts;
+            r.prev = r.pts;
         }
     }
 
@@ -727,7 +759,9 @@ impl World {
         let Some(r) = self.ropes.get(i) else { return };
         let s = self.shorter();
         let start = out.len();
-        out.extend(r.prev.iter().zip(&r.pts).map(|(p, c)| scale(mix2(*p, *c, self.alpha), s)));
+        out.extend(
+            r.prev.iter().zip(&r.pts).take(r.len).map(|(p, c)| scale(mix2(*p, *c, self.alpha), s)),
+        );
         // The pinned end sits at its fraction of the current size, even
         // in the frame of a resize.
         if let (Some(first), Some(spec)) = (out.get_mut(start), self.spec.ropes.get(i)) {
@@ -738,30 +772,32 @@ impl World {
 
 /// One pass over a rope's joints and tethers, moving its body too.
 fn solve_rope(rope: &mut Rope, bodies: &mut [Body]) {
-    let n = rope.pts.len().saturating_sub(1);
+    let n = rope.len.saturating_sub(1);
     let anchor = rope.anchor;
     put(&mut rope.pts, 0, anchor);
     let mut body = rope.body.and_then(|i| bodies.get_mut(i));
-    let inv_pt = |k: usize| if k == 0 { 0.0 } else { ROPE_POINT_INV_MASS };
+    let seg = rope.seg;
+    let seg_sq = rope.seg_sq;
 
     // Rope joints: each segment at most `seg` long.
     for k in 0..n {
         let a = get(&rope.pts, k);
-        let wa = inv_pt(k);
+        let wa = if k == 0 { 0.0 } else { ROPE_POINT_INV_MASS };
         match body.as_deref_mut() {
             Some(b) if k + 1 == n => {
                 let r = rotate(rope.attach, b.angle);
                 let d = sub(add(b.p, r), a);
-                let l = len(d);
-                if l <= rope.seg || l < 1e-9 {
+                let l2 = len_sq(d);
+                if l2 <= seg_sq || l2 < 1e-18 {
                     continue;
                 }
+                let l = l2.sqrt();
                 let nrm = scale(d, 1.0 / l);
                 let w = wa + b.inv_mass_at(r, nrm);
                 if w <= 0.0 {
                     continue;
                 }
-                let lambda = (l - rope.seg) / w;
+                let lambda = (l - seg) / w;
                 put(&mut rope.pts, k, add(a, scale(nrm, lambda * wa)));
                 b.push(r, nrm, lambda);
             }
@@ -769,29 +805,34 @@ fn solve_rope(rope: &mut Rope, bodies: &mut [Body]) {
                 let bp = get(&rope.pts, k + 1);
                 let wb = ROPE_POINT_INV_MASS;
                 let d = sub(bp, a);
-                let l = len(d);
-                if l <= rope.seg || l < 1e-9 {
+                let l2 = len_sq(d);
+                if l2 <= seg_sq || l2 < 1e-18 {
                     continue;
                 }
-                let nrm = scale(d, 1.0 / l);
-                let lambda = (l - rope.seg) / (wa + wb);
-                put(&mut rope.pts, k, add(a, scale(nrm, lambda * wa)));
-                put(&mut rope.pts, k + 1, sub(bp, scale(nrm, lambda * wb)));
+                let l = l2.sqrt();
+                let inv_l = 1.0 / l;
+                let lambda = (l - seg) / (wa + wb);
+                let step_a = lambda * wa * inv_l;
+                let step_b = lambda * wb * inv_l;
+                put(&mut rope.pts, k, [a[0] + d[0] * step_a, a[1] + d[1] * step_a]);
+                put(&mut rope.pts, k + 1, [bp[0] - d[0] * step_b, bp[1] - d[1] * step_b]);
             }
         }
     }
 
     // Tethers: point k is at most k segments from the anchor.
     for k in 1..=n {
-        let max = rope.seg * k as f32;
+        let max = seg * k as f32;
+        let max_sq = max * max;
         match body.as_deref_mut() {
             Some(b) if k == n => {
                 let r = rotate(rope.attach, b.angle);
                 let d = sub(add(b.p, r), anchor);
-                let l = len(d);
-                if l <= max || l < 1e-9 {
+                let l2 = len_sq(d);
+                if l2 <= max_sq || l2 < 1e-18 {
                     continue;
                 }
+                let l = l2.sqrt();
                 let nrm = scale(d, 1.0 / l);
                 let w = b.inv_mass_at(r, nrm);
                 if w > 0.0 {
@@ -801,9 +842,10 @@ fn solve_rope(rope: &mut Rope, bodies: &mut [Body]) {
             _ => {
                 let x = get(&rope.pts, k);
                 let d = sub(x, anchor);
-                let l = len(d);
-                if l > max && l > 1e-9 {
-                    put(&mut rope.pts, k, add(anchor, scale(d, max / l)));
+                let l2 = len_sq(d);
+                if l2 > max_sq && l2 > 1e-18 {
+                    let s = max / l2.sqrt();
+                    put(&mut rope.pts, k, [anchor[0] + d[0] * s, anchor[1] + d[1] * s]);
                 }
             }
         }

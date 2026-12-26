@@ -229,14 +229,17 @@ impl Envelope {
 /// `<ns>.<family>.<verb>`: at least three dot-separated labels of
 /// `[a-z0-9_-]`, each starting with a letter or digit.
 pub fn check_name(name: &str) -> Result<(), EnvelopeError> {
-    let labels: Vec<&str> = name.split('.').collect();
-    let valid_label = |label: &&str| {
-        label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
-    };
-    if name.len() <= 256 && labels.len() >= 3 && labels.iter().all(valid_label) {
-        Ok(())
-    } else {
-        Err(EnvelopeError::BadName(name.to_owned()))
+    if name.len() > 256 {
+        return Err(EnvelopeError::BadName(name.to_owned()));
     }
+    let mut count = 0usize;
+    for label in name.split('.') {
+        if !label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            || !label.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
+        {
+            return Err(EnvelopeError::BadName(name.to_owned()));
+        }
+        count = count.saturating_add(1);
+    }
+    if count >= 3 { Ok(()) } else { Err(EnvelopeError::BadName(name.to_owned())) }
 }

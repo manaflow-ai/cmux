@@ -108,8 +108,7 @@ public final class AgentPaneFeatureTipRecords {
     }
 
     nonisolated static func isName(_ name: String) -> Bool {
-        let characters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
-        return (1...80).contains(name.utf8.count) && name.unicodeScalars.allSatisfy(characters.contains)
+        (1...80).contains(name.utf8.count) && name.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
     }
 }
 

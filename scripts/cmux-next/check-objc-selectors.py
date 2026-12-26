@@ -641,10 +641,21 @@ def main() -> int:
         if not os.path.isdir(base):
             continue
         found_paths: list[str] = []
-        for dirpath, _, filenames in os.walk(base):
-            for fname in filenames:
-                if fname.endswith(".swift"):
-                    found_paths.append(os.path.join(dirpath, fname))
+        stack = [base]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.endswith(".swift"):
+                                found_paths.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         found_paths.sort(key=lambda p: p.split(os.sep))
         for full in found_paths:
             rel = (

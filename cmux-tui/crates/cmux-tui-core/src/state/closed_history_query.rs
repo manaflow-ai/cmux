@@ -469,3 +469,58 @@ pub(crate) fn group_member_holding_tab(
     }
     Ok(None)
 }
+
+/// Where each of `tabs` (`tab_` ids) is, for `closed.lookup`:
+/// - `open`: a live tab;
+/// - `reopenable`: closed, and a closed group or a stash still names it. Only
+///   those give a tab its id back (`tab_strip::reopen_identity`);
+/// - `gone`: this registry retired it and nothing names it, so nothing can
+///   bring it back;
+/// - `unknown`: this registry never had it.
+///
+/// The records are read as text, once for all of `tabs`: a mention anywhere
+/// keeps a tab from being `gone`, and so does a record that cannot be read
+/// (the whole lookup fails).
+pub(crate) fn tab_statuses(connection: &Connection, tabs: &[&str]) -> anyhow::Result<Vec<Value>> {
+    let mut live = connection
+        .prepare("SELECT deleted_revision IS NULL FROM resource_tabs WHERE public_id = ?1")?;
+    let mut statuses = Vec::with_capacity(tabs.len());
+    // The hex after `tab_` of each retired tab.
+    let mut retired = HashSet::new();
+    for tab in tabs {
+        let live = live.query_row([tab], |row| row.get::<_, bool>(0)).optional()?;
+        let status = match (live, tab.strip_prefix("tab_")) {
+            (Some(true), _) => "open",
+            (Some(false), Some(hex)) => {
+                retired.insert(hex);
+                "gone"
+            }
+            _ => "unknown",
+        };
+        statuses.push((*tab, status));
+    }
+    let mut reopenable = HashSet::new();
+    if !retired.is_empty() {
+        let mut records = connection.prepare(
+            "SELECT record_json FROM closed_groups UNION ALL SELECT record_json FROM stashed_groups",
+        )?;
+        let mut rows = records.query([])?;
+        while let Some(row) = rows.next()? {
+            let record = row.get::<_, String>(0)?;
+            for named in record.split("tab_").skip(1) {
+                let hex = named.split(|c: char| !c.is_ascii_hexdigit()).next();
+                if let Some(hex) = hex.and_then(|hex| retired.get(hex)) {
+                    reopenable.insert(*hex);
+                }
+            }
+        }
+    }
+    Ok(statuses
+        .into_iter()
+        .map(|(tab, status)| {
+            let named = tab.strip_prefix("tab_").is_some_and(|hex| reopenable.contains(hex));
+            let status = if named { "reopenable" } else { status };
+            json!({"tab": tab, "status": status})
+        })
+        .collect())
+}

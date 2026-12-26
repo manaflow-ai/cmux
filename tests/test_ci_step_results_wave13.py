@@ -106,7 +106,7 @@ class StepResultsWave13Tests(unittest.TestCase):
             "cmux-relay-bench",
             "cmux-startup-timings-unit",
             "shotdiff",
-            "session-move-tests",
+            # session-move-tests compiles acpmux which embeds SKILL.md/docs/*.md via include_str! (Wave 16).
             "cmux-vnc",
             "agent-brands-swift",
             "shell-integration",

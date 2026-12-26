@@ -88,6 +88,8 @@ public final class RemoteLayerPaneSession {
     var runtime: RemoteLayerHelperRuntime?
     weak var owner: RemoteLayerPanes?
     var surfaceID: RemoteLayerSurfaceID?
+    /// The tab this pane is.
+    @ObservationIgnored let identity: RemoteLayerTabIdentity?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     var channel: (any RemoteLayerSessionChannel)?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
@@ -101,6 +103,7 @@ public final class RemoteLayerPaneSession {
     var readySeen = false
     var surfaceHidden = false
     var visibility: RemoteLayerMessage.SurfaceState?
+    @ObservationIgnored var isBehindOthers: @MainActor (NSWindow) -> Bool = { $0.isBehindOtherWindows } // tests stand in
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     var helloSent = false
     @ObservationIgnored var launching: Task<Void, Never>?
@@ -113,8 +116,9 @@ public final class RemoteLayerPaneSession {
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
                 clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil,
-                runtime: RemoteLayerHelperRuntime? = nil, owner: RemoteLayerPanes? = nil) {
+                runtime: RemoteLayerHelperRuntime? = nil, identity: RemoteLayerTabIdentity? = nil, owner: RemoteLayerPanes? = nil) {
         self.source = source
+        self.identity = identity
         self.launcher = launcher
         self.runtime = runtime
         self.owner = owner
@@ -298,8 +302,9 @@ public final class RemoteLayerPaneSession {
         case .cursor(let cursor): view.applyCursor(cursor)
         case .textState(let state): view.textState = state
         case .dragReply(let reply): view.dragReply(reply)
-        case .accessibilityTree(let tree):
-            view.accessibility.update(tree.nodes, in: view)
+        case .accessibilityTree(let tree): view.accessibility.update(tree.nodes, stableIDs: tree.stableIDs == true, in: view)
+        case .accessibilityElement(let element): view.takeHelperElement(element, of: channel?.peerPID)
+        case .accessibilityFocus: view.focusForHelperElement()
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)
@@ -310,18 +315,11 @@ public final class RemoteLayerPaneSession {
         case .accessRequest(let request): access.onRequest?(request)
         case .badge(let badge): setBadge(badge.count)
         case .notify(let note): notified(note)
-        case .openLink(let link):
-            // Only a web link, opened as a link clicked in this pane opens; any other scheme is skipped.
-            // SECURITY: a build in Preview opens none. The person's clicks never reach it, so any link it sends is its
-            // own doing (as with `notify`, RemoteLayerPaneSession+Badge.swift).
-            if preview == nil, let url = link.webURL { onOpenLink?(url, link.background ?? false, view) }
+        case .openLink(let link): openLink(link)
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
-            if report.fatal {
-                endedByCmux = report.message
-                forceQuit()
-            }
+            if report.fatal { endedByCmux = report.message; forceQuit() }
         default:
             break
         }
@@ -331,6 +329,7 @@ public final class RemoteLayerPaneSession {
     private func show(context id: UInt32) {
         view.show(contextID: id)
         if phase == .starting, id != 0 { set(.running) }
+        offerAccessibilityHost()
     }
 
     func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {

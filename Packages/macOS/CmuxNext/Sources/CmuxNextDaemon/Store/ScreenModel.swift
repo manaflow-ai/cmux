@@ -96,7 +96,7 @@ public final class ScreenModel: Identifiable {
 
     /// Shows or hides `split`'s divider line here (a Hide / Show Divider intent, until the daemon's layout says it).
     func setDivider(_ split: SplitID, visible: Bool) {
-        if visible { hiddenDividers.remove(split) } else { hiddenDividers.insert(split) }
+        if visible { if hiddenDividers.contains(split) { hiddenDividers.remove(split) } } else if !hiddenDividers.contains(split) { hiddenDividers.insert(split) }
     }
     /// Color, icon, pin, and group come from the daemon's state resources
     /// (`DaemonStore.session`), which the raw tree does not carry.

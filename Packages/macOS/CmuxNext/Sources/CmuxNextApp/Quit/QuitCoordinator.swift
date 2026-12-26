@@ -45,8 +45,8 @@ final class QuitCoordinator {
     /// Ends the process if the engine stop never returns (cx-ccjnn), recording the agent panes' state
     /// files still saving then (`AgentPaneStateLoss`). Tests replace it.
     var deadline: QuitDeadline
-    /// Holds each quit step to its limit and marks its end in the launch marks.
-    let steps = QuitStepLimiter(mark: { DebugTimings.markLaunch($0) })
+    /// Holds each quit step to its limit and marks its end in the launch marks (tests replace it).
+    var steps = QuitStepLimiter(mark: { DebugTimings.markLaunch($0) })
     /// Chromium's close, the quit's last engine step (tests replace it). An app quit closes every page
     /// without its beforeunload (`cmux_shim_close_all` answers any question with Leave), then `engineWillStop`.
     lazy var closeEngines: @MainActor () async -> Void = { [weak self] in

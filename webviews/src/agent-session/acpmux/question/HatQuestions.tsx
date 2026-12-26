@@ -28,6 +28,7 @@
 // (App.tsx `dismissHatQuestion`, waitingAskStore.ts): it leaves the hat, while the ask itself still
 // waits where it was asked (its card, its chat, the sidebar's Needs you dot). A started chat's name
 // keeps the asker line above to itself, cut only where the pager and the × begin.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
@@ -140,9 +141,7 @@ function HatQuestionsView({
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
     const measure = () => setOverflows(hasCutText(question));
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(question);
-    return () => observer.disconnect();
+    return observeElementResize(question, measure);
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -174,9 +173,7 @@ function HatQuestionsView({
     if (!present || !element) return;
     const measure = () => setHeight(element.offsetHeight);
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return observeElementResize(element, measure);
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {

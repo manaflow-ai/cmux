@@ -81,9 +81,19 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
 
 # Also available on Linux so the header/export contract needs no macOS build.
 list_exports() {
-  for entry in "${headers_in[@]}"; do
-    grep -oE '\b(cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+\(' "${entry%%:*}" | tr -d '(' | sort -u | sed 's/^/_/'
-  done | sort -u
+  python3 -I - "${headers_in[@]}" <<'PY'
+import re, sys
+
+pat = re.compile(r"\b(?:cmux_|acpmux_client_|acpmux_page_driver_)[a-z0-9_]+(?=\()")
+exports = set()
+for entry in sys.argv[1:]:
+    header_path = entry.split(":", 1)[0]
+    with open(header_path, "r", encoding="utf-8", errors="replace") as f:
+        for m in pat.finditer(f.read()):
+            exports.add("_" + m.group(0))
+for name in sorted(exports):
+    print(name)
+PY
 }
 if [[ "${1:-}" == --list-exports ]]; then
   list_exports
@@ -163,14 +173,19 @@ list_exports > "$exports"
 
 headers="$out_root/headers"
 rm -rf "$headers"
-for entry in "${headers_in[@]}"; do
-  header="${entry%%:*}"; module="${entry##*:}"
-  # One folder per module: SwiftPM merges every binary target's Headers into
-  # one include directory, and GhosttyKit owns the top-level module.modulemap.
-  mkdir -p "$headers/$module"
-  cp "$header" "$headers/$module/"
-  printf 'module %s {\n    header "%s"\n    export *\n}\n' "$module" "$(basename "$header")" > "$headers/$module/module.modulemap"
-done
+python3 -I - "$headers" "${headers_in[@]}" <<'PY'
+import os, shutil, sys
+
+headers_root = sys.argv[1]
+for entry in sys.argv[2:]:
+    header, module = entry.split(":", 1)
+    mod_dir = os.path.join(headers_root, module)
+    os.makedirs(mod_dir, exist_ok=True)
+    header_base = os.path.basename(header)
+    shutil.copy2(header, os.path.join(mod_dir, header_base))
+    with open(os.path.join(mod_dir, "module.modulemap"), "w", encoding="utf-8") as mf:
+        mf.write(f'module {module} {{\n    header "{header_base}"\n    export *\n}}\n')
+PY
 
 mkdir -p "$out_root/macos"
 built_static_libs=() built_natives=()
@@ -193,32 +208,53 @@ hash_file_or_absent() {
   fi
 }
 
+# Single-process key digest: replaces env|awk|sort + 6x shasum+awk forks per target
+# with one python3 -I call (byte-identical SHA-256 key so warm caches stay valid).
 native_static_libs_key() {
-  local target="$1" static_lib="$2"
-  local rustc_ver profile_env lock_sha toml_sha build_rs_sha toolchain_sha lib_sha
+  local target="$1" static_lib="$2" rustc_ver
   rustc_ver="$(cd "$crate_dir" && rustc --version --verbose 2>/dev/null || rustc --version 2>/dev/null || printf 'unknown\n')"
-  profile_env="$(env | LC_ALL=C awk '/^CARGO_PROFILE_RELEASE_/' | LC_ALL=C sort)"
-  lock_sha="$(hash_file_or_absent "$crate_dir/Cargo.lock")"
-  toml_sha="$(hash_file_or_absent "$crate_dir/Cargo.toml")"
-  build_rs_sha="$(hash_file_or_absent "$crate_dir/build.rs")"
-  toolchain_sha="$(hash_file_or_absent "$repo_root/cmux-tui/rust-toolchain.toml")"
-  lib_sha="$(hash_file_or_absent "$static_lib")"
-  printf 'v1\ntarget=%s\nprofile=release\nlto=%s\nprofile_env=%s\nfeatures=%s\ndeployment_target=%s\nrustflags=%s\nencoded_rustflags=%s\ncargo_build_rustflags=%s\nlibsqlite3_flags=%s\nrustc=%s\ntoolchain=%s\ncargo_lock=%s\ncargo_toml=%s\nbuild_rs=%s\nstatic_lib=%s\n' \
-    "$target" \
-    "$lto" \
-    "$profile_env" \
-    "${CMUX_APP_FFI_FEATURES:-}" \
-    "${MACOSX_DEPLOYMENT_TARGET:-}" \
-    "${RUSTFLAGS:-}" \
-    "${CARGO_ENCODED_RUSTFLAGS:-}" \
-    "${CARGO_BUILD_RUSTFLAGS:-}" \
-    "${LIBSQLITE3_FLAGS:-}" \
-    "$rustc_ver" \
-    "$toolchain_sha" \
-    "$lock_sha" \
-    "$toml_sha" \
-    "$build_rs_sha" \
-    "$lib_sha" | sha256_stdin
+  python3 -I - "$target" "$lto" "$rustc_ver" "$crate_dir" "$repo_root/cmux-tui/rust-toolchain.toml" "$static_lib" <<'PY'
+import hashlib
+import os
+import sys
+
+target, lto, rustc_ver, crate_dir, toolchain_path, static_lib = sys.argv[1:7]
+
+
+def sha_or_absent(path: str) -> str:
+    if not os.path.isfile(path):
+        return "absent"
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+profile_env = "\n".join(
+    f"{k}={v}" for k, v in sorted(os.environ.items()) if k.startswith("CARGO_PROFILE_RELEASE_")
+)
+payload = (
+    f"v1\n"
+    f"target={target}\n"
+    f"profile=release\n"
+    f"lto={lto}\n"
+    f"profile_env={profile_env}\n"
+    f"features={os.environ.get('CMUX_APP_FFI_FEATURES', '')}\n"
+    f"deployment_target={os.environ.get('MACOSX_DEPLOYMENT_TARGET', '')}\n"
+    f"rustflags={os.environ.get('RUSTFLAGS', '')}\n"
+    f"encoded_rustflags={os.environ.get('CARGO_ENCODED_RUSTFLAGS', '')}\n"
+    f"cargo_build_rustflags={os.environ.get('CARGO_BUILD_RUSTFLAGS', '')}\n"
+    f"libsqlite3_flags={os.environ.get('LIBSQLITE3_FLAGS', '')}\n"
+    f"rustc={rustc_ver}\n"
+    f"toolchain={sha_or_absent(toolchain_path)}\n"
+    f"cargo_lock={sha_or_absent(os.path.join(crate_dir, 'Cargo.lock'))}\n"
+    f"cargo_toml={sha_or_absent(os.path.join(crate_dir, 'Cargo.toml'))}\n"
+    f"build_rs={sha_or_absent(os.path.join(crate_dir, 'build.rs'))}\n"
+    f"static_lib={sha_or_absent(static_lib)}\n"
+)
+print(hashlib.sha256(payload.encode("utf-8", "surrogateescape")).hexdigest())
+PY
 }
 
 read_native_static_libs_cache() {
@@ -380,8 +416,9 @@ for target in "${targets[@]}"; do
   dylibs+=("$out_root/slices/$target.dylib")
 done
 if ((${#dylibs[@]} == 1)); then
-  cp -f "${dylibs[0]}" "$lib"
-  cp -f "${libs[0]}" "$out_root/macos/$lib_name"
+  rm -f "$lib" "$out_root/macos/$lib_name"
+  cp -c "${dylibs[0]}" "$lib" 2>/dev/null || cp -f "${dylibs[0]}" "$lib"
+  cp -c "${libs[0]}" "$out_root/macos/$lib_name" 2>/dev/null || cp -f "${libs[0]}" "$out_root/macos/$lib_name"
 else
   lipo -create "${dylibs[@]}" -output "$lib"
   lipo -create "${libs[@]}" -output "$out_root/macos/$lib_name"

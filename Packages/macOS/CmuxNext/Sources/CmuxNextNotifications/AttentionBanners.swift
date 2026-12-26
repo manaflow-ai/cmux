@@ -1,9 +1,19 @@
 import AppKit
 package import CmuxNextAgentPane
 package import CmuxNextDaemon
-package import CmuxNextDaemonService
 package import CmuxNextSettings
 import Foundation
+
+/// One connected daemon's identity and store for attention banner lookup.
+package struct AttentionDaemonRef {
+    package let machineID: String
+    package let store: DaemonStore
+
+    package init(machineID: String, store: DaemonStore) {
+        self.machineID = machineID
+        self.store = store
+    }
+}
 
 /// What ``AttentionBanners`` reads from the app's notification service: the `notifications.*`
 /// preferences, the shared sound gate, the system notifier, and the facts about a tab that only
@@ -18,7 +28,7 @@ package protocol AttentionBannerHost: AnyObject {
     /// The marked-tab list every agent page and the palette share; nil before the app's services start.
     var attentionTabs: AgentPaneAttentionTabs? { get }
     /// Every connected machine (empty before the app's services start).
-    var attentionDaemons: [DaemonService] { get }
+    var attentionDaemons: [AttentionDaemonRef] { get }
     /// Tab `tab` of machine `machine` is the focused content of the key window while cmux is active.
     func isViewed(_ tab: String, onMachine machine: String) -> Bool
     /// Seconds since a key last reached tab `tabID` of machine `machine` (Quiet After Typing), nil if never.
@@ -91,7 +101,7 @@ package final class AttentionBanners {
     }
 
     /// A request key resolves only while that same owner-issued request is still live.
-    private func live(_ item: AgentPaneAttentionTabs.Item) -> (DaemonService, TabModel)? {
+    private func live(_ item: AgentPaneAttentionTabs.Item) -> (AttentionDaemonRef, TabModel)? {
         guard let host,
               let located = AttentionTabsWatch.locate(item.tabId, in: host.attentionDaemons, machineID: { $0.machineID }),
               let tab = located.daemon.store.tab(idOrResource: located.tab),

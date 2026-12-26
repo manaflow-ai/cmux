@@ -213,6 +213,8 @@ struct WorkspaceLabelPublisherTests {
     @Test func aNameIsComparedAsTheDaemonStoresIt() {
         #expect(WorkspaceLabelPublisher.wireLabel("  vim foo.rs \r\nnext") == "vim foo.rs")
         #expect(WorkspaceLabelPublisher.wireLabel(" \n \n") == "")
+        #expect(WorkspaceLabelPublisher.wireLabel("") == "")
+        #expect(WorkspaceLabelPublisher.wireLabel("\r\n\n  second \n third") == "second")
         #expect(WorkspaceLabelPublisher.wireLabel(String(repeating: "é", count: 600)).unicodeScalars.count == 512)
         let fixture = Fixture(title: "  Release train  ", tabs: [Self.terminal(1, title: "npm test")])
         fixture.update(label: .some("Release train"))

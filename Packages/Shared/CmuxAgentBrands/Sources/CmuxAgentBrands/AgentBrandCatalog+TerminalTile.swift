@@ -1,7 +1,7 @@
 #if canImport(CoreGraphics)
-import CoreGraphics
+public import CoreGraphics
 #else
-import Foundation // CGFloat on Linux
+public import Foundation // CGFloat on Linux
 #endif
 
 /// A terminal agent's rounded square (Claude Code, Codex in a terminal tab), the one rule the Mac's tabs and

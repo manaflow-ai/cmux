@@ -3,6 +3,7 @@ import QuartzCore
 
 /// Renders tab or chip layers into the drag image the App's drag session shows.
 struct TabSnapshotRenderer {
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     let metrics: TabStripMetrics
     let scale: CGFloat
     /// The card behind the layers (the window background, resolved in the strip's theme); nil
@@ -17,7 +18,7 @@ struct TabSnapshotRenderer {
         let height = Int((size.height * scale).rounded())
         guard width > 0, height > 0, let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            space: Self.srgbSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         // Layers are flipped; CoreGraphics is not.
         context.translateBy(x: 0, y: CGFloat(height))

@@ -17,7 +17,7 @@ final class SetupModalPageProvider: PageProvider {
         self.state = state
     }
 
-    private struct Payload: Encodable, Equatable {
+    private nonisolated struct Payload: Encodable, Equatable, Sendable {
         let setupModal = true
         let tracksBackdropEdits = true
         let upgradingClassic: Bool
@@ -95,7 +95,7 @@ final class SetupModalPageProvider: PageProvider {
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        if op == "cmux.onboarding.state" { return try Self.encode(makePayload()) }
+        if op == "cmux.onboarding.state" { return try await Self.encode(makePayload()) }
         if op == "cmux.onboarding.focused" {
             state.windowBecameKey()
             return [:]
@@ -134,7 +134,9 @@ final class SetupModalPageProvider: PageProvider {
                 guard !Task.isCancelled else { return }
                 guard let payload else { continue }
                 let change = previous.flatMap { payload.appearanceChange(from: $0, includeBackdrop: includeBackdrop) }
-                guard let json = change ?? (try? Self.encode(payload)) else { continue }
+                var json = change
+                if json == nil { json = try? await Self.encode(payload) }
+                guard let json, !Task.isCancelled else { continue }
                 if compact { previous = payload }
                 onEvent(json)
             }
@@ -276,7 +278,8 @@ final class SetupModalPageProvider: PageProvider {
         return profile
     }
 
-    private static func encode<T: Encodable>(_ value: T) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
+    /// Off the main thread: a payload carries the importer's icons and the step's previews as data URIs.
+    @concurrent private nonisolated static func encode(_ value: Payload) async throws -> JSONValue {
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(value))
     }
 }

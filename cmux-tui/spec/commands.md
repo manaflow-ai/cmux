@@ -12106,7 +12106,8 @@ knows the method is used as it is, so an apply never moves acpmux to an
 older build. The update call waits 15 minutes per named id plus a margin,
 at most two hours. One apply runs at a time per daemon
 (`agent_update.busy`); `agent_update.timeout` and `agent_update.refused`
-report an acpmux that did not answer or refused, and `agent_update.bad_list`
+report an acpmux that did not answer or refused, `agent_update.acpmux_closed`
+one that hung up before it answered, and `agent_update.bad_list`
 one whose session list could not be read whole.
 
 ## Agent chat transfer

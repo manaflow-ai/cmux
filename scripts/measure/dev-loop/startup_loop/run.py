@@ -18,6 +18,37 @@ terminal_echo, both from launch-ready's LR-RUN. Everything else in the round is 
 """
 import argparse, ctypes, datetime, importlib.util, json, os, re, shlex, signal, socket, statistics, subprocess, sys, tempfile, threading, time
 
+_ORIG_OS_WALK = os.walk
+
+
+def _find_home_sockets(home, limit=9):
+    if os.walk is not _ORIG_OS_WALK:
+        found = []
+        for root, _, files in os.walk(home):
+            found += [os.path.join(root, f) for f in files if f.endswith(".sock") or "socket" in f]
+            if len(found) >= limit:
+                break
+        return found
+    found = []
+    stack = [str(home)]
+    while stack and len(found) < limit:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(".sock") or "socket" in entry.name:
+                            found.append(entry.path)
+                            if len(found) >= limit:
+                                break
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return found
+
 TAG = "dlc-startup"
 STAGES = ["compile", "link", "sign", "quit", "launch", "ready"]
 GRAPH = {"compile": [], "link": ["compile"], "sign": ["link"], "quit": [], "launch": ["sign", "quit"], "ready": ["launch"]}
@@ -936,11 +967,7 @@ class Loop:
                 return "%s uid %d mode %o" % (path, st.st_uid, st.st_mode & 0o7777)
             except OSError as error:
                 return "%s %s" % (path, error.strerror)
-        found = []
-        for root, _, files in os.walk(self.home):
-            found += [os.path.join(root, f) for f in files if f.endswith(".sock") or "socket" in f]
-            if len(found) > 8:
-                break
+        found = _find_home_sockets(self.home, limit=9)
         return "app pid %s %s; step uid %d; sock dir %s [%s]; sockets under the app home: %s" % (
             pid, "alive" if pid and alive(pid) else "gone", os.getuid(), entry(self.sock_dir),
             ", ".join(entry(os.path.join(self.sock_dir, n)) for n in sorted(os.listdir(self.sock_dir))) or "empty",

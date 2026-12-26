@@ -2,6 +2,7 @@
 """Regression coverage for owned jobs that otherwise wait without a rescue route."""
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from test_ci_next_macos_cascade import (
     PULL_DISPATCH,
     RESCUE,
     RETRY_JOBS,
+    SIDE,
     SMALL,
     WORKFLOW,
     env_of,
@@ -73,6 +75,30 @@ class OwnedJobWaitRescue(unittest.TestCase):
                             route_at(expression, "workflow_dispatch", 1, RESCUE, inputs=PULL_DISPATCH[1]),
                             expected,
                         )
+
+    def test_the_base_tiers_first_attempt_asks_for_the_size_the_daemon_tests_need(self):
+        """2026-12-24: 18 of about 28 base tier daemon-test attempts never reached a test. The job named only the shared
+        label, so it was placed as a small job: a memory refusal, or a 42-57 minute compile inside its 60 minutes."""
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["daemon-test"]
+        labels = route_at(runs_on_of(job), "workflow_dispatch", 1, "", inputs={"base_tier": True})
+        self.assertIsInstance(labels, list, "the base tier's daemon tests name no size")
+        self.assertRegex(labels[0], r"^cmux-\d*-1-mac$")
+        sizes = dict(re.fullmatch(r"cmux-(size|mem)-(\d+)[cg]", label).groups() for label in labels[1:])
+        self.assertGreaterEqual(int(sizes["size"]), 6)
+        self.assertGreaterEqual(int(sizes["mem"]), 20)  # its measured peak is 19.2 GiB
+        # The job's own steps still read the shared label: the GUI session check and the reuse fingerprint.
+        self.assertEqual(route_at(env_of(job)["CMUX_NEXT_RUNNER"], "workflow_dispatch", 1, "",
+                                  inputs={"base_tier": True}), "mac-std")
+
+    def test_a_base_tier_rerun_and_every_other_run_keep_the_shared_label(self):
+        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["daemon-test"]
+        # A re-run takes vars.CI_SIDE_LANE_RUNNER (SIDE here), as it did before.
+        for event, attempt, inputs, label in (("workflow_dispatch", 2, {"base_tier": True}, SIDE),
+                                              ("workflow_dispatch", 1, {"tip_daemon_suite": True}, "mac-std"),
+                                              ("workflow_dispatch", 1, {"dev_daily": True}, "mac-std"),
+                                              ("push", 1, None, "mac-std")):
+            with self.subTest(event=event, attempt=attempt, inputs=inputs):
+                self.assertEqual(route_at(runs_on_of(job), event, attempt, "", inputs=inputs), label)
 
     def test_handbook_names_this_detector(self):
         text = HANDBOOK.read_text(encoding="utf-8")

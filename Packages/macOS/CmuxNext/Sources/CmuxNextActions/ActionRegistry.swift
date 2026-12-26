@@ -426,7 +426,7 @@ public final class ActionRegistry {
     /// Removes the handler for `id`. The descriptor stays in the catalog.
     public func unbind(_ id: ActionID) {
         let id = canonicalID(for: id)
-        placeholders.remove(id)
+        if placeholders.contains(id) { placeholders.remove(id) }
         guard let index = indexByID[id] else { return }
         actions.remove(at: index)
         indexByID = Dictionary(uniqueKeysWithValues: actions.enumerated().map { ($1.id, $0) })

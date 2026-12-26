@@ -73,10 +73,15 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
                 if let provider { params["provider"] = provider }
                 params["servesCloud"] = false
             }
-            let value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
+            let value: [String: Any]
+            if let environment = await model.host.answerEnvironment(socket: socket) {
+                value = try await environment.personHarnessResult(.routeAdd, params: params)
+            } else {
+                value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
                                                           params: params, deadline: .seconds(20), detailed: true)
+            }
             return AgentPaneReply.success(value)
-        } catch let error as AcpmuxRPCError {
+        } catch let error as AcpmuxRPCError where !error.isUnreachable {
             if let storedKey { await keys.delete(storedKey, socket: socket) }
             return AgentPaneReply.failure(code: "account.failed", message: error.message)
         } catch AcpmuxStatusClient.Failure.rpc(let message) {

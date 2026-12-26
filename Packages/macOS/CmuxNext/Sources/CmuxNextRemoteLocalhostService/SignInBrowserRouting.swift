@@ -1,4 +1,4 @@
-package import CmuxNextBrowser
+package import CmuxNextBrowserCore
 package import CmuxNextDaemon
 package import Foundation
 

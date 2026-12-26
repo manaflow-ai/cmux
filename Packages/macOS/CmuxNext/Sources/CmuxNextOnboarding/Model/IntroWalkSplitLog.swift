@@ -62,7 +62,7 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
     /// One JSON call of the app FFI; nil when it does not answer (a pinned FFI without the op). Pure: it reads no
     /// state of the log, so it is not main-actor work.
     nonisolated private static func call<Request: Encodable, Reply: Decodable>(_ operation: String, _ request: Request, as: Reply.Type) -> Reply? {
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        guard let data = try? JSONCoders.encode(request) else { return nil }
         var capacity = 1024
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity)
@@ -77,7 +77,7 @@ public final class IntroWalkSplitLog: IntroWalkSplitSource {
             }
             if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
             guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { break }
-            return try? JSONDecoder().decode(Reply.self, from: Data(output.prefix(length)))
+            return try? JSONCoders.decode(Reply.self, from: Data(output.prefix(length)))
         }
         log.fault("intro walk rule \(operation, privacy: .public) did not answer")
         return nil
@@ -108,7 +108,7 @@ public actor IntroWalkOutcomeFile {
     public init(url: URL) { self.url = url }
 
     public func append(_ outcome: IntroWalkOutcome) {
-        guard var line = try? JSONEncoder().encode(outcome) else { return }
+        guard var line = try? JSONCoders.encode(outcome) else { return }
         line.append(0x0A)
         do {
             try FileManager.checked.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -125,6 +125,6 @@ public actor IntroWalkOutcomeFile {
     /// The records written so far, oldest first (tests, the probe).
     public func records() -> [IntroWalkOutcome] {
         guard let data = try? Data(blockingContentsOf: url) else { return [] }
-        return data.split(separator: 0x0A).compactMap { try? JSONDecoder().decode(IntroWalkOutcome.self, from: Data($0)) }
+        return data.split(separator: 0x0A).compactMap { try? JSONCoders.decode(IntroWalkOutcome.self, from: Data($0)) }
     }
 }

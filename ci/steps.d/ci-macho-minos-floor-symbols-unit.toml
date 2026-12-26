@@ -1,0 +1,19 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 29).
+[step.ci-macho-minos-floor-symbols-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Mach-O minos floor symbols unit tests"
+about = "unit tests for scripts/ci/macho_minos.py and macos-floor Swift export tables"
+needs = []
+inputs = [
+  "ci/steps.d/ci-macho-minos-floor-symbols-unit.toml",
+  "tests/test_ci_macho_minos_floor_symbols.py",
+  "scripts/ci/macho_minos.py",
+  "scripts/ci/macos-floor/swift-exports-14.bin",
+  "scripts/ci/macos-floor/swift-exports-15.bin",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_macho_minos_floor_symbols.py"

@@ -20,6 +20,7 @@ final class SidebarUpdateToggle: NSView {
     private let box = CALayer()
     /// The switch's knob (hidden for the checkbox).
     private let knob = CALayer()
+    private var knobShadowSize: CGSize?
     private let mark = DecorativeImageView() // the checkbox's AXValue says it
     /// The label (internal for the alignment test).
     let label = ChromeLabel(labelWithString: "")
@@ -148,6 +149,13 @@ final class SidebarUpdateToggle: NSView {
             box.cornerRadius = track.height / 2
             knob.frame = Self.knobFrame(in: trackFrame, isOn: isOn)
             knob.cornerRadius = knob.frame.height / 2
+            if knob.bounds.isEmpty {
+                if knob.shadowPath != nil { knob.shadowPath = nil }
+                knobShadowSize = nil
+            } else if knobShadowSize != knob.bounds.size || knob.shadowPath == nil {
+                knobShadowSize = knob.bounds.size
+                knob.shadowPath = CGPath(ellipseIn: knob.bounds, transform: nil)
+            }
             knob.isHidden = false
             mark.isHidden = true
             let x = trackFrame.maxX + Metrics.space2
@@ -158,6 +166,8 @@ final class SidebarUpdateToggle: NSView {
             box.cornerRadius = Metrics.controlCornerRadius
             hasLaidOutSwitch = false
             knob.isHidden = true
+            if knob.shadowPath != nil { knob.shadowPath = nil }
+            knobShadowSize = nil
             let inset = side * 0.18
             mark.image = NSImage.icon(.stateSelected, size: side - 2 * inset)
             mark.frame = boxFrame.insetBy(dx: inset, dy: inset)

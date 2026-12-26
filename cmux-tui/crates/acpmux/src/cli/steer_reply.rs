@@ -169,6 +169,31 @@ pub(crate) async fn wait_end(client: Arc<Client>, id: String, turn: String) -> R
 /// How long one `_acpmux/wait` of `wait_end` lasts before it reads the session again.
 const RECHECK_MS: u64 = 10_000;
 
+/// What a send that waited prints of how its prompt ended, `end_turn` not at all: a held chat
+/// (`hub/session_hold.rs`) answers so with no turn, its message kept in the inbox.
+pub(crate) fn stop_shown(answer: &Value) -> &str {
+    if answer.pointer("/_meta/acpmux/sessionHeld") == Some(&Value::Bool(true)) {
+        return "this chat is on hold: your message waits in its inbox";
+    }
+    answer.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn")
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod stop_shown_tests {
+    #[test]
+    fn a_message_a_held_chat_kept_is_named() {
+        let answer =
+            |meta| serde_json::json!({"stopReason": "end_turn", "_meta": {"acpmux": meta}});
+        let held = answer(serde_json::json!({"sessionHeld": true}));
+        assert_eq!(
+            super::stop_shown(&held),
+            "this chat is on hold: your message waits in its inbox"
+        );
+        let ran = answer(serde_json::json!({"turnId": "t1"}));
+        assert_eq!(super::stop_shown(&ran), "end_turn");
+    }
+}
+
 /// How long a turn that no longer runs may take to record its end.
 const WRITING_END_MS: u64 = 30_000;
 

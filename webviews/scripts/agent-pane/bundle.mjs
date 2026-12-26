@@ -48,6 +48,13 @@ if (classic && !split) {
   console.error("--classic needs --split");
   process.exit(2);
 }
+// --classic-lazy (or CMUX_AGENT_PANE_CLASSIC_LAZY=1): opt-in emission of chunks/c/ classic copies for benchmarks.
+const classicLazyFlag = rest.includes("--classic-lazy");
+if (classicLazyFlag && !classic) {
+  console.error("--classic-lazy needs --classic");
+  process.exit(2);
+}
+const classicLazy = classic && (classicLazyFlag || process.env.CMUX_AGENT_PANE_CLASSIC_LAZY === "1");
 const cssInputsIndex = rest.indexOf("--css-inputs");
 const cssInputsFile = cssInputsIndex >= 0 ? rest[cssInputsIndex + 1] : undefined;
 const cssInputsOnly = rest.includes("--css-inputs-only");
@@ -101,10 +108,10 @@ const result = await build({
   minify: !cssInputsOnly,
   write: !cssInputsOnly,
   legalComments: "none",
-  // An imported PNG or WOFF2 becomes a data URL: a page ships as one index.html and its CSP allows
-  // `img-src data:` and fonts from data: only (the chat's interface font choices,
+  // An imported PNG, WebP, or WOFF2 becomes a data URL: a page ships as one index.html and its CSP
+  // allows `img-src data:` and fonts from data: only (the chat's interface font choices,
   // chatFonts/faces.ts, and the Updated card doodle's handwriting, both behind a dynamic import).
-  loader: { ".png": "dataurl", ".woff2": "dataurl" },
+  loader: { ".png": "dataurl", ".webp": "dataurl", ".woff2": "dataurl" },
   alias: shikiAlias === "-" ? {} : { shiki: path.resolve(shikiAlias) },
   logLevel: "warning",
   ...(split
@@ -147,6 +154,7 @@ if (classic && !cssInputsOnly) {
     staticOut: staticChunks(result.metafile.outputs, entryOut),
     entryOut,
     maps: Boolean(frameSitesFile),
+    emitClassicLazy: classicLazy,
   });
 }
 if (frameSitesFile && !cssInputsOnly) {

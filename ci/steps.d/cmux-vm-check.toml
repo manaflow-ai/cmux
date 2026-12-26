@@ -11,15 +11,20 @@ reads_diff = false
 timeout = 900
 title = "cmux-vm Worker checks (workerd, OpenAPI, compat, bundle)"
 about = "run workers/cmux-vm typecheck, lint, OpenAPI, workerd tests, compat scripts, PGlite tests, bundle check, and auto-roll check"
-needs = []
+needs = ["node"]
 inputs = [
   "ci/steps.d/cmux-vm-check.toml",
   "workers/cmux-vm/**",
   "libs/svix-webhook/**",
   "libs/vm-instance-identity/**",
   "images/cmux-vm/auto-roll.ts",
+  "images/cmux-vm/auto-roll.json",
+  "images/cmux-vm/inputs.lock.json",
+  "images/cmux-vm/fallback-image.json",
+  "images/cmux-vm/pin-cmux-tui.ts",
   "images/cmux-vm/channels/**",
   "scripts/ci/ensure-bun.sh",
+  "scripts/ci/ensure-setup-node.sh",
   ".github/workflows/cmux-vm.yml",
 ]
 ignore = [

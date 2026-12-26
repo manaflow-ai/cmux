@@ -18,12 +18,16 @@
 //!   starts no turn (https://github.com/manaflow-ai/cmux/issues/55601), when all of these hold:
 //!   - `sessions.resumeAgents` in the settings file is on (the default;
 //!     "Resume Agents After Restart");
-//!   - the new shell is a POSIX shell (sh, bash, zsh, dash, ksh), the
-//!     quoting it is written in;
+//!   - the new shell reads the command as it is written ([`shell_reads`]):
+//!     a POSIX shell (sh, bash, zsh, dash, ksh), fish, or for a command of
+//!     plain words nu, elvish, tcsh and csh;
 //!   - when it is written, shell integration itself marks the prompt (OSC
 //!     133), the shell holds the terminal's foreground (no program its
 //!     startup files started, such as tmux or ssh) and nothing was typed on
-//!     the prompt: the Return reaches the shell, with only this command.
+//!     the prompt: the Return reaches the shell, with only this command. A
+//!     new shell that marks no prompt (macOS's /bin/bash, integration turned
+//!     off) is at its prompt when its line editor reads the terminal
+//!     ([`unmarked_prompt`]) and no client wrote input to it.
 //!
 //!   Otherwise nothing is typed; the marker line shows the resume command.
 //! - else a program in the terminal that reported its own resume command
@@ -43,6 +47,9 @@
 
 use std::time::{Duration, Instant};
 
+mod unmarked;
+
+use self::unmarked::{empty_prompt_line, unmarked_prompt};
 use super::*;
 use crate::terminal_loss_log::Prefilled;
 use crate::terminal_respawn_text::Ran;
@@ -56,8 +63,10 @@ const PROMPT_WAIT: Duration = Duration::from_secs(10);
 /// The longest wait for a new shell's first marked prompt. A shell's startup
 /// files can run silently for many seconds after login(1)'s "Last login"
 /// line, longer when many terminals start at once (a classic import or a
-/// respawn): 14 s for 8 oh-my-zsh shells on a busy Mac.
-const NEW_SHELL_WAIT: Duration = Duration::from_secs(60);
+/// respawn): 14 s for 8 oh-my-zsh shells on a busy Mac, and an upgrade can
+/// bring over a hundred. Waiting is safe: a new shell runs nothing of the
+/// person's before its first prompt.
+const NEW_SHELL_WAIT: Duration = Duration::from_secs(5 * 60);
 /// Output quiet this long counts as a settled prompt; for a running shell,
 /// quiet after its first output also counts as its prompt.
 const QUIET: Duration = Duration::from_millis(400);
@@ -79,24 +88,8 @@ pub(in crate::mux) enum PromptWait {
 /// A saved session supplies only data for a known CLI, never an executable or arguments.
 fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> Option<Prefill> {
     use cmux_classic_import::model::{TerminalResume, terminal_resume};
+    let launch = classic_launch(agent)?;
     let id = &agent.session_id;
-    // Gemini also accepts a history index or "latest", neither identifies a fixed session.
-    if !resumable_session_id(id)
-        || id.starts_with('-')
-        || matches!(id.as_str(), "." | "..")
-        || (agent.harness == "gemini"
-            && (id.eq_ignore_ascii_case("latest") || id.bytes().all(|b| b.is_ascii_digit())))
-    {
-        return None;
-    }
-    let mut launch = AgentLaunch::default();
-    if let Some(folder) = &agent.account_directory {
-        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
-        if !folder.starts_with('/') || folder.len() > 4096 {
-            return None;
-        }
-        launch.env.push((key.to_string(), folder.clone()));
-    }
     let text = match terminal_resume(&agent.harness)? {
         TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
         TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
@@ -115,6 +108,30 @@ fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> 
     Some(Prefill { kind: Prefilled::Harness, text, run: enabled, note: Some(note) })
 }
 
+/// How an imported `agent` starts: on its account directory, with no flags.
+/// `None` for a session no command may name.
+fn classic_launch(agent: &cmux_classic_import::model::Agent) -> Option<AgentLaunch> {
+    let id = &agent.session_id;
+    // Gemini also accepts a history index or "latest", neither identifies a fixed session.
+    if !resumable_session_id(id)
+        || id.starts_with('-')
+        || matches!(id.as_str(), "." | "..")
+        || (agent.harness == "gemini"
+            && (id.eq_ignore_ascii_case("latest") || id.bytes().all(|b| b.is_ascii_digit())))
+    {
+        return None;
+    }
+    let mut launch = AgentLaunch::default();
+    if let Some(folder) = &agent.account_directory {
+        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
+        if !folder.starts_with('/') || folder.len() > 4096 {
+            return None;
+        }
+        launch.env.push((key.to_string(), folder.clone()));
+    }
+    Some(launch)
+}
+
 impl Mux {
     /// Schedule only after the workspace's done record commits. A replay never starts it again.
     pub(crate) fn resume_classic_terminal(
@@ -130,19 +147,94 @@ impl Mux {
         let Some(prefill) = classic_prefill(agent, crate::user_settings::resume_agents()) else {
             return;
         };
+        // Kept before it is typed: when the daemon or the Mac stops first, the
+        // next one resumes this session, in the shell that lived on or a new
+        // one. Its hooks replace the record once it runs.
+        if prefill.run {
+            self.keep_classic_agent(&surface, agent);
+        }
+        self.type_imported_resume(surface, prefill);
+    }
+
+    /// Type an imported session's resume on the first prompt of `surface`'s
+    /// new shell, and say so in its tab when that does not happen.
+    fn type_imported_resume(self: &Arc<Self>, surface: Arc<Surface>, prefill: Prefill) {
         let mux = Arc::clone(self);
         let started = std::thread::Builder::new().name("classic-resume".into()).spawn(move || {
             let at_ms = crate::session_ledger::now_ms();
             let typed = prefill.type_on_prompt(&surface, PromptWait::NewShell, || {});
-            if let Err(why) = typed {
-                eprintln!("cmux-tui: classic terminal resume skipped: {why}");
-            }
             mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
+            let Err(why) = typed else { return };
+            eprintln!("cmux-tui: classic terminal resume skipped: {why}");
+            if why == "terminal_ended" {
+                return;
+            }
+            // The person took the prompt: the tab is theirs, so no later
+            // respawn starts the old session in it.
+            if why == "input_on_prompt"
+                && prefill.run
+                && let Some(terminal_id) = surface.terminal_public_id()
+            {
+                mux.note_relaunch_agent(terminal_id, None, None, true, None);
+            }
+            if let Some(note) = &prefill.note {
+                let (title, body) = classic_not_resumed_notice(note);
+                mux.post_resume_notice(&surface, title, body);
+            }
         });
         if let Err(error) = started {
             eprintln!("cmux-tui: classic terminal resume failed: {error}");
         }
     }
+
+    /// Put imported `agent` in the relaunch record of `surface`'s terminal,
+    /// pending until its resume is typed.
+    fn keep_classic_agent(&self, surface: &Surface, agent: &cmux_classic_import::model::Agent) {
+        use crate::workspace_registry::relaunch_store::AgentStart;
+        let (Some(terminal_id), Some(launch)) =
+            (surface.terminal_public_id(), classic_launch(agent))
+        else {
+            return;
+        };
+        let kept = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record_terminal_relaunch_agent(
+                terminal_id.as_str(),
+                Some((&agent.harness, &agent.session_id)),
+                AgentStart::Pending(&launch),
+            );
+        if let Err(error) = kept {
+            eprintln!("cmux-tui: could not keep an imported agent session: {error:#}");
+        }
+    }
+
+    /// A notification on `surface`'s tab about its agent's resume.
+    fn post_resume_notice(&self, surface: &Surface, title: String, body: String) {
+        let Some(public_id) = surface.terminal_public_id() else { return };
+        let Some(target) = self.resource_surface_for_terminal(public_id) else { return };
+        if let Err(error) = self.post_notification_as(
+            &Actor::Daemon,
+            title,
+            body,
+            NotificationLevel::Info,
+            Some(target),
+            NotificationSource::Daemon,
+        ) {
+            eprintln!("cmux-tui: could not post the agent resume notice: {error:#}");
+        }
+    }
+}
+
+/// The title and body of the notice that an imported session was not
+/// resumed, with the command that does it.
+fn classic_not_resumed_notice(note: &ResumeNote) -> (String, String) {
+    let name = harness_program(&note.harness);
+    (
+        format!("{name} was not resumed"),
+        format!("To continue its session, run this in the tab: {}", note.command),
+    )
 }
 
 /// A command to type on the new prompt.
@@ -202,9 +294,20 @@ impl Prefill {
             crate::platform::shell_holds_foreground(pid)
                 && (self.kind == Prefilled::Resume
                     || crate::platform::foreground_process_name(pid)
-                        .is_some_and(|name| posix_shell(&name)))
+                        .is_some_and(|name| shell_reads(&name, &self.text)))
         });
+        let unmarked = wait == PromptWait::NewShell && shell_foreground && unmarked_prompt(surface);
+        // Counted before the screen is read: input from here on keeps the resume away.
+        let input = surface.input_starts();
+        let untouched = input == 0 && surface.terminal_last_input().is_none();
         let typed = surface.try_with_terminal(|term| {
+            if unmarked && !live_prompt(term) {
+                return match (untouched, empty_prompt_line(term)) {
+                    (false, _) => Err("input_on_prompt"),
+                    (true, false) => Err("no_marked_prompt"),
+                    (true, true) => Ok(self.bytes()),
+                };
+            }
             self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
         });
         let text = match typed {
@@ -218,11 +321,13 @@ impl Prefill {
         if surface.is_dead() {
             return Err("terminal_ended");
         }
-        before_write();
-        surface.write_bytes(text.as_bytes()).map_err(|error| {
-            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
-            "write_failed"
-        })
+        surface
+            .write_before_input(input, text.as_bytes(), before_write)
+            .ok_or("input_on_prompt")?
+            .map_err(|error| {
+                eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+                "write_failed"
+            })
     }
 }
 
@@ -235,9 +340,12 @@ impl Prefill {
         if !shell_foreground || !live_prompt(term) {
             return None;
         }
-        term.latest_input_text(0)
-            .is_none_or(|input| input.trim().is_empty())
-            .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
+        term.latest_input_text(0).is_none_or(|input| input.trim().is_empty()).then(|| self.bytes())
+    }
+
+    /// The text, and Return when it runs.
+    fn bytes(&self) -> String {
+        if self.run { format!("{}\r", self.text) } else { self.text.clone() }
     }
 }
 
@@ -245,13 +353,21 @@ impl Prefill {
 /// not until a quiet pause. A pause after its first output ("Last login")
 /// while startup files still ran silently ended the wait before the prompt
 /// came, and an imported agent was never resumed. A phase a replay restored
-/// is not the new shell's: it waits too. The stream revision last seen.
+/// is not the new shell's: it waits too. A shell that marks no prompt is at
+/// one once its line editor reads the terminal; nothing announces that, so it
+/// is looked at again after each quiet interval. The stream revision last seen.
 fn wait_for_first_prompt(surface: &Surface, mut seen: u64) -> Result<u64, &'static str> {
     let deadline = Instant::now() + NEW_SHELL_WAIT;
-    while !surface.try_with_terminal(|term| live_prompt(term)).unwrap_or(false) {
-        match surface.wait_for_terminal_stream_change(seen, Some(deadline)) {
+    while !surface.try_with_terminal(|term| live_prompt(term)).unwrap_or(false)
+        && !unmarked_prompt(surface)
+    {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match surface.wait_for_terminal_stream_change(seen, Some((now + QUIET).min(deadline))) {
             Ok(Some(revision)) => seen = revision,
-            Ok(None) => break,
+            Ok(None) => {}
             Err(_) => return Err("terminal_ended"),
         }
     }
@@ -322,6 +438,21 @@ pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
     matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ksh93")
 }
 
+/// Whether `shell` (a path or name) reads `line`, written by [`shell_quoted`]
+/// and as `KEY=value command`, as a POSIX shell does. fish differs only in a
+/// backslash inside quotes. nu, elvish, tcsh and csh take a line of plain
+/// words with no variable before it.
+fn shell_reads(shell: &str, line: &str) -> bool {
+    let name = Path::new(shell).file_name().and_then(|name| name.to_str());
+    match name.unwrap_or_default().trim_start_matches('-') {
+        "fish" => !line.replace("'\\''", "").contains('\\'),
+        "nu" | "elvish" | "tcsh" | "csh" => {
+            line.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_./:- ".contains(&byte))
+        }
+        _ => posix_shell(shell),
+    }
+}
+
 /// The session ledger line of the resume `prefill` types on `surface` at
 /// `at_ms`; with `typed`, how it went. `None` for a prefill that is no
 /// resume (a person's resume command, a last command).
@@ -364,6 +495,16 @@ impl Mux {
         let Some(line) = resume_line(surface, prefill, Some(typed), at_ms) else { return };
         if let Err(error) = crate::session_ledger::append(&line) {
             eprintln!("cmux-tui: the session ledger did not take a resume: {error}");
+        }
+        if typed.is_ok()
+            && let Some(terminal_id) = surface.terminal_public_id()
+            && let Err(error) = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .settle_pending_relaunch_agent(terminal_id.as_str())
+        {
+            eprintln!("cmux-tui: terminal {terminal_id} keeps a pending resume: {error:#}");
         }
         if typed.is_err() {
             if let Some(identity) = surface.terminal_host_identity() {
@@ -417,7 +558,7 @@ impl Mux {
 
     /// What respawned terminal `terminal_id` types on its new prompt, if
     /// anything: the resume command a person set for it, else its agent's
-    /// resume, only with `resume_agents` (the setting) and a POSIX shell,
+    /// resume, only with `resume_agents` (the setting) and a shell that reads it,
     /// else the last command of a freed shell (`freed_last`), without Return.
     pub(in crate::mux) fn respawn_prefill(
         &self,
@@ -440,19 +581,15 @@ impl Mux {
         }
         record
             .and_then(|record| agent_prefill(record, resume_agents))
-            .or_else(|| {
-                let program = program?;
-                (posix_shell(&launch::respawn_shell(record)))
-                    .then(|| self.program_prefill(program))
-                    .flatten()
-            })
+            .or_else(|| self.program_prefill(program?, &launch::respawn_shell(record)))
             .or_else(|| freed_last.and_then(last_command_prefill))
     }
 
     /// The command that resumes `program` on the new prompt: this daemon's
     /// executable running `__resume-exec` on a one-time private file that
-    /// holds the argv and directory. `None` when the file cannot be written.
-    fn program_prefill(&self, program: &ProgramResumeRecord) -> Option<Prefill> {
+    /// holds the argv and directory. `None` when the file cannot be written
+    /// or `shell` does not read the command.
+    fn program_prefill(&self, program: &ProgramResumeRecord, shell: &str) -> Option<Prefill> {
         let Some(exe) = std::env::current_exe().ok().and_then(runnable_exe) else {
             eprintln!("cmux-tui: no program resume: this daemon's executable is gone");
             return None;
@@ -473,6 +610,10 @@ impl Mux {
             return None;
         };
         let text = format!(" {quoted}");
+        if !shell_reads(shell, &text) {
+            let _ = std::fs::remove_file(&file);
+            return None;
+        }
         let name = program.argv.first().map(|program| {
             Path::new(program)
                 .file_name()
@@ -549,7 +690,15 @@ impl Mux {
             return;
         }
         let Some(pid) = surface.process_id() else { return };
-        if !crate::platform::shell_holds_foreground(pid) {
+        // An imported session the last daemon had not typed yet: the shell may
+        // still run its startup files.
+        let pending = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .relaunch_agent_is_pending(terminal_id)
+            .unwrap_or(false);
+        if !pending && !crate::platform::shell_holds_foreground(pid) {
             return;
         }
         let record = match self
@@ -568,6 +717,10 @@ impl Mux {
             }
         };
         let Some(prefill) = agent_prefill(&record, true) else { return };
+        if pending {
+            self.type_imported_resume(Arc::clone(surface), prefill);
+            return;
+        }
         let at_ms = crate::session_ledger::now_ms();
         let cause = self.terminal_host_root().and_then(|root| last_owner_stop(&root, at_ms));
         let mux = Arc::clone(self);
@@ -593,19 +746,8 @@ impl Mux {
     #[cfg(unix)]
     fn post_agent_lost_notice(&self, surface: &Surface, prefill: &Prefill, cause: Option<&str>) {
         let Some(note) = prefill.note.as_ref() else { return };
-        let Some(public_id) = surface.terminal_public_id() else { return };
-        let Some(target) = self.resource_surface_for_terminal(public_id) else { return };
         let (title, body) = lost_agent_notice(&note.harness, cause);
-        if let Err(error) = self.post_notification_as(
-            &Actor::Daemon,
-            title,
-            body,
-            NotificationLevel::Info,
-            Some(target),
-            NotificationSource::Daemon,
-        ) {
-            eprintln!("cmux-tui: could not post the agent resume notice: {error:#}");
-        }
+        self.post_resume_notice(surface, title, body);
     }
 }
 
@@ -681,7 +823,7 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
 }
 
 /// The agent resume `record` types and runs on its new prompt, if any: only
-/// with `resume_agents` and a POSIX shell.
+/// with `resume_agents` and a shell that reads it.
 fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill> {
     let text = agent_resume(record)?;
     let (harness, session) = record.agent.as_ref()?;
@@ -691,7 +833,8 @@ fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill
         command: text.clone(),
         exec_file: None,
     };
-    (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then_some(Prefill {
+    let reads = shell_reads(&launch::respawn_shell(Some(record)), &text);
+    (resume_agents && reads).then_some(Prefill {
         kind: Prefilled::Harness,
         text,
         run: true,
@@ -723,7 +866,15 @@ impl RanText {
 
 /// The resume command of `record`'s agent session, when it has one.
 fn agent_resume(record: &StoredRelaunch) -> Option<String> {
+    use cmux_classic_import::model::{TerminalResume, terminal_resume};
     let (harness, session_id) = record.agent.as_ref()?;
+    // Only an imported session of such a CLI has a launch
+    // (`relaunch_store::stored_agent_launch`).
+    if record.agent_launch.is_some()
+        && let Some(TerminalResume::Prefix(prefix)) = terminal_resume(harness)
+    {
+        return Some(format!("{prefix} {session_id}"));
+    }
     resume_command(harness, session_id, record.agent_launch.as_ref())
 }
 

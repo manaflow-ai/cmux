@@ -13,6 +13,7 @@ import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 import { subscribeExperimentSwitches } from "../../experiments/switches";
+import { sameJson } from "../../sameJson";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -506,7 +507,7 @@ export class CloudInferenceStore {
       const { key, newValue } = event as StorageEvent;
       if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
       const tiers = lastKept();
-      if (!tiers || sameJsonValue(tiers, this.tiers)) return;
+      if (!tiers || sameJson(tiers, this.tiers)) return;
       this.tiers = tiers;
       this.heardAt = Date.now();
       this.changed();
@@ -641,7 +642,7 @@ export class CloudInferenceStore {
       else this.closeConsent();
       return;
     }
-    if (sameJsonValue(fresh, shown.tiers)) return;
+    if (sameJson(fresh, shown.tiers)) return;
     this.asked = { ...shown, tiers: fresh };
     this.changed();
   }
@@ -740,68 +741,4 @@ export function useCloudInference(store: CloudInferenceStore = cloudInference): 
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);
-}
-
-function isOmittedJsonProp(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  let current = value;
-  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
-    const toJSON = (current as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") current = toJSON.call(current, key);
-  }
-  if (current instanceof Number) return Number(current);
-  if (current instanceof String) return String(current);
-  if (current instanceof Boolean) return current.valueOf();
-  return current;
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown, inArray: boolean): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (!inArray && (isOmittedJsonProp(a) || isOmittedJsonProp(b))) {
-    return isOmittedJsonProp(a) && isOmittedJsonProp(b);
-  }
-  const aNullish = a === null || (typeof a === "number" && !Number.isFinite(a)) || (inArray && isOmittedJsonProp(a));
-  const bNullish = b === null || (typeof b === "number" && !Number.isFinite(b)) || (inArray && isOmittedJsonProp(b));
-  if (aNullish || bNullish) return aNullish && bNullish;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  const aIsArr = Array.isArray(a);
-  if (aIsArr !== Array.isArray(b)) return false;
-  if (aIsArr) {
-    const arrA = a as readonly unknown[];
-    const arrB = b as readonly unknown[];
-    if (arrA.length !== arrB.length) return false;
-    for (let i = 0; i < arrA.length; i += 1) {
-      if (!sameJsonValue(arrA[i], arrB[i], String(i), true)) return false;
-    }
-    return true;
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  let aCount = 0;
-  for (const key in objA) {
-    if (!Object.prototype.hasOwnProperty.call(objA, key)) continue;
-    const va = normalizeJsonValue(objA[key], key);
-    if (isOmittedJsonProp(va)) continue;
-    aCount += 1;
-    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
-    const vb = normalizeJsonValue(objB[key], key);
-    if (isOmittedJsonProp(vb) || !sameNormalizedJsonValue(va, vb, false)) return false;
-  }
-  let bCount = 0;
-  for (const key in objB) {
-    if (!Object.prototype.hasOwnProperty.call(objB, key)) continue;
-    if (!isOmittedJsonProp(normalizeJsonValue(objB[key], key))) bCount += 1;
-  }
-  return aCount === bCount;
-}
-
-function sameJsonValue(a: unknown, b: unknown, key = "", inArray = false): boolean {
-  if (a === b && (a === null || (typeof a !== "object" && typeof a !== "bigint"))) return true;
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key), inArray);
 }

@@ -285,9 +285,18 @@ extension RemoteLayerPanes {
                 for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
                     sibling.setPreview(nil)
                 }
-                await runtime.refreshAccess()
+                // In Preview it was told no tab (`surface.open`'s `temporary`): it starts again with the tabs it shows. None
+                // of the person's input reached the build so far, so nothing of theirs is lost.
+                if runtime.ready?.version == 1 { await runtime.refreshAccess() } else { restart(runtime, once: build) }
             } else { session.usePreviewedBuild() }
         }
+    }
+
+    /// Starts `runtime`'s helper again, in the tabs that show it, with the person's word for this start (`once`).
+    private func restart(_ runtime: RemoteLayerHelperRuntime, once: RemoteLayerHelperSigner) {
+        let shown = sessions.filter { $0.value.runtime === runtime }.map(\.key).sorted()
+        runtime.stop()
+        for key in shown { sessions[key]?.start(once: once) }
     }
 
     /// The running helper whose build the person just accepted moves to the added helper's key, so later tabs of it

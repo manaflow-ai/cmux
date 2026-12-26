@@ -790,3 +790,102 @@ async fn changes_on_the_runtime_leave_its_threads_free_while_they_are_written() 
     let _ = std::fs::remove_dir_all(&dir);
     assert!(late < Duration::from_millis(500), "the tick ran {late:?} late");
 }
+
+#[test]
+fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
+    let (dir, path) = temp_outbox();
+    let outbox = Outbox::default();
+    outbox.open(&path);
+    let (tx, mut failed) = tokio::sync::mpsc::unbounded_channel();
+    assert!(outbox.on_failed(tx));
+
+    // 1. Delivered & closed: prompt, proof, relay_post stripped; promptId, status & dedupe kept.
+    let mut delivered = sized(1, State::Queued);
+    delivered.proof = Some(Proof {
+        records: vec![json!({"seq": 1, "kind": "inbox", "msg": {"text": "huge"}})],
+        link: (1, 1),
+        incarnation: String::new(),
+        since: 0,
+    });
+    outbox.add(delivered).unwrap();
+    assert!(outbox.update_saved("d-1", |d| d.state = State::Delivered));
+    let got = outbox.get("d-1").unwrap();
+    assert!(got.request.get("prompt").is_none(), "settled delivered prompt must be stripped");
+    assert!(got.proof.is_none(), "settled delivered proof must be stripped");
+    assert_eq!(got.prompt_id(), "p-1");
+    assert_eq!(got.status()["promptId"], "p-1");
+    // Same promptId + target still dedupes against the settled delivery.
+    let dup = outbox.add(sized(1, State::Queued)).unwrap();
+    assert_eq!(dup.id, "d-1");
+
+    // 2. Failed non-watch: bounce channel receives full prompt text BEFORE stripping in outbox.
+    let mut fail_d = sized(2, State::Queued);
+    fail_d.proof = Some(Proof {
+        records: vec![json!({"seq": 2, "kind": "inbox"})],
+        link: (1, 1),
+        incarnation: String::new(),
+        since: 0,
+    });
+    outbox.add(fail_d).unwrap();
+    assert!(outbox.update_saved("d-2", |d| d.fail_open("lapsed".into())));
+    let bounced = failed.try_recv().unwrap();
+    assert!(
+        bounced.request.get("prompt").is_some(),
+        "dead-letter bounce must receive the full prompt before stripping"
+    );
+    let stored_fail = outbox.get("d-2").unwrap();
+    assert!(stored_fail.request.get("prompt").is_none());
+    assert!(stored_fail.proof.is_none(), "fail_open must clear proof");
+
+    // 3. Failed watch wake within retry window keeps its prompt so watches::drain can retry it.
+    let mut watch = sized(3, State::Queued);
+    watch.created_at = crate::store::now_ms();
+    watch.request["_meta"]["acpmux"]["watchId"] = json!("w-1");
+    outbox.add(watch).unwrap();
+    assert!(outbox.update_saved("d-3", |d| {
+        d.state = State::Failed;
+        d.error = Some("transient".into());
+    }));
+    assert!(
+        outbox.get("d-3").unwrap().request.get("prompt").is_some(),
+        "retryable watch wake must keep its prompt"
+    );
+
+    // 4. Open-on-peer delivery keeps both prompt and proof until closed.
+    let mut open = sized(4, State::Queued);
+    open.proof = Some(Proof {
+        records: vec![json!({"seq": 4, "kind": "queued"})],
+        link: (1, 1),
+        incarnation: String::new(),
+        since: 0,
+    });
+    outbox.add(open).unwrap();
+    assert!(outbox.update_saved("d-4", |d| {
+        d.state = State::Delivered;
+        d.open_on_peer = true;
+    }));
+    let stored_open = outbox.get("d-4").unwrap();
+    assert!(stored_open.request.get("prompt").is_some());
+    assert!(stored_open.proof.is_some());
+
+    // 5. Legacy unstripped settled entries on disk are stripped in memory on open().
+    let (dir2, path2) = temp_outbox();
+    let mut legacy = sized(5, State::Delivered);
+    legacy.proof = Some(Proof {
+        records: vec![json!({"seq": 5, "kind": "inbox"})],
+        link: (1, 1),
+        incarnation: String::new(),
+        since: 0,
+    });
+    let all: BTreeMap<String, Delivery> = [(legacy.id.clone(), legacy)].into_iter().collect();
+    std::fs::write(&path2, serde_json::to_vec(&all).unwrap()).unwrap();
+    let reopened = Outbox::default();
+    reopened.open(&path2);
+    let loaded = reopened.get("d-5").unwrap();
+    assert!(loaded.request.get("prompt").is_none());
+    assert!(loaded.proof.is_none());
+    assert_eq!(loaded.prompt_id(), "p-5");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}

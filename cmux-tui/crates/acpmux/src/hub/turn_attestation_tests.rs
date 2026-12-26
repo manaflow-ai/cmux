@@ -294,7 +294,7 @@ async fn turn_attestation_rejects_transfer_instance_before_kill() {
     let using = session.harness_use.write().await;
     let retiring = hub.retire_transfer_instance(&session);
     tokio::pin!(retiring);
-    assert!(futures::poll!(&mut retiring).is_pending());
+    assert!(futures_util::poll!(&mut retiring).is_pending());
     assert!(session.replaced.load(Ordering::SeqCst));
     assert!(!session.closing.load(Ordering::SeqCst));
     assert!(session.turn().is_some());

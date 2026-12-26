@@ -92,7 +92,7 @@ nonisolated final class SidebarLayoutHandle: Sendable {
             let pointer = OpaquePointer(bitPattern: state.pointer)
             if state.metrics != metrics || state.options != shown {
                 (state.metrics, state.options) = (nil, nil)
-                guard let config = try? JSONEncoder().encode(Config(metrics: metrics, options: .init(shown))) else { return .failed }
+                guard let config = try? JSONCoders.encode(Config(metrics: metrics, options: .init(shown))) else { return .failed }
                 let code = config.withUnsafeBytes { cmux_sidebar_layout_configure(pointer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
                 BridgeByteMeter.record(SidebarLayoutCrossing.opConfigure, sent: config.count, received: 0)
                 guard code == CMUX_LAYOUT_REDUCER_OK else { return .failed }

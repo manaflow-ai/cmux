@@ -173,3 +173,71 @@ fn a_view_holds_at_most_one_page() {
     assert!(view.has_more);
     assert_eq!(view.records.last().unwrap().seq, view.last_seq);
 }
+
+#[test]
+fn pre_compaction_schema_1_settled_view_is_invalidated_and_rebuilt_with_compaction() {
+    let dir = root("schema1-rebuild");
+    let sessions = dir.join("sessions");
+    let hub = hub(&sessions);
+    let session = hub.resolve("chat").unwrap();
+    turn(&hub, &session, 1, "completed");
+    let big = "z".repeat(8_000);
+    hub.append(
+        &session,
+        "mux",
+        "permission_auto",
+        json!({
+            "permissionId": "perm-legacy",
+            "fullAccess": "full_access",
+            "optionId": "allow_once",
+            "request": {
+                "sessionId": "chat",
+                "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"}],
+                "toolCall": {
+                    "toolCallId": "tc-legacy",
+                    "title": "Run command",
+                    "kind": "execute",
+                    "args": {"cmd": big},
+                    "rawInput": {"cmd": big},
+                    "content": [{"type": "text", "text": big}],
+                }
+            }
+        }),
+    );
+
+    // Save a current view, then rewrite it on disk as a pre-change schema-1 view with bloated rawInput.
+    // Rewriting with bloated rawInput also changes the file size (and thus FileStamp) so the read misses SETTLED_CACHE.
+    assert!(hub.write_settled_view(&session, &key()));
+    let path = sessions.join("chat").join(FILE);
+    let mut legacy: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    legacy["schema"] = json!(1);
+    if let Some(recs) = legacy["records"].as_array_mut() {
+        for rec in recs {
+            if rec["kind"] == "permission_auto" {
+                rec["msg"]["request"]["toolCall"]["rawInput"] = json!({"cmd": big});
+            }
+        }
+    }
+    std::fs::write(&path, serde_json::to_string(&legacy).unwrap()).unwrap();
+
+    assert!(
+        hub.settled_view(&session).is_none(),
+        "legacy schema-1 settled-view.json must be rejected on reopen"
+    );
+    // Even with no new records logged (same last_seq), write_settled_view rebuilds at SCHEMA 2.
+    assert!(hub.write_settled_view(&session, &key()));
+    let rebuilt = hub.settled_view(&session).expect("rebuilt view at current schema");
+    assert_eq!(rebuilt.schema, SCHEMA);
+    let auto = rebuilt
+        .records
+        .iter()
+        .find(|r| r.kind == "permission_auto")
+        .expect("compacted permission_auto stays in rebuilt view");
+    assert!(auto.msg.pointer("/request/toolCall/rawInput").is_none());
+    assert!(auto.msg.pointer("/request/toolCall/args").is_none());
+    assert!(auto.msg.pointer("/request/toolCall/content").is_none());
+    assert_eq!(
+        auto.msg.pointer("/request/toolCall/title").and_then(Value::as_str),
+        Some("Run command")
+    );
+}

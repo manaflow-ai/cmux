@@ -141,11 +141,11 @@ fn execute(cmd: &Command) -> Result<MeFlagsResponse, (String, String, i32)> {
     let t = cmd.1.as_deref();
     rt.block_on(async {
         match &cmd.0 {
-            Verb::List => fetch_me_flags(&o, &b, t).await,
+            // `help` never gets here: run_if_requested prints the usage first. It reads, like `ls`.
+            Verb::List | Verb::Help => fetch_me_flags(&o, &b, t).await,
             Verb::Set(k, v) => patch_me_flags(&o, &b, t, &[(k.clone(), v.clone())].into()).await,
             Verb::Unset(k) => patch_me_flags(&o, &b, t, &[(k.clone(), Value::Null)].into()).await,
             Verb::Reset => reset_me_flags(&o, &b, t).await,
-            Verb::Help => unreachable!(),
         }
     })
     .map_err(|e| {

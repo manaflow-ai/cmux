@@ -1,0 +1,16 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 32).
+[step.server-release-render-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "server-release render unit tests"
+about = "unit tests for scripts/server-release/render.py"
+needs = []
+inputs = [
+  "ci/steps.d/server-release-render-unit.toml",
+  "scripts/server-release/**",
+]
+ignore = ["**/*.md"]
+run = "python3 -m unittest scripts/server-release/test_render.py"

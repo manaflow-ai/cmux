@@ -28,9 +28,11 @@ Usage: scripts/cmux-next/check-exemption-ratchet.py [--root <repo>] [--update-ba
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -83,19 +85,140 @@ def _marker_re(marker: str) -> re.Pattern[str]:
     return pat
 
 
+_EXCLUDE_RE = re.compile(
+    r"(?:^|/)(?:Tests|tests|test|__fixtures__)/"
+    r"|\.(?:test\.(?:ts|tsx|mjs)|spec\.(?:ts|tsx))$"
+)
+
+
+def _rg_comment_markers(
+    root: str, markers: list[str]
+) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]] | None:
+    """Fast ripgrep fixed-string scan verified against git ls-files; returns None to fall back to git grep."""
+    if shutil.which("rg") is None or not os.path.isdir(root):
+        return None
+    existing_sources = [s for s in SOURCE if os.path.isdir(os.path.join(root, s))]
+    if not existing_sources:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive",
+        "-n", "--no-heading", "--color=never", "-F",
+        "-g", "!Tests/**", "-g", "!**/Tests/**",
+        "-g", "!tests/**", "-g", "!**/tests/**",
+        "-g", "!test/**", "-g", "!**/test/**",
+        "-g", "!__fixtures__/**", "-g", "!**/__fixtures__/**",
+        "-g", "!*.test.ts", "-g", "!*.test.tsx", "-g", "!*.test.mjs",
+        "-g", "!*.spec.ts", "-g", "!*.spec.tsx",
+        "-g", "!node_modules/**", "-g", "!**/node_modules/**",
+        "-g", "!.git/**", "-g", "!**/.git/**",
+        "-g", "!.build/**", "-g", "!**/.build/**",
+        "-g", "!target/**", "-g", "!**/target/**",
+    ]
+    for m in markers:
+        cmd.extend(["-e", f"{m}:"])
+    cmd.extend(["--", *existing_sources])
+    try:
+        res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    if res.returncode == 1 or not res.stdout:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+
+    parsed: list[tuple[str, int, str]] = []
+    matched_paths: set[str] = set()
+    for line in res.stdout.splitlines():
+        rel, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        if rel.startswith("./"):
+            rel = rel[2:]
+        if _EXCLUDE_RE.search(rel):
+            continue
+        lineno_s, sep2, content = rest.partition(":")
+        if not sep2 or not lineno_s.isdigit():
+            continue
+        parsed.append((rel, int(lineno_s), content))
+        matched_paths.add(rel)
+
+    if not matched_paths:
+        try:
+            chk = subprocess.run(
+                ["git", "-C", root, "rev-parse", "--git-dir"],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if chk.returncode != 0:
+            return None
+        return {m: {} for m in markers}, {m: [] for m in markers}
+
+    try:
+        ls_res = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", root, "ls-files", "-z", "--", *sorted(matched_paths)],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ls_res.returncode != 0:
+        return None
+    tracked_set = {p for p in ls_res.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p}
+
+    counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
+    listings_by: dict[str, list[str]] = {m: [] for m in markers}
+    compiled = [(m, f"{m}:", _marker_re(m)) for m in markers]
+    parsed.sort(key=lambda item: (item[0], item[1]))
+    for rel, lineno, content in parsed:
+        if rel not in tracked_set:
+            continue
+        formatted = f"{rel}:{lineno}:{content}"
+        for m, needle, pat in compiled:
+            if needle in content and pat.search(content):
+                per_file = counts_by[m]
+                per_file[rel] = per_file.get(rel, 0) + 1
+                listings_by[m].append(formatted)
+    return {m: dict(sorted(per_file.items())) for m, per_file in counts_by.items()}, listings_by
+
+
 def _grep_comment_markers(
     root: str, markers: list[str], *, strict: bool = True
 ) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]]:
-    """One fixed-string `git grep -nF` pass for all comment markers, filtered by the exact comment regex."""
+    """One fixed-string pass for all comment markers, filtered by the exact comment regex."""
     counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
     listings_by: dict[str, list[str]] = {m: [] for m in markers}
     if not markers:
         return counts_by, listings_by
+    rg_hit = _rg_comment_markers(root, markers)
+    if rg_hit is not None:
+        return rg_hit
     cmd = ["git", "-c", "core.quotePath=false", "-C", root, "grep", "-nF"]
     for m in markers:
         cmd.extend(["-e", f"{m}:"])
     cmd.extend(["--", *SOURCE, *EXCLUDE])
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if out.returncode not in (0, 1):
         if strict:
             raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
@@ -146,7 +269,7 @@ def main() -> int:
                              " else origin/feat-cmux-next); unreadable: warn and skip")
     args = parser.parse_args()
     root = args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                                       check=True).stdout.strip()
+                                       check=True, timeout=30).stdout.strip()
     baseline_path = os.path.join(root, BASELINE)
     baseline: dict = {}
     if os.path.exists(baseline_path):
@@ -159,7 +282,22 @@ def main() -> int:
     raises = {m.group("marker"): m.group("reason").strip() for m in RAISE.finditer(body)}
 
     comment_markers = [m for m in MARKERS if m not in ROW_FILES]
-    grepped_counts, grepped_listings = _grep_comment_markers(root, comment_markers, strict=True)
+    base_ref = args.base_ref or f"origin/{os.environ.get('GITHUB_BASE_REF') or 'feat-cmux-next'}"
+    shown: subprocess.CompletedProcess[str] | None = None
+    if not args.update_baseline:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as tp:
+            f_grep = tp.submit(_grep_comment_markers, root, comment_markers, strict=True)
+            f_show = tp.submit(
+                subprocess.run,
+                ["git", "-C", root, "show", f"{base_ref}:{BASELINE}"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            grepped_counts, grepped_listings = f_grep.result()
+            shown = f_show.result()
+    else:
+        grepped_counts, grepped_listings = _grep_comment_markers(root, comment_markers, strict=True)
     now = {
         marker: (counts(root, marker) if marker in ROW_FILES else grepped_counts[marker])
         for marker in MARKERS
@@ -193,8 +331,13 @@ def main() -> int:
 
     failures, lowered = 0, []
     # A hand-raised baseline row is a raise too: the committed totals may not exceed the base branch's.
-    base_ref = args.base_ref or f"origin/{os.environ.get('GITHUB_BASE_REF') or 'feat-cmux-next'}"
-    shown = subprocess.run(["git", "-C", root, "show", f"{base_ref}:{BASELINE}"], capture_output=True, text=True)
+    if shown is None:
+        shown = subprocess.run(
+            ["git", "-C", root, "show", f"{base_ref}:{BASELINE}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     if shown.returncode != 0:
         print(f"check-exemption-ratchet: warn: no baseline at {base_ref}; the committed one is not compared to it")
     else:

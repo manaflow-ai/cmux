@@ -1,11 +1,12 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// The Chief listed in a machine list or a group (#23933). Its row shows a status or unread change as soon as the
 /// App's item info has it, though nothing else changed to reload the list, in the band's colors.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct ChiefListedRowTests {
     static let chief = SidebarListItem(id: "itm_chief", ref: .builtIn(.chief), title: SidebarBuiltIn.chief.title)
     static let chiefKey = SidebarRowKey.item(chief.id)
@@ -23,6 +24,7 @@ struct ChiefListedRowTests {
         sidebar.frame = NSRect(x: 0, y: 0, width: 240, height: 360)
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 600, height: 360), styleMask: [.titled],
                               backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         window.contentView?.addSubview(sidebar)
         window.orderFrontRegardless()

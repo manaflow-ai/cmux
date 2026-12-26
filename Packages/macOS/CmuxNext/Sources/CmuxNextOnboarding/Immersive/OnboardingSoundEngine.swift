@@ -81,7 +81,7 @@ public final class OnboardingSoundEngine {
     public private(set) var isMuted = false
     public private(set) var isRunning = false
     /// Invoked on `@MainActor` whenever `isReadyForSplash` changes so Splash can start `t = 0`
-    /// with CoreAudio + decoded WAVs already hot (zero startup lag on `typing-splash.wav`).
+    /// with CoreAudio + decoded SFX already hot (zero startup lag on bundled keystrokes).
     public var onSplashReadyChange: ((Bool) -> Void)?
 
     /// True once CoreAudio has finished booting (or reported unavailable/muted) AND bundled
@@ -133,7 +133,7 @@ public final class OnboardingSoundEngine {
         let synthCore = synth
         let box = engineBox
         let planBox = splashPlanBox
-        // task-owner: one-shot background read of bundled SFX WAV files into memory; exits once loaded.
+        // task-owner: one-shot background read of bundled SFX audio files into memory; exits once loaded.
         Task.detached(priority: .userInitiated) { [weak self] in
             let loaded = Self.loadBundledSFXSamples()
             tactileCore.setBundledSamples(loaded)
@@ -147,10 +147,10 @@ public final class OnboardingSoundEngine {
         }
     }
 
-    private nonisolated static func loadBundledSFXSamples() -> LoadedSFXBank {
+    nonisolated static func loadBundledSFXSamples() -> LoadedSFXBank {
         func readMono(named name: String) -> MonoSample? {
-            let url = Bundle.module.url(forResource: name, withExtension: "wav", subdirectory: "SFX")
-                ?? Bundle.module.url(forResource: name, withExtension: "wav")
+            let url = Bundle.module.url(forResource: name, withExtension: "m4a", subdirectory: "SFX")
+                ?? Bundle.module.url(forResource: name, withExtension: "m4a")
             guard let url, let file = try? AVAudioFile(forReading: url) else { return nil }
             let frames = Int(file.length)
             let rate = file.processingFormat.sampleRate
@@ -173,8 +173,8 @@ public final class OnboardingSoundEngine {
         }
 
         func readStereo(named name: String) -> StereoSample? {
-            let url = Bundle.module.url(forResource: name, withExtension: "wav", subdirectory: "SFX")
-                ?? Bundle.module.url(forResource: name, withExtension: "wav")
+            let url = Bundle.module.url(forResource: name, withExtension: "m4a", subdirectory: "SFX")
+                ?? Bundle.module.url(forResource: name, withExtension: "m4a")
             guard let url, let file = try? AVAudioFile(forReading: url) else { return nil }
             let frames = Int(file.length)
             let rate = file.processingFormat.sampleRate
@@ -683,7 +683,7 @@ public final class OnboardingSoundEngine {
 
         case .keystroke:
             // Rate-limited, whisper-soft isolated keystrokes so fast composer typing never stacks
-            // into overlapping clicks or clipping (~13 keys/sec ceiling, matched to `typing-splash.wav` RMS).
+            // into overlapping clicks or clipping (~13 keys/sec ceiling, matched to keystroke RMS).
             guard now - lastKeystrokeTime >= 0.072 else { return }
             lastKeystrokeTime = now
             keystrokeCounter &+= 1
@@ -721,7 +721,7 @@ public final class OnboardingSoundEngine {
             }
 
         case .mouseClick:
-            // Bundled real mouse click recording (`mouse-click.wav`), with subtle pitch micro-variation
+            // Bundled real mouse click recording (`mouse-click.m4a`), with subtle pitch micro-variation
             keystrokeCounter &+= 1
             let rates: [Double] = [0.985, 1.012, 0.994, 1.018, 0.988, 1.006]
             let scale = rates[keystrokeCounter % rates.count]
@@ -743,7 +743,7 @@ public final class OnboardingSoundEngine {
             break
 
         case .textBreak:
-            // Pure recorded stereo domino cascade (`text-break.wav`, 952 ms), lowered -8 dB to sit softly under typing.
+            // Pure recorded stereo domino cascade (`text-break.m4a`, 952 ms), lowered -8 dB to sit softly under typing.
             _ = tactile.triggerTextBreakSample(gain: 0.22)
 
         case .logoSwoosh:
@@ -886,7 +886,7 @@ nonisolated struct StereoSample: Sendable {
     let rateScale: Double
 }
 
-/// Immutable decoded WAV sample bank swapped atomically into `TactileCore` once background I/O completes.
+/// Immutable decoded SFX sample bank swapped atomically into `TactileCore` once background I/O completes.
 nonisolated struct LoadedSFXBank: Sendable {
     let keystrokes: [MonoSample]
     let returnKey: MonoSample?

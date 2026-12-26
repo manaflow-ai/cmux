@@ -226,8 +226,7 @@ impl HubCarrier {
             // Held until this task is aborted ([`HubServe`]'s drop), the machine pauses
             // (`pause_quiet.rs`), or the key is replaced, which closes the relay sockets cleanly.
             let mut state = registration.state();
-            let mut every = tokio::time::interval(self.timings.key_check);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut every = key_check_interval(self.key_check.is_some(), self.timings.key_check);
             // False once the registration's task ended (only at shutdown, which the drop does).
             let mut reporting = true;
             // Since when the relay has not held the registration (a refusal, no answer, or the first
@@ -279,7 +278,7 @@ impl HubCarrier {
                         continue 'serve;
                     }
                     () = sleep_until_some(rehome_at), if rehome_at.is_some() => return Served::Rehome,
-                    _ = every.tick() => {}
+                    () = tick_interval_some(every.as_mut()), if every.is_some() => {}
                     () = self.rekeyed.notified() => {}
                     changed = state.changed(), if reporting => {
                         reporting = changed.is_ok();
@@ -375,5 +374,49 @@ impl HubCarrier {
     /// The relay that last carried a circuit to `daemon`.
     pub fn relay_of(&self, daemon: &str) -> Option<String> {
         self.homes.of(daemon)
+    }
+}
+
+/// Only arm the periodic `key_check` timer when a key check is actually configured; otherwise
+/// `serve_on` wakes only on registration state changes, rekey signals, pause, or rehome timers.
+fn key_check_interval(has_key_check: bool, period: Duration) -> Option<tokio::time::Interval> {
+    has_key_check.then(|| {
+        let mut interval = tokio::time::interval(period);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        interval
+    })
+}
+
+async fn tick_interval_some(every: Option<&mut tokio::time::Interval>) {
+    match every {
+        Some(interval) => {
+            interval.tick().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod key_check_interval_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn absent_key_check_parks_with_zero_ticks_and_present_key_check_ticks() {
+        let mut none = key_check_interval(false, Duration::from_secs(30));
+        assert!(none.is_none());
+        let timed_out =
+            tokio::time::timeout(Duration::from_secs(300), tick_interval_some(none.as_mut()))
+                .await
+                .is_err();
+        assert!(timed_out, "absent key_check must never wake");
+
+        let mut some = key_check_interval(true, Duration::from_secs(30));
+        assert!(some.is_some());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(35), tick_interval_some(some.as_mut()))
+                .await
+                .is_ok(),
+            "configured key_check must still tick on schedule"
+        );
     }
 }

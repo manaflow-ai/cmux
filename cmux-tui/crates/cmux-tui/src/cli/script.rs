@@ -41,11 +41,11 @@ pub(super) const EXIT_CANCELLED: i32 = 130;
 /// The app global is the one compressed copy in the binary
 /// (`cmux_app_manifest::capabilities::APP_TYPES`).
 pub(super) fn types() -> String {
-    format!(
-        "{}\n{}",
-        cmux_app_manifest::capabilities::APP_TYPES.get(),
-        include_str!("../../../cmux-app-host/js/script-globals.d.ts"),
-    )
+    format!("{}\n{}", cmux_app_manifest::capabilities::APP_TYPES.get(), {
+        static P: cmux_embed::PackedStr =
+            cmux_embed::packed_str!(include_str!("../../../cmux-app-host/js/script-globals.d.ts"));
+        P.get()
+    },)
 }
 
 /// Codes after which the daemon has ended the cell's session.

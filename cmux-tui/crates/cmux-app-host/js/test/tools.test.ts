@@ -215,4 +215,22 @@ describe("pack", () => {
     const built = await pack(d, { sdk })
     expect(built).toContain("own copy ")
   })
+
+  test("unused SDK scope and event tables are tree-shaken out of packed bundles", async () => {
+    const built = await pack(outside(), { sdk })
+    expect(built).not.toContain("scopes_default")
+    expect(built).not.toContain("events_default")
+    expect(built.length).toBeLessThan(4096)
+
+    const d = mkdtempSync(join(tmpdir(), "cmux-pack-meta-"))
+    mkdirSync(join(d, "src"))
+    writeFileSync(join(d, "src/main.ts"), `import { API_VERSION, EVENT_STREAMS, scopeFor } from "cmux-extension-sdk"\nexport const info = () => ({ api: API_VERSION, count: EVENT_STREAMS.length, scope: scopeFor("workspace.changed") })\n`)
+    const withMeta = await pack(d, { sdk })
+    const box: Record<string, unknown> = {}
+    new Function("globalThis", withMeta)(box)
+    const info = (box.__cmuxAppExports as { info(): { api: string; count: number; scope: string } }).info()
+    expect(info.api).toBe(JSON.parse(readFileSync(join(root, "generated/scopes.json"), "utf8")).apiVersion)
+    expect(info.count).toBe(Object.keys(JSON.parse(readFileSync(join(root, "schema/v2/events.json"), "utf8")).events).length)
+    expect(info.scope).toBe("workspace:read")
+  })
 })

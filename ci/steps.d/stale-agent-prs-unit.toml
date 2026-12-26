@@ -1,0 +1,18 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 30).
+[step.stale-agent-prs-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Stale agent PRs unit tests"
+about = "unit tests for scripts/ci/stale_agent_prs.py"
+needs = []
+inputs = [
+  "ci/steps.d/stale-agent-prs-unit.toml",
+  "tests/test_stale_agent_prs.py",
+  "scripts/ci/stale_agent_prs.py",
+  "tests/git_fixture_env.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_stale_agent_prs.py"

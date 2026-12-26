@@ -40,46 +40,151 @@ struct RemoteLayerFrameSignalTests {
         withExtendedLifetime(signal) {}
     }
 
+    /// A run loop mode of the test's own: the timers of the panes other suites have open, in the common modes, do not
+    /// wake it, so what a pass counts is the test's.
+    struct OwnMode {
+        let mode = RunLoop.Mode("cmux.frame-signal-test.\(UUID().uuidString)")
+        private let keepAlive = Timer(timeInterval: 3600, repeats: false) { _ in }
+
+        init() { RunLoop.main.add(keepAlive, forMode: mode) }
+        func end() { keepAlive.invalidate() }
+        /// Runs the main run loop in it for `seconds`, or to the first timer it handles.
+        func run(_ seconds: TimeInterval, once: Bool = false) {
+            _ = CFRunLoopRunInMode(CFRunLoopMode(mode.rawValue as CFString), seconds, once)
+        }
+    }
+
     @Test("an idle run loop signals once before it sleeps, not on every frame while asleep")
     func idleSleepsQuietly() {
-        let keepAlive = Timer(timeInterval: 3600, repeats: false) { _ in }
-        RunLoop.main.add(keepAlive, forMode: .default)
-        defer { keepAlive.invalidate() }
+        let own = OwnMode()
+        defer { own.end() }
         var count = 0
-        let signal = RemoteLayerFrameSignal(interval: { 0 }) { count += 1 }
+        let signal = RemoteLayerFrameSignal(clock: RemoteLayerFrameClock(mode: own.mode), interval: { 0 }) { count += 1 }
         // Nothing due: one wait of a quarter second (15 frames). It signals once before each sleep, so every wake of
-        // the main thread adds one; other suites' main-actor work, run in parallel, wakes it at times. A signal on
-        // every frame would give 15 or more in every pass; the quietest of a few passes tells them apart.
+        // the main thread adds one, and other threads wake it at times, in any mode. A signal on every frame would
+        // give 15 or more in every wait; the quietest of a few tells them apart.
         var quietest = Int.max
         for _ in 0..<8 where quietest > 3 {
             count = 0
-            _ = CFRunLoopRunInMode(.defaultMode, 0.25, false)
+            own.run(0.25)
             #expect(count >= 1)
             quietest = min(quietest, count)
         }
-        #expect(quietest <= 3)  // once per wake: the test runner may wake the main thread once or twice
+        #expect(quietest <= 3)
         withExtendedLifetime(signal) {}
+    }
+
+    /// 2026-12-22: each pane's timer woke the run loop inside the other's interval, which set the other's timer, and so
+    /// on, for good, from the first drag or keystroke on. Stepped by hand from wake to wake, so only the panes' own
+    /// wakes count.
+    @Test("a helper with two panes sleeps after a burst, on screens of one rate and of two",
+          arguments: [[60, 60], [120, 120], [60, 120]])
+    func twoPanesSleepAfterABurst(hertz: [Int]) {
+        var clock = 100.0
+        let panes = RemoteLayerFrameClock(now: { clock })
+        var signals: [RemoteLayerFrameSignal] = []
+        for rate in hertz {
+            let interval = 1 / TimeInterval(rate)
+            signals.append(RemoteLayerFrameSignal(clock: panes, interval: { interval }) {})
+            panes.passEnded()  // the panes open a few milliseconds apart
+            clock += 0.004
+        }
+        for _ in 0..<20 {  // a drag's passes
+            clock += 0.003
+            panes.passEnded()
+        }
+        #expect(panes.nextWake != nil)  // the burst's last commit is owed
+        var wakes = 0
+        while let next = panes.nextWake, wakes < 100 {
+            wakes += 1
+            clock = next
+            panes.timerFired()
+            panes.passEnded()
+        }
+        #expect(wakes <= hertz.count)  // at most the last signal of each
+        withExtendedLifetime(signals) {}
+    }
+
+    @Test("the pass the timer woke signals for every pane that owes nothing, so none sets the timer again")
+    func timerPassLeavesNothingOwed() {
+        var clock = 100.0
+        let frames = RemoteLayerFrameClock(now: { clock })
+        var first = 0, second = 0
+        let one = RemoteLayerFrameSignal(clock: frames, interval: { 0.1 }) { first += 1 }
+        frames.passEnded()
+        clock = 100.05
+        let two = RemoteLayerFrameSignal(clock: frames, interval: { 0.1 }) { second += 1 }
+        frames.passEnded()
+        #expect(first == 1)
+        #expect(second == 1)
+        #expect(frames.nextWake != nil)  // for the first pane, at 100.1
+        clock = 100.1
+        frames.timerFired()
+        frames.passEnded()
+        #expect(first == 2)
+        #expect(second == 2)
+        #expect(frames.nextWake == nil)
+        withExtendedLifetime((one, two)) {}
+    }
+
+    @Test("a pane on a slower screen keeps its own rate while a faster one's timer fires")
+    func slowerPaneKeepsItsRate() {
+        var clock = 100.0
+        let frames = RemoteLayerFrameClock(now: { clock })
+        var slow = 0, fast = 0
+        let one = RemoteLayerFrameSignal(clock: frames, interval: { 0.1 }) { slow += 1 }
+        let two = RemoteLayerFrameSignal(clock: frames, interval: { 0.04 }) { fast += 1 }
+        frames.passEnded()
+        clock = 100.01
+        frames.passEnded()  // both owe one: at 100.1 and at 100.04
+        clock = 100.04
+        frames.timerFired()
+        frames.passEnded()
+        #expect(slow == 1)
+        #expect(fast == 2)
+        #expect(frames.nextWake != nil)
+        clock = 100.1
+        frames.timerFired()
+        frames.passEnded()
+        #expect(slow == 2)
+        #expect(fast == 3)
+        #expect(frames.nextWake == nil)
+        withExtendedLifetime((one, two)) {}
+    }
+
+    @Test("the panes of one helper share its clock")
+    func panesShareTheHelpersClock() {
+        let helper = RemoteLayerHelper(name: "Test", view: NSView())
+        let panes = (0..<2).map { _ in RemoteLayerSurface(view: NSView()) }
+        for pane in panes {
+            pane.linkHelper = helper
+            pane.pause(false)
+            #expect(pane.frameSignal?.clock === helper.frameClock)
+        }
+        for pane in panes { pane.close() }
     }
 
     @Test("at most once per interval, and once at its end for the passes inside it")
     func cappedWithATrailingSignal() {
         var clock = 100.0
+        let frames = RemoteLayerFrameClock(now: { clock })
         var count = 0
-        let signal = RemoteLayerFrameSignal(interval: { 0.1 }, now: { clock }) { count += 1 }
-        signal.passEnded()
+        let signal = RemoteLayerFrameSignal(clock: frames, interval: { 0.1 }) { count += 1 }
+        frames.passEnded()
         #expect(count == 1)
-        #expect(!signal.trailingScheduled)
+        #expect(frames.nextWake == nil)
         for time in [100.03, 100.06] {  // a drag's passes inside the interval
             clock = time
-            signal.passEnded()
+            frames.passEnded()
         }
         #expect(count == 1)
-        #expect(signal.trailingScheduled)
+        #expect(frames.nextWake != nil)
         clock = 100.099  // the trailing timer fires, a hair early by this clock; its pass signals all the same
-        signal.intervalEnded()
-        signal.passEnded()
+        frames.timerFired()
+        frames.passEnded()
         #expect(count == 2)
-        #expect(!signal.trailingScheduled)  // nothing left to wake the run loop: an idle helper stays quiet
+        #expect(frames.nextWake == nil)  // nothing left to wake the run loop: an idle helper stays quiet
+        withExtendedLifetime(signal) {}
     }
 
     @Test("the trailing timer really fires on the main run loop, and its pass signals")
@@ -88,14 +193,15 @@ struct RemoteLayerFrameSignalTests {
         RunLoop.main.add(keepAlive, forMode: .default)
         defer { keepAlive.invalidate() }
         var count = 0
-        let signal = RemoteLayerFrameSignal(interval: { 0.1 }) { count += 1 }
-        signal.passEnded()
-        signal.passEnded()  // inside the interval: no run loop ran between the two
+        let frames = RemoteLayerFrameClock()
+        let signal = RemoteLayerFrameSignal(clock: frames, interval: { 0.1 }) { count += 1 }
+        frames.passEnded()
+        frames.passEnded()  // inside the interval: no run loop ran between the two
         #expect(count == 1)
-        #expect(signal.trailingScheduled)
+        #expect(frames.nextWake != nil)
         let deadline = Date(timeIntervalSinceNow: 5)
-        while signal.trailingScheduled || count < 2, Date() < deadline { _ = CFRunLoopRunInMode(.defaultMode, 0.05, true) }
-        #expect(!signal.trailingScheduled)
+        while frames.nextWake != nil || count < 2, Date() < deadline { _ = CFRunLoopRunInMode(.defaultMode, 0.05, true) }
+        #expect(frames.nextWake == nil)
         #expect(count >= 2)
         withExtendedLifetime(signal) {}
     }

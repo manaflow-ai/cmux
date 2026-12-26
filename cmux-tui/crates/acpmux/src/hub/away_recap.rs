@@ -193,7 +193,7 @@ impl Hub {
     /// is `default` while the app's setting is on.
     fn recap_applies(&self, session: &Session) -> bool {
         let meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-        if !crate::claude_stdio::steers_by_info(meta.agent_info.as_ref()) {
+        if !crate::claude_stdio::steers_by_info(meta.agent_info.as_deref()) {
             return false;
         }
         match super::model_options::current_option(&meta, crate::claude_stdio::RECAP_OPTION)

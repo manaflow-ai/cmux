@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import Foundation
 import WebKit
 
@@ -53,7 +53,7 @@ extension WebKitDriver {
     /// Agent handles live in the agent world; a page-world function gets the
     /// same elements through the DOM: the page world listens for a one-off
     /// event type, the agent world dispatches it on each element.
-    private func evaluateInPage(source: String, handles: [String], args: [Any], frame: WKFrameInfo?, tab: WebKitTab) async throws(DriverError) -> DriverJSON {
+    private func evaluateInPage(source: String, handles: [String], args: [Any], frame: WKFrameInfo?, tab: any BrowserAutomationWebKitTab) async throws(DriverError) -> DriverJSON {
         let token = "cmux-handoff-" + UUID().uuidString.lowercased()
         _ = try await run("""
         const list = []; const on = (e) => list.push(e.composedPath()[0]);
@@ -92,7 +92,7 @@ extension WebKitDriver {
 
     /// `body` in the agent world of `frame`, with `__handlesThenArgs`,
     /// `__handles` and `__args`; installs the page agent on a miss.
-    func runInAgent(_ body: String, handles: [String], args: [Any] = [], frame: WKFrameInfo?, tab: WebKitTab) async throws(DriverError) -> DriverJSON {
+    func runInAgent(_ body: String, handles: [String], args: [Any] = [], frame: WKFrameInfo?, tab: any BrowserAutomationWebKitTab) async throws(DriverError) -> DriverJSON {
         let call = Self.withHandles("if (!\(Self.agentKey)) return \"\(Self.needsAgent)\"; \(body)")
         let first = try await run(call, ["__handles": handles, "__args": args], frame, AgentWorld.world, tab)
         guard first == .string(Self.needsAgent) else { return first }
@@ -111,13 +111,13 @@ extension WebKitDriver {
         """
     }
 
-    private func installAgent(frame: WKFrameInfo?, tab: WebKitTab) async throws(DriverError) {
+    private func installAgent(frame: WKFrameInfo?, tab: any BrowserAutomationWebKitTab) async throws(DriverError) {
         guard let agentBundle else { throw DriverError(.unsupported, "frame.evaluate: the host sent no page agent") }
         let ok = try await run(AgentWorld.ensureAgentSource(bundle: agentBundle), [:], frame, AgentWorld.world, tab)
         guard ok == .bool(true) else { throw DriverError(.unsupported, "frame.evaluate: the page agent did not install") }
     }
 
-    func frameInfo(_ params: DriverParams, tab: WebKitTab, session: TabSession) async throws(DriverError) -> WKFrameInfo? {
+    func frameInfo(_ params: DriverParams, tab: any BrowserAutomationWebKitTab, session: TabSession) async throws(DriverError) -> WKFrameInfo? {
         guard let id = try params.optionalString("frameId"), id != "main", id != session.frames.mainFrameID else { return nil }
         guard let record = await session.frames.frame(id, in: tab.webView) else {
             throw DriverError(.notFound, "\(params.method): frame \(id) was detached")
@@ -125,7 +125,7 @@ extension WebKitDriver {
         return record.info
     }
 
-    func run(_ body: String, _ arguments: [String: Any], _ frame: WKFrameInfo?, _ world: WKContentWorld, _ tab: WebKitTab) async throws(DriverError) -> DriverJSON {
+    func run(_ body: String, _ arguments: [String: Any], _ frame: WKFrameInfo?, _ world: WKContentWorld, _ tab: any BrowserAutomationWebKitTab) async throws(DriverError) -> DriverJSON {
         // The call thawed the page, but an await before this one may outlast the planner's agent grace.
         guard tab.resumeIfSuspended() else { throw DriverError(.closed, "the page's web process ended while it was frozen") }
         do {

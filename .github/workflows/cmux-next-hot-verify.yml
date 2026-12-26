@@ -615,6 +615,7 @@ jobs:
             /scripts/cmux-next/hot-verify-pr.sh
             /scripts/cmux-next/ui_proof_suites.py
             /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/control_settings.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
             /scripts/cmux-next/ui_proof_math.py
@@ -643,6 +644,7 @@ jobs:
             /scripts/cmux-next/hot-verify-pr.sh
             /scripts/cmux-next/ui_proof_suites.py
             /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/control_settings.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
             /scripts/cmux-next/ui_proof_math.py
@@ -1178,6 +1180,7 @@ jobs:
             /.gitmodules
             /scripts/cmux-next/ui_proof_suites.py
             /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/control_settings.py
             /scripts/cmux-next/ui_proof_clip.py
             /scripts/cmux-next/ui_proof_warm_web.py
             /scripts/cmux-next/ui_proof_math.py
@@ -1405,6 +1408,7 @@ jobs:
             /scripts/cmux-next/ui_proof_swift_math.py
             /scripts/cmux-next/ui_proof_suites.py
             /scripts/cmux-next/ui_proof_exec.py
+            /scripts/cmux-next/control_settings.py
             /scripts/cmux-next/ui_proof_clip.py
             /.gitmodules
       - name: Drop the stalled trusted scripts clone
@@ -1508,6 +1512,7 @@ jobs:
             scripts/cmux-next/hot-verify-ci.py
             scripts/cmux-next/ui_proof_clip.py
             scripts/cmux-next/ui_proof_exec.py
+            scripts/cmux-next/control_settings.py
             scripts/cmux-next/ui_proof_suites.py
             scripts/cmux-next/ui_proof_warm_web.py
             scripts/cmux-next/ui_proof_math.py
@@ -1554,6 +1559,7 @@ jobs:
             scripts/cmux-next/hot-verify-ci.py
             scripts/cmux-next/ui_proof_clip.py
             scripts/cmux-next/ui_proof_exec.py
+            scripts/cmux-next/control_settings.py
             scripts/cmux-next/ui_proof_suites.py
             scripts/cmux-next/ui_proof_warm_web.py
             scripts/cmux-next/ui_proof_math.py

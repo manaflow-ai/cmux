@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The RFB client's rules, asked of Rust (cmux-tui/crates/cmux-vnc, with their tests; ops
 /// `vnc_*`): the version banner, the security choice, VNC password and Apple DH

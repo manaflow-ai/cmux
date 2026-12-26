@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The palette's former per-build histories (before `palette-usage-v1`, each
 /// dogfood tag kept its own in its UserDefaults domain under
@@ -36,7 +37,7 @@ public struct PaletteUsageLegacyHistory: Sendable, Equatable {
                 guard let data = try? Data(contentsOf: file) else { return nil }
                 let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
                 let stored = plist?[key] as? Data
-                let former = stored.flatMap { try? JSONDecoder().decode(Former.self, from: $0) }
+                let former = stored.flatMap { try? JSONCoders.decode(Former.self, from: $0) }
                 // A domain without ranking data is also finished. The daemon records
                 // its source with zero rows so a later import never reopens that plist.
                 return PaletteUsageLegacyHistory(source: file.deletingPathExtension().lastPathComponent,

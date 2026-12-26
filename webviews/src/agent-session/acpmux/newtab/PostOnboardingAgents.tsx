@@ -5,6 +5,7 @@ import { loginTerminal } from "../loginTerminal";
 // whether 0 or 1+ agents are already ready on this Mac.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
@@ -165,11 +166,11 @@ export function PostOnboardingAgents({
     const ids = waiting.split("\n");
     const ends = Date.now() + SIGN_IN_WAIT_MS;
     let busy = false;
-    const timer = setInterval(() => {
+    return startVisibleInterval(() => {
       if (busy) return;
       if (Date.now() > ends) {
         for (const id of ids) mark(id, undefined);
-        return;
+        return false;
       }
       busy = true;
       void Promise.all(
@@ -187,7 +188,6 @@ export function PostOnboardingAgents({
         busy = false;
       });
     }, signInPollMs);
-    return () => clearInterval(timer);
   }, [callNative, mark, remember, signInPollMs, waiting]);
 
   useEffect(() => {

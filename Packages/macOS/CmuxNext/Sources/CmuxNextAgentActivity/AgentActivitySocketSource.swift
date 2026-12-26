@@ -111,7 +111,9 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         let line = AgentActivityWire.requestLine(method: method, name: nil, args: args, authToken: configuration.authToken,
                                                  hostAuthToken: configuration.hostAuthToken)
         let data = try await AgentActivityLineConnection.oneShot(path: configuration.socketPath, send: line, deadline: .seconds(5),
-                                                                 acceptsServer: isOwnUser)
+                                                                 acceptsServer: isOwnUser,
+                                                                 timedOutError: AgentActivitySourceError.timedOut,
+                                                                 closedError: AgentActivitySourceError.closed)
         guard let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentActivitySourceError.malformed
         }

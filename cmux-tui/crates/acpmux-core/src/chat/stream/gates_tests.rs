@@ -668,14 +668,13 @@ const STEADY_TUNABLES: &str =
 /// so the setting reaches no other gate of this process; its lines print as its own.
 fn in_steady_child(name: &str) {
     let module = module_path!().split_once("::").map_or(module_path!(), |(_, path)| path);
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg(format!("{module}::{name}"))
-        .args(["--exact", "--ignored", "--nocapture", "--test-threads=1"])
-        .env(STEADY_CHILD, "1")
-        .env("GLIBC_TUNABLES", STEADY_TUNABLES)
-        .status()
-        .unwrap();
-    assert!(status.success(), "{name} in its child process: {status}");
+    crate::one_test::runs_one_test(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .arg(format!("{module}::{name}"))
+            .args(["--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .env(STEADY_CHILD, "1")
+            .env("GLIBC_TUNABLES", STEADY_TUNABLES),
+    );
 }
 
 /// Puts every segment of a book out of the page cache: the next read of one is from the disk.

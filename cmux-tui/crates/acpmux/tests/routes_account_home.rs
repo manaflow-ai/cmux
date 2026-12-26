@@ -28,6 +28,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+const PERSON_KEY: &str = "5e1f0c2a9b8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f";
 
 fn scratch(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("acpmux-{name}-{}", std::process::id()));
@@ -220,6 +221,23 @@ fn client(hub: &Arc<Hub>, origin: Origin) -> Client {
     Client(in_tx, out_rx, 0)
 }
 
+async fn person_client(hub: &Arc<Hub>) -> Client {
+    let _ = hub.person.install_spawn_key(PERSON_KEY);
+    let mut c = client(hub, Origin::Local);
+    let init = c.ok("initialize", json!({"protocolVersion": 1, "clientInfo": {"name": "t"}})).await;
+    let challenge = &init["_meta"]["acpmux"]["personChallenge"];
+    let proof = acpmux::hub::person::person_proof(
+        PERSON_KEY,
+        acpmux::hub::person::TRANSPORT_UNIX,
+        challenge["nonce"].as_str().unwrap(),
+        challenge["connection"].as_str().unwrap(),
+    )
+    .unwrap();
+    let proven = c.ok("_acpmux/person_prove", json!({"proof": proof})).await;
+    assert_eq!(proven["person"], true, "{proven}");
+    c
+}
+
 impl Client {
     async fn call_text(&mut self, m: &str, params: Value) -> (Value, String) {
         self.2 += 1;
@@ -305,7 +323,7 @@ async fn a_chat_on_a_second_claude_account_keeps_that_account() {
         std::env::remove_var("CLAUDE_CONFIG_DIR");
     }
     let hub = hub(&root);
-    let mut local = client(&hub, Origin::Local);
+    let mut local = person_client(&hub).await;
     let work = root.join("accounts").join("claude-work");
     let added = local
         .ok(

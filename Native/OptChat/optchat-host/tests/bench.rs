@@ -125,7 +125,7 @@ fn run_child(dir: &Path) -> String {
     let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "bench",
+            "bench::bench",
             "--ignored",
             "--nocapture",
             "--test-threads",

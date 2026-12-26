@@ -8,6 +8,7 @@
 //! known before send. A space the viewer cannot read is never listed, and a bridge author is never a
 //! recipient. Nothing here does I/O; the host passes the records in.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -84,48 +85,126 @@ pub struct Picked {
     pub candidates: Vec<Candidate>,
 }
 
-/// How well `query` matches one of `fields`: 0 is an exact match, 1 a prefix, 2 a word prefix, 3 a
-/// substring. An empty query matches everything at 3.
-pub(crate) fn score(query: &str, fields: &[&str]) -> Option<u8> {
-    let q = query.trim().trim_start_matches('@').to_lowercase();
-    if q.is_empty() {
-        return Some(3);
-    }
-    fields
-        .iter()
-        .filter_map(|f| {
-            let f = f.to_lowercase();
-            if f == q {
-                Some(0)
-            } else if f.starts_with(&q) {
-                Some(1)
-            } else if f.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
-                Some(2)
-            } else if f.contains(&q) {
-                Some(3)
-            } else {
-                None
-            }
-        })
-        .min()
+thread_local! {
+    static SCORE_SCRATCH: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// The viewer's grants in `space`, the agent bounded by its owner.
-pub(crate) fn grants_for(
-    viewer: &Principal,
-    team: &Team,
-    space: &Space,
-    principals: &[Principal],
-) -> Grants {
-    if space.team_id != team.id {
-        return Grants::none();
+/// A query normalized once before scanning candidates.
+pub(crate) struct PreparedQuery {
+    lower: String,
+    is_ascii: bool,
+}
+
+impl PreparedQuery {
+    pub(crate) fn new(query: &str) -> Self {
+        let trimmed = query.trim().trim_start_matches('@');
+        let lower =
+            if trimmed.is_ascii() { trimmed.to_ascii_lowercase() } else { trimmed.to_lowercase() };
+        let is_ascii = lower.is_ascii();
+        Self { lower, is_ascii }
     }
-    let owner = match viewer.kind {
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lower.is_empty()
+    }
+
+    /// Match score against `fields`: 0 exact, 1 prefix, 2 word prefix, 3 substring.
+    pub(crate) fn score_fields(&self, fields: &[&str]) -> Option<u8> {
+        if self.lower.is_empty() {
+            return Some(3);
+        }
+        let q = self.lower.as_str();
+        let q_len = q.len();
+        let mut best: u8 = u8::MAX;
+        for &field in fields {
+            if self.is_ascii && field.is_ascii() {
+                if field.len() < q_len {
+                    continue;
+                }
+                if field.len() == q_len && field.eq_ignore_ascii_case(q) {
+                    return Some(0);
+                }
+                if best <= 1 {
+                    continue;
+                }
+                if field.get(..q_len).is_some_and(|prefix| prefix.eq_ignore_ascii_case(q)) {
+                    best = 1;
+                    continue;
+                }
+                let s = SCORE_SCRATCH.with(|cell| {
+                    let mut buf = cell.borrow_mut();
+                    buf.clear();
+                    buf.push_str(field);
+                    buf.make_ascii_lowercase();
+                    if best > 2
+                        && buf
+                            .as_bytes()
+                            .split(|b| !b.is_ascii_alphanumeric())
+                            .any(|w| w.starts_with(q.as_bytes()))
+                    {
+                        2
+                    } else if best > 3 && buf.contains(q) {
+                        3
+                    } else {
+                        u8::MAX
+                    }
+                });
+                if s < best {
+                    best = s;
+                }
+            } else {
+                let lowered = field.to_lowercase();
+                if lowered == q {
+                    return Some(0);
+                }
+                if best <= 1 {
+                    continue;
+                }
+                if lowered.starts_with(q) {
+                    best = 1;
+                } else if best > 2
+                    && lowered.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q))
+                {
+                    best = 2;
+                } else if best > 3 && lowered.contains(q) {
+                    best = 3;
+                }
+            }
+        }
+        (best != u8::MAX).then_some(best)
+    }
+}
+
+/// Match score for `query` against `fields`: 0 is an exact match, 1 a prefix, 2 a word prefix, 3 a
+/// substring. An empty query matches everything at 3.
+#[cfg(test)]
+pub(crate) fn score(query: &str, fields: &[&str]) -> Option<u8> {
+    PreparedQuery::new(query).score_fields(fields)
+}
+
+/// Resolves an agent viewer's owner once before scoring spaces.
+pub(crate) fn viewer_owner<'a>(
+    viewer: &Principal,
+    principals: &'a [Principal],
+) -> Option<&'a Principal> {
+    match viewer.kind {
         PrincipalKind::Agent => {
             viewer.owner_person_id.as_deref().and_then(|o| principals.iter().find(|p| p.id == o))
         }
         PrincipalKind::Person => None,
-    };
+    }
+}
+
+/// The viewer's grants in `space`, with `owner` pre-resolved once for the call.
+pub(crate) fn grants_for_with_owner(
+    viewer: &Principal,
+    owner: Option<&Principal>,
+    team: &Team,
+    space: &Space,
+) -> Grants {
+    if space.team_id != team.id {
+        return Grants::none();
+    }
     effective(viewer, owner, team, space)
 }
 
@@ -151,11 +230,13 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
         return out;
     }
     let team = cx.team;
+    let pq = PreparedQuery::new(query);
+    let owner = viewer_owner(viewer, cx.principals);
     let readable: Vec<(&Space, Grants)> = cx
         .spaces
         .iter()
         .filter(|s| s.team_id == team.id)
-        .map(|s| (s, grants_for(viewer, team, s, cx.principals)))
+        .map(|s| (s, grants_for_with_owner(viewer, owner, team, s)))
         .filter(|(_, g)| g.has(Capability::Read))
         .collect();
     // Every per-principal and per-thread lookup below is a hash probe, built once per call, so a
@@ -175,7 +256,7 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
                 && p.via.is_none()
                 && identity::validate(p).is_ok()
         })
-        .filter_map(|p| Some((p, score(query, &[&p.handle, &p.display_name])?)))
+        .filter_map(|p| Some((p, pq.score_fields(&[&p.handle, &p.display_name])?)))
         .collect();
     let agents: HashSet<&str> = matched
         .iter()
@@ -306,7 +387,7 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
         if paired.contains(s.id.as_str()) {
             continue;
         }
-        let Some(sc) = score(query, &[&s.title, &s.id]) else { continue };
+        let Some(sc) = pq.score_fields(&[&s.title, &s.id]) else { continue };
         let kind = match s.kind {
             SpaceKind::Pair => CandidateKind::PairSpace,
             SpaceKind::Team => CandidateKind::Team,
@@ -317,7 +398,7 @@ pub fn pick(viewer: &Principal, query: &str, cx: &PickerContext<'_>) -> Picked {
 
     for t in cx.recent {
         let Some((s, g)) = readable_by.get(t.space_id.as_str()).copied() else { continue };
-        let Some(sc) = score(query, &[&t.subject]) else { continue };
+        let Some(sc) = pq.score_fields(&[&t.subject]) else { continue };
         scored.push((
             sc,
             Candidate {

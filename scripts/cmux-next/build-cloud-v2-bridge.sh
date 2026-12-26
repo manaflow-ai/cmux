@@ -55,27 +55,54 @@ case "${1:-}" in
   *) echo "usage: $0 [--force | --verify | --path]" >&2; exit 2 ;;
 esac
 
-sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
-
 # Every file the compile reads, by content: the bridge, the two packages it imports and the
-# tsconfig that resolves them. Tests are not compiled in.
+# tsconfig that resolves them. Tests are not compiled in. Computed in one python3 -I pass
+# (byte-identical key) instead of find/sort/xargs/3x shasum/2x cut forks.
 source_key() {
-  (
-    cd "$SRC"
-    if command -v sha256sum >/dev/null 2>&1; then
-      hash_cmd="sha256sum"
-    else
-      hash_cmd="shasum -a 256"
-    fi
-    {
-      find apps/cmux-bridge/src packages/protocol/src packages/client/src -type f \
-        \( -name '*.ts' -o -name '*.tsx' -o -name '*.json' \) ! -name '*.test.ts' -print0 \
-        | LC_ALL=C sort -z \
-        | xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec '"$hash_cmd"' "$@"; fi' _
-      printf '%s tsconfig.json\n' "$(sha < tsconfig.json)"
-      printf 'target %s\n' "${TARGET:-host}"
-    } | sha
-  )
+  python3 -I - "$SRC" "${TARGET:-host}" <<'PY'
+import hashlib
+import os
+import sys
+
+src_root, target = sys.argv[1], sys.argv[2]
+
+
+def sha_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+files = []
+for top in ("apps/cmux-bridge/src", "packages/protocol/src", "packages/client/src"):
+    abs_top = os.path.join(src_root, top)
+    if not os.path.isdir(abs_top):
+        continue
+    stack = [(top, abs_top)]
+    while stack:
+        rel_dir, abs_dir = stack.pop()
+        with os.scandir(abs_dir) as it:
+            for entry in it:
+                rel = f"{rel_dir}/{entry.name}"
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((rel, entry.path))
+                elif (
+                    entry.is_file(follow_symlinks=False)
+                    and (entry.name.endswith(".ts") or entry.name.endswith(".tsx") or entry.name.endswith(".json"))
+                    and not entry.name.endswith(".test.ts")
+                ):
+                    files.append((rel, entry.path))
+files.sort()
+
+h = hashlib.sha256()
+for rel, full_path in files:
+    h.update(f"{sha_file(full_path)}  {rel}\n".encode("utf-8", "surrogateescape"))
+h.update(f"{sha_file(os.path.join(src_root, 'tsconfig.json'))} tsconfig.json\n".encode("utf-8"))
+h.update(f"target {target}\n".encode("utf-8"))
+print(h.hexdigest())
+PY
 }
 
 [ -f "$SRC/apps/cmux-bridge/src/main.ts" ] || { echo "error: $SRC/apps/cmux-bridge/src/main.ts is missing" >&2; exit 1; }

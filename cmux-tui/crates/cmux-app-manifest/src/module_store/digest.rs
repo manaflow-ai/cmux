@@ -9,8 +9,10 @@
 
 use super::Refusal;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 /// A module has at most this many files.
@@ -121,10 +123,11 @@ impl TreeDigest {
     /// refused. The staging directory must be owned by the supervisor (0700):
     /// the walker trusts that nobody else writes into it while it reads.
     pub fn from_dir(root: &Path) -> Result<Self, Refusal> {
-        let mut found: Vec<(String, bool, Vec<u8>)> = Vec::new();
+        let mut out: Vec<ModuleFile> = Vec::new();
         let mut total: u64 = 0;
-        let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
-        while let Some((dir, prefix)) = stack.pop() {
+        let mut buf = [0u8; 64 * 1024];
+        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+        while let Some((dir, prefix, depth)) = stack.pop() {
             let entries = std::fs::read_dir(&dir)
                 .map_err(|e| Refusal::new("tree.read", format!("{}: {e}", dir.display())))?;
             for entry in entries {
@@ -134,21 +137,31 @@ impl TreeDigest {
                     .into_string()
                     .map_err(|_| Refusal::new("path.invalid", "a file name is not UTF-8"))?;
                 let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-                let meta = std::fs::symlink_metadata(entry.path())
+                let path = entry.path();
+                // Use d_type from readdir (0 statx syscalls on ext4/xfs/tmpfs/APFS); only fall back
+                // to symlink_metadata if d_type is neither dir, file, nor symlink.
+                let ft = entry
+                    .file_type()
                     .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?;
-                let kind = meta.file_type();
+                let kind = if ft.is_symlink() || ft.is_dir() || ft.is_file() {
+                    ft
+                } else {
+                    std::fs::symlink_metadata(&path)
+                        .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?
+                        .file_type()
+                };
                 if kind.is_symlink() {
                     return Err(Refusal::new("tree.symlink", format!("{rel} is a symbolic link")));
                 }
                 if kind.is_dir() {
                     validate_module_path(&rel)?;
-                    if rel.matches('/').count() >= MAX_DEPTH {
+                    if depth >= MAX_DEPTH {
                         return Err(Refusal::new(
                             "limit.depth",
                             format!("{rel} is nested too deep"),
                         ));
                     }
-                    stack.push((entry.path(), rel));
+                    stack.push((path, rel, depth.saturating_add(1)));
                     continue;
                 }
                 if !kind.is_file() {
@@ -158,30 +171,63 @@ impl TreeDigest {
                     ));
                 }
                 validate_module_path(&rel)?;
-                if found.len() >= MAX_FILES {
+                if out.len() >= MAX_FILES {
                     return Err(Refusal::new(
                         "limit.files",
                         format!("more than {MAX_FILES} files"),
                     ));
                 }
-                let size = meta.len();
-                if size > MAX_FILE_BYTES {
+                let mut file = std::fs::File::open(&path)
+                    .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?;
+                let meta = file
+                    .metadata()
+                    .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?;
+                if !meta.is_file() {
+                    return Err(Refusal::new(
+                        "tree.special",
+                        format!("{rel} is not a regular file"),
+                    ));
+                }
+                let declared_size = meta.len();
+                if declared_size > MAX_FILE_BYTES {
                     return Err(Refusal::new("limit.file", format!("{rel} is larger than 8 MiB")));
+                }
+                if total.saturating_add(declared_size) > MAX_TOTAL_BYTES {
+                    return Err(Refusal::new("limit.total", "the module is larger than 32 MiB"));
+                }
+                let mut hasher = Sha256::new();
+                let mut size: u64 = 0;
+                loop {
+                    let n = file
+                        .read(&mut buf)
+                        .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?;
+                    if n == 0 {
+                        break;
+                    }
+                    size = size.saturating_add(n as u64);
+                    if size > MAX_FILE_BYTES {
+                        return Err(Refusal::new(
+                            "limit.file",
+                            format!("{rel} is larger than 8 MiB"),
+                        ));
+                    }
+                    if let Some(chunk) = buf.get(..n) {
+                        hasher.update(chunk);
+                    }
                 }
                 total = total.saturating_add(size);
                 if total > MAX_TOTAL_BYTES {
                     return Err(Refusal::new("limit.total", "the module is larger than 32 MiB"));
                 }
-                let bytes = std::fs::read(entry.path())
-                    .map_err(|e| Refusal::new("tree.read", format!("{rel}: {e}")))?;
-                found.push((rel, is_executable(&meta), bytes));
+                out.push(ModuleFile {
+                    path: rel,
+                    executable: is_executable(&meta),
+                    size,
+                    sha256: hex::encode(hasher.finalize()),
+                });
             }
         }
-        let inputs: Vec<FileInput<'_>> = found
-            .iter()
-            .map(|(path, executable, bytes)| FileInput { path, executable: *executable, bytes })
-            .collect();
-        Self::from_files(&inputs)
+        finish(out)
     }
 
     pub fn digest(&self) -> &str {
@@ -193,27 +239,36 @@ impl TreeDigest {
     }
 
     pub fn has_file(&self, path: &str) -> bool {
-        self.files.iter().any(|f| f.path == path)
+        self.files.binary_search_by(|f| f.path.as_str().cmp(path)).is_ok()
     }
 }
 
 fn finish(mut files: Vec<ModuleFile>) -> Result<TreeDigest, Refusal> {
-    files.sort_by_key(|f| f.path.clone());
-    let mut folded = HashSet::with_capacity(files.len());
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut folded: HashSet<Cow<'_, str>> = HashSet::with_capacity(files.len());
     for file in &files {
-        if !folded.insert(file.path.to_ascii_lowercase()) {
+        let key = if file.path.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(file.path.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(file.path.as_str())
+        };
+        if !folded.insert(key) {
             return Err(Refusal::new(
                 "path.caseCollision",
                 format!("{} collides with another path ignoring case", file.path),
             ));
         }
     }
-    let mut canonical = String::from("cmux-module-tree/1\n");
+    let mut hasher = Sha256::new();
+    hasher.update(b"cmux-module-tree/1\n");
+    let mut line = String::with_capacity(128);
     for file in &files {
         let mode = if file.executable { "755" } else { "644" };
-        let _ = writeln!(canonical, "{mode} {} {} {}", file.sha256, file.size, file.path);
+        line.clear();
+        let _ = writeln!(line, "{mode} {} {} {}", file.sha256, file.size, file.path);
+        hasher.update(line.as_bytes());
     }
-    let digest = format!("sha256:{}", hex::encode(Sha256::digest(canonical.as_bytes())));
+    let digest = format!("sha256:{}", hex::encode(hasher.finalize()));
     Ok(TreeDigest { digest, files })
 }
 

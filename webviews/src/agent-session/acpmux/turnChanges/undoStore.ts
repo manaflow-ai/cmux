@@ -20,11 +20,41 @@ export function setUndoCall(next: UndoCall) {
   call = next;
 }
 
+/** Most settled turn-undo card states retained in LRU order; active/confirming cards are never evicted. */
+export const MAX_UNDO_STATES = 128;
+
 const IDLE: UndoState = { phase: "idle" };
 const states = new Map<string, UndoState>();
 const listeners = new Set<() => void>();
+const isActiveUndoPhase = (phase: UndoState["phase"]) =>
+  phase === "checking" || phase === "confirm" || phase === "undoing";
+function pruneStates() {
+  if (states.size <= MAX_UNDO_STATES) return;
+  for (const [candidateKey, candidateState] of states) {
+    if (states.size <= MAX_UNDO_STATES) break;
+    if (isActiveUndoPhase(candidateState.phase)) continue;
+    states.delete(candidateKey);
+  }
+}
 function set(key: string, state: UndoState) {
-  states.set(key, state);
+  if (state.phase === "idle") {
+    states.delete(key);
+  } else {
+    states.delete(key);
+    states.set(key, state);
+    pruneStates();
+  }
+  for (const listener of listeners) listener();
+}
+
+/// Current occupancy of the undo state map, for tests.
+export function undoStoreStats(): { entries: number } {
+  return { entries: states.size };
+}
+
+/// Clears all undo states (tests).
+export function resetUndoStoreForTest(): void {
+  states.clear();
   for (const listener of listeners) listener();
 }
 

@@ -123,7 +123,9 @@ class FreshInstallRoundTests(unittest.TestCase):
         row = {"first_window_ms": 900, "settled_ms": 1000, "home_ms": 1000, "marks": marks, **launch}
         if row.get("launch_snapshot_applied"):
             row["marks"] = {**marks, "launch_snapshot_applied": 400}
-        with mock.patch.object(startup, "install", return_value=(app, {})), \
+        # A host with no way to answer Gatekeeper's first-launch prompt skips the round before the launch.
+        with mock.patch.object(startup, "cannot_answer_prompt", return_value=None, create=True), \
+                mock.patch.object(startup, "install", return_value=(app, {})), \
                 mock.patch.object(startup, "purge", return_value="skipped"), \
                 mock.patch.object(startup, "open_launch", return_value=row):
             return startup.fresh_install_round(fake, Path("/nonexistent.dmg"), 1)

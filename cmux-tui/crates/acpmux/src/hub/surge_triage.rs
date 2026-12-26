@@ -124,63 +124,9 @@ pub(super) fn resume_after_restore(session: &Session) {
     }
 }
 
-/// The thread owners the hub knows: thread to `(at, owner session)`, the newest subscription
-/// of a thread winning. No map until the first pass reads every chat's subscriptions.
-#[derive(Default)]
-pub(crate) struct Subscribers {
-    map: Option<BTreeMap<String, BTreeMap<String, u64>>>,
-    /// While a first read runs: every change noted since it began (owner, record, at), replayed
-    /// onto it in order before it is kept, so none is lost and the read holds no lock.
-    noted: Option<Vec<(String, Value, u64)>>,
-}
-
-/// One subscription record of session `owner`'s journal into `map` (thread to every session
-/// subscribed to it, with when): each session's own latest record decides its own entry only,
-/// so no later self-subscription shadows another's, and an unsubscribe drops only its own.
-fn apply_subscription(
-    map: &mut BTreeMap<String, BTreeMap<String, u64>>,
-    owner: &str,
-    msg: &Value,
-    at: u64,
-) {
-    let Some(thread) = msg.get("threadId").and_then(Value::as_str).filter(|t| !t.is_empty()) else {
-        return;
-    };
-    // A record names its own journal's session or nothing (`inbox_subscription.rs` `replay`).
-    if msg.get("ownerSessionId").and_then(Value::as_str) != Some(owner) {
-        return;
-    }
-    let subscribed = map.entry(thread.to_owned()).or_default();
-    if msg.get("active").and_then(Value::as_bool).unwrap_or(true) {
-        subscribed.insert(owner.to_owned(), at);
-    } else {
-        subscribed.remove(owner);
-    }
-    if subscribed.is_empty() {
-        map.remove(thread);
-    }
-}
-
-/// The owner of each thread among `subscribed` that `authorized` allows: the most recent
-/// authorized subscriber (ties: the smaller session id), so the pick is the same every pass.
-fn authorized_owners(
-    subscribed: &BTreeMap<String, BTreeMap<String, u64>>,
-    authorized: impl Fn(&str, &str) -> bool,
-) -> Owners {
-    let pick = |thread: &str, owners: &BTreeMap<String, u64>| {
-        owners
-            .iter()
-            .filter(|(o, _)| authorized(thread, o))
-            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-            .map(|(o, _)| o.clone())
-    };
-    Owners(
-        subscribed
-            .iter()
-            .filter_map(|(t, owners)| pick(t, owners).map(|o| (t.clone(), o)))
-            .collect(),
-    )
-}
+pub(crate) use super::inbox_subscription::Subscribers;
+#[cfg(all(test, acpmux_tests_hub))]
+use super::inbox_subscription::{apply_subscription, authorized_owners};
 /// What answers instead of the small model (tests).
 pub type SurgeTriager = Arc<dyn Fn(String) -> Option<String> + Send + Sync>;
 
@@ -403,73 +349,6 @@ impl Hub {
         } else {
             full
         }
-    }
-
-    /// The subscription RPC's change (`inbox_subscription.rs`): kept in the owners the hub
-    /// knows, once it read them. Before that, the first read finds the record in the journal.
-    pub(crate) fn note_inbox_subscription(&self, owner: &str, thread: &str, active: bool) {
-        let msg = json!({"threadId": thread, "ownerSessionId": owner, "active": active});
-        let at = now_ms();
-        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(map) = subs.map.as_mut() {
-            apply_subscription(map, owner, &msg, at);
-        } else if let Some(noted) = subs.noted.as_mut() {
-            noted.push((owner.to_owned(), msg, at));
-        }
-    }
-
-    /// The thread owners: every chat's own subscriptions, read once per daemon run
-    /// ([`Self::surge_subscribed`]). It reads chat logs, so it runs off the runtime.
-    ///
-    /// A subscription alone grants nothing (RFD 0018: a thread name is no access): an owner
-    /// is one the recipient authorized, by a grant in its own journal ([`triage::GRANT_KIND`])
-    /// or as its parent or delegator. An unrelated session that subscribed itself to a matching
-    /// thread gets nothing of the recipient's.
-    fn surge_owners(&self, recipient: &Session, grants: &Owners) -> Owners {
-        let meta = recipient.meta();
-        let parent = meta.lineage.as_ref().map(|l| l.parent.as_str());
-        let delegator = meta.delegator.as_deref();
-        let authorized = |thread: &str, owner: &str| {
-            grants.0.get(thread).is_some_and(|g| g == owner)
-                || Some(owner) == parent
-                || Some(owner) == delegator
-        };
-        self.surge_subscribed();
-        let subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        authorized_owners(subs.map.as_ref().unwrap_or(&BTreeMap::new()), authorized)
-    }
-
-    /// Reads every session's own thread subscriptions once per daemon run. The read holds no
-    /// lock: it can bring a cold-archived chat's log back (decode, hash, sync: seconds for a
-    /// large one), and a pass of every other recipient would wait on it. A change noted while
-    /// it runs is replayed onto it before it is kept; a read that finds one kept first drops
-    /// its own.
-    fn surge_subscribed(&self) {
-        {
-            let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            if subs.map.is_some() {
-                return;
-            }
-            subs.noted.get_or_insert_with(Vec::new);
-        }
-        let mut map = BTreeMap::new();
-        for s in self.session_handles() {
-            let read = self.scan_for_rebuild(&s, &[triage::SUBSCRIPTION_KIND], &mut |e| {
-                apply_subscription(&mut map, &s.id, &e.msg, e.at);
-                true
-            });
-            if let Err(e) = read {
-                tracing::warn!(session = %s.id, "surge triage: subscriptions unread: {e}");
-            }
-        }
-        let mut subs = self.surge_subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if subs.map.is_some() {
-            return;
-        }
-        for (owner, msg, at) in subs.noted.take().unwrap_or_default() {
-            apply_subscription(&mut map, &owner, &msg, at);
-        }
-        subs.map = Some(map);
     }
 
     /// One journal write of a pass. A failure ends the pass with its error; the pass drops its

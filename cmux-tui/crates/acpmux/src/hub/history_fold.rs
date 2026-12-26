@@ -15,6 +15,7 @@
 
 use std::collections::VecDeque;
 
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use super::{Hub, Session, history_timing, short_text};
@@ -41,7 +42,8 @@ const KINDS: &[&str] = &[
 #[derive(Default)]
 pub(super) struct HistoryFold {
     through: u64,
-    turns: VecDeque<Value>,
+    /// Completed turns packed as compact JSON text (zero `BTreeMap` `LeafNode`s in RAM).
+    turns: VecDeque<Box<RawValue>>,
     cur: Option<Map<String, Value>>,
     timing: history_timing::Timing,
     /// Turns left out past the retained ring cap.
@@ -70,7 +72,7 @@ impl HistoryFold {
             "user_message" if e.msg.get("steer").and_then(Value::as_bool) != Some(true) => {
                 if let Some(mut t) = fold.cur.take() {
                     end_orphan(&mut t, e.at);
-                    fold.turns.push_back(Value::Object(t));
+                    fold.turns.push_back(pack_turn(t));
                 }
                 let mut t = serde_json::Map::new();
                 t.insert("seq".into(), json!(e.seq));
@@ -154,7 +156,7 @@ impl HistoryFold {
         fold.through = fold.through.max(seq);
     }
 
-    /// The newest `limit` turns, the open one last, cloning only the returned slice.
+    /// The newest `limit` turns, the open one last, unpacking only the returned slice.
     fn newest(&self, limit: usize) -> Vec<Value> {
         if limit == 0 {
             return Vec::new();
@@ -166,7 +168,7 @@ impl HistoryFold {
         let skip = self.turns.len().saturating_sub(completed_take);
         let mut out = Vec::with_capacity(take);
         for turn in self.turns.range(skip..) {
-            out.push(turn.clone());
+            out.push(unpack_turn(turn));
         }
         if let Some(open) = &self.cur {
             out.push(Value::Object(open.clone()));
@@ -186,12 +188,24 @@ impl HistoryFold {
         let drop_front = self.turns.len().saturating_sub(completed_take);
         self.turns.drain(..drop_front);
         let mut out = Vec::with_capacity(take);
-        out.extend(self.turns);
+        out.extend(self.turns.into_iter().map(|raw| unpack_turn(&raw)));
         if let Some(open) = self.cur {
             out.push(Value::Object(open));
         }
         out
     }
+}
+
+/// Packs a completed turn map into compact JSON text so retained turns hold zero
+/// `BTreeMap` `LeafNode<String, Value>` allocations (640 B each) in RAM.
+fn pack_turn(turn: Map<String, Value>) -> Box<RawValue> {
+    let json = serde_json::to_string(&turn).unwrap_or_else(|_| "{}".to_owned());
+    RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned())
+}
+
+/// Unpacks a retained compact JSON turn on demand for the returned slice of `_acpmux/history`.
+fn unpack_turn(raw: &RawValue) -> Value {
+    serde_json::from_str(raw.get()).unwrap_or(Value::Null)
 }
 
 /// A turn a newer prompt opened over with no end in the log (an older daemon's replaced turn,
@@ -305,7 +319,7 @@ mod tests {
             fold.fold_one(e.clone());
         }
         let open = fold.cur.iter().map(|t| Value::Object(t.clone()));
-        let all: Vec<Value> = fold.turns.iter().cloned().chain(open).collect();
+        let all: Vec<Value> = fold.turns.iter().map(|raw| unpack_turn(raw)).chain(open).collect();
         let n = all.len();
         all.into_iter().skip(n.saturating_sub(limit)).collect()
     }
@@ -441,5 +455,78 @@ mod tests {
             let want = reference_history_turns(limit.min(KEEP_TURNS + 1), &records);
             assert_eq!(got, want, "limit={limit}");
         }
+    }
+
+    #[test]
+    fn packed_history_fold_turns_stay_compact_below_btree_leaf_footprint() {
+        let mut fold = HistoryFold::default();
+        let mut seq = 1u64;
+        for t in 0..(KEEP_TURNS as u64) {
+            fold.apply(record(
+                seq,
+                "mux",
+                "user_message",
+                json!({"text": format!("investigate memory footprint turn {t}")}),
+            ));
+            seq += 1;
+            fold.apply(record(
+                seq,
+                "in",
+                "tool_call",
+                json!({"params": {"update": {"title": "sh"}}}),
+            ));
+            seq += 1;
+            fold.apply(record(
+                seq,
+                "in",
+                "usage_update",
+                json!({"params": {"update": {"used": 10_000 + t * 13}}}),
+            ));
+            seq += 1;
+            fold.apply(record(
+                seq,
+                "mux",
+                "turn_result",
+                json!({
+                    "turnId": format!("t-{t}"),
+                    "status": "completed",
+                    "stopReason": "end_turn",
+                    "timing": {
+                        "toAgentMs": 12,
+                        "firstModelMs": 420,
+                        "firstCallUsage": {
+                            "inputTokens": 1200,
+                            "cacheReadInputTokens": 8000,
+                            "cacheCreationInputTokens": 500
+                        }
+                    }
+                }),
+            ));
+            seq += 1;
+        }
+        // Push one more turn to close the final completed turn into the packed ring.
+        fold.apply(record(seq, "mux", "user_message", json!({"text": "latest open turn"})));
+        assert_eq!(fold.turns.len(), KEEP_TURNS);
+        let packed_bytes: usize = fold.turns.iter().map(|r| r.get().len()).sum();
+        let avg_bytes = packed_bytes / KEEP_TURNS;
+        // One `BTreeMap` `LeafNode<String, Value>` alone is 640 B (and each turn with
+        // `firstCallUsage` previously allocated 2+ LeafNodes >= 1,280 B plus ~15 String allocs).
+        assert!(
+            avg_bytes < 450,
+            "expected compact packed turn avg < 450 B, got {avg_bytes} B ({packed_bytes} B total)"
+        );
+        let newest = fold.newest(5);
+        assert_eq!(newest.len(), 5);
+        assert_eq!(
+            newest.last().and_then(|v| v.get("prompt")).and_then(Value::as_str),
+            Some("latest open turn")
+        );
+        assert_eq!(
+            newest
+                .first()
+                .and_then(|v| v.pointer("/firstCallUsage/inputTokens"))
+                .and_then(Value::as_u64),
+            Some(1200)
+        );
     }
 }

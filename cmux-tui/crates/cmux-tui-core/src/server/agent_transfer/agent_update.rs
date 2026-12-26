@@ -133,6 +133,8 @@ enum Failure {
     BadRequest,
     Busy,
     AcpmuxUnavailable,
+    /// acpmux ran and hung up on a call.
+    AcpmuxClosed,
     Timeout,
     Refused,
     BadList,
@@ -149,6 +151,7 @@ impl Failure {
             Self::BadRequest => "agent_update.bad_request",
             Self::Busy => "agent_update.busy",
             Self::AcpmuxUnavailable => "agent_update.acpmux_unavailable",
+            Self::AcpmuxClosed => "agent_update.acpmux_closed",
             Self::Timeout => "agent_update.timeout",
             Self::Refused => "agent_update.refused",
             Self::BadList => "agent_update.bad_list",
@@ -167,6 +170,7 @@ impl Failure {
             Self::AcpmuxUnavailable => {
                 "acpmux is not running on this machine and could not be started"
             }
+            Self::AcpmuxClosed => "acpmux closed the connection before it answered",
             Self::Timeout => "acpmux did not answer in time",
             Self::Refused => "acpmux refused the request",
             Self::BadList => "acpmux's session list could not be read whole",
@@ -175,7 +179,7 @@ impl Failure {
 
     fn of(error: LinkError) -> Self {
         match error {
-            LinkError::Closed => Self::AcpmuxUnavailable,
+            LinkError::Closed => Self::AcpmuxClosed,
             LinkError::Timeout => Self::Timeout,
             LinkError::Rpc(..) | LinkError::MethodNotFound(_) => Self::Refused,
             LinkError::BadList(_) => Self::BadList,
@@ -430,7 +434,7 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
             .collect();
         // A reply that leaves as many keys as were asked made no progress: never asked again.
         if rest.len() >= keys.len() {
-            return Err(Failure::AcpmuxUnavailable);
+            return Err(Failure::BadList);
         }
         let (more_live, more_running) = threads(&json!({"sessions": rows}));
         live += more_live;
@@ -442,11 +446,20 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
     Ok(Some(ListRead { live, running, rows: read }))
 }
 
-/// A list read that failed: past its deadline, or a socket or wire error.
+/// A list read that failed: nothing listens, past its deadline, a hang-up, or an answer that is
+/// not the list's (logged: the client is told only that the list could not be read).
 fn list_failure(error: std::io::Error) -> Failure {
+    use std::io::ErrorKind;
     match error.kind() {
-        std::io::ErrorKind::TimedOut => Failure::Timeout,
-        _ => Failure::AcpmuxUnavailable,
+        ErrorKind::TimedOut => Failure::Timeout,
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => Failure::AcpmuxUnavailable,
+        ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset => {
+            Failure::AcpmuxClosed
+        }
+        _ => {
+            eprintln!("cmux-tui: agent update: acpmux's session list: {error}");
+            Failure::BadList
+        }
     }
 }
 

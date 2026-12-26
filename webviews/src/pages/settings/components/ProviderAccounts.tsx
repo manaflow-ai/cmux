@@ -17,6 +17,7 @@
 // daemon that has no `_acpmux/account/sign_in`, the same gestures open the terminal tab as before.
 import { memo, useId, useMemo, useState, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { formatDate } from "../../../ui/intl";
 import { useKeptItems } from "../keptItems";
 import { useWaitingControls } from "../cardWindow";
 import { PlanUsageCardBody } from "../../../agent-session/acpmux/PlanUsageCard";
@@ -43,7 +44,7 @@ const MISS_CAUSES = new Set(["expired", "compaction", "model", "effort"]);
 export function cacheMissLine(miss: AccountCacheMiss | undefined, locale?: string): string | undefined {
   if (!miss || !Number.isFinite(miss.at) || miss.at <= 0) return undefined;
   const cause = MISS_CAUSES.has(miss.cause) ? miss.cause : "unknown";
-  const when = new Date(miss.at).toLocaleString(locale, {
+  const when = formatDate(miss.at, locale, {
     hour: "numeric",
     minute: "2-digit",
     month: "short",

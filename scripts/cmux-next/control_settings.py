@@ -25,6 +25,7 @@ from typing import Any, Callable
 # A cold launch on a busy fleet Mac connected its daemon within 30 s in look-keys-readback's runs; twice that
 # covers a slow first launch and still ends a look that can never write settings within a minute.
 READY_SECONDS = 60.0
+METHOD = "settings.set"
 RETRY_SECONDS = 1.0
 
 
@@ -58,7 +59,7 @@ def settings_set(call: Callable[[str, dict], dict], path: Any, value: Any, *, ex
     attempts = 0
     while True:
         attempts += 1
-        reply = call("settings.set", params)
+        reply = call(METHOD, params)
         reply = reply if isinstance(reply, dict) else {"error": f"not a reply: {reply!r}"}
         waited = clock() - start
         if not retryable(reply.get("error")):
@@ -66,6 +67,15 @@ def settings_set(call: Callable[[str, dict], dict], path: Any, value: Any, *, ex
         if waited >= seconds:
             return {**reply, "attempts": attempts, "waited_s": round(waited, 1), "daemon": daemon_report(call)}
         sleep(RETRY_SECONDS)
+
+
+def send(call: Callable[[str, dict], dict], method: str, params: dict, **bounds: Any) -> dict:
+    """CALL(METHOD, PARAMS), for a step list whose method is data: a `settings.set` goes through `settings_set`, so a
+    recorded step is retried like a script's own call; every other method is sent once."""
+    if method != METHOD:
+        return call(method, params)
+    extra = {key: value for key, value in params.items() if key not in ("path", "value")}
+    return settings_set(call, params.get("path"), params.get("value"), extra=extra, **bounds)
 
 
 # The `debug.daemon` fields that say why a daemon is not connected (DaemonService+DebugControl.swift).

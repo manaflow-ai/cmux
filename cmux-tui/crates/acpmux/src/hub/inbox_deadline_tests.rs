@@ -297,3 +297,58 @@ async fn a_programs_fyi_no_notice_took_expires_from_the_fyi_deadline() {
     assert_eq!(hub.inbox_deadline_sweep(), 1, "the stale program notice expired");
     assert!(session.inbox().items.is_empty());
 }
+
+/// `inbox_deadline_sweep` must skip cold-archived idle chats so a background sweep never unpacks
+/// `cold.zst` archives back onto disk.
+#[tokio::test]
+async fn inbox_deadline_sweep_skips_cold_archived_idle_sessions() {
+    use crate::config::{Config, StoreMode};
+    let root = std::env::temp_dir().join(format!("acpmux-deadline-cold-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root).unwrap();
+        store
+            .save(
+                &serde_json::from_value(json!({
+                    "schema": crate::store::META_SCHEMA, "id": "cold-idle", "name": "cold-idle",
+                    "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1,
+                    "updatedAt": 2, "lastSeq": 1, "eventCount": 1,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        store
+            .append(
+                "cold-idle",
+                &EventRecord {
+                    seq: 1,
+                    at: 100,
+                    dir: "mux".into(),
+                    kind: "user_message".into(),
+                    msg: json!({"text": "hello"}),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+        store.close_log("cold-idle");
+        store.flush().unwrap();
+    }
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    let session = hub.resolve("cold-idle").unwrap();
+    hub.cold_archive_request(session.clone(), true).await.unwrap();
+    assert!(hub.store.is_cold("cold-idle"));
+    // Simulate a chat whose log was loaded before cold archiving and whose inbox stayed lazy:
+    // without the cold guard, `session.inbox()` would call `restore_inbox()` and unpack `cold.zst`.
+    session.log_loaded.store(true, Ordering::SeqCst);
+    session.inbox_loaded.store(false, Ordering::Release);
+
+    assert_eq!(hub.inbox_deadline_sweep(), 0);
+    assert!(
+        hub.store.is_cold("cold-idle"),
+        "inbox_deadline_sweep must never unpack a cold-archived chat"
+    );
+
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

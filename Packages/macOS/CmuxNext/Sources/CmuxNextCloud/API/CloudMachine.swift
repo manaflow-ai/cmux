@@ -1,5 +1,6 @@
 public import CmuxNextDaemon
 public import Foundation
+import CmuxNextCompat
 
 /// One Cloud machine as the app shows it: cmux-cloud-machine's record (cmux-tui
 /// `crates/cmux-cloud-machine/src/record.rs`), which reads either server shape and holds every
@@ -195,7 +196,7 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     /// ``disk`` as the Cloud rules' list and status facts take it (cmux-tui `Listed.disk`, `Status.disk`):
     /// its JSON as it came, as Foundation values; nil without a sample.
     public var diskFacts: Any? {
-        guard let disk, let data = try? JSONEncoder().encode(disk) else { return nil }
+        guard let disk, let data = try? JSONCoders.encode(disk) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
     /// Why the last pause, resume or resize failed; nil when it did not.

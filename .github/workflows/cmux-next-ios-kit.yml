@@ -752,7 +752,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           CMUX_KIT_MEASURED_ALONE: "1"
-        run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats
+        run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats --filter ChatLongTurnMiddleLiveTests --filter ChatOlderPageReconnectLiveTests
 
 
       # LiveCoordinator, the banner and the FFI-backed transport are iOS only, so

@@ -215,8 +215,14 @@ export function followCursorPlugin() {
     () =>
       new Plugin({
         view(view) {
-          const follow = (event: MouseEvent | KeyboardEvent) => view.dom.classList.toggle("md-follow", event.metaKey);
-          view.dom.addEventListener("mousemove", follow);
+          let active = view.dom.classList.contains("md-follow");
+          const follow = (event: MouseEvent | KeyboardEvent) => {
+            const next = event.metaKey;
+            if (next === active) return;
+            active = next;
+            view.dom.classList.toggle("md-follow", next);
+          };
+          view.dom.addEventListener("mousemove", follow, { passive: true });
           addEventListener("keydown", follow, true); // ui-allow: the follow cursor tracks the Meta key
           addEventListener("keyup", follow, true); // ui-allow: the follow cursor tracks the Meta key
           return {

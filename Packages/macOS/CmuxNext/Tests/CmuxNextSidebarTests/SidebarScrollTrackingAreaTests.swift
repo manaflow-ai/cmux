@@ -119,4 +119,30 @@ import Testing
             #expect(recreated.count == 1 && recreated.first !== area, "\(type(of: view)) failed to recover after external tracking area removal")
         }
     }
+
+    @Test func profileBarKeepsItsVisibleRectTrackingAreaAndPreservesForeignAreas() throws {
+        let model = SidebarModel()
+        model.profiles = [SidebarProfile(id: ProfileKey("p1"), name: "Space", color: .blue)]
+        let bar = ProfileBarView(model: model)
+        bar.frame = NSRect(x: 0, y: 0, width: 220, height: 28)
+        let foreignOwner = NSObject()
+        let foreign = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: foreignOwner)
+        bar.addTrackingArea(foreign)
+
+        bar.updateTrackingAreas()
+        let area = try #require(bar.trackingAreas.first { $0.owner === bar })
+        #expect(area.options == [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect])
+        for step in 1...5 {
+            bar.frame = NSRect(x: 0, y: 0, width: 220 + CGFloat(step * 4), height: 28)
+            bar.updateTrackingAreas()
+        }
+        let after = bar.trackingAreas.filter { $0.owner === bar }
+        #expect(after.count == 1 && after.first === area)
+        #expect(bar.trackingAreas.contains { $0 === foreign })
+
+        bar.removeTrackingArea(area)
+        bar.updateTrackingAreas()
+        let recreated = bar.trackingAreas.filter { $0.owner === bar }
+        #expect(recreated.count == 1 && recreated.first !== area)
+    }
 }

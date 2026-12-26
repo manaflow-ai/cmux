@@ -1,10 +1,11 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 @MainActor
-@Suite(.serialized) struct ThemeScopeResolve120HzTests {
+@Suite(.serialized, .closesItsWindows) struct ThemeScopeResolve120HzTests {
     private static func percentiles(_ samplesNs: [Double]) -> (p50: Double, p95: Double, p99: Double, max: Double) {
         let sorted = samplesNs.sorted()
         func at(_ p: Double) -> Double {
@@ -30,6 +31,7 @@ import Testing
 
     @Test func resolvePreservesNearestViewAndWindowScopePrecedence() {
         let (window, root, leaf) = Self.makeDeepHierarchy(depth: 6)
+        defer { window.closeAfterTest() }
         #expect(leaf.themeScope === ThemeScope.app)
 
         let windowScope = ThemeScope(level: .room, parent: .app)
@@ -48,6 +50,7 @@ import Testing
 
     @Test func themeScopeResolutionStaysWellWithin120HzBudget() {
         let (window, root, leaf) = Self.makeDeepHierarchy(depth: 12)
+        defer { window.closeAfterTest() }
         _ = window
         let clock = ContinuousClock()
 

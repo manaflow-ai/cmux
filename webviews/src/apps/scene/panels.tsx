@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
@@ -81,13 +82,9 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
     const element = box.current;
     if (!element) return;
     layout(element.getBoundingClientRect().height);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[entries.length - 1];
+    return observeElementResize(element, (entry) => {
       if (entry) layout(entry.target.getBoundingClientRect().height);
     });
-    observer.observe(element);
-    return () => observer.disconnect();
   }, [layout]);
   return (
     <div ref={box} className="cmux-app-scene-mount" data-status={status.state}>

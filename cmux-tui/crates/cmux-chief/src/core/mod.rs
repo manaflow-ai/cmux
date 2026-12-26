@@ -460,7 +460,7 @@ impl Core {
         self.log(format!("prompt {prompt_id} refused {tries} times; giving up: {error}"));
         let Some(conversation) = conversation else { return };
         let key = format!("failed:{prompt_id}");
-        self.state.outbox.push(crate::state::OutboxEntry {
+        self.state.outbox.push_back(crate::state::OutboxEntry {
             conversation,
             idempotency_key: key.clone(),
             rate_retried: false,

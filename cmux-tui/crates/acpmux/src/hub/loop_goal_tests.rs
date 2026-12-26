@@ -73,7 +73,11 @@ async fn a_forced_stop_restart_ends_the_loop_goal_its_agent_dropped() {
     send(&session, goal_update(child.generation, Value::Null)).await;
     assert!(session.meta().goal.is_some(), "the stopped agent's updates are dropped");
     let seq = last_seq(&hub, &session);
-    send(&session, Inbound::Exited { pid: child.pid, code: None, host_seq: None }).await;
+    send(
+        &session,
+        Inbound::Exited { agent: child.generation, pid: child.pid, code: None, host_seq: None },
+    )
+    .await;
 
     assert_eq!(session.meta().goal, None, "the loop died with its process");
     assert_eq!(logged_goals(&hub, &session, seq), vec![Value::Null], "clients see it end");
@@ -86,7 +90,11 @@ async fn an_exit_keeps_a_goal_that_is_not_a_loop() {
     let goal = json!({"status": "active", "objective": "Ship the fix"});
     send(&session, goal_update(child.generation, goal)).await;
     let seq = last_seq(&hub, &session);
-    send(&session, Inbound::Exited { pid: child.pid, code: None, host_seq: None }).await;
+    send(
+        &session,
+        Inbound::Exited { agent: child.generation, pid: child.pid, code: None, host_seq: None },
+    )
+    .await;
     assert_eq!(
         session.meta().goal.map(|goal| goal.objective).as_deref(),
         Some("Ship the fix"),

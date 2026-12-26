@@ -60,7 +60,19 @@ impl RefKind {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == s)
+        match s {
+            "rfd" => Some(Self::Rfd),
+            "session" => Some(Self::Session),
+            "thread" => Some(Self::Thread),
+            "message" => Some(Self::Message),
+            "space" => Some(Self::Space),
+            "pr" => Some(Self::Pr),
+            "issue" => Some(Self::Issue),
+            "slack-thread" => Some(Self::SlackThread),
+            "file" => Some(Self::File),
+            "doc" => Some(Self::SharedDocument),
+            _ => None,
+        }
     }
 }
 
@@ -91,7 +103,14 @@ impl RefSource {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == s)
+        match s {
+            "cmux" => Some(Self::Cmux),
+            "hq" => Some(Self::Hq),
+            "github" => Some(Self::GitHub),
+            "linear" => Some(Self::Linear),
+            "slack" => Some(Self::Slack),
+            _ => None,
+        }
     }
 }
 
@@ -154,6 +173,23 @@ impl fmt::Display for RefKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.canonical())
     }
+}
+
+/// Zero-allocation RFD number parse matching `normalize_id(RefKind::Rfd, id)`.
+pub(crate) fn parse_rfd_number(id: &str) -> Option<u32> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let digits = trimmed
+        .strip_prefix("RFD")
+        .or_else(|| trimmed.strip_prefix("rfd"))
+        .unwrap_or(trimmed)
+        .trim_start_matches([' ', '-', '_']);
+    if digits.is_empty() || digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn normalize_id(kind: RefKind, id: &str) -> Result<String, RefError> {
@@ -249,16 +285,35 @@ impl LinkGraph {
 
     /// Remove the link from both ends. Returns whether it existed.
     pub fn unlink(&mut self, a: &RefKey, b: &RefKey) -> bool {
-        let had = self.edges.get_mut(a).is_some_and(|s| s.remove(b));
-        if let Some(s) = self.edges.get_mut(b) {
-            s.remove(a);
+        let mut had = false;
+        let remove_a = if let Some(s) = self.edges.get_mut(a) {
+            had = s.remove(b);
+            s.is_empty()
+        } else {
+            false
+        };
+        if remove_a {
+            self.edges.remove(a);
         }
-        self.edges.retain(|_, s| !s.is_empty());
+        let remove_b = if let Some(s) = self.edges.get_mut(b) {
+            s.remove(a);
+            s.is_empty()
+        } else {
+            false
+        };
+        if remove_b {
+            self.edges.remove(b);
+        }
         had
     }
 
     pub fn linked(&self, a: &RefKey, b: &RefKey) -> bool {
         self.edges.get(a).is_some_and(|s| s.contains(b))
+    }
+
+    /// Borrowed iterator over every ref linked to `of`, in key order.
+    pub(crate) fn links_iter(&self, of: &RefKey) -> impl Iterator<Item = &RefKey> {
+        self.edges.get(of).into_iter().flat_map(|s| s.iter())
     }
 
     /// Every ref linked to `of`, in key order, whatever the reader may see.

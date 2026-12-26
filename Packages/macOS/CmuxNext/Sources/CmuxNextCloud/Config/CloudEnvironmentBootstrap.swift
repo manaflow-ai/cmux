@@ -27,7 +27,7 @@ public struct CloudEnvironmentBootstrap: Sendable {
     /// write is fenced by when its fetch started, so an older fetch never replaces a newer one's cache.
     /// Its launch marks (`cloud_env.*`) say where the wait before the app's launch work goes (goal next-launch-instant).
     /// The read runs in this process first (``readInProcess(mark:)``); the CLI answers only what that cannot.
-    public func resolveAtLaunch() async throws -> (selection: CloudRuntimeSelection, refresh: @Sendable () async -> Void) {
+    @concurrent public func resolveAtLaunch() async throws -> (selection: CloudRuntimeSelection, refresh: @Sendable () async -> Void) {
         let mark: @Sendable (String) -> Void = { DaemonLaunchTimings.shared.mark($0) }
         let inProcess = Self.readInProcess(mark: mark)
         let selection = if let inProcess { inProcess } else { try await resolve(cacheFirst: true, mark: mark) }
@@ -55,7 +55,7 @@ public struct CloudEnvironmentBootstrap: Sendable {
     /// cacheFirst: the launch's read. A validated cached client-config, else a known backend's built-in one, answers
     /// with no network read; only a custom origin with no cache is fetched.
     /// `mark` names each step's end (the launch read's marks, ``resolveAtLaunch()``).
-    public func resolve(persisted: Bool = false, cacheFirst: Bool = false,
+    @concurrent public func resolve(persisted: Bool = false, cacheFirst: Bool = false,
                         mark: @Sendable (String) -> Void = { _ in }) async throws -> CloudRuntimeSelection {
         mark("cloud_env.start")
         guard let cli = await BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work).resolve() else {

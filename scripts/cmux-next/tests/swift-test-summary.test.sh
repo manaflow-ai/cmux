@@ -35,6 +35,9 @@ if [[ -n "${STUB_SWIFTPM_ONCE:-}" && ! -e "$STUB_SWIFTPM_ONCE" ]]; then
   exit 1
 fi
 cat "$STUB_OUTPUT"
+# As a real test process on a pipe: these lines reach the log at once only when its output is unbuffered, else they
+# are lost with it when the watcher ends it.
+[[ -z "${STUB_BUFFERED:-}" || "${NSUnbufferedIO:-}" != YES ]] || cat "$STUB_BUFFERED"
 # Daemons a live-daemon test starts, and ones it does not own (STUB_DAEMONS, the daemon test below).
 # Each records its pid under its label. Detached ones are started in a subshell that exits at
 # once, so they are no child of this process, as `server ensure`'s setsid owner is not.
@@ -132,6 +135,30 @@ EOF
 run green 0
 [[ "$status" == 0 ]] || fail "a green run exited $status" "$out"
 [[ "$out" != *"::error"* ]] || fail "a green run printed an error" "$out"
+
+[[ "$summary" != *"did not run"* ]] || fail "a run whose every suite ran says one did not" "$summary"
+
+# A suite its own trait skipped ran nothing, though Swift Testing counts it as passed: the notice and the step
+# summary name and count it, and the run stays green (a display the host lacks is no red).
+cat > "$TMP/notrun.out" <<'EOF'
+◇ Test run started.
+➜ Suite WindowFrameTests skipped: "needs a display (cmux-ci run --display)"
+➜ Test aFrame() skipped: "needs a display (cmux-ci run --display)"
+➜ Suite "Live service" skipped.
+➜ Test aCall() skipped.
+◇ Suite RowTests started.
+◇ Test aRow() started.
+✔ Test aRow() passed after 0.001 seconds.
+✔ Suite RowTests passed after 0.001 seconds.
+✔ Test run with 3 tests in 3 suites passed after 0.002 seconds.
+EOF
+run notrun 0
+[[ "$status" == 0 ]] || fail "a run with skipped suites exited $status" "$out"
+grep -q '^::notice title=cmux-next swift suites not run::2 Swift suites did not run (1 needs a display): WindowFrameTests; "Live service"$' \
+  < <(printf '%s\n' "$out") || fail "no notice names the suites that did not run" "$out"
+[[ "$summary" == *"### 2 Swift suites did not run (1 needs a display)"* ]] || fail "the step summary does not count the suites that did not run" "$summary"
+[[ "$summary" == *'- `WindowFrameTests`: needs a display (cmux-ci run --display)'* ]] || fail "the step summary does not say why a suite did not run" "$summary"
+[[ "$summary" != *RowTests* ]] || fail "the step summary names a suite that ran" "$summary"
 
 # A red run with its summary: keeps the exit status, names each red test once
 # with its first issue's location, in one ::error line and the step summary.
@@ -800,6 +827,20 @@ STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1
 [[ "$status" != 0 ]] || fail "a silent hung helper exited 0" "$out"
 grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") | grep -q 'no test open' \
   || fail "the stuck error does not say no test was open" "$out"
+
+# The hung test's own "started" line is among the last ones a test process wrote: it is out before the hang, so the
+# stall rule names that test and not the ones before it.
+cat > "$TMP/unbuffered.out" <<'EOF'
+◇ Test theOneBefore() started.
+EOF
+cat > "$TMP/unbuffered.rest" <<'EOF'
+✔ Test theOneBefore() passed after 0.001 seconds.
+◇ Test hangsForReal() started.
+EOF
+STUB_BUFFERED="$TMP/unbuffered.rest" STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run unbuffered 0
+[[ "$status" != 0 ]] || fail "a hung run passed" "$out"
+stuck=$(printf '%s\n' "$out" | grep '^::error title=cmux-next swift test stuck' || true)
+[[ "$stuck" == *"hangsForReal()"* && "$stuck" != *"theOneBefore()"* ]] || fail "the stall rule does not name the test that hung" "$out"
 
 # Before any test run has started, silence is not a hang: output has lagged minutes behind a
 # healthy pass. The whole-run limit guards that stretch, not the stall rule.

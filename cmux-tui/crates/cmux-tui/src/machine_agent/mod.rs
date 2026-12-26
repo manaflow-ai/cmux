@@ -3,6 +3,7 @@
 mod identity;
 mod protocol_io;
 mod runtime;
+mod stop_wake;
 mod transport;
 
 use std::fmt;
@@ -212,6 +213,18 @@ struct ProcessStop;
 impl StopSignal for ProcessStop {
     fn requested(&self) -> bool {
         crate::shutdown_requested()
+    }
+
+    #[cfg(unix)]
+    fn wait_until_elapsed(&self, duration: Duration) -> bool {
+        let fd = crate::SIGNAL_WAKE_READER.load(std::sync::atomic::Ordering::Acquire);
+        stop_wake::poll_fd_until_stop(fd, duration, crate::shutdown_requested)
+    }
+
+    #[cfg(unix)]
+    fn attach_wake(&self, wake: Box<dyn Fn() + Send + Sync>) -> Option<stop_wake::StopWakeGuard> {
+        let fd = crate::SIGNAL_WAKE_READER.load(std::sync::atomic::Ordering::Acquire);
+        stop_wake::spawn_fd_stop_watcher(fd, crate::shutdown_requested, wake)
     }
 }
 

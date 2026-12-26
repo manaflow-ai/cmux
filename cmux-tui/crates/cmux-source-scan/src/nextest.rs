@@ -733,3 +733,44 @@ fn path_mod_decls(text: &str) -> Vec<(String, String)> {
     }
     out
 }
+
+pub(crate) type TimingWorkItem = (PathBuf, String, FileTests, Option<usize>);
+
+/// Collects every `.rs` file under `roots` with its cached `FileTests` and deduplicated nextest
+/// `Profiles` index so the caller can read and parse files in parallel across CPU cores.
+pub(crate) fn collect_timing_work(
+    checkout: &Path,
+    roots: &[PathBuf],
+) -> Result<(Vec<TimingWorkItem>, Vec<Rc<Profiles>>), String> {
+    let mut layout = Layout::default();
+    let mut unique_profiles: Vec<Rc<Profiles>> = Vec::new();
+    let mut work: Vec<TimingWorkItem> = Vec::new();
+    for root in roots {
+        let Ok(root) = root.canonicalize() else {
+            return Err(format!("{}: scan root does not exist", root.display()));
+        };
+        let files = crate::source::rust_files(&root).map_err(|e| e.to_string())?;
+        if files.is_empty() {
+            return Err(format!("{}: scan root holds no .rs file", root.display()));
+        }
+        for path in files {
+            let tests = layout.file_tests(&path, checkout).map_err(|e| e.to_string())?;
+            let prof_idx = if matches!(tests, FileTests::NotRun) {
+                None
+            } else {
+                let p = layout
+                    .profiles(&path, checkout)
+                    .map_err(|e| format!("nextest config above {}: {e}", path.display()))?;
+                p.map(|rc| {
+                    unique_profiles.iter().position(|x| Rc::ptr_eq(x, &rc)).unwrap_or_else(|| {
+                        unique_profiles.push(rc);
+                        unique_profiles.len().saturating_sub(1)
+                    })
+                })
+            };
+            let rel = crate::source::rel_path(checkout, &path);
+            work.push((path, rel, tests, prof_idx));
+        }
+    }
+    Ok((work, unique_profiles))
+}

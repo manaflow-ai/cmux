@@ -17,5 +17,5 @@ workspace = true
 
 [dependencies]
 cmux-rd-screen = { path = "../cmux-rd-screen" }
-cmux-vnc = { path = "../cmux-vnc" }
+cmux-vnc = { path = "../cmux-vnc", default-features = false }
 serde_json.workspace = true

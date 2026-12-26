@@ -226,14 +226,27 @@ pub fn decide(inputs: &Inputs<'_>, places: impl FnOnce() -> Vec<Room>) -> Decisi
 
 /// Whether `argv` starts with `rule`'s words; the first word by file name.
 pub fn matches_rule(rule: &str, argv: &[String]) -> bool {
-    let words: Vec<&str> = rule.split_whitespace().collect();
-    if words.is_empty() || argv.len() < words.len() {
+    let mut words = rule.split_whitespace();
+    let Some(first_word) = words.next() else {
+        return false;
+    };
+    let mut args = argv.iter();
+    let Some(first_arg) = args.next() else {
+        return false;
+    };
+    let first_arg = first_arg.rsplit('/').next().unwrap_or(first_arg);
+    if first_word != first_arg {
         return false;
     }
-    words.iter().zip(argv).enumerate().all(|(i, (word, arg))| {
-        let arg = if i == 0 { arg.rsplit('/').next().unwrap_or(arg) } else { arg.as_str() };
-        *word == arg
-    })
+    for word in words {
+        let Some(arg) = args.next() else {
+            return false;
+        };
+        if word != arg {
+            return false;
+        }
+    }
+    true
 }
 
 impl std::fmt::Display for Reason {

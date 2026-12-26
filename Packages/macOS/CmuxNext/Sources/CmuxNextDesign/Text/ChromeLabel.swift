@@ -91,8 +91,8 @@ open class ChromeLabel: NSView {
     /// The width a wrapping label measures its height at; 0: its current width.
     open var preferredMaxLayoutWidth: CGFloat = 0 { didSet { if preferredMaxLayoutWidth != oldValue { textDidChange() } } }
 
-    open var drawsBackground = false { didSet { needsDisplay = true } }
-    open var backgroundColor: NSColor? { didSet { needsDisplay = true } }
+    open var drawsBackground = false { didSet { if drawsBackground != oldValue { needsDisplay = true } } }
+    open var backgroundColor: NSColor? { didSet { if backgroundColor != oldValue { needsDisplay = true } } }
 
     /// Select and copy (a mouse down starts a selection).
     open var isSelectable = false {

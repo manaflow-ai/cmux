@@ -11,8 +11,15 @@ import Testing
 struct OverlayThemeEdgeTests {
     private static let clear = ReduceTransparency(system: { false }, changes: NotificationCenter())
 
+    /// The hover card on glass: the hover surface setting's `glass` value (solid is the default).
     @Test func theHoverCardsGlassCarriesTheThemeEdge() throws {
         guard Glass.isLiquidGlassAvailable else { return }
+        let store = TunableStore.shared
+        store.register([HoverSurfaceLook.tunable.descriptor])
+        if !store.isActive { store.activate(file: nil) }
+        let before = store.overrides[HoverSurfaceLook.tunable.key]
+        store.set(HoverSurfaceLook.tunable.key, .choice(HoverSurfaceLook.glass.rawValue))
+        defer { store.set(HoverSurfaceLook.tunable.key, before) }
         let panel = HoverCardPanel()
         #expect(panel.glass.material == .liquidGlass)
         let edge = try #require(panel.glass.edgeView, "the hover card shows the glass's own dark outline")

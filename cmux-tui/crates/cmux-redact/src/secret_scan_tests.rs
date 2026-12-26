@@ -36,7 +36,7 @@ fn every_vendored_gitleaks_rule_compiles() {
         .map(|r| r.id.as_str())
         .collect();
     assert!(dropped.is_empty(), "rules the regex crate rejects: {dropped:?}");
-    let labels: LabelsConfig = toml::from_str(LABELS).expect("labels.toml parses");
+    let labels: LabelsConfig = toml::from_str(LABELS.get()).expect("labels.toml parses");
     let unlabelled: Vec<&str> = config
         .rules
         .iter()
@@ -551,3 +551,9 @@ fn multiple_data_uris_keep_adjacent_secrets_masked() {
     assert!(masked.contains(&format!("data:image/png;base64,{payload}==")));
     assert!(masked.contains(&format!("data:image/jpeg;base64,{payload}==")));
 }
+
+#[path = "secret_scan_bench_tests.rs"]
+mod bench_tests;
+
+#[path = "secret_scan_oracle_tests.rs"]
+mod oracle_tests;

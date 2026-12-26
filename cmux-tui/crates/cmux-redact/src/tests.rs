@@ -98,3 +98,22 @@ fn throughput() {
     );
     assert!(out.len() < data.len() + 1024 * 1024);
 }
+
+#[test]
+fn redact_stream_is_identical_across_small_read_chunks() {
+    let (mut input, _) = transcript();
+    input.push_str("\n   \t  \n");
+    input.push_str("plain line without trailing newline");
+    let mut raw = input.into_bytes();
+    let tok = format!("gh{}_{}", "p", body(36));
+    raw.extend_from_slice(b"\n\xff\xfe bad utf8 line with ");
+    raw.extend_from_slice(tok.as_bytes());
+    raw.extend_from_slice(b"\nfinal clean line without newline");
+    let expected = run(&raw);
+    for cap in [1usize, 7, 19, 64, 512] {
+        let reader = io::BufReader::with_capacity(cap, &raw[..]);
+        let mut got = Vec::new();
+        redact_stream(reader, &mut got).expect("chunked io");
+        assert_eq!(got, expected, "mismatch at BufReader capacity {cap}");
+    }
+}

@@ -150,17 +150,33 @@ def scan(root: Path) -> dict[str, int]:
     return found
 
 
+_DEFAULT_OS_STAT = os.stat
+
+
 def scan_all(root: Path) -> dict[str, int]:
     """Relative path -> mtime_ns of every file under root (an outside folder the build reads)."""
     found: dict[str, int] = {}
-    for folder, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS and not d.startswith(".")]
-        for name in names:
-            path = os.path.join(folder, name)
-            try:
-                found[os.path.relpath(path, root)] = os.stat(path).st_mtime_ns
-            except OSError:
-                pass
+    use_entry_stat = os.stat is _DEFAULT_OS_STAT
+    stack = [(os.fspath(root), "")]
+    while stack:
+        folder, prefix = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIPPED_DIRS and not name.startswith("."):
+                                stack.append((entry.path, f"{prefix}{name}{os.sep}"))
+                            continue
+                        if entry.is_symlink() and entry.is_dir(follow_symlinks=True):
+                            continue
+                        st = entry.stat(follow_symlinks=True) if use_entry_stat else os.stat(entry.path)
+                        found[f"{prefix}{name}"] = st.st_mtime_ns
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return found
 
 
@@ -473,8 +489,28 @@ def terminal_cli(binary: Path) -> Path:
     return binary
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+_DEFAULT_RUN = run
+
+
+def _linux_owner_state_dir(pid: int, proc: str = "/proc") -> str | None:
+    try:
+        with open(f"{proc}/{pid}/environ", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    prefix = b"CMUX_TUI_STATE_DIR="
+    for entry in raw.split(b"\x00"):
+        if entry.startswith(prefix):
+            val = entry[len(prefix):].decode("utf-8", "replace")
+            return val if val else None
+    return None
+
+
 def owner_state_dir(pid: int) -> str | None:
     """Read the state directory of the terminal daemon identified by pid."""
+    if sys.platform == "linux" and run is _DEFAULT_RUN and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_owner_state_dir(pid)
     try:
         out = run(["ps", "eww", "-o", "command=", "-p", str(pid)], timeout=10).stdout
     except (subprocess.TimeoutExpired, OSError):

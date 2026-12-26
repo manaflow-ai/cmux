@@ -134,7 +134,7 @@ public final class PulledBuildWatch {
 
     /// `pulled.json` over HTTPS, never from a cache; nil on any failure (a missing list is the
     /// normal case: nothing was ever pulled).
-    nonisolated static func download(_ url: URL) async -> Data? {
+    @concurrent nonisolated static func download(_ url: URL) async -> Data? {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         guard let (data, response) = try? await CmuxEgress.shared(site: "CmuxNextUpdater.PulledBuildWatch").data(for: request),

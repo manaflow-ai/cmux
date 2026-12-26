@@ -20,14 +20,26 @@ export function lastChipsKey(harness: string, place: ChipPlace): string {
 }
 
 const STORAGE_KEY = "cmux.acpmux.lastChips";
+/// Raw storage text last parsed and its parsed map; invalidated automatically when another tab or test writes.
+let lastChipsCache: { raw: string; all: Record<string, LastChips> } | undefined;
 
 export function loadLastChips(): Record<string, LastChips> {
+  let raw = "{}";
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, LastChips>) : {};
+    raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}";
   } catch {
     return {};
   }
+  if (lastChipsCache?.raw === raw) return lastChipsCache.all;
+  let all: Record<string, LastChips> = {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed as Record<string, LastChips>;
+  } catch {
+    // Damaged storage reads as empty.
+  }
+  lastChipsCache = { raw, all };
+  return all;
 }
 
 export function rememberLastChips(harness: string, chips: LastChips, place: ChipPlace = "local"): void {
@@ -35,11 +47,17 @@ export function rememberLastChips(harness: string, chips: LastChips, place: Chip
     const all = loadLastChips();
     const key = lastChipsKey(harness, place);
     if (all[key]?.effort === chips.effort) return;
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ ...all, [key]: chips }));
+    const next = { ...all, [key]: chips };
+    const raw = JSON.stringify(next);
+    globalThis.localStorage?.setItem(STORAGE_KEY, raw);
+    if (globalThis.localStorage) lastChipsCache = { raw, all: next };
   } catch {
     // Storage unavailable: the next new chat leaves those places empty until it reports.
   }
 }
+
+/// Cap on in-memory picked effort levels per (harness, place) in LRU order.
+export const MAX_PICKED_LEVELS = 64;
 
 /// The level the person last picked per harness and place on this page (a chip, a menu row): the only
 /// level `rememberLastChips` keeps (ComposerPickers.tsx). A level a session reports without one (a
@@ -47,14 +65,28 @@ export function rememberLastChips(harness: string, chips: LastChips, place: Chip
 const pickedLevels = new Map<string, string>();
 
 export function noteLevelPicked(harness: string, place: ChipPlace, value: string): void {
-  pickedLevels.set(lastChipsKey(harness, place), value);
+  const key = lastChipsKey(harness, place);
+  pickedLevels.delete(key);
+  pickedLevels.set(key, value);
+  while (pickedLevels.size > MAX_PICKED_LEVELS) {
+    const oldest = pickedLevels.keys().next().value;
+    if (oldest === undefined) break;
+    pickedLevels.delete(oldest);
+  }
 }
 
 export function levelPicked(harness: string, place: ChipPlace): string | undefined {
-  return pickedLevels.get(lastChipsKey(harness, place));
+  const key = lastChipsKey(harness, place);
+  const value = pickedLevels.get(key);
+  if (value !== undefined) {
+    pickedLevels.delete(key);
+    pickedLevels.set(key, value);
+  }
+  return value;
 }
 
 /** Tests only: a new launch, with no level picked. */
 export function forgetLevelPicksForTests(): void {
   pickedLevels.clear();
+  lastChipsCache = undefined;
 }

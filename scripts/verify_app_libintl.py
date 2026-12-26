@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -133,7 +134,27 @@ def libintl_symbols(data: bytes, label: str = "") -> list[str]:
 
 def scan(root: Path) -> dict[str, list[str]]:
     results: dict[str, list[str]] = {}
-    paths = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+    if root.is_file():
+        paths = [root]
+    else:
+        found_pairs: list[tuple[str, str]] = []
+        stack = [(os.fspath(root), "")]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                            elif not entry.is_symlink() and entry.is_file(follow_symlinks=False):
+                                found_pairs.append((f"{rel_prefix}{entry.name}", entry.path))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        found_pairs.sort(key=lambda pair: pair[0].split("/"))
+        paths = [Path(fp) for _, fp in found_pairs]
     for path in paths:
         with path.open("rb") as handle:
             head = handle.read(8)

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
+import multiprocessing
 import dataclasses
 import functools
 import math
@@ -10,6 +12,8 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
+import threading
 import time
 from typing import Callable, Iterable, Sequence
 
@@ -449,11 +453,17 @@ def collect_pack_files(
     def _tracked_count() -> int | None:
         files_list = tracked_future.result() if tracked_future is not None else tracked_all
         if files_list is not None:
+            exts = pack.extensions
+            roots = pack.roots
+            if not roots or any(r.rstrip("/") in ("", ".") for r in roots):
+                return sum(1 for rel in files_list if rel.endswith(exts) and not is_test_or_generated_path(rel))
+            exact = frozenset(r.rstrip("/") for r in roots)
+            prefixes = tuple(r.rstrip("/") + "/" for r in roots)
             return sum(
                 1
                 for rel in files_list
-                if _path_in_roots(rel, pack.roots)
-                and rel.endswith(pack.extensions)
+                if rel.endswith(exts)
+                and (rel.startswith(prefixes) or rel in exact)
                 and not is_test_or_generated_path(rel)
             )
         return _count_tracked_pack_files(root, pack)
@@ -477,21 +487,45 @@ def collect_pack_files(
             if rel.endswith(pack.extensions) and not is_test_or_generated_path(rel):
                 results.append((rel, scan_root))
             continue
-        for dirpath, dirnames, filenames in os.walk(scan_root):
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in _SKIP_DIR_ALL and not d.endswith("Tests")
-            ]
-            dp = pathlib.Path(dirpath)
-            for fname in filenames:
-                if not fname.endswith(pack.extensions):
-                    continue
-                full = dp / fname
-                rel = full.relative_to(root).as_posix()
-                if rel in seen or is_test_or_generated_path(rel):
-                    continue
-                seen.add(rel)
-                results.append((rel, full))
+        root_str = str(root)
+        root_prefix = root_str.rstrip(os.sep) + os.sep
+        prefix_len = len(root_prefix)
+        stack = [str(scan_root)]
+        while stack:
+            dirpath = stack.pop()
+            subdirs: list[str] = []
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            is_dir = entry.is_dir(follow_symlinks=True)
+                        except OSError:
+                            continue
+                        if is_dir:
+                            if not entry.is_symlink() and name not in _SKIP_DIR_ALL and not name.endswith("Tests"):
+                                subdirs.append(entry.path)
+                            continue
+                        if not name.endswith(pack.extensions):
+                            continue
+                        try:
+                            if not entry.is_file(follow_symlinks=True):
+                                continue
+                        except OSError:
+                            continue
+                        full_str = entry.path
+                        rel = (
+                            full_str[prefix_len:].replace(os.sep, "/")
+                            if full_str.startswith(root_prefix)
+                            else pathlib.Path(full_str).relative_to(root).as_posix()
+                        )
+                        if rel in seen or is_test_or_generated_path(rel):
+                            continue
+                        seen.add(rel)
+                        results.append((rel, pathlib.Path(full_str)))
+            except OSError:
+                continue
+            stack.extend(subdirs)
     results.sort(key=lambda item: item[0])
     return results, len(results)
 
@@ -543,11 +577,106 @@ def _scan_pack(
     return findings, file_count
 
 
+@contextlib.contextmanager
+def _managed_fork_pool(workers: int):
+    """Yield a bounded fork pool, closing/joining on normal exit and terminating/joining on BaseException."""
+    if workers < 2 or not hasattr(os, "fork"):
+        yield None
+        return
+    try:
+        pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    except (OSError, ValueError):
+        yield None
+        return
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    else:
+        pool.close()
+        pool.join()
+
+
+_DOCTOR_PACKS: list[DoctorPack] | None = None
+_DOCTOR_PREFILTERS: list[re.Pattern[str] | None] | None = None
+_DOCTOR_ITEMS: list[tuple[int, str, pathlib.Path, bool]] | None = None
+
+
+def _scan_doctor_items(
+    items: list[tuple[int, str, pathlib.Path, bool]],
+    packs: list[DoctorPack],
+    prefilters: list[re.Pattern[str] | None],
+) -> list[tuple[str, str, str, str, int, str, str, str]]:
+    out: list[tuple[str, str, str, str, int, str, str, str]] = []
+    for pack_idx, rel, full, is_prematched in items:
+        pack = packs[pack_idx]
+        try:
+            raw = full.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if pack.should_scan_raw is not None and not pack.should_scan_raw(rel, raw):
+            continue
+        prefilter = prefilters[pack_idx]
+        if prefilter is not None and not is_prematched and not prefilter.search(raw):
+            continue
+        masked = mask_c_style_comments_and_strings(raw, keep_strings=False)
+        raw_findings = pack.scan_file(rel, raw, masked)
+        if not raw_findings:
+            continue
+        raw_lines = raw.splitlines()
+        for finding in raw_findings:
+            if not is_ignored(raw_lines, finding.line, finding.rule_id):
+                snippet = finding.snippet or line_snippet(raw_lines, finding.line)
+                out.append((
+                    finding.rule_id,
+                    finding.pack,
+                    finding.severity,
+                    finding.file,
+                    finding.line,
+                    finding.message,
+                    finding.hint,
+                    snippet,
+                ))
+    return out
+
+
+def _scan_doctor_slice(bounds: tuple[int, int]) -> list[tuple[str, str, str, str, int, str, str, str]]:
+    assert _DOCTOR_ITEMS is not None and _DOCTOR_PACKS is not None and _DOCTOR_PREFILTERS is not None
+    return _scan_doctor_items(_DOCTOR_ITEMS[bounds[0]:bounds[1]], _DOCTOR_PACKS, _DOCTOR_PREFILTERS)
+
+
+def _collect_pack_for_run(
+    root: pathlib.Path,
+    pack: DoctorPack,
+    changed_only: set[str] | None,
+    *,
+    tracked_all: list[str] | None = None,
+    untracked_all: list[str] | None = None,
+    tracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+    untracked_future: concurrent.futures.Future[list[str] | None] | None = None,
+) -> tuple[list[tuple[str, pathlib.Path]], int, set[str]]:
+    prematched: set[str] = set()
+    targets, file_count = collect_pack_files(
+        root,
+        pack,
+        changed_only=changed_only,
+        tracked_all=tracked_all,
+        untracked_all=untracked_all,
+        tracked_future=tracked_future,
+        untracked_future=untracked_future,
+        prematched_out=prematched,
+    )
+    return targets, file_count, prematched
+
+
 def run_doctor(
     root: pathlib.Path,
     packs: Iterable[DoctorPack],
     changed_base: str | None = None,
 ) -> DoctorReport:
+    global _DOCTOR_PACKS, _DOCTOR_PREFILTERS, _DOCTOR_ITEMS
     t0 = time.perf_counter()
     pack_list = list(packs)
     changed_only = list_changed_files(root, changed_base) if changed_base else None
@@ -559,11 +688,11 @@ def run_doctor(
         for spec in pack.rules:
             rules_by_id[spec.id] = spec
 
+    # Phase 1: collect candidate files per pack (parallel git grep / git ls-files subprocesses).
+    collected: list[tuple[list[tuple[str, pathlib.Path]], int, set[str]]] = []
     if len(pack_list) <= 1:
         for pack in pack_list:
-            fnds, cnt = _scan_pack(root, pack, changed_only)
-            all_findings.extend(fnds)
-            total_files += cnt
+            collected.append(_collect_pack_for_run(root, pack, changed_only))
     else:
         tracked_all: list[str] | None = None
         untracked_all: list[str] | None = None
@@ -591,7 +720,7 @@ def run_doctor(
                     untracked_all = []
             futures = [
                 pool.submit(
-                    _scan_pack,
+                    _collect_pack_for_run,
                     root,
                     pack,
                     changed_only,
@@ -603,10 +732,41 @@ def run_doctor(
                 for pack in pack_list
             ]
             for fut in futures:
-                fnds, cnt = fut.result()
-                all_findings.extend(fnds)
-                total_files += cnt
+                collected.append(fut.result())
 
+    # Phase 2: scan candidate files across a COW fork pool (no GIL contention on comment masking/regexes).
+    scan_items: list[tuple[int, str, pathlib.Path, bool]] = []
+    for pack_idx, (targets, cnt, prematched) in enumerate(collected):
+        total_files += cnt
+        for rel, full in targets:
+            scan_items.append((pack_idx, rel, full, rel in prematched))
+
+    prefilters = [p.compiled_prefilter() for p in pack_list]
+    workers = min(os.cpu_count() or 1, 8)
+    raw_tuples: list[tuple[str, str, str, str, int, str, str, str]] = []
+    if (
+        len(scan_items) >= 32
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_doctor_slice", None) is _scan_doctor_slice
+    ):
+        chunk_size = max(8, (len(scan_items) + workers * 4 - 1) // (workers * 4))
+        bounds = [(i, min(i + chunk_size, len(scan_items))) for i in range(0, len(scan_items), chunk_size)]
+        prev_packs, prev_prefilters, prev_items = _DOCTOR_PACKS, _DOCTOR_PREFILTERS, _DOCTOR_ITEMS
+        _DOCTOR_PACKS, _DOCTOR_PREFILTERS, _DOCTOR_ITEMS = pack_list, prefilters, scan_items
+        try:
+            with _managed_fork_pool(workers) as pool:
+                if pool is not None:
+                    for part in pool.map(_scan_doctor_slice, bounds):
+                        raw_tuples.extend(part)
+                else:
+                    raw_tuples = _scan_doctor_items(scan_items, pack_list, prefilters)
+        finally:
+            _DOCTOR_PACKS, _DOCTOR_PREFILTERS, _DOCTOR_ITEMS = prev_packs, prev_prefilters, prev_items
+    else:
+        raw_tuples = _scan_doctor_items(scan_items, pack_list, prefilters)
+
+    all_findings = [Finding(*t) for t in raw_tuples]
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     return DoctorReport(
         score=compute_score(all_findings),

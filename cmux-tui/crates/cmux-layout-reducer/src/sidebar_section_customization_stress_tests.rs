@@ -85,9 +85,29 @@ fn percentiles(request: &Request, runs: usize) -> (u128, u128) {
     (samples[runs / 2], samples[runs * 95 / 100])
 }
 
+/// This thread's CPU time in nanoseconds. Wall time also counts the time other work holds the core: a small
+/// request fits between two such waits and a large one never does, so on a busy Mac the large sizes alone look slow.
+#[cfg(unix)]
+fn cpu_ns() -> u128 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid out-pointer; CLOCK_THREAD_CPUTIME_ID is always available on Linux and macOS.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut t) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    t.tv_sec as u128 * 1_000_000_000 + t.tv_nsec as u128
+}
+
+/// Off unix: wall time since the first call.
+#[cfg(not(unix))]
+fn cpu_ns() -> u128 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_nanos()
+}
+
 /// Constant cost per workspace, judged on each size's fastest run rather than its p50. On a shared CI
 /// runner the p50 carries the neighbours' load: app-ffi-release run 46066184657 read 6625 ns at 50x500
 /// against 1607 at 1x (4.1x, bound 4x) with no reducer change, and that red blocked the FFI release.
+/// The runs are timed in this thread's CPU time (`cpu_ns`): on a Mac so loaded that this crate's tests took
+/// 193 s instead of 6, even the fastest wall-time run at 64x5000 read 5926 ns against 955 (job 159431952463).
 /// A quadratic walk still shows in the fastest run. A size over the bound is measured again with
 /// its 1x base, up to three times, and fails only if every attempt is over.
 fn assert_constant_cost_per_workspace(requests: &[(Request, (usize, usize))], floor: u128) {
@@ -95,9 +115,9 @@ fn assert_constant_cost_per_workspace(requests: &[(Request, (usize, usize))], fl
         let runs = if workspaces > 5_000 { 20 } else { 100 };
         let fastest = (0..runs)
             .map(|_| {
-                let start = Instant::now();
+                let start = cpu_ns();
                 std::hint::black_box(respond(std::hint::black_box(request)));
-                start.elapsed().as_nanos()
+                cpu_ns() - start
             })
             .min()
             .unwrap();

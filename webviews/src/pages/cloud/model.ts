@@ -4,6 +4,7 @@
 import { format, L, type StringKey } from "./strings";
 import type { CloudDiskHealth, CloudMachine, CloudPlan, MachineEvent, MachineSize, MachineStatus } from "./ops";
 import { intl } from "../../ui/intl";
+import { sameJson } from "../../sameJson";
 
 /** The machine list layout (Debug setting `cloud.machines.layout`, README.md). */
 export type MachineLayout = "rows" | "cards";
@@ -136,91 +137,8 @@ export function settled(intent: PendingIntent, machines: CloudMachine[], revisio
  */
 export const QUICK_INTENTS = new Set<IntentKind>(["rename", "idle", "keep"]);
 
-function isOmittedObjectValue(value: unknown): boolean {
-  return value === undefined || typeof value === "function" || typeof value === "symbol";
-}
-
 // Mirrors ECMAScript SerializeJSONProperty: invokes toJSON(key) at most once, then unboxes
 // boxed Number/String/Boolean primitives.
-function normalizeJsonValue(value: unknown, key: string): unknown {
-  let current = value;
-  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
-    const toJson = (current as { toJSON?: unknown }).toJSON;
-    if (typeof toJson === "function") {
-      current = toJson.call(current, key);
-    }
-  }
-  if (current !== null && typeof current === "object") {
-    const proto = Object.getPrototypeOf(current);
-    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
-      if (current instanceof Number) return Number(current);
-      if (current instanceof String) return String(current);
-      if (current instanceof Boolean) return current.valueOf();
-    }
-  }
-  return current;
-}
-
-// Structural JSON equality matching JSON.stringify semantics for undefined/function/symbol
-// omission, NaN/Infinity -> null, array slots, boxed primitives, and single-step toJSON(key)
-// without allocating serialized strings.
-function sameJsonValue(a: unknown, b: unknown, key = ""): boolean {
-  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key));
-}
-
-function sameNormalizedJsonValue(a: unknown, b: unknown): boolean {
-  if (typeof a === "bigint" || typeof b === "bigint") {
-    throw new TypeError("Do not know how to serialize a BigInt");
-  }
-  if (a === b) return true;
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
-    const aNullish =
-      a === null ||
-      a === undefined ||
-      typeof a === "function" ||
-      typeof a === "symbol" ||
-      (typeof a === "number" && !Number.isFinite(a));
-    const bNullish =
-      b === null ||
-      b === undefined ||
-      typeof b === "function" ||
-      typeof b === "symbol" ||
-      (typeof b === "number" && !Number.isFinite(b));
-    return aNullish && bNullish;
-  }
-  const aArr = Array.isArray(a);
-  if (aArr !== Array.isArray(b)) return false;
-  if (aArr) {
-    const left = a as readonly unknown[];
-    const right = b as readonly unknown[];
-    if (left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i += 1) {
-      if (!sameJsonValue(left[i], right[i], String(i))) return false;
-    }
-    return true;
-  }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  let leftDefined = 0;
-  for (const key in left) {
-    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
-    const lv = normalizeJsonValue(left[key], key);
-    if (isOmittedObjectValue(lv)) continue;
-    leftDefined += 1;
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
-    const rv = normalizeJsonValue(right[key], key);
-    if (isOmittedObjectValue(rv) || !sameNormalizedJsonValue(lv, rv)) return false;
-  }
-  let rightDefined = 0;
-  for (const key in right) {
-    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
-    if (!isOmittedObjectValue(normalizeJsonValue(right[key], key))) {
-      rightDefined += 1;
-    }
-  }
-  return leftDefined === rightDefined;
-}
-
 /** A full list's machines, each unchanged one kept as the object already shown (one pass per list). */
 export function keptMachines(previous: readonly CloudMachine[], next: CloudMachine[]): CloudMachine[] {
   if (previous.length === 0) return next;
@@ -231,7 +149,7 @@ export function keptMachines(previous: readonly CloudMachine[], next: CloudMachi
   }
   return next.map((machine) => {
     const old = byId.get(machine.id);
-    return old && sameJsonValue(old, machine) ? old : machine;
+    return old && sameJson(old, machine) ? old : machine;
   });
 }
 

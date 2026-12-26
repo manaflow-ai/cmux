@@ -113,7 +113,10 @@ exec python3 -I -B - "$root" "$scripts_dir/check-main-actor-work.py" "$scripts_d
     "$scripts_dir/caller_isolation.py" "$scripts_dir/caller-isolated-blocking-pending.json" <<'PY'
 import importlib.util
 import json
+import atexit
 import multiprocessing
+import signal
+import subprocess
 import os
 import re
 import sys
@@ -656,36 +659,92 @@ def _conc_pass1_chunk(paths):
     return generic_items, actor_names_found
 
 
+ASYNC_BINDING = re.compile(r"\bawait\b.*\.withValue\s*\(")
+SUITE_DECL = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|internal|package|fileprivate|private|final)\s+)*(struct|final class|class|enum)\s+\w+ModelCheckTests\b")
+shared_root = os.path.normpath(os.path.join(root, "..", "..", "Shared"))
+tests = os.path.join(root, "Tests")
+
+
+def _scan_shared_root_task(s_root):
+    out = []
+    if ONLY == "synchronization" or not os.path.isdir(s_root):
+        return out
+    s_parent = os.path.dirname(s_root)
+    for dirpath, _, files in os.walk(s_root):
+        if os.sep + "Sources" + os.sep not in dirpath + os.sep:
+            continue
+        for filename in sorted(files):
+            if not filename.endswith(".swift"):
+                continue
+            path = os.path.join(dirpath, filename)
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            if b".withValue" not in raw:
+                continue
+            text = raw.decode("utf-8")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            lines = text.split("\n")
+            for index, line in enumerate(lines):
+                if (COMMENT_ONLY.match(line) or not TASK_LOCAL_BINDING.search(line) or ASYNC_BINDING.search(line)
+                        or allowed(lines, index)):
+                    continue
+                out.append((
+                    f"concurrency: {os.path.relpath(path, s_parent)}:{index + 1}: task local bound with "
+                    "withValue in a shared package (where no task is current the runtime frees a marker with free() "
+                    "that its task allocator made, cx-bpcj); bind it inside a task and say so with // concurrency-allow:",
+                    f"    {line.strip()}",
+                ))
+    return out
+
+
+def _scan_model_check_tests_task(t_root):
+    out = []
+    if ONLY or not os.path.isdir(t_root):
+        return out
+    for dirpath, _, files in os.walk(t_root):
+        for filename in sorted(files):
+            if not filename.endswith("ModelCheckTests.swift"):
+                continue
+            path = os.path.join(dirpath, filename)
+            with open(path, encoding="utf-8") as handle:
+                lines = handle.read().split("\n")
+            for index, line in enumerate(lines):
+                if SUITE_DECL.match(line) and not re.search(r"\bnonisolated\b", line):
+                    out.append((
+                        f"concurrency: {os.path.relpath(path, root)}:{index + 1}: model check suite on the main actor "
+                        "(declare it `@Suite(.serialized) nonisolated struct`)",
+                        f"    {line.strip()}",
+                    ))
+    return out
+
+
+def _run_closure_mutex_task(script_dir, c_roots):
+    _spec = importlib.util.spec_from_file_location(
+        "check_closure_mutex", os.path.join(script_dir, "check-closure-mutex.py"))
+    mod = importlib.util.module_from_spec(_spec)
+    sys.modules[_spec.name] = mod
+    _spec.loader.exec_module(mod)
+    return list(mod.check(c_roots))
+
+
+def _run_per_call_temp_files_task(script_dir, t_roots):
+    _spec = importlib.util.spec_from_file_location(
+        "check_per_call_temp_files", os.path.join(script_dir, "check-per-call-temp-files.py"))
+    mod = importlib.util.module_from_spec(_spec)
+    sys.modules[_spec.name] = mod
+    _spec.loader.exec_module(mod)
+    return list(mod.check(t_roots))
+
+
 generic_declared = {}
 actors = set()
-_workers = min(os.cpu_count() or 1, 8)
-_can_fork = (
-    len(walk_paths) >= 256
-    and _workers >= 2
-    and threading.active_count() == 1
-    and getattr(sys.modules.get(__name__), "_conc_pass1_chunk", None) is _conc_pass1_chunk
-)
-if _want_generic or _want_actors:
-    sorted_paths = sorted(walk_paths)
-    if _can_fork:
-        _chunk_size = max(64, (len(sorted_paths) + _workers * 4 - 1) // (_workers * 4))
-        _chunks = [sorted_paths[i:i + _chunk_size] for i in range(0, len(sorted_paths), _chunk_size)]
-        try:
-            _ctx = multiprocessing.get_context("fork")
-            with _ctx.Pool(processes=_workers) as _pool:
-                _p1_parts = _pool.map(_conc_pass1_chunk, _chunks)
-                _pool.close()
-                _pool.join()
-        except (OSError, ValueError):
-            _can_fork = False
-            _p1_parts = [_conc_pass1_chunk(sorted_paths)]
-    else:
-        _p1_parts = [_conc_pass1_chunk(sorted_paths)]
-    for _gen_items, _act_set in _p1_parts:
-        for _site, _decls in _gen_items:
-            for _name, _numbers in _decls.items():
-                generic_declared.setdefault(_name, []).extend(f"{_site}:{_n}" for _n in _numbers)
-        actors.update(_act_set)
+
+
+def _conc_pass2_chunk_with_state(args):
+    global generic_declared, actors
+    paths, generic_declared, actors = args
+    return _conc_pass2_chunk(paths)
 
 
 def _conc_pass2_chunk(paths):
@@ -903,103 +962,148 @@ def _conc_pass2_chunk(paths):
     return out_lines, chunk_failures, chunk_caller_counts
 
 
-caller_counts = {}
-if _can_fork and getattr(sys.modules.get(__name__), "_conc_pass2_chunk", None) is _conc_pass2_chunk:
-    _chunk_size = max(64, (len(walk_paths) + _workers * 4 - 1) // (_workers * 4))
-    _chunks = [walk_paths[i:i + _chunk_size] for i in range(0, len(walk_paths), _chunk_size)]
-    try:
-        _ctx = multiprocessing.get_context("fork")
-        with _ctx.Pool(processes=_workers) as _pool:
-            _p2_parts = _pool.map(_conc_pass2_chunk, _chunks)
-            _pool.close()
-            _pool.join()
-    except (OSError, ValueError):
-        _p2_parts = [_conc_pass2_chunk(walk_paths)]
-else:
-    _p2_parts = [_conc_pass2_chunk(walk_paths)]
+_workers = min(os.cpu_count() or 1, 8)
+_can_fork = (
+    len(walk_paths) >= 256
+    and _workers >= 2
+    and threading.active_count() == 1
+    and hasattr(os, "fork")
+    and getattr(sys.modules.get(__name__), "_conc_pass1_chunk", None) is _conc_pass1_chunk
+    and getattr(sys.modules.get(__name__), "_conc_pass2_chunk", None) is _conc_pass2_chunk
+)
+_script_dir = os.path.dirname(sys.argv[2])
+_closure_roots = [root] + ([shared_root] if os.path.isdir(shared_root) else [])
 
+_SUB_CHECK_HELPER = (
+    "import importlib.util, json, sys; "
+    "spec = importlib.util.spec_from_file_location(sys.argv[1], sys.argv[2]); "
+    "mod = importlib.util.module_from_spec(spec); sys.modules[spec.name] = mod; "
+    "spec.loader.exec_module(mod); print(json.dumps(list(mod.check(sys.argv[3:]))))"
+)
+_sub_procs = []
+
+
+def _spawn_sub_check(mod_name, script_name, roots):
+    proc = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", _SUB_CHECK_HELPER, mod_name, os.path.join(_script_dir, script_name), *roots],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    _sub_procs.append(proc)
+    return proc
+
+
+def _collect_sub_check(proc, fallback_fn, *fallback_args):
+    out, _ = proc.communicate()
+    if proc.returncode == 0:
+        return json.loads(out)
+    return fallback_fn(*fallback_args)
+
+
+def _cleanup_sub_procs():
+    for proc in _sub_procs:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+    for proc in _sub_procs:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+
+
+atexit.register(_cleanup_sub_procs)
+
+_pool = None
+if _can_fork:
+    try:
+        _pool = multiprocessing.get_context("fork").Pool(processes=_workers)
+    except (OSError, ValueError):
+        _pool = None
+
+try:
+    if _pool is not None:
+        # Overlap check-closure-mutex and check-per-call-temp-files as non-daemonic subprocesses
+        # (both use internal fork Pools), and overlap shared_root / ModelCheckTests inside _pool.
+        _proc_closure = _spawn_sub_check("check_closure_mutex", "check-closure-mutex.py", _closure_roots) if ONLY != "synchronization" else None
+        _proc_temp = _spawn_sub_check("check_per_call_temp_files", "check-per-call-temp-files.py", [root]) if ONLY != "synchronization" else None
+        _fut_shared = _pool.apply_async(_scan_shared_root_task, (shared_root,)) if ONLY != "synchronization" else None
+        _fut_tests = _pool.apply_async(_scan_model_check_tests_task, (tests,)) if not ONLY else None
+
+        if _want_generic or _want_actors:
+            _sorted_paths = sorted(walk_paths)
+            _p1_chunk = max(64, (len(_sorted_paths) + _workers * 4 - 1) // (_workers * 4))
+            _p1_chunks = [_sorted_paths[i:i + _p1_chunk] for i in range(0, len(_sorted_paths), _p1_chunk)]
+            _p1_parts = _pool.map(_conc_pass1_chunk, _p1_chunks)
+            for _gen_items, _act_set in _p1_parts:
+                for _site, _decls in _gen_items:
+                    for _name, _numbers in _decls.items():
+                        generic_declared.setdefault(_name, []).extend(f"{_site}:{_n}" for _n in _numbers)
+                actors.update(_act_set)
+
+        _p2_chunk = max(64, (len(walk_paths) + _workers * 4 - 1) // (_workers * 4))
+        _p2_chunks = [(walk_paths[i:i + _p2_chunk], generic_declared, actors) for i in range(0, len(walk_paths), _p2_chunk)]
+        _p2_parts = _pool.map(_conc_pass2_chunk_with_state, _p2_chunks)
+
+        _shared_hits = _fut_shared.get() if _fut_shared is not None else []
+        _tests_hits = _fut_tests.get() if _fut_tests is not None else []
+        _closure_hits = _collect_sub_check(_proc_closure, _run_closure_mutex_task, _script_dir, _closure_roots) if _proc_closure is not None else []
+        _temp_hits = _collect_sub_check(_proc_temp, _run_per_call_temp_files_task, _script_dir, [root]) if _proc_temp is not None else []
+    else:
+        if _want_generic or _want_actors:
+            for _gen_items, _act_set in [_conc_pass1_chunk(sorted(walk_paths))]:
+                for _site, _decls in _gen_items:
+                    for _name, _numbers in _decls.items():
+                        generic_declared.setdefault(_name, []).extend(f"{_site}:{_n}" for _n in _numbers)
+                actors.update(_act_set)
+        _p2_parts = [_conc_pass2_chunk(walk_paths)]
+        _shared_hits = _scan_shared_root_task(shared_root)
+        _tests_hits = _scan_model_check_tests_task(tests)
+        _closure_hits = _run_closure_mutex_task(_script_dir, _closure_roots) if ONLY != "synchronization" else []
+        _temp_hits = _run_per_call_temp_files_task(_script_dir, [root]) if ONLY != "synchronization" else []
+finally:
+    if _pool is not None:
+        _pool.close()
+        _pool.join()
+
+caller_counts = {}
 for _out_lines, _cf, _cc in _p2_parts:
     for _line in _out_lines:
         print(_line)
     failures += _cf
     caller_counts.update(_cc)
 
-# Shared packages linked into the app run on the same main thread from AppKit callbacks
-# (Home's vendored MessagesLab draws there with no task): a task local bound there sits in the
-# thread's fallback storage, the cx-bpcj / cx-t7hu trap (CMUXTERM-MACOS-44XN, macOS 15.8.1, Cmd-1
-# leaving Home). A binding there needs a reviewed `// concurrency-allow:` saying why it runs inside
-# a task or off the main thread.
-ASYNC_BINDING = re.compile(r"\bawait\b.*\.withValue\s*\(")
-shared_root = os.path.normpath(os.path.join(root, "..", "..", "Shared"))
-for dirpath, _, files in (os.walk(shared_root) if ONLY != "synchronization" and os.path.isdir(shared_root) else []):
-    if os.sep + "Sources" + os.sep not in dirpath + os.sep:
-        continue
-    for filename in sorted(files):
-        if not filename.endswith(".swift"):
-            continue
-        path = os.path.join(dirpath, filename)
-        with open(path, "rb") as handle:
-            raw = handle.read()
-        if b".withValue" not in raw:
-            continue
-        text = raw.decode("utf-8")
-        if "\r" in text:
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-        lines = text.split("\n")
-        for index, line in enumerate(lines):
-            # `await $local.withValue(...)` is the async overload: it always binds inside a task.
-            if (COMMENT_ONLY.match(line) or not TASK_LOCAL_BINDING.search(line) or ASYNC_BINDING.search(line)
-                    or allowed(lines, index)):
-                continue
-            print(f"concurrency: {os.path.relpath(path, os.path.dirname(shared_root))}:{index + 1}: task local bound with "
-                  "withValue in a shared package (where no task is current the runtime frees a marker with free() "
-                  "that its task allocator made, cx-bpcj); bind it inside a task and say so with // concurrency-allow:")
-            print(f"    {line.strip()}")
-            failures += 1
+for _msg, _src in _shared_hits:
+    print(_msg)
+    print(_src)
+    failures += 1
 
-# Model checks run off the main actor (see the header).
-SUITE_DECL = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|internal|package|fileprivate|private|final)\s+)*(struct|final class|class|enum)\s+\w+ModelCheckTests\b")
-tests = os.path.join(root, "Tests")
-for dirpath, _, files in ([] if ONLY else os.walk(tests)):
-    for filename in sorted(files):
-        if not filename.endswith("ModelCheckTests.swift"):
-            continue
-        path = os.path.join(dirpath, filename)
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.read().split("\n")
-        for index, line in enumerate(lines):
-            if SUITE_DECL.match(line) and not re.search(r"\bnonisolated\b", line):
-                print(f"concurrency: {os.path.relpath(path, root)}:{index + 1}: model check suite on the main actor "
-                      "(declare it `@Suite(.serialized) nonisolated struct`)")
-                print(f"    {line.strip()}")
-                failures += 1
+for _msg, _src in _tests_hits:
+    print(_msg)
+    print(_src)
+    failures += 1
 
-# Closure-holding locks (#40144, a crash class: CHECK_CONCURRENCY_ONLY=crash-class runs it too): `withLock` on a lock
-# whose value is a closure, an optional one or a tuple holding one wraps the stored closure in two more thunks per
-# call, until calling it overflows the stack. check-closure-mutex.py is the one detector; it scans this package's
-# Sources and the shared packages'.
-if ONLY != "synchronization":
-    _spec = importlib.util.spec_from_file_location(
-        "check_closure_mutex", os.path.join(os.path.dirname(sys.argv[2]), "check-closure-mutex.py"))
-    check_closure_mutex = importlib.util.module_from_spec(_spec)
-    sys.modules[_spec.name] = check_closure_mutex
-    _spec.loader.exec_module(check_closure_mutex)
-    closure_roots = [root] + ([shared_root] if os.path.isdir(shared_root) else [])
-    for finding in check_closure_mutex.check(closure_roots):
-        print(f"concurrency: {finding}")
-        failures += 1
+for finding in _closure_hits:
+    print(f"concurrency: {finding}")
+    failures += 1
 
-# A temp file per call or per child (fseventsd, 2026-11-30): every one is a new path fseventsd records, and the app's
-# per-child `mkstemp` output files reached 400+ a minute. check-per-call-temp-files.py is the one detector.
-if ONLY != "synchronization":
-    _spec = importlib.util.spec_from_file_location(
-        "check_per_call_temp_files", os.path.join(os.path.dirname(sys.argv[2]), "check-per-call-temp-files.py"))
-    check_per_call_temp_files = importlib.util.module_from_spec(_spec)
-    sys.modules[_spec.name] = check_per_call_temp_files
-    _spec.loader.exec_module(check_per_call_temp_files)
-    for finding in check_per_call_temp_files.check([root]):
-        print(f"concurrency: {finding}")
-        failures += 1
+for finding in _temp_hits:
+    print(f"concurrency: {finding}")
+    failures += 1
 
 # A pending file with fewer hits than its count (fixed, maybe by another PR) is a note, never a failure:
 # lower its count, or drop it at zero, in caller-isolated-blocking-pending.json.

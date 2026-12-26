@@ -35,6 +35,29 @@ const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
 pub(super) trait StopSignal: Send + Sync {
     fn requested(&self) -> bool;
+
+    /// Blocks up to `duration`, returning `false` as soon as stop is requested
+    /// or `true` if `duration` elapsed without stop.
+    fn wait_until_elapsed(&self, duration: Duration) -> bool {
+        let deadline = Instant::now().checked_add(duration).unwrap_or_else(Instant::now);
+        while !self.requested() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return true;
+            }
+            thread::sleep(remaining.min(Duration::from_millis(100)));
+        }
+        false
+    }
+
+    /// Optional event-driven wake registration invoked when stop is requested.
+    /// Returning `Some` lets `MachineAgent::run` park in `events_rx.recv()` at 0 Hz.
+    fn attach_wake(
+        &self,
+        _wake: Box<dyn Fn() + Send + Sync>,
+    ) -> Option<super::stop_wake::StopWakeGuard> {
+        None
+    }
 }
 
 pub(super) trait WaitStrategy: Send + Sync {
@@ -97,15 +120,7 @@ pub(super) struct SystemWait;
 
 impl WaitStrategy for SystemWait {
     fn wait(&self, duration: Duration, stop: &dyn StopSignal) -> bool {
-        let deadline = Instant::now() + duration;
-        while !stop.requested() {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return true;
-            }
-            thread::sleep(remaining.min(Duration::from_millis(100)));
-        }
-        false
+        stop.wait_until_elapsed(duration)
     }
 
     fn jitter(&self, upper_bound: Duration) -> Duration {
@@ -158,6 +173,10 @@ impl MachineAgent {
         self.local.verify_protocol()?;
         let local_opens = spawn_local_connectors(Arc::clone(&self.local))?;
         let (events_tx, events_rx) = mpsc::sync_channel(EVENT_QUEUE_CAPACITY);
+        let shutdown_tx = events_tx.clone();
+        let stop_guard = self.stop.attach_wake(Box::new(move || {
+            let _ = shutdown_tx.try_send(CoordinatorEvent::Shutdown);
+        }));
         let recent_opens = Arc::new(Mutex::new(RecentOpenIds::default()));
         let mut recent_migrations = VecDeque::new();
         let mut workers = HashMap::<u64, WorkerHandle>::new();
@@ -201,7 +220,13 @@ impl MachineAgent {
                 }
             }
 
-            match events_rx.recv_timeout(Duration::from_millis(100)) {
+            let next_event = if stop_guard.is_some() {
+                events_rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                events_rx.recv_timeout(Duration::from_millis(100))
+            };
+            match next_event {
+                Ok(CoordinatorEvent::Shutdown) => break,
                 Ok(CoordinatorEvent::MigrationRequested { worker_id, generation, request }) => {
                     let replayed = recent_migrations.iter().any(|seen: &SeenMigration| {
                         seen.generation == request.generation || seen.token == request.token
@@ -632,6 +657,7 @@ impl WriteDeadline {
 }
 
 enum CoordinatorEvent {
+    Shutdown,
     MigrationRequested { worker_id: u64, generation: u64, request: ReconnectGeneration },
     Closed { worker_id: u64, stable: bool },
 }

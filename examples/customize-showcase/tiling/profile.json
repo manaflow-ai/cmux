@@ -1,6 +1,6 @@
 {
   "name": "tiling",
-  "description": "A scrolling tiling window manager: new terminals and browsers split into their own panes, side by side panes scroll sideways instead of shrinking, columns keep no extra rows, focus follows the mouse, links open in a new column, and a thin rail sidebar (point at it) with numbered workspaces and a status bar at the bottom.",
+  "description": "Panes tile and scroll sideways.",
   "settings": {
     "layout.mainPane": "off",
     "layout.newPanePlacement": "split",

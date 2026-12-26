@@ -1,6 +1,7 @@
 public import CmuxHomeRender
 public import Foundation
 public import Observation
+import CmuxNextCompat
 
 /// Each Home chat's own bubble colours (Chat Colors…, `cmux chat colors`), kept on this Mac in
 /// the app's defaults (`cmux.home.chatColors`, JSON by conversation id). A chat with none
@@ -17,7 +18,7 @@ public final class HomeChatColorStore {
     /// - Parameter defaults: where the colours are kept (the app's defaults; a suite in tests).
     public init(defaults: UserDefaults) {
         self.defaults = defaults
-        chats = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: HomeBubbleColors].self, from: $0) } ?? [:]
+        chats = defaults.data(forKey: Self.key).flatMap { try? JSONCoders.decode([String: HomeBubbleColors].self, from: $0) } ?? [:]
     }
 
     /// `conversation`'s own colours (empty when it has none).
@@ -29,8 +30,8 @@ public final class HomeChatColorStore {
     ///   - conversation: the conversation id.
     public func set(_ colors: HomeBubbleColors, for conversation: String) {
         guard self.colors(for: conversation) != colors else { return }
-        if colors.isEmpty { chats[conversation] = nil } else { chats[conversation] = colors }
-        if let data = try? JSONEncoder().encode(chats) { defaults.set(data, forKey: Self.key) }
+        if colors.isEmpty { if chats[conversation] != nil { chats[conversation] = nil } } else { chats[conversation] = colors }
+        if let data = try? JSONCoders.encode(chats) { defaults.set(data, forKey: Self.key) }
     }
 
     /// Applies `home.chatColors` arguments (`cmux chat colors`, MCP) to `conversation`: each role

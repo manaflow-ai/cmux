@@ -46,6 +46,10 @@ export type IndexChange<T> = {
   changedIds: ReadonlySet<string>;
 };
 
+const EMPTY_IDS: ReadonlySet<string> = new Set();
+const EMPTY_ENTRIES: readonly never[] = [];
+let nextStructureVersion = 1;
+
 type Snapshot<T> = {
   entries: Entry<T>[];
   groups: Map<string, Entry<T>[]>;
@@ -53,6 +57,8 @@ type Snapshot<T> = {
   children: Map<string, Set<string>>;
   /** Each id's entry, when the scheme's ids are unique (GitHub's are). */
   byId: Map<string, Entry<T>>;
+  /** Monotonic version incremented when entries are added, removed, or rebuilt (not on pos-only shifts). */
+  structureVersion: number;
 };
 
 /** The first index of `entries` (sorted by pos) at or after `pos`. */
@@ -92,13 +98,18 @@ export class BlockIndex<T> {
     return this.of(doc).byId.get(id);
   }
 
+  /** Monotonic version incremented only when indexed entries are added, removed, or rebuilt. */
+  structureVersion(doc: ProseNode): number {
+    return this.of(doc).structureVersion;
+  }
+
   /**
    * Carries the index of `before` to `after`, an edit of it, reading only the blocks the edit
    * changed. Null when `before` had no index (or `after` had one already): `after`'s is built whole,
    * and any entry may have changed.
    */
   step(before: ProseNode, after: ProseNode): IndexChange<T> | null {
-    if (before === after) return { regrouped: [], changedIds: new Set() };
+    if (before === after) return { regrouped: EMPTY_ENTRIES, changedIds: EMPTY_IDS };
     const snapshot = this.perDoc.get(before);
     if (!snapshot || this.perDoc.has(after)) {
       this.of(after);
@@ -108,13 +119,16 @@ export class BlockIndex<T> {
     this.perDoc.delete(before);
     this.perDoc.set(after, snapshot);
     const span = changedSpan(before, after);
-    if (!span) return { regrouped: [], changedIds: new Set() };
+    if (!span) return { regrouped: EMPTY_ENTRIES, changedIds: EMPTY_IDS };
     const { entries } = snapshot;
     const low = firstAt(entries, span.before.from);
     const high = firstAt(entries, span.before.to);
     const delta = span.after.to - span.before.to;
     for (let index = high; index < entries.length; index++) entries[index]!.pos += delta;
     const added = this.read(after, span.after.from, span.after.to);
+    // Fast path: editing a non-indexed block (e.g. prose or table cell) shifts positions only.
+    if (low === high && added.length === 0) return { regrouped: EMPTY_ENTRIES, changedIds: EMPTY_IDS };
+    snapshot.structureVersion = nextStructureVersion++;
     const removed = entries.slice(low, high);
     // A spread of a whole document's entries (a reload) would overflow the call stack.
     if (added.length < 10_000) entries.splice(low, high - low, ...added);
@@ -139,6 +153,7 @@ export class BlockIndex<T> {
         groups: new Map(),
         children: new Map(),
         byId: new Map(),
+        structureVersion: nextStructureVersion++,
       };
       for (const entry of snapshot.entries) {
         const group = snapshot.groups.get(entry.key);

@@ -171,3 +171,17 @@ fn two_open_changes_claiming_one_number_collide() {
     // The same claim in both (one rebased on the other's numbering) is no collision.
     assert!(collisions(Some(&old), &a, &a.clone(), "x").is_empty());
 }
+
+#[test]
+fn a_stale_manifest_names_each_entry_that_differs() {
+    let old = "{\n  \"a\",\n  \"b\"\n}";
+    assert_eq!(
+        stale_lines("p", old, "{\n  \"a\",\n  \"b\",\n  \"c\"\n}"),
+        ["red: spec/wire/p.json: +\"c\""]
+    );
+    assert_eq!(stale_lines("p", old, "{\n  \"a\"\n}"), ["red: spec/wire/p.json: -\"b\""]);
+    assert_eq!(
+        stale_lines("p", old, "{\n  \"b\",\n  \"a\"\n}"),
+        ["red: spec/wire/p.json: the entries moved"]
+    );
+}

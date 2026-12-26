@@ -857,24 +857,26 @@ impl Hub {
         });
         let mut settled = Some(last.clone());
         if last.get("status").and_then(Value::as_str) == Some("failed") {
-            let indexed = last
-                .get("turnId")
-                .and_then(Value::as_str)
-                .map(|turn_id| self.prompt_dedupe_stored_turn_result(session, turn_id));
-            settled = match indexed {
-                Some(Some(stored)) => stored,
-                Some(None) => None,
-                None => {
-                    let mut stored = None;
-                    let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
-                        if record.msg.get("turnId") == last.get("turnId") {
-                            stored = Some(record.msg);
-                        }
-                        true
-                    });
-                    stored
-                }
-            };
+            let turn_id = last.get("turnId").and_then(Value::as_str);
+            settled =
+                match turn_id.and_then(|id| self.prompt_dedupe_stored_turn_result(session, id)) {
+                    Some(stored) => stored,
+                    None => {
+                        let mut stored = None;
+                        let _ = self.store.scan_kinds_keyed(
+                            &session.id,
+                            &["turn_result"],
+                            &mut |h| h.unread || turn_id.is_none() || h.turn_id == turn_id,
+                            &mut |record| {
+                                if record.msg.get("turnId") == last.get("turnId") {
+                                    stored = Some(record.msg);
+                                }
+                                true
+                            },
+                        );
+                        stored
+                    }
+                };
         }
         Some((Ok(result), settled))
     }

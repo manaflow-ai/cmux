@@ -283,6 +283,28 @@ export const ViewContext = createContext<TranscriptView>("normal");
 /** Whether the shown chat keeps thoughts visible in Normal mode (Gemini / Antigravity sessions). */
 export const KeepThoughtsContext = createContext<boolean>(false);
 
+const KEEP_THOUGHTS_LIMIT = 256;
+const keptThoughtsBySession = new Map<string, boolean>();
+
+/// Records whether `sessionId` keeps thoughts visible in Normal mode (Gemini / Antigravity) so
+/// DOM-free height estimates (`model.ts` `foldedRunSteps`) open thought-holding runs and groups on
+/// frame 1, matching `ToolRun.tsx` and `ToolGroupRow.tsx`.
+export function setSessionKeepThoughts(sessionId: string | undefined, keep: boolean): void {
+  const key = sessionId || DEFAULT_SESSION;
+  if (keptThoughtsBySession.get(key) === keep) return;
+  keptThoughtsBySession.delete(key);
+  keptThoughtsBySession.set(key, keep);
+  if (keptThoughtsBySession.size > KEEP_THOUGHTS_LIMIT) {
+    const oldest = keptThoughtsBySession.keys().next().value;
+    if (oldest !== undefined) keptThoughtsBySession.delete(oldest);
+  }
+}
+
+/// Whether `sessionId` keeps thoughts visible in Normal mode (`setSessionKeepThoughts`).
+export function sessionKeepThoughts(sessionId: string | undefined): boolean {
+  return keptThoughtsBySession.get(sessionId || DEFAULT_SESSION) === true;
+}
+
 /// The chat a transcript's disclosure id belongs to, whose view the chat menu sets: a subagent's
 /// transcript (`<chat>:subagent:<id>`) and a replay (`replay:<chat>`) follow their chat's view.
 export function viewChat(sessionId: string | undefined): string | undefined {
@@ -631,7 +653,11 @@ export function resetTranscriptDisclosure(sessionId?: string): void {
   if (sessionId) {
     // With the views' own toggles (`session#view`).
     for (const id of load().keys()) if (id === sessionId || id.startsWith(`${sessionId}#`)) load().delete(id);
-  } else choices = new Map();
+    keptThoughtsBySession.delete(sessionId);
+  } else {
+    choices = new Map();
+    keptThoughtsBySession.clear();
+  }
   try {
     if (sessionId) globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
     else globalThis.localStorage?.removeItem(STORAGE_KEY);

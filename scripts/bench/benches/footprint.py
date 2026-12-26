@@ -43,6 +43,57 @@ PHASES = {"budget-memory-home": "home", "budget-memory-total": "tabs-hidden"}
 SIZE = re.compile(r"^([0-9.]+)([KMGT]?)B?$")
 UNIT_BYTES = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}
 MB = 1024 * 1024
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+try:
+    _PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024
+except (AttributeError, OSError, ValueError):
+    _PAGE_KIB = 4
+
+
+def _linux_ps_table(proc: str = "/proc") -> list[dict[str, Any]] | None:
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows: list[dict[str, Any]] = []
+    page_kib = _PAGE_KIB
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(1024)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 22:
+                continue
+            try:
+                ppid = int(parts[1])
+                rss_kb = int(parts[21]) * page_kib
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows.append({"pid": int(name), "ppid": ppid, "rss_kb": rss_kb, "command": cmd})
+    return rows
 
 
 # --- classification ---------------------------------------------------------------------------------
@@ -164,8 +215,12 @@ def _procs():
 
 
 def probe(app: str, use_vmmap: bool) -> dict[str, Any]:
-    ps = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,command="], text=True, capture_output=True, check=True)
-    table = parse_ps(ps.stdout)
+    table = None
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        table = _linux_ps_table()
+    if table is None:
+        ps = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,rss=,command="], text=True, capture_output=True, check=True, timeout=10)
+        table = parse_ps(ps.stdout)
     main, pids = select(table, app)
     if main is None:
         raise BenchError(f"footprint: {app} is not running (nothing is launched here; start it yourself)")

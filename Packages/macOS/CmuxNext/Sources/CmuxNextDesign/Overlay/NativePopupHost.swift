@@ -24,9 +24,9 @@ public final class NativePopupHost {
     /// A click outside the popup that leaves it open (the page that owns a menu, the control
     /// that toggles the popup).
     public var keepsOpen: (NSEvent) -> Bool = { _ in false }
-    /// The popup closed by a dismiss rule; ``hide()`` does not call it.
     public var onDismiss: (() -> Void)?
-    private(set) var dismissalReason = "outside"
+    public private(set) var dismissReason: NativePopupDismissReason = .outsideClick
+    var dismissalReason: String { dismissReason.legacyLabel }
     /// A nested popup temporarily owns the keys; ancestor panels remain open.
     var keepsOpenOnKeyLoss: () -> Bool = { false }
     /// Nested declarative panels observe their owning window, not ancestor popup layout.
@@ -89,7 +89,7 @@ public final class NativePopupHost {
             // task-owner: one deferred dismiss check after the press, on the main actor; it checks the generation itself
             Task { @MainActor [weak self] in
                 guard let self, self.generation == showing, self.isShown, !self.hasOpenChild, !self.panel.isKeyWindow else { return }
-                self.dismiss()
+                self.dismiss(.lostKeys)
             }
             return
         }
@@ -101,7 +101,7 @@ public final class NativePopupHost {
             keyed.makeKey()
             return
         }
-        dismiss()
+        dismiss(.lostKeys)
     }
 
     /// The popup is on screen and not closing.
@@ -260,7 +260,7 @@ public final class NativePopupHost {
     }
 
     /// Closes the popup (fading toward its anchor) without calling ``onDismiss``.
-    public func hide() {
+    public func hide(restoreParentKey: Bool = true) {
         unwatch()
         guard panel.isVisible, !isClosing else {
             if closesPanelWhenHidden, !isClosing { closePanelNow() }
@@ -272,8 +272,8 @@ public final class NativePopupHost {
         let closing = generation
         let panel = panel
         let closesPanel = closesPanelWhenHidden
-        // A closing popup gives the keys back at once: typing during the fade goes to the window.
-        if panel.isKeyWindow {
+        // Give keys back on explicit/Escape closes; outside clicks and key-loss moves keep their own target.
+        if restoreParentKey, panel.isKeyWindow {
             panel.makeFirstResponder(nil)
             if let parent = panel.parent, parent.isVisible { parent.makeKey() }
         }
@@ -301,11 +301,11 @@ public final class NativePopupHost {
         panel.close()
     }
 
-    /// Closes the popup by a dismiss rule: ``hide()``, then ``onDismiss``.
-    public func dismiss(reason: String = "outside") {
+    /// Closes the popup by a dismiss rule: ``hide(restoreParentKey:)``, then ``onDismiss``.
+    public func dismiss(_ reason: NativePopupDismissReason = .outsideClick) {
         guard isShown else { return unwatch() }
-        dismissalReason = reason
-        hide()
+        dismissReason = reason
+        hide(restoreParentKey: reason.restoresPriorFocus)
         onDismiss?()
     }
 
@@ -319,7 +319,7 @@ public final class NativePopupHost {
         ]
         observers = names.map { name, object in
             center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.dismiss() }
+                Task { @MainActor in self?.dismiss(.window) }
             }
         }
         // A menu opened from inside the popup, noted as AppKit posts it (MenuTracking delivers at
@@ -337,7 +337,7 @@ public final class NativePopupHost {
             if self.shadowBandRouter.takeCardClickFromBelow(event) { return nil }
             let effective = event.retargetedPastPopupShadowBand() ?? event
             guard !self.containsCardClick(effective), !self.hasOpenChild, !self.keepsOpen(effective) else { return event }
-            self.dismiss()
+            self.dismiss(.outsideClick)
             return event
         }
         // Escape in the popup closes it (a text field in it would otherwise take it as cancel);
@@ -347,7 +347,7 @@ public final class NativePopupHost {
             // The input method owns Escape while cancelling marked text. Closing the popup
             // here would discard the composition before the editor sees the key.
             if let editor = self.panel.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
-            self.dismiss(reason: "escape")
+            self.dismiss(.escape)
             return nil
         }
         monitors = [clicks, escape].compactMap { $0 }

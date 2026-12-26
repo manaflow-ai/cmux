@@ -309,8 +309,35 @@ class Gate:
             pass
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_process_args(pid: int, proc: str = "/proc") -> tuple[int, str]:
+    try:
+        with open(f"{proc}/{pid}/stat", "rb") as fh:
+            stat_raw = fh.read()
+    except OSError:
+        return 0, ""
+    rparen = stat_raw.rfind(b")")
+    if rparen < 0:
+        return 0, ""
+    fields = stat_raw[rparen + 2:].split()
+    if len(fields) < 2 or not fields[1].isdigit():
+        return 0, ""
+    ppid = int(fields[1])
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            cmd_raw = fh.read()
+    except OSError:
+        cmd_raw = b""
+    args = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+    return ppid, args
+
+
 def process_args(pid: int) -> tuple[int, str]:
     """(parent pid, command line) of PID, or (0, '') when it is gone."""
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return _linux_process_args(int(pid))
     try:
         out = subprocess.run(["ps", "-o", "ppid=,args=", "-p", str(pid)], capture_output=True, text=True,
                              timeout=5).stdout.strip()

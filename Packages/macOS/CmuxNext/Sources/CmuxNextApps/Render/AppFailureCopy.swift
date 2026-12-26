@@ -18,12 +18,19 @@ struct AppFailureCopy: Equatable, Sendable {
     /// The reason exactly as the supervisor sent it.
     let detail: String
 
+    private nonisolated static let namedErrorRegex = try? NSRegularExpression(pattern: #"^(?:[A-Z][A-Za-z]*)?(?:Error|Exception):\s*"#)
+    private nonisolated static let locationRegex = try? NSRegularExpression(
+        pattern: #"\s*\(?\s*\bat\s+(?:(?:<[^>]*>|[\w$.]+)\s+)?\(?([\w./-]+\.(?:js|mjs|cjs)|eval_script):(\d+):(\d+)\)?"#
+    )
+    private nonisolated static let phasePrefixRegex = try? NSRegularExpression(pattern: #"^(?:init|main|runtime|mount|render):\s*"#)
+
     /// - Parameter reason: The mount's failure reason (``AppSceneModel/Status/failed(_:)``).
     init(reason: String) {
         detail = reason
         let text = Self.strippingPhases(reason)
-        let named = text.firstMatch(of: /^(?:[A-Z][A-Za-z]*)?(?:Error|Exception):\s*/)
-        let at = text.firstMatch(of: /\s*\(?\s*\bat\s+(?:(?:<[^>]*>|[\w$.]+)\s+)?\(?([\w.\/-]+\.(?:js|mjs|cjs)|eval_script):(\d+):(\d+)\)?/)
+        let full = NSRange(text.startIndex..., in: text)
+        let namedRange = Self.namedErrorRegex?.firstMatch(in: text, range: full).flatMap { Range($0.range, in: text) }
+        let atMatch = Self.locationRegex?.firstMatch(in: text, range: full)
         if text.hasPrefix("app.limit:") {
             title = AppsStrings.failureTooLarge
             location = nil
@@ -35,19 +42,26 @@ struct AppFailureCopy: Equatable, Sendable {
             title = AppsStrings.failureNotInstalled
             location = nil
             place = nil
-        } else if let at {
+        } else if let atMatch,
+                  let atRange = Range(atMatch.range, in: text),
+                  let fileRange = Range(atMatch.range(at: 1), in: text),
+                  let lineRange = Range(atMatch.range(at: 2), in: text),
+                  let columnRange = Range(atMatch.range(at: 3), in: text) {
             title = AppsStrings.failureScript
             // `named` and `at` both take the spaces between them, so an empty message ("Error: at
             // eval_script:1:1") can put the name's end past the place's start: clamp, never a reversed range.
-            let start = min(named?.range.upperBound ?? text.startIndex, at.range.lowerBound)
-            let message = text[start..<at.range.lowerBound].trimmingCharacters(in: .whitespaces)
-            let file = at.output.1 == "eval_script" ? nil : String(at.output.1)
-            location = AppsStrings.failureScriptAt(file: file, line: String(at.output.2), column: String(at.output.3), message: message)
-            place = "\(at.output.1):\(at.output.2):\(at.output.3)"
-        } else if let named {
+            let start = min(namedRange?.upperBound ?? text.startIndex, atRange.lowerBound)
+            let message = text[start..<atRange.lowerBound].trimmingCharacters(in: .whitespaces)
+            let fileToken = text[fileRange]
+            let file = fileToken == "eval_script" ? nil : String(fileToken)
+            let line = String(text[lineRange])
+            let column = String(text[columnRange])
+            location = AppsStrings.failureScriptAt(file: file, line: line, column: column, message: message)
+            place = "\(fileToken):\(line):\(column)"
+        } else if let namedRange {
             // A JS error with no place (`ReferenceError: x is not defined`): its message is the line.
             title = AppsStrings.failureScript
-            location = String(text[named.range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            location = String(text[namedRange.upperBound...]).trimmingCharacters(in: .whitespaces)
             place = nil
         } else {
             title = AppsStrings.failureGeneric
@@ -59,8 +73,9 @@ struct AppFailureCopy: Equatable, Sendable {
     /// The reason without the host's phase prefixes (`init: main: `).
     private static func strippingPhases(_ reason: String) -> String {
         var text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let match = text.firstMatch(of: /^(?:init|main|runtime|mount|render):\s*/) {
-            text.removeSubrange(match.range)
+        while let match = Self.phasePrefixRegex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) {
+            text.removeSubrange(range)
         }
         return text
     }

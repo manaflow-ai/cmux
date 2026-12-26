@@ -1,3 +1,4 @@
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import {
   isAlternateLaunchTab,
@@ -652,11 +653,10 @@ function ModelRows({
         const next = measure();
         return next && previous && sameView(previous, next) ? previous : next;
       });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
-    observer?.observe(viewport);
+    const stopResize = observeElementResize(viewport, resized);
     return () => {
       viewport.removeEventListener("scroll", scrolled);
-      observer?.disconnect();
+      stopResize();
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscribes once; `scroller` and `measure` read refs.
   }, []);

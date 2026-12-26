@@ -681,6 +681,7 @@ pub struct BrowserSurface {
     frame_epoch: Arc<FrameEpoch>,
     dirty: AtomicBool,
     dead: AtomicBool,
+    kill_wake: Mutex<Option<Weak<crate::browser_provider::BrowserProviderRegistry>>>,
     cell_pixels: Mutex<(u16, u16)>,
     capture_options: BrowserCaptureOptions,
     command_tx: Arc<Mutex<Option<BrowserCommandTx>>>,

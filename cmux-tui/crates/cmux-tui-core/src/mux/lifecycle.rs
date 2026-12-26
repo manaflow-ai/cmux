@@ -123,6 +123,7 @@ impl Mux {
         self.terminal_respawns.wake_all();
         self.startup_adoption_gate.wake_all();
         self.respawn_gate.wake_all();
+        self.browser_providers.wake_waiters();
         laps.lap("shutdown.stop_workers");
         // Hosts of closed terminals were already asked to exit; give them
         // their close deadline so this owner acknowledges their exits.
@@ -437,6 +438,7 @@ impl Mux {
         self.terminal_respawns.wake_all();
         self.startup_adoption_gate.wake_all();
         self.respawn_gate.wake_all();
+        self.browser_providers.wake_waiters();
         // The journal hook dispatcher waits on the shared journal.
         self.journal_kernel.wake_waiters();
         if let Some(waker) = self.daemon_shutdown_waker.lock().unwrap().as_ref() {

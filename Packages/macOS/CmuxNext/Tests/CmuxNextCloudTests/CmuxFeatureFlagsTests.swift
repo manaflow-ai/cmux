@@ -380,8 +380,15 @@ struct CmuxFeatureFlagsTests {
         // Signed in, the event carries the session; Rust sends it as the bearer.
         token.withLock { $0 = "tok_session" }
         store.trackEvent(CmuxFlagAnalyticsEvent.onboardingStarted.rawValue)
-        for _ in 0..<200 where sent.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        let event = try decode(try #require(sent.withLock { $0.count > 1 ? $0[1] : nil }))
+        // The flag read above posts its exposure from a task of its own, so the event is found by its route, not its place.
+        let sentEvent = { () throws -> [String: Any]? in
+            try sent.withLock { $0 }.map(decode).first { ($0["args"] as? [String: Any])?["route"] as? String == "events" }
+        }
+        for _ in 0..<200 {
+            if try sentEvent() != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let event = try #require(try sentEvent(), "no call to the events route")
         #expect(event["call"] as? String == "owner.flags")
         #expect(event["credential"] as? String == "tok_session")
         let eventArgs = try #require(event["args"] as? [String: Any])

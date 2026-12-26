@@ -1,0 +1,17 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 31).
+[step.bead-autoclose-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "Bead autoclose unit tests"
+about = "unit tests for scripts/cmux-next/bead-autoclose.py"
+needs = []
+inputs = [
+  "ci/steps.d/bead-autoclose-unit.toml",
+  "tests/test_bead_autoclose.py",
+  "scripts/cmux-next/bead-autoclose.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_bead_autoclose.py"

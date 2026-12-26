@@ -1,6 +1,6 @@
 #if canImport(UIKit)
-import UIKit
-import WebRTC
+public import UIKit
+public import WebRTC
 
 /// The streamed screen on iOS: libwebrtc's Metal renderer (hardware-decoded
 /// frames go straight to the GPU). `onSize` reports the video's pixel size.
@@ -80,10 +80,10 @@ private final class MetalStamper: NSObject, RTCVideoRenderer, @unchecked Sendabl
 }
 
 #elseif canImport(AppKit)
-import AppKit
+public import AppKit
 import AVFoundation
 import CoreMedia
-import WebRTC
+public import WebRTC
 
 /// The streamed screen on macOS. Decoded frames go from libwebrtc's decode
 /// thread straight into an `AVSampleBufferDisplayLayer` (hardware-decoded

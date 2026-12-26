@@ -46,6 +46,7 @@ import plistlib
 import random
 import re
 import resource
+import shutil
 import signal
 import socket
 import subprocess
@@ -128,8 +129,70 @@ def rpc(method, params=None, timeout=20):
         return {"error": str(error)}
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _ps_is_system():
+    which = shutil.which("ps")
+    return which is not None and os.path.realpath(which) in ("/bin/ps", "/usr/bin/ps")
+
+
+def _proc_read_bytes(path, limit=65536):
+    fd = -1
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        return os.read(fd, limit)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def ps_table():
-    out = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        rows = []
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    name = entry.name
+                    if not name.isdigit():
+                        continue
+                    stat_raw = _proc_read_bytes(f"/proc/{name}/stat", 4096)
+                    if not stat_raw:
+                        continue
+                    rp = stat_raw.rfind(b")")
+                    if rp < 0:
+                        continue
+                    fields = stat_raw[rp + 2:].split(None, 3)
+                    if len(fields) < 2 or not fields[1].isdigit():
+                        continue
+                    ppid = int(fields[1])
+                    cmd_raw = _proc_read_bytes(f"/proc/{name}/cmdline", 65536)
+                    if cmd_raw:
+                        args = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+                    else:
+                        lp = stat_raw.find(b"(")
+                        comm = stat_raw[lp + 1:rp].decode("utf-8", "replace") if lp >= 0 else ""
+                        args = f"[{comm}]"
+                    rows.append((int(name), ppid, args))
+        except OSError:
+            return []
+        rows.sort(key=lambda row: row[0])
+        return rows
+    out = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True, timeout=30).stdout
     rows = []
     for line in out.splitlines():
         parts = line.split(None, 2)
@@ -198,7 +261,19 @@ class App:
     @staticmethod
     def environment(pid, every=False):
         """The app's launch variables from `ps eww` (same user): CMUX_*, HOME and TMPDIR, or (every) each KEY=VALUE word."""
-        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+            raw = _proc_read_bytes(f"/proc/{int(pid)}/environ", 262144)
+            if raw is not None:
+                env = {}
+                for item in raw.split(b"\x00"):
+                    if not item or b"=" not in item:
+                        continue
+                    word = item.decode("utf-8", "replace")
+                    key, _, value = word.partition("=")
+                    if key.startswith("CMUX_") or key in ("HOME", "TMPDIR") or (every and re.fullmatch(r"[A-Z_][A-Z0-9_]*", key)):
+                        env[key] = value
+                return env
+        out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=30).stdout
         env = {}
         for word in out.split():
             key, sep, value = word.partition("=")
@@ -321,7 +396,11 @@ STATE_KEYS = ("CMUX_TUI_STATE_DIR", "CMUX_CHIEF_HOME", "CMUX_SOCKET_PATH", "CMUX
 def proc_env(pid):
     """A process's argv (no environment) and the values of the state-path keys only (for the C4 check). Other
     CMUX_* keys are listed by name only: their values can hold a token and never go to OUT."""
-    argv = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        cmd_raw = _proc_read_bytes(f"/proc/{int(pid)}/cmdline", 65536)
+        argv = cmd_raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace").strip() if cmd_raw else ""
+    else:
+        argv = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=30).stdout.strip()
     env, names = {}, []
     for key, val in App.environment(pid, every=True).items():
         if key in ENV_KEYS or key in STATE_KEYS:

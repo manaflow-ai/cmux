@@ -176,5 +176,8 @@ pub(crate) fn compare(held: &str, now: &str) -> Held {
     if held.len() != ROW_DIGEST_CHARS || now.len() != ROW_DIGEST_CHARS || !held.is_ascii() {
         return Held::Changed;
     }
-    if held[..STABLE_CHARS] == now[..STABLE_CHARS] { Held::Renumbered } else { Held::Changed }
+    match (held.get(..STABLE_CHARS), now.get(..STABLE_CHARS)) {
+        (Some(held), Some(now)) if held == now => Held::Renumbered,
+        _ => Held::Changed,
+    }
 }

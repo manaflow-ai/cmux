@@ -21,7 +21,7 @@
 //! order, so physics steps through them as in the app.
 
 use cmux_wallpaper::{
-    FrameInput, Manifest, Player, SCENE_ENGINE_GLSL, SCENE_FLOATS, pack_frame, scene,
+    FrameInput, Manifest, Player, SCENE_FLOATS, pack_frame, scene, scene_engine_glsl,
     srgb_to_linear,
 };
 use serde_json::{Value, json};
@@ -152,7 +152,7 @@ fn run() -> Result<Value, String> {
         }
         frames.push(json!({ "t": t, "frame": pack_frame(&input).to_vec(), "scene": out.to_vec() }));
     }
-    Ok(json!({ "glsl": SCENE_ENGINE_GLSL, "loop": loop_s, "frames": frames }))
+    Ok(json!({ "glsl": scene_engine_glsl(), "loop": loop_s, "frames": frames }))
 }
 
 fn main() -> ExitCode {

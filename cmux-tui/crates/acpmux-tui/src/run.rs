@@ -63,9 +63,10 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
         )
     );
     let mut events = EventStream::new();
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(80));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut frames = scheduler::FrameSchedule::new(Instant::now());
+    let start = Instant::now();
+    let mut frames = scheduler::FrameSchedule::new(start);
+    let mut wakes = scheduler::WakeSchedule::new(start);
+    let mut focused = true;
     let result: Result<()> = loop {
         // First paint with no sessions: open the form so the empty screen is not a dead end.
         if !app.initial_empty_checked && !app.harnesses.is_empty() {
@@ -81,6 +82,7 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
             }
             frames.presented(Instant::now());
         }
+        let next_wake = wakes.next_deadline(Instant::now(), wake_inputs(&app, focused));
         tokio::select! {
             biased;
             ev = events.next() => {
@@ -92,9 +94,19 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
                         frames.request();
                     }
                     Some(Ok(Event::Mouse(m))) => { app.on_mouse(m); frames.request(); }
-                    Some(Ok(Event::Resize(..))) | Some(Ok(Event::FocusGained)) => frames.request(),
+                    Some(Ok(Event::Resize(..))) => frames.request(),
+                    Some(Ok(Event::FocusGained)) => {
+                        focused = true;
+                        frames.request();
+                        if wakes.on_focus_gained(Instant::now()) {
+                            spawn_status_refresh(&client, &tx);
+                        }
+                    }
                     // The terminal went to the background (another tab, a suspend): the draft is written now.
-                    Some(Ok(Event::FocusLost)) => app.flush_draft(),
+                    Some(Ok(Event::FocusLost)) => {
+                        focused = false;
+                        app.flush_draft();
+                    }
                     Some(Ok(Event::Paste(s))) => {
                         frames.request();
                         if matches!(app.overlay, Overlay::None) && app.paste_images(&s) {
@@ -122,32 +134,33 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
             }
             // This deadline cannot be starved by a continuous daemon stream.
             _ = tokio::time::sleep_until(frames.deadline.into()), if frames.dirty => {}
-            _ = tick.tick() => {
-                app.tick = app.tick.wrapping_add(1);
-                if app.keymap.expire() && app.status.starts_with("chord · ") {
+            _ = async {
+                if let Some(at) = next_wake {
+                    tokio::time::sleep_until(at.into()).await;
+                }
+            }, if next_wake.is_some() => {
+                let now = Instant::now();
+                let actions = wakes.fire(now, wake_inputs(&app, focused));
+                if actions.expire_chord
+                    && app.keymap.expire_at(now)
+                    && app.status.starts_with("chord · ")
+                {
                     app.status = DEFAULT_STATUS.into();
                     frames.request();
                 }
-                if app.drag_autoscroll.is_some() {
-                    app.autoscroll_step();
+                if actions.animate_tick {
+                    app.tick = app.tick.wrapping_add(1);
+                    if actions.autoscroll {
+                        app.autoscroll_step();
+                    }
+                    frames.request();
+                } else if actions.capacity_redraw {
                     frames.request();
                 }
-                let animated = app.draft().map(|d| d.creating).unwrap_or(false)
-                    || app.selected_id().and_then(|id| app.transcripts.get(&id)).map(|t| t.status == "running").unwrap_or(false);
-                // A capacity wait's countdown moves once a second (every 12th 80 ms tick).
-                let waiting = app.tick % 12 == 0
-                    && app.selected_id().and_then(|id| app.transcripts.get(&id)).is_some_and(|t| t.capacity_wait.is_some());
-                if animated || waiting { frames.request(); }
-                if app.tick % 50 == 0 {
-                    let c = client.clone();
-                    let tx = tx.clone();
-                    tokio::spawn(async move {
-                        if let Ok(v) = c.request(method::MUX_STATUS, json!({})).await {
-                            let _ = tx.send(AppMsg::Status(v));
-                        }
-                    });
+                if actions.refresh_status {
+                    spawn_status_refresh(&client, &tx);
                 }
-                if app.toast.as_ref().map(|(_, at)| at.elapsed().as_millis() > 1800).unwrap_or(false) {
+                if actions.expire_toast {
                     app.toast = None;
                     frames.request();
                 }
@@ -257,6 +270,33 @@ pub async fn run(client: Arc<Client>, initial: Option<String>) -> Result<()> {
         println!("acpmux: agents keep running. Web dashboard: {u}");
     }
     result
+}
+
+fn wake_inputs(app: &App, focused: bool) -> scheduler::WakeInputs {
+    let selected_transcript = app.selected_id().and_then(|id| app.transcripts.get(&id));
+    let animated = app.draft().is_some_and(|d| d.creating)
+        || selected_transcript.is_some_and(|t| t.status == "running");
+    let capacity_wait = selected_transcript.is_some_and(|t| t.capacity_wait.is_some());
+    scheduler::WakeInputs {
+        animated,
+        drag_autoscroll: app.drag_autoscroll.is_some(),
+        capacity_wait,
+        focused,
+        has_peers_or_missing_url: !app.hosts.is_empty() || app.web_url.is_none(),
+        chord_deadline: app.keymap.expiry_deadline(),
+        toast_since: app.toast.as_ref().map(|(_, at)| *at),
+        draft_deadline: app.draft_sync.next_deadline(),
+    }
+}
+
+fn spawn_status_refresh(client: &Arc<Client>, tx: &mpsc::UnboundedSender<AppMsg>) {
+    let c = client.clone();
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        if let Ok(v) = c.request(method::MUX_STATUS, json!({})).await {
+            let _ = tx.send(AppMsg::Status(v));
+        }
+    });
 }
 
 fn initial_session_matches(session: &Value, id: &str) -> bool {

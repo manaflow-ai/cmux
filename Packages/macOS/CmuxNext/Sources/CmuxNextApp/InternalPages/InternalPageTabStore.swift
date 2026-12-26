@@ -18,7 +18,7 @@ final class InternalPageTabStore {
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
     @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
-    @ObservationIgnored private var windows: [String: WindowController] = [:]
+    @ObservationIgnored private(set) var windows: [String: WindowController] = [:]
     /// The daemon tree each pane with page tabs belongs to; watched so the
     /// tabs of a pane closed out of sight close once the tree drops it.
     @ObservationIgnored private var paneStores: [String: DaemonStore] = [:]
@@ -324,8 +324,7 @@ final class InternalPageTabStore {
     /// and the selection move to it.
     func storeTabCreated(_ provisional: String, as real: String, surface: SurfaceID) {
         guard provisional != real, let key = storeKeys[provisional] else { return }
-        setKey(real, key)
-        storeTabStores[real] = storeTabStores[provisional]
+        if let store = storeTabStores[provisional] { track(real, key: key, in: store, window: nil) } else { setKey(real, key) }
         // The provisional id resolves until the tree drops it.
         seenLive.insert(provisional)
         for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? [] where pane.stripModel.selectedID?.rawValue == provisional { pane.selectWhenReported(surface: surface) }
@@ -377,6 +376,7 @@ final class InternalPageTabStore {
         storeTabStores[id] = store
         if let window { windows[key] = window }
         watch(store)
+        (LocalPageTab.page(of: key).flatMap { providers[$0] } as? any DaemonTabPage)?.tab(key, is: id, in: store)
     }
 
     /// The tab closed: drop its view and tell its provider.

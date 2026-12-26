@@ -5,7 +5,7 @@
 use crate::bridge::{self, AnswerFacts, Posted, Presence, Strings};
 use crate::control::{self, OwnerFailure};
 use crate::desk::{self, Pending, Question};
-use crate::json::{arr_at, str_at};
+use crate::json::{arr_at, sha256_hex, str_at};
 use crate::proof::{self, Context, Decision};
 use crate::{github, needs_you, prompt, text, update};
 use serde::Deserialize;
@@ -44,8 +44,8 @@ fn text_at<'a>(request: &'a Value, key: &str) -> Result<&'a str, OpError> {
     str_at(request, key).ok_or_else(|| OpError::Invalid(format!("`{key}` must be a string")))
 }
 
-fn object_at(request: &Value, key: &str) -> Map<String, Value> {
-    request.get(key).and_then(Value::as_object).cloned().unwrap_or_default()
+fn items_slice<'a>(request: &'a Value, key: &str) -> &'a [Value] {
+    arr_at(request, key).map_or(&[], Vec::as_slice)
 }
 
 fn items_at(request: &Value, key: &str) -> Vec<Value> {
@@ -179,50 +179,63 @@ impl AppFeed {
             }
             "visible" => {
                 let source = text_at(&request, "text")?;
-                let mut out = text::visible(source);
-                if let Some(limit) = request.get("cut").and_then(Value::as_u64) {
-                    out = text::cut(&out, usize::try_from(limit).unwrap_or(usize::MAX));
-                }
+                let vis = text::visible_cow(source);
+                let out = match request.get("cut").and_then(Value::as_u64) {
+                    Some(limit) => {
+                        text::cut_cow(&vis, usize::try_from(limit).unwrap_or(usize::MAX))
+                            .0
+                            .into_owned()
+                    }
+                    None => vis.into_owned(),
+                };
                 Ok(json!({"text": out}))
             }
             "prompt" => {
-                let source = request.get("request").cloned().unwrap_or(Value::Null);
+                let source = request.get("request").unwrap_or(&Value::Null);
                 let call = source.get("toolCall");
                 let input = call.and_then(|call| call.get("rawInput"));
-                let offered = prompt::offered(&source);
+                let offered = prompt::offered_slice(source);
+                let command = prompt::shown_command(input.and_then(|input| input.get("command")));
+                let summary = prompt::summary_with_command(source, command.as_deref());
+                let is_question = prompt::is_question(source);
+                let allow_option = prompt::option(true, offered);
+                let deny_option = prompt::option(false, offered);
+                let is_tool_permission =
+                    !is_question && allow_option.is_some() && deny_option.is_some();
                 Ok(json!({
-                    "digest": prompt::digest(&source),
-                    "summary": prompt::summary(&source),
-                    "command": prompt::shown_command(input.and_then(|input| input.get("command"))),
+                    "digest": prompt::digest(source),
+                    "summary": summary,
+                    "command": command,
                     "input": input.and_then(Value::as_object).and_then(prompt::input_summary),
-                    "is_question": prompt::is_question(&source),
-                    "is_tool_permission": prompt::is_tool_permission(&source),
-                    "question": prompt::question(&source),
-                    "allow_option": prompt::option(true, &offered),
-                    "deny_option": prompt::option(false, &offered),
-                    "once_allow_option": prompt::once_option(true, &offered),
-                    "once_deny_option": prompt::once_option(false, &offered),
-                    "always_option": prompt::always_option(&offered),
+                    "is_question": is_question,
+                    "is_tool_permission": is_tool_permission,
+                    "question": prompt::question(source),
+                    "allow_option": allow_option,
+                    "deny_option": deny_option,
+                    "once_allow_option": prompt::once_option(true, offered),
+                    "once_deny_option": prompt::once_option(false, offered),
+                    "always_option": prompt::always_option(offered),
                 }))
             }
             "shown_command" => Ok(json!({"command": prompt::shown_command(request.get("value"))})),
             "input_summary" => {
-                Ok(json!({"summary": prompt::input_summary(&object_at(&request, "input"))}))
+                let empty_map = Map::new();
+                let map = request.get("input").and_then(Value::as_object).unwrap_or(&empty_map);
+                Ok(json!({"summary": prompt::input_summary(map)}))
             }
             "proof_keys" => {
                 Ok(json!({"keys": proof::keys(request.get("value").unwrap_or(&Value::Null))}))
             }
             "token" => {
                 let token = text_at(&request, "token")?;
-                Ok(
-                    json!({"context": proof::context_of_token(token), "install": proof::install_of_token(token)}),
-                )
+                let (context, install) = proof::context_and_install_of_token(token);
+                Ok(json!({"context": context, "install": install}))
             }
             "shown_sha256" => {
-                let action = request.get("action").cloned().unwrap_or(Value::Null);
-                Ok(
-                    json!({"sha256": proof::shown_sha256(&action), "canonical": proof::ShownText::of_action(&action).canonical()}),
-                )
+                let action = request.get("action").unwrap_or(&Value::Null);
+                let canonical = proof::action_canonical(action);
+                let sha256 = sha256_hex(canonical.as_bytes());
+                Ok(json!({"sha256": sha256, "canonical": canonical}))
             }
             "approve_decision" => Ok(
                 json!({"decision": proof::approve_decision(request.get("item").unwrap_or(&Value::Null))}),
@@ -274,7 +287,7 @@ impl AppFeed {
             "bridge_option" => {
                 let decision: Decision =
                     parse(request.get("decision").cloned().unwrap_or(Value::Null))?;
-                Ok(match bridge::option_for(&decision, &items_at(&request, "offered")) {
+                Ok(match bridge::option_for(&decision, items_slice(&request, "offered")) {
                     Ok(option) => json!({"option": option}),
                     Err(reason) => json!({"reason": to_value(reason)?}),
                 })
@@ -296,8 +309,12 @@ impl AppFeed {
             }
             "desk_item" => {
                 let item: DeskItemRequest = parse(request)?;
-                let status = item.status.as_deref().unwrap_or("pending");
-                Ok(desk::item(&item.prompt, item.question.as_ref(), item.tab_id.as_deref(), status))
+                Ok(desk::item(
+                    &item.prompt,
+                    item.question.as_ref(),
+                    item.tab_id.as_deref(),
+                    item.status.as_deref().unwrap_or("pending"),
+                ))
             }
             "desk_deny" => {
                 let deny: DeskDenyRequest = parse(request)?;
@@ -314,7 +331,7 @@ impl AppFeed {
                 }
             }
             "desk_app_choice" => Ok(
-                json!({"choice": desk::app_ask_choice(&selections(&items_at(&request, "selections")))}),
+                json!({"choice": desk::app_ask_choice(&selections(items_slice(&request, "selections")))}),
             ),
             "desk_remember" => {
                 let entry = request.get("entry").cloned().unwrap_or(Value::Null);
@@ -364,17 +381,17 @@ impl AppFeed {
             }
             "control_debug" => {
                 let matches = str_at(&request, "match")
-                    .map(|text| control::debug_matches(&items_at(&request, "items"), text));
+                    .map(|text| control::debug_matches(items_slice(&request, "items"), text));
                 Ok(
                     json!({"matches": matches, "connection": control::connection_line(request.get("connection"))}),
                 )
             }
             "github_plan" => {
                 let action = text_at(&request, "action")?;
-                let item = request.get("item").cloned().unwrap_or(Value::Null);
+                let item = request.get("item").unwrap_or(&Value::Null);
                 to_value(github::plan(
                     action,
-                    &item,
+                    item,
                     str_at(&request, "text"),
                     str_at(&request, "root").unwrap_or_default(),
                 ))
@@ -383,15 +400,15 @@ impl AppFeed {
                 to_value(github::open_target(request.get("item").unwrap_or(&Value::Null)))
             }
             "needs_you" => {
-                let view = request.get("view").cloned().unwrap_or(Value::Null);
+                let view = request.get("view").unwrap_or(&Value::Null);
                 Ok(json!({
-                    "requests": needs_you::current(&view),
-                    "settled": needs_you::is_settled(&view),
-                    "owner": needs_you::owner(&view),
+                    "requests": needs_you::current(view),
+                    "settled": needs_you::is_settled(view),
+                    "owner": needs_you::owner(view),
                 }))
             }
             "needs_you_requests" => {
-                Ok(json!({"requests": needs_you::requests(&items_at(&request, "items"))}))
+                Ok(json!({"requests": needs_you::requests(items_slice(&request, "items"))}))
             }
             "update_step" => {
                 let highlights =

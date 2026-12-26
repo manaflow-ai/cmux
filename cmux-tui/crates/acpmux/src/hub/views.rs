@@ -881,7 +881,7 @@ impl Hub {
             harness_sandbox_failing: m.harness_sandbox.failing,
             harness_sandbox_error: m.harness_sandbox.error.clone(),
             agent_session_id: m.agent_session_id.clone(),
-            retired_agent_session_ids: m.retired_agent_session_ids.clone(),
+            retired_agent_session_ids: m.retired_agent_session_ids.iter().cloned().collect(),
             created_at: m.created_at,
             updated_at: m.updated_at,
             last_seq: m.last_seq,
@@ -1222,13 +1222,13 @@ impl Hub {
         let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
         super::meta_effort::synthetic_options(&m, &mut options);
         v.set("configOptions", options);
-        v.set("models", m.models.clone().unwrap_or(Value::Null));
-        v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));
-        v.set("agentCapabilities", m.agent_capabilities.clone().unwrap_or(Value::Null));
+        v.set("models", m.models.as_deref().cloned().unwrap_or(Value::Null));
+        v.set("agentInfo", m.agent_info.as_deref().cloned().unwrap_or(Value::Null));
+        v.set("agentCapabilities", m.agent_capabilities.as_deref().cloned().unwrap_or(Value::Null));
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
+        v.set("contextBreakdown", crate::store::CompactJson::opt(m.context_breakdown.as_ref()));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this

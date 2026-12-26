@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave11.py"
+lane = "manual"
+reason = "Regression tests for Wave 11 script syscall/fork+exec/CoW optimizations"

@@ -235,7 +235,7 @@ impl OpenWork {
                 &mut |e| {
                     if e.dir == "mux"
                         && e.kind == "turn_started"
-                        && let Some(id) = e.msg["turnId"].as_str()
+                        && let Some(id) = e.msg.get("turnId").and_then(Value::as_str)
                     {
                         candidates.remove(id);
                     }
@@ -548,21 +548,23 @@ impl OpenWork {
         self.stop_requested = true;
         self.stopped = true;
         if e.kind == "stopping"
-            && e.msg["promptScoped"] == true
+            && e.msg.get("promptScoped").and_then(Value::as_bool) == Some(true)
             && let Some((_, turn, prompt, ..)) = &self.turn
-            && e.msg["promptId"].as_str() == Some(prompt.as_str())
+            && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt.as_str())
         {
             self.main_delivered = false;
-            self.fenced_before_send = e.msg["fencedBeforeSend"] == true;
-            self.exact_stop = Some((turn.clone(), prompt.clone(), e.msg["mainOnly"] == true));
+            self.fenced_before_send =
+                e.msg.get("fencedBeforeSend").and_then(Value::as_bool) == Some(true);
+            let main_only = e.msg.get("mainOnly").and_then(Value::as_bool) == Some(true);
+            self.exact_stop = Some((turn.clone(), prompt.clone(), main_only));
         }
     }
 
     pub(super) fn note_main_delivery(&mut self, e: &crate::store::EventRecord) {
         if self.exact_stop_active()
             && let Some((t, p, true)) = &self.exact_stop
-            && e.msg["turnId"] == *t
-            && e.msg["promptId"] == *p
+            && e.msg.get("turnId").and_then(Value::as_str) == Some(t.as_str())
+            && e.msg.get("promptId").and_then(Value::as_str) == Some(p.as_str())
         {
             self.main_delivered = true;
         }

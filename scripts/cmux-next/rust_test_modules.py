@@ -147,16 +147,27 @@ def scan(top: str) -> TestModules:
     """Every test-only file and folder below TOP (a crate, or cmux-tui/crates), read once."""
     modules = TestModules()
     non_test: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(top):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
-        for name in filenames:
-            if not name.endswith(".rs"):
-                continue
-            path = os.path.join(dirpath, name)
-            if is_test_name(name):
-                modules._add_folder(module_folder(path))
-            else:
-                non_test.append(path)
+    stack = [os.fspath(top)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS and not name.startswith("."):
+                                stack.append(entry.path)
+                        elif name.endswith(".rs"):
+                            path = entry.path
+                            if is_test_name(name):
+                                modules._add_folder(module_folder(path))
+                            else:
+                                non_test.append(path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     workers = min(os.cpu_count() or 1, 8)
     if (
         len(non_test) >= 512

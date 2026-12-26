@@ -1,5 +1,5 @@
 use super::super::{check, settle_web_session_mode, web_starts_asking};
-use crate::config::{Config, HarnessProfile, StoreMode};
+use crate::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
 use crate::hub::{Control, Hub};
 use crate::rpc::method;
 use crate::server::{ConnAuth, Origin};
@@ -365,5 +365,114 @@ async fn peer_add_with_vm_boundary_stays_unix_socket_only() {
                 .is_err(),
             "_acpmux/peer_add must stay refused for {origin:?}/{auth:?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn mode_switch_at_vm_boundary_refuses_narrow_policy_and_allows_unrestricted() {
+    let dir = tempfile::tempdir().unwrap();
+    let agy = dir.path().join("agy");
+    let work = dir.path().join("work");
+    std::fs::write(&agy, "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let hub = agy_hub(&agy, None);
+
+    // Negative: narrow or unrecognized policies must fail closed on mode / config switches,
+    // even for an authenticated owner peer at a Linux vmBoundary.
+    let narrow_policies = [
+        PermissionPolicy::Review.to_string(),
+        PermissionPolicy::DenyAll.to_string(),
+        PermissionPolicy::Ask.to_string(),
+        PermissionPolicy::ApproveReads.to_string(),
+        PermissionPolicy::ApproveEdits.to_string(),
+        "unknown-policy".to_owned(),
+    ];
+    for policy in &narrow_policies {
+        let s = agy_session_with_policy(&hub, &work, true, Some(policy.as_str()));
+        for target_mode in ["full-access", "approve-all"] {
+            let mut set_mode = json!({"sessionId": s.id, "modeId": target_mode});
+            assert!(
+                web_starts_asking(
+                    &hub,
+                    Control::Peer,
+                    true,
+                    true,
+                    None,
+                    method::SESSION_SET_MODE,
+                    &mut set_mode,
+                )
+                .await
+                .is_err(),
+                "narrow policy {policy} must refuse session/set_mode -> {target_mode}"
+            );
+
+            let mut set_cfg = json!({
+                "sessionId": s.id,
+                "configId": "mode",
+                "value": target_mode,
+            });
+            assert!(
+                web_starts_asking(
+                    &hub,
+                    Control::Peer,
+                    true,
+                    true,
+                    None,
+                    method::SESSION_SET_CONFIG_OPTION,
+                    &mut set_cfg,
+                )
+                .await
+                .is_err(),
+                "narrow policy {policy} must refuse session/set_config_option -> {target_mode}"
+            );
+        }
+    }
+
+    // Positive: explicit ApproveAll or unset (None) policy preserves Linux vmBoundary owner peer
+    // mode switches (and remains refused on macOS).
+    let approve_all = PermissionPolicy::ApproveAll.to_string();
+    for policy in [None, Some(approve_all.as_str())] {
+        let s = agy_session_with_policy(&hub, &work, true, policy);
+        let mut set_mode = json!({"sessionId": s.id, "modeId": "full-access"});
+        let res_mode = web_starts_asking(
+            &hub,
+            Control::Peer,
+            true,
+            true,
+            None,
+            method::SESSION_SET_MODE,
+            &mut set_mode,
+        )
+        .await;
+
+        let mut set_cfg = json!({
+            "sessionId": s.id,
+            "configId": "mode",
+            "value": "approve-all",
+        });
+        let res_cfg = web_starts_asking(
+            &hub,
+            Control::Peer,
+            true,
+            true,
+            None,
+            method::SESSION_SET_CONFIG_OPTION,
+            &mut set_cfg,
+        )
+        .await;
+
+        if cfg!(target_os = "linux") {
+            assert!(
+                res_mode.is_ok(),
+                "unrestricted policy {policy:?} at Linux vmBoundary must allow session/set_mode: {res_mode:?}"
+            );
+            assert!(
+                res_cfg.is_ok(),
+                "unrestricted policy {policy:?} at Linux vmBoundary must allow session/set_config_option: {res_cfg:?}"
+            );
+        } else {
+            assert!(res_mode.is_err(), "macOS must refuse session/set_mode for {policy:?}");
+            assert!(res_cfg.is_err(), "macOS must refuse session/set_config_option for {policy:?}");
+        }
     }
 }

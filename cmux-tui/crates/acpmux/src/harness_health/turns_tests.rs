@@ -1,5 +1,5 @@
 use super::*;
-use futures::poll;
+use futures_util::poll;
 #[tokio::test]
 async fn queued_update_allows_child_turns_then_excludes_new_turns() {
     let turns = InstallTurns::default();

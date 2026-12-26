@@ -242,11 +242,8 @@ final class DividerMouseCatcherView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
         // This panel is never key: track always, or it never sees the pointer.
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways])
     }
 
     /// Whether the pointer is over this catcher now: its panel shows, takes the mouse, and holds

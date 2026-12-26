@@ -55,7 +55,8 @@ key="$("$pin" key)"
 # The published tree key identifies source, not environment profile overrides.
 # Keep local output variants separate so switching LTO/CGUs/incremental settings
 # cannot return a previously built executable before Cargo sees the new settings.
-profile_key="$(BUILD_ARCH="$arch" python3 - <<'PY'
+compute_cmux_tui_profile_key() {
+  BUILD_ARCH="$1" python3 - <<'PY'
 import hashlib, json, os
 
 extra = {
@@ -64,15 +65,40 @@ extra = {
     "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
     "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
 }
-inputs = {k: v for k, v in os.environ.items()
-          if k.startswith("CARGO_PROFILE_RELEASE_") or k in extra}
+cache_wrappers = {"kache", "sccache"}
+
+
+def is_transparent_cache_wrapper(val: str) -> bool:
+    base = os.path.basename(val)
+    if base in cache_wrappers:
+        return True
+    if base == "cargo-giant-lock.sh":
+        return os.path.basename(os.environ.get("CARGO_GROUPS_INNER_WRAPPER", "")) in cache_wrappers
+    return False
+
+
+inputs = {}
+for k, v in os.environ.items():
+    if not (k.startswith("CARGO_PROFILE_RELEASE_") or k in extra):
+        continue
+    # Transparent compiler cache wrappers and Release's default incremental=false/0
+    # do not change binary output; excluding them lets kache, sccache, and plain
+    # Release lanes share one client-local cache entry.
+    if k in ("RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER") and is_transparent_cache_wrapper(v):
+        continue
+    if k == "CARGO_INCREMENTAL" and v in ("0", "false"):
+        continue
+    if k == "CARGO_PROFILE_RELEASE_INCREMENTAL" and v in ("0", "false"):
+        continue
+    inputs[k] = v
 payload = {"schema": 2, "overrides": inputs}
 arch = os.environ.get("BUILD_ARCH", "native")
 if arch != "native":
     payload["arch"] = arch
 print(hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest())
 PY
-)"
+}
+profile_key="$(compute_cmux_tui_profile_key "$arch")"
 out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
 # Uncommitted edits (an nx-remote warm tree syncs them) are not in the key:
 # such a tree always rebuilds, incrementally, and never replaces the clean set.

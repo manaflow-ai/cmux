@@ -5,6 +5,7 @@
 // `cmux.changelog.surface.changes` (UpdateHighlights, or null while there is nothing to show). The
 // Updated card also reads the notes of every build the update spans (`cmux.changelog.list` and
 // `get`, the page's own ChangelogStore), so it sums up skipped nightlies too.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
@@ -77,8 +78,7 @@ export function cardTitleMid(root: HTMLElement): number {
 
 export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client: PageClient | null): void {
   routeChipHost(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
+  let strings = createStrings(table);
   document.documentElement.dataset.surface = kind;
   // The sidebar draws the Updated card's glass natively under this page (SidebarUpdatedCardHost):
   // the lens draws no wallpaper copy over it, not even around a tooltip's glass.
@@ -243,12 +243,29 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     reported = key;
     call(SurfaceOps.size, { height, width });
   };
-  const sizer = new ResizeObserver(report);
-  sizer.observe(root);
+  root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
+    const next = createStrings(table);
+    if (next.language === strings.language) return;
+    strings = next;
+    if (latest !== null) render(latest);
+  });
+  const observed = new Map<Element, () => void>();
+  const observeEl = (el: Element) => {
+    if (!observed.has(el)) observed.set(el, observeElementResize(el, report));
+  };
+  observeEl(root);
   const observeCard = () => {
+    const next = new Set<Element>([root]);
     const card = kind === "updated" ? null : root.querySelector<HTMLElement>(`[${CARD_SCROLL_ATTRIBUTE}]`);
-    if (card) sizer.observe(card);
-    for (const child of card?.children ?? []) sizer.observe(child);
+    if (card) next.add(card);
+    for (const child of card?.children ?? []) next.add(child);
+    for (const [el, stop] of observed) {
+      if (!next.has(el)) {
+        stop();
+        observed.delete(el);
+      }
+    }
+    for (const el of next) observeEl(el);
   };
   if (!client) return;
   void client.call<UpdateHighlights | null>(SurfaceOps.get, {}).then(render, () => render(null));

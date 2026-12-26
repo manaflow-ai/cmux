@@ -2,6 +2,7 @@ package import CmuxNextCodeRouter
 package import CmuxNextPages
 package import CmuxNextSettings
 package import Foundation
+import CmuxNextCompat
 
 /// The Cloud page's `cmux.cloud.billing.status`: `{payment_past_due}`, whether the signed-in account's
 /// latest renewal failed. It is cmux.com's `paymentPastDue` from `GET /api/billing/plan`, the read
@@ -31,6 +32,6 @@ package final class BillingStatusPageProvider: PageProvider {
     /// field (an older server), another type or a body that is not JSON reads as false.
     package nonisolated static func paymentPastDue(planReply data: Data) -> Bool {
         struct Reply: Decodable { let paymentPastDue: Bool? }
-        return (try? JSONDecoder().decode(Reply.self, from: data))?.paymentPastDue == true
+        return (try? JSONCoders.decode(Reply.self, from: data))?.paymentPastDue == true
     }
 }

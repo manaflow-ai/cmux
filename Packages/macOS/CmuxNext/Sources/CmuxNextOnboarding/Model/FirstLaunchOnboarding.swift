@@ -181,12 +181,14 @@ public struct FirstLaunchOnboarding {
 
     /// Only a first launch or a pre-v2 upgrade can claim a Classic session.
     /// A previous claim survives a crash, even after Classic's files disappear.
+    ///
+    /// `classicSaved` is a launch's ``ClassicSaveProbe/found``; without it `classicSessions` is read here.
     public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?,
                                currentVersion: String? = nil, hasExistingInstall: Bool = false,
-                               classicConfig: URL? = nil) -> Bool {
+                               classicConfig: URL? = nil, classicSaved: Bool? = nil) -> Bool {
         if !returningV2(hasExistingInstall: hasExistingInstall) {
             // Classic can leave cmux.json for the daemon to import even with no saved windows.
-            if classicSessions.map({ Self.classicSessionExists(in: $0) }) == true ||
+            if (classicSaved ?? classicSessions.map { Self.classicSessionExists(in: $0) }) == true ||
                 Self.hasSavedFile(classicConfig?.appending(path: "cmux.json", directoryHint: .notDirectory)) {
                 recordClassicUpgrade()
             }
@@ -214,13 +216,13 @@ public struct FirstLaunchOnboarding {
 
     /// Classic's shipping channels, the ones whose saves the classic import reads (cmux-classic-import
     /// `source::CHANNELS`): a classic debug build's save is never restored, so it never makes an upgrade.
-    public static let classicChannels = BuildIdentity.classicShippingChannels
+    public nonisolated static let classicChannels = BuildIdentity.classicShippingChannels
 
     /// Whether classic cmux left a save the classic import reads in `directory`, classic's Application Support
     /// folder (``BuildStatePaths/classicSessionsDirectory(environment:)``): a channel's `session-<id>.json`, its
     /// `-previous` copy (classic quit with no window, or crashed mid-save), or an archive in `session-history/`.
-    /// One or two directory reads.
-    public static func classicSessionExists(in directory: URL) -> Bool {
+    /// One or two directory reads, so the launch runs it on a background lane (`CmuxNextApp.main`).
+    public nonisolated static func classicSessionExists(in directory: URL) -> Bool {
         let names = allowBlocking(.firstLaunchClassicProbe) { try? FileManager.checked.contentsOfDirectory(atPath: directory.path) } ?? []
         let saves = Set(classicChannels.flatMap { ["session-\($0).json", "session-\($0)-previous.json"] })
         if names.contains(where: saves.contains) { return true }

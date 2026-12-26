@@ -7,9 +7,9 @@ public import Foundation
 nonisolated extension BrowserCookie {
     /// Nil when a field cannot be a cookie (or HttpOnly did not survive).
     public var httpCookie: HTTPCookie? {
-        if let sameSite, !["lax", "strict", "none"].contains(sameSite) { return nil }
+        if let sameSite, sameSite != "lax", sameSite != "strict", sameSite != "none" { return nil }
         guard Self.isHeaderSafe(name), Self.isHeaderSafe(value), Self.isHeaderSafe(domain), Self.isHeaderSafe(path) else { return nil }
-        let host = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let host = Self.trimmingDots(domain)
         guard !host.isEmpty, let url = URL(string: (secure ? "https://" : "http://") + host + "/") else { return nil }
         guard httpOnly else {
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: path, .originURL: url]
@@ -31,16 +31,56 @@ nonisolated extension BrowserCookie {
     }
 
     /// No `;`, CR, LF or other control characters, which would end or split the header.
+    /// Single-byte UTF-8 check: 0x00..<0x20, 0x3B, and 0x7F never appear in multi-byte UTF-8 sequences.
     public static func isHeaderSafe(_ text: String) -> Bool {
-        !text.unicodeScalars.contains { $0.value == 0x3B || $0.value < 0x20 || $0.value == 0x7F }
+        if let result = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b == 0x3B || b < 0x20 || b == 0x7F { return false }
+            }
+            return true
+        }) {
+            return result
+        }
+        for b in text.utf8 {
+            if b == 0x3B || b < 0x20 || b == 0x7F { return false }
+        }
+        return true
     }
 
-    /// An RFC 1123 date (a formatter is not Sendable, so one per call).
+    private static func trimmingDots(_ text: String) -> Substring {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        let endIndex = utf8.endIndex
+        while start < endIndex, utf8[start] == 0x2E {
+            utf8.formIndex(after: &start)
+        }
+        var end = endIndex
+        while end > start {
+            let prev = utf8.index(before: end)
+            if utf8[prev] != 0x2E { break }
+            end = prev
+        }
+        return text[start..<end]
+    }
+
+    private static let makeHTTPDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"; return f
+    }
+
+    /// An RFC 1123 date (zero-alloc civil-time UTC fast path with DateFormatter fallback).
     package static func httpDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        if let formatted = BrowserCivilTime.formatRFC1123UTC(date) {
+            return formatted
+        }
+        return httpDateSlowPath(date)
+    }
+
+    /// Reference `DateFormatter` path used as fallback outside 1583...9999 and for parity tests.
+    package static func httpDateSlowPath(_ date: Date) -> String {
+        let dict = Thread.current.threadDictionary, key = "cmux.BrowserCookie.httpDate"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeHTTPDateFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
     }
 }

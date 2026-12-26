@@ -310,7 +310,7 @@ final class AgentTabStore {
     var adoptions: [String: String] = [:] {
         didSet {
             guard oldValue != adoptions else { return }
-            if let data = try? JSONEncoder().encode(adoptions) {
+            if let data = try? JSONCoders.encode(adoptions) {
                 defaults.set(data, forKey: Self.adoptionsDefaultsKey)
             }
         }
@@ -394,7 +394,7 @@ final class AgentTabStore {
          daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil, secondCopy: Bool = false) {
         (self.defaults, self.peerApprover) = (defaults, peerApprover)
         if let data = defaults.data(forKey: Self.adoptionsDefaultsKey),
-           let saved = try? JSONDecoder().decode([String: String].self, from: data) {
+           let saved = try? JSONCoders.decode([String: String].self, from: data) {
             adoptions = saved
         }
         self.paneShared = paneShared

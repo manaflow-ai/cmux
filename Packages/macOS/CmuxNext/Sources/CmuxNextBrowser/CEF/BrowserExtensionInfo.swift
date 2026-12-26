@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// One installed Chromium extension of a profile, as `cmux_ext_list` (fork
 /// API v3) reports it. Mirrors a chrome://extensions card.
@@ -67,7 +68,7 @@ public nonisolated struct BrowserExtensionInfo: Hashable, Sendable, Identifiable
     /// Sorted by name, as chrome://extensions shows them.
     public static func decodeList(_ json: String) -> [BrowserExtensionInfo] {
         guard let data = json.data(using: .utf8),
-              let items = try? JSONDecoder().decode([Wire].self, from: data) else {
+              let items = try? JSONCoders.decode([Wire].self, from: data) else {
             return []
         }
         return items.map { item in

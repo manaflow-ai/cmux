@@ -49,6 +49,12 @@ final class IPhoneHostStandby {
     /// and on" for the person; hostd retries its own part the same way).
     static let agentRetryDelay: Duration = .seconds(30)
     @ObservationIgnored var agentRetry = DemandTimer(owner: "iphone.standbyAgentRetry")
+    /// A login item macOS did not answer for (``MobileStandbyAgent/Status/unknown``) is looked at again after this.
+    static let agentUnknownRetryDelay: Duration = .seconds(300)
+    /// What the login item should be next, while ``agentRun`` still waits for macOS; the newest wish wins.
+    @ObservationIgnored private var agentWanted: Bool?
+    /// The question to macOS that is out now; nil when none is.
+    @ObservationIgnored private(set) var agentRun: Task<Void, Never>?
     @ObservationIgnored private var linked = false
     @ObservationIgnored private var linkGeneration: UInt64 = 0
 
@@ -80,6 +86,7 @@ final class IPhoneHostStandby {
         let applies = setting && host.allowed && host.account != nil && !host.removed
         guard applies != self.applies else { return }
         self.applies = applies
+        if setup.agent != nil { agentStatus = .checking }
         applyAgent(applies)
         let supervisor = host.supervisor
         let directory = setup.directory
@@ -88,15 +95,53 @@ final class IPhoneHostStandby {
     }
 
     /// Registers or removes the login item, and while the setting applies registers it again on its own after a
-    /// failure (``agentRetryDelay``) until macOS takes it or the setting stops applying.
+    /// failure (``agentRetryDelay``) until macOS takes it or the setting stops applying. The launch and the person's
+    /// change never wait for macOS: the answer comes later, one question at a time.
     private func applyAgent(_ on: Bool) {
         agentRetry.cancel()
         guard let agent = host?.dependencies?.standby.agent else { return }
-        agentStatus = agent.apply(on)
-        guard on, case .failed = agentStatus else { return }
-        agentRetry.schedule(after: Self.agentRetryDelay, reason: "the standby login item failed to register") { @MainActor [weak self] in
-            guard let self, applies == true else { return }
-            applyAgent(true)
+        agentWanted = on
+        guard agentRun == nil else { return }
+        // task-owner: `agentRun`, one at a time; it ends when no newer wish is left, and stop() cancels it
+        agentRun = Task { [weak self] in
+            while let on = self?.takeAgentWish() {
+                let status = await agent.apply(on)
+                guard !Task.isCancelled else { return }
+                self?.agentAnswered(status, on: on)
+            }
+            guard !Task.isCancelled else { return } // `agentRun` is the new start's by now
+            self?.agentRun = nil
+        }
+    }
+
+    /// The newest wish, once. A run that was stopped gets none: a wish made since belongs to the new start's run.
+    private func takeAgentWish() -> Bool? {
+        guard !Task.isCancelled else { return nil }
+        defer { agentWanted = nil }
+        return agentWanted
+    }
+
+    private func agentAnswered(_ status: MobileStandbyAgent.Status, on: Bool) {
+        guard agentWanted == nil else { return }
+        let before = agentStatus
+        agentStatus = status
+        switch status {
+        case .failed where on:
+            retryAgent(on, after: Self.agentRetryDelay, reason: "the standby login item failed to register")
+        case .unknown:
+            if before != .unknown {
+                host?.logger.notice("macOS did not answer about the login item that starts cmux from a phone; nothing changed, asking again later")
+            }
+            retryAgent(on, after: Self.agentUnknownRetryDelay, reason: "macOS did not answer about the standby login item")
+        default:
+            break
+        }
+    }
+
+    private func retryAgent(_ on: Bool, after delay: Duration, reason: String) {
+        agentRetry.schedule(after: delay, reason: reason) { @MainActor [weak self] in
+            guard let self, applies == on else { return }
+            applyAgent(on)
         }
     }
 
@@ -122,7 +167,12 @@ final class IPhoneHostStandby {
     /// setting says.
     func stop() {
         following?.cancel()
+        // A question without its answer yet: the next start asks again, also when the choice is the same.
+        if agentRun != nil || agentRetry.isScheduled { applies = nil }
         agentRetry.cancel()
+        agentWanted = nil
+        agentRun?.cancel()
+        agentRun = nil
         linkGeneration &+= 1
         linkGrace.cancel()
         linked = false
@@ -153,6 +203,7 @@ final class IPhoneHostStandby {
         case .needsApproval: return IPhoneHostStrings.standbyNeedsApproval
         case .notInBuild: return IPhoneHostStrings.standbyUnsupported
         case .failed: return IPhoneHostStrings.standbyFailed
+        case .checking, .unknown: return nil
         case .off, .on: break
         }
         if reported?.state == .failed {
@@ -165,13 +216,14 @@ final class IPhoneHostStandby {
     }
 
     /// `on`, `needs_approval`, `failed` (cmux keeps trying) or `unsupported` (this build can't) while the setting
-    /// applies; nil otherwise (the page's data attribute).
+    /// applies; nil otherwise and while macOS has not answered (the page's data attribute).
     func stateName(reported: MobileHostStandby?) -> String? {
         guard applies == true else { return nil }
         switch agentStatus {
         case .needsApproval: return "needs_approval"
         case .notInBuild: return "unsupported"
         case .failed: return "failed"
+        case .checking, .unknown: return nil
         case .off, .on:
             guard reported?.state == .failed else { return "on" }
             return Self.unsupportedReasons.contains(reported?.reason ?? "") ? "unsupported" : "failed"

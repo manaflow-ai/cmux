@@ -1,0 +1,28 @@
+# ci-guards.yml reload.sh/seed.sh bun setup guard unit suite:
+# runs tests/test_ci_web_bundle_builders_set_up_bun.py directly in the step-table linux job.
+[step.ci-web-bundle-builders-bun-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite checking every reload.sh / seed.sh build job sets up bun first; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "Web bundle builders set up Bun unit tests"
+about = "run tests/test_ci_web_bundle_builders_set_up_bun.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-web-bundle-builders-bun-unit.toml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+  "scripts/ci/_vendor/**",
+  "tests/test_ci_web_bundle_builders_set_up_bun.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_ci_web_bundle_builders_set_up_bun.py
+"""

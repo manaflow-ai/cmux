@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BodyCache, bodyTokens, cachedDrawing } from "./bodyCache";
+import { BodyCache, bodyTokens, cachedDrawing, cachedMarkdownDrawing } from "./bodyCache";
 
 test("a body's text is parsed once and served to every later read", () => {
   const cache = new BodyCache<number>(4, 1000);
@@ -50,4 +50,32 @@ test("a drawing is kept per opener", () => {
   void cachedDrawing("<p>x</p>", openA, draw);
   void cachedDrawing("<p>x</p>", openB, draw);
   expect(draws).toBe(2);
+});
+
+test("cachedMarkdownDrawing keeps one rendered tree per opener and stays separate from HTML cache", () => {
+  const openA = () => {};
+  const openB = () => {};
+  let mdDraws = 0;
+  let htmlDraws = 0;
+  const mdA1 = cachedMarkdownDrawing("<p>same</p>", openA, () => {
+    mdDraws += 1;
+    return ["md", mdDraws];
+  });
+  const mdA2 = cachedMarkdownDrawing("<p>same</p>", openA, () => {
+    mdDraws += 1;
+    return ["md", mdDraws];
+  });
+  const mdB = cachedMarkdownDrawing("<p>same</p>", openB, () => {
+    mdDraws += 1;
+    return ["md", mdDraws];
+  });
+  const htmlA = cachedDrawing("<p>same</p>", openA, () => {
+    htmlDraws += 1;
+    return ["html"];
+  });
+  expect(mdA2).toBe(mdA1);
+  expect(mdB).not.toBe(mdA1);
+  expect(mdDraws).toBe(2);
+  expect(htmlDraws).toBe(1);
+  expect(htmlA).toEqual(["html"]);
 });

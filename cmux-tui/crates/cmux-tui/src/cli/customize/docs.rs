@@ -17,64 +17,116 @@ use cmux_customize::SURFACE_KEYS;
 use cmux_customize::schema::Schema;
 use serde_json::{Value, json};
 
+macro_rules! packed_doc {
+    ($packed:expr) => {{
+        static PACKED: cmux_embed::PackedStr = $packed;
+        &PACKED
+    }};
+}
+
 /// The extension recipe pages, by surface name (the page's file stem).
-const RECIPES: &[(&str, &str)] = &[
-    ("section", include_str!("../../../../../../skills/cmux-extension-author/recipes/section.md")),
+static RECIPES: &[(&str, &cmux_embed::PackedStr)] = &[
+    (
+        "section",
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/section.md"
+        ))),
+    ),
     (
         "live-section",
-        include_str!("../../../../../../skills/cmux-extension-author/recipes/live-section.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/live-section.md"
+        ))),
     ),
-    ("pane", include_str!("../../../../../../skills/cmux-extension-author/recipes/pane.md")),
-    ("newtab", include_str!("../../../../../../skills/cmux-extension-author/recipes/newtab.md")),
-    ("widget", include_str!("../../../../../../skills/cmux-extension-author/recipes/widget.md")),
-    ("command", include_str!("../../../../../../skills/cmux-extension-author/recipes/command.md")),
+    (
+        "pane",
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/pane.md"
+        ))),
+    ),
+    (
+        "newtab",
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/newtab.md"
+        ))),
+    ),
+    (
+        "widget",
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/widget.md"
+        ))),
+    ),
+    (
+        "command",
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/command.md"
+        ))),
+    ),
     (
         "composer-command",
-        include_str!("../../../../../../skills/cmux-extension-author/recipes/composer-command.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/composer-command.md"
+        ))),
     ),
     (
         "composer-mention",
-        include_str!("../../../../../../skills/cmux-extension-author/recipes/composer-mention.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/composer-mention.md"
+        ))),
     ),
     (
         "session-info",
-        include_str!("../../../../../../skills/cmux-extension-author/recipes/session-info.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/recipes/session-info.md"
+        ))),
     ),
 ];
 
 /// The copy-paste prompts, by name (the page's file stem).
-const PROMPTS: &[(&str, &str)] = &[
+static PROMPTS: &[(&str, &cmux_embed::PackedStr)] = &[
     (
         "sidebar-show",
-        include_str!("../../../../../../skills/cmux-extension-author/prompts/sidebar-show.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/prompts/sidebar-show.md"
+        ))),
     ),
     (
         "clone-app-flow",
-        include_str!("../../../../../../skills/cmux-extension-author/prompts/clone-app-flow.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/prompts/clone-app-flow.md"
+        ))),
     ),
     (
         "add-animation",
-        include_str!("../../../../../../skills/cmux-extension-author/prompts/add-animation.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/prompts/add-animation.md"
+        ))),
     ),
     (
         "new-tab-page",
-        include_str!("../../../../../../skills/cmux-extension-author/prompts/new-tab-page.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/prompts/new-tab-page.md"
+        ))),
     ),
     (
         "palette-command",
-        include_str!("../../../../../../skills/cmux-extension-author/prompts/palette-command.md"),
+        packed_doc!(cmux_embed::packed_str!(include_str!(
+            "../../../../../../skills/cmux-extension-author/prompts/palette-command.md"
+        ))),
     ),
     (
         "composer-slash-command",
-        include_str!(
+        packed_doc!(cmux_embed::packed_str!(include_str!(
             "../../../../../../skills/cmux-extension-author/prompts/composer-slash-command.md"
-        ),
+        ))),
     ),
 ];
 
 /// cmux's motion scale: the default length of every chrome animation (hover, fold, fade, ...),
 /// the file `gen-motion-scale.py` writes the pages' `--cmux-motion-*` tokens from.
-const MOTION_SCALE: &str = include_str!("../../../../../../schemas/motion-scale/motion-scale.json");
+static MOTION_SCALE: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
+    "../../../../../../schemas/motion-scale/motion-scale.json"
+));
 
 /// Generated reference surfaces that are neither one recipe nor one brief line: every public
 /// action, every key binding action, and the motion settings beside the timings they scale.
@@ -349,7 +401,7 @@ motion (`.animation`, `.contentTransition`, `.loop`) is in `cmux customize promp
         "\n## Default chrome timings\n\nAt the normal speed. Web pages and themes name them as `--cmux-motion-NAME` \
 (never a raw number).\n\n",
     );
-    let scale: Value = serde_json::from_str(MOTION_SCALE).unwrap_or(Value::Null);
+    let scale: Value = serde_json::from_str(&MOTION_SCALE.inflate()).unwrap_or(Value::Null);
     let purpose = |row: &Value| {
         let text = row["for"].as_str().unwrap_or_default();
         text.split(" (").next().unwrap_or(text).trim_end_matches('.').to_owned()
@@ -477,7 +529,7 @@ pub(super) fn surfaces(schema: &Schema) -> Vec<Surface> {
     SURFACE_KEYS
         .iter()
         .map(|(what, keys)| settings_surface(schema, what, keys))
-        .chain(RECIPES.iter().map(|(name, page)| extension_surface(schema, name, page)))
+        .chain(RECIPES.iter().map(|(name, page)| extension_surface(schema, name, page.get())))
         .chain([actions_surface(), keybindings_surface(), motion_surface(schema)])
         .collect()
 }
@@ -506,7 +558,7 @@ fn prompt_of(name: &'static str, page: &'static str) -> Prompt {
 }
 
 pub(super) fn prompts() -> Vec<Prompt> {
-    PROMPTS.iter().map(|(name, page)| prompt_of(name, page)).collect()
+    PROMPTS.iter().map(|(name, page)| prompt_of(name, page.get())).collect()
 }
 
 /// `docs` with no surface: one line per surface.

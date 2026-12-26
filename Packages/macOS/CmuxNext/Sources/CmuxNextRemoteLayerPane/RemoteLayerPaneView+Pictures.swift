@@ -1,8 +1,14 @@
 package import AppKit
 package import CmuxNextScreenshots
 import CmuxNextDesign
+import CmuxTheme
 
 extension RemoteLayerPaneView {
+    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
+    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
+    /// window's glass or picture shows), which the helper's clear canvas lets show through.
+    var pictureGround: CGColor { themeScope.tokens.contentBackground.withAlpha(1).cgColor }
+
     /// The any-content panes shown in `window` as layers of a screenshot of the window: the window server's image of
     /// the window leaves hosted contexts out, so each running helper's own picture is painted over its pane, under the
     /// window's in-window overlays (a dialog's card) and inside the part of the pane that shows. A helper that gives no

@@ -61,6 +61,12 @@ pub(crate) mod mirror;
 #[path = "mesh_read_wait.rs"]
 pub(crate) mod hub_wait;
 
+#[path = "mesh_read_conn.rs"]
+mod relay_conn;
+#[cfg(all(test, acpmux_tests_server))]
+use relay_conn::{HUB_INFO_BYTES, HUB_QUEUE_KEEP};
+pub(crate) use relay_conn::{MESH_FIT_PARAM, fit_info};
+
 /// The methods a read may run: each answers a page of a session and changes nothing.
 const READ_METHODS: &[&str] = &[
     method::MUX_INFO,
@@ -138,6 +144,9 @@ const EVENT_PARAMS: &[&str] = &[
 fn crossing(m: &str) -> &'static [&'static str] {
     match m {
         _ if pages(m) => EVENT_PARAMS,
+        method::MUX_INFO => {
+            &[crate::server::peer_forward::ROW_WILL_DO, "waitLogs", "omitTimeBreakdown"]
+        }
         method::MUX_HISTORY => &["limit"],
         method::MUX_SESSION_SEARCH => &["query", "role", "sinceMs", "limit", "withTurnTime"],
         method::MUX_RENAME => &["newName", "to", "newHandle"],
@@ -211,7 +220,7 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
 
 /// One read of `body` for the session `to` names, its answer at most `fits` bytes: a hub
 /// message's 64 KiB, or a carrier stream's [`DIRECT_READ_BYTES`].
-async fn run_read(
+pub(super) async fn run_read(
     hub: &Arc<Hub>,
     to: &Target,
     body_text: &str,
@@ -255,9 +264,11 @@ async fn run_read(
     }
     // Whether the sender reads an answer in parts: only when a smallest page still does not fit.
     let in_parts = body.get("parts").and_then(Value::as_bool) == Some(true);
-    for key in crossing(m) {
-        if let Some(value) = asked.and_then(|p| p.get(*key)) {
-            params[*key] = value.clone();
+    if let Some(obj) = params.as_object_mut() {
+        for key in crossing(m) {
+            if let Some(value) = asked.and_then(|p| p.get(*key)) {
+                obj.insert((*key).to_owned(), value.clone());
+            }
         }
     }
     // A carrier stream takes the page the asker asked for, up to [`DIRECT_PAGE_BYTES`].
@@ -270,24 +281,36 @@ async fn run_read(
     if waits {
         hub_wait::receive(&mut params, &session.id);
     }
-    let (tx, mut rx) = super::relay_connection(hub);
-    let init = json!({
-        "protocolVersion": 1,
-        "clientCapabilities": {},
-        "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
-        "_meta": crate::abi_hello::meta(),
-    });
-    super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
-    if m == method::MUX_ATTACH {
-        // Seen by no one here: it neither wakes the agent nor shows as a viewer.
-        params["visible"] = json!(false);
+    if m == method::MUX_INFO
+        && params.get(crate::server::peer_forward::ROW_WILL_DO).and_then(Value::as_bool)
+            != Some(true)
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.insert(MESH_FIT_PARAM.to_owned(), json!(true));
     }
-    for id in 2.. {
-        if pages(m) {
-            params["maxBytes"] = json!(budget);
+    let mut ephemeral = if m == method::MUX_ATTACH {
+        // Seen by no one here: it neither wakes the agent nor shows as a viewer.
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("visible".to_owned(), json!(false));
         }
-        let mut reply =
-            super::rpc_call(&tx, &mut rx, id, m, params.clone()).await.map_err(failure)?;
+        Some(relay_conn::open_ephemeral(hub).await.map_err(failure)?)
+    } else {
+        None
+    };
+    for id in 2.. {
+        if pages(m)
+            && let Some(obj) = params.as_object_mut()
+        {
+            obj.insert("maxBytes".to_owned(), json!(budget));
+        }
+        let mut reply = match ephemeral.as_mut() {
+            Some((tx, rx)) => {
+                super::rpc_call(tx, rx, id, m, params.clone()).await.map_err(failure)?
+            }
+            None => {
+                hub.mesh_read_flights.relay.call(hub, m, params.clone()).await.map_err(failure)?
+            }
+        };
         if m == method::MUX_INFO {
             fit_info(&mut reply);
         }
@@ -389,37 +412,6 @@ pub(crate) async fn host_health(
             Asked::Failed(e) => e,
         });
     health_of(answer)
-}
-
-/// The queued prompts an `_acpmux/info` through the hub carries: the next ones to run. The
-/// rest are counted (`queueCount`, `queueTruncated`); `acpmux queue HOST/NAME` lists them all.
-const HUB_QUEUE_KEEP: usize = 16;
-
-/// The most an `_acpmux/info` answer through the hub holds: one hub message, with room for the
-/// ack and the `peer`/`via` the sender adds.
-const HUB_INFO_BYTES: usize = 56 * 1024;
-
-/// A chat's detail as one hub message, whatever its queue or fields hold: its queue cut to
-/// [`HUB_QUEUE_KEEP`], then its largest fields trimmed, marked `omitted` (`hub/reply_fit.rs`),
-/// until it fits [`HUB_INFO_BYTES`]. A whole detail went in 45 KiB parts, one round trip each:
-/// claude-sr2-coord's was 373 KB (229 KB of it 368 queued prompts, 76 KB `timeBreakdown`), ten
-/// round trips through a busy host's inbox, 52 to 106 s, past the 50 s a read waits
-/// (cmuxterm-hq#15806). `acpmux last HOST/NAME` reads it first, so it paid the same.
-fn fit_info(reply: &mut Value) {
-    let queued = reply.get_mut("queue").and_then(Value::as_array_mut).and_then(|queue| {
-        let count = queue.len();
-        (count > HUB_QUEUE_KEEP).then(|| {
-            queue.truncate(HUB_QUEUE_KEEP);
-            count
-        })
-    });
-    if let Some(count) = queued
-        && let Some(object) = reply.as_object_mut()
-    {
-        object.insert("queueCount".into(), json!(count));
-        object.insert("queueTruncated".into(), json!(true));
-    }
-    crate::hub::reply_fit::fit_object(reply, HUB_INFO_BYTES);
 }
 
 fn failure(failure: super::ControlFailure) -> String {
@@ -738,7 +730,7 @@ fn recipient(host: &str, key: &str) -> Target {
 }
 
 /// The request body a read carries: the method and only the params the receiver takes.
-fn body(m: &str, params: &Value) -> String {
+pub(super) fn body(m: &str, params: &Value) -> String {
     let mut picked = serde_json::Map::new();
     for key in crossing(m) {
         if let Some(value) = params.get(*key) {
@@ -783,10 +775,18 @@ async fn read_body(
 pub(crate) struct Reads {
     flights: crate::single_flight::SingleFlight<ReadKey, Result<Value, RpcError>>,
     pub(crate) mirror: mirror::Mirror,
+    relay: relay_conn::Pool,
     /// Machines whose carrier read failed, and when: read through the hub until
     /// [`DIRECT_RETRY_AFTER`] has passed.
     #[cfg(feature = "hub-carrier")]
     direct_down: std::sync::Mutex<std::collections::HashMap<String, tokio::time::Instant>>,
+}
+
+#[cfg(test)]
+impl Reads {
+    pub(super) fn relay_init_count(&self) -> u64 {
+        self.relay.init_count()
+    }
 }
 
 #[cfg(feature = "hub-carrier")]

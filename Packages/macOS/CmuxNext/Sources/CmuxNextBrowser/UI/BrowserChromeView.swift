@@ -1,7 +1,6 @@
-public import AppKit
+public import AppKit; public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import CmuxNextDesign
 import CmuxNextIcons
-import CmuxNextPages
 
 /// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
@@ -12,7 +11,7 @@ public final class BrowserChromeView: NSView {
 
     public let addressBar: AddressBarView
     /// Page Info, made when it first opens (`pageInfo`), and its command route (the App's registry).
-    var pageInfoIfMade: PageInfoController?
+    var pageInfoIfMade: PageInfoController?; public var makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     public var pageInfoCommandRouter: ((PageInfoCommand) -> Bool)? { didSet { pageInfoIfMade?.commandRouter = pageInfoCommandRouter } }
 
     /// Which part of the chrome holds a responder view.
@@ -215,7 +214,7 @@ public final class BrowserChromeView: NSView {
 
     public func hideFindBar() {
         guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
-        findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
+        findBar.stopFind(); findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
         Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
             guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
             self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()
@@ -349,10 +348,10 @@ public final class BrowserChromeView: NSView {
             contentContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
-        // Re-read when an observed token changes (the flush corner's value among them).
+        // Re-read when an observed token changes (the flush corner's value among them). `render()` alone syncs the site's
+        // color: read here, the tab's state would repaint the whole toolbar on every title and history change.
         density.update { [weak self] in
             guard let self else { return }
-            syncToolbarChromeTheme(animated: false)
             updateColors()
             // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
             (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true

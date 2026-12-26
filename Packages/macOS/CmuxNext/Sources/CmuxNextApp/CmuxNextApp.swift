@@ -74,6 +74,7 @@ public struct CmuxNextApp {
         launchImages.prefetch(on: work) { DebugTimings.markLaunch($0) }; chromium.start(on: work) { claim != .launchBeside && launchImages.savedPagesExist() } // a restored Chromium page's framework
         TerminalLaunchFrames.beside(state).prefetch(on: work, mark: { DebugTimings.markLaunch($0) }, markAt: { DebugTimings.markLaunch($0, at: $1) })
         relaunchWake.begin(on: work)
+        let classicSave = FirstLaunchOnboarding().probeClassicSave(in: BuildStatePaths.current.classicSessionsDirectory(), hasExistingInstall: hasPriorInstall, on: work)
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
         let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }; let debugTunablesRead = DebugSettingsService.startLaunchRead(launch: environment.launch) // and the settings + debug-tunables files: from AppDelegate's init they started ~37 ms later and tunables landed after frame 1
         let sidebarSnapshotRead = environment.sidebarSnapshotFile?.startLaunchRead(on: work) ?? Task { nil }; let keptChatFacesRead = KeptChatFacesFile.startLaunchRead(beside: environment.sidebarSnapshotFile?.url, on: work)
@@ -82,8 +83,7 @@ public struct CmuxNextApp {
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
         environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled, hasExistingInstall: hasPriorInstall,
-                                              classicSessions: BuildStatePaths.current.classicSessionsDirectory(),
-                                              classicConfig: BuildStatePaths.current.classicDockConfigFile().deletingLastPathComponent())
+                                              classicConfig: BuildStatePaths.current.classicDockConfigFile().deletingLastPathComponent(), classicSaved: classicSave?.found)
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
         let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront, classicWelcome: environment.showsClassicWelcome) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")

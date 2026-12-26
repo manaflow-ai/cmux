@@ -25,10 +25,20 @@ fn in_ranges(cp: u32, ranges: &[(u32, u32)]) -> bool {
 
 /// A code point's cells when printed on its own: 0, 1 or 2 (Ghostty's
 /// `unicode.table.get(c).width`; every code point up to U+00FF is 1).
+#[inline]
 pub fn width(ch: char) -> usize {
     let cp = u32::from(ch);
     if cp <= 0xFF {
         return 1;
+    }
+    // Contiguous width-2 script blocks in `tables::WIDTH` (CJK Unified Ideographs,
+    // CJK Extension A, Hangul Syllables, Hiragana, Katakana): O(1) without binary search.
+    if (0x3250..=0xA48C).contains(&cp)
+        || (0xAC00..=0xD7A3).contains(&cp)
+        || (0x3041..=0x3096).contains(&cp)
+        || (0x309B..=0x30FF).contains(&cp)
+    {
+        return 2;
     }
     let found = tables::WIDTH.binary_search_by(|&(a, b, _)| {
         if b < cp {
@@ -70,13 +80,18 @@ pub fn width_effect(prev: char, ch: char) -> WidthEffect {
 
 /// Emoji modifiers are the only ranges in `ZERO_IN_GRAPHEME` besides the
 /// prepends.
+#[inline]
 fn is_prepend(cp: u32) -> bool {
-    !(0x1F3FB..=0x1F3FF).contains(&cp) && in_ranges(cp, tables::ZERO_IN_GRAPHEME)
+    if !(0x0600..=0x0D4E).contains(&cp) && !(0x110BD..=0x11F02).contains(&cp) {
+        return false;
+    }
+    in_ranges(cp, tables::ZERO_IN_GRAPHEME)
 }
 
 /// Letters and symbols that start a cluster after anything but a prepend
 /// (grapheme break property Other, not extended pictographic, not an Indic
 /// conjunct consonant): no segmentation needed for the common case.
+#[inline]
 fn starts_cluster(cp: u32) -> bool {
     matches!(cp,
         0x100..=0x2FF
@@ -91,16 +106,46 @@ fn starts_cluster(cp: u32) -> bool {
         | 0xFF01..=0xFF60)
 }
 
+/// Whether `ch` starts a new cluster after the single code point `prev`,
+/// without heap allocation.
+#[inline]
+pub fn is_break_char(prev: char, ch: char) -> bool {
+    if starts_cluster(u32::from(ch)) {
+        return !is_prepend(u32::from(prev));
+    }
+    let mut buf = [0u8; 8];
+    let prev_len = prev.encode_utf8(&mut buf).len();
+    let ch_len = buf.get_mut(prev_len..).map_or(0, |tail| ch.encode_utf8(tail).len());
+    let total = prev_len + ch_len;
+    let joined = buf.get(..total).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
+    let mut cursor = GraphemeCursor::new(prev_len, joined.len(), true);
+    cursor.is_boundary(joined, 0).unwrap_or(true)
+}
+
 /// Whether `ch` starts a new cluster after the cluster `text` (Ghostty's
 /// `graphemeBreak` run over the cell's code points, then `ch`).
 pub fn is_break(text: &str, ch: char) -> bool {
     let mut chars = text.chars();
-    if let (Some(only), None) = (chars.next(), chars.next())
-        && starts_cluster(u32::from(ch))
-    {
-        return !is_prepend(u32::from(only));
+    if let (Some(only), None) = (chars.next(), chars.next()) {
+        return is_break_char(only, ch);
     }
-    let mut joined = String::with_capacity(text.len() + ch.len_utf8());
+    let mut ch_buf = [0u8; 4];
+    let ch_bytes = ch.encode_utf8(&mut ch_buf).as_bytes();
+    let total = text.len() + ch_bytes.len();
+    if total <= 64 {
+        let mut buf = [0u8; 64];
+        if let Some(head) = buf.get_mut(..text.len()) {
+            head.copy_from_slice(text.as_bytes());
+        }
+        if let Some(tail) = buf.get_mut(text.len()..total) {
+            tail.copy_from_slice(ch_bytes);
+        }
+        if let Some(joined) = buf.get(..total).and_then(|s| std::str::from_utf8(s).ok()) {
+            let mut cursor = GraphemeCursor::new(text.len(), joined.len(), true);
+            return cursor.is_boundary(joined, 0).unwrap_or(true);
+        }
+    }
+    let mut joined = String::with_capacity(total);
     joined.push_str(text);
     joined.push(ch);
     let mut cursor = GraphemeCursor::new(text.len(), joined.len(), true);

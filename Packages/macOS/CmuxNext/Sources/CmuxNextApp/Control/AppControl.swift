@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
@@ -82,8 +82,7 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
-        self.service = service; DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: Self.nightlySessionConsent(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))), overBudget: watchdog.overBudget, sampling: recordsTaskBudgets, logsRuns: ControlService.isDebugBuild); actionBudget = budget
         services.restartControlListener = { [weak service] in try service?.restartListener() }
         registerSyncBarrier(service.router, daemon: services.daemon)
@@ -96,7 +95,7 @@ final class AppControl {
         service.router.register(KeybindingControl.methods(services: services))
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
         let feedback = FeedbackControl()
-        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { return try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta) } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.data) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
+        service.router.register(VideoControl().methods() + [.mainActor(FeedbackControl.methodName) { call in let email = call.params["email"]?.stringValue ?? "", body = call.params["body"]?.stringValue ?? "", paths = call.params["image_paths"]?.arrayValue?.compactMap(\.stringValue) ?? [], meta = feedback.metadata(); return .followUp { do { let count = try await feedback.submit(email: email, body: body, imagePaths: paths, metadata: meta); return ["submitted": .bool(true), "attachment_count": .number(Double(count))] } catch let err as FeedbackControlError { throw ControlError(code: err.code, message: err.message, data: err.invalidPath.map { ["path": .string($0)] }) } } }.withDeadline(.fixed(FeedbackControl.deadline))])
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
         service.router.register([.agentAcpmux(daemonLink: services.daemon.cloudAPILink) { AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true), environment: ProcessInfo.processInfo.environment).map { ($0.socketPath, $0.home.path) } }])
         service.router.register(SettingsControl.methods(services: services))
@@ -314,7 +313,7 @@ final class AppControl {
             // Remote localhost proxy: port, counters, recent outcomes.
             .mainActor("debug.remote-localhost") { [weak services] _ in
                 guard let services else { return .value(.null) }
-                return .value(services.remoteLocalhost.report())
+                let r = services.remoteLocalhost.report(); return .value(.object(["ports": .object(r.ports.mapValues { .number(Double($0)) }), "enabled": .bool(r.enabled), "machines": .number(Double(r.machines)), "debug_socket": r.debugSocket.map(CmuxNextSettings.JSONValue.string) ?? .null, "proxy": .object(r.proxy.mapValues { .number(Double($0)) }), "recent": .array(r.recent.map(CmuxNextSettings.JSONValue.string)), "plans": .object(r.plans.mapValues(CmuxNextSettings.JSONValue.string)), "bound": .object(r.bound.mapValues { $0.map(CmuxNextSettings.JSONValue.string) ?? .null }), "cloud_egress": .object(r.cloudEgress.mapValues(CmuxNextSettings.JSONValue.string))]))
             },
             // Every Chromium page's origin, hidden state and renderer client ids (bench_power.py loaded).
             .mainActor("debug.cef_pages") { [weak services] _ in

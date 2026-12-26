@@ -159,3 +159,25 @@ fn antigravity_receives_no_cmux_guidance_or_skill_index() -> Result<(), serde_js
     assert_eq!(for_session(&cfg, "antigravity", false), None);
     Ok(())
 }
+
+/// Aziz, 2026-12-22: a Codex chat told "use my iPhone 16 Plus" reached for `devicectl` because
+/// its first turn had no cmux skill index: the index went off with `agents.guidance.codex`
+/// (default off since #85422). The switches turn off cmux's chat guidance only; the skills for
+/// the chat's own tools are always listed.
+#[test]
+fn cmux_skills_reach_codex_and_other_agents_with_every_switch_off() {
+    let off = Switches { claude: false, codex: false, other: false, user_skills: false };
+    assert_eq!(off, Switches { user_skills: false, ..Switches::default() }, "the defaults");
+    let root = Path::new("/plugin/skills");
+    let index = [UserSkill {
+        name: "cmux-iphone-use".into(),
+        description: "cmux iPhone Use, for a real iPhone connected to this Mac.".into(),
+        dir: root.join("cmux-iphone-use"),
+    }];
+    for family in [Family::Codex, Family::Other] {
+        let text = session_text(family, &off, &[], &index).expect("the index alone");
+        assert!(text.contains("- cmux-iphone-use: cmux iPhone Use"), "{family:?}: {text}");
+        assert!(text.contains("/plugin/skills/<name>/SKILL.md"), "{text}");
+    }
+    assert_eq!(session_text(Family::Codex, &off, &[], &[]), None);
+}

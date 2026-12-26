@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 
 /// The trail rows' action target: a row's tag is its trail index.
 final class TitlebarHistoryMenuTarget: NSObject {
@@ -84,6 +84,7 @@ public struct TitlebarHistoryMenu {
     /// closed item, so the row runs the action the palette, Cmd-Shift-T and the CLI run (nil: no row).
     public static func make(_ sections: [LocationTrailMenuSection], closed: TitlebarHistoryClosedSection? = nil,
                             style: TitlebarHistoryMenuStyle = .inline,
+                            iconPointSize: CGFloat? = nil,
                             choose: @escaping (Int) -> Void,
                             reopenRow: (_ id: String, _ title: String) -> NSMenuItem? = { _, _ in nil },
                             showAll: NSMenuItem?) -> NSMenu {
@@ -110,7 +111,7 @@ public struct TitlebarHistoryMenu {
             // (Leo 2026-11-06: "don't increase any size ... don't baloon it").
             let others = menu.items.map(\.title) + [HistoryStrings.menuRecentlyClosed, showAll == nil ? "" : HistoryStrings.menuShowAll]
             let width = max(closedMinWidth, others.map(titleWidth).max() ?? 0)
-            let rows = closedRows(closed, icons: style == .inlineIcons, width: width, reopenRow: reopenRow)
+            let rows = closedRows(closed, icons: style == .inlineIcons, iconPointSize: iconPointSize, width: width, reopenRow: reopenRow)
             if style == .submenu {
                 let item = NSMenuItem(title: HistoryStrings.menuRecentlyClosed, action: nil, keyEquivalent: "")
                 let submenu = NSMenu(title: HistoryStrings.menuRecentlyClosed)
@@ -132,7 +133,7 @@ public struct TitlebarHistoryMenu {
 
     /// The Recently Closed rows, newest first and at most ``closedLimit``, or the one disabled line
     /// that says why there are none.
-    static func closedRows(_ closed: TitlebarHistoryClosedSection, icons: Bool, width: CGFloat,
+    static func closedRows(_ closed: TitlebarHistoryClosedSection, icons: Bool, iconPointSize: CGFloat? = nil, width: CGFloat,
                            reopenRow: (String, String) -> NSMenuItem?) -> [NSMenuItem] {
         switch closed {
         // The notes are our own short copy, shown whole: cut, they would say nothing. Their width is the
@@ -143,8 +144,8 @@ public struct TitlebarHistoryMenu {
             return rows.prefix(closedLimit).compactMap { closedRow in
                 guard let row = reopenRow(closedRow.id, closedTitle(closedRow, fitting: width)) else { return nil }
                 if icons {
-                    row.image = NSImage(systemSymbolName: symbol(closedRow.kind), accessibilityDescription: nil)?
-                        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: TypeScale.body, weight: .regular))
+                    let image = NSImage(systemSymbolName: symbol(closedRow.kind), accessibilityDescription: nil)
+                    row.image = iconPointSize.flatMap { image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: $0, weight: .regular)) } ?? image
                 }
                 row.identifier = NSUserInterfaceItemIdentifier(closedRow.id)
                 return row

@@ -135,14 +135,17 @@ public nonisolated struct SystemCrashReport: Sendable, Equatable {
         return captured.timeIntervalSince(launched)
     }
 
+    private static let makeDateFormatter: @Sendable () -> DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss Z"; return f
+    }
+
     /// A report time (`2026-10-27 21:03:37.6504 -0700`); the fraction has 2 to 6 digits.
     static func date(_ text: String) -> Date? {
         let parts = text.split(separator: " ")
         guard parts.count == 3 else { return nil }
         let clock = parts[1].split(separator: ".", maxSplits: 1)
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        let dict = Thread.current.threadDictionary, key = "cmux.SystemCrashReport.date"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeDateFormatter(); dict[key] = f; return f }()
         guard let time = clock.first, let whole = formatter.date(from: "\(parts[0]) \(time) \(parts[2])") else { return nil }
         guard clock.count == 2, let fraction = Double("0." + clock[1]) else { return whole }
         return whole.addingTimeInterval(fraction)

@@ -1,4 +1,4 @@
-import CmuxVNC
+public import CmuxVNC
 import Foundation
 import os
 

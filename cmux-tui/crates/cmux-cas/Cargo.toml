@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "cas/1 (RFD 0166): content-addressed artifacts. FastCDC chunks, a manifest of what a tree holds, a signed pointer naming it, and the plan that moves only the chunks the client lacks, from R2 pack files by Range GET as the floor"
 
 [lints]
@@ -53,40 +54,19 @@ path = "src/bin/cas-publish.rs"
 required-features = ["store"]
 
 [[test]]
-name = "dedup"
+name = "it_store"
+path = "tests/it_store/main.rs"
 required-features = ["store"]
 
 [[test]]
-name = "lazy"
-required-features = ["store"]
-
-[[test]]
-name = "lockstep"
-required-features = ["store"]
-
-[[test]]
-name = "npm"
+name = "it_public"
+path = "tests/it_public/main.rs"
 required-features = ["public"]
-
-[[test]]
-name = "patch_fetch"
-required-features = ["store"]
-
-[[test]]
-name = "public"
-required-features = ["public"]
-
-[[test]]
-name = "publish_fetch"
-required-features = ["store"]
 
 [[test]]
 name = "round_trip"
+path = "tests/round_trip.rs"
 required-features = ["pointer"]
-
-[[test]]
-name = "seed"
-required-features = ["public"]
 
 [dependencies]
 base64 = { workspace = true, optional = true }
@@ -97,7 +77,7 @@ flate2 = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-tar = { workspace = true, optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -106,7 +86,7 @@ blake3 = "1"
 ring.workspace = true
 tempfile = "3"
 sha2.workspace = true
-tar.workspace = true
+tar = { version = "0.4", default-features = false }
 flate2.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

@@ -527,268 +527,6 @@
         }
       }
     },
-    "remote.recovery.checkMachine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check Machine"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فحص الجهاز"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provjeri mašinu"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kontrollér maskine"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Maschine prüfen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Comprobar máquina"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vérifier la machine"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verifica macchina"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "マシンを確認"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ពិនិត្យម៉ាស៊ីន"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "머신 확인"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kontroller maskin"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sprawdź maszynę"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verificar máquina"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить машину"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตรวจสอบเครื่อง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Makineyi kontrol et"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Перевірити машину"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra máy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "检查机器"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檢查機器"
-          }
-        }
-      }
-    },
-    "remote.recovery.copyError": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy Error"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "نسخ الخطأ"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiraj grešku"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiér fejl"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fehler kopieren"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar error"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copier l’erreur"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copia errore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "エラーをコピー"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ចម្លងកំហុស"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오류 복사"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopier feil"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopiuj błąd"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copiar erro"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скопировать ошибку"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "คัดลอกข้อผิดพลาด"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hatayı kopyala"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Копіювати помилку"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sao chép lỗi"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "复制错误"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "複製錯誤"
-          }
-        }
-      }
-    },
     "remote.recovery.retry": {
       "extractionState": "manual",
       "localizations": {
@@ -12978,127 +12716,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %1$@ stopped: %2$@. Choose Copy Error for the details."
+            "value": "cmux on %1$@ stopped: %2$@."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "توقف cmux على %1$@: %2$@. اختر «نسخ الخطأ» للاطلاع على التفاصيل."
+            "value": "توقف cmux على %1$@: %2$@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %1$@ je stao: %2$@. Odaberite Kopiraj grešku za detalje."
+            "value": "cmux na %1$@ je stao: %2$@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %1$@ stoppede: %2$@. Vælg Kopiér fejl for detaljer."
+            "value": "cmux på %1$@ stoppede: %2$@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf %1$@ wurde beendet: %2$@. Wähle „Fehler kopieren“ für die Details."
+            "value": "cmux auf %1$@ wurde beendet: %2$@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en %1$@ se detuvo: %2$@. Elige Copiar error para ver los detalles."
+            "value": "cmux en %1$@ se detuvo: %2$@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur %1$@ s’est arrêté : %2$@. Choisissez Copier l’erreur pour les détails."
+            "value": "cmux sur %1$@ s’est arrêté : %2$@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su %1$@ si è fermato: %2$@. Scegli Copia errore per i dettagli."
+            "value": "cmux su %1$@ si è fermato: %2$@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ の cmux が停止しました: %2$@。詳細は「エラーをコピー」を選んでください。"
+            "value": "%1$@ の cmux が停止しました: %2$@。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ %1$@ បានឈប់៖ %2$@។ ជ្រើស ចម្លងកំហុស ដើម្បីមើលព័ត៌មានលម្អិត។"
+            "value": "cmux នៅលើ %1$@ បានឈប់៖ %2$@។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@의 cmux가 중지됨: %2$@. 자세한 내용은 오류 복사를 선택하세요."
+            "value": "%1$@의 cmux가 중지됨: %2$@."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %1$@ stoppet: %2$@. Velg Kopier feil for detaljer."
+            "value": "cmux på %1$@ stoppet: %2$@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %1$@ zatrzymał się: %2$@. Wybierz Kopiuj błąd, aby zobaczyć szczegóły."
+            "value": "cmux na %1$@ zatrzymał się: %2$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux em %1$@ parou: %2$@. Escolha Copiar erro para ver os detalhes."
+            "value": "O cmux em %1$@ parou: %2$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %1$@ остановился: %2$@. Выберите «Скопировать ошибку», чтобы увидеть подробности."
+            "value": "cmux на %1$@ остановился: %2$@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน %1$@ หยุดทำงาน: %2$@ เลือก คัดลอกข้อผิดพลาด เพื่อดูรายละเอียด"
+            "value": "cmux บน %1$@ หยุดทำงาน: %2$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ üzerindeki cmux durdu: %2$@. Ayrıntılar için Hatayı Kopyala'yı seçin."
+            "value": "%1$@ üzerindeki cmux durdu: %2$@."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %1$@ зупинився: %2$@. Виберіть «Скопіювати помилку», щоб побачити подробиці."
+            "value": "cmux на %1$@ зупинився: %2$@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên %1$@ đã dừng: %2$@. Chọn Sao chép lỗi để xem chi tiết."
+            "value": "cmux trên %1$@ đã dừng: %2$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 上的 cmux 已停止：%2$@。选择“拷贝错误”以查看详细信息。"
+            "value": "%1$@ 上的 cmux 已停止：%2$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 上的 cmux 已停止：%2$@。選擇「拷貝錯誤」以查看詳細資訊。"
+            "value": "%1$@ 上的 cmux 已停止：%2$@。"
           }
         }
       }
@@ -13240,127 +12978,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux on %@ stopped. Choose Copy Error for the details."
+            "value": "cmux on %@ stopped."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "توقف cmux على %@. اختر «نسخ الخطأ» للاطلاع على التفاصيل."
+            "value": "توقف cmux على %@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ je stao. Odaberite Kopiraj grešku za detalje."
+            "value": "cmux na %@ je stao."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ stoppede. Vælg Kopiér fejl for detaljer."
+            "value": "cmux på %@ stoppede."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux auf %@ wurde beendet. Wähle „Fehler kopieren“ für die Details."
+            "value": "cmux auf %@ wurde beendet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux en %@ se detuvo. Elige Copiar error para ver los detalles."
+            "value": "cmux en %@ se detuvo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux sur %@ s’est arrêté. Choisissez Copier l’erreur pour les détails."
+            "value": "cmux sur %@ s’est arrêté."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux su %@ si è fermato. Scegli Copia errore per i dettagli."
+            "value": "cmux su %@ si è fermato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ の cmux が停止しました。詳細は「エラーをコピー」を選んでください。"
+            "value": "%@ の cmux が停止しました。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux នៅលើ %@ បានឈប់។ ជ្រើស ចម្លងកំហុស ដើម្បីមើលព័ត៌មានលម្អិត។"
+            "value": "cmux នៅលើ %@ បានឈប់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@의 cmux가 중지되었습니다. 자세한 내용은 오류 복사를 선택하세요."
+            "value": "%@의 cmux가 중지되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux på %@ stoppet. Velg Kopier feil for detaljer."
+            "value": "cmux på %@ stoppet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux na %@ zatrzymał się. Wybierz Kopiuj błąd, aby zobaczyć szczegóły."
+            "value": "cmux na %@ zatrzymał się."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux em %@ parou. Escolha Copiar erro para ver os detalhes."
+            "value": "O cmux em %@ parou."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ остановился. Выберите «Скопировать ошибку», чтобы увидеть подробности."
+            "value": "cmux на %@ остановился."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux บน %@ หยุดทำงาน เลือก คัดลอกข้อผิดพลาด เพื่อดูรายละเอียด"
+            "value": "cmux บน %@ หยุดทำงาน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ üzerindeki cmux durdu. Ayrıntılar için Hatayı Kopyala'yı seçin."
+            "value": "%@ üzerindeki cmux durdu."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux на %@ зупинився. Виберіть «Скопіювати помилку», щоб побачити подробиці."
+            "value": "cmux на %@ зупинився."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux trên %@ đã dừng. Chọn Sao chép lỗi để xem chi tiết."
+            "value": "cmux trên %@ đã dừng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 已停止。选择“拷贝错误”以查看详细信息。"
+            "value": "%@ 上的 cmux 已停止。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 上的 cmux 已停止。選擇「拷貝錯誤」以查看詳細資訊。"
+            "value": "%@ 上的 cmux 已停止。"
           }
         }
       }
@@ -13371,127 +13109,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Reconnect Machine. Choose Copy Error for the details."
+            "value": "SSH sign-in to %@ failed. Check your key or agent, then choose Reconnect Machine."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "فشل تسجيل الدخول عبر SSH إلى %@. تحقّق من المفتاح أو الوكيل ثم اختر إعادة الاتصال بالجهاز. اختر «نسخ الخطأ» للاطلاع على التفاصيل."
+            "value": "فشل تسجيل الدخول عبر SSH إلى %@. تحقّق من المفتاح أو الوكيل ثم اختر إعادة الاتصال بالجهاز."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH prijava na %@ nije uspjela. Provjerite ključ ili agent, pa odaberite Ponovo poveži mašinu. Odaberite Kopiraj grešku za detalje."
+            "value": "SSH prijava na %@ nije uspjela. Provjerite ključ ili agent, pa odaberite Ponovo poveži mašinu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH-login på %@ mislykkedes. Tjek din nøgle eller agent, og vælg derefter Genforbind maskine. Vælg Kopiér fejl for detaljer."
+            "value": "SSH-login på %@ mislykkedes. Tjek din nøgle eller agent, og vælg derefter Genforbind maskine."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die SSH-Anmeldung bei %@ ist fehlgeschlagen. Prüfe deinen Schlüssel oder Agent und wähle dann „Maschine erneut verbinden“. Wähle „Fehler kopieren“ für die Details."
+            "value": "Die SSH-Anmeldung bei %@ ist fehlgeschlagen. Prüfe deinen Schlüssel oder Agent und wähle dann „Maschine erneut verbinden“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Falló el inicio de sesión SSH en %@. Revisa tu clave o agente y elige Reconectar máquina. Elige Copiar error para ver los detalles."
+            "value": "Falló el inicio de sesión SSH en %@. Revisa tu clave o agente y elige Reconectar máquina."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Échec de la connexion SSH à %@. Vérifiez votre clé ou votre agent, puis choisissez Reconnecter la machine. Choisissez Copier l’erreur pour les détails."
+            "value": "Échec de la connexion SSH à %@. Vérifiez votre clé ou votre agent, puis choisissez Reconnecter la machine."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accesso SSH a %@ non riuscito. Controlla la chiave o l’agente, poi scegli Riconnetti macchina. Scegli Copia errore per i dettagli."
+            "value": "Accesso SSH a %@ non riuscito. Controlla la chiave o l’agente, poi scegli Riconnetti macchina."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ への SSH サインインに失敗しました。キーまたはエージェントを確認してから「マシンに再接続」を選んでください。詳細は「エラーをコピー」を選んでください。"
+            "value": "%@ への SSH サインインに失敗しました。キーまたはエージェントを確認してから「マシンに再接続」を選んでください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការចូល SSH ទៅ %@ បានបរាជ័យ។ ពិនិត្យកូនសោ ឬ agent រួចជ្រើស ភ្ជាប់ម៉ាស៊ីនឡើងវិញ។ ជ្រើស ចម្លងកំហុស ដើម្បីមើលព័ត៌មានលម្អិត។"
+            "value": "ការចូល SSH ទៅ %@ បានបរាជ័យ។ ពិនិត្យកូនសោ ឬ agent រួចជ្រើស ភ្ជាប់ម៉ាស៊ីនឡើងវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에 SSH 로그인하지 못했습니다. 키 또는 에이전트를 확인한 뒤 머신 다시 연결을 선택하세요. 자세한 내용은 오류 복사를 선택하세요."
+            "value": "%@에 SSH 로그인하지 못했습니다. 키 또는 에이전트를 확인한 뒤 머신 다시 연결을 선택하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH-pålogging til %@ mislyktes. Sjekk nøkkelen eller agenten, og velg deretter Koble til maskin på nytt. Velg Kopier feil for detaljer."
+            "value": "SSH-pålogging til %@ mislyktes. Sjekk nøkkelen eller agenten, og velg deretter Koble til maskin på nytt."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Logowanie SSH do %@ nie powiodło się. Sprawdź klucz lub agenta, a potem wybierz Połącz ponownie z maszyną. Wybierz Kopiuj błąd, aby zobaczyć szczegóły."
+            "value": "Logowanie SSH do %@ nie powiodło się. Sprawdź klucz lub agenta, a potem wybierz Połącz ponownie z maszyną."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O login SSH em %@ falhou. Verifique sua chave ou agente e escolha Reconectar máquina. Escolha Copiar erro para ver os detalhes."
+            "value": "O login SSH em %@ falhou. Verifique sua chave ou agente e escolha Reconectar máquina."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вход по SSH на %@ не удался. Проверьте ключ или агент, затем выберите «Переподключить машину». Выберите «Скопировать ошибку», чтобы увидеть подробности."
+            "value": "Вход по SSH на %@ не удался. Проверьте ключ или агент, затем выберите «Переподключить машину»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ลงชื่อเข้าใช้ SSH ไปยัง %@ ไม่สำเร็จ ตรวจคีย์หรือเอเจนต์ แล้วเลือก เชื่อมต่อเครื่องอีกครั้ง เลือก คัดลอกข้อผิดพลาด เพื่อดูรายละเอียด"
+            "value": "ลงชื่อเข้าใช้ SSH ไปยัง %@ ไม่สำเร็จ ตรวจคีย์หรือเอเจนต์ แล้วเลือก เชื่อมต่อเครื่องอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ için SSH oturum açma başarısız oldu. Anahtarınızı veya ajanınızı denetleyin, sonra Makineye yeniden bağlan’ı seçin. Ayrıntılar için Hatayı Kopyala'yı seçin."
+            "value": "%@ için SSH oturum açma başarısız oldu. Anahtarınızı veya ajanınızı denetleyin, sonra Makineye yeniden bağlan’ı seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вхід через SSH на %@ не вдався. Перевірте ключ або агент, потім виберіть «Перепід’єднати машину». Виберіть «Скопіювати помилку», щоб побачити подробиці."
+            "value": "Вхід через SSH на %@ не вдався. Перевірте ключ або агент, потім виберіть «Перепід’єднати машину»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đăng nhập SSH vào %@ thất bại. Kiểm tra khóa hoặc agent rồi chọn Kết nối lại máy. Chọn Sao chép lỗi để xem chi tiết."
+            "value": "Đăng nhập SSH vào %@ thất bại. Kiểm tra khóa hoặc agent rồi chọn Kết nối lại máy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH 登录 %@ 失败。请检查你的密钥或代理，然后选择“重新连接机器”。选择“拷贝错误”以查看详细信息。"
+            "value": "SSH 登录 %@ 失败。请检查你的密钥或代理，然后选择“重新连接机器”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSH 登入 %@ 失敗。請檢查你的金鑰或代理程式，然後選擇「重新連線機器」。選擇「拷貝錯誤」以查看詳細資訊。"
+            "value": "SSH 登入 %@ 失敗。請檢查你的金鑰或代理程式，然後選擇「重新連線機器」。"
           }
         }
       }
@@ -13502,127 +13240,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it. cmux never skips host key checks. Choose Copy Error for the details."
+            "value": "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it. cmux never skips host key checks."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مفتاح المضيف لـ %1$@ غير موثوق. شغّل ssh %2$@ في طرفية للتحقق منه. لا يتخطى cmux فحص مفتاح المضيف أبدًا. اختر «نسخ الخطأ» للاطلاع على التفاصيل."
+            "value": "مفتاح المضيف لـ %1$@ غير موثوق. شغّل ssh %2$@ في طرفية للتحقق منه. لا يتخطى cmux فحص مفتاح المضيف أبدًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ključ hosta za %1$@ nije pouzdan. Pokrenite ssh %2$@ u terminalu da ga provjerite. cmux nikad ne preskače provjeru ključa hosta. Odaberite Kopiraj grešku za detalje."
+            "value": "Ključ hosta za %1$@ nije pouzdan. Pokrenite ssh %2$@ u terminalu da ga provjerite. cmux nikad ne preskače provjeru ključa hosta."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Værtsnøglen for %1$@ er ikke betroet. Kør ssh %2$@ i en terminal for at kontrollere den. cmux springer aldrig kontrol af værtsnøgler over. Vælg Kopiér fejl for detaljer."
+            "value": "Værtsnøglen for %1$@ er ikke betroet. Kør ssh %2$@ i en terminal for at kontrollere den. cmux springer aldrig kontrol af værtsnøgler over."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dem Host-Schlüssel von %1$@ wird nicht vertraut. Führe ssh %2$@ in einem Terminal aus, um ihn zu prüfen. cmux überspringt die Host-Schlüssel-Prüfung nie. Wähle „Fehler kopieren“ für die Details."
+            "value": "Dem Host-Schlüssel von %1$@ wird nicht vertraut. Führe ssh %2$@ in einem Terminal aus, um ihn zu prüfen. cmux überspringt die Host-Schlüssel-Prüfung nie."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La clave del host de %1$@ no es de confianza. Ejecuta ssh %2$@ en una terminal para comprobarla. cmux nunca omite la comprobación de claves de host. Elige Copiar error para ver los detalles."
+            "value": "La clave del host de %1$@ no es de confianza. Ejecuta ssh %2$@ en una terminal para comprobarla. cmux nunca omite la comprobación de claves de host."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La clé d’hôte de %1$@ n’est pas approuvée. Exécutez ssh %2$@ dans un terminal pour la vérifier. cmux ne saute jamais la vérification des clés d’hôte. Choisissez Copier l’erreur pour les détails."
+            "value": "La clé d’hôte de %1$@ n’est pas approuvée. Exécutez ssh %2$@ dans un terminal pour la vérifier. cmux ne saute jamais la vérification des clés d’hôte."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La chiave host di %1$@ non è attendibile. Esegui ssh %2$@ in un terminale per verificarla. cmux non salta mai il controllo delle chiavi host. Scegli Copia errore per i dettagli."
+            "value": "La chiave host di %1$@ non è attendibile. Esegui ssh %2$@ in un terminale per verificarla. cmux non salta mai il controllo delle chiavi host."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ のホストキーが信頼されていません。ターミナルで ssh %2$@ を実行して確認してください。cmux がホストキーの確認を省くことはありません。詳細は「エラーをコピー」を選んでください。"
+            "value": "%1$@ のホストキーが信頼されていません。ターミナルで ssh %2$@ を実行して確認してください。cmux がホストキーの確認を省くことはありません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កូនសោម៉ាស៊ីនរបស់ %1$@ មិនត្រូវបានទុកចិត្តទេ។ រត់ ssh %2$@ ក្នុង terminal ដើម្បីពិនិត្យវា។ cmux មិនដែលរំលងការពិនិត្យកូនសោម៉ាស៊ីនទេ។ ជ្រើស ចម្លងកំហុស ដើម្បីមើលព័ត៌មានលម្អិត។"
+            "value": "កូនសោម៉ាស៊ីនរបស់ %1$@ មិនត្រូវបានទុកចិត្តទេ។ រត់ ssh %2$@ ក្នុង terminal ដើម្បីពិនិត្យវា។ cmux មិនដែលរំលងការពិនិត្យកូនសោម៉ាស៊ីនទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@의 호스트 키를 신뢰할 수 없습니다. 터미널에서 ssh %2$@를 실행해 확인하세요. cmux는 호스트 키 확인을 건너뛰지 않습니다. 자세한 내용은 오류 복사를 선택하세요."
+            "value": "%1$@의 호스트 키를 신뢰할 수 없습니다. 터미널에서 ssh %2$@를 실행해 확인하세요. cmux는 호스트 키 확인을 건너뛰지 않습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vertsnøkkelen til %1$@ er ikke klarert. Kjør ssh %2$@ i en terminal for å sjekke den. cmux hopper aldri over kontroll av vertsnøkler. Velg Kopier feil for detaljer."
+            "value": "Vertsnøkkelen til %1$@ er ikke klarert. Kjør ssh %2$@ i en terminal for å sjekke den. cmux hopper aldri over kontroll av vertsnøkler."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klucz hosta %1$@ nie jest zaufany. Uruchom ssh %2$@ w terminalu, aby go sprawdzić. cmux nigdy nie pomija sprawdzania kluczy hosta. Wybierz Kopiuj błąd, aby zobaczyć szczegóły."
+            "value": "Klucz hosta %1$@ nie jest zaufany. Uruchom ssh %2$@ w terminalu, aby go sprawdzić. cmux nigdy nie pomija sprawdzania kluczy hosta."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A chave do host de %1$@ não é confiável. Rode ssh %2$@ em um terminal para conferi-la. O cmux nunca pula a verificação de chaves de host. Escolha Copiar erro para ver os detalhes."
+            "value": "A chave do host de %1$@ não é confiável. Rode ssh %2$@ em um terminal para conferi-la. O cmux nunca pula a verificação de chaves de host."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ключ хоста %1$@ не доверенный. Выполните ssh %2$@ в терминале, чтобы проверить его. cmux никогда не пропускает проверку ключей хоста. Выберите «Скопировать ошибку», чтобы увидеть подробности."
+            "value": "Ключ хоста %1$@ не доверенный. Выполните ssh %2$@ в терминале, чтобы проверить его. cmux никогда не пропускает проверку ключей хоста."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่เชื่อถือคีย์โฮสต์ของ %1$@ เรียก ssh %2$@ ในเทอร์มินัลเพื่อตรวจสอบ cmux ไม่เคยข้ามการตรวจคีย์โฮสต์ เลือก คัดลอกข้อผิดพลาด เพื่อดูรายละเอียด"
+            "value": "ไม่เชื่อถือคีย์โฮสต์ของ %1$@ เรียก ssh %2$@ ในเทอร์มินัลเพื่อตรวจสอบ cmux ไม่เคยข้ามการตรวจคีย์โฮสต์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ana makine anahtarına güvenilmiyor. Denetlemek için bir terminalde ssh %2$@ çalıştırın. cmux ana makine anahtarı denetimini asla atlamaz. Ayrıntılar için Hatayı Kopyala'yı seçin."
+            "value": "%1$@ ana makine anahtarına güvenilmiyor. Denetlemek için bir terminalde ssh %2$@ çalıştırın. cmux ana makine anahtarı denetimini asla atlamaz."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ключ хоста %1$@ не довірений. Виконайте ssh %2$@ у терміналі, щоб перевірити його. cmux ніколи не пропускає перевірку ключів хоста. Виберіть «Скопіювати помилку», щоб побачити подробиці."
+            "value": "Ключ хоста %1$@ не довірений. Виконайте ssh %2$@ у терміналі, щоб перевірити його. cmux ніколи не пропускає перевірку ключів хоста."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Khóa máy chủ của %1$@ không được tin cậy. Chạy ssh %2$@ trong terminal để kiểm tra. cmux không bao giờ bỏ qua kiểm tra khóa máy chủ. Chọn Sao chép lỗi để xem chi tiết."
+            "value": "Khóa máy chủ của %1$@ không được tin cậy. Chạy ssh %2$@ trong terminal để kiểm tra. cmux không bao giờ bỏ qua kiểm tra khóa máy chủ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 的主机密钥不受信任。请在终端中运行 ssh %2$@ 进行核对。cmux 从不跳过主机密钥检查。选择“拷贝错误”以查看详细信息。"
+            "value": "%1$@ 的主机密钥不受信任。请在终端中运行 ssh %2$@ 进行核对。cmux 从不跳过主机密钥检查。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 的主機金鑰不受信任。請在終端機中執行 ssh %2$@ 進行核對。cmux 從不略過主機金鑰檢查。選擇「拷貝錯誤」以查看詳細資訊。"
+            "value": "%1$@ 的主機金鑰不受信任。請在終端機中執行 ssh %2$@ 進行核對。cmux 從不略過主機金鑰檢查。"
           }
         }
       }
@@ -13633,127 +13371,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux cannot reach %@. It tries again when the network changes. Choose Copy Error for the details."
+            "value": "cmux cannot reach %@. It tries again when the network changes."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يستطيع cmux الوصول إلى %@. سيحاول مجددًا عند تغيّر الشبكة. اختر «نسخ الخطأ» للاطلاع على التفاصيل."
+            "value": "لا يستطيع cmux الوصول إلى %@. سيحاول مجددًا عند تغيّر الشبكة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ne može doći do %@. Pokušava ponovo kada se mreža promijeni. Odaberite Kopiraj grešku za detalje."
+            "value": "cmux ne može doći do %@. Pokušava ponovo kada se mreža promijeni."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kan ikke nå %@. Den prøver igen, når netværket ændres. Vælg Kopiér fejl for detaljer."
+            "value": "cmux kan ikke nå %@. Den prøver igen, når netværket ændres."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux erreicht %@ nicht. Es versucht es erneut, wenn sich das Netzwerk ändert. Wähle „Fehler kopieren“ für die Details."
+            "value": "cmux erreicht %@ nicht. Es versucht es erneut, wenn sich das Netzwerk ändert."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux no puede acceder a %@. Lo reintenta cuando cambia la red. Elige Copiar error para ver los detalles."
+            "value": "cmux no puede acceder a %@. Lo reintenta cuando cambia la red."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ne peut pas joindre %@. Il réessaie quand le réseau change. Choisissez Copier l’erreur pour les détails."
+            "value": "cmux ne peut pas joindre %@. Il réessaie quand le réseau change."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux non riesce a raggiungere %@. Riprova quando cambia la rete. Scegli Copia errore per i dettagli."
+            "value": "cmux non riesce a raggiungere %@. Riprova quando cambia la rete."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux は %@ に到達できません。ネットワークが変わると再試行します。詳細は「エラーをコピー」を選んでください。"
+            "value": "cmux は %@ に到達できません。ネットワークが変わると再試行します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux មិនអាចទៅដល់ %@ បានទេ។ វាព្យាយាមម្ដងទៀតនៅពេលបណ្ដាញផ្លាស់ប្ដូរ។ ជ្រើស ចម្លងកំហុស ដើម្បីមើលព័ត៌មានលម្អិត។"
+            "value": "cmux មិនអាចទៅដល់ %@ បានទេ។ វាព្យាយាមម្ដងទៀតនៅពេលបណ្ដាញផ្លាស់ប្ដូរ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux가 %@에 연결할 수 없습니다. 네트워크가 바뀌면 다시 시도합니다. 자세한 내용은 오류 복사를 선택하세요."
+            "value": "cmux가 %@에 연결할 수 없습니다. 네트워크가 바뀌면 다시 시도합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux kan ikke nå %@. Den prøver igjen når nettverket endres. Velg Kopier feil for detaljer."
+            "value": "cmux kan ikke nå %@. Den prøver igjen når nettverket endres."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux nie może połączyć się z %@. Spróbuje ponownie po zmianie sieci. Wybierz Kopiuj błąd, aby zobaczyć szczegóły."
+            "value": "cmux nie może połączyć się z %@. Spróbuje ponownie po zmianie sieci."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O cmux não consegue alcançar %@. Ele tenta de novo quando a rede muda. Escolha Copiar erro para ver os detalhes."
+            "value": "O cmux não consegue alcançar %@. Ele tenta de novo quando a rede muda."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux не может связаться с %@. Он повторит попытку при смене сети. Выберите «Скопировать ошибку», чтобы увидеть подробности."
+            "value": "cmux не может связаться с %@. Он повторит попытку при смене сети."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux เข้าถึง %@ ไม่ได้ จะลองอีกครั้งเมื่อเครือข่ายเปลี่ยน เลือก คัดลอกข้อผิดพลาด เพื่อดูรายละเอียด"
+            "value": "cmux เข้าถึง %@ ไม่ได้ จะลองอีกครั้งเมื่อเครือข่ายเปลี่ยน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux %@ makinesine ulaşamıyor. Ağ değiştiğinde yeniden dener. Ayrıntılar için Hatayı Kopyala'yı seçin."
+            "value": "cmux %@ makinesine ulaşamıyor. Ağ değiştiğinde yeniden dener."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux не може зв’язатися з %@. Він спробує знову, коли зміниться мережа. Виберіть «Скопіювати помилку», щоб побачити подробиці."
+            "value": "cmux не може зв’язатися з %@. Він спробує знову, коли зміниться мережа."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux không thể kết nối tới %@. Nó sẽ thử lại khi mạng thay đổi. Chọn Sao chép lỗi để xem chi tiết."
+            "value": "cmux không thể kết nối tới %@. Nó sẽ thử lại khi mạng thay đổi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 无法访问 %@。网络变化时会重试。选择“拷贝错误”以查看详细信息。"
+            "value": "cmux 无法访问 %@。网络变化时会重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux 無法連到 %@。網路變化時會重試。選擇「拷貝錯誤」以查看詳細資訊。"
+            "value": "cmux 無法連到 %@。網路變化時會重試。"
           }
         }
       }

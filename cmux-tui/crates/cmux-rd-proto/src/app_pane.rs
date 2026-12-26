@@ -109,7 +109,35 @@ impl fmt::Display for ResolveError {
 
 /// `text` for matching: lowercase, `-` and `_` as spaces, runs of spaces as one, trimmed.
 pub fn fold(text: &str) -> String {
-    text.to_lowercase().replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    let mut need_space = false;
+    if text.is_ascii() {
+        for byte in text.bytes() {
+            if byte == b'-' || byte == b'_' || byte.is_ascii_whitespace() {
+                need_space = !out.is_empty();
+            } else {
+                if need_space {
+                    out.push(' ');
+                    need_space = false;
+                }
+                out.push(char::from(byte.to_ascii_lowercase()));
+            }
+        }
+        return out;
+    }
+    let lowered = text.to_lowercase();
+    for ch in lowered.chars() {
+        if ch == '-' || ch == '_' || ch.is_whitespace() {
+            need_space = !out.is_empty();
+        } else {
+            if need_space {
+                out.push(' ');
+                need_space = false;
+            }
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// The window `query` names among `windows` (front to back). An app query takes, in order, the
@@ -131,24 +159,40 @@ pub fn resolve<'w>(
             if q.is_empty() {
                 return Err(ResolveError::NoMatch(text.to_string()));
             }
-            let app = |w: &OfferedWindow| w.app.as_deref().map(fold);
-            let bundle = |w: &OfferedWindow| w.bundle.as_deref().map(fold);
-            let bundle_tail = |w: &OfferedWindow| {
-                w.bundle.as_deref().and_then(|b| b.rsplit('.').next()).map(fold)
-            };
-            let exact = |w: &OfferedWindow| {
-                app(w).as_deref() == Some(q.as_str()) || bundle(w).as_deref() == Some(q.as_str())
-            };
-            let tail = |w: &OfferedWindow| bundle_tail(w).as_deref() == Some(q.as_str());
-            let title = |w: &OfferedWindow| fold(&w.title) == q;
-            let holds = |w: &OfferedWindow| {
-                app(w).is_some_and(|a| a.contains(q.as_str()))
-                    || fold(&w.title).contains(q.as_str())
-            };
-            let tiers: [&dyn Fn(&OfferedWindow) -> bool; 4] = [&exact, &tail, &title, &holds];
-            tiers
-                .iter()
-                .find_map(|matches| windows.iter().find(|w| matches(w)))
+            let mut tier_tail: Option<&'w OfferedWindow> = None;
+            let mut tier_title: Option<&'w OfferedWindow> = None;
+            let mut tier_holds: Option<&'w OfferedWindow> = None;
+            for w in windows {
+                let app = w.app.as_deref().map(fold);
+                if app.as_deref() == Some(q.as_str()) {
+                    return Ok(w);
+                }
+                if let Some(b) = w.bundle.as_deref() {
+                    if fold(b) == q {
+                        return Ok(w);
+                    }
+                    if tier_tail.is_none()
+                        && b.rsplit('.').next().is_some_and(|tail| fold(tail) == q)
+                    {
+                        tier_tail = Some(w);
+                    }
+                }
+                if tier_title.is_none() || tier_holds.is_none() {
+                    let title_folded = fold(&w.title);
+                    if tier_title.is_none() && title_folded == q {
+                        tier_title = Some(w);
+                    }
+                    if tier_holds.is_none()
+                        && (app.as_deref().is_some_and(|a| a.contains(q.as_str()))
+                            || title_folded.contains(q.as_str()))
+                    {
+                        tier_holds = Some(w);
+                    }
+                }
+            }
+            tier_tail
+                .or(tier_title)
+                .or(tier_holds)
                 .ok_or_else(|| ResolveError::NoMatch(text.to_string()))
         }
     }

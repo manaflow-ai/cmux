@@ -542,9 +542,9 @@ impl Hub {
                         } else {
                             // Shown when the turn takes it in, if no delivery claims it.
                             if watching.unshown.len() >= MAX_QUEUED {
-                                watching.unshown.remove(0);
+                                watching.unshown.pop_front();
                             }
-                            watching.unshown.push(text);
+                            watching.unshown.push_back(text);
                         }
                     }
                     // Taken back (edited, cancelled): it will not run as queued.

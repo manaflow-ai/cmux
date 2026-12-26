@@ -4,7 +4,7 @@ import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
-import { createStrings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { MockArtifactsProvider } from "./mockProvider";
@@ -18,10 +18,12 @@ export function mountArtifactsPage(
   options?: { holdPaint?: boolean },
 ): ArtifactsStore {
   const store = new ArtifactsStore(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("artifacts.page.title");
-  createRoot(root).render(<ArtifactsPage store={store} strings={strings} />);
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => <ArtifactsPage store={store} strings={strings} />,
+    (strings) => strings.t("artifacts.page.title"),
+  );
   const started = store.start();
   if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab reads the tree again: agents kept saving meanwhile.

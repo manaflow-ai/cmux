@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextSettings
+public import CmuxNextSettings
 import CmuxNextWakeups
 import WebKit
 

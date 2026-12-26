@@ -15,14 +15,17 @@ public final class AcpmuxPersonLine {
     private var nextID = 10
     private var waiters: [Int: CheckedContinuation<ResultBox?, Never>] = [:]
     private var closed = false
+    var isClosed: Bool { closed }
     /// acpmux took the person proof: this connection may allow.
     public private(set) var isPerson = false
     /// The surfaces this acpmux serves (`initialize`'s `_meta.acpmux.capabilities`, e.g. `machine-consent-v1`).
     public private(set) var capabilities: Set<String> = []
     /// The `error.message` of the last request acpmux refused (its own words, never a secret).
     public private(set) var lastError: String?
-    /// The `error.data.reason` of the last request acpmux refused, when it gave one (`consent_required`,
-    /// `machine.unlisted`): a word for a program, never a secret.
+    /// The JSON-RPC `error.code` of the last request acpmux refused (e.g. `-32601` for method not found).
+    public private(set) var lastErrorCode: Int?
+    /// The `error.data.reason` (or `error.data.code`) of the last request acpmux refused, when it gave one
+    /// (`consent_required`, `machine.unlisted`): a word for a program, never a secret.
     public private(set) var lastErrorReason: String?
 
     /// Why ``isPerson`` is false, in words for a log and a page: another install's daemon, no key of
@@ -80,13 +83,19 @@ public final class AcpmuxPersonLine {
     /// app's own daemon did not take the proof (this launch never keyed that instance: it restarted
     /// while the app ran, or no pane enrolled it yet), it enrolls it the way Home does
     /// (``AcpmuxApprovalAnswerer/prepareForHome()``: never a hand-off) and connects once more.
-    public static func connectEnrolling(_ environment: AcpmuxEnvironment) async -> Result<AcpmuxPersonLine, OpenFailure> {
-        await connectEnrolling(environment, enrollRetryDelays: AcpmuxPersonKey.enrollRetryDelays)
+    public static func connectEnrolling(_ environment: AcpmuxEnvironment,
+                                        deadline: Duration? = nil) async -> Result<AcpmuxPersonLine, OpenFailure> {
+        await connectEnrolling(environment, enrollRetryDelays: AcpmuxPersonKey.enrollRetryDelays, deadline: deadline)
     }
 
     static func connectEnrolling(_ environment: AcpmuxEnvironment,
-                                 enrollRetryDelays: [Duration]) async -> Result<AcpmuxPersonLine, OpenFailure> {
-        let first = await connect(environment, allowForeign: true)
+                                 enrollRetryDelays: [Duration],
+                                 deadline: Duration? = nil) async -> Result<AcpmuxPersonLine, OpenFailure> {
+        let first = if let deadline {
+            await connect(environment, allowForeign: true, deadline: deadline)
+        } else {
+            await connect(environment, allowForeign: true)
+        }
         guard case .success(let line) = first, !line.isPerson, line.foreignPeerPath == nil, !environment.isAttached
         else { return first }
         switch line.notPersonReason {
@@ -106,6 +115,9 @@ public final class AcpmuxPersonLine {
         // back, so a later read enrolls that instance once more; a refusal for good keeps it.
         if outcome == .unsent || Task.isCancelled {
             AcpmuxPersonKey.releaseReenroll(for: environment.socketPath, pid: pid)
+        }
+        if let deadline {
+            return await connect(environment, allowForeign: true, deadline: deadline)
         }
         return await connect(environment, allowForeign: true)
     }
@@ -156,12 +168,33 @@ public final class AcpmuxPersonLine {
         await call(method, params, through: nil)
     }
 
+    /// Cancels the connection-wide connect deadline so a pooled session can keep the proven line open
+    /// across calls and arm a per-request deadline on each ``call(_:_:through:deadline:)``.
+    func clearDeadline() {
+        timer.cancel()
+    }
+
     /// One request as ``call(_:_:)``; with `gate`, it is written only through it, on the line's queue
     /// right before the bytes go out, and a refused one closes the connection and answers nil
     /// (``AcpmuxCheckedLine/send(_:through:)``).
     public func call(_ method: String, _ params: [String: Any],
                      through gate: (@Sendable (() -> Void) -> Bool)?) async -> [String: Any]? {
+        await call(method, params, through: gate, deadline: nil)
+    }
+
+    func call(_ method: String, _ params: [String: Any],
+              through gate: (@Sendable (() -> Void) -> Bool)?,
+              deadline: Duration?) async -> [String: Any]? {
         guard !closed else { return nil }
+        lastError = nil
+        lastErrorCode = nil
+        lastErrorReason = nil
+        if let deadline {
+            timer.schedule(after: deadline) { @MainActor [weak self] in self?.close() }
+        }
+        defer {
+            if deadline != nil { timer.cancel() }
+        }
         nextID += 1
         let id = nextID
         let frame = AcpmuxPermissionPrompt.frame(id: id, method: method, params: params)
@@ -219,6 +252,7 @@ public final class AcpmuxPersonLine {
             for reply in drain.values {
                 if let error = reply.error {
                     lastError = error
+                    lastErrorCode = reply.code
                     lastErrorReason = reply.reason
                 }
                 waiters.removeValue(forKey: reply.id)?.resume(returning: reply.result)
@@ -239,7 +273,9 @@ public final class AcpmuxPersonLine {
         let id: Int
         let result: ResultBox?
         var error: String?
-        /// The error's `data.reason`, when it has one.
+        /// The JSON-RPC `error.code`, when it has one (e.g. `-32601` for method not found).
+        var code: Int?
+        /// The error's `data.reason` (or `data.code`), when it has one.
         var reason: String?
     }
 
@@ -247,9 +283,18 @@ public final class AcpmuxPersonLine {
     nonisolated static func decode(_ data: Data) -> Reply? {
         guard let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let id = (message["id"] as? NSNumber)?.intValue else { return nil }
-        let error = message["error"].map { (($0 as? [String: Any])?["message"] as? String) ?? "" }
-        let reason = ((message["error"] as? [String: Any])?["data"] as? [String: Any])?["reason"] as? String
-        return Reply(id: id, result: error == nil ? ResultBox(message["result"] as? [String: Any] ?? [:]) : nil, error: error,
-                     reason: reason)
+        let hasError = message["error"] != nil && !(message["error"] is NSNull)
+        let errorObject = hasError ? (message["error"] as? [String: Any]) : nil
+        let error: String? = hasError ? ((errorObject?["message"] as? String) ?? "") : nil
+        let code = hasError ? (errorObject?["code"] as? NSNumber)?.intValue : nil
+        let errorData = errorObject?["data"] as? [String: Any]
+        let reason = hasError ? ((errorData?["reason"] as? String) ?? (errorData?["code"] as? String)) : nil
+        return Reply(
+            id: id,
+            result: error == nil ? ResultBox(message["result"] as? [String: Any] ?? [:]) : nil,
+            error: error,
+            code: code,
+            reason: reason
+        )
     }
 }

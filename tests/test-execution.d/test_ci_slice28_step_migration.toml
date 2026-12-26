@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_ci_slice28_step_migration.py"
+lane = "manual"
+reason = "YAML-Exodus Slice 28 step-table structural guard for workflow-file-size-unit, ci-web-bundle-builders-bun-unit, ci-dispatch-ref-lipo-archs-unit, ci-fleet-test-products-unit, advisory-job-names-unit, and ci-ios-sim-public-requeue-unit."

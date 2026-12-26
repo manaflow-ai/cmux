@@ -6,6 +6,8 @@
 /// read) on a short poll, when the window gets focus back (Settings or the Connect dialog closed) and when the
 /// page shows again; a family that was not served at the first read and is now ends the wait.
 
+import { startVisibleInterval } from "../../ui/visibleInterval";
+
 /// The poll's period while the card shows.
 export const CLOUD_V2_SETUP_POLL_MS = 3000;
 
@@ -41,8 +43,7 @@ function listenPage(check: () => void): () => void {
 }
 
 function everyPage(check: () => void, ms: number): () => void {
-  const timer = setInterval(check, ms);
-  return () => clearInterval(timer);
+  return startVisibleInterval(check, ms, { runOnResume: false });
 }
 
 /// Watches for a connection serving `family`; the returned function ends the watch (the card went).

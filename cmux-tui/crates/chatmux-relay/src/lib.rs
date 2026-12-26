@@ -21,6 +21,8 @@ pub mod error;
 pub mod fingerprint;
 #[cfg(feature = "full")]
 pub mod journal_forwarder;
+#[cfg(all(unix, feature = "full"))]
+mod journal_watch;
 #[cfg(feature = "full")]
 pub mod pairing;
 #[cfg(feature = "full")]
@@ -36,6 +38,8 @@ pub mod pty_deps;
 pub mod relay_wire;
 #[cfg(feature = "full")]
 pub mod session;
+#[cfg(feature = "full")]
+mod session_liveness;
 #[cfg(feature = "full")]
 pub mod trust;
 #[cfg(feature = "full")]

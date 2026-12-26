@@ -1,4 +1,4 @@
-package import CmuxNextBrowser
+package import CmuxNextBrowserCore
 package import Foundation
 
 /// Workbench operations needed to place a sign-in page beside its source pane.

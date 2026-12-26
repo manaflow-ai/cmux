@@ -49,8 +49,31 @@ done
 
 PLIST="$APP/Contents/Info.plist"
 ORIGINAL="$STATE/cmux-classic-original.app"
-pbf() { [[ -f "$1" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
+pb_read_fields() {
+  /usr/bin/python3 -I - "$@" <<'PY'
+import plistlib, sys
+plist_path = sys.argv[1]
+keys = sys.argv[2:]
+try:
+    with open(plist_path, "rb") as f:
+        data = plistlib.load(f)
+except Exception:
+    data = {}
+if not isinstance(data, dict):
+    data = {}
+print("\t".join("" if data.get(k) is None else str(data.get(k)) for k in keys))
+PY
+}
+pbf() { [[ -f "$1" ]] || return 0; pb_read_fields "$1" "$2"; }
 pb() { pbf "$PLIST" "$1"; }
+cow_copy_app() {
+  rm -rf "$2"
+  if [[ "${OSTYPE:-}" == darwin* ]] && /bin/cp -cR "$1" "$2" 2>/dev/null; then
+    return 0
+  fi
+  rm -rf "$2"
+  ditto "$1" "$2"
+}
 die() { echo "classic-handoff-rc: $*" >&2; exit 1; }
 is_running() { pgrep -f "^$APP/Contents/MacOS/" >/dev/null 2>&1; }
 team_signed() {
@@ -66,9 +89,11 @@ set_aside() { # move the app at $APP into the state folder
 
 status() {
   [ -f "$PLIST" ] || { echo "no app at $APP"; return; }
+  local bid bver bbuild bfeed
+  IFS=$'\t' read -r bid bver bbuild bfeed < <(pb_read_fields "$PLIST" CFBundleIdentifier CFBundleShortVersionString CFBundleVersion SUFeedURL)
   echo "app:       $APP"
-  echo "bundle:    $(pb CFBundleIdentifier) $(pb CFBundleShortVersionString) (build $(pb CFBundleVersion))"
-  echo "feed:      $(pb SUFeedURL)"
+  echo "bundle:    $bid $bver (build $bbuild)"
+  echo "feed:      $bfeed"
   if [ -d "$ORIGINAL" ]; then echo "switch:    ON (original app kept at $ORIGINAL)"; else echo "switch:    off"; fi
   if team_signed "$APP"; then echo "signature: Developer ID, team $TEAM_ID"
   elif codesign --verify --strict --deep "$APP" >/dev/null 2>&1; then echo "signature: ad hoc (expected while the switch is on)"
@@ -80,10 +105,11 @@ case "$cmd" in
 
   on)
     [ -f "$PLIST" ] || die "no app at $APP"
-    [ "$(pb CFBundleIdentifier)" = "$BUNDLE_ID" ] || die "$APP is $(pb CFBundleIdentifier), not $BUNDLE_ID (classic stable)"
-    case "$(pb CFBundleShortVersionString)" in
+    IFS=$'\t' read -r app_bid app_ver < <(pb_read_fields "$PLIST" CFBundleIdentifier CFBundleShortVersionString)
+    [ "$app_bid" = "$BUNDLE_ID" ] || die "$APP is $app_bid, not $BUNDLE_ID (classic stable)"
+    case "$app_ver" in
       0.*) ;;
-      *) die "$APP is version $(pb CFBundleShortVersionString): already cmux-next, nothing to switch" ;;
+      *) die "$APP is version $app_ver: already cmux-next, nothing to switch" ;;
     esac
     case "$FEED" in https://*) ;; *) die "the feed must be https: $FEED" ;; esac
     case "$FEED" in
@@ -93,12 +119,20 @@ case "$cmd" in
     mkdir -p "$STATE"
     if [ ! -d "$ORIGINAL" ]; then
       team_signed "$APP" || die "$APP is not the Developer ID signed classic; reinstall it from https://github.com/manaflow-ai/cmux/releases/latest first"
-      ditto "$APP" "$ORIGINAL"
+      cow_copy_app "$APP" "$ORIGINAL"
     fi
-    /usr/libexec/PlistBuddy -c "Set :SUFeedURL $FEED" "$PLIST"
+    /usr/bin/python3 -I - "$PLIST" "$FEED" <<'PY'
+import plistlib, sys
+plist_path, feed = sys.argv[1], sys.argv[2]
+with open(plist_path, "rb") as f:
+    data = plistlib.load(f)
+data["SUFeedURL"] = feed
+with open(plist_path, "wb") as f:
+    plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+PY
     # A downloaded app keeps its quarantine flag; Gatekeeper blocks an ad-hoc app that has one.
     xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-    restore() { rm -rf "$APP"; ditto "$ORIGINAL" "$APP"; rm -rf "$ORIGINAL"; die "$1; the original app is back"; }
+    restore() { cow_copy_app "$ORIGINAL" "$APP"; rm -rf "$ORIGINAL"; die "$1; the original app is back"; }
     codesign --force --deep --sign - --preserve-metadata=entitlements "$APP" >/dev/null 2>&1 || restore "ad-hoc signing failed"
     # AMFI kills an ad-hoc app that claims profile-bound entitlements (application-identifier,
     # team-identifier, network extension, system extension install, passkeys, keychain
@@ -106,9 +140,20 @@ case "$cmd" in
     # classic's cmux Cloud tunnel or browser passkeys; the update does not need either.
     ent="$(mktemp "${TMPDIR:-/tmp}/cmux-handoff-ent.XXXXXX")"
     codesign -d --entitlements - --xml "$APP" 2>/dev/null > "$ent" || restore "cannot read the app's entitlements"
-    for key in $(plutil -convert json -o - "$ent" | python3 -c 'import json,sys; print("\n".join(k for k in json.load(sys.stdin) if k == "com.apple.application-identifier" or k.startswith("com.apple.developer.") or k == "keychain-access-groups"))'); do
-      /usr/libexec/PlistBuddy -c "Delete :$key" "$ent" >/dev/null
-    done
+    /usr/bin/python3 -I - "$ent" <<'PY'
+import plistlib, sys
+ent_path = sys.argv[1]
+with open(ent_path, "rb") as f:
+    data = plistlib.load(f)
+filtered = {
+    k: v for k, v in data.items()
+    if k != "com.apple.application-identifier"
+    and not k.startswith("com.apple.developer.")
+    and k != "keychain-access-groups"
+}
+with open(ent_path, "wb") as f:
+    plistlib.dump(filtered, f, fmt=plistlib.FMT_XML)
+PY
     rm -f "$APP/Contents/embedded.provisionprofile"
     codesign --force --sign - --entitlements "$ent" "$APP" >/dev/null 2>&1 || { rm -f "$ent"; restore "ad-hoc signing of the app failed"; }
     rm -f "$ent"
@@ -119,8 +164,21 @@ case "$cmd" in
 
   off)
     [ -d "$ORIGINAL" ] || { echo "Switch is already off."; status; exit 0; }
-    if [ "$(pb CFBundleShortVersionString)" != "$(pbf "$ORIGINAL/Contents/Info.plist" CFBundleShortVersionString)" ]; then
-      echo "The app updated to $(pb CFBundleShortVersionString) already; use '$0 back' to return to classic."
+    IFS=$'\t' read -r cur_ver orig_ver < <(
+      /usr/bin/python3 -I - "$PLIST" "$ORIGINAL/Contents/Info.plist" <<'PY'
+import plistlib, sys
+def read_ver(p):
+    try:
+        with open(p, "rb") as f:
+            d = plistlib.load(f)
+        return "" if not isinstance(d, dict) or d.get("CFBundleShortVersionString") is None else str(d["CFBundleShortVersionString"])
+    except Exception:
+        return ""
+print(f"{read_ver(sys.argv[1])}\t{read_ver(sys.argv[2])}")
+PY
+    )
+    if [ "$cur_ver" != "$orig_ver" ]; then
+      echo "The app updated to $cur_ver already; use '$0 back' to return to classic."
       status; exit 0
     fi
     is_running && die "quit cmux first (Cmd+Q)"

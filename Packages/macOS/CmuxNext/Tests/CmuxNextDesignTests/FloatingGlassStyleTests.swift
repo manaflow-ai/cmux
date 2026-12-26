@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesignTokens
+import CmuxNextTestSupport
 import CmuxTheme
 @testable import CmuxNextDesign
 import Testing
@@ -8,6 +9,7 @@ import Testing
 /// 2026-10-20, after Rex): neutral gray glass, a soft top-lit rim, continuous corners, correct in
 /// light and dark; opaque under Reduce Transparency.
 @MainActor
+@Suite(.closesItsWindows)
 struct FloatingGlassStyleTests {
     private static func reduceTransparency(_ on: Bool) -> ReduceTransparency {
         ReduceTransparency(system: { on }, changes: NotificationCenter())

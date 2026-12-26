@@ -395,14 +395,11 @@ impl LinuxPlatform {
     }
 
     fn rekey(&mut self, id: &str) -> io::Result<Option<Input>> {
-        let mut argv = host_entry(&self.cfg)?;
-        let program = argv.remove(0);
-        argv.extend([
-            "rekey".to_owned(),
-            "--root".to_owned(),
-            self.cfg.paths.root().display().to_string(),
-            id.to_owned(),
-        ]);
+        let mut argv = host_entry(&self.cfg)?.into_iter();
+        let program = argv.next().ok_or_else(|| io::Error::other("empty host entry"))?;
+        let root = self.cfg.paths.root().display().to_string();
+        let tail = ["rekey".to_owned(), "--root".to_owned(), root, id.to_owned()];
+        let argv: Vec<String> = argv.chain(tail).collect();
         let child = spawn::spawn_job(PathBuf::from(program).as_path(), &argv, true)?;
         self.jobs.push(Job { child, kind: JobKind::Other });
         Ok(None)

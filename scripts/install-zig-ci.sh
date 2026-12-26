@@ -11,24 +11,26 @@ ZIG_REQUIRED="${ZIG_REQUIRED:-$(ghostty_minimum_zig_version "$REPO_ROOT")}"
 # Install only a Zig that the license review recorded: the shipped Zig
 # (toolchains.json zig ci_version; the app and the npm/PyPI packages ship its
 # LICENSE) or the Zig SDK conformance version (cmux-tui/bindings/zig/build.zig.zon).
-reviewed_zig_versions() {
-  python3 - "$REPO_ROOT" <<'PY'
-import json, re, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-for zig in json.loads((root / "cmux-tui/build-support/notices/toolchains/toolchains.json").read_text())["zig"]:
-    print(zig["ci_version"])
-zon = root / "cmux-tui/bindings/zig/build.zig.zon"
-if zon.is_file():
-    found = re.search(r'^\s*\.minimum_zig_version\s*=\s*"([^"]+)"', zon.read_text(), re.M)
+python3 -I - "$REPO_ROOT" "$ZIG_REQUIRED" <<'PY'
+import json, os, re, sys
+
+root, required = sys.argv[1], sys.argv[2]
+with open(os.path.join(root, "cmux-tui/build-support/notices/toolchains/toolchains.json"), encoding="utf-8") as f:
+    versions = [zig["ci_version"] for zig in json.load(f)["zig"]]
+zon = os.path.join(root, "cmux-tui/bindings/zig/build.zig.zon")
+if os.path.isfile(zon):
+    with open(zon, encoding="utf-8") as f:
+        found = re.search(r'^\s*\.minimum_zig_version\s*=\s*"([^"]+)"', f.read(), re.M)
     if found:
-        print(found.group(1))
+        versions.append(found.group(1))
+if required not in versions:
+    listed = " ".join(versions) + (" " if versions else "")
+    sys.stderr.write(
+        f"error: zig {required} is not a reviewed Zig version ({listed}); "
+        "record its LICENSE in cmux-tui/build-support/notices/toolchains/toolchains.json (ci_version) first\n"
+    )
+    sys.exit(1)
 PY
-}
-if ! reviewed_zig_versions | grep -qxF "$ZIG_REQUIRED"; then
-  echo "error: zig ${ZIG_REQUIRED} is not a reviewed Zig version ($(reviewed_zig_versions | tr '\n' ' ')); record its LICENSE in cmux-tui/build-support/notices/toolchains/toolchains.json (ci_version) first" >&2
-  exit 1
-fi
 # A one-line Zig standard library fix that a reviewed Zig needs, the same one
 # ghostty-next's next/install-zig.sh applies (next/toolchain.env): Zig master
 # 0bfd34342b ("std.Io.Threaded: only use spawnDarwin in processReplace when
@@ -50,10 +52,25 @@ esac
 
 file_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
+    local sum _
+    read -r sum _ < <(sha256sum "$1")
+    printf '%s\n' "$sum"
   else
-    shasum -a 256 "$1" | cut -d' ' -f1
+    python3 -I -c '
+import hashlib, sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1048576), b""):
+        h.update(chunk)
+print(h.hexdigest())
+' "$1"
   fi
+}
+
+copy_cow_file() {
+  local src="$1" dst="$2"
+  rm -f "$dst"
+  /bin/cp -c "$src" "$dst" 2>/dev/null || cp "$src" "$dst"
 }
 
 # True when the Zig lib dir carries the reviewed std (patched, when this Zig
@@ -164,9 +181,11 @@ fi
 
 publish_zig_for_later_steps() {
   local zig_path="$1"
+  local zig_parent="${zig_path%/*}"
+  [ "$zig_parent" != "$zig_path" ] || zig_parent="."
   local zig_dir
-  zig_dir="$(cd "$(dirname "$zig_path")" && pwd)"
-  zig_path="${zig_dir}/$(basename "$zig_path")"
+  zig_dir="$(cd "$zig_parent" && pwd)"
+  zig_path="${zig_dir}/${zig_path##*/}"
   if [ -n "${GITHUB_PATH:-}" ] && [ "$ZIG_PUBLISH_ENV" = CMUX_ZIG ]; then
     echo "$zig_dir" >> "$GITHUB_PATH"
   fi
@@ -175,32 +194,41 @@ publish_zig_for_later_steps() {
   fi
 }
 
-read_zig_lib_dir() {
-  local zig_path="$1"
-  "$zig_path" env 2>/dev/null | python3 -c 'import json, re, sys
-text = sys.stdin.read()
-try:
-    print(json.loads(text).get("lib_dir", ""))
-except Exception:
-    match = re.search(r"(?m)^\s*\.lib_dir\s*=\s*\"([^\"]*)\"", text)
-    print(match.group(1) if match else "")
-'
-}
-
 zig_has_required_version() {
   local zig_path="$1"
-  local zig_lib_dir
   [ -x "$zig_path" ] || return 1
   [ "$("$zig_path" version 2>/dev/null || true)" = "$ZIG_REQUIRED" ] || return 1
-  zig_lib_dir="$(read_zig_lib_dir "$zig_path" || true)"
-  [ -n "$zig_lib_dir" ] || return 1
-  [ -f "$zig_lib_dir/std/std.zig" ] || return 1
-  # An unpatched install of a Zig that needs the std fix is not reused; a
-  # verified copy is installed instead (never an in-place edit of another install).
-  zig_std_is_reviewed "$zig_lib_dir" || {
+  # Parse `zig env`, confirm std/std.zig exists, and verify the reviewed std
+  # patch SHA-256 in a single Python process (no separate sha256 fork).
+  local check_rc=0
+  "$zig_path" env 2>/dev/null | python3 -I -c '
+import hashlib, json, os, re, sys
+
+patch_file, patch_to = sys.argv[1], sys.argv[2]
+text = sys.stdin.read()
+try:
+    lib_dir = json.loads(text).get("lib_dir", "")
+except Exception:
+    match = re.search(r"(?m)^\s*\.lib_dir\s*=\s*\"([^\"]*)\"", text)
+    lib_dir = match.group(1) if match else ""
+if not lib_dir or not os.path.isfile(os.path.join(lib_dir, "std", "std.zig")):
+    sys.exit(1)
+if patch_file:
+    target = os.path.join(lib_dir, patch_file)
+    if not os.path.isfile(target):
+        sys.exit(2)
+    h = hashlib.sha256()
+    with open(target, "rb") as f:
+        for chunk in iter(lambda: f.read(1048576), b""):
+            h.update(chunk)
+    if h.hexdigest() != patch_to:
+        sys.exit(2)
+' "$ZIG_STD_PATCH_FILE" "$ZIG_STD_PATCH_TO" || check_rc=$?
+  if [ "$check_rc" -eq 2 ]; then
     echo "zig ${ZIG_REQUIRED} at ${zig_path} lacks the reviewed ${ZIG_STD_PATCH_FILE}; installing a patched copy" >&2
     return 1
-  }
+  fi
+  [ "$check_rc" -eq 0 ]
 }
 
 use_existing_zig_if_available() {
@@ -217,7 +245,9 @@ use_existing_zig_if_available() {
   for candidate in "$(command -v zig 2>/dev/null || true)" $fixed; do
     [ -n "$candidate" ] || continue
     [ -x "$candidate" ] || continue
-    candidate="$(cd "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
+    _cand_dir="${candidate%/*}"
+    [ "$_cand_dir" != "$candidate" ] || _cand_dir="."
+    candidate="$(cd "$_cand_dir" && pwd)/${candidate##*/}"
     case "$seen" in
       *" $candidate "*) continue ;;
     esac
@@ -270,13 +300,27 @@ ZIG_KEEP_DIR="${ZIG_KEEP_DIR:-}"
 ZIG_KEEP_DIR="${ZIG_KEEP_DIR%/}"
 ZIG_KEEP_MARKER=".cmux-zig-tarball-sha256"
 
+pinned_zig_file_sha256() {
+  local pin_file="$REPO_ROOT/scripts/ci/zig-tarballs.sha256"
+  [ -r "$pin_file" ] || return 0
+  local target="${ZIG_NAME}.tar.xz" sha name _rest
+  while read -r sha name _rest; do
+    case "$sha" in
+      ''|'#'*) continue ;;
+    esac
+    if [ "$name" = "$target" ]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  done < "$pin_file"
+}
+
 pinned_zig_sha256() {
   if [ -n "$ZIG_EXPECTED_SHA256" ]; then
     printf '%s\n' "$ZIG_EXPECTED_SHA256"
     return 0
   fi
-  awk -v name="${ZIG_NAME}.tar.xz" '$1 !~ /^#/ && $2 == name { print $1; exit }' \
-    "$REPO_ROOT/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true
+  pinned_zig_file_sha256
 }
 
 kept_zig_is_valid() {
@@ -285,7 +329,7 @@ kept_zig_is_valid() {
   pinned="$(pinned_zig_sha256)"
   [ -n "$pinned" ] || return 1
   [ -f "$root/$ZIG_KEEP_MARKER" ] || return 1
-  [ "$(cat "$root/$ZIG_KEEP_MARKER" 2>/dev/null || true)" = "$pinned" ] || return 1
+  [ "$(<"$root/$ZIG_KEEP_MARKER")" = "$pinned" ] || return 1
   [ -f "$root/lib/std/std.zig" ] || return 1
   zig_std_is_reviewed "$root/lib" || return 1
   [ -x "$root/zig" ] || return 1
@@ -354,12 +398,10 @@ ZIG_TREE_NAMESPACE="${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}"
 
 # The cache key of the patched tree; fails when the tarball has no pinned SHA-256.
 zig_tree_key() {
-  local pinned
-  pinned="$(awk -v name="${ZIG_NAME}.tar.xz" '$1 !~ /^#/ && $2 == name { print $1; exit }' \
-    "$REPO_ROOT/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true)"
+  local pinned patch_tag="${ZIG_STD_PATCH_TO:-unpatched}"
+  pinned="$(pinned_zig_file_sha256)"
   [ -n "$pinned" ] || return 1
-  printf 'zig-tree-v1-%s-%s-%s\n' "$ZIG_NAME" "$(printf '%s' "$pinned" | cut -c1-16)" \
-    "$(printf '%s' "${ZIG_STD_PATCH_TO:-unpatched}" | cut -c1-16)"
+  printf 'zig-tree-v1-%s-%s-%s\n' "$ZIG_NAME" "${pinned:0:16}" "${patch_tag:0:16}"
 }
 
 if [ "${ZIG_PRINT_TREE_KEY:-0}" = 1 ]; then
@@ -436,7 +478,7 @@ download_now_seconds() {
   # exercised without waiting on wall-clock time. Production uses Bash's
   # monotonic SECONDS counter.
   if [ -n "${ZIG_DOWNLOAD_TEST_CLOCK_FILE:-}" ]; then
-    cat "$ZIG_DOWNLOAD_TEST_CLOCK_FILE"
+    printf '%s\n' "$(<"$ZIG_DOWNLOAD_TEST_CLOCK_FILE")"
   else
     printf '%s\n' "$SECONDS"
   fi
@@ -597,8 +639,7 @@ resolve_zig_sha256() {
   fi
   # The repository pins the CI tarballs' SHA-256 (no index download needed).
   local pinned
-  pinned="$(awk -v name="${ZIG_NAME}.tar.xz" '$1 !~ /^#/ && $2 == name { print $1; exit }' \
-    "$REPO_ROOT/scripts/ci/zig-tarballs.sha256" 2>/dev/null || true)"
+  pinned="$(pinned_zig_file_sha256)"
   if [ -n "$pinned" ]; then
     printf '%s\n' "$pinned"
     return 0
@@ -628,12 +669,14 @@ PY
 }
 
 verify_zig_sha256() {
-  local expected_sha256="$1"
-  if [ "$ZIG_OS" = "linux" ]; then
-    printf '%s  %s\n' "$expected_sha256" "$ZIG_TAR" | sha256sum -c -
-  else
-    printf '%s  %s\n' "$expected_sha256" "$ZIG_TAR" | shasum -a 256 -c -
+  local expected_sha256="$1" actual_sha256
+  actual_sha256="$(file_sha256 "$ZIG_TAR")"
+  if [ "$actual_sha256" = "$expected_sha256" ]; then
+    printf '%s: OK\n' "$ZIG_TAR"
+    return 0
   fi
+  printf '%s: FAILED\n' "$ZIG_TAR" >&2
+  return 1
 }
 
 # Move the verified, patched tree to ZIG_KEEP_DIR/ZIG_NAME and publish it. A
@@ -832,7 +875,7 @@ install_downloaded_zig_tree() {
   fi
   ZIG_FROM_CACHE=0
   if [ -n "$ZIG_CACHED_TAR" ] && [ -f "$ZIG_CACHED_TAR" ]; then
-    cp "$ZIG_CACHED_TAR" "$ZIG_TAR"
+    copy_cow_file "$ZIG_CACHED_TAR" "$ZIG_TAR"
     if verify_zig_sha256 "$ZIG_RESOLVED_SHA256" >/dev/null 2>&1; then
       ZIG_FROM_CACHE=1
       echo "Using the verified cached Zig tarball ${ZIG_CACHED_TAR}"
@@ -848,19 +891,19 @@ install_downloaded_zig_tree() {
   ZIG_BUCKET_SIG=""
   ZIG_R2_SCRIPT="$SCRIPT_DIR/ci/zig-tarball-r2.sh"
   if [ "$ZIG_FROM_CACHE" -eq 0 ] && [ -f "$ZIG_R2_SCRIPT" ] && [ -z "$ZIG_EXPECTED_SHA256" ] &&
-     [ "$ZIG_RESOLVED_SHA256" = "$(awk -v name="${ZIG_NAME}.tar.xz" '$1 !~ /^#/ && $2 == name { print $1; exit }' "$REPO_ROOT/scripts/ci/zig-tarballs.sha256" 2>/dev/null)" ]; then
+     [ "$ZIG_RESOLVED_SHA256" = "$(pinned_zig_file_sha256)" ]; then
     ZIG_BUCKET_DIR="${ZIG_WORK_ROOT}/bucket"
     bash "$ZIG_R2_SCRIPT" fetch "$ZIG_NAME" "$ZIG_BUCKET_DIR" || true
     if [ -f "${ZIG_BUCKET_DIR}/${ZIG_NAME}.tar.xz" ]; then
-      cp "${ZIG_BUCKET_DIR}/${ZIG_NAME}.tar.xz" "$ZIG_TAR"
+      copy_cow_file "${ZIG_BUCKET_DIR}/${ZIG_NAME}.tar.xz" "$ZIG_TAR"
       if verify_zig_sha256 "$ZIG_RESOLVED_SHA256" >/dev/null 2>&1; then
         ZIG_FROM_CACHE=1
         echo "Using the verified Zig tarball from the CI cache bucket"
         [ -f "${ZIG_BUCKET_DIR}/${ZIG_NAME}.tar.xz.minisig" ] && ZIG_BUCKET_SIG="${ZIG_BUCKET_DIR}/${ZIG_NAME}.tar.xz.minisig"
         if [ -n "$ZIG_CACHED_TAR" ]; then
           mkdir -p "$ZIG_TARBALL_CACHE_DIR"
-          cp "$ZIG_TAR" "${ZIG_CACHED_TAR}.tmp.$$" && mv -f "${ZIG_CACHED_TAR}.tmp.$$" "$ZIG_CACHED_TAR"
-          if [ -n "$ZIG_BUCKET_SIG" ]; then cp "$ZIG_BUCKET_SIG" "$ZIG_CACHED_SIG"; fi
+          copy_cow_file "$ZIG_TAR" "${ZIG_CACHED_TAR}.tmp.$$" && mv -f "${ZIG_CACHED_TAR}.tmp.$$" "$ZIG_CACHED_TAR"
+          if [ -n "$ZIG_BUCKET_SIG" ]; then copy_cow_file "$ZIG_BUCKET_SIG" "$ZIG_CACHED_SIG"; fi
         fi
       else
         echo "The CI cache bucket's Zig tarball does not match the expected SHA-256; downloading it" >&2
@@ -873,7 +916,7 @@ install_downloaded_zig_tree() {
     verify_zig_sha256 "$ZIG_RESOLVED_SHA256"
     if [ -n "$ZIG_CACHED_TAR" ]; then
       mkdir -p "$ZIG_TARBALL_CACHE_DIR"
-      cp "$ZIG_TAR" "${ZIG_CACHED_TAR}.tmp.$$" && mv -f "${ZIG_CACHED_TAR}.tmp.$$" "$ZIG_CACHED_TAR"
+      copy_cow_file "$ZIG_TAR" "${ZIG_CACHED_TAR}.tmp.$$" && mv -f "${ZIG_CACHED_TAR}.tmp.$$" "$ZIG_CACHED_TAR"
     fi
   fi
 

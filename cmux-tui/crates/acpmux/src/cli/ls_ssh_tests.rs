@@ -145,3 +145,56 @@ fn a_list_of_idle_saved_peers_logs_in_to_none() {
         .collect();
     assert_eq!(destinations(&peers).len(), 1);
 }
+
+fn hex_key(n: usize) -> String {
+    format!("{n:064x}")
+}
+
+#[test]
+fn prune_cache_dir_removes_expired_and_excess_unlocked_files_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(CACHE_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Two unlocked cache files and one locked cache file, plus a non-cache file.
+    let stale_a = dir.join(hex_key(1));
+    let stale_b = dir.join(hex_key(2));
+    let locked_path = dir.join(hex_key(3));
+    let keep_other = dir.join(".prune-stamp");
+    for p in [&stale_a, &stale_b, &locked_path, &keep_other] {
+        std::fs::write(p, b"cached").unwrap();
+    }
+    let held = std::fs::OpenOptions::new().read(true).write(true).open(&locked_path).unwrap();
+    held.try_lock().unwrap();
+
+    // Advance synthetic `now` past `CACHE_PRUNE_AFTER` so all files look expired.
+    let future = SystemTime::now() + CACHE_PRUNE_AFTER + Duration::from_secs(60);
+
+    // Dry run reports stale unlocked files without deleting them.
+    let dry = prune_cache_dir(&dir, future, CACHE_PRUNE_AFTER, MAX_CACHE_FILES, 100, false);
+    assert_eq!(dry, CachePrune { stale: 2, removed: 0 });
+    assert!(stale_a.exists() && stale_b.exists());
+
+    // Apply removes the two unlocked expired files, leaving the locked file and non-hex stamp.
+    let applied = prune_cache_dir(&dir, future, CACHE_PRUNE_AFTER, MAX_CACHE_FILES, 100, true);
+    assert_eq!(applied, CachePrune { stale: 2, removed: 2 });
+    assert!(!stale_a.exists() && !stale_b.exists());
+    assert!(locked_path.exists(), "a locked cache file must never be unlinked");
+    assert!(keep_other.exists(), "non-hex files are left alone");
+    drop(held);
+
+    // Excess fresh unlocked files beyond `max_files` are also pruned.
+    for i in 10..15 {
+        std::fs::write(dir.join(hex_key(i)), b"fresh").unwrap();
+    }
+    let now = SystemTime::now();
+    // 6 total hex files (locked_path now unlocked + 5 fresh), cap to 2 -> 4 pruned.
+    let capped = prune_cache_dir(&dir, now, CACHE_PRUNE_AFTER, 2, 100, true);
+    assert_eq!(capped, CachePrune { stale: 4, removed: 4 });
+    let remaining = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| is_cache_key_name(&e.file_name()))
+        .count();
+    assert_eq!(remaining, 2);
+}

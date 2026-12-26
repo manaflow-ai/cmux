@@ -52,7 +52,38 @@ import sys
 import threading
 import time
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
 KINDS = {"swift": ("package", "filter"), "cargo": ("path", "package"), "script": ("path",)}
+
+
+def _linux_pid_ppid_pgid(proc="/proc"):
+    rows = []
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                with open(os.path.join(entry.path, "stat"), "rb") as fh:
+                    raw = fh.read(512)
+            except OSError:
+                continue
+            rparen = raw.rfind(b")")
+            if rparen < 0:
+                continue
+            parts = raw[rparen + 1:].split()
+            if len(parts) < 3:
+                continue
+            try:
+                rows.append((int(name), int(parts[1]), int(parts[2])))
+            except ValueError:
+                continue
+    return rows
 
 
 def load_entries(path):
@@ -283,13 +314,17 @@ def ran_no_test(entry, output):
 
 
 def descendants(pid):
-    """Every live process below pid, from one ps table (macOS and Linux)."""
-    try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True,
-                             timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    rows = [tuple(int(x) for x in line.split()) for line in out.splitlines() if len(line.split()) == 3]
+    """Every live process below pid, from one /proc scan (Linux) or ps table (macOS)."""
+    rows = None
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        rows = _linux_pid_ppid_pgid()
+    if rows is None:
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True,
+                                 timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        rows = [tuple(int(x) for x in line.split()) for line in out.splitlines() if len(line.split()) == 3]
     children = {}
     for child, parent, pgid in rows:
         children.setdefault(parent, []).append((child, pgid))

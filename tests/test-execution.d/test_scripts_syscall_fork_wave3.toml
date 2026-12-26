@@ -1,0 +1,4 @@
+[[test]]
+path = "tests/test_scripts_syscall_fork_wave3.py"
+lane = "manual"
+reason = "Regression, syntax, and key-parity guards for scripts/cmux-next syscall and fork+exec wave 3."

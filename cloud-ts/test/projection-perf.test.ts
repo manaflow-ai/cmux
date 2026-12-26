@@ -134,11 +134,12 @@ test("deep walk over a multi-worktree parent folder skips eager bulk storms, kee
 
   // Explicitly verify that a non-empty `forgot` list (unopened dirs evicted at `nodeCap`) preserves a matching `ready` prefetch in `deep` walks.
   const src2 = new ProjectionSource(hq);
-  await src2.list("", 20);
-  const first = await src2.list("wt-0", 120, [], "deep");
+  // From the first worktree in the folder's own order: a walk that starts at the last one has nothing after it.
+  const wts = (await src2.list("", 20)).dirs[""]!.map((e) => e.n).filter((n) => n.startsWith("wt-"));
+  const first = await src2.list(wts[0]!, 120, [], "deep");
   expect(typeof first.next).toBe("string");
   const readyBefore = src2.stats.ready;
-  const second = await src2.list(first.next!, 120, ["wt-9/dist/chunks"], "deep");
+  const second = await src2.list(first.next!, 120, [`${wts.at(-1)}/dist/chunks`], "deep");
   expect(src2.stats.ready).toBe(readyBefore + 1);
   expect(second.dirs[first.next!]).toBeDefined();
 

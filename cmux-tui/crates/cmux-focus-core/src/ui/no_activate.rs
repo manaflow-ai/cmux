@@ -145,7 +145,7 @@ impl ActivationPhase {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "NoActivateGuardWire", into = "NoActivateGuardWire")]
 pub struct NoActivateGuard {
-    pub give_backs: Vec<GiveBack>,
+    pub give_backs: std::collections::VecDeque<GiveBack>,
     pub total_give_backs: u64,
     pub previous_app_pid: Option<i32>,
     pub pending_application_sequence: u64,
@@ -163,7 +163,7 @@ pub struct NoActivateGuard {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct NoActivateGuardWire {
-    give_backs: Vec<GiveBack>,
+    give_backs: std::collections::VecDeque<GiveBack>,
     total_give_backs: u64,
     previous_app_pid: Option<i32>,
     pending_application_sequence: u64,
@@ -183,7 +183,7 @@ struct NoActivateGuardWire {
 impl Default for NoActivateGuardWire {
     fn default() -> Self {
         Self {
-            give_backs: Vec::new(),
+            give_backs: std::collections::VecDeque::new(),
             total_give_backs: 0,
             previous_app_pid: None,
             pending_application_sequence: 0,
@@ -532,10 +532,10 @@ impl NoActivateGuard {
             cause: give_back.cause.clone(),
             restored_to: give_back.restored_to,
         });
-        self.give_backs.push(give_back);
+        self.give_backs.push_back(give_back);
         self.total_give_backs = self.total_give_backs.saturating_add(1);
         if self.give_backs.len() > KEPT_GIVE_BACKS {
-            self.give_backs.remove(0);
+            self.give_backs.pop_front();
         }
     }
 }

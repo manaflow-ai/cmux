@@ -1,5 +1,5 @@
-import CmuxNextBridge
 public import CmuxNextCloud
+import CmuxNextCompat
 import Foundation
 
 /// What a CLI or agent run of a Cloud action hears back. Keys live in
@@ -237,7 +237,7 @@ public extension CloudStrings {
     /// that is no id, else "Desktop". The tab's trailing word says Cloud, so the name never needs to.
     static func desktopWorkspaceName(_ machine: CloudMachine, chats: [String]) -> String {
         if let human = machine.facts.humanName { return desktopWorkspaceName(human) }
-        let chat = chats.first { !$0.isEmpty && $0 != machine.title && !AgentTurnStates.isOpaqueName($0) }
+        let chat = chats.first { !$0.isEmpty && $0 != machine.title && !$0.isOpaqueSessionName }
         return chat.map(desktopWorkspaceName) ?? desktopUntitled
     }
 

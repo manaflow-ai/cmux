@@ -100,7 +100,7 @@ export function usePointerTrail(active: boolean): RefObject<PointerTrail | undef
       trail.current = { from: trail.current?.to ?? to, to, at: performance.now() };
     };
     // ui-allow: a submenu's close waits while the pointer heads into it, as a macOS menu's does.
-    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
     return () => {
       window.removeEventListener("pointermove", onMove, true);
       trail.current = undefined;

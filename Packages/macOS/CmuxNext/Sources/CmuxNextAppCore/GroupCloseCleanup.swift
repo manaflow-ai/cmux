@@ -112,6 +112,18 @@ public final class GroupCloseCleanup {
         finish(await home.delete() ? .deleted(before: before) : .kept)
     }
 
+    /// Runs every cleanup concurrently so one group's settle wait never delays another's delete.
+    public static func runAll(_ cleanups: [GroupCloseCleanup], limit: Duration = GroupCloseCleanup.settleLimit) async {
+        guard !cleanups.isEmpty else { return }
+        if cleanups.count == 1 {
+            await cleanups[0].run(limit: limit)
+            return
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for cleanup in cleanups { group.addTask { await cleanup.run(limit: limit) } }
+        }
+    }
+
     /// For Undo: stops the cleanup if it has not sent its delete, or waits
     /// for the delete in flight; then the id of the closed record this
     /// close's delete made, once it is in the history (at most `limit`), or

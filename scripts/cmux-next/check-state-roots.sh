@@ -69,17 +69,215 @@ root="${root:-$(git rev-parse --show-toplevel)}"
 baseline="$root/scripts/cmux-next/state-roots-baseline.tsv"
 pattern='\.cmux/(chief|mux)|["/]\.acpmux(["/]|$)|"\.cmux"|Application Support/cmux([^A-Za-z0-9_-]|$)|cmux(-next)?/(tags|builds)(["/]|$)'
 
-# Product source files, repo-relative, sorted.
-files() {
-  local scope ext
-  for pair in "cmux-tui/crates:rs" "Packages/macOS/CmuxNext:swift" "Packages/macOS/CmuxUpdater:swift"; do
-    scope="${pair%%:*}"; ext="${pair##*:}"
-    [[ -d "$root/$scope" ]] || continue
-    (cd "$root" && find "$scope" \
-      \( -type d \( -name target -o -name .build -o -name tests -o -name Tests -o -name node_modules \
-         -o -name fixtures -o -name benches \) -prune \) \
-      -o \( -type f -name "*.$ext" ! -name '*tests.rs' ! -name '*Tests.swift' -print \))
-  done | LC_ALL=C sort
+# Single-pass parallel file walker + matcher for both state-roots and classic-ids.
+# Walks the union of scopes once (in parallel across top-level scopes) and reads + matches each
+# candidate file once across forked workers, eliminating duplicate walks, duplicate reads, and
+# single-threaded per-file grep/awk spawns.
+_scan_tmp_sr=""
+_scan_tmp_ids=""
+_scan_cleanup() {
+  local rc=$?
+  [[ -n "$_scan_tmp_sr" ]] && rm -f "$_scan_tmp_sr"
+  [[ -n "$_scan_tmp_ids" ]] && rm -f "$_scan_tmp_ids"
+  return "$rc"
+}
+trap _scan_cleanup EXIT
+
+run_unified_scan() {
+  _scan_tmp_sr="$(mktemp "${TMPDIR:-/tmp}/check-state-roots-sr.XXXXXX")"
+  _scan_tmp_ids="$(mktemp "${TMPDIR:-/tmp}/check-state-roots-ids.XXXXXX")"
+  python3 -I - "$root" "$_scan_tmp_sr" "$_scan_tmp_ids" <<'PY'
+import multiprocessing
+import os
+import re
+import sys
+
+root, sr_out_path, ids_out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+SR_PRUNE = frozenset(("target", ".build", "tests", "Tests", "node_modules", "fixtures", "benches"))
+IDS_PRUNE = frozenset(("target", ".build", "tests", "Tests", "__tests__", "node_modules", "fixtures", "benches", "dist"))
+
+SR_NEEDLES = (
+    b".cmux/", b".acpmux", b'".cmux"', b"Application Support/cmux",
+    b"cmux/tags", b"cmux/builds", b"cmux-next/tags", b"cmux-next/builds",
+)
+IDS_NEEDLES = (
+    b".config/cmux", b".local/state/cmux", b"Library/Caches/cmux", b".cache/cmux",
+    b"Library/Logs/cmux", b"/tmp/cmux", b"com.cmuxterm.app", b'"cmux"',
+)
+
+SR_RE = re.compile(
+    r'\.cmux/(?:chief|mux)|["/]\.acpmux(?:["/]|$)|"\.cmux"'
+    r'|Application Support/cmux(?:[^A-Za-z0-9_-]|$)|cmux(?:-next)?/(?:tags|builds)(?:["/]|$)'
+)
+COMMENT_RE = re.compile(r'^[ \t]*(?://|/\*|\*(?:[ \t]|$))')
+HASH_COMMENT_RE = re.compile(r'^[ \t]*#')
+IDS_RE = re.compile(
+    r'(?:\.config|\.local/state|Library/Caches|\.cache|Library/Logs)/cmux(?:[^A-Za-z0-9_-]|$)'
+    r'|/tmp/cmux[^"\' ]*\.sock'
+    r'|com\.cmuxterm\.app(?:[^.A-Za-z0-9_-]|$)'
+    r'|(?:appendingPathComponent|appending|push)\((?:path: |component: )?"cmux"[,)]'
+    r'|join\([^()]*"cmux"[,)]'
+)
+IDS_DOT_SUB = re.compile(r'cmux.$')
+IDS_TRAIL_SUB = re.compile(r'[,)]$')
+
+TOP_SCOPES = (
+    ("Packages/macOS", (".swift",), (".swift",), frozenset(("CmuxNext", "CmuxUpdater"))),
+    ("cmux-tui/crates", (".rs",), (".rs",), None),
+    ("webviews", (".ts", ".tsx", ".js", ".mjs"), (), frozenset()),
+    ("scripts/cmux-next", (".sh", ".py", ".ts", ".js", ".mjs", ".swift"), (), frozenset()),
+)
+
+def walk_scope(args) -> list[tuple[str, int]]:
+    top_rel, ids_exts, sr_exts, sr_subdirs = args
+    top_abs = os.path.join(root, top_rel)
+    if not os.path.isdir(top_abs):
+        return []
+    out: list[tuple[str, int]] = []
+    stack: list[tuple[str, str, bool, bool, int]] = [(top_abs, top_rel, sr_subdirs is None, True, 0)]
+    while stack:
+        abs_dir, rel_dir, in_sr, in_ids, depth = stack.pop()
+        try:
+            it = os.scandir(abs_dir)
+        except OSError:
+            continue
+        with it:
+            for entry in it:
+                name = entry.name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    child_sr = in_sr
+                    if depth == 0 and sr_subdirs is not None:
+                        child_sr = name in sr_subdirs
+                    if child_sr and name in SR_PRUNE:
+                        child_sr = False
+                    child_ids = in_ids and (name not in IDS_PRUNE)
+                    if child_sr or child_ids:
+                        stack.append((entry.path, f"{rel_dir}/{name}", child_sr, child_ids, depth + 1))
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                flags = 0
+                if in_sr and name.endswith(sr_exts):
+                    if not (name.endswith("tests.rs") or name.endswith("Tests.swift")):
+                        flags |= 1
+                if in_ids and name.endswith(ids_exts):
+                    if not (
+                        name.endswith("tests.rs")
+                        or name.endswith("Tests.swift")
+                        or ".test." in name
+                        or ".spec." in name
+                        or "_test." in name
+                        or name.startswith("test_")
+                        or name == "check-state-roots.sh"
+                    ):
+                        flags |= 2
+                if flags:
+                    out.append((f"{rel_dir}/{name}", flags))
+    return out
+
+def scan_chunk(chunk: list[tuple[str, int]]) -> tuple[list[tuple[str, list[tuple[int, str]]]], dict[tuple[str, str], int]]:
+    sr_hits: list[tuple[str, list[tuple[int, str]]]] = []
+    ids_counts: dict[tuple[str, str], int] = {}
+    join = os.path.join
+    for rel, flags in chunk:
+        try:
+            with open(join(root, rel), "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        want_sr = bool(flags & 1) and any(n in raw for n in SR_NEEDLES)
+        want_ids = bool(flags & 2) and any(n in raw for n in IDS_NEEDLES)
+        if not want_sr and not want_ids:
+            continue
+        text = raw.decode("utf-8", errors="surrogateescape")
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        if want_sr:
+            matched_lines: list[tuple[int, str]] = []
+            for lno, line in enumerate(lines, 1):
+                if SR_RE.search(line) and not COMMENT_RE.match(line):
+                    matched_lines.append((lno, line))
+            if matched_lines:
+                sr_hits.append((rel, matched_lines))
+        if want_ids:
+            is_hash = rel.endswith((".sh", ".py"))
+            for line in lines:
+                if COMMENT_RE.match(line):
+                    continue
+                if is_hash and HASH_COMMENT_RE.match(line):
+                    continue
+                pos = 0
+                while True:
+                    m = IDS_RE.search(line, pos)
+                    if m is None:
+                        break
+                    pos = m.end()
+                    val = m.group(0)
+                    if val.startswith("/tmp/cmux-next"):
+                        continue
+                    if val.startswith("com.cmuxterm.app"):
+                        val = "com.cmuxterm.app"
+                    elif val.startswith((".config", ".local", "Library", ".cache")):
+                        val = IDS_DOT_SUB.sub("cmux", val)
+                    elif not val.startswith("/tmp/"):
+                        val = IDS_TRAIL_SUB.sub(")", val)
+                    key = (rel, val)
+                    ids_counts[key] = ids_counts.get(key, 0) + 1
+    return sr_hits, ids_counts
+
+existing_scopes = [s for s in TOP_SCOPES if os.path.isdir(os.path.join(root, s[0]))]
+candidates: list[tuple[str, int]] = []
+sr_all: list[tuple[str, list[tuple[int, str]]]] = []
+ids_all: dict[tuple[str, str], int] = {}
+workers = min(os.cpu_count() or 1, 8)
+if workers > 1 and existing_scopes:
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            if len(existing_scopes) > 1:
+                for part in pool.map(walk_scope, existing_scopes):
+                    candidates.extend(part)
+            else:
+                candidates.extend(walk_scope(existing_scopes[0]))
+            n = len(candidates)
+            if n >= 256:
+                chunk_size = max(64, (n + workers * 4 - 1) // (workers * 4))
+                chunks = [candidates[i:i + chunk_size] for i in range(0, n, chunk_size)]
+                for s_part, i_part in pool.map(scan_chunk, chunks):
+                    sr_all.extend(s_part)
+                    for k, v in i_part.items():
+                        ids_all[k] = ids_all.get(k, 0) + v
+            else:
+                sr_all, ids_all = scan_chunk(candidates)
+    except Exception:
+        candidates = []
+        for s in existing_scopes:
+            candidates.extend(walk_scope(s))
+        sr_all, ids_all = scan_chunk(candidates)
+else:
+    for s in existing_scopes:
+        candidates.extend(walk_scope(s))
+    sr_all, ids_all = scan_chunk(candidates)
+
+sr_all.sort(key=lambda item: item[0].encode("utf-8", errors="surrogateescape"))
+with open(sr_out_path, "w", encoding="utf-8", errors="surrogateescape") as f_sr:
+    for rel, mlines in sr_all:
+        for lno, line in mlines:
+            f_sr.write(f"{rel}\t{lno}\t{line}\n")
+
+with open(ids_out_path, "w", encoding="utf-8", errors="surrogateescape") as f_ids:
+    for (rel, val), cnt in sorted(ids_all.items(), key=lambda kv: (kv[0][0].encode("utf-8", errors="surrogateescape"), kv[0][1].encode("utf-8", errors="surrogateescape"))):
+        f_ids.write(f"{rel}\t{val}\t{cnt}\n")
+PY
 }
 
 # Validate state-roots-baseline.tsv in one awk pass (replacing per-row awk spawns in a bash loop).
@@ -102,11 +300,10 @@ fi
 status=0
 # Rows above the tree's count: the push removed debt and the row still names it.
 stale_rows=""
+run_unified_scan
 sr_awk='
 BEGIN {
   FS = "\t"
-  re = "\\.cmux/(chief|mux)|[\"/]\\.acpmux([\"/]|$)|\"\\.cmux\"|Application Support/cmux([^A-Za-z0-9_-]|$)|cmux(-next)?/(tags|builds)([\"/]|$)"
-  cm = "^[ \t]*(//|/\\*|\\*([ \t]|$))"
   nb = 0
   if (baseline != "") {
     while ((getline bline < baseline) > 0) {
@@ -121,37 +318,37 @@ BEGIN {
   }
 }
 {
-  file = $0
-  if (file == "") next
-  full = root "/" file
-  nmatch = 0
-  lno = 0
-  while ((getline line < full) > 0) {
-    lno++
-    if (line ~ re && line !~ cm) {
-      if (list_mode) {
-        print file ":" lno ":" line
-      } else {
-        nmatch++
-        mlines[nmatch] = lno ":" line
-      }
-    }
+  file = $1
+  lno = $2
+  # Preserve tabs in line content ($3..NF)
+  line = substr($0, length(file) + length(lno) + 3)
+  if (list_mode) {
+    print file ":" lno ":" line
+    next
   }
-  close(full)
-  if (list_mode || nmatch == 0) next
-  seen[file] = 1
-  limit = (file in lim) ? lim[file] : 0
+  if (file != cur_file) {
+    if (cur_file != "") flush_file()
+    cur_file = file
+    nmatch = 0
+  }
+  nmatch++
+  mlines[nmatch] = lno ":" line
+}
+function flush_file(    limit, i) {
+  seen[cur_file] = 1
+  limit = (cur_file in lim) ? lim[cur_file] : 0
   if (nmatch > limit) {
-    print "E\tcheck-state-roots: " file " has " nmatch " literal state root line(s), baseline " limit ":"
+    print "E\tcheck-state-roots: " cur_file " has " nmatch " literal state root line(s), baseline " limit ":"
     for (i = 1; i <= nmatch; i++) {
-      print "E\t  " file ":" mlines[i]
+      print "E\t  " cur_file ":" mlines[i]
     }
   } else if (nmatch < limit) {
-    print "S\t  " file " has " nmatch " line(s), baseline " limit ": lower its row in scripts/cmux-next/state-roots-baseline.tsv"
+    print "S\t  " cur_file " has " nmatch " line(s), baseline " limit ": lower its row in scripts/cmux-next/state-roots-baseline.tsv"
   }
 }
 END {
   if (!list_mode) {
+    if (cur_file != "") flush_file()
     for (i = 1; i <= nb; i++) {
       p = b_order[i]
       if (lim[p] > 0 && !(p in seen)) {
@@ -161,30 +358,10 @@ END {
   }
 }
 '
-sr_candidates() {
-  local sr_hits
-  sr_hits="$(files | (cd "$root" && python3 -c '
-import sys
-needles = (b".cmux/", b".acpmux", b"\".cmux\"", b"Application Support/cmux", b"cmux/tags", b"cmux/builds", b"cmux-next/tags", b"cmux-next/builds")
-for rel in sys.stdin:
-    rel = rel.rstrip("\r\n")
-    if not rel:
-        continue
-    try:
-        with open(rel, "rb") as f:
-            raw = f.read()
-    except OSError:
-        continue
-    if any(n in raw for n in needles):
-        sys.stdout.write(rel + "\n")
-') || true)"
-  [[ -n "$sr_hits" ]] || return 0
-  printf '%s\n' "$sr_hits" | tr '\n' '\0' | (cd "$root" && xargs -0 grep -lE "$pattern" 2>/dev/null) | LC_ALL=C sort || true
-}
 if (( list )); then
-  sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=1 "$sr_awk"
+  awk -v baseline="$baseline_arg" -v list_mode=1 "$sr_awk" "$_scan_tmp_sr"
 else
-  sr_report="$( sr_candidates | awk -v root="$root" -v baseline="$baseline_arg" -v list_mode=0 "$sr_awk" )"
+  sr_report="$(awk -v baseline="$baseline_arg" -v list_mode=0 "$sr_awk" "$_scan_tmp_sr")"
   if [[ -n "$sr_report" ]]; then
     sr_errors="$(printf '%s\n' "$sr_report" | awk -F'\t' '$1 == "E" { print substr($0, 3) }')"
     if [[ -n "$sr_errors" ]]; then
@@ -207,70 +384,8 @@ if [[ -d "$ids_entries" ]]; then
   while IFS= read -r -d '' f; do ids_baselines+=("$f"); done \
     < <(find "$ids_entries" -maxdepth 1 -type f -name '*.tsv' -print0 | LC_ALL=C sort -z)
 fi
-ids_awk='
-BEGIN {
-  FS = "\t"
-  suf = "([^A-Za-z0-9_-]|$)"
-  re = "(\\.config|\\.local/state|Library/Caches|\\.cache|Library/Logs)/cmux" suf \
-    "|/tmp/cmux[^\"\047 ]*\\.sock" \
-    "|com\\.cmuxterm\\.app([^.A-Za-z0-9_-]|$)" \
-    "|(appendingPathComponent|appending|push)\\((path: |component: )?\"cmux\"[,)]" \
-    "|join\\([^()]*\"cmux\"[,)]"
-}
-FNR == 1 { hash = (FILENAME ~ /\.(sh|py)$/) }
-{
-  line = $0
-  if (line ~ /^[ \t]*(\/\/|\/\*|\*([ \t]|$))/) next
-  if (hash && line ~ /^[ \t]*#/) next
-  while (match(line, re)) {
-    m = substr(line, RSTART, RLENGTH)
-    line = substr(line, RSTART + RLENGTH)
-    if (m ~ /^\/tmp\/cmux-next/) continue
-    # The key is the bare text: the character after it (a quote, slash, space,
-    # comma or paren) is context, so rewording a line keeps its baseline row.
-    if (m ~ /^com\.cmuxterm\.app/) m = "com.cmuxterm.app"
-    else if (m ~ /^(\.config|\.local|Library|\.cache)/) sub(/cmux.$/, "cmux", m)
-    else if (m !~ /^\/tmp\//) sub(/[,)]$/, ")", m)
-    print FILENAME "\t" m
-  }
-}'
-
-ids_files() {
-  local scope ext
-  for pair in "Packages/macOS:swift" "cmux-tui/crates:rs" "webviews:ts tsx js mjs" "scripts/cmux-next:sh py ts js mjs swift"; do
-    scope="${pair%%:*}"; ext="${pair##*:}"
-    [[ -d "$root/$scope" ]] || continue
-    local names=()
-    for e in $ext; do names+=(-o -name "*.$e"); done
-    (cd "$root" && find "$scope" \
-      \( -type d \( -name target -o -name .build -o -name tests -o -name Tests -o -name __tests__ -o -name node_modules \
-         -o -name fixtures -o -name benches -o -name dist \) -prune \) \
-      -o \( -type f \( -name '*.NONE' "${names[@]}" \) ! -name '*tests.rs' ! -name '*Tests.swift' ! -name '*.test.*' \
-         ! -name '*.spec.*' ! -name '*_test.*' ! -name 'test_*' ! -name 'check-state-roots.sh' -print \))
-  done | LC_ALL=C sort
-}
-
 ids_found() {
-  # Pre-filter on exact literal byte needles covering every branch of ids_awk so awk only opens matching files.
-  local cmux_hits
-  cmux_hits="$(cd "$root" && ids_files | python3 -c '
-import sys
-needles = (b".config/cmux", b".local/state/cmux", b"Library/Caches/cmux", b".cache/cmux", b"Library/Logs/cmux", b"/tmp/cmux", b"com.cmuxterm.app", b"\"cmux\"")
-for rel in sys.stdin:
-    rel = rel.rstrip("\r\n")
-    if not rel:
-        continue
-    try:
-        with open(rel, "rb") as f:
-            raw = f.read()
-    except OSError:
-        continue
-    if any(n in raw for n in needles):
-        sys.stdout.write(rel + "\n")
-' || true)"
-  [[ -n "$cmux_hits" ]] || return 0
-  (cd "$root" && printf '%s\n' "$cmux_hits" | tr '\n' '\0' | xargs -0 awk "$ids_awk" 2>/dev/null) | LC_ALL=C sort | uniq -c \
-    | awk '{ n = $1; sub(/^ *[0-9]+ /, ""); print $0 "\t" n }'
+  cat "$_scan_tmp_ids"
 }
 
 if (( list )); then

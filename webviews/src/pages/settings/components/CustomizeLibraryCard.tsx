@@ -15,6 +15,7 @@
 // and Remove run the same CLI verbs through the host as every other entry, never anything the
 // experiment serves, and the sidebar's "N experiments on" mark (native, so a broken layer cannot
 // take it down) opens this card and turns them off too.
+import { sameJson } from "../../../sameJson";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
@@ -265,7 +266,7 @@ function useKeptEntries(listing: LibraryListing | null): LibraryEntry[] {
   const held = new Map(kept.entries.map((entry) => [entry.name, entry]));
   const entries = (listing?.entries ?? []).map((entry) => {
     const old = held.get(entry.name);
-    return old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry;
+    return old && sameJson(old, entry) ? old : entry;
   });
   setKept({ listing, entries });
   return entries;

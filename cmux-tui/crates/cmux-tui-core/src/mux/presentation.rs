@@ -256,28 +256,21 @@ impl Mux {
         self.presentation.lock().unwrap().clone()
     }
 
-    /// Reload the presentation snapshot from the registry. The caller holds
-    /// the registry lock, so no other commit can interleave.
+    /// Reload the presentation snapshot from the registry (caller holds the registry lock).
     pub(crate) fn reload_presentation(&self, registry: &WorkspaceRegistry) -> anyhow::Result<()> {
-        let snapshot = registry.presentation_snapshot()?;
-        *self.presentation.lock().unwrap() = Arc::new(snapshot);
+        *self.presentation.lock().unwrap() = Arc::new(registry.presentation_snapshot()?);
+        self.browser_providers.wake_waiters();
         Ok(())
     }
 
-    /// Bring the presentation cache up to date by the rows one commit wrote, in place of
-    /// [`Self::reload_presentation`], which reads every row of every presentation table and so
-    /// costs each such commit the size of the session (a new browser or agent tab re-read about
-    /// 70,000 rows in a session of 15,000 workspaces). `patch` must leave the cache as a whole
-    /// reload would. The caller holds the registry lock, as for a reload, so no other commit
-    /// can interleave.
+    /// Incrementally updates the presentation cache for one commit (caller holds the registry lock),
+    /// avoiding a full [`Self::reload_presentation`] table scan (~70k rows in large sessions).
     pub(crate) fn patch_presentation(&self, patch: impl FnOnce(&mut PresentationSnapshot)) {
         let mut presentation = self.presentation.lock().unwrap_or_else(PoisonError::into_inner);
-        // In place unless a reader holds the snapshot now; then it copies.
         patch(Arc::make_mut(&mut *presentation));
     }
 
-    /// [`Self::patch_presentation`] after `put_frontend_browser` wrote the row of a browser that
-    /// no tab holds yet, with the conversation tab record its transaction wrote, if any.
+    /// Updates cached frontend-browser and optional conversation-tab rows after `put_frontend_browser`.
     pub(crate) fn patch_frontend_browser_registered(
         &self,
         browser_id: &str,
@@ -290,6 +283,7 @@ impl Mux {
                 snapshot.conversation_tabs.insert(browser_id.to_string(), conversation.clone());
             }
         });
+        self.browser_providers.wake_waiters();
     }
 
     /// [`Self::patch_presentation`] after `delete_frontend_browser` removed the rows of a

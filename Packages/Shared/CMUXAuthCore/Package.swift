@@ -15,7 +15,10 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "CMUXAuthCore"
+            name: "CMUXAuthCore",
+            swiftSettings: [
+                .enableUpcomingFeature("InternalImportsByDefault"),
+            ]
         ),
         .testTarget(
             name: "CMUXAuthCoreTests",

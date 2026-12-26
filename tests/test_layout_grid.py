@@ -25,6 +25,17 @@ class LayoutGridTests(unittest.TestCase):
         self.assertEqual(css, grid.css(css, self.data))
         self.assertEqual([], grid.swift_drift(self.data, (ROOT / grid.SWIFT_FILE).read_text()))
 
+    def test_a_metric_can_name_its_css_property(self):
+        # RFD 0207: the composer has one corner property; --grid-composer-radius must not come back.
+        block = grid.css_block(self.data)
+        self.assertIn('  --acpmux-composer-radius: calc(16px * ', block)
+        self.assertNotIn('--grid-composer-radius', block)
+        del self.metric('composer-radius')['cssVar']
+        self.assertIn('  --grid-composer-radius: calc(16px * ', grid.css_block(self.data))
+        self.metric('composer-radius')['cssVar'] = 'composer-radius'
+        with self.assertRaisesRegex(ValueError, 'cssVar'):
+            grid.validate(self.data)
+
     def test_off_grid_edge_rejected(self):
         self.metric('cards-padding')['pt'] = 13
         with self.assertRaisesRegex(ValueError, '4 pt grid'):

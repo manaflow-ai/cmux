@@ -261,7 +261,7 @@ pub fn seat_impact(r: &SeatRequest) -> SeatImpact {
     } else if let Some(limit) = r.member_limit {
         SeatImpact::Capped { members: r.member_count, limit }
     } else if r.has_subscription {
-        if r.plan_id.as_deref().is_some_and(|p| p.to_lowercase() == "team") {
+        if r.plan_id.as_deref().is_some_and(|p| p.eq_ignore_ascii_case("team")) {
             SeatImpact::PaidSeat { members: r.member_count }
         } else {
             SeatImpact::Unknown

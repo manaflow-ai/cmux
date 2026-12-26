@@ -16,6 +16,7 @@ import {
   STREAM_HEADER,
   STREAM_WINDOW,
   TERM_NS,
+  streamFrame,
   streamParse,
   type TermAttach,
   type TermAttached,
@@ -24,6 +25,7 @@ import {
   type TermOpen,
   type TermResize,
 } from "@cloud-ts/protocol/ext/index";
+import { TypedOnce } from "../typed.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const SCROLLBACK = Number(process.env.CLOUD_TS_TERM_SCROLLBACK ?? 2 << 20);
@@ -31,6 +33,9 @@ const SCROLLBACK = Number(process.env.CLOUD_TS_TERM_SCROLLBACK ?? 2 << 20);
 const COALESCE_MS = 4;
 const SMALL = 256;
 const RESEND_MS = 3000;
+/** How often stalled viewers are looked after (`healTick`). */
+const HEAL_MS = 500;
+/** A viewer that confirmed nothing of what it was sent for this long, while this process ran, is gone. */
 const VIEWER_DEAD_MS = 10 * 60_000;
 const LINGER_MS = 5 * 60_000; // an exited terminal keeps its scrollback this long
 
@@ -68,7 +73,12 @@ export class Ring {
   }
 }
 
-type Viewer = { chan: number; sent: number; acked: number; ackAt: number; resendMs: number; closed: boolean };
+/**
+ * `ackAt`: when it last confirmed something, or was sent the unconfirmed bytes again (wall clock).
+ * `types`: the name it numbers its input under (`TypedFrom`); unset, its input is typed as it comes.
+ * `silentFrom`: `ranMs` at its last sign of life since bytes are unconfirmed; sending them again leaves it alone.
+ */
+type Viewer = { chan: number; sent: number; acked: number; ackAt: number; silentFrom: number | null; resendMs: number; closed: boolean; types?: string };
 type Term = {
   id: string;
   proc: ReturnType<typeof Bun.spawn>;
@@ -79,6 +89,7 @@ type Term = {
   createdAt: number;
   ring: Ring;
   viewers: Map<number, Viewer>;
+  typed: TypedOnce;
   exited: boolean;
   code: number | null;
   alt: boolean; // on the alternate screen (a full-screen program)
@@ -90,6 +101,11 @@ type Term = {
 const terms = new Map<string, Term>();
 const byChan = new Map<number, Term>();
 let heal: Timer | null = null;
+/**
+ * How long this process has run, in heal ticks. A paused machine's clock jumps ahead when it wakes, and no viewer
+ * could confirm anything meanwhile: the clock does not say how long a viewer has been silent, this does.
+ */
+let ranMs = 0;
 
 function info(t: Term): TermInfo {
   return {
@@ -135,6 +151,7 @@ function open(o: TermOpen, api: MachineApi): Term {
     createdAt: Date.now(),
     ring: new Ring(SCROLLBACK),
     viewers: new Map(),
+    typed: new TypedOnce(),
     exited: false,
     code: null,
     alt: false,
@@ -216,6 +233,7 @@ function pump(t: Term, api: MachineApi) {
         break;
       }
       if (v.sent === v.acked) v.ackAt = Date.now();
+      v.silentFrom ??= ranMs;
       v.sent = to;
     }
     if (t.exited && linkUp && v.sent === head) {
@@ -226,20 +244,30 @@ function pump(t: Term, api: MachineApi) {
 }
 
 /**
+ * Makes a viewer this side does not know attach again, from the last output it has: a frame far past what it expects
+ * is a gap to it. A viewer that was dropped and is there after all would otherwise get nothing and type into nothing.
+ */
+function askAgain(chan: number, api: MachineApi) {
+  api.sendBin(TERM_NS, streamFrame(DATA, chan, Number.MAX_SAFE_INTEGER));
+}
+
+/**
  * Bytes sent into a link that then died are gone, and the viewer may never see a later frame
  * that would reveal the gap. So a viewer whose acks stall is rewound to its last ack and sent
  * again (the viewer drops what it already has, by offset). Also retries after a link drop.
  */
 function healTick(api: MachineApi) {
   const now = Date.now();
+  ranMs += HEAL_MS;
   for (const t of terms.values()) {
     let dirty = false;
     for (const v of t.viewers.values()) {
       if (v.closed) continue;
       if (v.sent > v.acked && now - v.ackAt > v.resendMs) {
-        if (now - v.ackAt > VIEWER_DEAD_MS) {
+        if (v.silentFrom !== null && ranMs - v.silentFrom > VIEWER_DEAD_MS) {
           t.viewers.delete(v.chan);
           byChan.delete(v.chan);
+          askAgain(v.chan, api);
           continue;
         }
         v.sent = v.acked;
@@ -280,7 +308,7 @@ function attach(b: TermAttach, api: MachineApi): TermAttached {
   const start = resume ? b.since! : replayStart(t);
   const old = byChan.get(b.chan);
   if (old && old !== t) old.viewers.delete(b.chan);
-  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), resendMs: RESEND_MS, closed: false });
+  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), silentFrom: null, resendMs: RESEND_MS, closed: false, ...(b.typed ? { types: b.typed.w } : {}) });
   byChan.set(b.chan, t);
   // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
   if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
@@ -288,13 +316,13 @@ function attach(b: TermAttach, api: MachineApi): TermAttached {
     t.proc.terminal?.resize(cols, rows - 1);
     setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
   }
-  return { info: info(t), start, reset: !resume };
+  return { info: info(t), start, reset: !resume, ...(b.typed ? { typed: { at: t.typed.open(b.typed) } } : {}) };
 }
 
 export const termExt: MachineExt = {
   ns: TERM_NS,
   init(api) {
-    heal = setInterval(() => healTick(api), 500);
+    heal = setInterval(() => healTick(api), HEAL_MS);
   },
   handle(msg: Ext, api) {
     switch (msg.type) {
@@ -337,15 +365,23 @@ export const termExt: MachineExt = {
     const f = streamParse(payload);
     if (!f) return;
     const t = byChan.get(f.chan);
-    if (!t) return;
+    if (!t) return askAgain(f.chan, api);
     if (f.kind === DATA) {
-      if (!t.exited) t.proc.terminal?.write(f.data);
+      if (t.exited) return;
+      const w = t.viewers.get(f.chan)?.types;
+      if (w === undefined) return void t.proc.terminal?.write(f.data);
+      const { type, at } = t.typed.take(w, f.offset, f.data);
+      if (type) t.proc.terminal?.write(type);
+      // Forgotten meanwhile: it attaches again and is told so.
+      if (at === null) askAgain(f.chan, api);
+      else api.sendBin(TERM_NS, streamFrame(ACK, f.chan, at));
     } else if (f.kind === ACK) {
       const v = t.viewers.get(f.chan);
       if (!v || f.offset <= v.acked) return;
       v.acked = Math.min(f.offset, t.ring.head);
       if (v.sent < v.acked) v.sent = v.acked;
       v.ackAt = Date.now();
+      v.silentFrom = v.sent > v.acked ? ranMs : null;
       v.resendMs = RESEND_MS;
       if (v.sent < t.ring.head) pump(t, api);
     }

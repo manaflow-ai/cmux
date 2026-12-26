@@ -1,3 +1,4 @@
+import { startVisibleInterval } from "../../../ui/visibleInterval";
 import { useEffect, useRef, useState } from "react";
 import { useAutoRetry } from "../autoRetry";
 import { postNative } from "../native";
@@ -41,9 +42,7 @@ function useWaitLeft(until: number | undefined): string | undefined {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (until === undefined) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    return startVisibleInterval(() => setNow(Date.now()), 1000, { immediate: true });
   }, [until]);
   return until === undefined ? undefined : waitLeft(until, now);
 }

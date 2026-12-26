@@ -55,11 +55,13 @@ pub const NO_SYMLINKS: &str =
 /// The work user's home, from either account.
 pub(crate) const HOME_OF_USER: &str = r#"h=$(getent passwd "$u" | cut -d: -f6)"#;
 
-const RUNNER: &str = include_str!("machine_bootstrap/runner.sh");
+static RUNNER: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("machine_bootstrap/runner.sh"));
 
 /// The runner (`run` in [`DIRECTORY`]).
 pub fn runner() -> &'static str {
-    RUNNER.strip_suffix('\n').unwrap_or(RUNNER)
+    let runner = RUNNER.get();
+    runner.strip_suffix('\n').unwrap_or(runner)
 }
 
 pub fn log_path() -> String {

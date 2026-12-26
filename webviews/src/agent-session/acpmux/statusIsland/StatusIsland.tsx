@@ -7,6 +7,7 @@
 // with its error and Open chat. A press on the pill expands or collapses it; Escape collapses it.
 //
 // It replaces nothing: the permission cards, Needs you and the sidebar dots stay as they are.
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useT } from "../i18n";
 import type { NeedsYouAnswer, NeedsYouItem } from "../needsYou/model";
@@ -71,10 +72,7 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
       setSize((last) => (last && last.width === next.width && last.height === next.height ? last : next));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(inner);
-    return () => observer.disconnect();
+    return observeElementResize(inner, measure);
     // The content remounts between the pill and the card (its `key`): observe the new one.
   }, [expanded]);
 
@@ -109,10 +107,7 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
       setRoom((last) => (last === next ? last : next));
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(pane);
-    return () => observer.disconnect();
+    return observeElementResize(pane, measure);
   }, []);
   const focusKey = state.focus;
   useEffect(() => {

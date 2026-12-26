@@ -174,7 +174,7 @@ impl LocalStore {
                 == header.lines_hash;
         let same = header.schema == SCHEMA
             && segment.id.2 != 0
-            && file == segment.id
+            && segment.matches_file_id(file)
             && header.incoming_hash == incoming_hash;
         if !(same && whole && segment.len >= header.len) {
             return None;

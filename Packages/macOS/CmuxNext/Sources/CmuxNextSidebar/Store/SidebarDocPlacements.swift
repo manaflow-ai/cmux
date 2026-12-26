@@ -78,7 +78,7 @@ final class SidebarDocPlacements {
     /// Whether batch `data` may change whether a non-workspace item draws: it writes a section, or an item that is
     /// (or was, in `records` before it applies) not a workspace. Undecodable counts as may.
     nonisolated static func mayPlace(batch data: Data, records: SidebarDocRecords) -> Bool {
-        guard let batch = try? JSONDecoder().decode(SidebarDocWire.Batch.self, from: data) else { return true }
+        guard let batch = try? JSONCoders.decode(SidebarDocWire.Batch.self, from: data) else { return true }
         return batch.changes.contains { lossy in
             guard let change = lossy.value else { return true }
             switch change.resource {

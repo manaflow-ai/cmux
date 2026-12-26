@@ -114,7 +114,12 @@ import CmuxNextDesignTokens
         kept.themeRows(in: Self.darkScope())
         kept.showsStateColumn = true
         print("state column widths: without \(menu.size.width) with \(kept.size.width)")
-        #expect(menu.size.width < kept.size.width, "dropping the column must take its width off the leading edge")
+        // macOS 27 keeps no room for a column no row draws in: a menu is as wide with it as without (27.0.1, 2026-12-24).
+        if #available(macOS 27, *) {
+            #expect(menu.size.width <= kept.size.width, "a menu without the column is never wider")
+        } else {
+            #expect(menu.size.width < kept.size.width, "dropping the column must take its width off the leading edge")
+        }
     }
 
     /// A checked or mixed row keeps the column its mark draws in; a hidden one does not.

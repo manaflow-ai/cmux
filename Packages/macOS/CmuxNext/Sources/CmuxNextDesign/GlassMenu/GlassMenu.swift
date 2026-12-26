@@ -32,8 +32,8 @@ public final class GlassMenu {
     public let menu: NSMenu
     /// Visual layout style (`.standard` by default; propagated to submenus).
     public var chromeStyle: ChromeStyle = .standard
-    /// Called once when the menu closes, whether a row ran or not.
     public var onClose: (() -> Void)?
+    public var onCloseReason: ((GlassMenuCloseReason) -> Void)?
 
     let panel = NativePopupPanel(identifier: "cmux.glass-menu")
     let host: NativePopupHost
@@ -63,7 +63,7 @@ public final class GlassMenu {
         // The rounder card, and its shadow, at the menu radius (the host gives a card the popup radius).
         panel.adoptPopupStyle(card: surface).cornerRadius = GlassMenuMaterial.menuCornerRadius
         panel.setAccessibilityRole(.menu)
-        host.onDismiss = { [weak self] in self?.finish(runs: nil) }
+        host.onDismiss = { [weak self] in guard let self else { return }; self.finish(runs: nil, reason: GlassMenuCloseReason(self.host.dismissReason)) }
         // A click in a submenu, or in the menu a submenu opened from, is inside the menu.
         host.keepsOpen = { [weak self] event in
             guard let self else { return false }
@@ -73,7 +73,7 @@ public final class GlassMenu {
         // (a click elsewhere, the app going inactive, Escape) close the whole chain.
         host.keepsOpenOnKeyLoss = { [weak self] in self.map { $0.child != nil || $0.parentMenu != nil } ?? false }
         list.onPick = { [weak self] index in self?.pick(index) }
-        list.onCloseAndRun = { [weak self] item in self?.root.finish(runs: item) }
+        list.onCloseAndRun = { [weak self] item in self?.root.finish(runs: item, reason: .itemPicked) }
         list.onOpenSubmenu = { [weak self] index in self?.openSubmenu(index, fromKeyboard: true) }
         list.onHoverRow = { [weak self] index in self?.hovered(index) }
         list.onBack = { [weak self] in self?.closeLayer() }
@@ -82,7 +82,7 @@ public final class GlassMenu {
             self?.closeChild()
             self?.list.highlight(index)
         }
-        list.onCancel = { [weak self] in self?.root.finish(runs: nil) }
+        list.onCancel = { [weak self] in self?.root.finish(runs: nil, reason: .escape) }
     }
 
     /// Whether the menu is on screen.
@@ -145,7 +145,7 @@ public final class GlassMenu {
     }
 
     /// Closes the menu and its submenus without running a row.
-    public func close() { root.finish(runs: nil) }
+    public func close() { root.finish(runs: nil, reason: .programmatic) }
 
     /// Releases the anchor control without clearing its state (used when a replacement menu opens
     /// immediately on the same shared anchor button, so a held press is preserved).
@@ -296,7 +296,7 @@ public final class GlassMenu {
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
         // A stepper row's buttons run its items; the row itself never closes the menu.
         if item is GlassMenuStepperItem { return }
-        root.finish(runs: item)
+        root.finish(runs: item, reason: .itemPicked)
     }
 
     /// Runs the root menu's item whose key equivalent `event` presses; false when none does.
@@ -306,7 +306,7 @@ public final class GlassMenu {
         // It runs after the key, as the row's arrow keys do (``GlassMenuStepperRowView/handleKey(_:)``).
         if let (stepper, part) = root.stepperPart(matching: event) {
             if part === stepper.trailingAction {
-                root.finish(runs: part)
+                root.finish(runs: part, reason: .itemPicked)
                 return true
             }
             MainRunLoopBlock.perform { [weak root] in
@@ -316,7 +316,7 @@ public final class GlassMenu {
             return true
         }
         guard let item = GlassMenuRow.item(matching: event, in: root.menu) else { return false }
-        root.finish(runs: item)
+        root.finish(runs: item, reason: .itemPicked)
         return true
     }
 
@@ -342,7 +342,7 @@ public final class GlassMenu {
 
     private func closeChild() {
         guard let child else { return }
-        child.finish(runs: nil, alone: true)
+        child.finish(runs: nil, reason: .programmatic, alone: true)
         self.child = nil
     }
 
@@ -390,13 +390,13 @@ public final class GlassMenu {
 
     /// Closes this menu and its submenus. Any dismiss of a submenu closes the whole chain unless
     /// `alone`. The root runs `item` on the next turn of the run loop, after its panels have gone.
-    private func finish(runs item: NSMenuItem?, alone: Bool = false) {
-        if !alone, let parentMenu { return parentMenu.root.finish(runs: item) }
+    private func finish(runs item: NSMenuItem?, reason: GlassMenuCloseReason = .programmatic, alone: Bool = false) {
+        if !alone, let parentMenu { return parentMenu.root.finish(runs: item, reason: reason) }
         guard !closed else { return }
         closed = true
         closeChild()
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
-        host.hide()
+        host.hide(restoreParentKey: reason.restoresPriorFocus)
         holdsSelf = nil
         if let control = anchorControl {
             control.pressTracker = nil
@@ -404,18 +404,13 @@ public final class GlassMenu {
             anchorControl = nil
         }
         guard parentMenu == nil else { return }
-        let done = onClose
-        onClose = nil
-        // The item's menu is held strongly here: `NSMenuItem.menu` is weak, and once `holdsSelf`
-        // lets go nothing else may keep the NSMenu (the sidebar holds its GlassMenu weakly), so
-        // reading `item.menu` on the next turn found nil and the row's action never ran (review
-        // P1-F1 of #41538). The root menu is held too, which keeps a submenu's chain alive.
+        let done = onClose; let doneReason = onCloseReason
+        onClose = nil; onCloseReason = nil
+        // Keep `item.menu` and root alive across the run-loop hop (`NSMenuItem.menu` is weak; P1-F1 #41538).
         let owner = item?.menu
         let rootMenu = menu
-        // A run-loop callout, as the profile menu's open is: the row's action runs outside any
-        // event the menu handled.
         MainRunLoopBlock.perform {
-            done?()
+            done?(); doneReason?(reason)
             withExtendedLifetime(rootMenu) {
                 guard let item, let owner else { return }
                 let index = owner.index(of: item)

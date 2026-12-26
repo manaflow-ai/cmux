@@ -7,7 +7,10 @@
 //   commit <message>           git add -A && git commit
 //   hostcall <operation> <json params>   calls the cmux-host MCP tool and answers with its text
 //   env <NAME>                 answers "<NAME>=<value in the harness's environment>"
+//   model                      one model call with the harness's own route, as Claude Code makes it; a 401 fails the
+//                              turn with "Authentication required", as the Claude harness does
 //   hostops                    answers with the host_operations tool's text
+// With CLOUD_TS_FAKE_HANG_LOAD set, session/load prints one update and never answers.
 //   anything else              answers "turn <n>: <prompt>", n counting this session's user turns
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -65,6 +68,17 @@ async function answer(sid: string, text: string): Promise<string> {
   } else if (verb === "hostcall" && a) reply = host ? await mcpCall(host, "host_call", { operation: a, params: JSON.parse(rest.join(" ") || "{}") }) : "error: no cmux-host MCP server";
   else if (verb === "env" && a) reply = `${a}=${process.env[a] ?? ""}`;
   else if (verb === "hostops") reply = host ? await mcpCall(host, "host_operations", {}) : "error: no cmux-host MCP server";
+  else if (verb === "model") {
+    const [k, v] = (process.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split(": ");
+    const r = await fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${process.env.ANTHROPIC_AUTH_TOKEN}`, "content-type": "application/json", ...(k && v ? { [k]: v } : {}) },
+      body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 5, messages: [{ role: "user", content: "hi" }] }),
+    });
+    const said = (await r.json()) as { content?: { text: string }[]; error?: { message?: string } };
+    if (r.status === 401) throw new Error("Authentication required");
+    reply = said.content?.[0]?.text ?? `API Error: ${r.status} ${said.error?.message ?? ""}`;
+  }
   else reply = `turn ${lines(p).filter((l) => l.role === "user").length}: ${text}`;
   appendFileSync(p, `${JSON.stringify({ role: "assistant", text: reply })}\n`);
   return reply;
@@ -81,6 +95,7 @@ async function handle(m: { id?: number; method: string; params: unknown }) {
     writeFileSync(file(cwd, sid), "");
     return out({ jsonrpc: "2.0", id: m.id, result: { sessionId: sid } });
   }
+  if (m.method === "session/load" && process.env.CLOUD_TS_FAKE_HANG_LOAD) return process.stderr.write("loading\n");
   if (m.method === "session/load") {
     const { sessionId: sid, cwd, mcpServers } = m.params as { sessionId: string; cwd: string; mcpServers: Mcp[] };
     if (!existsSync(file(cwd, sid))) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: `no transcript for ${sid} in ${cwd}` } });
@@ -91,7 +106,13 @@ async function handle(m: { id?: number; method: string; params: unknown }) {
   }
   if (m.method === "session/prompt") {
     const { sessionId: sid, prompt } = m.params as { sessionId: string; prompt: { text: string }[] };
-    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: await answer(sid, prompt[0]!.text) } });
+    let text: string;
+    try {
+      text = await answer(sid, prompt[0]!.text);
+    } catch (e) {
+      return out({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: (e as Error).message } });
+    }
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
     return out({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
   }
   if (m.id !== undefined) out({ jsonrpc: "2.0", id: m.id, result: {} });

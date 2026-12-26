@@ -10,6 +10,7 @@ public import QuartzCore
 public final class AgentCursorWindowSlot: AgentCursorRendering {
     private let resolver: AgentCursorTargetResolving
     private let label: AgentCursorLayerHost.Labeling
+    private let motion: AgentCursorMotionPolicy
     private let hostLayer: () -> CALayer
     public private(set) var stack: AgentCursorStack?
     /// A target no cursor in this window follows any more.
@@ -33,10 +34,12 @@ public final class AgentCursorWindowSlot: AgentCursorRendering {
     public init(
         resolver: AgentCursorTargetResolving,
         label: @escaping AgentCursorLayerHost.Labeling = { AgentCursorSessionLabel(sessionID: $0).text },
+        motion: AgentCursorMotionPolicy = AgentCursorMotionPolicy(),
         hostLayer: @escaping () -> CALayer
     ) {
         self.resolver = resolver
         self.label = label
+        self.motion = motion
         self.hostLayer = hostLayer
     }
 
@@ -50,7 +53,7 @@ public final class AgentCursorWindowSlot: AgentCursorRendering {
         let pending = pendingTyping.removeValue(forKey: event.sessionID)
         if stack == nil {
             guard resolver.placement(forTarget: event.targetID) != .elsewhere else { return }
-            let made = AgentCursorStack(hostLayer: hostLayer(), resolver: resolver, label: label)
+            let made = AgentCursorStack(hostLayer: hostLayer(), resolver: resolver, label: label, motion: motion)
             made.model.onUntrack = { [weak self] target in self?.onUntrack?(target) }
             made.host.onTagsChange = { [weak self] in self?.onTagsChange?() }
             stack = made

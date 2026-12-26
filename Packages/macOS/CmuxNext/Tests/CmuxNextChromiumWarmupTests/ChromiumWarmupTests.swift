@@ -1,4 +1,3 @@
-import CmuxNextBrowser
 @testable import CmuxNextChromiumWarmup
 import Foundation
 import Testing
@@ -13,7 +12,7 @@ import Testing
 
     func warmup(trackingMenu: @escaping @MainActor () -> Bool = { false }) -> ChromiumWarmup {
         let clock = clock
-        return ChromiumWarmup(engine: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()), now: { clock.now }, isTrackingMenu: trackingMenu)
+        return ChromiumWarmup(engine: .unavailable, now: { clock.now }, isTrackingMenu: trackingMenu)
     }
 
     @Test func anUnavailableEngineNeverWarms() {
@@ -69,14 +68,13 @@ import Testing
 
     func recordingWarmup(_ steps: Steps) -> ChromiumWarmup {
         let clock = clock
-        let loading = ChromiumWarmup.Loading(
+        let engine = ChromiumWarmupEngine(
             isAvailable: { true },
             preload: { steps.log.append("preload") },
             usedRecently: { _ in steps.log.append("checkedUse"); return steps.usedRecently },
             libraryLoadEnded: {},
             warmStart: { steps.log.append("warmStart:\($0)") })
-        return ChromiumWarmup(engine: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
-                              loading: loading, now: { clock.now }, isTrackingMenu: { false })
+        return ChromiumWarmup(engine: engine, now: { clock.now }, isTrackingMenu: { false })
     }
 
     /// Yields the main actor until `done`, at most a bounded number of turns.

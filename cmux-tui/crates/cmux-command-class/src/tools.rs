@@ -246,14 +246,23 @@ fn is_inert_git_setting(setting: &str) -> bool {
         "protocol.version",
     ];
     let (key, value) = setting.split_once('=').unwrap_or((setting, "true"));
-    let key = key.to_ascii_lowercase();
-    let off = matches!(value.to_ascii_lowercase().as_str(), "false" | "no" | "off" | "0");
-    match key.as_str() {
-        // Turning these off is inert; turning them on runs a program.
-        "core.fsmonitor" | "commit.gpgsign" | "tag.gpgsign" | "log.showsignature" => off,
-        "core.hookspath" => value == "/dev/null",
-        _ => PREFIXES.iter().any(|p| key.starts_with(p)) || KEYS.contains(&key.as_str()),
+    let off = value == "0"
+        || value.eq_ignore_ascii_case("false")
+        || value.eq_ignore_ascii_case("no")
+        || value.eq_ignore_ascii_case("off");
+    if key.eq_ignore_ascii_case("core.fsmonitor")
+        || key.eq_ignore_ascii_case("commit.gpgsign")
+        || key.eq_ignore_ascii_case("tag.gpgsign")
+        || key.eq_ignore_ascii_case("log.showsignature")
+    {
+        return off;
     }
+    if key.eq_ignore_ascii_case("core.hookspath") {
+        return value == "/dev/null";
+    }
+    PREFIXES.iter().any(|p| {
+        key.len() >= p.len() && key.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p))
+    }) || KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
 }
 
 fn git(tail: &[&str]) -> Classification {

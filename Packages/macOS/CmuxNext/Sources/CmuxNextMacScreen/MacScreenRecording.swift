@@ -77,13 +77,19 @@ public final class MacScreenRecording {
         NSWorkspace.shared.revealInBackground([url])
     }
 
-    /// `~/Movies/cmux/<device>-<yyyy-MM-dd'T'HHmmss'Z'>.mp4` (the device name
-    /// without path separators).
-    nonisolated static func fileURL(device: String, at date: Date) -> URL {
+    nonisolated private static let makeFileDateFormatter: @Sendable () -> DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd'T'HHmmss'Z'"
+        return formatter
+    }
+
+    /// `~/Movies/cmux/<device>-<yyyy-MM-dd'T'HHmmss'Z'>.mp4` (the device name
+    /// without path separators).
+    nonisolated static func fileURL(device: String, at date: Date) -> URL {
+        let dict = Thread.current.threadDictionary, key = "cmux.MacScreenRecording.fileDate"
+        let formatter = (dict[key] as? DateFormatter) ?? { let f = makeFileDateFormatter(); dict[key] = f; return f }()
         let name = device.map { "/:\\".contains($0) ? "-" : $0 }
         let base = String(name).trimmingCharacters(in: .whitespacesAndNewlines)
         let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first

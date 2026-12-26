@@ -1,12 +1,14 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentHost, AgentSession, Emit, PromptOpts, StartOpts } from "./types.ts";
+import type { AgentHost, AgentSession, ConfigPatch, Emit, PromptOpts, StartOpts } from "./types.ts";
 
 /**
  * A deterministic stand-in for a model-backed harness: it answers with the prompt's words
  * as text deltas. It isolates the platform's own overhead from model latency in benches.
  * ECHO_FIRST_TOKEN_MS / ECHO_TOKEN_MS simulate model timing when wanted.
  * "Ask permission: TITLE" shows a permission card (allow / deny) and answers with the choice.
+ * "Ask question: TITLE" asks for a text and answers with it; each answer that arrives is one `resolved`.
+ * ECHO_SETTINGS=1 gives it a model to set; each change that arrives is one `config`.
  */
 export class EchoHost implements AgentHost {
   readonly kind = "echo" as const;
@@ -23,6 +25,7 @@ export class EchoHost implements AgentHost {
     let cancelled = false;
     let asked = 0;
     let answer: ((optionId: string) => void) | null = null;
+    let reply: ((text: string) => void) | null = null;
     // Like an ACP session: one turn at a time, prompts sent meanwhile wait in a queue, and a
     // steer (echo has no way to take one into a turn) interrupts the turn and runs next.
     type Item = { id?: string; text: string };
@@ -42,6 +45,13 @@ export class EchoHost implements AgentHost {
         });
         answer = null;
         say = choice === "cancelled" ? "" : choice === "allow" ? "allowed" : "denied";
+      }
+      if (item.text.startsWith("Ask question: ")) {
+        emit({ t: "question", id: `question-${++asked}`, message: item.text.slice(14), fields: [{ key: "text", kind: "text" }] });
+        say = await new Promise<string>((res) => {
+          reply = res;
+        });
+        reply = null;
       }
       const words = say.split(/(\s+)/);
       for (const w of words) {
@@ -74,6 +84,7 @@ export class EchoHost implements AgentHost {
       cancel() {
         cancelled = true;
         answer?.("cancelled");
+        reply?.("");
         if (queue.length) {
           queue = [];
           emitQueue();
@@ -82,6 +93,11 @@ export class EchoHost implements AgentHost {
       answerPermission(_requestId, optionId) {
         answer?.(optionId);
       },
+      answerQuestion(requestId, action, content) {
+        emit({ t: "resolved", id: requestId, kind: "question", outcome: action });
+        reply?.(String(content?.text ?? ""));
+      },
+      ...(process.env.ECHO_SETTINGS === "1" ? { configure: async (patch: ConfigPatch) => emit({ t: "config", options: { model: patch.model } }) } : {}),
       unqueue(promptId: string) {
         const n = queue.length;
         queue = queue.filter((q) => q.id !== promptId);

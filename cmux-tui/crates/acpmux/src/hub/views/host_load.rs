@@ -120,6 +120,18 @@ impl Hub {
         crate::shadow_admission::with_readings(v, &crate::shadow_admission::local_readings())
     }
 
+    /// The lightweight `_acpmux/status {hostPressure: true}` reply: only `host_pressure`,
+    /// bounded by [`STATUS_READING_BUDGET`], skipping peers, disk, agent and gauge work.
+    pub(crate) async fn host_pressure_only(&self) -> Value {
+        let loading = !self.store_loaded() || !self.startup_complete();
+        let host_pressure = super::within_status_budget(async {
+            if loading { Value::Null } else { self.host_pressure_status().await }
+        })
+        .await
+        .unwrap_or(Value::Null);
+        serde_json::json!({"host_pressure": host_pressure})
+    }
+
     /// Wraps a turn's `on_accepted` so its acceptance carries the verdict while the
     /// host is over budget: whoever sent it hears so. Reads the verdict now and never
     /// waits (`Meter::peek`): an await before acceptance would let a later prompt

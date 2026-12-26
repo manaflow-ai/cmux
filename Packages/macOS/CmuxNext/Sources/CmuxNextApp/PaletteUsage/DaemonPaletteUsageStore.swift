@@ -125,7 +125,7 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
     /// palette entry ever run, so its size is not bounded here.
     @concurrent nonisolated private static func snapshot(_ value: CmuxNextDaemon.JSONValue) async throws
         -> (history: FrecencyStore, revision: UInt64, imported: Set<String>) {
-        try PaletteUsageWire.history(JSONEncoder().encode(value))
+        try PaletteUsageWire.history(JSONCoders.encode(value))
     }
 
     func recordUse(key: String, query: String, at now: Date) {

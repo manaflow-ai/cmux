@@ -56,6 +56,7 @@ final class HomeChiefOnboardingSwitch: NSView {
         let side = Self.knobSide * scale, inset = Self.knobInset * scale
         knob.frame = CGRect(x: isOn ? bounds.width - inset - side : inset, y: inset, width: side, height: side)
         knob.cornerRadius = side / 2
+        knob.shadowPath = side > 0 ? CGPath(roundedRect: CGRect(origin: .zero, size: CGSize(width: side, height: side)), cornerWidth: side / 2, cornerHeight: side / 2, transform: nil) : nil
     }
 
     override func layout() {

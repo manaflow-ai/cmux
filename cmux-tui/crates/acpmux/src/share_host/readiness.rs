@@ -8,19 +8,34 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// Once Screen Recording and Accessibility are both granted for the active console user,
+/// re-probe less often: macOS TCC grants rarely disappear on their own, cutting steady-state
+/// `<helper> permissions` subprocess spawns from 1,440/day to 96/day (15x fewer).
+const GRANTED_REFRESH_EVERY: Duration = Duration::from_secs(15 * 60);
+
+fn refresh_delay(report: &Value) -> Duration {
+    let granted = report.get("state").and_then(Value::as_str) == Some("granted");
+    let this_user = report.get("session").and_then(Value::as_str) == Some("this_user");
+    if granted && this_user { GRANTED_REFRESH_EVERY } else { REFRESH_EVERY }
+}
 
 /// Staging and the fresh TCC probe run outside the hub socket and async executor.
 pub(super) async fn refresh(shared: Arc<Shared>) {
     let home = shared.home.clone();
-    let mut interval = tokio::time::interval(REFRESH_EVERY);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
         let home = home.clone();
-        match tokio::task::spawn_blocking(move || read(&home)).await {
-            Ok(report) => shared.set_screen_share(report),
-            Err(e) => tracing::warn!("{}: readiness probe ended: {e}", super::LOG),
-        }
+        let delay = match tokio::task::spawn_blocking(move || read(&home)).await {
+            Ok(report) => {
+                let delay = refresh_delay(&report);
+                shared.set_screen_share(report);
+                delay
+            }
+            Err(e) => {
+                tracing::warn!("{}: readiness probe ended: {e}", super::LOG);
+                REFRESH_EVERY
+            }
+        };
+        tokio::time::sleep(delay).await;
     }
 }
 
@@ -141,5 +156,27 @@ mod tests {
             failed["detail"],
             "Helper did not answer. Another user is logged in at the screen."
         );
+    }
+
+    #[test]
+    fn refresh_delay_backs_off_only_when_granted_for_active_console_user() {
+        let granted_grants = json!({"screen_recording": true, "accessibility": true});
+        let missing_grants = json!({"screen_recording": true, "accessibility": false});
+        let holder = Some("cmux NIGHTLY Helper");
+
+        let ready = report(holder, Ok(&granted_grants), "this_user", Some("26.5"), 1);
+        assert_eq!(refresh_delay(&ready), GRANTED_REFRESH_EVERY);
+
+        let needs_grant = report(holder, Ok(&missing_grants), "this_user", Some("26.5"), 2);
+        assert_eq!(refresh_delay(&needs_grant), REFRESH_EVERY);
+
+        let not_installed = report(holder, Err("missing"), "this_user", Some("26.5"), 3);
+        assert_eq!(refresh_delay(&not_installed), REFRESH_EVERY);
+
+        let other_user = report(holder, Ok(&granted_grants), "other_user", Some("26.5"), 4);
+        assert_eq!(refresh_delay(&other_user), REFRESH_EVERY);
+
+        let nobody = report(holder, Ok(&granted_grants), "nobody", Some("26.5"), 5);
+        assert_eq!(refresh_delay(&nobody), REFRESH_EVERY);
     }
 }

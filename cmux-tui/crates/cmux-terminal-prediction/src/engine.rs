@@ -230,7 +230,7 @@ pub struct TerminalPredictionEngine {
     /// Cells the cursor moved back over, nearest first. Until the remote
     /// printed them again, drawn offsets are measured from where the cursor
     /// will be once it has.
-    rewound: Vec<u8>,
+    rewound: std::collections::VecDeque<u8>,
     /// Set when output removed blanks from the overlay. The frame on screen was
     /// built before that output, so the host keeps the overlay where it is
     /// until the next presented frame (or `confirmation_hold`).
@@ -249,7 +249,7 @@ pub struct TerminalPredictionEngine {
     /// Printable keys sent untracked, with when: each one's echo may still be
     /// on its way for a settle period. Output matching the next tracked key
     /// is ambiguous while a key with its byte is here.
-    untracked_bytes: Vec<(u8, Duration)>,
+    untracked_bytes: std::collections::VecDeque<(u8, Duration)>,
     /// Until when output may come from a key whose effect is not modelled
     /// (Return, an editing key, a lost read): it can print anything.
     opaque_echo_until: Option<Duration>,
@@ -262,7 +262,7 @@ pub struct TerminalPredictionEngine {
     row: RowText,
     /// Rows the remote's line editor was seen echoing after, newest last:
     /// the shell's prompts.
-    known_prompts: Vec<Vec<u8>>,
+    known_prompts: std::collections::VecDeque<Vec<u8>>,
     /// The row as it stood when the first key of this line was typed, while
     /// it is not yet known to be a prompt.
     prompt_candidate: Option<Vec<u8>>,
@@ -297,18 +297,18 @@ impl TerminalPredictionEngine {
             has_observed_alternate_screen_switch: false,
             echo_streak: 0,
             line: Vec::new(),
-            rewound: Vec::new(),
+            rewound: std::collections::VecDeque::new(),
             layout_held_since: None,
             smoothed_echo_latency: None,
             recent_mispredictions: Vec::new(),
             suspended_until: None,
             untracked_echo_deadline: None,
             newest_untracked_keystroke: None,
-            untracked_bytes: Vec::new(),
+            untracked_bytes: std::collections::VecDeque::new(),
             opaque_echo_until: None,
             cancellable_key_at: None,
             row: RowText::new(),
-            known_prompts: Vec::new(),
+            known_prompts: std::collections::VecDeque::new(),
             prompt_candidate: None,
             newest_key_is_unmodelled: false,
             full_screen: FullScreenEcho::new(),
@@ -342,12 +342,16 @@ impl TerminalPredictionEngine {
         if self.is_full_screen() {
             return self.full_screen.glyphs();
         }
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
         let rewound = i32::try_from(self.rewound.len()).unwrap_or(i32::MAX);
         let cursor = self.entries.iter().map(Entry::echoed_advance).sum::<i32>() - rewound;
-        let mut cell = 0;
-        let mut drawn = Vec::new();
+        let (mut cell, mut has_erased) = (0, false);
+        let mut drawn = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
             if entry.is_blanked() {
+                has_erased = true;
                 drawn.push(PredictedGlyph {
                     character: b' ',
                     offset: cell - cursor,
@@ -364,8 +368,10 @@ impl TerminalPredictionEngine {
             }
             cell += entry.cell_advance();
         }
-        // A glyph typed after a Backspace lands on the cell the blank masks;
-        // the glyph is what the cell will show, so the blank gives way.
+        if !has_erased {
+            return drawn;
+        }
+        // A glyph typed after Backspace replaces the blank on the same cell.
         let lettered: Vec<i32> = drawn
             .iter()
             .filter(|glyph| glyph.standing != Standing::Erased)
@@ -456,7 +462,7 @@ impl TerminalPredictionEngine {
         if self.configuration.predict_in_full_screen_apps == on {
             return false;
         }
-        let drew = self.is_full_screen() && !self.full_screen.glyphs().is_empty();
+        let drew = self.is_full_screen() && self.full_screen.has_glyphs();
         self.configuration.predict_in_full_screen_apps = on;
         self.full_screen = FullScreenEcho::new();
         drew
@@ -893,8 +899,7 @@ impl TerminalPredictionEngine {
             return self.withdraw_all(false, now, false);
         }
         let start = self.line.len() - count;
-        let moved: Vec<u8> = self.line.drain(start..).collect();
-        self.rewound.splice(0..0, moved);
+        self.line.drain(start..).rev().for_each(|byte| self.rewound.push_front(byte));
         self.any_on_screen()
     }
 
@@ -918,12 +923,12 @@ impl TerminalPredictionEngine {
     }
 
     fn consume_printable(&mut self, byte: u8, now: Duration) -> bool {
-        if let Some(&rewritten) = self.rewound.first() {
+        if let Some(&rewritten) = self.rewound.front() {
             if rewritten != byte {
                 // Not a rewrite of what it moved back over: a redraw.
                 return self.withdraw_all(false, now, false);
             }
-            self.rewound.remove(0);
+            self.rewound.pop_front();
             self.remember(byte);
             return self.any_on_screen();
         }
@@ -1104,21 +1109,19 @@ impl TerminalPredictionEngine {
                 .map(|e| e.typed_at)
                 .max()
         };
-        let mut in_flight = Vec::new();
+        let settle = self.untracked_echo_settle();
         let mut opaque = false;
-        for entry in &self.entries {
-            if entry.standing != Standing::Speculative {
-                continue;
-            }
+        for entry in self.entries.iter().filter(|e| e.standing == Standing::Speculative) {
             match entry.keystroke {
-                Keystroke::Glyph(byte) => in_flight.push((byte, entry.typed_at)),
-                // An erase may redraw the rest of the line, and an unmodelled
-                // key may print anything.
+                Keystroke::Glyph(byte) => {
+                    self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
+                    if self.untracked_bytes.len() >= 64 {
+                        self.untracked_bytes.pop_front();
+                    }
+                    self.untracked_bytes.push_back((byte, entry.typed_at));
+                }
                 Keystroke::Barrier | Keystroke::Erase(_) => opaque = true,
             }
-        }
-        for (byte, sent_at) in in_flight {
-            self.push_untracked_byte(byte, sent_at, now);
         }
         if opaque {
             let until = now + self.untracked_echo_settle();
@@ -1183,9 +1186,9 @@ impl TerminalPredictionEngine {
         }
         let prompt = candidate.to_vec();
         if self.known_prompts.len() >= MAXIMUM_KNOWN_PROMPTS {
-            self.known_prompts.remove(0);
+            self.known_prompts.pop_front();
         }
-        self.known_prompts.push(prompt);
+        self.known_prompts.push_back(prompt);
     }
 
     /// The remote answered the newest key sent with a row that reads exactly
@@ -1341,9 +1344,9 @@ impl TerminalPredictionEngine {
         let settle = self.untracked_echo_settle();
         self.untracked_bytes.retain(|&(_, sent)| now < sent + settle);
         if self.untracked_bytes.len() >= 64 {
-            self.untracked_bytes.remove(0);
+            self.untracked_bytes.pop_front();
         }
-        self.untracked_bytes.push((byte, sent_at));
+        self.untracked_bytes.push_back((byte, sent_at));
     }
 
     /// A key whose effect is not modelled was sent or answered now.
@@ -1390,47 +1393,42 @@ impl TerminalPredictionEngine {
         if self.suspended_until.is_some_and(|until| now >= until) {
             self.suspended_until = None;
         }
+        if self.entries.is_empty() && self.layout_held_since.is_none() {
+            return false;
+        }
         let hold = self.configuration.confirmation_hold;
         let is_stale =
             |entry: &Entry| entry.confirmed_at.is_some_and(|at| now.saturating_sub(at) > hold);
         let mut stale_confirmation = self.entries.iter().any(is_stale);
         if self.layout_held_since.is_some_and(|since| now.saturating_sub(since) > hold) {
-            // No frame came to release the layout: re-anchor now.
             self.layout_held_since = None;
             stale_confirmation = true;
         }
         if stale_confirmation {
-            // The host stopped reporting frames: drop the hold rather than
-            // leave a glyph pinned over a cell the grid already owns.
             self.entries.retain(|entry| !is_stale(entry));
         }
-        // Erases and retracted glyphs expire too: an echo that never comes
-        // leaves every later offset measured from the wrong cell.
-        let lifetime = self.speculative_lifetime();
-        let expired: Vec<Entry> = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.standing == Standing::Speculative
-                    && now.saturating_sub(entry.typed_at) > lifetime
-            })
-            .copied()
-            .collect();
-        if expired.is_empty() {
+        if self.entries.is_empty() {
             return stale_confirmation;
         }
-        // A key with no visible effect (an arrow at the end of the line) can
-        // leave only its barrier unanswered, which guessed nothing.
-        if expired.iter().any(|entry| entry.keystroke == Keystroke::Barrier)
-            || expired.iter().any(|entry| now.saturating_sub(entry.typed_at) > lifetime * 4)
-        {
-            // Or long past any stall: the key was swallowed, not delayed. No
-            // output caused this, so nothing after it is opaque.
+        let lifetime = self.speculative_lifetime();
+        let severe_lifetime = lifetime.saturating_mul(4);
+        let (mut any_expired, mut must_withdraw) = (false, false);
+        for entry in self.entries.iter().filter(|e| e.standing == Standing::Speculative) {
+            let age = now.saturating_sub(entry.typed_at);
+            if age > lifetime {
+                any_expired = true;
+                if entry.keystroke == Keystroke::Barrier || age > severe_lifetime {
+                    must_withdraw = true;
+                    break;
+                }
+            }
+        }
+        if !any_expired {
+            return stale_confirmation;
+        }
+        if must_withdraw {
             return self.withdraw_entries(false, now, false) || stale_confirmation;
         }
-        // Nothing came back in time. What was drawn goes, but the link may only
-        // have stalled: keep matching the echoes in order, so they re-arm the
-        // run when they land instead of leaving it dark.
         if !self.any_on_screen() {
             return stale_confirmation;
         }

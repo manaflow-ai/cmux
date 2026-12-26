@@ -97,18 +97,17 @@ enum PublicIDTargetResolver {
     /// The public id of an object a daemon command created, once the
     /// topology has applied its echo; nil when it is gone again.
     static func publicID(of object: DaemonCreatedObject, in topology: ControlTopology) -> String? {
-        let panes = topology.workspaces.flatMap(\.screens).flatMap(\.panes)
         switch object.kind {
         case .workspace:
-            return topology.workspaces.first { $0.id == object.id }?.publicID
+            return topology.workspace(exactID: object.id)?.publicID
         case .screen:
-            return topology.workspaces.flatMap(\.screens).first { $0.handle == object.id }?.id
+            return topology.screen(handle: object.id)?.id
         case .pane:
-            return panes.first { $0.handle == object.id }?.id
+            return topology.pane(handle: object.id)?.id
         case .tab:
-            return panes.flatMap(\.tabs).first { $0.surface == object.id }?.id
+            return topology.tab(surface: object.id)?.id
         case .terminal:
-            let tab = panes.flatMap(\.tabs).first { $0.terminalID == object.id }
+            let tab = topology.tab(terminalID: object.id)
             return tab?.terminalResourceID ?? tab?.terminalID
         case .tabGroup, .workspaceGroup:
             return object.id

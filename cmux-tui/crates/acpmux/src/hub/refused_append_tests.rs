@@ -68,7 +68,7 @@ async fn a_fork_whose_copy_the_store_refused_fails() {
         let mut meta = parent.meta.lock().unwrap();
         meta.status = crate::store::SessionStatus::Running;
         // No native fork: the fork copies the mux log.
-        meta.agent_capabilities = Some(json!({}));
+        meta.agent_capabilities = Some(json!({}).into());
     }
     let chats = hub.sessions.lock().unwrap().len();
 

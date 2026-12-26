@@ -65,7 +65,48 @@ class Load:
             p.wait()
 
 
+_ORIG_SH = sh
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+_CLK_TCK = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+_APP_MARKER_B = b"CmuxMobileApp.app/CmuxMobileApp"
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
+def _can_use_proc() -> bool:
+    return sys.platform == "linux" and sh is _ORIG_SH and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system()
+
+
+def _proc_app_pid(udid: str, proc: str = "/proc"):
+    udid_b = udid.encode("utf-8")
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 65536)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if raw and udid_b in raw and _APP_MARKER_B in raw:
+                    return int(name)
+    except OSError:
+        return None
+    return None
+
+
 def app_pid(udid):
+    if _can_use_proc():
+        return _proc_app_pid(udid)
     out = sh("ps", "-axo", "pid=,command=", check=False).stdout
     for line in out.splitlines():
         if udid in line and "CmuxMobileApp.app/CmuxMobileApp" in line:
@@ -73,15 +114,56 @@ def app_pid(udid):
     return None
 
 
+def _proc_memory_mb(udid: str, proc: str = "/proc"):
+    udid_b = udid.encode("utf-8")
+    app_mb = sim_mb = 0.0
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not raw or udid_b not in raw:
+                    continue
+                try:
+                    mfd = os.open(f"{proc}/{name}/statm", os.O_RDONLY)
+                    try:
+                        parts = os.read(mfd, 256).split()
+                    finally:
+                        os.close(mfd)
+                    if len(parts) < 2:
+                        continue
+                    mb = (int(parts[1]) * _PAGE_KIB) / 1024.0
+                except (OSError, ValueError):
+                    continue
+                sim_mb += mb
+                if _APP_MARKER_B in raw:
+                    app_mb += mb
+    except OSError:
+        pass
+    return app_mb, sim_mb
+
+
 def memory(udid):
     """Resident MB of the app and of every process whose command names the device, and the host's free percent."""
-    app_mb = sim_mb = 0.0
-    for line in sh("ps", "-axo", "rss=,command=", check=False).stdout.splitlines():
-        rss, _, cmd = line.strip().partition(" ")
-        if udid in cmd:
-            sim_mb += int(rss) / 1024
-            if "CmuxMobileApp.app/CmuxMobileApp" in cmd:
-                app_mb += int(rss) / 1024
+    if _can_use_proc():
+        app_mb, sim_mb = _proc_memory_mb(udid)
+    else:
+        app_mb = sim_mb = 0.0
+        for line in sh("ps", "-axo", "rss=,command=", check=False).stdout.splitlines():
+            rss, _, cmd = line.strip().partition(" ")
+            if udid in cmd:
+                sim_mb += int(rss) / 1024
+                if "CmuxMobileApp.app/CmuxMobileApp" in cmd:
+                    app_mb += int(rss) / 1024
     free = None
     for line in sh("memory_pressure", check=False).stdout.splitlines():
         if "free percentage" in line:
@@ -98,8 +180,53 @@ def cpu_seconds(text):
     return total + (int(days) * 86400 if days else 0)
 
 
+def _proc_cpu_used(udid: str, proc: str = "/proc"):
+    udid_b = udid.encode("utf-8")
+    app, sim = {}, {}
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(cfd, 65536)
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not raw or udid_b not in raw:
+                    continue
+                try:
+                    sfd = os.open(f"{proc}/{name}/stat", os.O_RDONLY)
+                    try:
+                        sraw = os.read(sfd, 4096)
+                    finally:
+                        os.close(sfd)
+                    rparen = sraw.rfind(b")")
+                    if rparen < 0:
+                        continue
+                    fields = sraw[rparen + 2:].split()
+                    if len(fields) < 13:
+                        continue
+                    pid = int(name)
+                    used = (int(fields[11]) + int(fields[12])) / _CLK_TCK
+                except (OSError, ValueError):
+                    continue
+                sim[pid] = used
+                if _APP_MARKER_B in raw:
+                    app[pid] = used
+    except OSError:
+        pass
+    return app, sim
+
+
 def cpu_used(udid):
     """CPU seconds used so far by the app and by every process whose command names the device, keyed by pid."""
+    if _can_use_proc():
+        return _proc_cpu_used(udid)
     app, sim = {}, {}
     for line in sh("ps", "-axo", "pid=,time=,command=", check=False).stdout.splitlines():
         fields = line.split(None, 2)

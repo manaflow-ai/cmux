@@ -1957,6 +1957,10 @@ pr_concurrency_cancels_superseded_runs() {
         # `||` binds loosest, so extra disjuncts only add cancellation.
         if (index(value, "${{ github.event_name == \047" ev "\047 || ") == 1 &&
             gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) return 1
+        # The same with a prefix test, true for pull_request and pull_request_target alike.
+        if (ev ~ /^pull_request/ &&
+            index(value, "${{ startsWith(github.event_name, \047pull_request\047) || ") == 1 &&
+            gsub(/\$\{\{/, "&", value) == 1 && value ~ /\}\}$/) return 1
         return 0
       }
       # Whether the whole of S is one parenthesized group, as in `(a || b)` and not `(a) && (b)`.
@@ -1988,7 +1992,7 @@ pr_concurrency_cancels_superseded_runs() {
         if (index(value, "${{ ") == 1 && length(value) > length(suffix) + 4 &&
             substr(value, length(value) - length(suffix) + 1) == suffix) {
           inner = substr(value, 5, length(value) - 4 - length(suffix))
-          if (wrapped(inner)) inner = substr(inner, 2, length(inner) - 2)
+          while (wrapped(inner)) inner = substr(inner, 2, length(inner) - 2)
           if (cancels("${{ " inner " }}", ENVIRON["EVENT"])) ok=1
         }
       }
@@ -2083,6 +2087,11 @@ on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') 
 on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ (github.event_name != 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
 on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request' || inputs.x == 'y' && github.ref != 'refs/heads/main') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
 on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'push') && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ ((startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ ((startsWith(github.event_name, 'pull_request') || x) && (false)) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ (startsWith(github.event_name, 'pull_request') && false) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ (!startsWith(github.event_name, 'pull_request') || x) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ startsWith(github.event_name, 'push') || x }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ (github.event_name == 'pull_request') && (false) && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' && false }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ false && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}~reject

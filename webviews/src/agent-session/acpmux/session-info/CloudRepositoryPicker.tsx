@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState, type RefObject, memo, useId, useLayoutEffect, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+  memo,
+  useId,
+  useLayoutEffect,
+  type CSSProperties,
+} from "react";
 import { flushSync } from "react-dom";
 import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
@@ -127,7 +137,7 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
   onAttach,
   onFocusIndex,
   onTabFrom,
-  onWidth,
+  onMeasureWidth,
 }: {
   fullName: string;
   detail: string;
@@ -140,14 +150,14 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
   onFocusIndex: (index: number | undefined) => void;
   /// Tab or Shift+Tab from this row to the next one, which may not be drawn yet.
   onTabFrom: (index: number, setSize: number, back: boolean) => boolean;
-  /// The row's natural width (its name and label unclipped), measured when it mounts or its text changes.
-  onWidth: (width: number) => void;
+  /// Measures and reports the row's natural width (its name and label unclipped) when it mounts or its text changes.
+  onMeasureWidth: (button: HTMLElement) => void;
 }) {
   const option = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = option.current;
-    if (button) onWidth(naturalWidth(button));
-  }, [fullName, detail, onWidth]);
+    if (button) onMeasureWidth(button);
+  }, [fullName, detail, onMeasureWidth]);
   return (
     <div
       ref={measure}
@@ -183,25 +193,49 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
 /// An option's width with its name on one line: its name's and label's text as wide as their fonts
 /// draw it, the gap between them and the option's padding (the width the option asked for when every
 /// row was drawn). The text is measured, not the laid-out spans: a long name is wrapped there.
+type OptionStyleMetrics = {
+  gap: number;
+  padX: number;
+  nameFont: string | undefined;
+  labelFont: string | undefined;
+};
+
 let textMeasure: CanvasRenderingContext2D | null | undefined;
-function textWidth(element: Element | null): number {
-  if (!element?.textContent) return 0;
+function measureTextWithFont(
+  element: Element | null,
+  font: string | undefined,
+): { width: number; font: string | undefined } {
+  if (!element?.textContent) return { width: 0, font };
   textMeasure ??= document.createElement("canvas").getContext("2d");
-  if (!textMeasure) return element.scrollWidth;
-  textMeasure.font = getComputedStyle(element).font;
-  return textMeasure.measureText(element.textContent).width;
+  if (!textMeasure) return { width: element.scrollWidth, font };
+  const resolvedFont = font ?? getComputedStyle(element).font;
+  textMeasure.font = resolvedFont;
+  return { width: textMeasure.measureText(element.textContent).width, font: resolvedFont };
 }
 
-function naturalWidth(button: HTMLElement): number {
-  const style = getComputedStyle(button);
+function naturalWidth(button: HTMLElement, cache: RefObject<OptionStyleMetrics | null>): number {
+  let metrics = cache.current;
+  if (!metrics) {
+    const style = getComputedStyle(button);
+    metrics = {
+      gap: parseFloat(style.columnGap) || 0,
+      padX: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0),
+      nameFont: undefined,
+      labelFont: undefined,
+    };
+    cache.current = metrics;
+  }
   const name = button.firstElementChild;
   const label = button.lastElementChild;
-  return Math.ceil(
-    textWidth(name) +
-      (label && label !== name && label.textContent ? textWidth(label) + (parseFloat(style.columnGap) || 0) : 0) +
-      (parseFloat(style.paddingLeft) || 0) +
-      (parseFloat(style.paddingRight) || 0),
-  );
+  const measuredName = measureTextWithFont(name, metrics.nameFont);
+  metrics.nameFont = measuredName.font;
+  let labelWidth = 0;
+  if (label && label !== name && label.textContent) {
+    const measuredLabel = measureTextWithFont(label, metrics.labelFont);
+    metrics.labelFont = measuredLabel.font;
+    labelWidth = measuredLabel.width + metrics.gap;
+  }
+  return Math.ceil(measuredName.width + labelWidth + metrics.padX);
 }
 
 export function CloudRepositoryPicker({
@@ -243,7 +277,14 @@ export function CloudRepositoryPicker({
     setWidthOpen(open);
     setRowWidth(0);
   }
-  const onRowWidth = (width: number) => setRowWidth((widest) => Math.max(widest, width));
+  const optionMetrics = useRef<OptionStyleMetrics | null>(null);
+  useEffect(() => {
+    if (!open) optionMetrics.current = null;
+  }, [open]);
+  const measureRowWidth = useCallback((button: HTMLElement) => {
+    const width = naturalWidth(button, optionMetrics);
+    setRowWidth((widest) => Math.max(widest, width));
+  }, []);
   /// Tab walks every repository as it did when all were drawn: the next row is made the list's
   /// active row (drawn and scrolled to) before it takes focus, so a held Tab does not run past the
   /// drawn rows. From the first or last row the browser moves focus out of the list.
@@ -422,7 +463,7 @@ export function CloudRepositoryPicker({
                   onAttach={attach}
                   onFocusIndex={setFocusedIndex}
                   onTabFrom={tabFrom}
-                  onWidth={onRowWidth}
+                  onMeasureWidth={measureRowWidth}
                 />
               );
             }}

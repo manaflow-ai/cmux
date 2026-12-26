@@ -501,7 +501,7 @@ pub(super) fn stub_msg(msg: &Value, bytes: usize, pattern: Option<&str>) -> Valu
         msg.insert("_meta".into(), json!({"acpmux": {"omitted": omitted}}));
         Value::Object(msg)
     };
-    let size = |v: &Value| serde_json::to_string(v).map_or(usize::MAX, |s| s.len());
+    let size = super::page_bytes::json_bytes;
     let mut truncated = false;
     // Room left for the `truncated` flag, added once the fields are in.
     let fill = STUB_BYTES - r#","truncated":true"#.len();

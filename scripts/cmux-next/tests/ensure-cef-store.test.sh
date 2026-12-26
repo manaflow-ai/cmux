@@ -6,7 +6,8 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); server_pid=""; server2_pid=""
-trap '[[ -n "$server_pid" ]] && kill "$server_pid" 2>/dev/null; [[ -n "$server2_pid" ]] && kill "$server2_pid" 2>/dev/null; rm -rf "$TMP"' EXIT
+# A server that already ended is no failure: under `set -e` a failed kill here would end the test with 1.
+trap 'for pid in $server_pid $server2_pid; do kill "$pid" 2>/dev/null || true; done; rm -rf "$TMP"' EXIT
 version=cef-test-store
 mkdir -p "$TMP/pkg/$version/Chromium Embedded Framework.framework" "$TMP/pkg/$version/include"
 echo engine > "$TMP/pkg/$version/Chromium Embedded Framework.framework/Chromium Embedded Framework"

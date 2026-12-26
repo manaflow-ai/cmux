@@ -118,6 +118,12 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         applyColors()
     }
 
+    private static let placeholderParagraphStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
     private func applyColors() {
         performWithTheme {
             // Yab's muted ink.
@@ -125,11 +131,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
             // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
             // ellipsis (#26606).
-            let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingTail
             // The secondary ink, not Yab's ink at 0.3: a placeholder names what the field takes, so it holds 4.5:1.
             let attributes: [NSAttributedString.Key: Any] = [.font: PaletteLayout.fieldFont, .foregroundColor: Palette.textSecondary,
-                                                             .paragraphStyle: style]
+                                                             .paragraphStyle: Self.placeholderParagraphStyle]
             field.placeholderAttributedString = NSAttributedString(
                 string: Self.fitted(placeholder, width: placeholderWidth, attributes: attributes),
                 attributes: attributes

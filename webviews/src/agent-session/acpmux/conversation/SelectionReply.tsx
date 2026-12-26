@@ -16,6 +16,7 @@
 // agent-pane.selection-reply): `chip` (the default: quote glyph and "Reply"), `icon` (glyph only),
 // `none` (the right-click menu alone) and `row` (a Reply button on every message's action row,
 // kept to show why the chip won).
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
@@ -56,20 +57,26 @@ export function RowReplyButton({ text }: { text: string }) {
 /// Calls `place` whenever the transcript under `root` or one of its rows changes size, rows the
 /// transcript mounts later included; the returned function stops watching.
 function watchTranscriptRows(view: Window & typeof globalThis, root: Element, place: () => void): () => void {
-  const sizes = new view.ResizeObserver(place);
-  const watched = new WeakSet<Element>();
+  const stops = new Map<Element, () => void>();
   const watchRows = () => {
-    for (const element of [root, ...Array.from(root.querySelectorAll("[data-row-id]"))]) {
-      if (watched.has(element)) continue;
-      watched.add(element);
-      sizes.observe(element);
+    const current = new Set<Element>([root, ...Array.from(root.querySelectorAll("[data-row-id]"))]);
+    for (const [element, stop] of stops) {
+      if (!current.has(element)) {
+        stop();
+        stops.delete(element);
+      }
+    }
+    for (const element of current) {
+      if (stops.has(element)) continue;
+      stops.set(element, observeElementResize(element, place));
     }
   };
   watchRows();
   const mounts = view.MutationObserver ? new view.MutationObserver(watchRows) : undefined;
   mounts?.observe(root.querySelector(".acpmux-thread") ?? root, { childList: true });
   return () => {
-    sizes.disconnect();
+    for (const stop of stops.values()) stop();
+    stops.clear();
     mounts?.disconnect();
   };
 }

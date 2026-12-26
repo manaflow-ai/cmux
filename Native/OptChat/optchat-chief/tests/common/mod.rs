@@ -1695,3 +1695,17 @@ impl Harness {
             .collect()
     }
 }
+
+/// Runs `child`, this test program again with one test named: that test must have run and
+/// passed. A name that matches no test exits 0 too, and would pass without testing anything.
+#[allow(dead_code)]
+pub fn runs_one_test(child: &mut std::process::Command) {
+    let out = child.output().expect("start the test program again");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("test result: ok. 1 passed; 0 failed;"),
+        "{child:?} did not run exactly one passing test: {}\n{text}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

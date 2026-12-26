@@ -15,15 +15,41 @@ let call: Call = postNative;
 /// What the page draws for a Chief: its name, and its picture or its text avatar.
 export type ChiefFace = { name?: string; src?: string; text?: string };
 
+export const MAX_CHIEF_FACES = 128;
 const faces = new Map<string, ChiefFace>();
 const pending = new Map<string, Promise<ChiefFace | undefined>>();
 const listeners = new Set<() => void>();
+/// How many mounted components currently draw each Chief: protects displayed Chiefs from LRU eviction.
+const drawn = new Map<string, number>();
 
 /// Tests replace the host; replacing it forgets every answer.
 export function setChiefFaceHost(next: Call | undefined): void {
   call = next ?? postNative;
   faces.clear();
   pending.clear();
+  drawn.clear();
+}
+
+function trimFaces(keep?: string): void {
+  if (faces.size <= MAX_CHIEF_FACES) return;
+  for (const key of faces.keys()) {
+    if (faces.size <= MAX_CHIEF_FACES) break;
+    if (key === keep || drawn.has(key) || pending.has(key)) continue;
+    faces.delete(key);
+  }
+}
+
+/// Marks Chief `chief` as currently drawn until the returned cleanup runs (exported for tests).
+export function drawChiefFace(chief: string): () => void {
+  drawn.set(chief, (drawn.get(chief) ?? 0) + 1);
+  return () => {
+    const left = (drawn.get(chief) ?? 1) - 1;
+    if (left > 0) drawn.set(chief, left);
+    else {
+      drawn.delete(chief);
+      trimFaces();
+    }
+  };
 }
 
 function subscribe(listener: () => void): () => void {
@@ -56,7 +82,9 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
         // An empty answer (Home not read yet, a Chief this Mac does not know) is not kept: the next
         // line that draws the Chief asks again.
         if (Object.keys(value).length === 0) return undefined;
+        faces.delete(chief);
         faces.set(chief, value);
+        trimFaces(chief);
         for (const listener of listeners) listener();
         return value;
       },
@@ -64,6 +92,7 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
     )
     .finally(() => {
       if (pending.get(chief) === request) pending.delete(chief);
+      trimFaces();
     });
   pending.set(chief, request);
   return request;
@@ -74,6 +103,7 @@ export function loadChiefFace(chief: string): Promise<ChiefFace | undefined> {
 export function useChiefFace(chief: string | undefined): ChiefFace | undefined {
   const readOnly = useTranscriptReadOnly();
   const value = useSyncExternalStore(subscribe, () => (chief && !readOnly ? faces.get(chief) : undefined));
+  useEffect(() => (chief && !readOnly ? drawChiefFace(chief) : undefined), [chief, readOnly]);
   useEffect(() => {
     if (chief && !readOnly && !faces.has(chief)) void loadChiefFace(chief);
   }, [chief, readOnly]);

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// Defaults that depend on the running build rather than the schema. They fill keys that no layer
@@ -43,9 +44,7 @@ public nonisolated struct SettingsBuildDefaults: Sendable, Equatable {
     public var childEnvironmentValue: String? {
         guard !values.isEmpty else { return nil }
         let dotted = Dictionary(uniqueKeysWithValues: values.map { ($0.key.joined(separator: "."), $0.value) })
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(dotted)).flatMap { String(data: $0, encoding: .utf8) }
+        return (try? JSONCoders.encodeSortedWithoutEscapingSlashes(dotted)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     /// `root` with every build default whose key it leaves unset. A key an old key it replaced still

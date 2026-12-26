@@ -184,6 +184,25 @@ pub fn look_rows(schema: &Schema) -> impl Iterator<Item = &Row> {
 /// Whether `name` can name a theme file: a plain file name with no `/`, no
 /// leading dot, no surrounding spaces or control characters, and no `.json`
 /// (the setting holds the bare name).
+fn has_json_extension(name: &str) -> bool {
+    let ext_len = FILE_EXTENSION.len();
+    name.len().checked_sub(ext_len + 1).is_some_and(|dot| {
+        name.as_bytes().get(dot) == Some(&b'.')
+            && name
+                .as_bytes()
+                .get(dot + 1..)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(FILE_EXTENSION.as_bytes()))
+    })
+}
+
+fn cmp_case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 200
@@ -191,7 +210,7 @@ pub fn is_valid_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.contains('/')
         && !name.contains(':')
-        && !name.to_lowercase().ends_with(&format!(".{FILE_EXTENSION}"))
+        && !has_json_extension(name)
         && !name.chars().any(crate::text::is_control)
 }
 
@@ -217,38 +236,121 @@ pub fn readable_path(config_dir: &Path, name: &str, bundled: Option<&Path>) -> O
 /// The theme files cmux ships (`Resources/theme-files`, the app's
 /// `Contents/Resources/theme-files`), so the daemon and the CLI read them
 /// with no app bundle. A user's file of the same name wins.
-const SHIPPED: [(&str, &str); 17] = [
-    ("charcoal", include_str!("../../../../../Resources/theme-files/charcoal.json")),
-    ("classic-desktop", include_str!("../../../../../Resources/theme-files/classic-desktop.json")),
-    ("claude-desktop", include_str!("../../../../../Resources/theme-files/claude-desktop.json")),
+macro_rules! packed_theme {
+    ($packed:expr) => {{
+        static PACKED: cmux_embed::PackedStr = $packed;
+        &PACKED
+    }};
+}
+
+static SHIPPED: [(&str, &cmux_embed::PackedStr); 17] = [
+    (
+        "charcoal",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/charcoal.json"
+        ))),
+    ),
+    (
+        "classic-desktop",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/classic-desktop.json"
+        ))),
+    ),
+    (
+        "claude-desktop",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/claude-desktop.json"
+        ))),
+    ),
     (
         "earthly-delights",
-        include_str!("../../../../../Resources/theme-files/earthly-delights.json"),
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/earthly-delights.json"
+        ))),
     ),
     (
         "frutiger-aero-2027",
-        include_str!("../../../../../Resources/theme-files/frutiger-aero-2027.json"),
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/frutiger-aero-2027.json"
+        ))),
     ),
-    ("harbor", include_str!("../../../../../Resources/theme-files/harbor.json")),
+    (
+        "harbor",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/harbor.json"
+        ))),
+    ),
     (
         "minimal-sessions",
-        include_str!("../../../../../Resources/theme-files/minimal-sessions.json"),
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/minimal-sessions.json"
+        ))),
     ),
-    ("lily-pond", include_str!("../../../../../Resources/theme-files/lily-pond.json")),
-    ("meadow", include_str!("../../../../../Resources/theme-files/meadow.json")),
-    ("miku", include_str!("../../../../../Resources/theme-files/miku.json")),
-    ("moss", include_str!("../../../../../Resources/theme-files/moss.json")),
-    ("one-bit", include_str!("../../../../../Resources/theme-files/one-bit.json")),
-    ("phosphor", include_str!("../../../../../Resources/theme-files/phosphor.json")),
-    ("sakura", include_str!("../../../../../Resources/theme-files/sakura.json")),
-    ("sakura-yoru", include_str!("../../../../../Resources/theme-files/sakura-yoru.json")),
-    ("sumi", include_str!("../../../../../Resources/theme-files/sumi.json")),
-    ("teal", include_str!("../../../../../Resources/theme-files/teal.json")),
+    (
+        "lily-pond",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/lily-pond.json"
+        ))),
+    ),
+    (
+        "meadow",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/meadow.json"
+        ))),
+    ),
+    (
+        "miku",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/miku.json"
+        ))),
+    ),
+    (
+        "moss",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/moss.json"
+        ))),
+    ),
+    (
+        "one-bit",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/one-bit.json"
+        ))),
+    ),
+    (
+        "phosphor",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/phosphor.json"
+        ))),
+    ),
+    (
+        "sakura",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/sakura.json"
+        ))),
+    ),
+    (
+        "sakura-yoru",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/sakura-yoru.json"
+        ))),
+    ),
+    (
+        "sumi",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/sumi.json"
+        ))),
+    ),
+    (
+        "teal",
+        packed_theme!(cmux_embed::packed_str!(include_str!(
+            "../../../../../Resources/theme-files/teal.json"
+        ))),
+    ),
 ];
 
 /// The text of the shipped theme file `name`.
 pub fn shipped(name: &str) -> Option<&'static str> {
-    SHIPPED.iter().find(|(shipped, _)| *shipped == name).map(|(_, text)| *text)
+    SHIPPED.iter().find(|(shipped, _)| *shipped == name).map(|(_, text)| text.get())
 }
 
 /// The theme file `root` names; `None` when unset or not a valid name.
@@ -274,7 +376,7 @@ pub fn names(config_dir: &Path, bundled: Option<&Path>) -> Vec<String> {
         }
     }
     let mut names: Vec<String> = names.into_iter().collect();
-    names.sort_by_key(|name| name.to_lowercase());
+    names.sort_by(|a, b| cmp_case_insensitive(a, b));
     names
 }
 

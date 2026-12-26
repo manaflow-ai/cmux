@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A move that runs now, as its home's `state/moving.json` says (optchat-chief migrate.rs
 /// `hold_for_move`): the mover's pid, when it started and the target it goes to. The engine
@@ -19,7 +20,7 @@ public nonisolated struct ChiefMoveHold: Equatable, Sendable {
     ///
     /// - Parameter json: The file's bytes.
     public init?(json: Data?) {
-        guard let json, let file = try? JSONDecoder().decode(File.self, from: json), file.pid > 0 else { return nil }
+        guard let json, let file = try? JSONCoders.decode(File.self, from: json), file.pid > 0 else { return nil }
         pid = file.pid
         to = file.to.map { ChiefLocation(movedTo: $0) }
     }

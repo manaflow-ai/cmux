@@ -113,7 +113,7 @@ offer_app_ffi_seed() {
   [[ ! -e "$seeds/$key" ]] || return 0
   mkdir -p "$seeds" 2>/dev/null || return 0
   staged="$(mktemp -d "$seeds/.new.XXXXXX" 2>/dev/null)" || return 0
-  if ! { cp "$zip_path" "$staged/$asset" && printf '%s\n' "$checksum" >"$staged/checksum" \
+  if ! { { cp -c "$zip_path" "$staged/$asset" 2>/dev/null || cp "$zip_path" "$staged/$asset"; } && printf '%s\n' "$checksum" >"$staged/checksum" \
     && chmod a+rX "$staged" "$staged/$asset" "$staged/checksum" \
     && python3 -I -c 'import os, sys; os.rename(*sys.argv[1:])' "$staged" "$seeds/$key" 2>/dev/null; }; then
     rm -rf "$staged"
@@ -223,15 +223,20 @@ deepen_since() {
     || git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
 }
 last=""
+_deepened=0
 for since in "" "3 days ago" "21 days ago"; do
   last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
+  _deepened=0
   [[ -n "$last" ]] || break
   git rev-parse --verify --quiet "$last^" >/dev/null && break
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || break
   [[ -n "$since" ]] || continue
   deepen_since "$since" || break
+  _deepened=1
 done
-last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
+if (( _deepened )); then
+  last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
+fi
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
   || { echo "error: the FFI sources at $rev are not those of ${last:0:12}" >&2; exit 1; }

@@ -43,7 +43,7 @@ fn put(dir: &Path, name: &str, text: &str) {
 fn shipped_packs_parse_and_github_keeps_a607s_constants() {
     let names: Vec<&str> = toolpacks::BUILTIN.iter().map(|b| b.0).collect();
     assert_eq!(names, ["browser", "cmux", "gdocs", "github", "vercel"]);
-    for (name, toml, skill) in toolpacks::BUILTIN {
+    for &(name, toml, skill) in toolpacks::BUILTIN.iter() {
         let p = toolpacks::parse(toml).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(p.name, name);
         assert!(p.managed, "{name} carries cmux-managed");

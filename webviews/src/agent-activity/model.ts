@@ -218,6 +218,31 @@ function projectGroups(state: ActivityState): ActivityGroup[] {
     }));
 }
 
+const sessionIndexCache = new WeakMap<ActivityState["sessionsByMachine"], Map<string, ActivitySession>>();
+
+function sessionIndex(sessionsByMachine: ActivityState["sessionsByMachine"]): Map<string, ActivitySession> {
+  let index = sessionIndexCache.get(sessionsByMachine);
+  if (!index) {
+    index = new Map();
+    for (const machine in sessionsByMachine) {
+      const list = sessionsByMachine[machine];
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 1) {
+        const session = list[i]!;
+        if (!index.has(session.id)) index.set(session.id, session);
+      }
+    }
+    sessionIndexCache.set(sessionsByMachine, index);
+  }
+  return index;
+}
+
+/** The currently selected session, O(1) via a WeakMap index keyed by `sessionsByMachine`. */
+export function selectedSession(state: ActivityState): ActivitySession | undefined {
+  if (state.selectedSessionID === undefined) return undefined;
+  return sessionIndex(state.sessionsByMachine).get(state.selectedSessionID);
+}
+
 export function selectedEvents(state: ActivityState): ActivityEvent[] {
   return state.selectedSessionID ? (state.eventsBySession[state.selectedSessionID] ?? []) : [];
 }
@@ -245,35 +270,46 @@ export function currentEvent(state: ActivityState): ActivityEvent | undefined {
   if (state.scrubSeq === undefined) return events.at(-1);
   return events[seqIndex(events, state.scrubSeq)] ?? events.at(-1);
 }
-export function currentFrameEvent(state: ActivityState): ActivityEvent | undefined {
-  const events = selectedEvents(state);
-  const current = currentEvent(state);
-  if (!current) return undefined;
-  const index = seqIndex(events, current.seq);
-  for (let i = index; i >= 0; i -= 1) {
-    const event = events[i]!;
-    if (displayFrame(event) !== undefined) return event;
+const frameEventsCache = new WeakMap<readonly ActivityEvent[], ActivityEvent[]>();
+
+/** Every event that kept a screenshot, oldest first: the frames the viewer steps through.
+ * Cached by `events` array identity (immutable per append) so scrubbing is O(1) instead of O(n). */
+export function frameEvents(events: readonly ActivityEvent[]): ActivityEvent[] {
+  let cached = frameEventsCache.get(events);
+  if (!cached) {
+    cached = events.filter((event) => displayFrame(event) !== undefined);
+    frameEventsCache.set(events, cached);
   }
-  return undefined;
+  return cached;
 }
 
-/** Every event that kept a screenshot, oldest first: the frames the viewer steps through. */
-export function frameEvents(events: readonly ActivityEvent[]): ActivityEvent[] {
-  return events.filter((event) => displayFrame(event) !== undefined);
+/** Index of the latest frame with `frame.seq <= seq`, or -1 when none exists. */
+function latestFrameAtOrBefore(frames: readonly ActivityEvent[], seq: number): number {
+  if (frames.length === 0) return -1;
+  const at = seqLowerBound(frames, seq);
+  if (frames[at]?.seq === seq) return at;
+  return at - 1;
+}
+
+export function currentFrameEvent(state: ActivityState): ActivityEvent | undefined {
+  const events = selectedEvents(state);
+  const frames = frameEvents(events);
+  if (frames.length === 0) return undefined;
+  const current = currentEvent(state);
+  if (!current) return undefined;
+  const index = latestFrameAtOrBefore(frames, current.seq);
+  return index >= 0 ? frames[index] : undefined;
 }
 
 /** The viewer's position among the selected session's frames (0 when it has frames but the scrubber is
  * before the first), or -1 when it has none. */
 export function frameIndex(state: ActivityState): number {
-  const frames = frameEvents(selectedEvents(state));
-  if (!frames.length) return -1;
-  const current = currentFrameEvent(state);
-  return current
-    ? Math.max(
-        0,
-        frames.findIndex((event) => event.seq === current.seq),
-      )
-    : 0;
+  const events = selectedEvents(state);
+  const frames = frameEvents(events);
+  if (frames.length === 0) return -1;
+  const current = currentEvent(state);
+  if (!current) return 0;
+  return Math.max(0, latestFrameAtOrBefore(frames, current.seq));
 }
 
 /** Moves the viewer `delta` frames (clamped to the first and last); ±Infinity goes to either end. */
@@ -286,19 +322,32 @@ export function stepFrame(state: ActivityState, delta: number): ActivityState {
   return reduceActivity(state, { type: "scrub", seq: frames[target]!.seq });
 }
 
+const RE_CLICK = /click/;
+const RE_DRAG = /drag/;
+const RE_TYPE = /^(type|set_value|type_text)/;
+const RE_KEYS = /^(press_key|hotkey|key)/;
+const RE_OPEN_APP = /^(launch_app|open_app|activate_app|open)/;
+const RE_READ_WINDOW = /^(get_window_state|get_app_state|get_accessibility_tree)/;
+const RE_LIST_WINDOWS = /^list_(windows|apps)/;
+const RE_SCROLL = /scroll/;
+const RE_SCREENSHOT = /^(screenshot|get_desktop_state|zoom)/;
+const RE_UNDERSCORE = /_/g;
+
 /** The step that made a frame, by the tool the agent called; an unknown tool is its own name. */
 export function stepLabel(event: ActivityEvent, strings: ActivityState["strings"]): string {
-  const tool = event.tool ?? "";
-  if (/click/.test(tool)) return strings.stepClick;
-  if (/drag/.test(tool)) return strings.stepDrag;
-  if (/^(type|set_value|type_text)/.test(tool)) return strings.stepType;
-  if (/^(press_key|hotkey|key)/.test(tool)) return strings.stepKeys;
-  if (/^(launch_app|open_app|activate_app|open)/.test(tool)) return strings.stepOpenApp;
-  if (/^(get_window_state|get_app_state|get_accessibility_tree)/.test(tool)) return strings.stepReadWindow;
-  if (/^list_(windows|apps)/.test(tool)) return strings.stepListWindows;
-  if (/scroll/.test(tool)) return strings.stepScroll;
-  if (/^(screenshot|get_desktop_state|zoom)/.test(tool)) return strings.stepScreenshot;
-  const name = (tool || event.kind).replace(/_/g, " ");
+  const tool = event.tool;
+  if (tool) {
+    if (RE_CLICK.test(tool)) return strings.stepClick;
+    if (RE_DRAG.test(tool)) return strings.stepDrag;
+    if (RE_TYPE.test(tool)) return strings.stepType;
+    if (RE_KEYS.test(tool)) return strings.stepKeys;
+    if (RE_OPEN_APP.test(tool)) return strings.stepOpenApp;
+    if (RE_READ_WINDOW.test(tool)) return strings.stepReadWindow;
+    if (RE_LIST_WINDOWS.test(tool)) return strings.stepListWindows;
+    if (RE_SCROLL.test(tool)) return strings.stepScroll;
+    if (RE_SCREENSHOT.test(tool)) return strings.stepScreenshot;
+  }
+  const name = (tool || event.kind).replace(RE_UNDERSCORE, " ");
   return name.charAt(0).toLocaleUpperCase() + name.slice(1);
 }
 
@@ -320,9 +369,7 @@ export function frameWindow(frames: readonly ActivityEvent[], index: number, rad
 }
 
 export function step(state: ActivityState, delta: number, framesOnly = false): ActivityState {
-  const events = framesOnly
-    ? selectedEvents(state).filter((event) => displayFrame(event) !== undefined)
-    : selectedEvents(state);
+  const events = framesOnly ? frameEvents(selectedEvents(state)) : selectedEvents(state);
   if (!events.length || delta === 0) return state;
   const current = currentEvent(state);
   if (!current) return state;
@@ -430,9 +477,8 @@ export function reduceActivity(state: ActivityState, action: any): ActivityState
       ...state.sessionsByMachine,
       [action.machine]: action.sessions,
     };
-    const all = (Object.values(sessionsByMachine) as ActivitySession[][]).flat();
     const selected =
-      state.selectedSessionID && all.some((s) => s.id === state.selectedSessionID)
+      state.selectedSessionID && sessionIndex(sessionsByMachine).has(state.selectedSessionID)
         ? state.selectedSessionID
         : groups({
             ...state,

@@ -5,10 +5,10 @@ import CmuxNextDaemonService
 import typealias CmuxNextBridge.StripTabID
 import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
-import CmuxNextPages
+import CmuxNextFilesUI; import CmuxNextPages
 import CmuxNextSettings
 
-typealias FileTreePageProvider = CmuxNextPages.FileTreePageProvider
+typealias FileTreePageProvider = CmuxNextFilesUI.FileTreePageProvider
 
 extension InternalPageID {
     /// The Files tree beside a chat (cx-p4rt).

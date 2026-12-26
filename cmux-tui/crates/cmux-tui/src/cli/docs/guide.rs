@@ -12,12 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{OutputMode, UsageError};
 
-const PAGES_JSON: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/cmux-next/guide/pages.json"));
-const FULL: &str = include_str!(concat!(
+static PAGES_JSON: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../docs/cmux-next/guide/pages.json"
+)));
+static FULL: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../docs/cmux-next/guide/llms-full.txt"
-));
+)));
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(in crate::cli) struct Page {
@@ -44,7 +46,9 @@ pub(in crate::cli) enum Request {
 pub(in crate::cli) fn pages() -> &'static [Page] {
     static PAGES: OnceLock<Vec<Page>> = OnceLock::new();
     PAGES.get_or_init(|| {
-        serde_json::from_str::<Pages>(PAGES_JSON).map(|pages| pages.pages).unwrap_or_default()
+        serde_json::from_str::<Pages>(&PAGES_JSON.inflate())
+            .map(|pages| pages.pages)
+            .unwrap_or_default()
     })
 }
 
@@ -115,7 +119,7 @@ pub(in crate::cli) fn run(request: &Request, output: OutputMode) -> i32 {
         }
         Request::Full => {
             if output != OutputMode::Quiet {
-                let _ = stdout.write_all(FULL.as_bytes());
+                let _ = stdout.write_all(FULL.inflate().as_bytes());
             }
             0
         }

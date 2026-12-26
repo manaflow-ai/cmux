@@ -95,14 +95,7 @@ impl Store {
     /// Runs `body` while holding this store's mutation lock: every capture,
     /// pin, unpin, ref change and id mint of the session is serialized.
     pub(super) fn exclusive<T>(&self, body: impl FnOnce() -> T) -> T {
-        static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-        let lock = LOCKS
-            .get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(self.root.clone())
-            .or_default()
-            .clone();
+        let lock = exclusive_lock(&self.root);
         let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
         body()
     }
@@ -353,4 +346,42 @@ pub(in crate::git_ops) fn write_json(path: &Path, value: &impl Serialize) -> io:
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+fn exclusive_locks() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(Mutex::default)
+}
+
+fn exclusive_lock(root: &Path) -> Arc<Mutex<()>> {
+    let mut locks = exclusive_locks().lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = locks.get(root).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let fresh = Arc::new(Mutex::new(()));
+    locks.insert(root.to_path_buf(), Arc::downgrade(&fresh));
+    fresh
+}
+
+#[cfg(test)]
+mod exclusive_lock_tests {
+    use super::*;
+
+    #[test]
+    fn exclusive_locks_prune_idle_entries_after_release() {
+        let base = std::env::temp_dir().join(format!("cmux-cp-lock-{}", std::process::id()));
+        for i in 0..8 {
+            let lock = exclusive_lock(&base.join(format!("root-{i}")));
+            drop(lock);
+        }
+        let sentinel = exclusive_lock(&base.join("sentinel"));
+        let live = exclusive_locks().lock().unwrap_or_else(PoisonError::into_inner);
+        for i in 0..8 {
+            assert!(!live.contains_key(&base.join(format!("root-{i}"))));
+        }
+        assert!(live.contains_key(&base.join("sentinel")));
+        drop(live);
+        drop(sentinel);
+    }
 }

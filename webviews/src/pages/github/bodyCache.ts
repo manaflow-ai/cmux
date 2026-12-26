@@ -70,3 +70,21 @@ export function cachedDrawing<O extends object>(
   }
   return cache.read(html, (text) => draw(text, open));
 }
+
+/// Rendered Markdown React trees, cached once per source text and per link opener so revisits skip
+/// both parsing and React element tree reconstruction. Kept separate from `drawnByOpen` so raw
+/// Markdown and HTML strings never collide.
+const markdownByOpen = new WeakMap<object, BodyCache<ReactNode>>();
+
+export function cachedMarkdownDrawing<O extends object>(
+  source: string,
+  open: O,
+  draw: (source: string, open: O) => ReactNode,
+): ReactNode {
+  let cache = markdownByOpen.get(open);
+  if (!cache) {
+    cache = new BodyCache();
+    markdownByOpen.set(open, cache);
+  }
+  return cache.read(source, (text) => draw(text, open));
+}

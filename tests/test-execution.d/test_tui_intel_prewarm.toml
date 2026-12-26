@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_tui_intel_prewarm.py"
-lane = "linux-guard"

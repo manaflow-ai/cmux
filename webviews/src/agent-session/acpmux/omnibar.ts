@@ -250,7 +250,7 @@ export function matchScore(query: string, ...texts: (string | undefined)[]): num
 /// ``matchScore`` for a needle and a text both already trimmed and lowercased: a list folded once
 /// (``foldedTexts``) scores each key without lowercasing every entry again.
 // perf-hot: 1ms new-tab-omnibar-keystroke
-function isWordBoundaryBefore(hay: string, idx: number): boolean {
+export function isWordBoundaryBefore(hay: string, idx: number): boolean {
   const c = hay.charCodeAt(idx);
   if (c <= 32) return c === 32 || (c >= 9 && c <= 13);
   if (c < 128) {
@@ -291,7 +291,7 @@ function tabDetail(workspace: string | undefined, detail: string | undefined): s
   return workspace || detail || undefined;
 }
 
-function stripUrlPrefix(url: string): string {
+export function stripUrlPrefix(url: string): string {
   let start = 0;
   if (url.startsWith("https://")) start = 8;
   else if (url.startsWith("http://")) start = 7;
@@ -300,10 +300,10 @@ function stripUrlPrefix(url: string): string {
   return url.slice(start);
 }
 
-function bestOfTwo(needle: string, a: string | undefined, b: string | undefined): number {
-  const s1 = a ? foldedScore(needle, a.toLowerCase()) : 0;
+function bestOfTwoFolded(needle: string, a: string | undefined, b: string | undefined): number {
+  const s1 = a ? foldedScore(needle, a) : 0;
   if (s1 === 3 || !b) return s1;
-  const s2 = foldedScore(needle, b.toLowerCase());
+  const s2 = foldedScore(needle, b);
   return s2 > s1 ? s2 : s1;
 }
 
@@ -369,81 +369,131 @@ export function omnibarRows(query: string, kind: TabKind, context: OmnibarContex
   const histWeight = kind === "browser" ? 0.35 : 0.1;
   const scored: { row: OmnibarRow; score: number }[] = [];
 
-  for (let i = 0; i < context.tabs.length; i += 1) {
-    const tab = context.tabs[i]!;
-    const detail = tabDetail(tab.workspace, tab.detail);
-    const score = bestOfTwo(needle, tab.title, detail);
-    if (score > 0) {
-      scored.push({
-        score: score + 0.6,
-        row: {
-          type: "tab",
-          id: tab.id,
-          kind: tab.kind,
-          title: tab.title,
-          ...(detail ? { detail } : {}),
-          ...(tab.icon ? { icon: tab.icon } : {}),
-        },
-      });
+  if (context.tabs.length > 0) {
+    const foldedTabs = foldedTexts(context.tabs, "omnibarTabs", (list) =>
+      list.map((tab) => {
+        const detail = tabDetail(tab.workspace, tab.detail);
+        return {
+          titleLower: tab.title.toLowerCase(),
+          detail,
+          detailLower: detail?.toLowerCase(),
+        };
+      }),
+    );
+    for (let i = 0; i < context.tabs.length; i += 1) {
+      const f = foldedTabs[i]!;
+      const score = bestOfTwoFolded(needle, f.titleLower, f.detailLower);
+      if (score > 0) {
+        const tab = context.tabs[i]!;
+        scored.push({
+          score: score + 0.6,
+          row: {
+            type: "tab",
+            id: tab.id,
+            kind: tab.kind,
+            title: tab.title,
+            ...(f.detail ? { detail: f.detail } : {}),
+            ...(tab.icon ? { icon: tab.icon } : {}),
+          },
+        });
+      }
     }
   }
-  for (let i = 0; i < context.workspaces.length; i += 1) {
-    const workspace = context.workspaces[i]!;
-    const score = bestOfTwo(needle, workspace.name, workspace.detail);
-    if (score > 0) {
-      scored.push({
-        score: score + 0.5,
-        row: {
-          type: "workspace",
-          id: workspace.id,
-          title: workspace.name,
-          ...(workspace.detail ? { detail: workspace.detail } : {}),
-        },
-      });
+  if (context.workspaces.length > 0) {
+    const foldedWs = foldedTexts(context.workspaces, "omnibarWorkspaces", (list) =>
+      list.map((workspace) => ({
+        nameLower: workspace.name.toLowerCase(),
+        detailLower: workspace.detail?.toLowerCase(),
+      })),
+    );
+    for (let i = 0; i < context.workspaces.length; i += 1) {
+      const f = foldedWs[i]!;
+      const score = bestOfTwoFolded(needle, f.nameLower, f.detailLower);
+      if (score > 0) {
+        const workspace = context.workspaces[i]!;
+        scored.push({
+          score: score + 0.5,
+          row: {
+            type: "workspace",
+            id: workspace.id,
+            title: workspace.name,
+            ...(workspace.detail ? { detail: workspace.detail } : {}),
+          },
+        });
+      }
     }
   }
-  for (let i = 0; i < context.sessions.length; i += 1) {
-    const session = context.sessions[i]!;
-    const score = bestOfTwo(needle, session.title, session.detail);
-    if (score > 0) {
-      scored.push({
-        score: score + 0.4,
-        row: {
-          type: "session",
-          id: session.sessionId,
-          title: session.title,
-          ...(session.harness ? { harness: session.harness } : {}),
-          ...(session.icon ? { sessionIcon: session.icon } : {}),
-          ...(session.detail ? { detail: session.detail } : {}),
-        },
-      });
+  if (context.sessions.length > 0) {
+    const foldedSessions = foldedTexts(context.sessions, "omnibarSessions", (list) =>
+      list.map((session) => ({
+        titleLower: session.title.toLowerCase(),
+        detailLower: session.detail?.toLowerCase(),
+      })),
+    );
+    for (let i = 0; i < context.sessions.length; i += 1) {
+      const f = foldedSessions[i]!;
+      const score = bestOfTwoFolded(needle, f.titleLower, f.detailLower);
+      if (score > 0) {
+        const session = context.sessions[i]!;
+        scored.push({
+          score: score + 0.4,
+          row: {
+            type: "session",
+            id: session.sessionId,
+            title: session.title,
+            ...(session.harness ? { harness: session.harness } : {}),
+            ...(session.icon ? { sessionIcon: session.icon } : {}),
+            ...(session.detail ? { detail: session.detail } : {}),
+          },
+        });
+      }
     }
   }
-  for (let i = 0; i < context.folders.length; i += 1) {
-    const path = context.folders[i]!;
-    const slash = path.lastIndexOf("/");
-    const base = slash >= 0 ? path.slice(slash + 1) : path;
-    const score = bestOfTwo(needle, path, base);
-    if (score > 0) scored.push({ score: score + 0.3, row: { type: "folder", path } });
+  if (context.folders.length > 0) {
+    const foldedFolders = foldedTexts(context.folders, "omnibarFolders", (list) =>
+      list.map((path) => {
+        const slash = path.lastIndexOf("/");
+        const base = slash >= 0 ? path.slice(slash + 1) : path;
+        return { pathLower: path.toLowerCase(), baseLower: base.toLowerCase() };
+      }),
+    );
+    for (let i = 0; i < context.folders.length; i += 1) {
+      const f = foldedFolders[i]!;
+      const score = bestOfTwoFolded(needle, f.pathLower, f.baseLower);
+      if (score > 0) scored.push({ score: score + 0.3, row: { type: "folder", path: context.folders[i]! } });
+    }
   }
-  for (let i = 0; i < context.commands.length; i += 1) {
-    const command = context.commands[i]!;
-    const score = foldedScore(needle, command.toLowerCase());
-    if (score > 0) scored.push({ score: score + cmdWeight, row: { type: "command", command } });
+  if (context.commands.length > 0) {
+    const foldedCommands = foldedTexts(context.commands, "omnibarCommands", (list) =>
+      list.map((command) => command.toLowerCase()),
+    );
+    for (let i = 0; i < context.commands.length; i += 1) {
+      const score = foldedScore(needle, foldedCommands[i]!);
+      if (score > 0) scored.push({ score: score + cmdWeight, row: { type: "command", command: context.commands[i]! } });
+    }
   }
-  for (let i = 0; i < context.history.length; i += 1) {
-    const entry = context.history[i]!;
-    const score = bestOfTwo(needle, entry.title, stripUrlPrefix(entry.url));
-    if (score > 0) {
-      scored.push({
-        score: score + histWeight,
-        row: {
-          type: "history",
-          url: entry.url,
-          ...(entry.title ? { title: entry.title } : {}),
-          ...(entry.icon ? { icon: entry.icon } : {}),
-        },
-      });
+  if (context.history.length > 0) {
+    const foldedHistory = foldedTexts(context.history, "omnibarHistory", (list) =>
+      list.map((entry) => ({
+        titleLower: entry.title?.toLowerCase(),
+        urlLower: stripUrlPrefix(entry.url).toLowerCase(),
+      })),
+    );
+    for (let i = 0; i < context.history.length; i += 1) {
+      const f = foldedHistory[i]!;
+      const score = bestOfTwoFolded(needle, f.titleLower, f.urlLower);
+      if (score > 0) {
+        const entry = context.history[i]!;
+        scored.push({
+          score: score + histWeight,
+          row: {
+            type: "history",
+            url: entry.url,
+            ...(entry.title ? { title: entry.title } : {}),
+            ...(entry.icon ? { icon: entry.icon } : {}),
+          },
+        });
+      }
     }
   }
 

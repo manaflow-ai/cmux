@@ -56,7 +56,7 @@ sha2 = { workspace = true, optional = true }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }
-zeroize = { workspace = true, optional = true }
+zeroize = { version = "1", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }

@@ -78,7 +78,7 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
     }
 
     /// The body of a 2xx answer for `url`, following checked redirects.
-    public func fetch(_ url: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
+    @concurrent public func fetch(_ url: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
         let race = DeadlineRace()
         let clock = clock
         let timeout = timeout
@@ -99,7 +99,7 @@ public nonisolated struct GuardedRemoteFetch: Sendable {
         }
     }
 
-    private func follow(_ start: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
+    @concurrent private func follow(_ start: URL) async -> Result<RemoteFetchResponse, RemoteFetchFailure> {
         var url = start
         // One request, then at most `maximumRedirects` more.
         for hop in 0...Self.maximumRedirects {

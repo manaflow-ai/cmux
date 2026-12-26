@@ -257,6 +257,7 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::ScreenGroupRemoveScreens
         | ResourceOperation::ScreenGroupUngroup
         | ResourceOperation::ClosedList
+        | ResourceOperation::ClosedLookup
         | ResourceOperation::ClosedReopen
         | ResourceOperation::ClosedDelete
         | ResourceOperation::WindowRecordList
@@ -422,6 +423,8 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudArtifactsRead
         | ResourceOperation::CloudMachineIo
         | ResourceOperation::CloudMachineChatAccess
+        | ResourceOperation::CloudMachinePersonalRead
+        | ResourceOperation::CloudMachinePersonalChange
         | ResourceOperation::CloudMachineShareChat
         | ResourceOperation::CloudMachineChatSecrets
         | ResourceOperation::CloudMachineChiefStart

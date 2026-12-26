@@ -319,7 +319,8 @@ fn costs(bytes: u64) -> Costs {
         let (anon_open, file_open) = rss_split();
         let loaded_anon = (anon_open - anon_before).max(0.0);
         let loaded_file = (file_open - file_before).max(0.0);
-        watchers.push((tx, rx));
+        // The first watcher stops reading: its output fills and stays full.
+        let (stalled_tx, mut stalled_rx) = (tx, rx);
         for _ in 1..WATCHERS {
             let (tx, mut rx) = connect(&hub).await;
             reply(&mut rx, 1).await;
@@ -327,8 +328,6 @@ fn costs(bytes: u64) -> Costs {
             reply(&mut rx, 2).await;
             watchers.push((tx, rx));
         }
-        // The first watcher stops reading: its output fills and stays full.
-        let (stalled_tx, mut stalled_rx) = watchers.remove(0);
         let mut readers = Vec::new();
         for (tx, mut rx) in watchers {
             readers.push(tokio::spawn(async move {

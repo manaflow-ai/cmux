@@ -152,7 +152,7 @@ struct SidebarAgentRowPresentationTests {
         let names = WorkspaceAutoNameReader(enabled: { true }, isNewTabPage: { _ in false }, livePage: { _ in nil },
             incognitoTitle: { _ in nil },
             terminal: { .init(kind: .terminal, userName: $0.name, title: $0.titleText, pageTitle: nil, url: nil, cwd: $0.cwd) },
-            turns: turns, hold: WorkspaceAutoNameHold())
+            bridge: .live(turns: turns), hold: WorkspaceAutoNameHold())
         func sidebarTitle() -> String {
             SidebarMapping.shared.row(workspace, machine: .local, selectedTab: { _ in nil }, newTabPages: [],
                 pageFace: { workspace, tab, work in .init(title: names.label(workspace, front: tab, work: work)) }).title
@@ -200,7 +200,7 @@ struct SidebarAgentRowPresentationTests {
         let names = WorkspaceAutoNameReader(enabled: { true }, isNewTabPage: { _ in false }, livePage: { _ in nil },
             incognitoTitle: { _ in nil },
             terminal: { .init(kind: .terminal, userName: $0.name, title: $0.titleText, pageTitle: nil, url: nil, cwd: $0.cwd) },
-            turns: turns, hold: WorkspaceAutoNameHold())
+            bridge: .live(turns: turns), hold: WorkspaceAutoNameHold())
         func sidebarTitle() -> String {
             SidebarMapping.shared.row(workspace, machine: .local, selectedTab: { _ in nil }, newTabPages: [],
                 pageFace: { workspace, tab, work in .init(title: names.label(workspace, front: tab, work: work)) }).title
@@ -489,7 +489,7 @@ struct SidebarAgentRowPresentationTests {
         let names = WorkspaceAutoNameReader(enabled: { autoNamesWorkspaces }, isNewTabPage: { newTabPages.contains($0.id) },
             livePage: { _ in nil }, incognitoTitle: { _ in nil },
             terminal: { .init(kind: .terminal, userName: $0.name, title: $0.titleText, pageTitle: nil, url: nil, cwd: $0.cwd) },
-            turns: turns ?? turnStore(title: "demo-lane", generatedTitle: nil), hold: WorkspaceAutoNameHold(),
+            bridge: .live(turns: turns ?? turnStore(title: "demo-lane", generatedTitle: nil)), hold: WorkspaceAutoNameHold(),
             allowsLegacyDefaults: { _ in allowsLegacyDefaults })
         let mapped = SidebarMapping.shared.row(workspace, machine: machine, selectedTab: selectedTab, newTabPages: newTabPages,
             pageFace: { workspace, tab, work in .init(title: names.label(workspace, front: tab, work: work)) })

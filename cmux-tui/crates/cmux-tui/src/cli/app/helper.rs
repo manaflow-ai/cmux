@@ -62,6 +62,8 @@ cmux-next/helpers) by its name, as Settings > Extensions > Helper Apps does;
 being in the folder grants nothing, it asks as a path does. `open` leaves
 your focus alone unless --focus; into a pane of a workspace no window shows it
 opens the tab unselected and says `parked` (--focus then moves nothing).
+`state` prints each tab's `link`, which shows that tab again and reopens it once
+closed.
 `remove` asks nothing; the helper's tabs stop
 showing it. `reload` restarts a helper's tabs on the build you just made on
 this Mac (it grants nothing: a new build shows in Preview, which none of your

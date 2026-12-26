@@ -142,3 +142,94 @@ fn bookkeeping_is_bounded_and_does_not_retain_catalogs() {
     pool.intern(Value::Null, u64::MAX);
     assert_eq!(pool.0.len(), 1);
 }
+
+#[test]
+fn compact_json_round_trips_and_canonicalizes_across_serde_paths() {
+    let raw = json!({
+        "categories": [{"id": "system", "kind": "used", "name": "System", "tokens": 1200}],
+        "skills": [{"name": "a", "tokens": 50}, {"name": "b", "tokens": 75}],
+        "totalTokens": 1325,
+        "maxTokens": 200_000,
+    });
+    let from_val = CompactJson::from(raw.clone());
+    let from_json_value: CompactJson = serde_json::from_value(raw.clone()).unwrap();
+    let from_pretty: CompactJson =
+        serde_json::from_str(r#"{ "maxTokens": 200000, "totalTokens": 1325, "skills": [{"tokens": 50, "name": "a"}, {"tokens": 75, "name": "b"}], "categories": [{"tokens": 1200, "name": "System", "kind": "used", "id": "system"}] }"#)
+            .unwrap();
+    assert_eq!(from_val, from_json_value);
+    assert_eq!(from_val, from_pretty);
+    assert_eq!(from_val.to_value(), raw);
+    assert_eq!(serde_json::to_value(&from_val).unwrap(), raw);
+    let wire = serde_json::to_string(&from_val).unwrap();
+    assert_eq!(wire, from_val.as_str());
+    let cloned = from_val.clone();
+    assert!(Arc::ptr_eq(&from_val.0, &cloned.0));
+}
+
+#[test]
+fn compact_json_does_not_evict_shared_catalogs() {
+    let catalog_raw = json!([{"id": "compact-json-test-catalog", "options": ["x", "y"]}]);
+    let first: SharedValue = serde_json::from_value(catalog_raw.clone()).unwrap();
+    // Creating more unique CompactJson payloads than INTERN_SLOTS must never touch CATALOGS.
+    let kept: Vec<CompactJson> = (0..(INTERN_SLOTS + 64))
+        .map(|i| {
+            CompactJson::from(
+                json!({"totalTokens": i, "skills": [{"name": format!("s{i}"), "tokens": i}]}),
+            )
+        })
+        .collect();
+    let second: SharedValue = serde_json::from_value(catalog_raw).unwrap();
+    assert!(first.shares(&second), "CompactJson must not evict shared catalogs from CATALOGS");
+    assert_eq!(kept.len(), INTERN_SLOTS + 64);
+}
+
+#[test]
+fn session_meta_harness_catalogs_share_across_loaded_sessions_and_standin_check() {
+    let raw = |id: &str| {
+        json!({
+            "schema": super::super::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": "/repo",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "modes": {
+                "currentModeId": "default",
+                "availableModes": [
+                    {"id": "default", "name": "Default"},
+                    {"id": "plan", "name": "Plan"}
+                ]
+            },
+            "models": {
+                "currentModelId": "claude-opus",
+                "availableModels": [{"modelId": "claude-opus", "name": "Opus"}]
+            },
+            "agentCapabilities": {"loadSession": true, "promptCapabilities": {"image": true}},
+            "agentInfo": {"name": "claude-code", "version": "2.0.0"}
+        })
+    };
+    let mut a: super::super::SessionMeta = serde_json::from_value(raw("cat-a")).unwrap();
+    let mut b: super::super::SessionMeta = serde_json::from_value(raw("cat-b")).unwrap();
+    assert!(a.modes.as_ref().unwrap().shares(b.modes.as_ref().unwrap()));
+    assert!(a.models.as_ref().unwrap().shares(b.models.as_ref().unwrap()));
+    assert!(a.agent_capabilities.as_ref().unwrap().shares(b.agent_capabilities.as_ref().unwrap()));
+    assert!(a.agent_info.as_ref().unwrap().shares(b.agent_info.as_ref().unwrap()));
+
+    // Stand-in mode check on restore must not detach SharedValue when no stand-in is needed.
+    crate::hub::permission_modes::augment_shared_standin_modes("claude", a.modes.as_mut().unwrap());
+    crate::hub::permission_modes::augment_shared_standin_modes("claude", b.modes.as_mut().unwrap());
+    assert!(
+        a.modes.as_ref().unwrap().shares(b.modes.as_ref().unwrap()),
+        "stand-in check must preserve SharedValue sharing when no augmentation is needed"
+    );
+
+    // When augmentation IS needed (older Antigravity session), re-interning keeps both shared.
+    let ag = json!({"currentModeId": "auto", "availableModes": [{"id": "auto", "name": "Auto"}]});
+    let mut ag_a: SharedValue = serde_json::from_value(ag.clone()).unwrap();
+    let mut ag_b: SharedValue = serde_json::from_value(ag).unwrap();
+    crate::hub::permission_modes::augment_shared_standin_modes("antigravity", &mut ag_a);
+    crate::hub::permission_modes::augment_shared_standin_modes("antigravity", &mut ag_b);
+    assert!(ag_a.shares(&ag_b), "augmented stand-in modes must re-intern and stay shared");
+}

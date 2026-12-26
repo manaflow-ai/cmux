@@ -384,3 +384,23 @@ fn a_domain_stays_reported_until_a_commit_even_after_it_reverts() {
     assert!(core.commit("chrome:Default", generation));
     assert_eq!(scanned(core.check(0, Reason::Watch)), Reason::Watch);
 }
+
+#[test]
+fn a_wal_store_reads_committed_and_uncheckpointed_rows_through_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Cookies");
+    let conn = create(&path, MODERN);
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;").unwrap();
+    insert(&conn, ".github.com", "user_session", b"v10-aaaa", "");
+    let before = fingerprint(&path).unwrap();
+    assert_eq!(before.rows, 1);
+
+    // Committed write in WAL (not checkpointed) must be visible in the snapshot.
+    conn.execute(
+        "UPDATE cookies SET encrypted_value = x'763130ff' WHERE host_key = '.github.com'",
+        [],
+    )
+    .unwrap();
+    let after = fingerprint(&path).unwrap();
+    assert_eq!(diff(&before.fingerprint, &after.fingerprint).changed, vec!["github.com"]);
+}

@@ -173,7 +173,7 @@ extension CEFTab {
                 _ = shim.browserSetBackgroundColor(browser, argb); (sentBackgroundBrowser, sentBackgroundARGB) = (browser, argb)
             }
         }
-        if targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
+        if runtime.forkAPIVersion >= Self.seeThroughForkAPI, targetBrowser != nil ? (clear || sentClear) : (clear != sentClear) {
             _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0); (sentBackgroundBrowser, seeThroughSent) = (browser, clear)
         }
     }

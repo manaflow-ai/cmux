@@ -1,0 +1,31 @@
+# ci-guards.yml CI Bun version pin guard unit suite:
+# runs tests/test_ci_bun_pin.py directly in the step-table linux job.
+[step.ci-bun-pin-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite validating setup-bun pins across workflows and actions against webviews/package.json; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "CI Bun version pin guard unit tests"
+about = "run tests/test_ci_bun_pin.py from ci-guards.yml"
+needs = []
+inputs = [
+  "ci/steps.d/ci-bun-pin-unit.toml",
+  ".github/actions/**/*.yml",
+  ".github/actions/**/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml",
+  "scripts/ci/_vendor/**",
+  "tests/test_ci_bun_pin.py",
+  "webviews/package.json",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_ci_bun_pin.py
+"""

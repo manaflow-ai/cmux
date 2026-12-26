@@ -121,7 +121,11 @@ export function PaletteMenu({
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) close();
     };
-    const blur = () => setOpen(false);
+    const blur = () => {
+      dispatch.current += 1;
+      setOpen(false);
+      setQuery("");
+    };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("blur", blur);
     return () => {
@@ -190,9 +194,11 @@ export function PaletteMenu({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
+      dispatch.current += 1;
       setOpen(false);
+      setQuery("");
       search.current?.blur();
-      focusAfterEscape(trigger.current);
+      if (returnFocus) focusAfterEscape(trigger.current);
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -209,6 +215,7 @@ export function PaletteMenu({
       event.preventDefault();
       void pick(selected);
     } else if (event.key === "Tab") {
+      dispatch.current += 1;
       setOpen(false);
       setQuery("");
     }
@@ -221,6 +228,7 @@ export function PaletteMenu({
       style={{ position: "relative" }}
       onBlur={(event) => {
         if (open && !root.current?.contains(event.relatedTarget as Node | null)) {
+          dispatch.current += 1;
           setOpen(false);
           setQuery("");
         }
@@ -265,9 +273,12 @@ export function PaletteMenu({
                 // Preserve the opening surface while filtering an above-anchored menu, so
                 // the search field stays under the pointer. The anchor's maxHeight still
                 // constrains this height when the pane becomes smaller.
-                if (searchHeight === undefined && menu.current)
-                  setSearchHeight(Number.parseFloat(window.getComputedStyle(menu.current).height));
+                if (searchHeight === undefined && menu.current) {
+                  const measured = Number.parseFloat(window.getComputedStyle(menu.current).height);
+                  if (Number.isFinite(measured)) setSearchHeight(measured);
+                }
                 setQuery(event.currentTarget.value);
+                setActive(0);
               }}
               onKeyDown={keyDown}
               // oxlint-disable-next-line jsx-a11y/no-redundant-roles

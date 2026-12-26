@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 @testable import CmuxNextBrowserHost
 import CmuxNextTestSupport
 import Testing

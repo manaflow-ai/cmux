@@ -42,6 +42,52 @@ import ctypes, glob, json, os, plistlib, re, signal, struct, subprocess, sys, ti
 OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)@(\d+)(?:\s|$)")
 # The daemon inside the bundle, relative to it.
 DAEMON = "/Contents/Resources/bin/cmux-tui "
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_proc_table(proc="/proc"):
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows = {}
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(512)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 20:
+                continue
+            try:
+                ppid = int(parts[1])
+                start_token = parts[19].decode("ascii", "replace")
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows[int(name)] = (ppid, start_token, cmd)
+    return rows
 
 
 class Records:
@@ -172,9 +218,13 @@ class TagTeardown:
 
     @staticmethod
     def _table():
-        """{pid: (ppid, start, command)} of every process (`ps -A`; `start` is its `lstart`, so a pid with another start
-        is another process; no environment is read)."""
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,lstart=,command="], capture_output=True, text=True).stdout
+        """{pid: (ppid, start, command)} of every process (`/proc` on Linux or `ps -A` on macOS; `start` identifies
+        process birth so a reused pid is another process; no environment is read)."""
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            rows = _linux_proc_table()
+            if rows is not None:
+                return rows
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,lstart=,command="], capture_output=True, text=True, timeout=10).stdout
         rows = {}
         for line in out.splitlines():
             parts = line.strip().split(None, 7)

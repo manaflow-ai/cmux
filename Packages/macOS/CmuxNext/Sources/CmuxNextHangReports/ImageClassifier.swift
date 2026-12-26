@@ -29,6 +29,8 @@ public nonisolated struct ImageClassifier: Sendable {
     public static let ownNamePrefixes = ["cmux", "Cmux", "GhosttyKit", "Chromium Embedded Framework", "Sparkle", "Sentry"]
     /// The characters and length a sent image name may have.
     public static let namePattern = #"^[A-Za-z0-9 ._+()\-]{1,64}$"#
+    private static let nameRegex = try? NSRegularExpression(pattern: namePattern)
+    private static let uuidRegex = try? NSRegularExpression(pattern: #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#)
     /// The largest offset a frame may name (the server's limit, 2^40).
     public static let maxOffset: UInt64 = 1 << 40
     /// The folders whose images are Apple's (minus ``notApplePathPrefixes``).
@@ -116,7 +118,7 @@ public nonisolated struct ImageClassifier: Sendable {
     /// The last path component of `path` when it may be sent, else nil.
     func sendableName(_ path: String) -> String? {
         let name = path.split(separator: "/").last.map(String.init) ?? ""
-        guard name.range(of: Self.namePattern, options: .regularExpression) != nil else { return nil }
+        guard Self.nameRegex?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil else { return nil }
         let lowered = name.lowercased()
         guard !forbiddenTerms().contains(where: { lowered.contains($0) }) else { return nil }
         return name
@@ -139,8 +141,7 @@ public nonisolated struct ImageClassifier: Sendable {
     }
 
     static func isUUID(_ value: String) -> Bool {
-        value.range(of: #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#,
-                    options: .regularExpression) != nil
+        uuidRegex?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
     }
 
     /// Whether `/System/Library/{Frameworks,PrivateFrameworks}/<name>.framework` exists on disk,

@@ -140,6 +140,7 @@ fn zrle_tiles_pick_solid_rle_or_raw() {
     assert_eq!(zrle_tiles(&vec![0u32; 70 * 70], 70, 70).len(), 4 * 4);
 }
 
+#[cfg(feature = "client")]
 #[test]
 fn zrle_tiles_round_trip_through_the_decoder() {
     use crate::framebuffer::{Framebuffer, Rect};

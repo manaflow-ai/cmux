@@ -35,6 +35,27 @@ impl<R: Read> WireReader<R> {
         Ok(buf)
     }
 
+    /// Reads exactly `len` bytes into `buf`, reusing its allocation.
+    pub(crate) fn read_into(&mut self, buf: &mut Vec<u8>, len: usize) -> Result<()> {
+        if buf.len() < len {
+            buf.resize(len, 0);
+        } else {
+            buf.truncate(len);
+        }
+        self.exact(buf)
+    }
+
+    /// Reads one wire pixel (`bpp <= 4`) onto the stack without heap allocation.
+    #[inline]
+    pub(crate) fn pixel_bytes(&mut self, bpp: usize) -> Result<[u8; 4]> {
+        let mut buf = [0u8; 4];
+        let slice = buf
+            .get_mut(..bpp)
+            .ok_or_else(|| VncError::protocol("pixel byte length out of range"))?;
+        self.exact(slice)?;
+        Ok(buf)
+    }
+
     pub fn u8(&mut self) -> Result<u8> {
         let mut b = [0; 1];
         self.exact(&mut b)?;
@@ -80,22 +101,34 @@ impl<R: Read> WireReader<R> {
         Ok(latin1(&self.bytes(len)?))
     }
 
-    /// A `u32` length and a compressed payload, bounded.
-    pub fn compressed(&mut self, what: &str) -> Result<Vec<u8>> {
+    /// A `u32` length and a compressed payload, bounded, into `buf`.
+    pub(crate) fn compressed_into(&mut self, what: &str, buf: &mut Vec<u8>) -> Result<()> {
         let len = self.u32()? as usize;
         if len > MAX_COMPRESSED_BYTES {
             return Err(VncError::protocol(format!("{what} payload of {len} bytes")));
         }
-        self.bytes(len)
+        self.read_into(buf, len)
     }
 }
 
 /// RFB text is Latin-1 (ISO 8859-1): each byte is the code point.
 pub fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
+    if bytes.is_ascii()
+        && let Ok(s) = String::from_utf8(bytes.to_vec())
+    {
+        return s;
+    }
+    let mut out = String::with_capacity(bytes.len());
+    for &b in bytes {
+        out.push(char::from(b));
+    }
+    out
 }
 
 /// Encodes text as Latin-1 for ClientCutText; characters outside it become `?`.
 pub fn to_latin1(text: &str) -> Vec<u8> {
+    if text.is_ascii() {
+        return text.as_bytes().to_vec();
+    }
     text.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
 }

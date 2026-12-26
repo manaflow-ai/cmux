@@ -128,7 +128,7 @@ impl Core {
         self.state.children.insert(session.session_id.clone(), child.clone());
         if !conversation.is_empty() {
             let key = format!("work:{}", session.session_id);
-            self.state.outbox.push(OutboxEntry {
+            self.state.outbox.push_back(OutboxEntry {
                 conversation,
                 idempotency_key: key.clone(),
                 rate_retried: false,
@@ -172,7 +172,7 @@ impl Core {
                 },
                 child: Some(session_id.to_owned()),
             };
-            self.state.outbox.push(entry);
+            self.state.outbox.push_back(entry);
         }
         self.dirty = true;
     }

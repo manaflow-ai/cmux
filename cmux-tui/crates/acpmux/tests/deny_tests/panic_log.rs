@@ -49,7 +49,7 @@ fn a_worker_thread_panic_is_logged_and_the_daemon_keeps_running() {
     assert_eq!(record["thread"], "acpmux-panic-test", "{record}");
     assert_eq!(record["test"], true, "{record}");
     assert_eq!(record["pid"].as_u64(), Some(u64::from(child.id())), "{record}");
-    assert!(record["location"].as_str().unwrap_or_default().contains("daemon.rs:"), "{record}");
+    assert!(record["location"].as_str().unwrap_or_default().contains("panic_hook.rs:"), "{record}");
 
     // The panic ended only its own thread: the daemon still runs.
     std::thread::sleep(Duration::from_millis(500));
@@ -71,16 +71,24 @@ fn a_worker_thread_panic_is_logged_and_the_daemon_keeps_running() {
 #[test]
 fn a_callers_group_writable_umask_does_not_reach_a_tests_daemon_home() {
     let exe = std::env::current_exe().unwrap();
-    let status = std::process::Command::new("/bin/sh")
+    let output = std::process::Command::new("/bin/sh")
         .args(["-c", r#"umask 002; exec "$0" "$@""#])
         .arg(&exe)
-        .args(["--exact", "a_worker_thread_panic_is_logged_and_the_daemon_keeps_running"])
+        .args([
+            "--exact",
+            "panic_log::a_worker_thread_panic_is_logged_and_the_daemon_keeps_running",
+        ])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "the daemon test failed when started with umask 002: {status}");
+    let said = String::from_utf8_lossy(&output.stdout);
+    // A name that matches no test ends without an error too.
+    assert!(
+        output.status.success() && said.contains("test result: ok. 1 passed;"),
+        "the daemon test did not pass when started with umask 002: {}\n{said}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// The daemon's exit status when a task it cannot run again panicked (`daemon::EXIT_TASK_PANIC`):

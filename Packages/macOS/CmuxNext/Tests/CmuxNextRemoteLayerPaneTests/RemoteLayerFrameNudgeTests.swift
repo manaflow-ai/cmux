@@ -1,11 +1,12 @@
 import AppKit
 @testable import CmuxNextRemoteLayerPane
+import CmuxNextTestSupport
 import CmuxRemoteLayerWire
 import QuartzCore
 import Testing
 
 /// cmux's side of `frame`: each of the helper's commits gets one of cmux's window, so the window server shows it.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.serialized, .closesItsWindows)
 struct RemoteLayerFrameNudgeTests {
     @Test func aBurstOfFramesStepsOnceThenOnceMoreAtTheNextRefresh() {
         let nudge = RemoteLayerFrameNudge(view: NSView(), isShown: { true })
@@ -180,6 +181,7 @@ struct RemoteLayerFrameNudgeTests {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         #expect(!RemoteLayerFrameNudge.isShown(view))  // in no window
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
         let host = NSView(frame: view.frame)
         window.contentView = host
         host.addSubview(view)

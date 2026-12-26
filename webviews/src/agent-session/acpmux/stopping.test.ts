@@ -402,3 +402,130 @@ test("Stop during a held session switch targets the drawn chat and leaves the ne
     expect(f.shown().stopping).toBe(true);
     expect(f.sent.at(-1)?.params.sessionId).toBe(other);
   }));
+
+test("hostEndedTurn clears stopping, stopAfterSeq, and interrupting so the next turn starts clean", () =>
+  withStoppingClient(async (f) => {
+    await f.start("turn-1");
+    await f.client.cancel();
+    expect(f.shown().stopping).toBe(true);
+    expect(f.sent).toHaveLength(1);
+
+    // Host reports the chat ready without turn_end / turn_result reaching the pane (`hostEndedTurn`).
+    f.daemon.touch(f.id, { status: "ready", turn: null });
+    await f.until(() => !f.shown().isWorking);
+    expect(f.shown().stopping).toBeUndefined();
+
+    // The next turn must not inherit stopAfterSeq (deduping cancel) or stopping.
+    await f.start("turn-2");
+    expect(f.shown().stopping).toBeUndefined();
+    await f.client.cancel();
+    expect(f.sent).toHaveLength(2);
+    expect(f.shown().stopping).toBe(true);
+
+    // Also verify hostEndedTurn clears interrupting from an optimistic interrupt.
+    await f.end("turn-2");
+    await f.start("turn-3");
+    f.control.intercept = (raw) => {
+      const request = JSON.parse(raw);
+      if (request.method !== "_acpmux/queue_edit") return false;
+      (f.socket as unknown as { deliver(message: unknown): void }).deliver({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { ok: true },
+      });
+      return true;
+    };
+    await f.client.editQueued("queued-1", { op: "interrupt" });
+    expect(f.shown().stopping).toBe(true);
+
+    f.daemon.touch(f.id, { status: "ready", turn: null });
+    await f.until(() => !f.shown().isWorking);
+    expect(f.shown().stopping).toBeUndefined();
+
+    // Next turn finishes normally: stale interrupting must NOT mark turn_result as `continued`
+    // or suppress turn_end's provisional summary.
+    await f.start("turn-4");
+    f.daemon.emit(f.id, { mux: "turn_end", msg: { turnId: "turn-4", stopReason: "end_turn" } });
+    await f.until(() => f.shown().rows.some((row) => row.id === "summary-turn-4"));
+    f.daemon.emit(f.id, { mux: "turn_result", msg: { turnId: "turn-4", status: "completed", stopReason: "end_turn" } });
+    await f.until(() => f.shown().rows.find((row) => row.id === "summary-turn-4")?.seq !== undefined);
+    expect(f.shown().rows.find((row) => row.id === "summary-turn-4")?.continued).toBeUndefined();
+  }));
+
+test("stopRefused clears interrupting so a refused interrupt does not mark the turn continued", () =>
+  withStoppingClient(async (f) => {
+    await f.start("turn-refuse-1");
+    f.control.intercept = (raw) => {
+      const request = JSON.parse(raw);
+      if (request.method !== "_acpmux/queue_edit") return false;
+      (f.socket as unknown as { deliver(message: unknown): void }).deliver({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { ok: true },
+      });
+      return true;
+    };
+    await f.client.editQueued("queued-interrupt", { op: "interrupt" });
+    expect(f.shown().stopping).toBe(true);
+
+    (f.socket as unknown as { deliver(message: unknown): void }).deliver({
+      jsonrpc: "2.0",
+      method: "_acpmux/cancel_refused",
+      params: { sessionId: f.id, turnId: "turn-refuse-1", reason: "remote.session_cancel_ownership" },
+    });
+    await f.until(() => f.shown().stopping === undefined);
+
+    // Turn completes normally after Stop refusal: must draw turn_end summary and not be `continued`.
+    f.daemon.emit(f.id, { mux: "turn_end", msg: { turnId: "turn-refuse-1", stopReason: "end_turn" } });
+    await f.until(() => f.shown().rows.some((row) => row.id === "summary-turn-refuse-1"));
+    f.daemon.emit(f.id, {
+      mux: "turn_result",
+      msg: { turnId: "turn-refuse-1", status: "completed", stopReason: "end_turn" },
+    });
+    await f.until(() => f.shown().rows.find((row) => row.id === "summary-turn-refuse-1")?.seq !== undefined);
+    expect(f.shown().rows.find((row) => row.id === "summary-turn-refuse-1")?.continued).toBeUndefined();
+  }));
+
+test("failed editQueued rolls back stoppingAfterSeq, interrupting, and stoppedTurnId without clobbering cancel", () =>
+  withStoppingClient(async (f) => {
+    await f.start("turn-eq-1");
+    let replyQueueEdit: ((payload: Record<string, unknown>) => void) | undefined;
+    f.control.intercept = (raw) => {
+      const request = JSON.parse(raw);
+      if (request.method !== "_acpmux/queue_edit") return false;
+      replyQueueEdit = (payload) =>
+        (f.socket as unknown as { deliver(message: unknown): void }).deliver({
+          jsonrpc: "2.0",
+          id: request.id,
+          ...payload,
+        });
+      return true;
+    };
+
+    // 1. Rejection rolls back stopping, interrupting, and stoppedTurnId.
+    const rejected = f.client.editQueued("q-fail", { op: "interrupt" });
+    expect(f.shown().stopping).toBe(true);
+    replyQueueEdit!({ error: { code: -32000, message: "queue edit failed" } });
+    await expect(rejected).rejects.toThrow("queue edit failed");
+    expect(f.shown().stopping).toBeUndefined();
+    expect((f.client as unknown as { stoppedTurnId?: string }).stoppedTurnId).toBeUndefined();
+
+    // 2. `{ ok: false }` also rolls back stoppedTurnId and interrupting.
+    const refused = f.client.editQueued("q-gone", { op: "interrupt" });
+    expect(f.shown().stopping).toBe(true);
+    expect((f.client as unknown as { stoppedTurnId?: string }).stoppedTurnId).toBe("turn-eq-1");
+    replyQueueEdit!({ result: { ok: false } });
+    await expect(refused).resolves.toEqual({ ok: false });
+    expect(f.shown().stopping).toBeUndefined();
+    expect((f.client as unknown as { stoppedTurnId?: string }).stoppedTurnId).toBeUndefined();
+
+    // 3. If cancel() is sent while editQueued is in flight at the same seq, editQueued failing
+    // must NOT clobber cancel()'s active Stopping state.
+    const raced = f.client.editQueued("q-race", { op: "interrupt" });
+    expect(f.shown().stopping).toBe(true);
+    await f.client.cancel();
+    expect(f.sent).toHaveLength(1);
+    replyQueueEdit!({ result: { ok: false } });
+    await expect(raced).resolves.toEqual({ ok: false });
+    expect(f.shown().stopping).toBe(true);
+  }));

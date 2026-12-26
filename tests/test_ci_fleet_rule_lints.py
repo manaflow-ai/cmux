@@ -33,6 +33,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -63,7 +64,8 @@ PKILL_LOOKUP = re.compile(r"(?<![\w-])kill\b[^\n;|&]*\$\(\s*(?:pgrep|pidof)\b"
 # `pkill [-SIG] -P PID` signals only the children of a PID the script holds: the
 # rule's own advice (HOW["pkill"]), so it is not a kill by name.
 PKILL_PARENT_ONLY = r"(?!(?:\s+-(?:[A-Z]+|\d+))*\s+-P\b)"
-PKILL = re.compile(r"(?<![\w-])(?:pkill(?![\w-])" + PKILL_PARENT_ONLY + r"|killall(?![\w-]))|" + PKILL_LOOKUP.pattern)
+_PKILL_DIRECT = re.compile(r"(?<![\w-])(?:pkill(?![\w-])" + PKILL_PARENT_ONLY + r"|killall(?![\w-]))")
+PKILL = re.compile(_PKILL_DIRECT.pattern + r"|" + PKILL_LOOKUP.pattern)
 # big-red, big_red, BIG_RED, bigred, Big Red; not prose like "a big red build".
 BIG_RED = re.compile(r"(?<![A-Za-z0-9])(?:(?i:big[-_]?red)|Big Red|BIG RED)(?![A-Za-z0-9])")
 
@@ -75,25 +77,149 @@ def tracked_files() -> list[str]:
 
 # Every rule needs one of these words in the file, so fixed-string git greps narrow the tracked files to the
 # few that can match before any regex runs (a regex grep over this repository takes seconds, a full read minutes).
-CANDIDATE_WORDS = ("pkill", "killall", "pgrep", "pidof", "ps -a", "ps -A", "ps -e", "ps aux", "find-generic-password", "SecItemCopyMatching", "keyring",
+KEYCHAIN_CANDIDATE_WORDS = (
+    "find-generic-password",
+    "SecItemCopyMatching",
+    "keyring.get_password",
+    "get_generic_password",
+    KEYCHAIN_SERVICE,
+)
+PKILL_CANDIDATE_WORDS = ("pkill", "killall", "pgrep", "pidof", "ps -a", "ps -A", "ps -e", "ps aux")
+CANDIDATE_WORDS = (*PKILL_CANDIDATE_WORDS, "find-generic-password", "SecItemCopyMatching", "keyring",
                    "get_generic_password", "manaflow-fleet-sudo")
 CANDIDATE_WORDS_ANY_CASE = ("big-red", "big_red", "bigred", "big red")
 
 
 @functools.lru_cache(maxsize=1)
+def _real_rg() -> str | None:
+    """Return path to a working ripgrep binary (skipping non-ripgrep shims), or None."""
+    rg = shutil.which("rg")
+    if not rg:
+        return None
+    try:
+        p = subprocess.run([rg, "--version"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return rg if p.returncode == 0 and "ripgrep" in p.stdout.lower() else None
+
+
+def _run_parallel_greps(specs: list[tuple[str, list[str]]]) -> dict[str, set[str]]:
+    procs = [(key, subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)) for key, argv in specs]
+    results: dict[str, set[str]] = {key: set() for key, _ in specs}
+    for key, proc in procs:
+        out, err = proc.communicate()
+        if proc.returncode not in (0, 1):
+            raise RuntimeError(err.decode(errors="replace"))
+        for rel in out.decode().split("\0"):
+            if rel:
+                if rel.startswith("./"):
+                    rel = rel[2:]
+                results[key].add(rel)
+    return results
+
+
+@functools.lru_cache(maxsize=1)
+def rule_candidates() -> dict[str, tuple[str, ...]]:
+    """Per-rule candidate files, narrowed by parallel fixed-string scans.
+
+    Uses ripgrep when installed (falling back to multi-threaded parallel git grep), skips prose extensions for
+    the case-insensitive non-prose rule, and runs --cached git greps only when left_out() is non-empty (sparse
+    checkouts). On a full CI checkout, left_out() is empty so the redundant --cached blob scans are skipped.
+    """
+    sparse = left_out()
+    prose_git_excludes = ["--", ".", *(f":!*{suffix}" for suffix in PROSE_SUFFIXES)]
+    threads = str(min(16, max(4, os.cpu_count() or 8)))
+    any_case_rule = CANDIDATE_WORDS_ANY_CASE[0]
+    rule_word_specs = (
+        ("keychain", KEYCHAIN_CANDIDATE_WORDS, False, False),
+        ("pkill", PKILL_CANDIDATE_WORDS, False, False),
+        (any_case_rule, CANDIDATE_WORDS_ANY_CASE, True, True),
+    )
+
+    found: dict[str, set[str]] = {"keychain": set(), "pkill": set(), any_case_rule: set()}
+    rg = _real_rg()
+    if rg:
+        # Read tracked regular paths and gitlink/submodule roots (mode 160000) in one ls-files call so rg never
+        # recurses into submodules (matching git grep) and untracked/gitlink paths are never returned.
+        stage_proc = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "-z"], capture_output=True)
+        if stage_proc.returncode != 0:
+            raise RuntimeError(stage_proc.stderr.decode(errors="replace"))
+        tracked_set: set[str] = set()
+        submodules: list[str] = []
+        for entry in stage_proc.stdout.decode().split("\0"):
+            if not entry:
+                continue
+            meta, sep, rel = entry.partition("\t")
+            if not sep or not rel:
+                continue
+            if meta.startswith("160000 "):
+                submodules.append(rel)
+            elif meta.startswith("100"):
+                tracked_set.add(rel)
+        rg_specs: list[tuple[str, list[str]]] = []
+        for name, words, ignore_case, skip_prose in rule_word_specs:
+            argv = [rg, "--files-with-matches", "-0", "-F", "--no-ignore", "--hidden", "--glob", "!.git"]
+            for sub in submodules:
+                argv += ["--glob", f"!{sub}", "--glob", f"!{sub}/**"]
+            if ignore_case:
+                argv.append("-i")
+            if skip_prose:
+                for suffix in PROSE_SUFFIXES:
+                    argv += ["--glob", f"!*{suffix}"]
+            for word in words:
+                argv += ["-e", word]
+            argv.append(".")
+            rg_specs.append((name, argv))
+        rg_procs = [(name, subprocess.Popen(argv, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                    for name, argv in rg_specs]
+        for name, proc in rg_procs:
+            out, err = proc.communicate()
+            if proc.returncode not in (0, 1):
+                raise RuntimeError(err.decode(errors="replace"))
+            for rel in out.decode().split("\0"):
+                if rel:
+                    if rel.startswith("./"):
+                        rel = rel[2:]
+                    if rel in tracked_set:
+                        found[name].add(rel)
+    else:
+        wt_specs: list[tuple[str, list[str]]] = []
+        for name, words, ignore_case, skip_prose in rule_word_specs:
+            argv = ["git", "-C", str(ROOT), "grep", f"--threads={threads}", "-I", "-l", "-z", "-F"]
+            if ignore_case:
+                argv.append("-i")
+            for word in words:
+                argv += ["-e", word]
+            if skip_prose:
+                argv += prose_git_excludes
+            wt_specs.append((name, argv))
+        for name, rels in _run_parallel_greps(wt_specs).items():
+            found[name].update(rels)
+
+    # --cached only when sparse checkout leaves tracked files out of the worktree (#60339).
+    if sparse:
+        cached_specs: list[tuple[str, list[str]]] = []
+        for name, words, ignore_case, skip_prose in rule_word_specs:
+            argv = ["git", "-C", str(ROOT), "grep", f"--threads={threads}", "-I", "-l", "-z", "--cached", "-F"]
+            if ignore_case:
+                argv.append("-i")
+            for word in words:
+                argv += ["-e", word]
+            if skip_prose:
+                argv += prose_git_excludes
+            cached_specs.append((name, argv))
+        for name, rels in _run_parallel_greps(cached_specs).items():
+            found[name].update(rels)
+
+    return {name: tuple(sorted(rels)) for name, rels in found.items()}
+
+
+@functools.lru_cache(maxsize=1)
 def candidate_files() -> tuple[str, ...]:
-    found: set[str] = set()
-    # --cached too: a sparse checkout's left-out files are tracked, and CI's full checkout scans them (read_text).
-    for flags, words in ((["-F"], CANDIDATE_WORDS), (["-F", "-i"], CANDIDATE_WORDS_ANY_CASE),
-                         (["--cached", "-F"], CANDIDATE_WORDS), (["--cached", "-F", "-i"], CANDIDATE_WORDS_ANY_CASE)):
-        argv = ["git", "-C", str(ROOT), "grep", "-I", "-l", "-z", *flags]
-        for word in words:
-            argv += ["-e", word]
-        p = subprocess.run(argv, capture_output=True)
-        if p.returncode not in (0, 1):
-            raise RuntimeError(p.stderr.decode(errors="replace"))
-        found.update(rel for rel in p.stdout.decode().split("\0") if rel)
-    return tuple(sorted(found))
+    union: set[str] = set()
+    for rels in rule_candidates().values():
+        union.update(rels)
+    return tuple(sorted(union))
 
 
 @functools.cache
@@ -207,47 +333,112 @@ LOOKUP_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\(?[\"']?(?:\$\(|`)" + _LO
 FOR_OVER = re.compile(r"\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+[^;]*?\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 
 
+_LINE_CONT = re.compile(r"(\\|\|)[ \t]*\n\s*")
+# Literal-anchored patterns (no leading lookbehind) so Python's C FASTSEARCH skips non-matching multi-MB files in ms.
+_PGREP_LIT = re.compile(r"pgrep")
+_PIDOF_LIT = re.compile(r"pidof")
+_PS_RAW_LIT = re.compile(r"ps(?:\s+(?:-[A-Za-z]*[Aae][A-Za-z]*\b|aux\b)|[ \t]*\\[ \t]*\n)")
+_PS_NORM_LIT = re.compile(r"ps\s+(?:-[A-Za-z]*[Aae][A-Za-z]*\b|aux\b)")
+_PIPED_WHILE = re.compile(r"\|\s*while\b(.*)")
+_DONE_WORD = re.compile(r"\bdone\b")
+_WHILE_WORD = re.compile(r"\bwhile\b")
+
+
+def _has_bounded_token(text: str, pat: re.Pattern[str]) -> bool:
+    n = len(text)
+    for m in pat.finditer(text):
+        s, e = m.start(), m.end()
+        if (s == 0 or not (text[s - 1].isalnum() or text[s - 1] in "_-")) and (
+            e == n or not (text[e].isalnum() or text[e] in "_-")
+        ):
+            return True
+    return False
+
+
+def _has_lookup_token(text: str, ps_pat: re.Pattern[str]) -> bool:
+    return (
+        ("pgrep" in text and _has_bounded_token(text, _PGREP_LIT))
+        or ("pidof" in text and _has_bounded_token(text, _PIDOF_LIT))
+        or ("ps" in text and _has_bounded_token(text, ps_pat))
+    )
+
+
 def pkill_lines(text: str) -> int:
     """pkill/killall occurrences, plus each kill fed by a name lookup: a line with both pgrep/pidof and kill,
     a pgrep/pidof piped into a loop, and a kill of a variable a pgrep/pidof filled."""
+    # Every counted match (pkill, killall, or kill fed by pgrep/pidof/ps) contains the literal substring "kill".
+    # Line continuation replaces with " " or "| " so it can never synthesize "kill" across a newline.
+    if "kill" not in text:
+        return 0
+    has_direct = "pkill" in text or "killall" in text
+    has_lookup = _has_lookup_token(text, _PS_RAW_LIT)
+    if not has_direct and not has_lookup:
+        return 0
     # A pipeline continued after a trailing | or a backslash is one logical line.
-    text = re.sub(r"(\\|\|)[ \t]*\n\s*", lambda m: " " if m.group(1) == "\\" else "| ", text)
-    n = len(PKILL.findall(text))
+    if "\n" in text and ("\\" in text or "|" in text):
+        text = _LINE_CONT.sub(lambda m: " " if m.group(1) == "\\" else "| ", text)
+    if not has_lookup or not _has_lookup_token(text, _PS_NORM_LIT):
+        return len(_PKILL_DIRECT.findall(text)) if has_direct else 0
+    n = len(_PKILL_DIRECT.findall(text)) if has_direct else 0
     lookup_vars: set[str] = set()
+    lookup_var_re: re.Pattern[str] | None = None
     piped = False  # inside `pgrep ... | while read` until its `done`
-    for line in text.splitlines():
-        lookup_vars.update(LOOKUP_ASSIGN.findall(line))
-        lookup_vars.update(LOOKUP_FOR.findall(line))
-        lookup_vars.update(v for v, src in FOR_OVER.findall(line) if src in lookup_vars)
-        kills = len(KILL_WORD.findall(line))
-        if LOOKUP.search(line):
+    lines = text.splitlines()
+    for line in lines:
+        if "kill" in line and ("pgrep" in line or "pidof" in line):
+            n += len(PKILL_LOOKUP.findall(line))
+        has_lookup_word = "pgrep" in line or "pidof" in line or "ps" in line
+        if has_lookup_word:
+            if "=" in line:
+                added = LOOKUP_ASSIGN.findall(line)
+                if added:
+                    lookup_vars.update(added)
+                    lookup_var_re = None
+            if "for" in line:
+                added = LOOKUP_FOR.findall(line)
+                if added:
+                    lookup_vars.update(added)
+                    lookup_var_re = None
+        if lookup_vars and "for" in line and "$" in line:
+            added = [v for v, src in FOR_OVER.findall(line) if src in lookup_vars]
+            if added:
+                lookup_vars.update(added)
+                lookup_var_re = None
+        kills = len(KILL_WORD.findall(line)) if "kill" in line else 0
+        if has_lookup_word and LOOKUP.search(line):
             # A loop that opens and closes on this line ends here.
-            opened = re.search(r"\|\s*while\b(.*)", line)
-            if opened and not re.search(r"\bdone\b", opened.group(1)):
+            opened = _PIPED_WHILE.search(line)
+            if opened and not _DONE_WORD.search(opened.group(1)):
                 piped = True
             # Every kill on a lookup line counts once: the ones PKILL_LOOKUP already counted are not added again.
-            n += max(0, kills - len(PKILL_LOOKUP.findall(line)))
+            n += max(0, kills - (len(PKILL_LOOKUP.findall(line)) if kills else 0))
             continue
         if piped:
             n += kills
-            if re.search(r"\bdone\b", line):
+            if "done" in line and _DONE_WORD.search(line):
                 piped = False
             continue
-        if kills and any(re.search(r"\$\{?" + v + r"\b", line) for v in lookup_vars):
-            n += kills
+        if kills and lookup_vars and "$" in line:
+            if lookup_var_re is None:
+                lookup_var_re = re.compile(r"\$\{?(?:" + "|".join(sorted(lookup_vars)) + r")\b")
+            if lookup_var_re.search(line):
+                n += kills
     # while ...; do kill ...; done < <(pgrep ...): the lookup comes after the body.
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if LOOKUP_DONE.search(line):
-            j = i
-            while j > 0 and not re.search(r"\bwhile\b", lines[j]):
-                j -= 1
-            # The lookup line itself was counted above.
-            n += sum(len(KILL_WORD.findall(l)) for l in lines[j:i + 1] if not LOOKUP.search(l))
+    if "done" in text and "<(" in text:
+        for i, line in enumerate(lines):
+            if "done" in line and "<(" in line and LOOKUP_DONE.search(line):
+                j = i
+                while j > 0 and not _WHILE_WORD.search(lines[j]):
+                    j -= 1
+                # The lookup line itself was counted above.
+                n += sum(len(KILL_WORD.findall(l)) for l in lines[j:i + 1] if "kill" in l and not LOOKUP.search(l))
     return n
 
 
 def big_red_lines(text: str) -> int:
+    low = text.lower()
+    if not any(w in low for w in CANDIDATE_WORDS_ANY_CASE):
+        return 0
     return len(BIG_RED.findall(text))
 
 
@@ -268,17 +459,20 @@ HOW = {
 
 def scan() -> dict[str, dict[str, int]]:
     found: dict[str, dict[str, int]] = {rule: {} for rule in RULES}
-    for rel in candidate_files():
-        if rel in SELF:
-            continue
-        text = read_text(rel)
-        if text is None:
-            continue
-        for rule, (count, applies) in RULES.items():
-            if applies(rel):
-                n = count(text)
-                if n:
-                    found[rule][rel] = n
+    by_rule = rule_candidates()
+    cache: dict[str, str | None] = {}
+    for rule, (count, applies) in RULES.items():
+        for rel in by_rule.get(rule, ()):
+            if rel in SELF or not applies(rel):
+                continue
+            if rel not in cache:
+                cache[rel] = read_text(rel)
+            text = cache[rel]
+            if text is None:
+                continue
+            n = count(text)
+            if n:
+                found[rule][rel] = n
     return found
 
 
@@ -375,7 +569,7 @@ class FleetRuleLints(unittest.TestCase):
 
     def test_fleet_sudo_item_read_only_by_the_sanctioned_readers(self):
         bad = []
-        for rel in candidate_files():
+        for rel in rule_candidates()["keychain"]:
             if rel in SELF or rel in FLEET_SUDO_READERS:
                 continue
             text = read_text(rel)
@@ -480,6 +674,67 @@ class Patterns(unittest.TestCase):
         self.assertEqual(pkill_lines('pgrep worker | while read p; do echo "$p"; done\nkill "$owned_pid"'), 0)
         self.assertEqual(pkill_lines('pgrep worker | while read p; do kill "$p"; done\nkill "$owned_pid"'), 1)
 
+
+        # Fast-path verification on large non-matching payloads and edge cases.
+        blob = ("column_a\tcolumn_b\tvalue_12345\n" * 50000)
+        self.assertEqual(pkill_lines(blob), 0)
+        self.assertEqual(RULES[CANDIDATE_WORDS_ANY_CASE[0]][0](blob), 0)
+        self.assertEqual(pkill_lines("skill\n" * 1000 + "pkill -f foo\n"), 1)
+        self.assertEqual(pkill_lines("skill\n" * 1000), 0)
+        self.assertEqual(pkill_lines("pgrep -f foo\nps aux\n"), 0)
+        # Verify sparse-vs-full --cached gating and rg submodule exclusion.
+        from unittest import mock
+
+        seen_argvs: list[list[str]] = []
+
+        class FakeProc:
+            def __init__(self, argv, out: bytes = b""):
+                seen_argvs.append(argv)
+                self.returncode = 0
+                self._out = out
+
+            def communicate(self):
+                return self._out, b""
+
+        rule_candidates.cache_clear()
+        try:
+            with mock.patch(__name__ + "._real_rg", return_value=None), \
+                    mock.patch(__name__ + ".left_out", return_value=frozenset()), \
+                    mock.patch("subprocess.Popen", side_effect=lambda argv, **kw: FakeProc(argv)):
+                rule_candidates()
+            self.assertEqual(len(seen_argvs), 3)
+            self.assertFalse(any("--cached" in argv for argv in seen_argvs), seen_argvs)
+
+            seen_argvs.clear()
+            rule_candidates.cache_clear()
+            with mock.patch(__name__ + "._real_rg", return_value=None), \
+                    mock.patch(__name__ + ".left_out", return_value=frozenset({"sparse/file.sh"})), \
+                    mock.patch("subprocess.Popen", side_effect=lambda argv, **kw: FakeProc(argv)):
+                rule_candidates()
+            self.assertEqual(len(seen_argvs), 6)
+            self.assertEqual(sum("--cached" in argv for argv in seen_argvs), 3, seen_argvs)
+
+            # Verify rg excludes gitlink/submodule roots (mode 160000) and filters to tracked regular files.
+            seen_argvs.clear()
+            rule_candidates.cache_clear()
+            fake_stage = subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=b"100644 deadbeef 0\tscripts/ok.sh\x00160000 cafebabe 0\tsubmod\x00",
+                stderr=b"",
+            )
+            rg_out = b"scripts/ok.sh\0submod/inner.sh\0untracked.sh\0"
+            with mock.patch(__name__ + "._real_rg", return_value="/usr/bin/rg"), \
+                    mock.patch(__name__ + ".left_out", return_value=frozenset()), \
+                    mock.patch("subprocess.run", return_value=fake_stage), \
+                    mock.patch("subprocess.Popen", side_effect=lambda argv, **kw: FakeProc(argv, rg_out)):
+                got = rule_candidates()
+            self.assertEqual(len(seen_argvs), 3)
+            self.assertTrue(all("!submod/**" in argv for argv in seen_argvs), seen_argvs)
+            for rels in got.values():
+                self.assertEqual(rels, ("scripts/ok.sh",))
+        finally:
+            rule_candidates.cache_clear()
 
 if __name__ == "__main__":
     unittest.main()

@@ -243,7 +243,15 @@ checkout_commit() {
 install_app() {
   local res="$1/Contents/Resources" commit="${2:-}"
   [[ -n "$commit" || -f "$1/Contents/Info.plist" ]] || commit=unknown
-  [[ -n "$commit" ]] || commit="$(/usr/libexec/PlistBuddy -c "Print CMUXCommit" "$1/Contents/Info.plist" 2>/dev/null || echo unknown)"
+  [[ -n "$commit" ]] || commit="$(python3 -I -c '
+import plistlib, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        val = plistlib.load(f).get("CMUXCommit")
+    print(val if val else "unknown")
+except Exception:
+    print("unknown")
+' "$1/Contents/Info.plist" 2>/dev/null || echo unknown)"
   install_dirs "$res/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane" \
     "$res/CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages" "$res/markdown-viewer/webviews-app" "$commit"
 }
@@ -489,13 +497,26 @@ server_apps() {
   elif [[ -n "${CMUX_BUNDLE_ID:-}" ]]; then
     ids=("$CMUX_BUNDLE_ID")
   else
+    local apps=()
     while IFS= read -r app; do
-      [[ -f "$app/Contents/Info.plist" ]] || continue
-      id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)"
-      [[ -n "$id" ]] && ids+=("$id")
+      [[ -f "$app/Contents/Info.plist" ]] && apps+=("$app/Contents/Info.plist")
     done < <(target_apps)
+    python3 -I -c '
+import json, plistlib, sys
+out = []
+for p in sys.argv[1:]:
+    try:
+        with open(p, "rb") as f:
+            bid = plistlib.load(f).get("CFBundleIdentifier")
+        if isinstance(bid, str) and bid.strip():
+            out.append(bid.strip())
+    except Exception:
+        pass
+print(json.dumps(out))
+' ${apps[@]+"${apps[@]}"}
+    return 0
   fi
-  python3 -c 'import json,sys; print(json.dumps([i.strip() for i in sys.argv[1:] if i.strip()]))' ${ids[@]+"${ids[@]}"}
+  python3 -I -c 'import json,sys; print(json.dumps([i.strip() for i in sys.argv[1:] if i.strip()]))' ${ids[@]+"${ids[@]}"}
 }
 
 # The first lines of `status`: what the app loads its web UI from right now, and why, in the order
@@ -829,7 +850,7 @@ PY
     # The dev server runs the head's own code (its Vite config and dev-server plugins) on this Mac.
     # A branch of the repo needs push access; a fork's head is anyone's code, so it needs --fork
     # after reading it.
-    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk '{print $1}' | grep -qx "$head"; then
+    if [[ -z "$fork" ]] && ! git -C "$repo" ls-remote --heads "$remote" | awk -v head="$head" '$1 == head { n++ } END { exit !n }'; then
       echo "#$pr's head $head is not on a branch of $remote (a fork?): its dev server would run its code here." >&2
       echo "Read its webviews/ changes, then run \`web-overlay.sh follow $pr --fork\`." >&2
       exit 1

@@ -141,7 +141,7 @@ final class AppsProviderChannel {
             return true
         case "apps-provider-cancel":
             if let id = AppJSON(payload)["request_id"]?.numberValue.flatMap({ UInt64(exactly: $0) }) {
-                running.removeValue(forKey: id)?.task.cancel()
+                if running[id] != nil { running.removeValue(forKey: id)?.task.cancel() }
             }
             return true
         default:
@@ -219,7 +219,7 @@ final class AppsProviderChannel {
         let task = Task { [weak self, link] in
             let (ok, body) = await call.answer(with: capabilities)
             guard !Task.isCancelled else { return }
-            self?.running[call.requestID] = nil
+            if let self, self.running[call.requestID] != nil { self.running[call.requestID] = nil }
             await link.answer(connection, call.requestID, ok, body)
         }
         running[call.requestID] = Running(task: task, connection: connection)

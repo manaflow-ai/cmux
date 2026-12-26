@@ -9,6 +9,7 @@
 // key press, since a key can turn a pointer-placed focus visible. It calls `onChange` only when the
 // answer changes: a keystroke writes nothing.
 
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { FOCUS_MODALITY_ATTRIBUTE, focusRingShown } from "../../ui/focusModality";
 
 /// Whether a descendant of `scope` (not `scope` itself, as `:has()` reads) is focused and matches
@@ -45,11 +46,9 @@ export function watchFocusVisible(scope: HTMLElement, onChange: (focused: boolea
   view?.addEventListener("blur", check);
   // A click or pointer move takes the ring away without moving focus (focusModality): read again
   // when the page's modality changes, as the CSS gate does.
-  const Observer = view?.MutationObserver;
-  const modality = Observer ? new Observer(check) : undefined;
-  modality?.observe(scope.ownerDocument.documentElement, { attributeFilter: [FOCUS_MODALITY_ATTRIBUTE] });
+  const stopModality = observeRootAttributes(scope.ownerDocument, [FOCUS_MODALITY_ATTRIBUTE], check);
   return () => {
-    modality?.disconnect();
+    stopModality();
     scope.removeEventListener("focusin", check);
     scope.removeEventListener("focusout", checkAfterMove);
     scope.removeEventListener("keydown", check, true);

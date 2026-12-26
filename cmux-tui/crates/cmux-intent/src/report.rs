@@ -1,7 +1,7 @@
 //! What the layer says on stderr and appends to `~/.local/state/intent/log.jsonl`, in the Python
 //! layer's words and fields.
 
-use crate::close::shell_join;
+use crate::close::push_quoted;
 use crate::repair::{Kind, Repair};
 use serde_json::json;
 use std::io::Write;
@@ -11,9 +11,14 @@ const LOG_MAX: u64 = 20 << 20;
 
 /// `prog` and `argv` as one runnable command line.
 pub fn show_words(prog: &str, argv: &[String]) -> String {
-    let mut all = vec![prog.to_owned()];
-    all.extend(argv.iter().cloned());
-    shell_join(&all)
+    let cap: usize = prog.len() + argv.iter().map(|w| w.len() + 1).sum::<usize>();
+    let mut out = String::with_capacity(cap);
+    push_quoted(&mut out, prog);
+    for w in argv {
+        out.push(' ');
+        push_quoted(&mut out, w);
+    }
+    out
 }
 
 /// The one line (Ran), the exact-form refusal (Exact) or the candidates as runnable commands

@@ -116,7 +116,7 @@ public final class MacScreenStore {
             loadTask = Task { [weak self] in
                 let stored = await Task.detached { () -> File? in
                     guard let data = try? Data(contentsOf: file) else { return nil }
-                    return try? JSONDecoder().decode(File.self, from: data)
+                    return try? JSONCoders.decode(File.self, from: data)
                 }.value
                 guard let self else { return }
                 if let stored {
@@ -194,7 +194,7 @@ public final class MacScreenStore {
         let contents = File(hubDeviceName: hubDeviceName, deviceNames: deviceNames, hasSharedBefore: hasSharedBefore,
                             hasViewedBefore: hasViewedBefore, sharingTurnedOff: sharingTurnedOff,
                             linkPairingsRemoved: linkPairingsRemoved)
-        guard let data = try? JSONEncoder().encode(contents) else { return }
+        guard let data = try? JSONCoders.encode(contents) else { return }
         let file = file, previous = saveTask
         saveTask = Task.detached {
             await previous?.value

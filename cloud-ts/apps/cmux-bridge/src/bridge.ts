@@ -204,6 +204,25 @@ type Turn = {
   resolve: (r: Json) => void;
   reject: (e: Error) => void;
   cancelled: boolean;
+  /** Cloud has the prompt: what its log says from here on is this turn's. */
+  sent?: boolean;
+  /**
+   * The prompt's id in the thread's log: until it is known, no turn that runs is this one's. A start's is the first
+   * prompt of its log. Any other's is Cloud's answer to it, and nothing else: another client can write in the chat
+   * at the same moment, and its prompt can be logged first.
+   */
+  promptId?: string;
+  /** A prompt for a chat that runs, and Cloud has not answered it yet. */
+  asking: boolean;
+  /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
+  logged: Set<string>;
+  ends: Map<string, string>;
+  /** An end with neither a prompt nor a start before it in what the log showed. */
+  loose?: string;
+  /** A steer took over: the prompt ends with the steer's turn. */
+  steered?: boolean;
+  /** The machine went idle after the last turn ended: nothing follows it. */
+  idle?: boolean;
   failed?: string;
   timer?: ReturnType<typeof setTimeout>;
   /** The stop of the last machine turn that ended under this prompt. */
@@ -228,6 +247,8 @@ type Session = SessionRecord & {
   tools: Set<string>;
   /** Prompts sent as a steer that have not started a turn of their own. */
   steers: Set<string>;
+  /** The machine turn under way: the id of its prompt, "" for one that names none. None is known: undefined. */
+  running?: string;
   configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
@@ -1021,7 +1042,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -1040,13 +1061,14 @@ export class Bridge {
       return new Promise<Json>((resolve, reject) => turn.riders.push({ resolve, reject }));
     }
     const done = new Promise<Json>((resolve, reject) => {
-      s.turn = { resolve, reject, cancelled: false, riders: [] };
+      s.turn = { resolve, reject, cancelled: false, asking: true, logged: new Set(), ends: new Map(), riders: [] };
     });
     const turn = s.turn!;
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
       await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
+      turn.asking = Boolean(s.threadId);
       if (!s.threadId) {
         // The start's reads run side by side: the plan's answer, this computer's GitHub login, the folder and
         // the model login. A start the plan refuses still sends nothing and makes no thread: the folder it read
@@ -1134,6 +1156,7 @@ export class Bridge {
         this.logins.started(s.id, thread.id);
         void folder?.send();
         this.extras.started(thread, extra, s.repo);
+        turn.sent = true;
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
@@ -1153,7 +1176,11 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
-        await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        turn.asking = false;
+        if (!turn.steered) turn.promptId = promptId;
+        turn.sent = true;
+        if (s.turn === turn) this.settle(s);
       }
     } catch (e) {
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
@@ -1222,6 +1249,63 @@ export class Bridge {
     if (s.threadId) void this.client.cancel(s.threadId).catch(() => {});
     // A machine that never answers the cancel must not keep the chat "working" for good.
     turn.timer = setTimeout(() => this.endTurn(s, "cancelled"), this.o.cancelGraceMs ?? 5000);
+  }
+
+  /** Whose turn the log's prompts, starts and ends are, also where they come as history. */
+  private follow(s: Session, ev: Extract<ChatEvent, { t: "user" | "turn_start" | "turn_end" }>, live: boolean) {
+    const turn = s.turn;
+    if (ev.t === "user") {
+      if (!turn || !ev.id) return;
+      if (ev.steer) {
+        if (live) s.steers.add(ev.id);
+        return;
+      }
+      turn.logged.add(ev.id);
+      if (!turn.asking) turn.promptId ??= ev.id;
+      return;
+    }
+    if (ev.t === "turn_start") {
+      s.running = ev.id ?? "";
+      if (!turn) return;
+      turn.idle = false;
+      turn.loose = undefined;
+      // A steer the harness could not take into the turn now runs as the next one.
+      if (ev.id && s.steers.delete(ev.id)) {
+        turn.promptId = ev.id;
+        turn.steered = true;
+      }
+      return;
+    }
+    const ended = s.running;
+    s.running = undefined;
+    // An end in the history that names no prompt may be any turn's.
+    if (!turn || (!live && !ended)) return;
+    if (live && turn.cancelled) return this.endTurn(s, ev.stop);
+    turn.idle = false;
+    if (ended) turn.ends.set(ended, ev.stop);
+    else if (ended === undefined && !turn.logged.size) turn.loose = ev.stop;
+    // A machine that names no prompt: the end is this one's once the log has it.
+    else for (const id of turn.logged) turn.ends.set(id, ev.stop);
+    this.settle(s);
+  }
+
+  /**
+   * Ends the prompt if its own turn has ended. The turn before (one made by a move, or by another client) can end
+   * after cmux sent this prompt: taken for the prompt's own end, the chat read as done, with no reply, while its
+   * agent worked on. So nothing is decided before Cloud has said which prompt is this one.
+   */
+  private settle(s: Session) {
+    const turn = s.turn;
+    if (!turn || turn.asking) return;
+    // Where the log never showed the prompt, an end that says nothing of its own is taken once nothing runs any more.
+    const missed = turn.idle && !(turn.promptId && turn.logged.has(turn.promptId)) ? turn.loose : undefined;
+    const stop = (turn.promptId ? turn.ends.get(turn.promptId) : undefined) ?? missed;
+    if (stop === undefined) return;
+    turn.stop = stop;
+    // The machine interrupted the turn for a steer: the chat's prompt goes on with the
+    // steered one. Its `status: idle` ends the prompt if nothing follows after all.
+    if (stop === "cancelled" && !turn.cancelled && s.steers.size && !turn.idle) return;
+    this.endTurn(s, stop);
   }
 
   private endTurn(s: Session, stop: string) {
@@ -1381,10 +1465,16 @@ export class Bridge {
         s.thread = m.thread;
         const loading = s.loading;
         s.loading = undefined;
+        // A turn that failed before this subscription began (a start refused as soon as its machine was up), or while
+        // the connection was down, is told only here: the thread already says `error`, so no `thread` message follows,
+        // and the chat looked at work for good. An error already shown is an earlier turn's: a chat that failed once can
+        // be asked again, and its thread says `error` until Cloud has the new prompt.
+        const failed = m.thread.status === "error" && (loading ? s.turn?.sent : m.events.some((e) => e.ev.t === "error" && e.seq > s.lastSeq));
         // A load replays the log as history; any other snapshot (the first subscribe of a new
         // thread, a reconnect) only carries events that may not have been sent on yet.
         for (const e of m.events) this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
         loading?.resolve();
+        if (failed && s.turn) this.endTurn(s, "error");
         return;
       }
       case "event": {
@@ -1435,8 +1525,10 @@ export class Bridge {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
     const ev = e.ev;
+    if (ev.t === "user") this.follow(s, ev, how === "live");
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
+      else if (ev.t === "turn_start" || ev.t === "turn_end") this.follow(s, ev, false);
       return;
     }
     const live = how === "live";
@@ -1450,7 +1542,6 @@ export class Bridge {
     }
     switch (ev.t) {
       case "user":
-        if (ev.steer && ev.id && live && s.turn) s.steers.add(ev.id);
         // cmux drew the prompt it sent; only a replayed log needs it said again.
         // Words that came with no prompt of cmux's running (a turn made on this computer and
         // carried up by a second move, another client's prompt) were not drawn here either.
@@ -1584,16 +1675,8 @@ export class Bridge {
         }
         return;
       case "turn_start":
-        // A steer the harness could not take into the turn now runs as the next one.
-        if (ev.id) s.steers.delete(ev.id);
-        return;
       case "turn_end":
-        if (!live || !s.turn) return;
-        s.turn.stop = ev.stop;
-        // The machine interrupted the turn for a steer: the chat's prompt goes on with the
-        // steered one. Its `status: idle` ends the prompt if nothing follows after all.
-        if (ev.stop === "cancelled" && !s.turn.cancelled && s.steers.size) return;
-        return this.endTurn(s, ev.stop);
+        return this.follow(s, ev, live);
       case "status":
         // The stage of a start (machine, clone, harness), for the start card.
         if (ev.status === "starting" && ev.detail) s.stage = ev.detail;
@@ -1602,7 +1685,11 @@ export class Bridge {
           if (s.thread) s.thread = { ...s.thread, status: ev.status };
           this.announce(s);
         }
-        if (live && ev.status === "idle" && s.turn?.stop !== undefined) this.endTurn(s, s.turn.stop);
+        if (live && ev.status === "idle" && s.turn) {
+          s.turn.idle = true;
+          if (s.turn.stop !== undefined) this.endTurn(s, s.turn.stop);
+          else this.settle(s);
+        }
         return;
       // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
       // answered (cmux knows its own answer), `resumed` the agent coming back by itself.

@@ -89,3 +89,44 @@ fn on_keeps_the_per_call_counts_beside_the_turn_ones() {
     assert_eq!(msg["harnessMagic"][FEATURE]["observed"], 1);
     forget(id);
 }
+
+#[test]
+fn forget_session_caches_clears_per_session_static_maps() {
+    let sid = "forget-session-caches-test-session";
+    // Populate cache_alarm::LAST
+    let mut msg = json!({"cacheReadTokens": 1000, "cacheWriteTokens": 100, "inputTokens": 50});
+    observe(sid, &mut msg, 1_000, true);
+    assert!(LAST.lock().unwrap_or_else(|e| e.into_inner()).contains_key(sid));
+
+    // Populate sidecars_turn::STATES
+    super::super::sidecars_turn::note_tool(
+        sid,
+        &json!({"sessionUpdate": "tool_call", "toolCallId": "tc-1"}),
+    );
+
+    // Populate turn_frames::shape::LAST
+    super::super::turn_frames::shape::kept(
+        sid,
+        "turn-1",
+        Some(super::super::turn_frames::shape::Shape {
+            hash: 12345,
+            lines: vec!["h1 Hello".into()],
+        }),
+    );
+
+    // Call central cleanup helper used on close & eviction
+    super::super::evict::forget_session_caches(sid);
+
+    assert!(
+        !LAST.lock().unwrap_or_else(|e| e.into_inner()).contains_key(sid),
+        "cache_alarm::LAST must drop entry on forget_session_caches"
+    );
+    // Re-observing after forget must treat the session as fresh (Quiet, no collapse against stale turn).
+    let mut next = json!({"cacheReadTokens": 10, "cacheWriteTokens": 900, "inputTokens": 90});
+    observe(sid, &mut next, 2_000, true);
+    assert!(
+        next.pointer("/harnessMagic/cacheAlarm/collapses").is_none(),
+        "forgetting baseline must prevent stale cross-session collapse alarms"
+    );
+    super::super::evict::forget_session_caches(sid);
+}

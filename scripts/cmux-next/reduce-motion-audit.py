@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +61,51 @@ _IOS_SITE_NEEDLES_B = (
 )
 
 
+_PRUNE_DIRS = frozenset((
+    "node_modules", ".git", ".build", "dist", "target",
+    "test", "tests", "Tests", "UITests", "__tests__", "fixture", "fixtures",
+))
+
+
+def _rg_matched_paths(base: Path, suffixes: tuple[str, ...], needles_b: tuple[bytes, ...] | None) -> list[Path] | None:
+    if needles_b is None or shutil.which("rg") is None:
+        return None
+    cmd = [
+        "rg", "--no-config", "--no-ignore", "--hidden", "--case-sensitive", "-a", "-l", "-F", "-0",
+        "-g", "!node_modules/**", "-g", "!**/node_modules/**",
+        "-g", "!.git/**", "-g", "!**/.git/**",
+        "-g", "!.build/**", "-g", "!**/.build/**",
+        "-g", "!dist/**", "-g", "!**/dist/**",
+        "-g", "!target/**", "-g", "!**/target/**",
+    ]
+    for suf in suffixes:
+        cmd.extend(["-g", f"*{suf}"])
+    for needle in needles_b:
+        cmd.extend(["-e", needle.decode("ascii")])
+    cmd.extend(["--", str(base)])
+    try:
+        res = subprocess.run(cmd, capture_output=True)
+    except OSError:
+        return None
+    if res.returncode not in (0, 1):
+        return None
+    out: list[Path] = []
+    for raw_path in res.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        if not path.name.endswith(suffixes):
+            continue
+        try:
+            rel_dirs = path.relative_to(base).parts[:-1]
+        except ValueError:
+            rel_dirs = path.parts[:-1]
+        if _PRUNE_DIRS & set(rel_dirs):
+            continue
+        out.append(path)
+    return out
+
+
 def ungated(root: Path, dirs: tuple[str, ...], suffixes: tuple[str, ...], site: re.Pattern, gate: re.Pattern) -> dict:
     """{"sites": N, "files": N, "where": [{"file", "line", "text"}]}: the animation calls in files that never read
     the reduce state, a reviewed `motion: allow` excepted."""
@@ -69,12 +115,14 @@ def ungated(root: Path, dirs: tuple[str, ...], suffixes: tuple[str, ...], site: 
         base = root / top
         if not base.is_dir():
             continue
-        matched_paths: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in ("node_modules", ".git", ".build", "dist", "target"))
-            for fname in sorted(filenames):
-                if fname.endswith(suffixes):
-                    matched_paths.append(Path(dirpath) / fname)
+        matched_paths = _rg_matched_paths(base, suffixes, needles_b)
+        if matched_paths is None:
+            matched_paths = []
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = sorted(d for d in dirnames if d not in _PRUNE_DIRS)
+                for fname in sorted(filenames):
+                    if fname.endswith(suffixes):
+                        matched_paths.append(Path(dirpath) / fname)
         for path in sorted(matched_paths):
             rel = path.relative_to(root).as_posix()
             if SKIP.search(rel) or "node_modules" in rel:

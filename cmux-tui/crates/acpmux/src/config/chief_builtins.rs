@@ -259,7 +259,7 @@ pub(crate) fn relay_home(required: bool) -> Result<Option<PathBuf>, String> {
         return Ok(Some(root));
     }
     if required || std::env::var_os(CHIEF_MUX_HOME_ENV).is_some() {
-        return Err("The Chief inbox lost its home. Reconnect the Chief to resume delivery.".into());
+        return Err("The Chief inbox has no home: neither this launch nor the daemon it replaced named one.".into());
     }
     Ok(None)
 }

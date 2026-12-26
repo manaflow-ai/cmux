@@ -47,6 +47,7 @@ final class HomeChiefOnboardingButton: NSView {
     private var onText = NSColor.labelColor
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
+    private var tracking: NSTrackingArea?
 
     init(style: Style, title: String) {
         self.style = style
@@ -143,9 +144,11 @@ final class HomeChiefOnboardingButton: NSView {
             layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
             layer?.shadowOffset = CGSize(width: 0, height: -1)
             layer?.shadowRadius = 1
+            updateShadowPath()
             return
         }
         layer?.shadowOpacity = 0
+        layer?.shadowPath = nil
         label.textColor = isHovered && live ? ink.hoverText : ink.text
         let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
         layer?.backgroundColor = fill.cgColor
@@ -160,16 +163,25 @@ final class HomeChiefOnboardingButton: NSView {
 
     override var intrinsicContentSize: NSSize { NSSize(width: fittingWidth, height: height) }
 
+    private func updateShadowPath() {
+        guard style == .segment, isOn, let layer, bounds.width > 0, bounds.height > 0 else {
+            layer?.shadowPath = nil
+            return
+        }
+        let radius = min(layer.cornerRadius, min(bounds.width, bounds.height) / 2)
+        layer.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
     override func layout() {
         super.layout()
         let height = ceil(label.intrinsicContentSize.height)
         label.frame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+        updateShadowPath()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

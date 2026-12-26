@@ -1,0 +1,18 @@
+# Migrated pure-tree Linux unit suite into ci/steps.d (YAML-Exodus Slice 30).
+[step.ci-fetch-complexity-base-unit]
+job = "linux"
+reads_diff = false
+tier = "pr"
+land_gate = false
+timeout = 180
+title = "CI fetch-complexity-base unit tests"
+about = "unit tests for scripts/ci/fetch-complexity-base.sh"
+needs = []
+inputs = [
+  "ci/steps.d/ci-fetch-complexity-base-unit.toml",
+  "tests/test_ci_fetch_complexity_base.py",
+  "scripts/ci/fetch-complexity-base.sh",
+  "tests/git_fixture_env.py",
+]
+ignore = ["**/*.md"]
+run = "python3 tests/test_ci_fetch_complexity_base.py"

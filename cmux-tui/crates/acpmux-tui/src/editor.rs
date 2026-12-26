@@ -3,6 +3,8 @@
 //! text as a Vec<char> so cursor math is by character, and renders into a
 //! fixed-width box with soft wrapping and an internal scroll.
 
+use std::collections::VecDeque;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_width::UnicodeWidthChar;
 
@@ -11,9 +13,9 @@ pub struct Editor {
     chars: Vec<char>,
     cursor: usize,
     /// Undo stack of (chars, cursor). Bounded.
-    undo: Vec<(Vec<char>, usize)>,
+    undo: VecDeque<(Vec<char>, usize)>,
     /// Sent messages, newest last, for Up/Down recall.
-    history: Vec<String>,
+    history: VecDeque<String>,
     /// Index into `history` while browsing, and the draft that was there before.
     browsing: Option<(usize, Vec<char>)>,
     /// Preferred column for vertical motion.
@@ -59,10 +61,10 @@ impl Editor {
     /// Take the text for sending; records it in history and clears.
     pub fn take(&mut self) -> String {
         let s = self.text();
-        if !s.trim().is_empty() && self.history.last().map(|h| h != &s).unwrap_or(true) {
-            self.history.push(s.clone());
+        if !s.trim().is_empty() && self.history.back().map(|h| h != &s).unwrap_or(true) {
+            self.history.push_back(s.clone());
             if self.history.len() > 200 {
-                self.history.remove(0);
+                self.history.pop_front();
             }
         }
         self.chars.clear();
@@ -75,13 +77,13 @@ impl Editor {
     }
 
     fn snapshot(&mut self) {
-        self.undo.push((self.chars.clone(), self.cursor));
+        self.undo.push_back((self.chars.clone(), self.cursor));
         if self.undo.len() > 100 {
-            self.undo.remove(0);
+            self.undo.pop_front();
         }
     }
     pub fn undo(&mut self) {
-        if let Some((c, cur)) = self.undo.pop() {
+        if let Some((c, cur)) = self.undo.pop_back() {
             self.chars = c;
             self.cursor = cur.min(self.chars.len());
         }

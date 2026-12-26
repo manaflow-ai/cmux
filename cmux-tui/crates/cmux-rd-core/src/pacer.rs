@@ -1,52 +1,30 @@
-//! Spreads a frame's datagrams over a short window instead of one burst. A
-//! keyframe is hundreds of datagrams; written back to back they arrive at a
-//! Wi-Fi radio or a switch port faster than it drains, so the tail is queued
-//! (read as delay by congestion control) or dropped (read as loss, and
-//! repaired a round trip later). The pacer releases them at a rate above
-//! the target bitrate, fast enough that a frame still leaves within a
-//! fraction of its frame interval, with a small burst allowance so one wakeup
-//! sends several datagrams. No I/O: the caller pushes a frame, asks what is
-//! due, and wakes at `next_deadline_us`.
+//! Spreads a frame's datagrams across part of the frame interval instead of
+//! dumping them into the socket buffer as one burst. Without pacing, a large
+//! keyframe saturates the first hop's queue, drops its tail, and causes a
+//! feedback-driven rate collapse.
 //!
-//! Repairs (NACK resends and tail-loss probes) go through the same pacer, ahead
-//! of queued frames, under the same rule: a 64-datagram resend written back to
-//! back is lost the way a keyframe burst is (design D6, cmuxterm-hq
-//! docs/design/screen-share-under-100ms.md).
-//!
-//! Why a large frame raises the rate rather than taking longer than half a frame
-//! interval: pacing a keyframe at only 2.5 times a target that loss has cut held
-//! recovery keyframes and their repairs past the viewer's deadline. On the
-//! Wi-Fi-away netem profile that meant 31 recovery keyframes instead of 2, and a
-//! key-to-decoded p95 of 272 ms instead of 132 ms.
-//!
-//! A repair of a shard that has not left yet is not queued again: during a keyframe's
-//! burst, a re-sent NACK (the viewer asks again after its NACK round trip, which on a
-//! LAN is shorter than the queued repairs take to drain) or a tail probe of a frame still
-//! in the queue would put a second copy of the same shard ahead of the keyframe's rest,
-//! and every copy delays the keyframe and the P-frames behind it (MoMQ R1: don't resend
-//! keyframe shards mid-burst).
+//! Balanced mode runs at 2.5x the target bitrate, or faster when a single
+//! frame is larger than what fits in half a frame interval at that rate.
+//! Repairs (`push_repair`) jump ahead of queued frames in their own FIFO so
+//! a lost shard does not wait behind a large keyframe, while still pacing
+//! through the same rate budget. A repair of a shard that has not left yet
+//! is skipped so a second copy never delays frames behind it.
 //!
 //! An ultra sender can opt into [`PacerPolicy::Strict`], which uses one integer
-//! token bucket for every media, FEC, repair, and bandwidth-probe datagram. The
-//! bucket is charged the complete wire datagram length, including its header.
+//! token bucket for every media, FEC, repair, and bandwidth-probe datagram.
 //! Control traffic has a separate, bounded queue so a handshake, input event,
-//! or acknowledgement remains responsive without silently borrowing media
-//! budget. The balanced policy above stays the default.
+//! or acknowledgement remains responsive without borrowing media budget.
 
 use std::collections::{HashSet, VecDeque};
 
-use cmux_rd_proto::{DatagramHeader, DatagramKind};
+use cmux_rd_proto::{DatagramHeader, DatagramKind, HEADER_LEN};
 
 /// The balanced pacing rate is at least this multiple of the target bitrate.
 pub const PACING_FACTOR: f64 = 2.5;
 /// What is queued (repairs, frames) leaves within this share of the frame interval
 /// at most (the rate rises to fit a large frame: a keyframe).
 pub const SPREAD_SHARE: f64 = 0.5;
-/// ... and within this many microseconds whatever the frame rate. The send stage
-/// adds its span to every frame's glass-to-glass time, so it is bounded in time,
-/// not only as a share of the interval: at 30 fps half an interval is 16.7 ms
-/// and an at-budget frame took 11.4 ms to leave (goal screen-share-rate-control,
-/// "Send stage p50 at most 8 ms at any rate").
+/// ... and within this many microseconds whatever the frame rate.
 pub const MAX_SPREAD_US: f64 = 8_000.0;
 /// Burst allowance: what one wakeup may send at once, in microseconds of the rate.
 pub const BURST_US: u64 = 2_000;
@@ -57,6 +35,7 @@ const MICROBITS_PER_BYTE_US: u128 = 8_000_000;
 const DEFAULT_BURST_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_MAX_CONTROL_BYTES: usize = 64 * 1024;
+const STACK_REPAIR_DEDUP_CAP: usize = 16;
 
 /// The accounting class of a queued datagram.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,12 +85,6 @@ impl PacedDatagram {
 }
 
 /// Fixed-rate, bounded accounting for the opt-in ultra profile.
-///
-/// `rate_bps` is measured by the caller and then held.  `burst_bytes` bounds
-/// the normal token allowance; a datagram larger than that allowance may still
-/// be sent once enough tokens accrue.  `max_queue_bytes` bounds budgeted wire
-/// bytes retained by the pacer, while `max_control_bytes` bounds the bypass
-/// queue.  A zero rate intentionally never releases budgeted traffic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrictWireBudget {
     pub rate_bps: u64,
@@ -175,16 +148,17 @@ impl QueuedDatagram {
 /// metadata-preserving sibling), and wakes again at [`Pacer::next_deadline_us`].
 #[derive(Debug)]
 pub struct Pacer {
-    /// Budgeted FIFO: in strict mode this is the one shared wire budget.
+    /// Priority FIFO for repairs from [`Pacer::push_repair`]; drains before `queue`
+    /// under the same wire budget, avoiding O(Q) mid-deque inserts.
+    repairs: VecDeque<QueuedDatagram>,
+    /// Budgeted FIFO for frames, probes, and explicitly enqueued datagrams.
     queue: VecDeque<QueuedDatagram>,
     /// Strict-mode bypass queue for small control traffic.
     control_queue: VecDeque<QueuedDatagram>,
+    /// Total wire bytes across `repairs` and `queue`.
     queued_bytes: usize,
     control_queued_bytes: usize,
     policy: PacerPolicy,
-    /// How many datagrams at the queue's head are repairs from
-    /// [`Pacer::push_repair`] (they go first).
-    repairs_queued: usize,
     /// Frame datagrams (not repairs) `due` returned since the last
     /// [`Pacer::take_frame_datagrams_sent`].
     frame_datagrams_sent: usize,
@@ -196,35 +170,27 @@ pub struct Pacer {
     budget_bytes: f64,
     last_us: Option<u64>,
 
-    // Strict mode uses integer tokens and a fractional numerator. This avoids
-    // floating-point drift and never turns idle time into a burst.
+    // Strict mode uses integer tokens and a fractional numerator.
     strict_credit_bytes: u64,
     strict_remainder: u64,
     strict_last_us: Option<u64>,
-    /// Strict mode: bytes sent outside the queue ([`Pacer::charge`], a probe train) hold
-    /// budgeted datagrams back until this time, the wire time they took at the held rate.
     strict_charged_until_us: u64,
-    /// Strict mode: the ordinal of the last frame pushed, and of the newest frame a
-    /// datagram of which has left (frames after it are unstarted).
     last_frame: u64,
     started_frame: u64,
-    /// Strict mode: whole frames dropped at the queue limit (D2), counted and kept
-    /// for [`Pacer::take_dropped`].
     frames_dropped: u64,
     dropped: Vec<Vec<u8>>,
-    /// Repairs not queued because the same shard was still in the queue.
     repairs_already_queued: u64,
 }
 
 impl Default for Pacer {
     fn default() -> Self {
         Self {
+            repairs: VecDeque::new(),
             queue: VecDeque::new(),
             control_queue: VecDeque::new(),
             queued_bytes: 0,
             control_queued_bytes: 0,
             policy: PacerPolicy::Balanced,
-            repairs_queued: 0,
             frame_datagrams_sent: 0,
             frame_interval_us: 0,
             rate_bytes_per_us: 0.0,
@@ -273,21 +239,25 @@ impl Pacer {
         }
     }
 
-    /// Queues one frame's media datagrams. In strict mode, `target_bps` and
-    /// `frame_interval_us` are intentionally ignored: the measured strict
-    /// rate is the one budget shared by media, FEC, repair, and probes.
-    ///
-    /// Frame datagrams produced by `Packetizer` carry their departure ID in the
-    /// existing header; this method extracts that ID. Call the explicit
-    /// `enqueue_*` methods when queueing a non-protocol test/datagram.
-    ///
-    /// Strict mode bounds its queue by the D2 rule, newest frame wins: when this
-    /// frame does not fit under `max_queue_bytes`, whole older frames none of whose
-    /// datagrams has left are dropped, oldest first, until it fits (or none is
-    /// left), and nothing is asked for. They are counted ([`Pacer::frames_dropped`])
-    /// and handed back by [`Pacer::take_dropped`] so the sender can retire them. A
-    /// frame never loses datagrams out of its middle; the newest frame is always
-    /// queued, even when a started frame and repairs leave it over the bound.
+    #[inline]
+    fn budgeted_is_empty(&self) -> bool {
+        self.repairs.is_empty() && self.queue.is_empty()
+    }
+
+    #[inline]
+    fn front_budgeted(&self) -> Option<&QueuedDatagram> {
+        self.repairs.front().or_else(|| self.queue.front())
+    }
+
+    #[inline]
+    fn pop_front_budgeted(&mut self) -> Option<(QueuedDatagram, bool)> {
+        if let Some(d) = self.repairs.pop_front() {
+            return Some((d, true));
+        }
+        self.queue.pop_front().map(|d| (d, false))
+    }
+
+    /// Queues one frame's media datagrams.
     pub fn push_frame(
         &mut self,
         datagrams: Vec<Vec<u8>>,
@@ -298,13 +268,13 @@ impl Pacer {
         if let PacerPolicy::Strict(config) = self.policy {
             let bytes = datagrams.iter().map(Vec::len).sum::<usize>();
             self.make_room(bytes, config.max_queue_bytes);
-            if self.queue.is_empty() {
-                // A new busy period starts with no credit (as `enqueue_budgeted`).
+            if self.budgeted_is_empty() {
                 self.strict_last_us = Some(now_us);
                 self.strict_credit_bytes = 0;
                 self.strict_remainder = 0;
             }
             self.last_frame += 1;
+            self.queue.reserve(datagrams.len());
             for datagram in datagrams {
                 let departure_id = wire_departure_id(&datagram);
                 self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
@@ -318,6 +288,7 @@ impl Pacer {
 
         self.frame_interval_us = frame_interval_us;
         self.wake(now_us);
+        self.queue.reserve(datagrams.len());
         for datagram in datagrams {
             self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
             self.queue.push_back(QueuedDatagram::new(datagram, 0, DatagramClass::Media));
@@ -325,16 +296,8 @@ impl Pacer {
         self.set_rate(target_bps);
     }
 
-    /// Queues repairs (resent datagrams of frames already sent: NACK answers,
-    /// tail-loss probes) ahead of any queued frame, after earlier repairs, at the
-    /// same rate as frames: never as one burst, and never behind a queued frame.
-    /// In strict mode they are charged to the one wire budget (and refused past
-    /// its queue bound) like every other budgeted datagram.
-    ///
-    /// A repair of a video or parity shard that is still queued (its frame has not
-    /// finished leaving, or an earlier repair of it is still waiting) is skipped: the
-    /// queued copy is what the viewer will get first, and a second copy only delays
-    /// the frames behind it. Skips are counted ([`Pacer::repairs_already_queued`]).
+    /// Queues repairs ahead of any queued frame, after earlier repairs, at the
+    /// same rate as frames.
     pub fn push_repair(&mut self, datagrams: Vec<Vec<u8>>, target_bps: u64, now_us: u64) {
         let datagrams = self.without_queued_shards(datagrams);
         if datagrams.is_empty() {
@@ -348,41 +311,93 @@ impl Pacer {
                 {
                     continue;
                 }
-                if self.queue.is_empty() {
+                if self.budgeted_is_empty() {
                     self.strict_last_us = Some(now_us);
                     self.strict_credit_bytes = 0;
                     self.strict_remainder = 0;
                 }
                 let departure_id = wire_departure_id(&datagram);
                 self.queued_bytes = self.queued_bytes.saturating_add(len);
-                self.queue.insert(
-                    self.repairs_queued,
-                    QueuedDatagram::new(datagram, departure_id, DatagramClass::Repair),
-                );
-                self.repairs_queued += 1;
+                self.repairs.push_back(QueuedDatagram::new(
+                    datagram,
+                    departure_id,
+                    DatagramClass::Repair,
+                ));
             }
             return;
         }
         self.wake(now_us);
         for datagram in datagrams {
             self.queued_bytes = self.queued_bytes.saturating_add(datagram.len());
-            self.queue.insert(
-                self.repairs_queued,
-                QueuedDatagram::new(datagram, 0, DatagramClass::Repair),
-            );
-            self.repairs_queued += 1;
+            self.repairs.push_back(QueuedDatagram::new(datagram, 0, DatagramClass::Repair));
         }
         self.set_rate(target_bps);
     }
 
     /// `repairs` less the video and parity shards already in the queue (or earlier in
-    /// `repairs`). One pass over the queue's headers; other datagrams always stay.
-    fn without_queued_shards(&mut self, repairs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    /// `repairs`). Zero-allocation stack path for typical small repair batches.
+    fn without_queued_shards(&mut self, mut repairs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        if repairs.is_empty() {
+            return repairs;
+        }
+        if repairs.len() <= STACK_REPAIR_DEDUP_CAP {
+            let n = repairs.len();
+            let mut keys = [None::<ShardKey>; STACK_REPAIR_DEDUP_CAP];
+            let mut keep = [true; STACK_REPAIR_DEDUP_CAP];
+            let mut active = 0usize;
+            for (i, d) in repairs.iter().enumerate() {
+                let Some(key) = shard_key(d) else { continue };
+                let dup_in_batch = keys.get(..i).unwrap_or_default().contains(&Some(key));
+                if dup_in_batch {
+                    if let Some(flag) = keep.get_mut(i) {
+                        *flag = false;
+                    }
+                } else if let Some(slot) = keys.get_mut(i) {
+                    *slot = Some(key);
+                    active += 1;
+                }
+            }
+            if active > 0 && !self.budgeted_is_empty() {
+                for q in self.repairs.iter().chain(self.queue.iter()) {
+                    let Some(fast_key) = shard_key_fast(&q.datagram) else { continue };
+                    for i in 0..n {
+                        if keys.get(i).copied().flatten() == Some(fast_key)
+                            && shard_key(&q.datagram) == Some(fast_key)
+                        {
+                            if let Some(slot) = keys.get_mut(i) {
+                                *slot = None;
+                            }
+                            if let Some(flag) = keep.get_mut(i) {
+                                *flag = false;
+                            }
+                            active -= 1;
+                            break;
+                        }
+                    }
+                    if active == 0 {
+                        break;
+                    }
+                }
+            }
+            let mut idx = 0usize;
+            let before = repairs.len();
+            repairs.retain(|_| {
+                let k = keep.get(idx).copied().unwrap_or(true);
+                idx += 1;
+                k
+            });
+            self.repairs_already_queued += (before - repairs.len()) as u64;
+            return repairs;
+        }
         if repairs.iter().all(|d| shard_key(d).is_none()) {
             return repairs;
         }
-        let mut queued: HashSet<ShardKey> =
-            self.queue.iter().filter_map(|q| shard_key(&q.datagram)).collect();
+        let mut queued: HashSet<ShardKey> = self
+            .repairs
+            .iter()
+            .chain(self.queue.iter())
+            .filter_map(|q| shard_key(&q.datagram))
+            .collect();
         let before = repairs.len();
         let kept: Vec<Vec<u8>> = repairs
             .into_iter()
@@ -399,27 +414,50 @@ impl Pacer {
     }
 
     /// Strict mode, D2: drops whole unstarted frames, oldest first, until `incoming`
-    /// more bytes fit under `max_queue_bytes` or no unstarted frame is left. Repairs
-    /// and the rest of a frame that has started to leave stay.
+    /// more bytes fit under `max_queue_bytes` or no unstarted frame is left.
     fn make_room(&mut self, incoming: usize, max_queue_bytes: usize) {
-        while self.queued_bytes.saturating_add(incoming) > max_queue_bytes {
-            let started = self.started_frame;
-            let Some(oldest) = self.queue.iter().map(|d| d.frame).find(|&frame| frame > started)
-            else {
-                return;
-            };
-            let mut kept = VecDeque::with_capacity(self.queue.len());
-            for d in self.queue.drain(..) {
-                if d.frame == oldest {
-                    self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
-                    self.dropped.push(d.datagram);
-                } else {
-                    kept.push_back(d);
-                }
-            }
-            self.queue = kept;
-            self.frames_dropped += 1;
+        if self.queued_bytes.saturating_add(incoming) <= max_queue_bytes {
+            return;
         }
+        let started = self.started_frame;
+        let mut rem_bytes = self.queued_bytes;
+        let mut cur_frame = 0u64;
+        let mut drop_through = 0u64;
+        for d in &self.queue {
+            if d.frame <= started {
+                continue;
+            }
+            if d.frame != cur_frame {
+                if rem_bytes.saturating_add(incoming) <= max_queue_bytes {
+                    break;
+                }
+                cur_frame = d.frame;
+                drop_through = cur_frame;
+                self.frames_dropped += 1;
+            }
+            rem_bytes = rem_bytes.saturating_sub(d.datagram.len());
+        }
+        if drop_through == 0 {
+            return;
+        }
+        let mut write = 0usize;
+        let len = self.queue.len();
+        for read in 0..len {
+            let drop_it =
+                self.queue.get(read).is_some_and(|d| d.frame > started && d.frame <= drop_through);
+            if drop_it {
+                if let Some(d) = self.queue.get_mut(read) {
+                    self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
+                    self.dropped.push(std::mem::take(&mut d.datagram));
+                }
+            } else {
+                if write != read {
+                    self.queue.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        self.queue.truncate(write);
     }
 
     /// Whole frames the strict queue dropped at its limit (D2), since the pacer began.
@@ -435,7 +473,7 @@ impl Pacer {
 
     /// Idle: what is pushed next starts at once.
     fn wake(&mut self, now_us: u64) {
-        if self.queue.is_empty() {
+        if self.budgeted_is_empty() {
             self.last_us = Some(now_us);
             self.budget_bytes = 0.0;
         }
@@ -494,8 +532,7 @@ impl Pacer {
         self.enqueue_budgeted(datagram, departure_id, DatagramClass::Probe, now_us)
     }
 
-    /// Queues a handshake, input, or acknowledgement datagram. Strict mode
-    /// keeps these in a separate bounded queue and releases them before media.
+    /// Queues a handshake, input, or acknowledgement datagram.
     pub fn enqueue_control(
         &mut self,
         datagram: Vec<u8>,
@@ -515,13 +552,11 @@ impl Pacer {
                 departure_id,
                 DatagramClass::Control,
             ));
-            // Control traffic does not start or refill the media clock.
             let _ = now_us;
             return true;
         }
 
-        // Balanced mode preserves one FIFO and its historical pacing policy.
-        if self.queue.is_empty() {
+        if self.budgeted_is_empty() {
             self.last_us = Some(now_us);
             self.budget_bytes = 0.0;
         }
@@ -530,8 +565,7 @@ impl Pacer {
         true
     }
 
-    /// Queues a datagram by class. This is the common adapter for a sender
-    /// that already has a class and `DatagramHeader::transport_seq`.
+    /// Queues a datagram by class.
     pub fn enqueue_datagram(
         &mut self,
         datagram: Vec<u8>,
@@ -561,14 +595,12 @@ impl Pacer {
             {
                 return false;
             }
-            if self.queue.is_empty() {
-                // A new busy period starts with no credit. Idle time never
-                // accumulates into the next frame's burst.
+            if self.budgeted_is_empty() {
                 self.strict_last_us = Some(now_us);
                 self.strict_credit_bytes = 0;
                 self.strict_remainder = 0;
             }
-        } else if self.queue.is_empty() {
+        } else if self.budgeted_is_empty() {
             self.last_us = Some(now_us);
             self.budget_bytes = 0.0;
         }
@@ -578,25 +610,32 @@ impl Pacer {
     }
 
     fn burst_bytes(&self) -> f64 {
-        let head = self.queue.front().map_or(0, |d| d.datagram.len()) as f64;
+        let head = self.front_budgeted().map_or(0, |d| d.datagram.len()) as f64;
         (self.rate_bytes_per_us * BURST_US as f64).max(head * MIN_BURST_DATAGRAMS as f64)
     }
 
     /// The datagrams due now, in FIFO order. Metadata is discarded for this
     /// compatibility API; use [`Pacer::due_with_metadata`] for departure IDs.
     pub fn due(&mut self, now_us: u64) -> Vec<Vec<u8>> {
-        self.due_with_metadata(now_us).into_iter().map(|datagram| datagram.datagram).collect()
+        let mut out = Vec::new();
+        self.drain_due(now_us, |d| out.push(d.datagram));
+        out
     }
 
     /// The datagrams due now, retaining class and departure ID metadata.
     pub fn due_with_metadata(&mut self, now_us: u64) -> Vec<PacedDatagram> {
-        if matches!(self.policy, PacerPolicy::Strict(_)) {
-            return self.due_strict(now_us);
-        }
-
         let mut out = Vec::new();
-        if self.queue.is_empty() {
-            return out;
+        self.drain_due(now_us, |d| out.push(d.into_public()));
+        out
+    }
+
+    fn drain_due(&mut self, now_us: u64, mut emit: impl FnMut(QueuedDatagram)) {
+        if matches!(self.policy, PacerPolicy::Strict(_)) {
+            self.drain_due_strict(now_us, emit);
+            return;
+        }
+        if self.budgeted_is_empty() {
+            return;
         }
         let last = self.last_us.unwrap_or(now_us);
         let elapsed = now_us.saturating_sub(last) as f64;
@@ -604,72 +643,55 @@ impl Pacer {
         self.budget_bytes = (self.budget_bytes + elapsed * self.rate_bytes_per_us)
             .min(self.burst_bytes().max(self.budget_bytes));
         while self.budget_bytes > 0.0 {
-            let Some(datagram) = self.queue.pop_front() else { break };
+            let Some((datagram, from_repairs)) = self.pop_front_budgeted() else { break };
             self.budget_bytes -= datagram.datagram.len() as f64;
             self.queued_bytes = self.queued_bytes.saturating_sub(datagram.datagram.len());
-            self.count_departure(datagram.class);
-            out.push(datagram.into_public());
+            if !from_repairs && datagram.class.is_frame() {
+                self.frame_datagrams_sent += 1;
+            }
+            emit(datagram);
         }
-        if self.queue.is_empty() {
+        if self.budgeted_is_empty() {
             self.budget_bytes = 0.0;
         }
-        out
     }
 
-    /// Keeps the head-repair count and the frame-datagram count in step with a
-    /// budgeted datagram leaving the queue's head.
-    fn count_departure(&mut self, class: DatagramClass) {
-        if self.repairs_queued > 0 {
-            self.repairs_queued -= 1;
-        } else if class.is_frame() {
-            self.frame_datagrams_sent += 1;
-        }
-    }
-
-    fn due_strict(&mut self, now_us: u64) -> Vec<PacedDatagram> {
-        let mut out = Vec::new();
-
-        // Control is deliberately bounded and never consumes the strict wire
-        // bucket. Drain it first so input/handshake remains responsive.
+    fn drain_due_strict(&mut self, now_us: u64, mut emit: impl FnMut(QueuedDatagram)) {
         while let Some(datagram) = self.control_queue.pop_front() {
             self.control_queued_bytes =
                 self.control_queued_bytes.saturating_sub(datagram.datagram.len());
-            out.push(datagram.into_public());
+            emit(datagram);
         }
 
-        if self.queue.is_empty() {
-            return out;
+        if self.budgeted_is_empty() {
+            return;
         }
         let last = self.strict_last_us.unwrap_or(now_us);
         self.refill_strict(now_us, last);
-        while let Some(datagram) = self.queue.front() {
+        while let Some(datagram) = self.front_budgeted() {
             let len = datagram.datagram.len() as u64;
             if self.strict_credit_bytes < len {
                 break;
             }
-            let Some(datagram) = self.queue.pop_front() else {
+            let Some((datagram, from_repairs)) = self.pop_front_budgeted() else {
                 break;
             };
             self.strict_credit_bytes -= len;
             self.queued_bytes = self.queued_bytes.saturating_sub(len as usize);
-            self.count_departure(datagram.class);
+            if !from_repairs && datagram.class.is_frame() {
+                self.frame_datagrams_sent += 1;
+            }
             self.started_frame = self.started_frame.max(datagram.frame);
-            out.push(datagram.into_public());
+            emit(datagram);
         }
-        if self.queue.is_empty() {
-            // Reset all token state at the end of a busy period. In particular,
-            // a long idle gap cannot become an accumulated burst later.
+        if self.budgeted_is_empty() {
             self.strict_credit_bytes = 0;
             self.strict_remainder = 0;
             self.strict_last_us = None;
         }
-        out
     }
 
-    /// Strict only: `bytes` left outside the queue (an ultra probe train, sent back to
-    /// back so its dispersion measures the path) and still count against the one wire
-    /// budget. Credit already earned pays first; the rest holds budgeted datagrams back
-    /// for the time those bytes take at the held rate. Balanced pacing ignores it.
+    /// Strict only: `bytes` left outside the queue and still count against the one wire budget.
     pub fn charge(&mut self, bytes: usize, now_us: u64) {
         let PacerPolicy::Strict(config) = self.policy else { return };
         if config.rate_bps == 0 || bytes == 0 {
@@ -692,7 +714,6 @@ impl Pacer {
 
     fn refill_strict(&mut self, now_us: u64, last_us: u64) {
         let PacerPolicy::Strict(config) = self.policy else { return };
-        // Nothing accrues while charged bytes (a probe train) still hold the wire.
         let elapsed = now_us.saturating_sub(last_us.max(self.strict_charged_until_us)) as u128;
         if config.rate_bps == 0 || elapsed == 0 {
             return;
@@ -702,22 +723,20 @@ impl Pacer {
             .saturating_add(self.strict_remainder as u128);
         let added = numerator / MICROBITS_PER_BYTE_US;
         self.strict_remainder = (numerator % MICROBITS_PER_BYTE_US) as u64;
-        let head_len = self.queue.front().map_or(0, |d| d.datagram.len());
+        let head_len = self.front_budgeted().map_or(0, |d| d.datagram.len());
         let cap = config.burst_bytes.max(head_len) as u128;
         let credit = (self.strict_credit_bytes as u128).saturating_add(added).min(cap);
         self.strict_credit_bytes = credit as u64;
         self.strict_last_us = Some(now_us);
     }
 
-    /// When the next datagram is due (`None` while nothing is queued or a zero
-    /// strict rate has no budgeted progress). Control traffic is immediately
-    /// due in strict mode and is bounded by `max_control_bytes`.
+    /// When the next datagram is due.
     pub fn next_deadline_us(&self) -> Option<u64> {
         if let PacerPolicy::Strict(config) = self.policy {
             if !self.control_queue.is_empty() {
                 return Some(self.strict_last_us.unwrap_or(0));
             }
-            let head = self.queue.front()?.datagram.len() as u64;
+            let head = self.front_budgeted()?.datagram.len() as u64;
             let last = self.strict_last_us?;
             if self.strict_credit_bytes >= head {
                 return Some(last);
@@ -725,7 +744,6 @@ impl Pacer {
             if config.rate_bps == 0 {
                 return None;
             }
-            // Credit starts accruing once charged bytes (a probe train) have had their time.
             let last = last.max(self.strict_charged_until_us);
             let need = (head - self.strict_credit_bytes) as u128;
             let numerator = need
@@ -739,7 +757,7 @@ impl Pacer {
             return Some(last.saturating_add(wait.max(1)));
         }
 
-        self.queue.front()?;
+        self.front_budgeted()?;
         let last = self.last_us?;
         if self.budget_bytes > 0.0 {
             return Some(last);
@@ -751,7 +769,7 @@ impl Pacer {
 
     /// Whether all queues are empty.
     pub fn is_empty(&self) -> bool {
-        self.queue.is_empty() && self.control_queue.is_empty()
+        self.repairs.is_empty() && self.queue.is_empty() && self.control_queue.is_empty()
     }
 
     /// Total queued wire bytes, including bounded control traffic.
@@ -767,11 +785,11 @@ impl Pacer {
 
     /// Drops everything queued (the session ended).
     pub fn clear(&mut self) {
+        self.repairs.clear();
         self.queue.clear();
         self.control_queue.clear();
         self.queued_bytes = 0;
         self.control_queued_bytes = 0;
-        self.repairs_queued = 0;
         self.budget_bytes = 0.0;
         self.strict_credit_bytes = 0;
         self.strict_remainder = 0;
@@ -780,35 +798,33 @@ impl Pacer {
         self.strict_charged_until_us = 0;
     }
 
-    /// The queued frame datagrams, in send order (to decide what an outage end drops,
-    /// D12). Repairs are left out: they resend frames that already left, and a
-    /// tail-loss probe of a one-datagram frame would otherwise read as that whole
-    /// frame unstarted. Probes and control datagrams are not frames either.
+    /// The queued frame datagrams, in send order (repairs excluded).
     pub fn queued(&self) -> impl Iterator<Item = &[u8]> {
-        self.queue
-            .iter()
-            .skip(self.repairs_queued)
-            .filter(|d| d.class.is_frame())
-            .map(|d| d.datagram.as_slice())
+        self.queue.iter().filter(|d| d.class.is_frame()).map(|d| d.datagram.as_slice())
     }
 
-    /// Takes the queued frame datagrams `stale` picks, in order, so the caller can
-    /// retire them (an outage ended and they are stale, D12); the rest, and every
-    /// queued repair, keep their place and pacing. When nothing is left the next
-    /// frame pushed goes at once.
+    /// Takes the queued frame datagrams `stale` picks, in order.
     pub fn take_where(&mut self, mut stale: impl FnMut(&[u8]) -> bool) -> Vec<Vec<u8>> {
         let mut taken = Vec::new();
-        let mut kept = VecDeque::with_capacity(self.queue.len());
-        for (i, d) in self.queue.drain(..).enumerate() {
-            if i >= self.repairs_queued && d.class.is_frame() && stale(&d.datagram) {
-                self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
-                taken.push(d.datagram);
+        let mut write = 0usize;
+        let len = self.queue.len();
+        for read in 0..len {
+            let take_it =
+                self.queue.get(read).is_some_and(|d| d.class.is_frame() && stale(&d.datagram));
+            if take_it {
+                if let Some(d) = self.queue.get_mut(read) {
+                    self.queued_bytes = self.queued_bytes.saturating_sub(d.datagram.len());
+                    taken.push(std::mem::take(&mut d.datagram));
+                }
             } else {
-                kept.push_back(d);
+                if write != read {
+                    self.queue.swap(write, read);
+                }
+                write += 1;
             }
         }
-        self.queue = kept;
-        if self.queue.is_empty() {
+        self.queue.truncate(write);
+        if self.budgeted_is_empty() {
             self.budget_bytes = 0.0;
             self.strict_credit_bytes = 0;
             self.strict_remainder = 0;
@@ -821,6 +837,25 @@ impl Pacer {
 /// A video or parity shard: (stream, frame, shard index, parity).
 type ShardKey = (u16, u32, u16, bool);
 
+/// Fast unvalidated prefilter extracting `(stream, frame, index, parity)` from the
+/// 16-byte wire header; matches are confirmed via [`shard_key`].
+#[inline]
+fn shard_key_fast(datagram: &[u8]) -> Option<ShardKey> {
+    let hdr = datagram.get(..HEADER_LEN)?;
+    let kind = *hdr.get(1)?;
+    let parity = if kind == DatagramKind::Video as u8 {
+        false
+    } else if kind == DatagramKind::Fec as u8 {
+        true
+    } else {
+        return None;
+    };
+    let stream = u16::from_le_bytes([*hdr.get(2)?, *hdr.get(3)?]);
+    let frame = u32::from_le_bytes([*hdr.get(4)?, *hdr.get(5)?, *hdr.get(6)?, *hdr.get(7)?]);
+    let index = u16::from_le_bytes([*hdr.get(8)?, *hdr.get(9)?]);
+    Some((stream, frame, index, parity))
+}
+
 fn shard_key(datagram: &[u8]) -> Option<ShardKey> {
     let (header, _) = DatagramHeader::decode(datagram).ok()?;
     match header.kind {
@@ -830,10 +865,8 @@ fn shard_key(datagram: &[u8]) -> Option<ShardKey> {
     }
 }
 
+#[inline]
 fn wire_departure_id(datagram: &[u8]) -> DepartureId {
-    // Packetizer output is always a valid cmux-rd datagram. A zero fallback
-    // keeps the legacy infallible `push_frame` API usable for tests; callers
-    // handling arbitrary wire bytes should use an explicit enqueue method.
     DatagramHeader::decode(datagram).map_or(0, |(header, _)| header.transport_seq)
 }
 

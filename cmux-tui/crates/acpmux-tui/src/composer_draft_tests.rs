@@ -200,3 +200,48 @@ fn hydrated_draft_never_drops_either_text() {
     let out = hydrated_draft("newest", Some("older"), pending);
     assert_eq!((out.text.as_str(), out.write), ("newest", false));
 }
+
+/// Regression for #88326: when an initial draft read fails after edits, waking at `next_deadline()`
+/// must clear `retry_at` before `queue_bound_draft()` so the retry read starts immediately and
+/// saves the draft without further user input; a late edit still within `QUIET` when `retry_at`
+/// expires must also keep scheduling its wake deadline.
+#[tokio::test]
+async fn failed_initial_draft_read_retries_and_saves_on_wake_deadline() {
+    let (socket, drafts) = daemon().await;
+
+    // Case 1: user typed before the initial read failed; waking at `retry_at` retries and saves.
+    let (mut app, mut rx) = tui(&socket, &["s1"]).await;
+    // Discard the synthetic daemon's first read reply so we can inject a transient failure.
+    let _ = rx.recv().await;
+    let t0 = Instant::now();
+    type_text(&mut app, "keep me");
+    app.draft_tick(t0);
+    app.on_msg(AppMsg::DraftRead { id: "s1".into(), draft: Err("daemon restarting".into()) });
+    assert!(app.draft_sync.failing(), "failed read must arm retry_at");
+    let retry_at = app.draft_sync.next_deadline().expect("failed read must schedule a retry wake");
+
+    app.draft_tick(retry_at);
+    assert!(!app.draft_sync.failing(), "expired retry_at must be cleared");
+    pump(&mut app, &mut rx, |a| a.draft_sync.was_read("s1") && !a.draft_sync.unsettled()).await;
+    assert_eq!(stored(&drafts, "s1").as_deref(), Some("keep me"));
+
+    // Case 2: user types just before `retry_at` expires (not yet past `QUIET`); after `retry_at`
+    // clears, `next_deadline()` must still wake at `last_edit + QUIET` to retry the read and save.
+    let (mut app2, mut rx2) = tui(&socket, &["s2"]).await;
+    let _ = rx2.recv().await;
+    app2.on_msg(AppMsg::DraftRead { id: "s2".into(), draft: Err("daemon restarting".into()) });
+    let retry2 = app2.draft_sync.next_deadline().expect("failed read must schedule a retry wake");
+    let late_edit_at = retry2.checked_sub(Duration::from_millis(100)).unwrap();
+    type_text(&mut app2, "late edit");
+    app2.draft_tick(late_edit_at);
+
+    app2.draft_tick(retry2);
+    assert!(!app2.draft_sync.failing());
+    let quiet_wake = app2
+        .draft_sync
+        .next_deadline()
+        .expect("unread edit after retry_at expiry must keep scheduling QUIET deadline");
+    app2.draft_tick(quiet_wake);
+    pump(&mut app2, &mut rx2, |a| a.draft_sync.was_read("s2") && !a.draft_sync.unsettled()).await;
+    assert_eq!(stored(&drafts, "s2").as_deref(), Some("late edit"));
+}

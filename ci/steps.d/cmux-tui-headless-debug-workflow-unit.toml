@@ -1,0 +1,29 @@
+# cmux-tui-sdks.yml headless debug daemon workflow contract unit suite:
+# runs tests/test_cmux_tui_headless_debug_workflow.py directly in the step-table linux job.
+[step.cmux-tui-headless-debug-workflow-unit]
+job = "linux"
+# reads_diff = false: pure-tree Python unittest suite validating cmux-tui-headless-debug.yml and cmux-tui-sdks.yml contracts; never reads git diff or HEAD^1.
+reads_diff = false
+tier = "pr"
+land_gate = false
+pr_scope = false
+alone = false
+timeout = 180
+title = "cmux-tui headless debug workflow unit tests"
+about = "run tests/test_cmux_tui_headless_debug_workflow.py from cmux-tui-sdks.yml"
+needs = []
+inputs = [
+  "ci/steps.d/cmux-tui-headless-debug-workflow-unit.toml",
+  ".github/workflows/cmux-tui-headless-debug.yml",
+  ".github/workflows/cmux-tui-sdks.yml",
+  "scripts/ci/_vendor/**",
+  "tests/test_cmux_tui_headless_debug_workflow.py",
+  "tests/workflow_jobs.py",
+]
+ignore = [
+  "**/*.md",
+]
+run = """
+set -euo pipefail
+PYTHONPATH="scripts/ci/_vendor${PYTHONPATH:+:$PYTHONPATH}" python3 tests/test_cmux_tui_headless_debug_workflow.py
+"""

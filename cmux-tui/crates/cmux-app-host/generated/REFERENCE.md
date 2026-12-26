@@ -579,6 +579,7 @@ Ops no app may call:
 - `client.metadata.update`
 - `client.sizing.release`
 - `client.sizing.set`
+- `closed.lookup`
 - `cloud.allotment.set`
 - `cloud.artifacts.read`
 - `cloud.billing.checkout`
@@ -596,6 +597,8 @@ Ops no app may call:
 - `cloud.machine.fork`
 - `cloud.machine.io`
 - `cloud.machine.link_token`
+- `cloud.machine.personal_change`
+- `cloud.machine.personal_read`
 - `cloud.machine.resize`
 - `cloud.machine.setup_desktop`
 - `cloud.machine.share_chat`

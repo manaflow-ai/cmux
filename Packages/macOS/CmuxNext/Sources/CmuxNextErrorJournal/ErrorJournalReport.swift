@@ -29,9 +29,8 @@ public struct ErrorJournalReport: Sendable {
         var lines = header
         lines.append("")
         if entries.isEmpty { lines.append("No problems recorded.") }
-        let time = ISO8601DateFormatter()
         for entry in entries {
-            lines.append("\(time.string(from: entry.lastSeen)) \(entry.level.rawValue) \(entry.source) ×\(entry.count): \(entry.sample)")
+            lines.append("\(entry.lastSeen.formatted(.iso8601)) \(entry.level.rawValue) \(entry.source) ×\(entry.count): \(entry.sample)")
             if let frame = entry.topFrame, !frame.isEmpty { lines.append("    at \(frame)") }
         }
         return lines.joined(separator: "\n") + "\n"

@@ -178,7 +178,11 @@ fn decode_index(bytes: &[u8], stamp: &Stamp) -> Option<(u64, Vec<TurnEntry>)> {
     if reserved != 0 || seal != header_seal((dev, ino, born_ns), covered, count) {
         return None;
     }
-    if stamp.id.2 == 0 || born_ns == 0 || (dev, ino, born_ns) != stamp.id || covered > stamp.len {
+    if stamp.id.2 == 0
+        || born_ns == 0
+        || !stamp.matches_file_id((dev, ino, born_ns))
+        || covered > stamp.len
+    {
         return None;
     }
     let count_usize = usize::try_from(count).ok()?;

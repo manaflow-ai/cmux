@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextDesign
 import CmuxNextHistory
 
 /// The titlebar band's Back and Forward (R69): a click runs
@@ -25,7 +25,7 @@ extension WindowController {
             // registered `history.show` row.
             let closed = TitlebarHistoryClosedSection(services.history.closedEntries(limit: TitlebarHistoryMenu.closedLimit),
                                                       served: DaemonClosedHistory.isServed(in: services))
-            return TitlebarHistoryMenu.make(sections, closed: closed, style: TitlebarHistoryTunables.menuStyle.value,
+            return TitlebarHistoryMenu.make(sections, closed: closed, style: TitlebarHistoryTunables.menuStyle.value, iconPointSize: TypeScale.body,
                                             choose: { Self.goTo(registry, $0) }, reopenRow: { id, title in
                 // The row's own item by id, never the "newest closed" of an empty id.
                 registry?.makeArgumentMenuItem(for: "history.reopen", arguments: ["id": .string(id)], title: title)

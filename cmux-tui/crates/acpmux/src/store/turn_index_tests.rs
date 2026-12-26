@@ -508,3 +508,22 @@ fn scan_from_offset_falls_back_on_mid_line_offset() {
         .unwrap();
     assert_eq!(seqs, (3..12).collect::<Vec<_>>());
 }
+
+#[test]
+fn decode_index_survives_shifted_st_dev_across_reboot() {
+    let entries = vec![TurnEntry { seq: 1, offset: 0 }, TurnEntry { seq: 5, offset: 256 }];
+    let before = Stamp { id: (16_777_230, 42_001, 1_793_665_237_000_000_001), len: 512 };
+    let after = Stamp { id: (16_777_232, 42_001, 1_793_665_237_000_000_001), len: 512 };
+    let wrong_ino = Stamp { id: (16_777_232, 42_002, 1_793_665_237_000_000_001), len: 512 };
+    let wrong_birth = Stamp { id: (16_777_232, 42_001, 1_793_665_237_000_000_002), len: 512 };
+    let cold = Stamp { id: (u64::MAX, 42_001, 1_793_665_237_000_000_001), len: 512 };
+
+    let encoded = encode_index(&before, 512, &entries);
+    let (covered, decoded) =
+        decode_index(&encoded, &after).expect("shifted st_dev must decode existing turn index");
+    assert_eq!(covered, 512);
+    assert_eq!(decoded, entries);
+    assert!(decode_index(&encoded, &wrong_ino).is_none());
+    assert!(decode_index(&encoded, &wrong_birth).is_none());
+    assert!(decode_index(&encoded, &cold).is_none());
+}

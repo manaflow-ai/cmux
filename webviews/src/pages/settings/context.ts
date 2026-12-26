@@ -150,7 +150,17 @@ export function useRowState(key: string): RowState {
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
-export function shallowEqual<T extends object>(a: T, b: T): boolean {
-  for (const key in a) if (!Object.is(a[key], b[key])) return false;
-  return true;
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  let keysA = 0;
+  for (const key in objA) {
+    keysA += 1;
+    if (!(key in objB) || !Object.is(objA[key], objB[key])) return false;
+  }
+  let keysB = 0;
+  for (const _ in objB) keysB += 1;
+  return keysA === keysB;
 }

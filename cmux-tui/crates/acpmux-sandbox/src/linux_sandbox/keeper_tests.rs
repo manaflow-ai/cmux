@@ -332,3 +332,151 @@ fn child_exit_status_mapping() {
     }
     assert_eq!(exit_code(ExitStatus::from_raw(libc::SIGSEGV | 0x80)), 128 + libc::SIGSEGV);
 }
+
+fn paths_in(home: &Path) -> Paths {
+    Paths {
+        cwd: home.join("work"),
+        tmp: "/tmp/scratch".into(),
+        home: home.to_owned(),
+        claude_tmp_project: "/tmp/claude/project".into(),
+        claude_project: home.join(".claude/projects/project"),
+    }
+}
+
+/// What refused 19 of 200 starts while `~/.claude.json` was rewritten 20 times a second: the plan
+/// pinned the old file, a rename replaced it, and bwrap found no path behind the descriptor.
+#[test]
+fn a_pinned_file_replaced_by_rename_is_found_and_named_by_kind_only() {
+    let home = std::env::temp_dir().join(format!("acpmux-pinned-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let file = home.join(".claude.json");
+    std::fs::write(&file, "{}").unwrap();
+    std::fs::write(home.join("kept"), "").unwrap();
+    let open = |p: &Path| OwnedFd::from(std::fs::File::open(p).unwrap());
+    let fds = vec![open(&home.join("kept")), open(&file)];
+    let argv: Vec<String> = fds
+        .iter()
+        .zip([home.join("kept"), file.clone()])
+        .flat_map(|(fd, at)| {
+            ["--ro-bind-fd".into(), fd.as_raw_fd().to_string(), at.to_string_lossy().into_owned()]
+        })
+        .collect();
+    let paths = paths_in(&home);
+    assert_eq!(replaced_source(&argv, &fds, &paths), None);
+    let new = home.join(".claude.json.tmp");
+    std::fs::write(&new, "{}").unwrap();
+    std::fs::rename(&new, &file).unwrap();
+    assert_eq!(replaced_source(&argv, &fds, &paths), Some("home_file"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// What refused a machine's first chats: Claude Code writes `~/.claude.json.tmp.<n>` and renames
+/// it to a `~/.claude.json` that is not there yet. Nothing is deleted, so the descriptor pinned
+/// for the temporary file has a path, only another one than bwrap was told to mount.
+#[test]
+fn a_pinned_file_renamed_to_a_new_name_is_found() {
+    let home = std::env::temp_dir().join(format!("acpmux-renamed-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let new = home.join(".claude.json.tmp.1");
+    std::fs::write(&new, "{}").unwrap();
+    let fds = vec![OwnedFd::from(std::fs::File::open(&new).unwrap())];
+    // Mounted at its own path and at a second view of the HOME, as the plan does.
+    let argv: Vec<String> = [&new, Path::new("/srv/view/.claude.json.tmp.1")]
+        .into_iter()
+        .flat_map(|at| {
+            let number = fds[0].as_raw_fd().to_string();
+            ["--ro-bind-fd".into(), number, at.to_string_lossy().into_owned()]
+        })
+        .collect();
+    let paths = paths_in(&home);
+    assert_eq!(replaced_source(&argv, &fds, &paths), None);
+    std::fs::rename(&new, home.join(".claude.json")).unwrap();
+    assert_eq!(replaced_source(&argv, &fds, &paths), Some("home_file"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_replaced_source_is_named_by_a_fixed_word() {
+    let paths = paths_in(Path::new("/home/person"));
+    for (at, folder, kind) in [
+        ("/home/person/work", true, "chat_folder"),
+        ("/tmp/scratch", true, "temp_folder"),
+        ("/tmp/claude/project", true, "temp_folder"),
+        ("/home/person/.claude/projects/project/memory", true, "claude_project"),
+        ("/home/person/.claude/settings.json", false, "claude_file"),
+        ("/home/person/.claude/agents", true, "claude_folder"),
+        ("/home/person/secret-name", false, "home_file"),
+        ("/home/person/Secret", true, "home_folder"),
+        ("/srv/x", false, "other"),
+    ] {
+        assert_eq!(source_kind(Path::new(at), folder, &paths), kind, "{at}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_replaced_source_is_tried_again_and_only_so_often() {
+    // (what each try answers, the result, the tries made)
+    let replaced = || (Err("bwrap exited".to_owned()), Some(("home_file", ())));
+    let mut n = 0;
+    let ok = tries(TRY_FOR, (), async |()| {
+        n += 1;
+        if n < 3 { replaced() } else { (Ok(7), None) }
+    })
+    .await;
+    assert_eq!((ok, n), (Ok(7), 3));
+    let mut n = 0;
+    let other = tries(TRY_FOR, (), async |()| {
+        n += 1;
+        (Err::<i32, _>("refused".to_owned()), None)
+    })
+    .await;
+    assert_eq!((other, n), (Err("refused".to_owned()), 1));
+    let mut n = 0;
+    let never = tries(TRY_FOR, (), async |()| {
+        n += 1;
+        replaced()
+    })
+    .await;
+    assert_eq!(never.unwrap_err(), KEPT_CHANGING);
+    assert_eq!(n, TRIES);
+    // No other try once the time is over, however few there were.
+    let mut n = 0;
+    let late = tries(Duration::ZERO, (), async |()| {
+        n += 1;
+        replaced()
+    })
+    .await;
+    assert_eq!(late.unwrap_err(), KEPT_CHANGING);
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn only_a_file_that_came_or_went_makes_the_plan_again() {
+    for error in [
+        "HOME child changed: x",
+        "HOME child changed or cannot be opened: No such file or directory (os error 2)",
+        "cannot snapshot /home/person: cannot stat HOME child: No such file or directory",
+        "cannot read symlink x: No such file or directory (os error 2)",
+        "bind source changed: expected /a, got /b",
+        "cannot canonicalize bind source /a: No such file or directory (os error 2)",
+        "cannot open bind source /a: No such file or directory (os error 2)",
+    ] {
+        assert!(changed_while_planning(error), "{error}");
+    }
+    for error in [
+        "HOME ancestor changed: /home/person/.claude",
+        "HOME ancestor changed to a symlink: /home/person/.claude",
+        "HOME ancestor is not a directory: /home/person/.claude",
+        "HOME lookup refused at /home/person: x",
+        "HOME rebuild directory /home/person has more than 512 entries",
+        "denied path resolution changed: /a was /b, now /c",
+        "denied path /a resolves outside HOME: /b",
+        "read denial covers HOME itself",
+        "/a is present, but / is writable by this user, so it could be replaced during the session",
+        "mountinfo exceeds 4 MiB",
+    ] {
+        assert!(!changed_while_planning(error), "{error}");
+    }
+}

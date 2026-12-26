@@ -273,7 +273,7 @@ async fn a_persons_steer_before_initialize_steers_once_steering_is_known() {
 
     // Initialize settles with steering supported and the first turn starts.
     s.steering.store(true, Ordering::SeqCst);
-    s.meta.lock().unwrap().agent_info = Some(json!({"name": "fake-steer"}));
+    s.meta.lock().unwrap().agent_info = Some(json!({"name": "fake-steer"}).into());
     s.queue_moved.notify_waiters();
     release.send(()).unwrap();
 
@@ -310,7 +310,7 @@ async fn a_persons_steer_before_initialize_stays_queued_when_harness_cannot_stee
     assert_eq!(accepted["queued"], json!(true), "{accepted}");
 
     // Initialize settles with steering unsupported.
-    s.meta.lock().unwrap().agent_info = Some(json!({"name": "gemini-cli"}));
+    s.meta.lock().unwrap().agent_info = Some(json!({"name": "gemini-cli"}).into());
     release.send(()).unwrap();
 
     let running = async {

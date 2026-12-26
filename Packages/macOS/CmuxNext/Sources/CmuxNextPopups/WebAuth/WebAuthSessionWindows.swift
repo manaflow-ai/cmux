@@ -21,6 +21,7 @@ package final class WebAuthSessionWindows: WebAuthSessionOpening {
     private let signInCallbacks: CEFSignInCallbacks
     private let contextMenus: BrowserContextMenuBuilder
     private let activeLook: ActiveLookScope?
+    private let makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)?
     private let present: @MainActor (NSWindow, WindowActivation.Intent) -> Void
     private(set) var windows: [UUID: WebAuthSessionWindow] = [:]
     /// A sign-in's window ended (its callback, its close button, Escape, the system cancelling): the app's palette comes
@@ -47,6 +48,7 @@ package final class WebAuthSessionWindows: WebAuthSessionOpening {
         signInCallbacks: CEFSignInCallbacks,
         contextMenus: BrowserContextMenuBuilder,
         activeLook: ActiveLookScope?,
+        makePageInfoWebContent: (@MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)?)? = nil,
         present: @escaping @MainActor (NSWindow, WindowActivation.Intent) -> Void = { WindowActivation.show($0, $1) }
     ) {
         self.host = host
@@ -55,13 +57,14 @@ package final class WebAuthSessionWindows: WebAuthSessionOpening {
         self.signInCallbacks = signInCallbacks
         self.contextMenus = contextMenus
         self.activeLook = activeLook
+        self.makePageInfoWebContent = makePageInfoWebContent
         self.present = present
     }
 
     package func open(_ request: any WebAuthSessionRequest, broker: WebAuthSessionBroker) -> (any WebAuthSessionSurface)? {
         let window = WebAuthSessionWindow(
             request: request, broker: broker, host: host, logger: logger,
-            profiles: profiles, signInCallbacks: signInCallbacks, contextMenus: contextMenus, activeLook: activeLook,
+            profiles: profiles, signInCallbacks: signInCallbacks, contextMenus: contextMenus, activeLook: activeLook, makePageInfoWebContent: makePageInfoWebContent,
             present: present
         ) { [weak self] id in
             self?.windows[id] = nil

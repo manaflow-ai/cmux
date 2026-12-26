@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
+import { formatDate } from "../../../ui/intl";
 import { Select } from "../../../ui/Select";
 import { DOTENV_LINE_BREAK, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { useCardWindow, windowGap } from "../cardWindow";
@@ -93,7 +94,7 @@ function VaultRows<Row extends { name: string }>({
   );
 }
 
-const when = (ms: number) => new Date(ms).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
+const when = (ms: number) => formatDate(ms, locale(), { dateStyle: "medium", timeStyle: "short" });
 
 type Failure = { message: string; keyShaped?: string } | null;
 

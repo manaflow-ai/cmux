@@ -221,7 +221,7 @@ impl AcpBackground {
 /// Whether the chat's agent has its own bridge that reports its background commands: Claude Code
 /// (`claude_stdio`) or Codex's app-server (`codex_app_server`).
 fn bridged(meta: &SessionMeta) -> bool {
-    crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+    crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
         || crate::codex_app_server::is_profile_launch(&meta.harness_argv)
 }
 

@@ -1,11 +1,13 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
 /// The release click trace (`cmux app clicks`, #49788). Leo, 2026-11-22: "for some reason i cant click into the
 /// composer of the gui chat to focus on it rn". Nothing in a release build said where those clicks went; each press
 /// now records the window it reached, what took or forwarded it, and what the page did with its focus grant.
+@Suite(.closesItsWindows)
 @MainActor struct ClickTraceTests {
     final class Clock {
         var uptime: TimeInterval = 100

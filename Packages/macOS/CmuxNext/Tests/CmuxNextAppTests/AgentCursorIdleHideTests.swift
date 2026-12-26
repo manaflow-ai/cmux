@@ -1,5 +1,6 @@
 import CmuxAgentCursor
 import CmuxNextAgentCursor
+@testable import CmuxNextApp
 import CmuxNextDesign
 import CoreGraphics
 import QuartzCore
@@ -11,7 +12,7 @@ import Testing
 @MainActor
 struct AgentCursorIdleHideTests {
     @Test func aCursorFadesTenSecondsAfterItsLastAction() throws {
-        let host = AgentCursorLayerHost(hostLayer: CALayer())
+        let host = AgentCursorLayerHost(hostLayer: CALayer(), motion: AgentCursorWiring.motionPolicy)
         host.apply(.place(session: "s", point: CGPoint(x: 10, y: 10)))
         let root = try #require(host.cursorLayer(for: "s")).root
         let fade = try #require(root.animation(forKey: "agentCursor.idleHide") as? CABasicAnimation)
@@ -28,7 +29,7 @@ struct AgentCursorIdleHideTests {
     /// Its fade takes the motion settings (cx-yt7ya): a literal 0.3 s ran at every animation speed
     /// and past the Reduce Motion ceiling.
     @Test func theIdleFadeKeepsToReduceMotionsCeiling() throws {
-        let host = AgentCursorLayerHost(hostLayer: CALayer())
+        let host = AgentCursorLayerHost(hostLayer: CALayer(), motion: AgentCursorWiring.motionPolicy)
         // Synchronous: the override is process-wide.
         let (duration, ceiling) = try { () throws -> (CFTimeInterval, TimeInterval) in
             Motion.reduceMotionOverride = true
@@ -81,7 +82,7 @@ struct AgentCursorIdleHideTests {
     /// travel drew nothing, its click ripple included, on a cursor held at opacity 0.
     @Test(arguments: ["click", "double_click", "right_click", "move", "scroll", "type", "key"])
     func anInputWhereTheFadedCursorRestsShowsItAgain(kind: String) throws {
-        let host = AgentCursorLayerHost(hostLayer: CALayer())
+        let host = AgentCursorLayerHost(hostLayer: CALayer(), motion: AgentCursorWiring.motionPolicy)
         let model = AgentCursorOverlayModel(resolver: Page(), host: host, animatesMovement: { true })
         model.render(Self.input("click", seq: 0))
         let root = try #require(host.cursorLayer(for: "s")).root

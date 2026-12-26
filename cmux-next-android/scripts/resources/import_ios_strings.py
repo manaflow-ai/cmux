@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -139,6 +140,64 @@ def collect(root: Path) -> tuple[list[dict], dict[str, int]]:
     return rows, skipped
 
 
+_IOS_RESOURCE_RE = re.compile(r"\bR\.string\.(ios_[a-z0-9_]+)\b")
+_SKIP_KT_DIRS = frozenset({".git", ".gradle", "build"})
+
+
+def _iter_kt_files(root: Path) -> list[tuple[str, Path]]:
+    found: list[tuple[str, Path]] = []
+    stack = [(str(root), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in _SKIP_KT_DIRS:
+                                next_rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                                stack.append((entry.path, next_rel))
+                        elif name.endswith(".kt") and entry.is_file(follow_symlinks=True):
+                            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                            found.append((rel, Path(entry.path)))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def _scan_android_kt(
+    android_root: Path | None, resources: set[str]
+) -> tuple[dict[str, list[dict[str, str | int]]], set[str]]:
+    sites: dict[str, list[dict[str, str | int]]] = defaultdict(list)
+    referenced: set[str] = set()
+    if android_root is None or not android_root.exists():
+        return {}, referenced
+    findall = _IOS_RESOURCE_RE.findall
+    for relative, path in _iter_kt_files(android_root):
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if b"R.string.ios_" not in raw:
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        for line_number, line in enumerate(text.splitlines(), 1):
+            if "R.string.ios_" not in line:
+                continue
+            for resource in findall(line):
+                referenced.add(resource)
+                if resource in resources:
+                    sites[resource].append({"file": relative, "line": line_number})
+    return dict(sorted(sites.items())), referenced
+
+
 def android_call_sites(android_root: Path | None, resources: set[str]) -> dict[str, list[dict[str, str | int]]]:
     """Return real Kotlin call sites for generated resources.
 
@@ -146,40 +205,21 @@ def android_call_sites(android_root: Path | None, resources: set[str]) -> dict[s
     the importer catches stale references without translating route IDs, protocol
     fields, or demo-only labels.
     """
-    sites: dict[str, list[dict[str, str | int]]] = defaultdict(list)
-    if android_root is None or not android_root.exists():
-        return {}
-    pattern = re.compile(r"\bR\.string\.(ios_[a-z0-9_]+)\b")
-    for path in sorted(android_root.rglob("*.kt")):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        relative = path.relative_to(android_root).as_posix()
-        for line_number, line in enumerate(text.splitlines(), 1):
-            for resource in pattern.findall(line):
-                if resource in resources:
-                    sites[resource].append({"file": relative, "line": line_number})
-    return dict(sorted(sites.items()))
+    sites, _ = _scan_android_kt(android_root, resources)
+    return sites
 
 
 def write_report(report: Path, rows: list[dict], skipped: Counter, android_root: Path | None) -> None:
     resources = {row["name"] for row in rows}
-    call_sites = android_call_sites(android_root, resources)
+    call_sites, referenced = _scan_android_kt(android_root, resources)
     payload = {
         "generated": len(rows),
         "skipped": dict(sorted(skipped.items())),
         "resources": sorted(resources),
         "android_call_sites": call_sites,
         "android_call_site_count": sum(len(sites) for sites in call_sites.values()),
-        "unresolved_android_resources": [],
+        "unresolved_android_resources": sorted(referenced - resources),
     }
-    if android_root is not None and android_root.exists():
-        pattern = re.compile(r"\bR\.string\.(ios_[a-z0-9_]+)\b")
-        referenced = set()
-        for path in android_root.rglob("*.kt"):
-            referenced.update(pattern.findall(path.read_text(encoding="utf-8")))
-        payload["unresolved_android_resources"] = sorted(referenced - resources)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

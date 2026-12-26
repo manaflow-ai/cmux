@@ -17,6 +17,9 @@
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::fmt;
+#[path = "envelope_fast.rs"]
+mod envelope_fast;
+
 use std::ops::Range;
 
 /// The `type` of a line.
@@ -49,6 +52,13 @@ pub struct Envelope {
 /// The routing fields of `line`, or `None` when the app must decode it
 /// itself (see the module docs).
 pub fn scan(line: &[u8]) -> Option<Envelope> {
+    match envelope_fast::scan_fast(line) {
+        envelope_fast::FastOutcome::Done(result) => result,
+        envelope_fast::FastOutcome::UseSerde => scan_serde(line),
+    }
+}
+
+fn scan_serde(line: &[u8]) -> Option<Envelope> {
     // The app's decoder refuses a line that is not UTF-8; IgnoredAny would not check skipped strings.
     std::str::from_utf8(line).ok()?;
     let mut deserializer = serde_json::Deserializer::from_slice(line);
@@ -63,17 +73,17 @@ fn fallback<E: de::Error>() -> E {
 }
 
 #[derive(Default)]
-struct Fields {
-    id: Option<u64>,
-    ok: Option<bool>,
-    event: Option<Range<usize>>,
-    stream_id: Option<Range<usize>>,
-    line_type: LineType,
-    data_lines: Option<u64>,
+pub(super) struct Fields {
+    pub(super) id: Option<u64>,
+    pub(super) ok: Option<bool>,
+    pub(super) event: Option<Range<usize>>,
+    pub(super) stream_id: Option<Range<usize>>,
+    pub(super) line_type: LineType,
+    pub(super) data_lines: Option<u64>,
 }
 
 impl Fields {
-    fn finish(self) -> Option<Envelope> {
+    pub(super) fn finish(self) -> Option<Envelope> {
         // An `ok:false` reply's error fields are the general decoder's.
         if self.ok == Some(false) {
             return None;

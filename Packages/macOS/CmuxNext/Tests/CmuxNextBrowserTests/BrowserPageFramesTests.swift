@@ -125,6 +125,46 @@ import Testing
         #expect(Self.names(in: folder) == ["tab_1@2x.jpg", "tab_2@2x.jpg", "tab_3@1x.jpg"])
     }
 
+    @Test func prefetchIndexesKeysWithoutRetainingPictureBytesInMemory() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = try #require(BrowserPageFrames.encoded(try Self.picture()))
+        BrowserPageFrames.write(data, key: "tab_1", scale: 2, to: folder, capacity: 1 << 20)
+        try await Task.sleep(for: .milliseconds(20))
+        BrowserPageFrames.write(data, key: "tab_2", scale: 2, to: folder, capacity: 1 << 20)
+
+        let frames = BrowserPageFrames(directory: folder, capacity: data.count)
+        await frames.prefetch(on: BackgroundWork()).value
+        #expect(frames.keys == ["tab_2"], "indexing respects the capacity budget newest first")
+        #expect(frames.hasPicture("tab_2") && !frames.hasPicture("tab_1"))
+        #expect(try #require(await frames.lastPicture("tab_2")).width == 200)
+
+        // Removing the file behind the store proves prefetch did not retain JPEG Data in RAM.
+        try FileManager.default.removeItem(at: folder.appending(path: "tab_2@2x.jpg"))
+        #expect(await frames.lastPicture("tab_2") == nil, "lastPicture reads from disk on demand rather than retaining prefetched bytes")
+    }
+
+    @Test func saveAndRemoveBeforePrefetchCompletesTakePrecedence() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = try #require(BrowserPageFrames.encoded(try Self.picture()))
+        BrowserPageFrames.write(data, key: "tab_saved", scale: 2, to: folder, capacity: 1 << 20)
+        BrowserPageFrames.write(data, key: "tab_removed", scale: 2, to: folder, capacity: 1 << 20)
+        BrowserPageFrames.write(data, key: "tab_kept", scale: 2, to: folder, capacity: 1 << 20)
+
+        let work = BackgroundWork()
+        let frames = BrowserPageFrames(directory: folder)
+        let prefetch = frames.prefetch(on: work)
+        frames.save(try Self.picture(0.9), for: "tab_saved", scale: 1)
+        frames.remove("tab_removed")
+        await prefetch.value
+
+        #expect(!frames.hasPicture("tab_saved"), "a save during prefetch supersedes the prior run index")
+        #expect(frames.keys.contains("tab_saved"))
+        #expect(!frames.hasPicture("tab_removed") && !frames.keys.contains("tab_removed"))
+        #expect(frames.hasPicture("tab_kept") && frames.keys.contains("tab_kept"))
+    }
+
     @Test func noFolderKeepsNothing() async throws {
         let frames = BrowserPageFrames(directory: nil)
         await frames.prefetch(on: BackgroundWork()).value

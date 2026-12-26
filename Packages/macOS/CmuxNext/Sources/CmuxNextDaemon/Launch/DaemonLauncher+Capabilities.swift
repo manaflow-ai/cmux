@@ -14,7 +14,7 @@ extension DaemonLauncher {
     /// better than an app that cannot start its daemon at all. The bundled
     /// binary always has the option (`Configuration.binaryIsBundled`), so
     /// only an external binary is probed.
-    func supportsReapGrace() async -> Bool {
+    @concurrent func supportsReapGrace() async -> Bool {
         if configuration.binaryIsBundled { return true }
         for arguments in [["--help"], ["help", "start"]] {
             do {

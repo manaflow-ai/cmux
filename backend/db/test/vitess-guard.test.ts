@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { loadMigrations } from "../migrate-mysql.ts"
+import { applyAfterDeploy, loadMigrations, type Migration } from "../migrate-mysql.ts"
 import { historyProblems, lintMysqlFile, pendingForPhase, releaseGateProblems, schemaDiff, type SchemaSnapshot } from "../vitess-guard.ts"
 
 // plans/cmux-next/db-migrations-DESIGN.md: the Vitess rails. Expand files only add things the
@@ -120,6 +120,37 @@ describe("staging-first phases", () => {
     const pending = files([["0002_a", e], ["0003_b", c], ["0004_c", e]])
     expect(pendingForPhase(pending, "expand").map((m) => m.name)).toEqual(["0002_a"])
     expect(pendingForPhase(pending, "all").map((m) => m.name)).toEqual(["0002_a", "0003_b", "0004_c"])
+  })
+})
+
+describe("contract files straight after a deploy", () => {
+  const file = (name: string, phase: string): Migration => ({ name, checksum: name, text: `-- phase: ${phase}\n`, statements: [name] })
+  /** What reached the database, in order, with the wait and each connection's end. */
+  const run = async (migrations: Array<Migration>, had: Array<string> = []) => {
+    const log: Array<string> = []
+    const done = new Map(had.map((name) => [name, name]))
+    const open = async () =>
+      ({
+        query: async (sql: string, values?: Array<string>) => {
+          if (sql.startsWith("SELECT")) return [[...done].map(([name, checksum]) => ({ name, checksum }))]
+          if (values) done.set(values[0]!, values[1]!)
+          else if (!sql.startsWith("CREATE TABLE IF NOT EXISTS schema_migrations")) log.push(sql)
+          return [[]]
+        },
+        end: async () => void log.push("end"),
+      }) as never
+    const result = await applyAfterDeploy(open, migrations, 360_000, async (ms, pending) => void log.push(`wait ${ms} for ${pending.join()}`))
+    return { log, result }
+  }
+
+  it("waits before a contract file, with the additions already in and no connection held", async () => {
+    const { log, result } = await run([file("0002_a", "expand"), file("0003_b", "contract"), file("0004_c", "expand")])
+    expect(log).toEqual(["0002_a", "end", "wait 360000 for 0003_b,0004_c", "0003_b", "0004_c", "end"])
+    expect(result).toEqual({ applied: ["0002_a", "0003_b", "0004_c"], pending: [] })
+  })
+  it("does not wait without one, or when it already ran", async () => {
+    expect((await run([file("0002_a", "expand")])).log).toEqual(["0002_a", "end"])
+    expect((await run([file("0002_a", "expand"), file("0003_b", "contract")], ["0002_a", "0003_b"])).log).toEqual(["end"])
   })
 })
 

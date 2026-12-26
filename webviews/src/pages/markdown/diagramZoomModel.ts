@@ -50,10 +50,27 @@ function rewriteUrlReferences(value: string, idMap: ReadonlyMap<string, string>)
   });
 }
 
+const SIMPLE_SVG_ID_RE = /^[\w-]+$/;
+const STYLE_ID_SELECTOR_RE = /#([\w-]+)/g;
+
 function rewriteStyleIds(css: string, idMap: ReadonlyMap<string, string>): string {
   let updated = rewriteUrlReferences(css, idMap);
-  // Mermaid 11 scopes its <style> rules with `#<svg-id> ...`. Update those selectors to match the
-  // renamed ids so styles continue to apply inside the lightbox clone.
+  if (idMap.size === 0 || !updated.includes("#")) return updated;
+  // Mermaid 11 scopes its <style> rules with `#<svg-id> ...`. Rewrite all standard word/hyphen IDs
+  // in a single pass without compiling O(N) RegExp objects; fall back only for IDs with special chars.
+  let allSimple = true;
+  for (const oldId of idMap.keys()) {
+    if (!SIMPLE_SVG_ID_RE.test(oldId)) {
+      allSimple = false;
+      break;
+    }
+  }
+  if (allSimple) {
+    return updated.replace(STYLE_ID_SELECTOR_RE, (match, id: string) => {
+      const renamed = idMap.get(id);
+      return renamed !== undefined ? `#${renamed}` : match;
+    });
+  }
   for (const [oldId, newId] of idMap) {
     if (!updated.includes(`#${oldId}`)) continue;
     updated = updated.replace(new RegExp(`#${escapeRegExp(oldId)}(?![\\w-])`, "g"), `#${newId}`);

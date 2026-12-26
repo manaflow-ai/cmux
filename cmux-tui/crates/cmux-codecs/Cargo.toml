@@ -38,7 +38,7 @@ libc = "0.2"
 serde_json = "1"
 
 [build-dependencies]
-bindgen = { version = "0.72", optional = true }
+bindgen = { version = "0.72", default-features = false, features = ["runtime"], optional = true }
 
 [profile.release]
 debug = 1

@@ -12,6 +12,7 @@ final class HomeChiefOnboardingAvatar: NSView {
     private let edit = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.editPhoto)
     private var scale: CGFloat = 1
     private var isHovered = false { didSet { if isHovered != oldValue { paintHover() } } }
+    private var tracking: NSTrackingArea?
     var onClick: () -> Void = {}
 
     static let side: CGFloat = 42
@@ -83,8 +84,7 @@ final class HomeChiefOnboardingAvatar: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

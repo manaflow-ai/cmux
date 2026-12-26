@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextRemoteView
 
 #if DEBUG
@@ -134,7 +135,7 @@ public nonisolated struct RemoteBrowserInputEncoder {
 
     /// The bytes of one event, as the host reads them.
     public static func bytes(_ event: RemoteRdJSON) -> Data? {
-        try? JSONEncoder().encode(event)
+        try? JSONCoders.encode(event)
     }
 
     /// Keys whose DOM `key` is a name rather than the typed text.

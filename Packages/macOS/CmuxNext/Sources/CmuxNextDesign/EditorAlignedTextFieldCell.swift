@@ -31,6 +31,7 @@ open class EditorAlignedTextFieldCell: NSTextFieldCell {
     /// of its own (an AppKit placeholder set on the cell, if any, then draws as AppKit does).
     public var drawnPlaceholder: NSAttributedString? {
         didSet {
+            guard oldValue != drawnPlaceholder else { return }
             setAccessibilityPlaceholderValue(drawnPlaceholder?.string)
             controlView?.needsDisplay = true
         }

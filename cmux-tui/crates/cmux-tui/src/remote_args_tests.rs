@@ -42,19 +42,13 @@ fn daemon_accepts_native_and_durable_object_relay_registrations() {
 fn daemon_rejects_inline_relay_ticket() {
     const CHILD_ENV: &str = "CMUX_DAEMON_RELAY_TICKET_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("remote_args_tests::daemon_rejects_inline_relay_ticket")
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese daemon relay-ticket rejection child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        cmux_unix_socket::runs_one_test(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("remote_args_tests::daemon_rejects_inline_relay_ticket")
+                .arg("--exact")
+                .arg("--nocapture")
+                .env(CHILD_ENV, "1")
+                .env("LC_ALL", "ja_JP.UTF-8"),
         );
         return;
     }

@@ -37,9 +37,11 @@
 set -euo pipefail
 root="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 exec python3 - "$root" <<'PY'
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 root = sys.argv[1]
 sources = os.path.join(root, "Sources")
@@ -140,29 +142,64 @@ _BYTE_NEEDLES = (
     b".transition(", b".contentTransition(", b".symbolEffect(", b".matchedGeometryEffect(",
     b"phaseAnimator", b"keyframeAnimator", b"animationBehavior", b".animates", b"entrance",
 )
-_STR_NEEDLES = tuple(n.decode("ascii") for n in _BYTE_NEEDLES)
+_BYTE_NEEDLES_RE = re.compile(b"|".join(re.escape(n) for n in _BYTE_NEEDLES))
+_STR_NEEDLES_RE = re.compile("|".join(re.escape(n.decode("ascii")) for n in _BYTE_NEEDLES))
 
-failures = []
-for directory, _, files in os.walk(sources):
-    for name in files:
-        if not name.endswith(".swift"):
+def _discover_swift(sources_dir, exempt_prefixes):
+    found = []
+    if not os.path.isdir(sources_dir):
+        return found
+    stack = [sources_dir]
+    while stack:
+        directory = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                entries = list(it)
+        except OSError:
             continue
-        path = os.path.join(directory, name)
-        if path.startswith(exempt):
-            continue
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                try:
+                    is_link = entry.is_symlink()
+                except OSError:
+                    continue
+                if not is_link and not (entry.path + os.sep).startswith(exempt_prefixes):
+                    stack.append(entry.path)
+                continue
+            if not entry.name.endswith(".swift"):
+                continue
+            path = entry.path
+            if path.startswith(exempt_prefixes):
+                continue
+            found.append(path)
+    found.sort()
+    return found
+
+def _scan_batch(paths):
+    out = []
+    byte_re = _BYTE_NEEDLES_RE
+    str_re = _STR_NEEDLES_RE
+    prefilter = PREFILTER
+    root_prefix = root.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    for path in paths:
         with open(path, "rb") as handle:
             raw_b = handle.read()
-        if not any(n in raw_b for n in _BYTE_NEEDLES):
+        if byte_re.search(raw_b) is None:
             continue
         raw_text = raw_b.decode("utf-8")
         if "\r" in raw_text:
             raw_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
-        if not PREFILTER.search(raw_text):
+        if prefilter.search(raw_text) is None:
             continue
         lines = raw_text.splitlines()
-        rel = os.path.relpath(path, root)
+        rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
         for index, line in enumerate(lines):
-            if not any(n in line for n in _STR_NEEDLES) or not PREFILTER.search(line):
+            if str_re.search(line) is None or prefilter.search(line) is None:
                 continue
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("///") or stripped.startswith("*"):
@@ -175,14 +212,14 @@ for directory, _, files in os.walk(sources):
                     if allowed is None:
                         allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
                     if not allowed:
-                        failures.append(f"{rel}:{index + 1}: {rule}: {stripped}")
+                        out.append(f"{rel}:{index + 1}: {rule}: {stripped}")
             if ".animator()" in code and animator_use.search(code):
                 if allowed is None:
                     allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
                 if not allowed:
                     window = [code_part(l) for l in lines[max(0, index - 40):index + 41]]
                     if not any(in_gate.search(l) for l in window):
-                        failures.append(f"{rel}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
+                        out.append(f"{rel}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
             if "Motion." in code:
                 for match in motion_call.finditer(code):
                     head = code[match.end():].split("{", 1)[0]
@@ -190,7 +227,37 @@ for directory, _, files in os.walk(sources):
                         if allowed is None:
                             allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
                         if not allowed:
-                            failures.append(f"{rel}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
+                            out.append(f"{rel}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
+    return out
+
+def _usable_cpus():
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+swift_paths = _discover_swift(sources, exempt)
+workers = min(_usable_cpus(), 8)
+if len(swift_paths) >= 128 and workers >= 2 and sys.platform != "win32" and threading.active_count() == 1:
+    chunk_size = max(32, (len(swift_paths) + workers * 4 - 1) // (workers * 4))
+    chunks = [swift_paths[i:i + chunk_size] for i in range(0, len(swift_paths), chunk_size)]
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        failures = _scan_batch(swift_paths)
+    else:
+        try:
+            batches = pool.map(_scan_batch, chunks)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        failures = [item for batch in batches for item in batch]
+else:
+    failures = _scan_batch(swift_paths)
 
 if failures:
     print("check-motion: every animation goes through a Motion gate with a category (plans/cmux-next/motion-DESIGN.md):")

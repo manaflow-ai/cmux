@@ -1,5 +1,6 @@
 import Foundation
 import os
+import CmuxNextCompat
 
 /// The files a person collapsed from their header caret in the diff page (React UIs lead review
 /// of S4, P2-4): `<repo root>\u{0}<path>` keys, at most ``DiffPrefKey/maximumCollapsedFiles``,
@@ -52,14 +53,14 @@ public final class DiffCollapsedFiles {
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= 4 * 1024 * 1024,
               // concurrency-allow: @concurrent, one capped read of a small local file
               let data = try? Data(contentsOf: url),
-              let entries = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+              let entries = try? JSONCoders.decode([String].self, from: data) else { return [] }
         return Array(entries.suffix(DiffPrefKey.maximumCollapsedFiles))
     }
 
     @concurrent private static func write(_ entries: [String], to url: URL) async {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(entries).write(to: url, options: .atomic)
+            try JSONCoders.encode(entries).write(to: url, options: .atomic)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "diff-collapsed")
                 .error("collapsed files not saved: \(error.localizedDescription, privacy: .public)")
