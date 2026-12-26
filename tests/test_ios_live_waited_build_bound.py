@@ -70,9 +70,7 @@ class WaitedBuildBound(unittest.TestCase):
 
     def test_a_slot_whose_build_outlived_its_lease_is_not_handed_out(self) -> None:
         root = self.tmp / "ios-live"
-        # No floor and no room asked for a cold build: a runner with a small disk gives a slot here too.
-        env = dict(self.env, IOS_LIVE_ROOT=str(root), IOS_LIVE_SLOTS_PER_HOST="2", IOS_LIVE_MIN_FREE_GIB="0",
-                   IOS_LIVE_COLD_SLOT_GIB="0", IOS_LIVE_SUPERVISE="0")
+        env = dict(self.env, IOS_LIVE_ROOT=str(root), IOS_LIVE_SLOTS_PER_HOST="2", IOS_LIVE_MIN_FREE_GIB="0", IOS_LIVE_SUPERVISE="0")
         env.pop("IOS_LIVE_HOST")
 
         def take(owner: str) -> str:
@@ -83,6 +81,7 @@ class WaitedBuildBound(unittest.TestCase):
 
         lease = root / "slots/1/lease"
         lease.mkdir(parents=True)
+        (root / "host.own.conf").write_text("slots=2\n")  # else a runner with 4 cores has one slot (slot_cap)
         (lease / "owner.json").write_text('{"owner": "alice", "since": 1, "until": 2}')
         build = os.open(lease / "drive.lock", os.O_RDWR | os.O_CREAT, 0o644)
         fcntl.flock(build, fcntl.LOCK_EX)
