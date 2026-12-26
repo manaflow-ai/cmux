@@ -568,9 +568,13 @@ spare_soon() {
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then return 0; fi
   # In a session of its own: a job that ends seconds after its rebuild took its process group, and the spare being
   # sealed in it, down with it, at every rebuild (130 of 130 copies on one warm slot by 2026-12-25).
-  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
-    nohup nice -n 10 "$self" spare "$name" >"$dir/spare.log" 2>&1 </dev/null &
-  echo "$!" >"$dir/spare.pid"
+  # Popen returns once the child has its own session, so the pid is never there while a kill of the job still reaches it.
+  python3 -c 'import os, subprocess, sys
+d = sys.argv[1]
+p = subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL, stdout=open(d + "/spare.log", "w"), stderr=subprocess.STDOUT,
+                     start_new_session=True)
+with open(d + "/spare.pid.new", "w") as f: f.write("%d\n" % p.pid)
+os.replace(d + "/spare.pid.new", d + "/spare.pid")' "$dir" nohup nice -n 10 "$self" spare "$name" || true
 }
 # The half-made copies NAME-fN that nobody uses, one path per line: what a `spare` or `clone` killed part way leaves (the
 # app's files and nothing else). The next one takes the next free number, so before 2026-12-25 every killed one stayed: 165
