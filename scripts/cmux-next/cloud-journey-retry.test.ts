@@ -287,12 +287,9 @@ describe("every workflow reads a Stack pair its job can see", () => {
         }
       }
     }
-    // Missing until a production pair is sealed to cmux-vm-production (cmuxterm-hq#8702): its journeys around a
-    // deploy end as not-run with an error annotation, and cmux-vm.yml's journey-production job proves the deploy.
     // The Accounts NIGHTLY probe's own pair (#60284: "dependent on ... dedicated probe secrets"), not sealed to
     // cmux-next-cloud-journey yet; its job maps it to CMUX_UITEST_STACK_*. Sealed, it moves into `held` above.
     const awaited = new Set([
-      ...["CMUX_JOURNEY_PROD_STACK_EMAIL", "CMUX_JOURNEY_PROD_STACK_PASSWORD"].map((name) => `cmux-vm.yml deploy-production (cmux-vm-production): ${name}`),
       ...["CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"].map((name) => `accounts-nightly-probe.yml probe (cmux-next-cloud-journey): ${name}`),
     ])
     expect(wrong.filter((line) => !awaited.has(line))).toEqual([])

@@ -902,7 +902,8 @@ jobs:
   # missing run holds no deploy: it only means that no journey rolls it back. Not for an image roll or rollback.
   journey-baseline-production:
     needs: check
-    if: ${{ (!cancelled() && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy-production')) && needs.check.result == 'success' && !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
+    if: >-
+      ${{ (!cancelled() && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy-production')) && needs.check.result == 'success' && !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     outputs:
@@ -1069,6 +1070,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bun ../../scripts/cmux-next/release/worker-release.ts previous --worker cmux-vm-production --wrangler node_modules/.bin/wrangler --out "$RUNNER_TEMP/cmux-vm-previous-version" ${{ inputs.first_production_deploy && '--allow-first-deploy' || '' }}
+      - name: Note the commit and version this deploy replaces
+        id: replaced
+        if: steps.gate.outputs.enabled == 'true'
+        continue-on-error: true
+        run: |
+          echo "commit=""$(curl -s -m 20 -o /dev/null -D - "https://vm.cmux.dev/healthz" | tr -d '\r' | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true)" >> "$GITHUB_OUTPUT"
+          echo "version=$(tr -cd '0-9a-f-' < "$RUNNER_TEMP/cmux-vm-previous-version" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
       # Image rolls and other pushes run in different groups, so an older run can reach this point after a newer one has
       # deployed (2026-12-26: run 51865075355 put an older commit over an image roll, whose smoke then failed and took a
       # good image out). A stop fails this job before its upload, which image-roll-settle reads as "never deployed".
@@ -1083,13 +1091,6 @@ jobs:
           base="${URL:-https://vm.cmux.dev}"
           bun ../../scripts/cmux-next/release/worker-release.ts guard --worker cmux-vm-production --serving-url "${base%/}/healthz" \
             --candidate "$GITHUB_SHA" --branch feat-cmux-next --older-reason "$OLDER_REASON" ${FIRST:+"$FIRST"}
-      - name: Note the commit and version this deploy replaces
-        id: replaced
-        if: steps.gate.outputs.enabled == 'true'
-        continue-on-error: true
-        run: |
-          echo "commit=""$(curl -s -m 20 -o /dev/null -D - "https://vm.cmux.dev/healthz" | tr -d '\r' | awk -F': *' 'tolower($1) == "x-cmux-commit" && $2 ~ /^[0-9a-f]+$/ && length($2) == 40 { print $2; exit }' || true)" >> "$GITHUB_OUTPUT"
-          echo "version=$(tr -cd '0-9a-f-' < "$RUNNER_TEMP/cmux-vm-previous-version" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
       - name: Deploy and set secrets
         id: deploy
         if: steps.gate.outputs.enabled == 'true'
