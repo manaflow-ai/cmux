@@ -5,6 +5,9 @@
 //! cmux-remote's Noise XX client pinned to the machine's key, one service hello, then raw bytes.
 #![cfg(unix)]
 
+#[path = "hub_carrier_web/page_client.rs"]
+mod page_client;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
