@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/51971650106",
+  "recorded_at": "2026-12-26T16:08:32Z",
+  "reason": "cmux-tui 6b44c1efc9ef changes the image's cmux-tui (pinned d7d5d1903dc8)",
+  "dry_run": false,
+  "cmux_tui": "6b44c1efc9ef10fb1ff1ec3e53bb7d0e540abdc4",
+  "fixes": [
+    {
+      "sha": "2f5ea8272bafd2c8ea24f75171c0fea0ce23a211",
+      "mergedAt": "2026-12-26T15:30:19Z",
+      "subject": "fix(cmux-hop-relay): address Greptile review findings on SeenWindow aliasing, RecentRing reordering, and LatestMap TTL (#89802)"
+    },
+    {
+      "sha": "2e69cb64762561070cb68955b88a560d68a309d9",
+      "mergedAt": "2026-12-26T15:21:37Z",
+      "subject": "perf(acpmux): cache remote.circuit capability per daemon socket in __pipe-host (#89595)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-26T16:08:32Z",
+    "smoke_failure": "Failed checks:\n- daemon-bound: [{\"instance\":\"\",\"bound\":\"vm-35db300cbd1947779117ec876000f6a7\",\"sshkey\":\"SHA256:MA3tePnfonKWoJQqMVwX4/dpHHKvHKLxXLqRSht6MO0\",\"daemon\":\"28cda26d1aa0\",\"machineid\":\"1b0d7145\",\"bootid\":\"cf28a183\"},{\"instance\":\"vm-c5a3b0c6afba4af386401c6ae130caf9\",\"bound\":\"vm-c5a3b0c6afba4af386401c6ae130caf9\",\"sshkey\":\"SHA256:91dLJOiKhOHqtYRMcjaFHDlWRxTBNemuHtQ8CVomCVk\",\"daemon\":\"126a7adbbd50\",\"machineid\":\"8aab07c4\",\"bootid\":\"cf28a183\"}]\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/51971650106#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
