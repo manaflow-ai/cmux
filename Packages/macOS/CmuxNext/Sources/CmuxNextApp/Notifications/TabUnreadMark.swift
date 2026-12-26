@@ -1,82 +1,41 @@
+import CmuxNextBridge
 import CmuxNextDaemon
-import CmuxNextDaemonService
+import CmuxNextDesign
+import CmuxNextNotifications
 
-/// Mark Tab Unread (`tab-mark-unread-v1`): a durable flag on the tab record in
-/// the daemon (`tab.update {marked_unread}`), apart from notification markers,
-/// so any tab can be marked whether or not it has a notification. Every client
-/// shows it as the tab's unread dot (and the workspace row's dot); a client
-/// clears it when the person views the tab (``entered(_:previous:)``).
-/// Toggle Unread, the tab menu's Mark Tab Unread and the notifications
-/// panel's row verb all run ``toggle(_:pane:context:)``.
+typealias TabUnreadMark = CmuxNextNotifications.TabUnreadMark
+
 @MainActor
-enum TabUnreadMark {
-    /// What a toggle does to a tab.
-    enum Step: Equatable {
-        /// The tab shows unread (a notification, the mark, or both): read it.
-        case read
-        /// The tab shows read: mark it unread.
-        case markUnread
-    }
-
-    /// The toggle's step for a tab that shows `showsUnread`.
-    static func step(showsUnread: Bool) -> Step { showsUnread ? .read : .markUnread }
-
-    /// Toggles `tab`: reads its notification and clears its mark when it shows
-    /// unread, else marks it unread. Throws the refusal when the tab's daemon
-    /// cannot keep the mark (an older daemon than the app: restart it).
+extension CmuxNextNotifications.TabUnreadMark {
+    /// Toggles `tab` on its owning daemon (`Option-Command-U`, palette Mark Tab Unread, and tab menu).
     static func toggle(_ tab: TabModel, pane: PaneModel, context: AppActionContext) throws {
-        let daemon = context.services.daemon(for: pane)
-        switch step(showsUnread: tab.showsUnread) {
-        case .read:
-            // Validate every write up front: a mixed-version daemon must not leave a
-            // notification acknowledged or a manual mark cleared when its conditional
-            // attention-clear capability is unavailable.
-            if tab.attention != nil {
-                guard daemon.supports(DaemonCapability.tabAttentionRequestID.rawValue), daemon.store.servesStateResources else {
-                    throw ActionFailure(message: daemon.missingCapabilityMessage(DaemonCapability.tabAttentionRequestID.rawValue))
-                }
-            }
-            if tab.hasUnread { try NotificationHandlers.acknowledge([tab.surface], context) }
-            if tab.markedUnread { try set(false, tab: tab, daemon: daemon) }
-            if tab.attention != nil { try clearAttention(tab: tab, daemon: daemon) }
-        case .markUnread:
-            try set(true, tab: tab, daemon: daemon)
-        }
+        let daemon = context.services.daemon(for: pane), notifications = context.services.notifications
+        try toggle(
+            tab, daemon: daemon, hasFinishedRing: hasAgentFinishedRing(tab, on: daemon, notifications),
+            clearAgentFinished: {
+                guard notifications.agentFinished[tab.id] != nil else { return }
+                notifications.agentFinished[tab.id] = nil
+                notifications.quietAgentFinishes.remove(tab.id)
+            },
+            acknowledge: { notifications.acknowledge(tab, owner: daemon) },
+            noteMarkedWhileViewed: { noteMarkedWhileViewed(tab, in: pane, on: daemon, notifications) })
     }
 
-    /// Sets or clears the mark through `daemon`, the one whose tree holds the
-    /// tab. A clear on a daemon without the capability does nothing (it has no
-    /// mark to clear); a mark there throws the missing-capability message.
-    static func set(_ marked: Bool, tab: TabModel, daemon: DaemonService) throws {
-        guard daemon.supports(DaemonCapability.tabMarkUnread.rawValue), daemon.store.servesStateResources,
-              let resource = tab.resourceID else {
-            guard marked else { return }
-            throw ActionFailure(message: daemon.missingCapabilityMessage(DaemonCapability.tabMarkUnread.rawValue))
-        }
-        // A read: shown now and kept while the daemon is down or restoring; only its refusal rolls it back.
-        guard marked else { return daemon.clearMarkedUnread(of: tab, resource: resource) }
-        // Shown now; the record's echo confirms it, a refused write rolls it back.
-        tab.expectMarkedUnread(marked)
-        daemon.send("tab.update", onFailure: { _ in tab.dropExpectedMarkedUnread(marked) }) {
-            try await $0.state.updateTabRecord(resource, markedUnread: marked)
-        }
+    /// Whether `tab` draws the opt-in local agent turn-end ring now (none while its chat runs a turn).
+    private static func hasAgentFinishedRing(_ tab: TabModel, on daemon: DaemonService, _ notifications: NotificationCenterService) -> Bool {
+        guard daemon.isLocal, let chat = tab.agentSession, DesignSettings.shared.attention.rings(agentChat: true),
+              notifications.agentFinished[tab.id] != nil else { return false }
+        let machines = notifications.services?.machines
+        return !AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { machines?.machineID(peer: $0) == MachineRegistry.localID })
     }
 
-    /// Mark as Read on a tab an agent marked (tab-attention-v1) drops that mark too: the person
-    /// saw what the agent asked. A daemon without conditional-clear support refuses rather than
-    /// risking an unconditional delayed clear.
-    static func clearAttention(tab: TabModel, daemon: DaemonService) throws {
-        guard daemon.supports(DaemonCapability.tabAttentionRequestID.rawValue), daemon.store.servesStateResources else {
-            throw ActionFailure(message: daemon.missingCapabilityMessage(DaemonCapability.tabAttentionRequestID.rawValue))
-        }
-        guard let resource = tab.resourceID, let request = tab.expectAttentionClear() else { return }
-        daemon.clearAttention(request, of: tab, resource: resource)
-    }
-
-    /// The ids of `viewed` tabs that `previous` did not hold: the tabs that came
-    /// into view. A tab marked while the person looks at it keeps the mark
-    /// until it leaves view and comes back, as a chat marked unread does.
-    static func entered(_ viewed: [String], previous: Set<String>) -> [String] {
-        viewed.filter { !previous.contains($0) }
+    /// Records `tab` as already looked at when it is marked unread while it shows in the active window's focused pane
+    /// (also behind a transient overlay or right after launch), so the mark stays until the person comes back to it.
+    private static func noteMarkedWhileViewed(_ tab: TabModel, in pane: PaneModel, on daemon: DaemonService,
+                                              _ notifications: NotificationCenterService) {
+        let active = notifications.services?.windows.active
+        let isFocused = active?.content?.daemon === daemon && active?.focusedPane?.pane === pane
+            && active?.focusedPane?.stripModel.selectedID?.rawValue == tab.id
+        if notifications.isViewed(tab) || isFocused { notifications.viewedTabMarks.noteViewed(notifications.highlightKey(for: tab)) }
     }
 }

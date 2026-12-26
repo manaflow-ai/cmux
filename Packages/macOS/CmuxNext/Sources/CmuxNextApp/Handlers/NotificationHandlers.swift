@@ -40,16 +40,14 @@ enum NotificationHandlers {
         })
         registry.bind("markOldestUnreadAndJumpNext", requires: ack, daemon: context.daemon, run: { _ in try run(.markOldestAndJumpNext, context) })
         registry.bind("markAllNotificationsRead", requires: ack, daemon: context.daemon, run: { _ in try run(.markAllRead, context) })
-        // Toggle Unread (Option-Command-U), classic's rule (#44931): a workspace that shows an unread dot is read, all of
-        // it, as its row's Mark as Read; else the focused tab is marked unread, as classic marks the focused panel (any tab,
-        // no notification needed). The workspace row's Mark as Read / Mark as Unread show this key.
+        // Toggle Unread (Option-Command-U) acts on the active (or targeted) tab only: unread is tab state. It marks the
+        // tab unread, or reads it when it shows unread (or rings for a finished turn); other tabs, other splits and the
+        // workspace's own mark stay untouched. The pane ring derives from the tab each pane shows
+        // (``NotificationCenterService/attentionMarks(for:shownTab:)``). The palette's Mark Tab Unread runs the same
+        // toggle (``TabUnreadMark/toggle(_:pane:context:)``); the row menu's Mark as Read reads a whole workspace.
         registry.bind("toggleUnread", run: { invocation in
-            let scope = context.scope(invocation)
-            if let workspace = scope.workspace, workspace.showsUnreadDot { return try WorkspaceMetadataHandlers.acknowledge([workspace], context) }
-            guard let (pane, id) = scope.tab, let tab = pane.tab(id) else {
-                throw ActionFailure(message: MiscHandlerStrings.noPane)
-            }
-            try TabUnreadMark.toggle(tab, pane: pane.pane, context: context)
+            guard let (tab, pane) = context.daemonTab(invocation) else { return }
+            try TabUnreadMark.toggle(tab, pane: pane, context: context)
         })
         registry.bind("notificationOpen", run: { invocation in
             guard let row = try panel.row(invocation) else { return try run(.jumpToUnread, context) }

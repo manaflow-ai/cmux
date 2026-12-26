@@ -113,9 +113,10 @@ struct ContextMenuEssentialsTests {
         }
     }
 
-    /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair),
-    /// and it shows classic's Toggle Unread key, Option-Command-U, which the person can rebind.
-    @Test func markAsReadOrUnreadFollowsPinWithClassicsKey() throws {
+    /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair).
+    /// Neither shows Option-Command-U: that key toggles the active tab only, so a workspace row showing it promised a
+    /// whole-workspace read the key no longer performs.
+    @Test func markAsReadOrUnreadFollowsPinWithoutTheTabKey() throws {
         let registry = registry()
         var unread: Set<String> = []
         for id: ActionID in ["palette.markWorkspaceRead", "palette.markWorkspaceUnread", "toggleUnread"] { registry.bind(id, invoke: { _ in }) }
@@ -133,12 +134,10 @@ struct ContextMenuEssentialsTests {
         unread = ["dot"]
         let read = try rowAfterPin("dot")
         #expect(ActionRegistry.menuRun(of: read)?.id == "palette.markWorkspaceRead")
-        #expect(read.keyEquivalent == "u" && read.keyEquivalentModifierMask == [.option, .command])
+        #expect(read.keyEquivalent.isEmpty, "Mark as Read shows \(read.keyEquivalentModifierMask) \(read.keyEquivalent), a tab key")
         let mark = try rowAfterPin("plain")
         #expect(ActionRegistry.menuRun(of: mark)?.id == "palette.markWorkspaceUnread")
-        #expect(mark.keyEquivalent == "u" && mark.keyEquivalentModifierMask == [.option, .command])
-        registry.setShortcutOverride(Shortcut("u", modifiers: [.control, .option]), for: "toggleUnread")
-        #expect(try rowAfterPin("plain").keyEquivalentModifierMask == [.control, .option], "a rebound Toggle Unread shows its new key")
+        #expect(mark.keyEquivalent.isEmpty, "Mark as Unread shows \(mark.keyEquivalentModifierMask) \(mark.keyEquivalent), a tab key")
     }
 
     /// Workspace and tab menus inline their Copy Link row directly without a `Copy ▸` IDs folder or `More ▸`
