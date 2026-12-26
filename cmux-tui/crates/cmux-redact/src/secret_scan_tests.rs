@@ -551,3 +551,6 @@ fn multiple_data_uris_keep_adjacent_secrets_masked() {
     assert!(masked.contains(&format!("data:image/png;base64,{payload}==")));
     assert!(masked.contains(&format!("data:image/jpeg;base64,{payload}==")));
 }
+
+#[path = "secret_scan_bench_tests.rs"]
+mod bench_tests;
