@@ -90,6 +90,7 @@ pub(crate) struct RemoteClientMessages {
     pub(super) machine_refused_consent: &'static str,
     pub(super) machine_refused_service_off: &'static str,
     pub(super) machine_refused: &'static str,
+    pub(super) not_started: &'static str,
     pub wireguard_hub_token_needs_hub: &'static str,
     pub stdin_claimed_twice: &'static str,
     pub hub_token_invalid: &'static str,
@@ -124,6 +125,11 @@ pub(crate) struct RemoteClientMessages {
 
 impl RemoteClientMessages {
     /// What a far machine's refusal (`reason`, its `message`) means here, and what to do.
+    /// Why nothing started the machine, and COMMAND, which starts it.
+    pub(crate) fn not_started(&self, command: &str) -> String {
+        self.not_started.replace("{command}", command)
+    }
+
     pub(crate) fn machine_refused(&self, reason: &str, message: &str) -> String {
         let template = match reason {
             "consent_required" | "consent_declined" => self.machine_refused_consent,
@@ -551,6 +557,7 @@ for up to two relay fallbacks
     machine_refused_consent: "the owner of that machine has not allowed control from elsewhere: on that Mac, open Settings > Devices and turn on Control, then run this again ({reason})",
     machine_refused_service_off: "that machine serves no cmux-tui remote daemon to its other machines: on it, run `acpmux config --set remote_daemon=127.0.0.1:PORT` ({reason})",
     machine_refused: "that machine refused the connection, and retrying will not change it: {message} ({reason})",
+    not_started: "if it is asleep: this command starts a machine only from a terminal, and it has none; `{command}` starts it",
     wireguard_hub_token_needs_hub: "--wireguard-hub-token-stdin needs --wireguard-hub",
     stdin_claimed_twice: "only one input can come from stdin: --wireguard-hub-token-stdin and --invite-file - cannot be combined",
     hub_token_invalid: "the WireGuard hub token on stdin must be one line of 1 to 255 bytes",
@@ -856,6 +863,7 @@ cmux NEXT 内では `cmux ssh [ユーザー@]ホスト` はその SSH ホスト�
     machine_refused_consent: "そのマシンの所有者が他のマシンからの操作を許可していません: その Mac で 設定 > デバイス を開いて「操作」をオンにしてから、もう一度実行してください ({reason})",
     machine_refused_service_off: "そのマシンは他のマシンに cmux-tui リモートデーモンを提供していません: そのマシンで `acpmux config --set remote_daemon=127.0.0.1:PORT` を実行してください ({reason})",
     machine_refused: "そのマシンが接続を拒否しました。再試行しても変わりません: {message} ({reason})",
+    not_started: "スリープ中の場合: このコマンドは端末から実行したときだけマシンを起動します。今回は端末がありません。`{command}` で起動できます",
     wireguard_hub_token_needs_hub: "--wireguard-hub-token-stdin には --wireguard-hub が必要です",
     stdin_claimed_twice: "標準入力から読めるのは 1 つだけです。--wireguard-hub-token-stdin と --invite-file - は併用できません",
     hub_token_invalid: "標準入力の WireGuard ハブトークンは 1 から 255 バイトの 1 行である必要があります",

@@ -21,8 +21,7 @@ const DIAL_TCP_WORKSPACE_ROOT: &str = "/";
 
 pub(super) fn run_dial_tcp(args: &[String]) -> anyhow::Result<()> {
     let messages = &catalog().remote_client;
-    let mut flags = parse_connect_flags(args)?;
-    flags.by_itself = !cmux_remote::provider::at_a_terminal();
+    let flags = parse_connect_flags(args)?.unless_at_a_terminal();
     // stdin is the stream: no other input may read from it.
     if flags.wireguard_hub_token_stdin
         || matches!(&flags.invitation, Some(InvitationArg::File(path)) if path == Path::new("-"))

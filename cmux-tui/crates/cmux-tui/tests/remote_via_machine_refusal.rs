@@ -31,6 +31,9 @@ const CONSENT_REFUSED: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,
 /// A failure a redial can cure: the relay or the far slot is not there yet.
 const RELAY_DOWN: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"relay connect failed: the relay did not answer","data":{"reason":"machine.unreachable"}}}"#;
 
+/// No daemon of the far machine is at the relay: it is off, or it sleeps.
+const NOT_SERVING: &str = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"that machine's hub carrier is off","data":{"reason":"carrier.not_serving"}}}"#;
+
 /// Bounds the wait for a command that should have ended; a passing run never waits this long.
 const HANG_GUARD: Duration = Duration::from_secs(20);
 
@@ -307,15 +310,13 @@ fn a_stalled_first_dial_says_it_is_still_connecting() {
 #[test]
 fn a_command_given_by_hand_starts_a_paused_machine_and_a_programs_own_does_not() {
     let request = r#"{"method":"workspace.list"}"#;
-    let cases: [(&str, &[&str], &[&str]); 8] = [
+    let cases: [(&str, &[&str], &[&str]); 6] = [
         ("exec", &["exec", ROUTE], &["--", "true"]),
         ("cp", &["cp", ROUTE, "remote:/etc/hostname", "/tmp/never-written"], &[]),
         ("connect", &["connect", ROUTE], &[]),
         ("connect --headless", &["connect", ROUTE, "--headless"], &[]),
         ("rpc", &["rpc", ROUTE], &[]),
         ("rpc --request", &["rpc", ROUTE, "--request", request], &[]),
-        ("forward", &["forward", ROUTE, "--workspace-root", "/tmp", "--port", "80"], &[]),
-        ("browser-proxy", &["browser-proxy", ROUTE], &[]),
     ];
     for (name, args, tail) in cases {
         assert!(asks_for_a_start(name, args, tail, None), "{name} by hand");
@@ -324,13 +325,44 @@ fn a_command_given_by_hand_starts_a_paused_machine_and_a_programs_own_does_not()
     }
 }
 
-/// ssh runs its ProxyCommand the same way for a login somebody types and for one a program opens
-/// again and again: only the first has a terminal.
+/// What goes on by itself once it runs starts the machine only where a person sits: a port left
+/// forwarded by a service, and ssh's ProxyCommand, which a program opens again and again the same
+/// way as a login somebody types. Without a terminal it says why, and which command starts it.
 #[test]
-fn an_ssh_proxy_command_starts_a_paused_machine_only_at_a_terminal() {
-    let dial = ["dial-tcp", ROUTE, "--port", "22"];
-    assert!(asks_for_a_start("ssh somebody types", &dial, &[], Some(true)));
-    assert!(!asks_for_a_start("ssh a program runs", &dial, &[], Some(false)));
+fn what_goes_on_by_itself_starts_a_paused_machine_only_at_a_terminal() {
+    let forward = ["forward", ROUTE, "--workspace-root", "/tmp", "--port", "80"];
+    let cases: [(&str, &[&str], &[&str]); 4] = [
+        ("dial-tcp", &["dial-tcp", ROUTE, "--port", "22"], &[]),
+        ("forward", &forward, &[]),
+        ("browser-proxy", &["browser-proxy", ROUTE, "--allowed-host", "a.test"], &[]),
+        ("spill", &["spill", ROUTE], &["--to", ROUTE, "--", "true"]),
+    ];
+    let starts = format!("`cmux remote exec {ROUTE} --via-machine mac -- true` starts it");
+    for (name, args, tail) in cases {
+        assert!(asks_for_a_start(name, args, tail, Some(true)), "{name} at a terminal");
+        assert!(!asks_for_a_start(name, args, tail, Some(false)), "{name} with none");
+        let said = said_when_asleep(args, tail, false);
+        assert!(said.contains(&starts), "{name} with no terminal: {said}");
+        let said = said_when_asleep(args, tail, true);
+        assert!(!said.contains(&starts), "{name} at a terminal: {said}");
+    }
+}
+
+/// The stderr of the command when the far machine's daemon is at no relay.
+fn said_when_asleep(args: &[&str], tail: &[&str], terminal: bool) -> String {
+    let scratch = Scratch::new();
+    let (acpmux, _dials) = scratch.acpmux(Some(NOT_SERVING));
+    let mut command = scratch.command(&acpmux, &scratch.invitation(), args, tail);
+    let pty = own_session(&mut command, terminal);
+    let mut child = command.spawn().unwrap();
+    let (lines, _stdout) = watch(&mut child);
+    let ended = exit_within_guard(&mut child);
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(pty);
+    let said = lines.iter().collect::<Vec<_>>().join("\n");
+    assert!(ended.is_some_and(|status| !status.success()), "{args:?}: {ended:?}: {said}");
+    said
 }
 
 /// Whether the command's first pipe asks this machine's acpmux to start the far one. `terminal`:
