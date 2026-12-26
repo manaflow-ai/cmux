@@ -451,6 +451,71 @@ for (const outcome of ["delayed", "lost", "delayed past reload"]) {
   }, 60_000);
 }
 
+for (const order of ["sender first", "peer first", "reload during reply"]) {
+  test(`two local stores, lost acknowledgement while streaming (${order})`, async () => {
+    const queued = order === "peer first";
+    const reloadEarly = order === "reload during reply";
+    const sessionId = `cv2_${crypto.randomUUID()}`;
+    const other = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+    const { id } = await other.createThread({ clientRef: sessionId, agent: "echo" });
+    await until("ready", () => app.control.getThread(id)?.marks.session_ready !== undefined);
+    const args = { sessionId, cwd: "/tmp", mcpServers: [] };
+    const a = await launch("sender-" + sessionId);
+    const b = await launch("peer-" + sessionId);
+    const send = (p: RpcPeer, text: string) => p.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const long = `Reply with exactly: ${words}`;
+    const mine = queued ? "queued" : long;
+    const ids: string[] = [];
+    try {
+      await Promise.all([a.peer.request("session/load", args), b.peer.request("session/resume", args)]);
+      await withPrompt(async (real, ...params) => {
+        const promptId = await real(...params);
+        ids.push(promptId);
+        if (params[1] !== mine) return promptId;
+        // Wait for the user event and a prefix on the independent socket before failing the POST.
+        await until("part of the reply", () => b.users.includes(mine) && b.reply().includes("w10"));
+        throw new Error("lost acknowledgement");
+      }, async () => {
+        const peerTurn = queued ? send(b.peer, long) : undefined;
+        if (queued) await until("the peer's first words", () => a.reply().includes("w2"));
+        const idle = a.idle();
+        await expect(send(a.peer, mine)).rejects.toThrow();
+        expect(b.reply()).not.toContain("w59");
+        if (reloadEarly) {
+          await a.peer.request("session/load", args);
+          expect(a.reply()).toStartWith("w0");
+          expect(a.reply()).not.toContain("w59");
+        }
+        if (peerTurn) expect((await peerTurn).stopReason).toBe("end_turn");
+        const reply = words + (queued ? "echo: queued" : "");
+        await until("both clients at the end", () => a.idle() > idle && b.reply() === reply);
+        expect(b.users).toEqual([mine]);
+        // Finish any reply already on screen. No fragment of the ambiguous one can escape.
+        expect(a.transcript()).toBe(queued || reloadEarly ? `[user:${long}]${words}` : "");
+        const before = a.transcript();
+        await a.peer.request("session/load", args);
+        // The queued prompt is interleaved with the peer's words in the authoritative log.
+        const history = app.store.events(id).map(({ ev }) => {
+          if (ev.t === "user") return `[user:${ev.text}]`;
+          return ev.t === "text" ? ev.text : "";
+        }).join("");
+        expect(a.transcript()).toBe(before + history);
+        expect(a.reply()).toBe((queued || reloadEarly ? words : "") + reply);
+      });
+      expect(await send(a.peer, "next")).toMatchObject({ stopReason: "end_turn", _meta: { "cmux.cloud": { threadId: id } } });
+      expect(a.reply().endsWith("echo: next")).toBe(true);
+      const events = app.store.events(id).map(({ ev }) => ev);
+      const users = events.flatMap((e) => e.t === "user" ? [e] : []);
+      expect(users.map((e) => e.text)).toEqual(queued ? [long, mine, "next"] : [long, "next"]);
+      expect(users.slice(0, -1).map((e) => e.id)).toEqual(ids);
+      expect(events.flatMap((e) => e.t === "turn_start" ? [e.id] : [])).toEqual(users.map((e) => e.id));
+    } finally {
+      a.proc.kill();
+      b.proc.kill();
+    }
+  }, 60_000);
+}
+
 test("the sender closes before acknowledgement and reloads without sending its other draft", async () => {
   const state = "interrupted";
   const a = await launch(state);

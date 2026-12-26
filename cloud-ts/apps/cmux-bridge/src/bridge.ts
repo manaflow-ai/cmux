@@ -200,6 +200,8 @@ export const OPTION = { size: "cloud_machine_size", effort: "effort" } as const;
 /** The settings a picker of its own shows (model, effort, mode); the rest of a harness's settings are listed by id. */
 const PICKER_CATEGORIES = ["model", "thought_level", "mode"];
 
+type TranscriptSource = { userId?: string; replyTo?: string };
+
 type Turn = {
   resolve: (r: Json) => void;
   reject: (e: Error) => void;
@@ -217,7 +219,7 @@ type Turn = {
   /** A prompt for a chat that runs, and Cloud has not answered it yet. */
   asking: boolean;
   /** Only during the prompt POST. Start holding updates at the first possible echo. */
-  pendingUpdates?: { update: Json; userId?: string }[];
+  pendingUpdates?: (TranscriptSource & { update: Json })[];
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
@@ -255,6 +257,8 @@ type Session = SessionRecord & {
   steers: Set<string>;
   /** The id of the prompt whose turn is under way, when known. */
   running?: string;
+  /** Prompts withheld after a failed POST. Withhold their replies through idle or a full load. */
+  hiddenReplies?: Set<string>;
   configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
   loading?: { resolve: () => void; reject: (e: Error) => void; replay: boolean };
@@ -1048,7 +1052,7 @@ export class Bridge {
   }
 
   private persist(s: Session) {
-    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
+    const { id, lastSeq: _l, turn: _t, tools: _o, steers: _e, running: _n, hiddenReplies: _b, configuring: _c, loading: _g, subscribed: _s, firstEventAt: _f, firstTextAt: _x, admitAhead: _d, thread: _h, refusal: _r, admitted: _a, ...rec } = s;
     this.store.put(id, rec);
   }
 
@@ -1189,8 +1193,7 @@ export class Bridge {
         if (s.turn === turn) this.acknowledge(s, turn, promptId);
       }
     } catch (e) {
-      // Without an id only a full load can replay the prompts and their replies together.
-      turn.pendingUpdates = undefined;
+      this.flushUpdates(s, turn);
       if (turn.timer) clearTimeout(turn.timer);
       if (e instanceof CloudError && e.refusal?.code === MACHINE_DELETED) {
         // The chat's machine was deleted: the chat's answer, in Cloud's words, and the turn ends (the
@@ -1521,7 +1524,10 @@ export class Bridge {
         const loading = s.loading;
         s.loading = undefined;
         // A full load replaces any still-pending transcript, including our own prompt.
-        if (loading?.replay && s.turn?.pendingUpdates) s.turn.pendingUpdates.length = 0;
+        if (loading?.replay) {
+          s.hiddenReplies = undefined;
+          if (s.turn?.pendingUpdates) s.turn.pendingUpdates.length = 0;
+        }
         // A turn that failed before this subscription began (a start refused as soon as its machine was up), or while
         // the connection was down, is told only here: the thread already says `error`, so no `thread` message follows,
         // and the chat looked at work for good. An error already shown is an earlier turn's: a chat that failed once can
@@ -1585,22 +1591,38 @@ export class Bridge {
     turn.asking = false;
     if (!turn.steered) turn.promptId = promptId;
     turn.sent = true;
-    const pending = turn.pendingUpdates;
-    turn.pendingUpdates = undefined;
-    for (const { update, userId } of pending ?? []) {
-      if (userId !== promptId) this.peer.notify("session/update", { sessionId: s.id, update });
-    }
+    this.flushUpdates(s, turn, promptId);
     if (turn.stop !== undefined) this.endTurn(s, turn.stop);
     else this.settle(s);
   }
 
-  private update(s: Session, update: Json, userId?: string) {
+  private flushUpdates(s: Session, turn: Turn, promptId?: string) {
+    const pending = turn.pendingUpdates;
+    turn.pendingUpdates = undefined;
+    for (const { update, userId, replyTo } of pending ?? []) {
+      // Without an acknowledgement, replay ambiguous prompts only on a full load.
+      // Hide their entire replies, including chunks still to come. A reply to a
+      // prompt already on screen, however, must keep all its words.
+      if (userId && !promptId) {
+        (s.hiddenReplies ??= new Set()).add(userId);
+        continue;
+      }
+      if (userId && userId === promptId) continue;
+      if (replyTo && s.hiddenReplies?.has(replyTo)) continue;
+      this.peer.notify("session/update", { sessionId: s.id, update });
+    }
+  }
+
+  private update(s: Session, update: Json, source?: TranscriptSource) {
     const pending = s.turn?.pendingUpdates;
     // Only order conversation chunks. Status (especially idle after Stop), tools
     // and configuration must keep flowing while the HTTP answer is outstanding.
     const reply = update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk";
+    const userId = source?.userId;
+    const replyTo = reply ? source?.replyTo : undefined;
+    if (replyTo && s.hiddenReplies?.has(replyTo)) return;
     if (pending && (userId || (pending.length && reply))) {
-      pending.push({ update, userId });
+      pending.push({ update, userId, replyTo });
       return;
     }
     this.peer.notify("session/update", { sessionId: s.id, update });
@@ -1630,7 +1652,7 @@ export class Bridge {
         // cmux drew its own prompt. Another client can send even identical words at the
         // same time. Keep transcript order if the socket beats the HTTP acknowledgement.
         if (live && s.turn && (!ev.id || ev.steer || ev.id === s.turn.promptId)) return;
-        const show = (content: Json) => this.update(s, { sessionUpdate: "user_message_chunk", content }, live ? ev.id : undefined);
+        const show = (content: Json) => this.update(s, { sessionUpdate: "user_message_chunk", content }, live ? { userId: ev.id } : undefined);
         if (ev.text) show({ type: "text", text: ev.text });
         for (const c of ev.content ?? []) {
           if (c.type === "image") show({ type: "image", mimeType: c.mimeType, data: c.data });
@@ -1649,7 +1671,7 @@ export class Bridge {
           content: raw?.content ?? { type: "text", text: ev.text },
           ...(ev.messageId ? { messageId: ev.messageId } : {}),
           ...(meta ? { _meta: meta } : {}),
-        });
+        }, live ? { replyTo: s.running } : undefined);
       }
       case "tool":
         return this.update(s, this.toolUpdate(s, ev));
@@ -1725,7 +1747,7 @@ export class Bridge {
         // not know goes on as one, an adapter's own notification under its own method.
         const data = obj(ev.data);
         if (!data) return;
-        if (typeof data.sessionUpdate === "string") return this.update(s, data);
+        if (typeof data.sessionUpdate === "string") return this.update(s, data, live ? { replyTo: s.running } : undefined);
         if (ev.kind.startsWith("_")) return this.peer.notify(ev.kind, { ...data, sessionId: s.id });
         return;
       }
@@ -1748,7 +1770,7 @@ export class Bridge {
           if (!live) this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
           else if (s.turn && !s.turn.gone) {
             s.turn.gone = true;
-            s.turn.pendingUpdates = undefined;
+            this.flushUpdates(s, s.turn);
             this.update(s, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.message } });
             this.endTurn(s, "end_turn");
           }
@@ -1772,6 +1794,7 @@ export class Bridge {
           if (s.thread) s.thread = { ...s.thread, status: ev.status };
           this.announce(s);
         }
+        if (ev.status === "idle") s.hiddenReplies = undefined;
         if (live && ev.status === "idle" && s.turn) {
           // Stop clears the queue before cancelling the running turn. Idle confirms no queued
           // turn followed. Keep the exact ids in case the prompt's HTTP answer is still in flight.
