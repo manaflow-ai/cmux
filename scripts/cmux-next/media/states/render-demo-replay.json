@@ -1,0 +1,64 @@
+{
+ "title": "An agent posts an interactive demo and the chat plays it live, then replays it (Leo 2026-12-16: \"i dont even want to run a command!!! i just want an interactive replayable example!!!\"). The fake agent calls render with a ticking counter; the card starts it with no Run click, and Replay starts it over from 0. Record with: cmux-ci hot-verify PR --look --record --video --state scripts/cmux-next/media/states/render-demo-replay.json",
+ "fakeHarness": {
+  "id": "fake",
+  "name": "Fake",
+  "env": {
+   "FAKE_STABLE_IDS": "look"
+  }
+ },
+ "steps": [
+  {
+   "wait": 3
+  },
+  {
+   "recording": "start",
+   "clip": "render-demo-replay"
+  },
+  {
+   "chat": {
+    "prompt": "render-demo:",
+    "expect": "Replay starts it over",
+    "harness": "fake",
+    "show": true,
+    "timeout": 60
+   }
+  },
+  {
+   "wait": 2
+  },
+  {
+   "shot": "demo-live-early"
+  },
+  {
+   "wait": 5
+  },
+  {
+   "shot": "demo-live-later"
+  },
+  {
+   "click": {
+    "element": {
+     "role": "AXButton",
+     "label": "Replay"
+    },
+    "press": true
+   }
+  },
+  {
+   "wait": 1
+  },
+  {
+   "shot": "demo-replayed"
+  },
+  {
+   "wait": 3
+  },
+  {
+   "shot": "demo-replayed-ticking"
+  },
+  {
+   "recording": "stop"
+  }
+ ]
+}

@@ -78,11 +78,6 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find(
-    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
-  )!;
-  act(() => runBtn.click());
-
   const iframe = host.querySelector("iframe")!;
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
@@ -230,6 +225,80 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   expect(host.querySelector("iframe")).not.toBeNull();
   act(() => void iframe.dispatchEvent(new dom.window.Event("load")));
   expect(host.querySelector("iframe")).toBeNull();
+});
+
+test("Replay replaces only the sandbox, with one fresh handshake and no duplicate action", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const html = "<button>Stop &amp; Send</button>";
+  const received: RenderActionPayload[] = [];
+  let finish: (() => void) | undefined;
+  const onAction = (payload: RenderActionPayload) => {
+    received.push(payload);
+    return new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  };
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <RenderActionContext.Provider value={{ sessionId: "replay", onAction }}>
+        <RenderCard call={{ html }} />
+      </RenderActionContext.Provider>,
+    ),
+  );
+  const click = (name: string) =>
+    act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click());
+  const send = (source: Window, data: object) =>
+    act(() => {
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", { source, data, origin: "null" }));
+    });
+  const ready = { type: "cmux-render-ready" };
+  const start = () => {
+    const iframe = host.querySelector("iframe")!;
+    iframe.getBoundingClientRect = () => new dom.window.DOMRect(10, 10, 400, 120);
+    const source = iframe.contentWindow!;
+    const messages: { html: string; actionToken: string }[] = [];
+    source.postMessage = (data) => {
+      messages.push(data);
+    };
+    send(source, ready);
+    send(source, ready);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.html).toBe(html);
+    const token = messages[0]!.actionToken;
+    expect(token.length).toBeGreaterThanOrEqual(16);
+    return { iframe, source, token };
+  };
+  // The demo is live as soon as the card draws; only Replay is offered.
+  expect(host.querySelector('button[aria-label="Run"]')).toBeNull();
+  const first = start();
+  send(first.source, { type: "cmux-render-size", height: 800 });
+  click("Expand");
+  const action = { type: "cmux-render-action", action: "run-command", command: "echo demo" };
+  send(first.source, { ...action, token: first.token });
+  expect(received).toHaveLength(1);
+  click("Replay");
+  expect(first.iframe.isConnected).toBe(false);
+  const second = start();
+  expect(second.token).not.toBe(first.token);
+  expect(second.iframe.style.height).toBe("800px");
+  send(second.source, { ...action, token: second.token });
+  expect(received).toHaveLength(1);
+  await act(async () => {
+    finish?.();
+  });
+  send(first.source, { type: "cmux-render-size", height: 42 });
+  send(first.source, { ...action, token: first.token });
+  send(second.source, { ...action, token: first.token });
+  expect(second.iframe.style.height).toBe("800px");
+  expect(received).toHaveLength(1);
+  send(second.source, { ...action, token: second.token });
+  expect(received).toHaveLength(2);
+  await act(async () => {
+    finish?.();
+  });
 });
 
 test("Pinned artifact from another session or missing sourceSessionId fails closed (actionsEnabled: false)", async () => {
@@ -497,8 +566,6 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Run"))!;
-  act(() => runBtn.click());
   const iframe = host.querySelector("iframe")!;
   const target = iframe.contentWindow!;
   expect(iframe.style.height).toBe("120px");
