@@ -274,7 +274,7 @@ nonisolated extension AcpmuxServerPeer {
                 }
             }
             // Fallback: daemon restarted onto a new PID or an unknown process accepted the socket.
-            let all = await scanCache.freshSnapshot(minStartedAt: requestedAt, known: known)
+            let all = await scanCache.freshSnapshot(minStartedAt: requestedAt)
             let freshOurs = all.filter { $0.pid == me && $0.established && $0.remotePort == port }
             let owners = acceptedOwners(for: freshOurs, among: all) ?? []
             guard let match = judgeAccepted(owners, port: port, executable: executable) else { return nil }
@@ -319,7 +319,7 @@ nonisolated extension AcpmuxServerPeer {
         }
         var out: [TCPSocket] = []
         for pid in pids.prefix(Int(filled) / MemoryLayout<pid_t>.size) where pid > 0 {
-            out += known[pid] ?? tcpSockets(of: pid)
+            out += tcpSockets(of: pid)
         }
         return out
     }
