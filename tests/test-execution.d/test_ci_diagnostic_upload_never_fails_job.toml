@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_diagnostic_upload_never_fails_job.py"
+lane = "linux-guard"
