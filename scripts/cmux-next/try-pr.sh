@@ -245,11 +245,12 @@ live_swift() {
   if ! git -C "$src" add -A || ! changed="$(git -C "$src" diff --cached --name-status "$commit")"; then
     drop; echo "live code: the PR's change could not be read in the scratch worktree"; return 1
   fi
-  # Every CmuxNext module is patchable in a live code build (scripts/live-code/lib/xcodebuild-args.sh);
+  # Every CmuxNext module (plus MessagesLabHome) is patchable in a live code build
+  # (scripts/live-code/lib/xcodebuild-args.sh), including newly added Swift files;
   # patch.py compiles each file with its own module's command.
-  bad="$(awk -F'\t' '$1 != "M" || $2 !~ /^Packages\/macOS\/CmuxNext\/Sources\/CmuxNext[A-Za-z0-9_]*\/.*\.swift$/ { print $NF }' < <(printf '%s\n' "$changed"))"
+  bad="$(awk -F'\t' '($1 != "M" && $1 != "A") || ($2 !~ /^Packages\/macOS\/CmuxNext\/Sources\/CmuxNext[A-Za-z0-9_]*\/.*\.swift$/ && $2 !~ /^Packages\/Shared\/CmuxMessagesLab\/Sources\/MessagesLabHome\/.*\.swift$/) { print $NF }' < <(printf '%s\n' "$changed"))"
   if [[ -n "$bad" ]]; then
-    drop; echo "live code takes only edits to the CmuxNext modules' existing Swift files; not: $(tr '\n' ' ' < <(printf '%s\n' "$bad"))"; return 1
+    drop; echo "live code takes only edits or new Swift files in the CmuxNext modules; not: $(tr '\n' ' ' < <(printf '%s\n' "$bad"))"; return 1
   fi
   # Sorted again against the build's own commit (the PR's base may be newer or older).
   if ! tree_id="$(git -C "$src" write-tree)" ||
