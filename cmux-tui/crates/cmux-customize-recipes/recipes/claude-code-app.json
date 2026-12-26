@@ -36,6 +36,8 @@
     "agentPane.display.transcriptView": "normal",
     "agentPane.display.font.preset": "system",
     "agentPane.display.modelPickerStyle": "menu",
+    "agentPane.display.modelMenu.searchField": "typed",
+    "agentPane.display.modelMenu.accountRow": false,
     "agentPane.composerLook": "auto",
     "agentPane.composerPlaceholder": "",
     "tabs.newTabApp": "local/customize",
