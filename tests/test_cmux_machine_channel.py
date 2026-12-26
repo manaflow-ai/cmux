@@ -1659,6 +1659,70 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # A missing rollout is every machine: nothing is wider.
         self.assertFalse(pointer.widens(wider, {k: v for k, v in base.items() if k != "rollout"}))
 
+    def step_to(self, to, inventory, commit=BUILD):
+        """scripts/cmux-next/cloud-machine-step-to.py as the workflow runs it: (exit code, payload path, stderr)."""
+        n = len(list(self.tmp.iterdir()))
+        inv, seen, out = (self.tmp / f"{name}-{n}.json" for name in ("inv", "seen", "to"))
+        inv.write_text(json.dumps(inventory))
+        seen.write_text(json.dumps(self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")))
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/cmux-next/cloud-machine-step-to.py"), "--commit", commit,
+                              "--to", to, "--verified", str(seen), "--current", str(self.current()), "--keys",
+                              str(self.repo / KEYS_PATH), "--inventory", str(inv), "--out", str(out)],
+                             capture_output=True, text=True)
+        return run.returncode, out, run.stderr
+
+    def ring_build(self, customer, internal):
+        """The build at both shares, published a minute ago: too young for the timed step."""
+        path = self.build(pct=customer, published_ago=60)
+        value = json.loads(path.read_bytes())
+        value["rollout"]["rings"] = {"internal": {"pct": internal}}
+        path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+        return path
+
+    def rings(self, internal, customer=0, **over):
+        return {"commit": self.BUILD, "updated": internal + customer, "update_failed": 0,
+                "rings": {"internal": {"updated": internal, "update_failed": 0},
+                          "customer": {"updated": customer, "update_failed": 0}}} | over
+
+    def test_a_person_takes_a_named_build_straight_to_a_share(self):
+        self.assert_ok(self.point(self.ring_build(0, 10)))
+        for n, (to, inventory, want) in enumerate((
+                ("internal-100", self.rings(1), {"pct": 0, "rings": {"internal": {"pct": 100}}}),
+                ("customer-50", self.rings(20), {"pct": 50, "rings": {"internal": {"pct": 100}}}),
+                ("customer-100", self.rings(20, 20), {"pct": 100, "rings": {"internal": {"pct": 100}}}))):
+            code, out, err = self.step_to(to, inventory)
+            self.assertEqual(code, 0, err)
+            self.assert_ok(self.point(out, run_id=str(50 + n)))
+            value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+            self.assertEqual((value["commit"], value["rollout"]), (self.BUILD, want))
+
+    def test_a_share_asked_for_by_hand_passes_no_other_check(self):
+        self.assert_ok(self.point(self.ring_build(0, 10)))
+        failed = {"internal": {"updated": 20, "update_failed": 1}, "customer": {"updated": 0, "update_failed": 0}}
+        for to, inventory, commit, message in (
+                ("internal-100", self.rings(20), "b" * 40, "the channel names " + "a" * 40),
+                ("internal-100", self.rings(20), "", "the channel names"),
+                ("", self.rings(20), self.BUILD, "is not RING-SHARE"),
+                ("internal-100", self.rings(20) | {"commit": "b" * 40}, self.BUILD, "not the channel's"),
+                ("internal-100", self.rings(20, update_failed=1, rings=failed), self.BUILD, "1 update-failed"),
+                ("internal-100", self.rings(20, turns_lost=1), self.BUILD, "1 turns lost"),
+                ("internal-100", self.rings(0), self.BUILD, "0 of the 1 internal"),
+                ("internal-10", self.rings(20), self.BUILD, "at 10% already"),
+                ("customer-50", self.rings(20), self.BUILD, "the next step is internal's"),
+        ):
+            with self.subTest(to=to, message=message):
+                code, out, err = self.step_to(to, inventory, commit)
+                self.assertEqual(code, 1, err)
+                self.assertIn(message, err)
+                self.assertFalse(out.exists())
+
+    def test_customers_move_by_hand_only_on_twenty_updated_machines(self):
+        self.assert_ok(self.point(self.ring_build(0, 100)))
+        code, out, err = self.step_to("customer-50", self.rings(19))
+        self.assertEqual((code, out.exists()), (1, False))
+        self.assertIn("19 of the 20 internal", err)
+        self.assertEqual(self.step_to("customer-50", self.rings(20))[0], 0)
+
     def test_step_refuses_an_unsigned_current_file(self):
         unsigned = self.build()
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
