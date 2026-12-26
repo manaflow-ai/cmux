@@ -13,42 +13,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arm: calm, rounds: 10, counts: "100", load: 0 }
-          - { arm: loaded, rounds: 6, counts: "100", load: 3 }
-    name: same build, ${{ matrix.arm }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 180
+          - { arm: calm, repeat: 5, load: 0, harness: fixed }
+          - { arm: calm-2, repeat: 5, load: 0, harness: fixed }
+          - { arm: loaded, repeat: 3, load: 3, harness: fixed }
+          - { arm: calm-old, repeat: 5, load: 0, harness: old }
+          - { arm: loaded-old, repeat: 3, load: 3, harness: old }
+    name: published build, ${{ matrix.arm }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Build once
-        timeout-minutes: 80
+      - name: Measure one published build against itself
         env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-          CARGO_INCREMENTAL: "0"
-        run: |
-          scripts/measure/infinite-items-linux.sh build-only 2>&1 | tee "$RUNNER_TEMP/build.log"
-          bin="$(sed -n 's/^INFINITE-BUILD .*bin=//p' "$RUNNER_TEMP/build.log" | tail -1)"
-          mkdir -p "$RUNNER_TEMP/bin"
-          cp "$bin/acpmux" "$bin/cmux-tui" "$bin/cmux-tui-host" "$RUNNER_TEMP/bin/"
-          sha256sum "$RUNNER_TEMP"/bin/*
-      - name: Measure that build against itself
-        env:
-          ROUNDS: ${{ matrix.rounds }}
-          COUNTS: ${{ matrix.counts }}
+          REPEAT: ${{ matrix.repeat }}
           LOAD: ${{ matrix.load }}
-          ARM: ${{ matrix.arm }}
+          HARNESS: ${{ matrix.harness }}
         run: |
           set -uo pipefail
           ulimit -n 65536 || true
+          if [ "$HARNESS" = old ]; then sed -i 's/^    rest()  # Run.rest_chats.*$//' scripts/measure/infinite-items.py; fi
+          grep -c '    rest()  # Run.rest_chats' scripts/measure/infinite-items.py || true
           pids=()
           for i in $(seq 1 $((LOAD * $(nproc)))); do (while :; do :; done) & pids+=("$!"); done
-          for r in $(seq 1 "$ROUNDS"); do
-            echo "ROUND $ARM r$r load=$(cut -d' ' -f1-3 /proc/loadavg) at $(date -u +%T)"
-            python3 scripts/measure/infinite-items.py --acpmux "$RUNNER_TEMP/bin/acpmux" --tui "$RUNNER_TEMP/bin/cmux-tui" \
-              --counts "$COUNTS" --days 1 --acpmux-log info 2>&1 | sed -u "s/^/$ARM r$r /" || echo "ROUND $ARM r$r failed"
-          done
-          for p in "${pids[@]}"; do kill "$p"; done
+          rc=0
+          python3 scripts/measure/memory_item_nightly.py --self --repeat "$REPEAT" --head 5c6407da879afa95e938837b316496268a277dfe -- --acpmux-log info || rc=$?
+          for p in ${pids[@]+"${pids[@]}"}; do kill "$p"; done
+          exit "$rc"
