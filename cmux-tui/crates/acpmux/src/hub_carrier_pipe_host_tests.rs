@@ -1,5 +1,5 @@
 use super::*;
-use cmux_remote::resume_hold::{Held, hold};
+use cmux_remote::resume_hold::{HANDSHAKE_LEN, Held, hold};
 use std::sync::Mutex as StdMutex;
 use tokio::io::DuplexStream;
 use tokio::net::TcpListener;
@@ -45,25 +45,45 @@ fn host(idle: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<Option<PathBu
 
 /// The daemons between the dialer and the host: each connect is one daemon's hop (the stream
 /// it serves, bridged to the host), and `restart` ends the newest one as a daemon's exit does.
+/// Only once the pipe is open: a pipe whose first transport breaks before that was never held, and
+/// its failure is the caller's to report (`resume_hold::hold`).
 struct Daemons {
     socket: PathBuf,
     header: Header,
     hops: StdMutex<Vec<JoinHandle<()>>>,
+    open: AtomicBool,
 }
 
 impl Daemons {
     fn connect(self: &Arc<Self>) -> impl Future<Output = Result<DuplexStream, String>> + use<> {
         let daemons = self.clone();
         async move {
-            let (near, far) = tokio::io::duplex(32 * 1024);
-            let conn = super::connect(&daemons.socket, &daemons.header).await?;
-            let hop = tokio::spawn(bridge(far, conn));
+            let (near, mut far) = tokio::io::duplex(32 * 1024);
+            let mut conn = super::connect(&daemons.socket, &daemons.header).await?;
+            let serving = daemons.clone();
+            let hop = tokio::spawn(async move {
+                // The dialer's handshake, then the host's answer: with that answer in the near
+                // stream's buffer the pipe is open, whatever becomes of this hop.
+                let mut said = [0u8; HANDSHAKE_LEN];
+                if far.read_exact(&mut said).await.is_err()
+                    || conn.write_all(&said).await.is_err()
+                    || conn.read_exact(&mut said).await.is_err()
+                    || far.write_all(&said).await.is_err()
+                {
+                    return;
+                }
+                serving.open.store(true, Ordering::SeqCst);
+                bridge(far, conn).await;
+            });
             daemons.hops.lock().unwrap().push(hop);
             Ok(near)
         }
     }
 
     fn restart(&self) {
+        if !self.open.load(Ordering::SeqCst) {
+            return;
+        }
         if let Some(hop) = self.hops.lock().unwrap().last() {
             hop.abort();
         }
@@ -93,6 +113,7 @@ async fn a_held_pipe_lives_through_its_far_daemon_restarting() {
         socket,
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
     });
     let (near_app, near_local) = tokio::io::duplex(8 * 1024);
     let near_got = tokio::spawn(exchange(near_app, to_far.clone()));
@@ -155,6 +176,7 @@ fn held_pipe(
         socket: socket.to_owned(),
         header: header("dialer", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
     });
     let (app, local) = tokio::io::duplex(8 * 1024);
     let held = {
@@ -314,6 +336,7 @@ async fn held_broker_calls_live_through_repeated_updates_under_load() {
             socket: socket.clone(),
             header: broker_header("held-broker-under-load", &broker_socket),
             hops: StdMutex::new(Vec::new()),
+            open: AtomicBool::new(false),
         });
         all_daemons.push(daemons.clone());
         let mut request =
@@ -534,6 +557,7 @@ async fn dial_seed(seed: u64) -> Result<(), String> {
         socket: far_socket,
         header: header("near", target),
         hops: StdMutex::new(Vec::new()),
+        open: AtomicBool::new(false),
     });
     // This machine: its dial host and its daemon.
     let near_dir = tempfile::tempdir().unwrap();
