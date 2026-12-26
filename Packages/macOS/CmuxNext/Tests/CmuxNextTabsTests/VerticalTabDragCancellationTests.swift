@@ -65,7 +65,7 @@ import Testing
         #expect(harness.list.press == nil)
         #expect(harness.list.dragGuard.localMonitor == nil)
         #expect(harness.list.dragGuard.followedWindow == nil)
-        #expect(!harness.intents.contains { if case .move = $0 { true } else { false } })
+        #expect(!harness.intents.contains(where: { if case .reorder = $0 { return true }; return false }))
 
         // Hover is unblocked immediately after cancellation.
         let p = try harness.point(.tab(TabID("t1")))
@@ -84,7 +84,7 @@ import Testing
         harness.list.dragGuard.keyFamilyChanged(inactive: true)
         #expect(harness.list.drag == nil && harness.list.press == nil)
         #expect(harness.list.dragGuard.followedWindow == nil)
-        #expect(!harness.intents.contains { if case .move = $0 { true } else { false } })
+        #expect(!harness.intents.contains(where: { if case .reorder = $0 { return true }; return false }))
     }
 
     @Test func globalOrOrphanedMouseUpCancelsStuckDrag() throws {
@@ -111,7 +111,7 @@ import Testing
         harness.list.mouseUp(with: try harness.mouse(.leftMouseUp, at: dropPoint))
         #expect(harness.list.drag == nil && harness.list.press == nil)
         #expect(harness.list.dragGuard.localMonitor == nil)
-        #expect(harness.intents.contains { if case .move = $0 { true } else { false } })
+        #expect(harness.intents.contains(where: { if case .reorder = $0 { return true }; return false }))
     }
 
     @Test func hidingOrDetachingViewCancelsActiveDrag() throws {
