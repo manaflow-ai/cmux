@@ -1,5 +1,5 @@
 import type { AgentKind, FromControl, FromMachine, Principal, ToControl, ToMachine, TermSeq } from "@cloud-ts/protocol";
-import { newId, parse, PROTOCOL_VERSION } from "@cloud-ts/protocol";
+import { newId, parse, speaksProtocol } from "@cloud-ts/protocol";
 import { binFrame } from "@cloud-ts/protocol/ext/bin";
 import { parsePool } from "../../control/src/config.ts";
 import { Control, type SentAgain, type Subscriber, type TermAsk, type ControlOpts } from "../../control/src/control.ts";
@@ -371,7 +371,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
         if (msg.op === "hello" || msg.op === "warm")
-          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && msg.version === PROTOCOL_VERSION } : {}) } satisfies MachineAtt);
+          ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.op === "hello" ? { takesOnce: msg.takesOnce === true, typesOnce: msg.typesOnce === true, build: msg.build, makesRoom: msg.makesRoom === true && speaksProtocol(msg.version) } : {}) } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
         if (msg.op === "term.data" && msg.seq) this.rememberOut(msg.termId);
       } else {

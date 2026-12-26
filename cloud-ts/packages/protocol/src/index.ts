@@ -3,6 +3,10 @@
 // picked up by every side on the next hot reload.
 
 export const PROTOCOL_VERSION = 1;
+/** The oldest version this build still speaks. */
+export const PROTOCOL_MIN_VERSION = 1;
+/** Whether this build speaks a peer's `hello.version`. A range: a peer one version off keeps what both know. */
+export const speaksProtocol = (version: number) => version >= PROTOCOL_MIN_VERSION && version <= PROTOCOL_VERSION;
 
 import type {
   HarnessInfo,

@@ -18,7 +18,7 @@ import type {
   TermSeq,
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
-import { TYPED_MS, newId, PROTOCOL_VERSION } from "@cloud-ts/protocol";
+import { TYPED_MS, newId, speaksProtocol } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
@@ -1578,7 +1578,7 @@ export class Control {
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
         link.build = msg.build;
-        link.makesRoom = msg.makesRoom === true && msg.version === PROTOCOL_VERSION;
+        link.makesRoom = msg.makesRoom === true && speaksProtocol(msg.version);
         this.agentSeen(msg);
         if (this.endsWithInstall(link) && this.installing.has(machineId)) return this.holdOlder(machineId, link, msg);
         this.dropOlder(machineId);
