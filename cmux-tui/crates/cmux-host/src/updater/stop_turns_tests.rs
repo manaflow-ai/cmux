@@ -130,3 +130,16 @@ fn the_end_a_restart_writes_for_a_cut_turn_is_no_answer() {
         assert_eq!(counted(&[], &[look]), (Some(1), 1), "{key}");
     }
 }
+
+/// acpmux stopped twice since the flip: an answer between the stops is not the answer to the
+/// message the second one cut. A session only the updater listed is measured from the first.
+#[test]
+fn an_answer_between_two_stops_does_not_hide_a_turn_the_second_one_cut() {
+    let (_, rows) = idle_after(json!({"status": "completed", "endedAt": SINCE + 3_000}));
+    let twice = status(&[(SINCE + 1_900, &["late"]), (SINCE + 5_000, &["late"])]);
+    assert_eq!(counted(&[], &[(twice, rows.clone())]), (Some(1), 1));
+    let second_only = status(&[(SINCE + 1_900, &[]), (SINCE + 5_000, &["late"])]);
+    assert_eq!(counted(&["late"], &[(second_only, rows.clone())]), (Some(1), 1));
+    let neither = status(&[(SINCE + 1_900, &[]), (SINCE + 5_000, &[])]);
+    assert_eq!(counted(&["late"], &[(neither, rows)]), (Some(0), 1));
+}

@@ -11,7 +11,11 @@
 //! moment later. So a session counted as cut is looked at again for [`SETTLES_WITHIN`], and one
 //! whose last turn ended after the stop is not lost, however short that turn was
 //! ([`ended_since`]).
+//!
+//! Limit: a second message, sent within those seconds and answered while the first stays lost,
+//! ends the session's last turn after the stop too, so that lost turn counts as 0.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -29,8 +33,17 @@ const CUT_WORDS: [&str; 2] = ["outcome_unknown", "daemon.restarting"];
 pub struct Stops {
     /// The first of them, in ms since the epoch.
     pub first_ms: u64,
-    /// The sessions they cut, by name.
-    pub cut: Vec<String>,
+    /// The sessions they cut, by name, each with the last stop that names it, in ms.
+    pub cut: BTreeMap<String, u64>,
+}
+
+impl Stops {
+    /// The stop an answer in session `name` must come after: the last one that cut it, or the
+    /// first of all for a session only the updater listed. Measured against the first alone, an
+    /// answer between two stops would hide the message the second one cut.
+    fn stop_of(&self, name: &str) -> u64 {
+        self.cut.get(name).copied().unwrap_or(self.first_ms)
+    }
 }
 
 /// The stops acpmux counted at or after `since_ms`, from `acpmux --json daemon status`. None
@@ -44,10 +57,13 @@ pub fn stops_since(status: &str, since_ms: u64) -> Option<Stops> {
         if at < since_ms {
             continue;
         }
-        let out = out.get_or_insert(Stops { first_ms: at, cut: Vec::new() });
+        let out = out.get_or_insert(Stops { first_ms: at, cut: BTreeMap::new() });
         out.first_ms = out.first_ms.min(at);
         let lost = stop.get("lost").and_then(Value::as_array).into_iter().flatten();
-        out.cut.extend(lost.filter_map(|s| s.get("name")?.as_str().map(str::to_owned)));
+        for name in lost.filter_map(|s| s.get("name")?.as_str()) {
+            let last = out.cut.entry(name.to_owned()).or_insert(at);
+            *last = (*last).max(at);
+        }
     }
     out
 }
@@ -84,14 +100,14 @@ pub fn count(
         let status = acpmux(&["--json", "daemon", "status"]);
         let stops = status.as_ref().and_then(|(_, status)| stops_since(status, since_ms));
         let mut names = at_restart.to_vec();
-        names.extend(stops.iter().flat_map(|s| s.cut.iter().cloned()));
+        names.extend(stops.iter().flat_map(|s| s.cut.keys().cloned()));
         let lost = if names.is_empty() {
             Some(0)
         } else {
             match acpmux(&["--json", "ls"]) {
                 Some((true, ls)) => {
                     if let Some(stops) = &stops {
-                        names.retain(|name| !ended_since(&ls, name, stops.first_ms));
+                        names.retain(|name| !ended_since(&ls, name, stops.stop_of(name)));
                     }
                     super::turns_lost_in(&ls, &names)
                 }
