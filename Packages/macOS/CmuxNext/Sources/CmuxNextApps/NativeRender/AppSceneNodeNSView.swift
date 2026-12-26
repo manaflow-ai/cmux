@@ -79,6 +79,7 @@ class AppSceneNodeNSView: NSView {
         self.node = node
         super.init(frame: .zero)
         wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay // the default for AppKit's own layers; "never" for ours
     }
 
     @available(*, unavailable)
