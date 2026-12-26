@@ -134,22 +134,25 @@ test("a bare #N in a reply links to the pull request and opens its card", async 
   expect(card).not.toBeNull();
   expect(card!.textContent).toContain(TITLE);
   expect(card!.textContent).toContain(`${REPO}#634`);
-  // The card's read is the only one: the chip asks nothing for itself (it has no state colour).
+  // The chip primes its cache, then the card performs the full hover read.
   expect(view.calls.filter((call) => call.method === "pr.inspect")).toEqual([
+    { method: "pr.inspect", params: { url: URL, cached: true } },
     { method: "pr.inspect", params: { url: URL } },
   ]);
 });
 
 // A pull request chip is a link: its mark keeps the link's colour, never its state's, which turned it
 // purple once a hover read a merged pull request (Lucas, 2026-11-11: "we'll just keep it blue since its
-// a link"). It asks nothing of the host until the reader hovers it; the card reads then.
-test("a pull request chip keeps the link's colour and reads nothing before a hover", async () => {
+// a link"). It primes the host cache before the reader hovers it; the card reads then.
+test("a pull request chip keeps the link's colour and primes the cache before a hover", async () => {
   const view = await render("Landed in (#634).", REPO);
   const { act } = await import("react");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const chip = view.element.querySelector<HTMLAnchorElement>("a.cv-chip.is-ref")!;
   expect(chip.dataset.prState).toBeUndefined();
-  expect(view.calls.filter((call) => call.method === "pr.inspect")).toEqual([]);
+  expect(view.calls.filter((call) => call.method === "pr.inspect")).toEqual([
+    { method: "pr.inspect", params: { url: URL, cached: true } },
+  ]);
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new globalThis.URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
   expect(css).not.toContain("data-pr-state");
