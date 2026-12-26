@@ -49,7 +49,7 @@ final class FloatingPaneCardView: NSView {
     /// The zone of the drag in progress: its cursor stays until the release.
     private(set) var dragZone: Zone?
     private var dragCancelMonitor: Any?
-    private var resignObservers: [NSObjectProtocol] = []
+    private var watchingResign = false
     /// How far the resize reaches, and the band outside the card on each side of this view.
     private(set) var reach = FloatingPaneReach()
     private(set) var outsets = FloatingPaneReach.Outsets()
@@ -318,6 +318,8 @@ final class FloatingPaneCardView: NSView {
         onDrag?(.cancelled, nil)
     }
 
+    @objc private func handleDragFocusLoss(_ _: Notification) { cancelDrag() }
+
     private func startCancelWatch() {
         stopCancelWatch()
         dragCancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -326,23 +328,21 @@ final class FloatingPaneCardView: NSView {
             return nil
         }
         let nc = NotificationCenter.default
-        let appToken = nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancelDrag() }
-        }
-        resignObservers = [appToken]
+        nc.addObserver(self, selector: #selector(handleDragFocusLoss(_:)), name: NSApplication.didResignActiveNotification, object: nil)
         if let window {
-            let winToken = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancelDrag() }
-            }
-            resignObservers.append(winToken)
+            nc.addObserver(self, selector: #selector(handleDragFocusLoss(_:)), name: NSWindow.didResignKeyNotification, object: window)
         }
+        watchingResign = true
     }
 
     private func stopCancelWatch() {
         if let dragCancelMonitor { NSEvent.removeMonitor(dragCancelMonitor) }
         dragCancelMonitor = nil
-        for token in resignObservers { NotificationCenter.default.removeObserver(token) }
-        resignObservers = []
+        if watchingResign {
+            NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+            watchingResign = false
+        }
     }
 
     /// The drag's cursor ends: the window's cursor rectangles are on again.
