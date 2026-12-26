@@ -50,6 +50,10 @@ pub const RESUME_GRACE: Duration = Duration::from_secs(120);
 /// The longest time a handshake may take.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(20);
 
+/// How long a pipe whose first handshake broke waits for its second transport, a dial that hangs
+/// included.
+const OPEN_AGAIN: Duration = Duration::from_secs(5);
+
 fn handshake(token: Token, received: u64) -> [u8; HANDSHAKE_BYTES] {
     let mut out = [0u8; HANDSHAKE_BYTES];
     out[..4].copy_from_slice(MAGIC);
@@ -58,14 +62,33 @@ fn handshake(token: Token, received: u64) -> [u8; HANDSHAKE_BYTES] {
     out
 }
 
-async fn read_handshake<T: AsyncRead + Unpin>(io: &mut T) -> Result<(Token, u64), String> {
+/// Why a handshake gave no pipe.
+#[derive(Debug)]
+struct Unshaken {
+    why: String,
+    /// The transport ended under it, as an update of either daemon ends it: a new one may do. Not
+    /// so an end that answered something else, or nothing in time.
+    broke: bool,
+}
+
+impl Unshaken {
+    fn broke(why: String) -> Self {
+        Self { why, broke: true }
+    }
+
+    fn refused(why: &str) -> Self {
+        Self { why: why.to_owned(), broke: false }
+    }
+}
+
+async fn read_handshake<T: AsyncRead + Unpin>(io: &mut T) -> Result<(Token, u64), Unshaken> {
     let mut buf = [0u8; HANDSHAKE_BYTES];
     tokio::time::timeout(HANDSHAKE_WAIT, io.read_exact(&mut buf))
         .await
-        .map_err(|_| "the resume handshake was not answered in time".to_owned())?
-        .map_err(|e| format!("the resume handshake broke: {e}"))?;
+        .map_err(|_| Unshaken::refused("the resume handshake was not answered in time"))?
+        .map_err(|e| Unshaken::broke(format!("the resume handshake broke: {e}")))?;
     if &buf[..4] != MAGIC {
-        return Err("the other end does not speak the resume handshake".into());
+        return Err(Unshaken::refused("the other end does not speak the resume handshake"));
     }
     let mut token = NONE;
     token.copy_from_slice(&buf[4..20]);
@@ -96,6 +119,10 @@ pub enum Held {
 /// When a transport breaks, ask `connect` for another and resume the pipe on it. Give up when
 /// none comes within `grace` of the break, or when the far end no longer holds the pipe.
 ///
+/// A first transport that breaks in its handshake is asked for once more: a daemon's update can
+/// land there, and nothing of `local` was read yet, so nothing is sent twice. The far end may have
+/// opened its local side for the first one; it gets no byte and goes with its grace.
+///
 /// `connect` gives a transport already past the carrier's service answer: the
 /// `remote.pipe` request with `resume`, or a carrier stream to `cmux-tui` `target: resume`.
 pub async fn hold<L, T, C, Fut>(local: L, mut connect: C, grace: Duration) -> Held
@@ -109,18 +136,39 @@ where
     let mut token: Option<Token> = None;
     let mut broke: Option<Instant> = None;
     let mut backoff = Duration::from_millis(50);
+    // When the first transport broke in its handshake, while no pipe is open yet.
+    let mut unopened: Option<tokio::time::Instant> = None;
     loop {
-        let why = match connect().await {
+        let next = match unopened {
+            // A caller's dial may hang with no bound of its own (the ssh ProxyCommand's has none).
+            Some(at) if token.is_none() => tokio::time::timeout_at(at + OPEN_AGAIN, connect())
+                .await
+                .unwrap_or_else(|_| {
+                    Err(format!(
+                        "the first transport broke in its handshake and no other came within {OPEN_AGAIN:?}"
+                    ))
+                }),
+            _ => connect().await,
+        };
+        let why = match next {
             Err(e) => e,
             Ok(mut transport) => {
                 let claim = pipe.claim().await;
                 let ours = claim.received();
                 let said = async {
-                    write_handshake(&mut transport, token.unwrap_or(NONE), ours).await?;
+                    let hello = write_handshake(&mut transport, token.unwrap_or(NONE), ours).await;
+                    hello.map_err(Unshaken::broke)?;
                     read_handshake(&mut transport).await
                 };
                 match said.await {
-                    Err(e) => e,
+                    Err(e) if token.is_none() => {
+                        if !e.broke || unopened.is_some() {
+                            return Held::Failed(e.why);
+                        }
+                        unopened = Some(tokio::time::Instant::now());
+                        e.why
+                    }
+                    Err(e) => e.why,
                     Ok((NONE, _)) if token.is_none() => {
                         return Held::Failed("the far end did not open the pipe".into());
                     }
@@ -153,9 +201,15 @@ where
                 }
             }
         };
-        // Nothing was opened yet: the first transport's failure is the caller's to report.
         if token.is_none() {
-            return Held::Failed(why);
+            // A first transport that never came is the caller's to report, as is a second one that
+            // does not come while the daemon that updated has had time to return.
+            if unopened.is_none_or(|at| at.elapsed() >= OPEN_AGAIN) {
+                return Held::Failed(why);
+            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_millis(400));
+            continue;
         }
         let since = *broke.get_or_insert_with(Instant::now);
         if since.elapsed() >= grace {
@@ -224,7 +278,7 @@ impl<L: AsyncRead + AsyncWrite + Send + 'static> Parking<L> {
     {
         let (token, peer_received) = match read_handshake(&mut transport).await {
             Ok(said) => said,
-            Err(e) => return Ran::Broken(e),
+            Err(e) => return Ran::Broken(e.why),
         };
         let found = if token == NONE {
             match connect().await {

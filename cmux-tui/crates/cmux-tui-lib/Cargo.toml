@@ -220,7 +220,7 @@ rusqlite.workspace = true
 # signed cmux Remote host instead.
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
 # The daemon's allocator on musl Linux, as cmux-tui's (this lib compiles cmux-tui/src).
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "0.1", default-features = false, features = ["override"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 cmux-computer-use = { workspace = true, features = ["desktop", "server"] }

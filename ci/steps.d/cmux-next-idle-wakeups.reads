@@ -499,7 +499,6 @@ cmux-tui/persisted-formats/agent-host-record/**
 cmux-tui/persisted-formats/journal-checkpoint-boundary-row/**
 cmux-tui/persisted-formats/terminal-host-record/**
 cmux-tui/persisted-formats/window-docks/**
-cmux-tui/relays/cloudflare-do/src/slot.rs
 cmux-tui/rust-toolchain
 cmux-tui/rust-toolchain.toml
 cmux-tui/rustfmt.toml

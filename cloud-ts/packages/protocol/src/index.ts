@@ -140,9 +140,9 @@ export type Named = { mid?: string };
 /**
  * With an open: what the viewer types next is at `from`. `known`: this terminal has met it before, so one that has not (a
  * new shell) must not type for it, and answers null. `instead`: the name it had before; what still arrives under that
- * one is given up and not typed any more.
+ * one is given up and not typed any more. `also`: names before that one, whose end this terminal has not confirmed either.
  */
-export type TypedFrom = { w: string; from: number; known?: boolean; instead?: string };
+export type TypedFrom = { w: string; from: number; known?: boolean; instead?: string; also?: string[] };
 /** With input: its place, how long ago it was typed (ms, by the viewer's own clock), and whether it was sent before. */
 export type TypedAt = { w: string; at: number; age: number; again?: boolean };
 /** Numbered input older than this is not typed any more: a command somebody gave up on must not run all of a sudden. */
@@ -197,8 +197,12 @@ export type ToMachine =
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
   | { op: "ping"; at: number }
-  /** After a hello: the last numbered session message the control plane has from this machine. */
-  | { op: "link.seq"; seq: LinkSeq | null }
+  /**
+   * After a hello: the last numbered session message the control plane has from this machine. `terms`: how far it has the
+   * output of each terminal somebody holds here (`TermSeq`); the agent sends what comes after that again. Always there,
+   * if empty, from a control plane that passes over output it has.
+   */
+  | { op: "link.seq"; seq: LinkSeq | null; terms?: Record<string, TermSeq> }
   | Ext;
 
 /**
@@ -209,17 +213,25 @@ export type ToMachine =
  */
 export type LinkSeq = [epoch: string, n: number];
 
+/** A place in what one shell has printed: [the shell, bytes]. For the same reason as `LinkSeq`. No shell: none was heard. */
+export type TermSeq = [shell: string, at: number];
+
 // ---- machine agent -> control plane ----
 export type FromMachine =
+  // `build`: the SHA-256 of the agent's own file, by which a host knows one it is about to replace.
+  // `makesRoom`: it ends by itself, when nothing is under way, for a next agent its host lays beside it.
+  // `nextWaitsMs`: how long one has lain there. `refused`: the build the machine went back from, because it did not link.
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
   // viewer numbered once, and confirms it (`TypedFrom`).
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean }
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
-  | { op: "term.data"; termId: string; data: string }
+  // `seq`: where `data` begins in what its shell printed. `again`: sent again unasked, on a link whose `link.seq` has not
+  // come; only for a control plane that knows how far it has this terminal.
+  | { op: "term.data"; termId: string; data: string; seq?: TermSeq; again?: true }
   | { op: "term.exit"; termId: string; code: number | null }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
   | { op: "term.typed"; termId: string; w: string; at: number | null }
@@ -240,8 +252,13 @@ export type ToControl =
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
-  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom }
-  | { op: "term.input"; termId: string; data: string; typed?: TypedAt }
+  // `has`: how far its client has the shell's output; what it lacks is sent again. No shell yet: it only says that it counts.
+  // `wake: false`: its client is back after a lost connection and nobody typed. A machine asleep is not woken for it: it
+  // is asked for the terminal when it links next.
+  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string; typed?: TypedFrom; wake?: false; has?: TermSeq }
+  // `wake: false`: a program's own keys (the redraw after a new size), not a person's. With `typed`: sent again, and nobody
+  // is typing it now. A machine asleep is not woken for it, and its viewer sends it once more later.
+  | { op: "term.input"; termId: string; data: string; typed?: TypedAt; wake?: false }
   // `wake: false`: a window that changed size is nobody typing. A machine asleep is not woken for it, and has it when it links next.
   | { op: "term.resize"; termId: string; cols: number; rows: number; wake?: false }
   | { op: "term.close"; termId: string }
@@ -252,10 +269,14 @@ export type FromControl =
   | { op: "event"; threadId: string; e: StoredEvent }
   | { op: "thread"; thread: ThreadInfo }
   | { op: "machine"; machine: MachineInfo }
-  | { op: "term.data"; termId: string; data: string }
+  // `seq`: where `data` begins, for a client that counts (`has`). Empty: that is all there is to send again. Beyond what
+  // the client has: what lies between is gone, and it draws its screen anew.
+  | { op: "term.data"; termId: string; data: string; seq?: TermSeq }
   | { op: "term.exit"; termId: string; code: number | null }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
-  | { op: "term.typed"; termId: string; w: string; at: number | null }
+  // `repeats`: this control plane takes what is sent again with `wake: false` as the numbered input it is. One that does
+  // not say so drops the number on the way, and the machine would type it a second time.
+  | { op: "term.typed"; termId: string; w: string; at: number | null; repeats?: true }
   | { op: "error"; message: string }
   | Ext;
 

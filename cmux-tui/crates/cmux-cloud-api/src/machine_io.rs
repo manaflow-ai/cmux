@@ -495,6 +495,16 @@ pub async fn perform_with(
     policy: Resume,
     progress: &(dyn Fn(&str) + Sync),
 ) -> (Route, Answer) {
+    if let Some(refusal) =
+        crate::refused_on_cloud_v3(request.cloud_backend.as_deref(), &request.api, "machine.io")
+    {
+        // Not route `none`: a caller takes that as leave to send the request itself.
+        let code = match &refusal {
+            crate::Failure::Http { code: Some(code), .. } => code.as_str(),
+            _ => "cloud.not_available",
+        };
+        return (Route::Proxy, Answer::error(501, code, &refusal.to_string()));
+    }
     let asked = std::time::Instant::now();
     let until = request.answer_within_ms.map(|ms| asked + std::time::Duration::from_millis(ms));
     let first = perform_once(client, request, &now).await;

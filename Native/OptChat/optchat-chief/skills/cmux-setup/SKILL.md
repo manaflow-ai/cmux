@@ -51,9 +51,7 @@ one.
 
 A message the user pasted from a task's `prompt` (in `cmux setup list`, or
 docs/chief-setup-prompts.md) is their request for that task. The machine,
-folder or browser it names counts as one they named, and the cloud-machine
-prompt, which says they know it costs money, answers the ask for a paid
-machine: run it without asking a second time. A word still in capitals
+folder or browser it names counts as one they named. A word still in capitals
 (HOST, FOLDER, BROWSER, EMAIL) is theirs to fill in: ask for it. Still
 confirm an invite's address before you send it.
 
@@ -124,23 +122,8 @@ confirm an invite's address before you send it.
   Kind `declined` means it was not allowed (they said no, did not answer
   the sheet in time, or cmux had no window to show the sheet in): ask them
   before running it again.
-- Cloud machine: ask the user first (it costs money every hour it runs and
-  does not pause by itself), then run `cmux setup cloud-machine`. Signed
-  out is kind `sign_in`: run its `command` and the user signs in in the
-  browser. Otherwise cmux shows the user a card to allow the new machine
-  (tell them to click it); the result names the `machine` and the `undo`
-  that kills it and makes setup forget it. With `inferred: true` setup
-  guessed which machine is its own: read `undo_note` and check with the
-  user before running that undo. A machine they already have is `ok`, and
-  a paused one has a `note` with the command that resumes it. Kind `wait`
-  means cmux is still loading its machines or a machine is on its way: run
-  the task again in a minute; it never makes a second machine. Kind
-  `declined` means it was not allowed: ask before running it again. Kind
-  `many_machines` means more than one new machine appeared and setup claims
-  none: ask the user which is theirs. Kind `app` is cmux's own refusal, such as a plan with no room for another
-  machine: tell the user what its text says. Run `cmux setup cloud-machine
-  --forget` only after the machine was killed, or once the user says no
-  machine is on its way (a `wait` on an empty list ends that way).
+- Cloud machine: setup cannot make one in this version. Do not run
+  `cmux setup cloud-machine`; tell the user so.
 - Notifications: `cmux setup notifications` lets cmux show macOS
   notifications. The first time, macOS shows its prompt (tell them to click
   Allow). Kind `grant` means System Settings blocks them: either Allow

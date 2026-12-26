@@ -5,8 +5,8 @@ use std::thread;
 use serde_json::{Value, json};
 
 use super::{
-    NativeSshRequest, SshPlan, control_socket_path, plan_ssh, rpc_params, split_ssh_destination,
-    try_dispatch,
+    NativeSshRequest, SshPlan, control_socket_path, name_caller, plan_ssh, rpc_params,
+    split_ssh_destination, try_dispatch,
 };
 
 #[test]
@@ -112,6 +112,16 @@ fn native_ssh_forwards_session_binary_state_dir_name_and_no_focus() {
 }
 
 #[test]
+fn the_calling_workspace_is_named_only_when_known() {
+    let mut params = json!({"destination": "dev@box"});
+    name_caller(&mut params, None);
+    name_caller(&mut params, Some(" ".to_owned()));
+    assert_eq!(params, json!({"destination": "dev@box"}));
+    name_caller(&mut params, Some("ws-1".to_owned()));
+    assert_eq!(params, json!({"destination": "dev@box", "workspace": "ws-1"}));
+}
+
+#[test]
 fn remote_ssh_never_intercepts_as_native() {
     let mut args = vec!["remote".to_owned(), "ssh".to_owned(), "dev@box".to_owned()];
     assert_eq!(try_dispatch(&mut args), None);
@@ -132,10 +142,15 @@ fn try_dispatch_with_app_socket_calls_remote_ssh_rpc() {
     let listener = UnixListener::bind(&sock_path).unwrap();
 
     let server = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
+        // The reachability probe connects first and sends nothing.
+        let (stream, line) = loop {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            if !line.is_empty() {
+                break (stream, line);
+            }
+        };
         let req: Value = serde_json::from_str(&line).unwrap();
         let reply = json!({
             "id": req["id"],
