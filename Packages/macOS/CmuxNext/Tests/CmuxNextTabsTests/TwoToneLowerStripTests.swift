@@ -24,7 +24,8 @@ import Testing
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
-        let flush = store.set(CornerFlush.tunable.key, .choice(CornerFlush.goo.rawValue))
+        let flush = store.override(CornerFlush.tunable.key) // `set` returns the value it stored, not the one before
+        store.set(CornerFlush.tunable.key, .choice(CornerFlush.goo.rawValue))
         defer { _ = store.set(CornerFlush.tunable.key, flush) }
         try #require(CornerFlush.current.isOn && DesignSettings.shared.tabBarPosition != .bottom,
                      "the pinned flush corner is off (compact density, or tabs at the bottom)")

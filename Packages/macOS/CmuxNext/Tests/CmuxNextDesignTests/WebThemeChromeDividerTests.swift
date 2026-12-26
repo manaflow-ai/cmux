@@ -24,7 +24,9 @@ import Testing
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
-        let flush = store.set(CornerFlush.tunable.key, .choice(CornerFlush.goo.rawValue))
+        // Read before the write: `set` returns the value it stored, so restoring that kept `flush-goo` for every later suite.
+        let flush = store.override(CornerFlush.tunable.key)
+        store.set(CornerFlush.tunable.key, .choice(CornerFlush.goo.rawValue))
         defer { _ = store.set(CornerFlush.tunable.key, flush) }
         #expect(CornerFlush.current.isOn, "the pinned flush corner is off (compact density?)")
         return try body()
@@ -36,6 +38,12 @@ import Testing
     private var divider: String {
         let separator = tokens.separator
         return WebTheme.css(separator.withAlpha(min(1, separator.alpha * ChromeTunables.dividerStrength.value)))
+    }
+
+    @Test func theCornerPickIsPutBack() {
+        let before = TunableStore.shared.override(CornerFlush.tunable.key)
+        with(tone: .oneColor) {}
+        #expect(TunableStore.shared.override(CornerFlush.tunable.key) == before)
     }
 
     @Test func oneColorDrawsTheChromeDividerAndNoTone() {

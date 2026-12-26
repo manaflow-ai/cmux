@@ -55,7 +55,8 @@ import Testing
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }
-        let saved = store.set(CornerFlush.tunable.key, .choice(corner.rawValue))
+        let saved = store.override(CornerFlush.tunable.key) // `set` returns the value it stored, not the one before
+        store.set(CornerFlush.tunable.key, .choice(corner.rawValue))
         defer { _ = store.set(CornerFlush.tunable.key, saved) }
         #expect(CornerFlush.current.isOn, "the pinned flush corner is off (compact density?)")
         return try body()
@@ -294,8 +295,9 @@ import Testing
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor, ChromeTunables.mainPaneCurved.descriptor])
         if !store.isActive { store.activate(file: nil) }
-        let flush = store.set(CornerFlush.tunable.key, nil)
-        let curved = store.set(ChromeTunables.mainPaneCurved.key, nil)
+        let flush = store.override(CornerFlush.tunable.key), curved = store.override(ChromeTunables.mainPaneCurved.key)
+        store.set(CornerFlush.tunable.key, nil)
+        store.set(ChromeTunables.mainPaneCurved.key, nil)
         defer {
             _ = store.set(CornerFlush.tunable.key, flush)
             _ = store.set(ChromeTunables.mainPaneCurved.key, curved)
