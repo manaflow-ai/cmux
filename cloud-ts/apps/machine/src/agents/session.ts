@@ -5,6 +5,7 @@ import type { AcpHost, AcpProcess, Live } from "./acp.ts";
 import { type Json, UpdateMapper, questionFields, slashCommands, toAcpPrompt, toolContent, toolLocations, turnUsage } from "./map.ts";
 import { type AcpState, type Want, applyUpdate, applyWant, stateFrom, toOptions } from "./options.ts";
 import type { AgentSession, ConfigPatch, Emit, PromptOpts } from "./types.ts";
+import type { LoadWatch } from "../ext/move-load.ts";
 
 type Item = { id: string; text: string; content?: PromptPart[] };
 type Answer = { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> };
@@ -226,11 +227,13 @@ export class AcpSession implements AgentSession {
    * to a new session; the error is thrown), by session/load so the harness replays its history,
    * and the replay past the first `skipUserTurns` user turns is emitted as chat events.
    */
-  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number } } = {}): Promise<void> {
+  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
     const cwd = o.cwd ?? this.cwd;
     const wanted = o.acpSessionId ?? this.acpSessionId;
     mkdirSync(cwd, { recursive: true });
-    const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env));
+    const watch = o.replay?.watch;
+    const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch));
+    watch?.step("program_answered", acp);
     const mcpServers = this.host.mcpServers(cwd) as unknown as Json[];
     this.acp = acp;
     this.cwd = cwd;
@@ -244,7 +247,9 @@ export class AcpSession implements AgentSession {
       if (!wanted || !caps.load) throw new Error(`the ${this.host.kind} harness cannot load a session`);
       this.replay = { skip: o.replay.skipUserTurns, turns: 0, user: null };
       try {
+        watch?.step("load_requested");
         result = await acp.request<Json>("session/load", { sessionId: wanted, cwd, mcpServers });
+        watch?.step("session_loaded");
         this.flushReplayedUser();
         how = "load";
       } finally {

@@ -180,7 +180,7 @@ impl Replica {
 
     /// The state of the file at `abs` by its content, never by the index; `None` for a folder, an
     /// unreadable file or nothing.
-    fn state_at(&mut self, abs: &Path) -> Option<super::Hash> {
+    pub(super) fn state_at(&mut self, abs: &Path) -> Option<super::Hash> {
         let meta = fs::symlink_metadata(abs).ok()?;
         if meta.is_dir() {
             return None;
@@ -196,13 +196,13 @@ impl Replica {
 
     /// Gives a save that cannot have its path back a conflict copy's name there. It syncs from there
     /// like any new file, and the leader reports it as the conflict it is.
-    fn keep_beside(save: &Path, abs: &Path) -> io::Result<()> {
+    pub(super) fn keep_beside(save: &Path, abs: &Path) -> io::Result<PathBuf> {
         for n in 1u32..1000 {
             let suffix =
                 if n == 1 { CONFLICT_SUFFIX.to_owned() } else { format!("{CONFLICT_SUFFIX}-{n}") };
             let copy = with_suffix(abs, &suffix);
             match names::place(save, &copy) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(copy),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => {
                     let why = first_line(&e.to_string());

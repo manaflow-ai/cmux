@@ -25945,7 +25945,7 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
 
         ],
