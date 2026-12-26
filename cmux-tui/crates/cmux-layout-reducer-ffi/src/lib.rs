@@ -376,6 +376,19 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_session_tree::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_snapshot" => {
+                use cmux_layout_reducer::sidebar_snapshot;
+                let request: sidebar_snapshot::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_snapshot::respond(request)).map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_tab_hover_line" => {
+                use cmux_layout_reducer::sidebar_tab_hover_line;
+                let request: sidebar_tab_hover_line::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_tab_hover_line::respond(request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"group_hover_summary" => {
                 let request: cmux_layout_reducer::group_hover_summary::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
