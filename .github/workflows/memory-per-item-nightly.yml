@@ -1,6 +1,6 @@
 name: memory per item nightly
 
-# What a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item), once a day: today's build against
+# What a hibernated item costs acpmux and cmux-tui (infinite_items.n200.mb_per_item), once a day: today's build against
 # the one of the last good run, in turn on one machine (scripts/measure/memory_item_nightly.py). Leo, 2026-11-22
 # (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and s*** without
 # getting starved of cpu/ram".
