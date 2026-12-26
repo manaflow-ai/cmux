@@ -123,3 +123,14 @@ async fn a_browser_is_no_machine_and_comes_by_the_relay_only() {
         assert_eq!(proves(&carrier, via, machine).await, Some(Dialer::Machine), "{via:?}");
     }
 }
+
+/// A machine passes on the last answer; a browser on one asked for after its circuit came.
+#[tokio::test]
+async fn a_browser_is_let_in_by_an_answer_asked_for_it() {
+    let browser = [2u8; 32];
+    let (carrier, source) = carrier_with(&[[1u8; 32]], &[browser]);
+    for asks in 1..=3 {
+        assert_eq!(proves(&carrier, NetworkPeer::Relay, browser).await, Some(Dialer::Browser));
+        assert_eq!(source.asks.load(Ordering::SeqCst), asks, "an old answer let a browser in");
+    }
+}

@@ -269,6 +269,11 @@ impl Mac {
     }
 }
 
+fn refused(got: Result<SecureLink, String>) {
+    let Err(why) = got else { panic!("an unlisted key was let in") };
+    assert!(why.contains("not one of this person's machines"), "{why}");
+}
+
 /// How long until the far end closed `link`.
 async fn ended(link: &SecureLink) -> Duration {
     let started = Instant::now();
@@ -334,10 +339,6 @@ async fn a_browser_reaches_no_other_service() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_key_the_platform_does_not_name_fails_the_handshake() {
     let mac = mac(Daemon::Marks, quick()).await;
-    let refused = |got: Result<SecureLink, String>| {
-        let Err(why) = got else { panic!("an unlisted key was let in") };
-        assert!(why.contains("not one of this person's machines"), "{why}");
-    };
     refused(mac.open(&key()).await);
     // The platform's setting is off: its answer has no list, and today's behaviour is unchanged.
     *mac.platform.web_peers.lock().unwrap() = None;
@@ -380,4 +381,46 @@ async fn a_session_that_does_not_take_the_remote_mark_is_refused() {
         assert_eq!(answer["reason"], "service.unreachable");
         assert_eq!(mac.session.lock().unwrap().len(), 1, "a browser's byte went through");
     }
+}
+
+/// The platform revoked the browser while it had no circuit; the shipped timings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoked_browser_gets_no_new_circuit() {
+    let mac = mac(Daemon::Marks, WebTimings::default()).await;
+    drop(mac.live().await);
+    *mac.platform.web_peers.lock().unwrap() = Some(Vec::new());
+    refused(mac.open(&mac.browser).await);
+    // Nor once the last answer is old.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    refused(mac.open(&mac.browser).await);
+}
+
+/// The platform cannot say whether the browser is still the person's, whatever it said before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_answer_from_the_platform_lets_no_browser_in() {
+    let mac = mac(Daemon::Marks, WebTimings::default()).await;
+    drop(mac.live().await);
+    let served = mac.session.lock().unwrap().len();
+    mac.platform.down.store(true, Ordering::SeqCst);
+    refused(mac.open(&mac.browser).await);
+    assert_eq!(mac.session.lock().unwrap().len(), served, "a browser reached the session");
+    mac.platform.down.store(false, Ordering::SeqCst);
+    drop(mac.live().await);
+}
+
+/// One browser holds so many circuits and no more; another is not held up by it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_browser_holds_a_few_circuits_at_most() {
+    let mac = mac(Daemon::Marks, quick()).await;
+    let other = key();
+    let browsers = vec![public(&mac.browser), public(&other)];
+    *mac.platform.web_peers.lock().unwrap() = Some(browsers);
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        held.push(mac.live().await);
+    }
+    let (answer, _link) = mac.ask(SESSION).await;
+    assert_eq!(answer["reason"], "service.busy", "{answer}");
+    let mac = Mac { browser: other, ..mac };
+    held.push(mac.live().await);
 }
