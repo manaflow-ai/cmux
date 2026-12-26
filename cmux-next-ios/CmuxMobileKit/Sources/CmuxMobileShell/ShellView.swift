@@ -257,6 +257,7 @@ struct ShellView: View {
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
             MockAgentsWorkingTicker.runIfConfigured(store: shell.store)
+            MenuTraceRig.attach()
             // `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open|openprompt`: a page opens under a press held on the tab bar.
             TabBarPressRig.attach(shell)
             // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).

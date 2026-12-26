@@ -86,6 +86,7 @@ public final class MockAgentSession: AgentSessionSource {
         let replayed = batch ?? []
         batch = nil
         continuation.yield(.batch(replayed))
+        if let kinds = Self.pickerChurn { Task { [weak self] in await self?.runPickerChurn(kinds) } }
         return stream
     }
 
@@ -210,7 +211,8 @@ public final class MockAgentSession: AgentSessionSource {
         ])]
     }
 
-    private func replayHistory() {
+    /// The models, modes and effort the demo agent reports.
+    func emitPickerState() {
         emit(.modelsAvailable(modelList, current: currentModel))
         emit(.modesAvailable([
             ACPMode(id: "default", name: "Manual"), ACPMode(id: "acceptEdits", name: "Accept edits"),
@@ -218,6 +220,10 @@ public final class MockAgentSession: AgentSessionSource {
         ] + (mode == "bypassPermissions" ? [ACPMode(id: "bypassPermissions", name: "Bypass permissions")] : []),
         current: mode))
         emit(.update(.configOptions(configOptions)))
+    }
+
+    private func replayHistory() {
+        emitPickerState()
         emit(.update(.availableCommands([
             ACPAvailableCommand(name: "review", description: "Review the current diff"),
             ACPAvailableCommand(name: "compact", description: "Summarize the conversation to free context"),
