@@ -573,6 +573,13 @@ fn encode_native(
     let live = cmux_tui_core::agent_hook_live_fields(source, native_event, &native);
     let mut ingress =
         cmux_tui_core::agent_hook_journal_ingress(source, native_event, terminal, native)?;
+    // A managed launch's supervisor compacts its own idle Claude; the daemon's terminal warm
+    // compaction leaves that session to it (cmux#56072).
+    if source == "claude"
+        && session_banner::from_environment() == session_banner::Compaction::Managed
+    {
+        cmux_tui_core::stamp_agent_hook_supervisor(&mut ingress, cmux_tui_core::SUPERVISOR_MANAGED);
+    }
     if let Some((time, key)) = delivery {
         cmux_tui_core::stamp_agent_hook_observed_at(&mut ingress, time);
         encode_identified_request(
