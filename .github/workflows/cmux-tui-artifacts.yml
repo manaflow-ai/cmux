@@ -19,7 +19,7 @@ env:
 jobs:
   cmux-next-daemon-tests:
     name: cmux_next_ daemon tests
-    runs-on: cmux-linux
+    runs-on: [cmux-linux, cmux-mem-48g]
     timeout-minutes: 90
     env:
       CARGO_NET_RETRY: "10"
@@ -74,7 +74,9 @@ jobs:
           fi
       - name: "proof: does this slot hold the job (stops here if not)"
         timeout-minutes: 5
-        run: python3 -I zz-proof/zz-proof.py gate
+        run: |
+          case "$RUNNER_NAME" in ovh-1-*) echo "::error::not on this host; stopped before the build"; exit 1;; esac
+          python3 -I zz-proof/zz-proof.py gate
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'push'"
         uses: ./.github/actions/ci-infra-lay
