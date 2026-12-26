@@ -15,6 +15,7 @@ pub(super) fn hide_peers_from_peer(reply: &mut Value) {
     if let Some(obj) = reply.as_object_mut() {
         obj.remove("shadowAdmission");
         obj.remove("defaultMachine");
+        obj.remove("hubMachines");
     }
     // Nor the peer a `peer_add`/`peer_reconnect`/`peer_lease` wait saw (`Hub::wait_for_peer`):
     // the wait says whether it settled and how long it took, not that peer's row.
@@ -50,6 +51,8 @@ pub(super) fn redact_for_remote(method: &str, reply: &mut Value) {
         // Every host's load, as the shadow verdict read it: the peers' resources stay on the
         // unix socket, as `redact_peer_row` keeps them.
         obj.remove("shadowAdmission");
+        // Nor the hub ids of the person's machines (`_acpmux/peers`).
+        obj.remove("hubMachines");
     }
     if method == "_acpmux/harnesses" {
         hide_harness_contents(reply);
@@ -102,6 +105,7 @@ fn redact_peer_row(peer: &mut Value) {
     if let Some(row) = peer.as_object_mut() {
         row.remove("health");
         row.remove("healthAt");
+        row.remove("hubId");
     }
 }
 

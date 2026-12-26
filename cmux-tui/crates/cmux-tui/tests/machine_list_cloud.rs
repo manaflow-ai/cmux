@@ -188,6 +188,7 @@ fn machine_list_quiet_hides_the_note() {
     let (output, _) = machine_list(AppRoute::NamedMissing, "--quiet");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("Cloud"), "--quiet printed the note: {stderr}");
+    assert!(!stderr.contains("offline Macs"), "--quiet printed the note: {stderr}");
 }
 
 #[test]
@@ -205,4 +206,7 @@ fn machine_list_with_no_app_at_all_prints_the_daemons_rows_with_no_note() {
     assert_eq!(rows, json!([local_row()]));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("Cloud"), "a note with no app to ask: {stderr}");
+    // No sign-in here: one line says which machines are missing and what to run.
+    let missing: Vec<&str> = stderr.lines().filter(|l| l.contains("offline Macs")).collect();
+    assert!(matches!(missing[..], [line] if line.contains("cmux auth token")), "{stderr}");
 }

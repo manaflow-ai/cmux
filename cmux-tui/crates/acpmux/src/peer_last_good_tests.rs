@@ -47,3 +47,23 @@ fn a_file_of_another_version_or_garbage_reads_as_empty() {
     memory.record("a", Entry { via: Some(Via::Link), ..Entry::default() });
     assert_eq!(memory.get("a").and_then(|e| e.via), Some(Via::Link));
 }
+
+/// `cmux machine ls` showed one Mac twice: connected through the hub, and offline as an old ssh
+/// peer. What ties the two is the hub id the ssh peer reported while it was up, so it outlives
+/// the link and the daemon, and it never follows the name to another URL.
+#[test]
+fn the_hub_machine_a_peer_reported_outlives_its_link_but_not_its_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = LastGood::open(Some(dir.path()));
+    let machine = HubMachine { daemon_id: "key-b".into(), url: "ssh://mini".into() };
+    book.record_hub_machine("mini", machine);
+    book.record("mini", Entry { via: Some(Via::Ssh), ..Entry::default() });
+    drop(book);
+
+    let book = LastGood::open(Some(dir.path()));
+    assert_eq!(book.hub_machine("mini", "ssh://mini").as_deref(), Some("key-b"));
+    assert_eq!(book.hub_machine("mini", "ssh://other"), None, "the name now points elsewhere");
+    assert_eq!(book.get("mini").and_then(|e| e.via), Some(Via::Ssh));
+    book.forget("mini");
+    assert_eq!(book.hub_machine("mini", "ssh://mini"), None);
+}

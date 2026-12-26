@@ -15,6 +15,23 @@ pub(crate) struct Step {
     pub what: String,
 }
 
+/// The device `key` means and the steps that remove it. A key that names one record shown in
+/// the row of its machine (an old ssh entry) means that record only.
+pub(crate) fn plan_for(mut device: Device, key: &str) -> anyhow::Result<(Device, Vec<Step>)> {
+    if let Some(only) = super::model::record(&device, key).cloned() {
+        device.via = vec![only];
+    }
+    let steps = plan(&device);
+    if steps.is_empty() {
+        anyhow::bail!(
+            "{} is connected through your account; this computer has no record of it to remove \
+             (cmux machine list shows its id for cmux machine revoke)",
+            device.name
+        );
+    }
+    Ok((device, steps))
+}
+
 /// The steps that remove `device` from every store, in an order where a
 /// failed step leaves nothing that lets it in that a later step would have
 /// removed first: credentials before peers.
@@ -49,6 +66,8 @@ pub(crate) fn plan(device: &Device) -> Vec<Step> {
                     device.name
                 ),
             )),
+            // The account lets it in, not a record here (`cmux machine revoke`).
+            Via::Hub { .. } => {}
             Via::Peer { name } => peers.push(step(
                 &["acp", "host", "rm", name, "--json"],
                 format!("this computer stops running agents on {name}"),

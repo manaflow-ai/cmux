@@ -73,6 +73,9 @@ pub(crate) enum Via {
     Allow { login: String },
     /// A machine that joined the team with a pasted line (`cmux machine add`).
     Joined { machine_id: String },
+    /// A machine of this account the hub reaches now. No record here lets it in, so there is
+    /// none to remove.
+    Hub { daemon_id: String },
 }
 
 /// Where the network reaches a device.
@@ -89,7 +92,8 @@ pub(crate) struct Reach {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Device {
     /// Stable for one device across runs: `peer:NAME`, `paired:ID`, `grant:LOGIN`, `allow:LOGIN`,
-    /// `joined:MACHINE_ID`.
+    /// `joined:MACHINE_ID`, and `hub:DAEMON_ID` for a machine the hub reaches whose name a saved
+    /// peer that did not prove to be it has too.
     pub id: String,
     pub name: String,
     pub kind: Kind,
@@ -127,6 +131,9 @@ pub(crate) struct Device {
     /// opens. None when the hub lists none or was not read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hub_device: Option<String>,
+    /// For a saved peer that is down: what it is and the exact command that removes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_entry: Option<String>,
 }
 
 /// Where an available computer was found.
@@ -295,6 +302,8 @@ fn ssh_alias(
 ///   matched to a network node for its OS and address (a peer with no URL,
 ///   a joined machine and a paired computer by their name), so the node is
 ///   never offered again as "Not added yet";
+/// - a machine the hub reaches is one row with the saved peers and the joined machine that proved
+///   to be it by hub id (`hub_rows.rs`); a name alone joins nothing;
 /// - a daemon-role pairing is the record behind a peer of the same name, so
 ///   it joins that row; a client or read-only pairing is its own row;
 /// - remote hosting's `allow` logins and live grants are rows while remote
@@ -306,8 +315,13 @@ fn ssh_alias(
 pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkNode]) -> Listing {
     let net_name = network.kind.name();
     let mut devices: Vec<Device> = Vec::new();
-    for peer in array(&sources.peers, "peers") {
+    let peers = crate::hub_rows::one_row_each(&sources.peers);
+    let saved = |name: &str| {
+        peers.iter().any(|p| !crate::hub_rows::is_hub(p) && p["name"].as_str() == Some(name))
+    };
+    for peer in &peers {
         let Some(name) = text(peer, "name") else { continue };
+        let hub_id = text(peer, "daemonId").filter(|_| crate::hub_rows::is_hub(peer));
         let url = text(peer, "url").unwrap_or_default();
         // A peer joined over the mesh has no URL: its name is the only key to its node.
         let node = match url_host(&url) {
@@ -338,7 +352,10 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             reason: if connected { reason } else { NoScreen::Offline },
         });
         devices.push(Device {
-            id: format!("peer:{name}"),
+            id: match &hub_id {
+                Some(id) if saved(&name) => format!("hub:{id}"),
+                _ => format!("peer:{name}"),
+            },
             name: name.clone(),
             kind: kind_of(node.map(|n| n.os.as_str())),
             device,
@@ -347,7 +364,15 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             state,
             os,
             reach: node.map(|n| reach_of(n, net_name)),
-            via: vec![Via::Peer { name: name.clone() }],
+            via: match hub_id {
+                Some(daemon_id) => array(peer, "savedAs")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|name| Via::Peer { name: name.to_owned() })
+                    .chain([Via::Hub { daemon_id }])
+                    .collect(),
+                None => vec![Via::Peer { name: name.clone() }],
+            },
             added_at: None,
             detail: if parked {
                 Some(parked_detail(error.as_deref()))
@@ -360,6 +385,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             parked,
             screen,
             hub_device: hub.as_ref().and_then(HubScreen::id).map(str::to_owned),
+            saved_entry: crate::hub_rows::saved_note(peer),
         });
     }
     for paired in array(&sources.pairing, "devices") {
@@ -370,8 +396,9 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         let added_at = text(paired, "created_at");
         let role = text(paired, "role").unwrap_or_default();
         if role == "daemon"
-            && let Some(row) =
-                devices.iter_mut().find(|d| d.via.contains(&Via::Peer { name: name.clone() }))
+            && let Some(row) = devices.iter_mut().find(|d| {
+                d.via.contains(&Via::Peer { name: name.clone() }) || d.id == format!("peer:{name}")
+            })
         {
             row.via.push(Via::Paired { id });
             row.added_at = added_at;
@@ -405,6 +432,7 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             parked: false,
             screen: None,
             hub_device: None,
+            saved_entry: None,
         });
     }
     for row in sources.joined.as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -412,6 +440,20 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
         let state = text(row, "state").unwrap_or_default();
         // A revoked machine lets nothing in any more.
         if state == "revoked" {
+            continue;
+        }
+        let added_at = text(row, "createdAt");
+        // The account's record of a machine the hub reaches (its hub id is `meshPeerId`) joins
+        // that row. A Cloud machine's row leaves this list below, so its record stays apart.
+        if let Some(daemon_id) = text(row, "meshPeerId")
+            && let Some(live) = devices.iter_mut().find(|d| {
+                d.device != DeviceKind::Cloud
+                    && d.via.contains(&Via::Hub { daemon_id: daemon_id.clone() })
+            })
+        {
+            live.via.push(Via::Joined { machine_id: id });
+            live.added_at = live.added_at.take().or(added_at);
+            live.os = live.os.take().or_else(|| text(row, "platform"));
             continue;
         }
         let device = reported(row)
@@ -429,12 +471,13 @@ pub(crate) fn merge(sources: &Sources, network: NetworkStatus, nodes: &[NetworkN
             os: text(row, "platform"),
             reach: node.map(|n| reach_of(n, net_name)),
             via: vec![Via::Joined { machine_id: id }],
-            added_at: text(row, "createdAt"),
+            added_at,
             detail: None,
             full_access: None,
             parked: false,
             screen: None,
             hub_device: None,
+            saved_entry: None,
         });
     }
     if sources.remote["enabled"].as_bool() == Some(true) {
@@ -605,6 +648,7 @@ fn login_row(
         parked: false,
         screen: None,
         hub_device: None,
+        saved_entry: None,
     }
 }
 
@@ -801,7 +845,23 @@ fn url_host(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-/// The device `key` names: its id, its name, or its network address, case-insensitive.
+/// The record of `device` that `key` names and the row's own id and name do not: a saved peer
+/// or an account machine shown in the row of the machine it proved to be.
+pub(crate) fn record<'a>(device: &'a Device, key: &str) -> Option<&'a Via> {
+    if device.id == key || device.name.eq_ignore_ascii_case(key) {
+        return None;
+    }
+    device.via.iter().find(|via| match via {
+        Via::Peer { name } => {
+            key.strip_prefix("peer:") == Some(name) || name.eq_ignore_ascii_case(key)
+        }
+        Via::Joined { machine_id } => key.strip_prefix("joined:").unwrap_or(key) == machine_id,
+        _ => false,
+    })
+}
+
+/// The device `key` names: its id, its name, a record shown in its row ([`record`]), or its
+/// network address, case-insensitive.
 pub(crate) fn find<'a>(listing: &'a Listing, key: &str) -> Option<&'a Device> {
     let key = key.trim();
     listing
@@ -809,6 +869,7 @@ pub(crate) fn find<'a>(listing: &'a Listing, key: &str) -> Option<&'a Device> {
         .iter()
         .find(|d| d.id == key)
         .or_else(|| listing.devices.iter().find(|d| d.name.eq_ignore_ascii_case(key)))
+        .or_else(|| listing.devices.iter().find(|d| record(d, key).is_some()))
         .or_else(|| {
             listing.devices.iter().find(|d| {
                 d.reach.as_ref().is_some_and(|r| {

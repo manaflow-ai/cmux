@@ -9,6 +9,7 @@
 
 use super::Origin;
 use crate::hub::Hub;
+use crate::no_panic::JsonExt as _;
 use crate::placement::{Candidate, Work, local_share};
 use crate::rpc::RpcError;
 use cmux_host_budget::place::{
@@ -24,10 +25,11 @@ mod hub_health;
 pub(super) fn peers(hub: &Hub) -> Value {
     hub_health::refresh_background(hub);
     let default_machine = hub.default_machine.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match default_machine {
-        Some(default_machine) => json!({"peers": hub.peers(), "defaultMachine": default_machine}),
-        None => json!({"peers": hub.peers()}),
+    let mut listed = json!({"peers": hub.peers(), "hubMachines": hub.mesh_book_machine_rows()});
+    if let Some(default_machine) = default_machine {
+        listed.set("defaultMachine", json!(default_machine));
     }
+    listed
 }
 
 /// `{"work": "agent"|"build", "harness": id, "offInteractive": bool, "outdatedOk": bool,

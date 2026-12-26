@@ -26,6 +26,9 @@ pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_s
 #[cfg(feature = "hub-carrier")]
 pub(crate) const DROPPED_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
+#[path = "hub_machines.rs"]
+mod hub_machines;
+
 #[derive(Default)]
 pub(crate) struct MeshBook {
     /// `HOST/ID` to the hub's fields of it (`row_of`) and its row.
@@ -460,7 +463,8 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
-        let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        // An ssh peer's machine too: `mesh_book_machine_rows` says where it runs.
+        let cloud = cloud_hosts(&book, own_user, own_daemon, &|_| false);
         {
             let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             held.beats = beats;
@@ -712,17 +716,6 @@ impl Hub {
                 () = tokio::time::sleep_until(deadline) => return None,
             }
         }
-    }
-
-    /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
-    /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
-    /// listed by its ssh row, not twice.
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) fn mesh_book_route_machines(&self) -> Vec<(String, String)> {
-        let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
-        let mut machines = self.mesh_book_machines();
-        machines.retain(|(_, host)| !ssh.contains(host));
-        machines
     }
 
     /// The role holders on this person's other machines, as the last hub read lists them

@@ -8,6 +8,9 @@ use serde_json::Value;
 
 use super::GlobalArgs;
 
+#[path = "machine_peers.rs"]
+mod machine_peers;
+
 /// One side read: its rows, why they could not be read, or `None` (nothing to read here).
 pub(super) type SideRead = Option<Result<Vec<Value>, String>>;
 
@@ -24,7 +27,7 @@ pub(super) fn merge(global: &GlobalArgs, result: Value) -> Value {
     let reads = read_all(
         || super::cloud_machines::read(global),
         super::machine_join::read_joined,
-        super::machine_join::read_peers,
+        machine_peers::read_peers,
     );
     apply(global, result, reads)
 }
@@ -55,9 +58,11 @@ fn apply(global: &GlobalArgs, mut result: Value, reads: SideReads) -> Value {
     }
     if let Some(joined) = reads.joined {
         result = super::machine_join::apply_joined(result, joined);
+    } else {
+        crate::hub_rows::say_signed_out(global.output != super::OutputMode::Quiet);
     }
     if let Some(peers) = reads.peers {
-        result = super::machine_join::apply_peers(global, result, peers);
+        result = machine_peers::apply_peers(global, result, peers);
     }
     result
 }

@@ -535,10 +535,7 @@ impl CallError {
             ),
             Self::Status { status: 401, code, .. } => Failure::new(
                 "machine_join.unauthorized",
-                format!(
-                    "the cmux platform did not accept your sign-in ({})",
-                    format!("401 {code}").trim_end()
-                ),
+                format!("{} ({})", crate::hub_rows::NOT_ACCEPTED, format!("401 {code}").trim_end()),
             ),
             Self::Status { status, code, facts } => Failure::new(
                 "machine_join.refused",
@@ -1520,7 +1517,8 @@ pub(super) fn apply_joined(result: Value, rows: Result<Vec<Value>, String>) -> V
     let (merged, note) = merge_rows(result, rows);
     // On stderr in every mode, quiet included: a list that left them out says so.
     if let Some(reason) = note {
-        eprintln!("cmux: the joined machines are not in this list: {reason}");
+        let what = "the joined machines are not in this list";
+        eprintln!("cmux: {}", crate::hub_rows::account_note(what, &reason));
     }
     merged
 }
@@ -1545,85 +1543,6 @@ pub(super) fn merge_rows(
     };
     listed.extend(rows);
     (result, None)
-}
-
-/// How long `machine list` waits for acpmux's own machines (`acp host ls`), a local read.
-const PEER_READ_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The machines acpmux reaches itself (`acpmux machine add HOST`), each a valid
-/// `cmux chat --on NAME` (hq#11835: such a machine was in `acpmux machine ls` and took
-/// chats from acpmux, but `machine list` and `--on` did not know it). `None` when no
-/// acpmux runs here: it reaches no machine, and a list never starts one.
-pub(super) fn read_peers() -> Option<Result<Vec<Value>, String>> {
-    if !acpmux::config::socket_path().exists() {
-        return None;
-    }
-    Some(super::chat_start::joined::peers_within(PEER_READ_TIMEOUT))
-}
-
-/// `result` with `peers` (a [`read_peers`]) added. Fails open with a note on stderr,
-/// as the joined rows do; quiet mode says nothing.
-pub(super) fn apply_peers(
-    global: &GlobalArgs,
-    result: Value,
-    peers: Result<Vec<Value>, String>,
-) -> Value {
-    match peers {
-        Ok(peers) => merge_peer_rows(result, &peers),
-        Err(reason) => {
-            if global.output != OutputMode::Quiet {
-                eprintln!("cmux: acpmux's machines are not in this list: {reason}");
-            }
-            result
-        }
-    }
-}
-
-/// `result` (an array of rows, or `{"items": [...]}`) with one `kind: "peer"` row per acpmux
-/// peer (a `host ls` row with no `via: "hub"`) that no row already names: a joined machine's
-/// hostname or a daemon row of the same name is that machine, listed once.
-pub(super) fn merge_peer_rows(mut result: Value, peers: &[Value]) -> Value {
-    let listed = match &mut result {
-        Value::Array(listed) => listed,
-        Value::Object(object) => match object.get_mut("items") {
-            Some(Value::Array(listed)) => listed,
-            _ => return result,
-        },
-        _ => return result,
-    };
-    for peer in peers {
-        if peer.get("via").and_then(Value::as_str) == Some("hub") {
-            continue;
-        }
-        let Some(name) = peer.get("name").and_then(Value::as_str).map(clean) else { continue };
-        if name.is_empty() {
-            continue;
-        }
-        let names = |row: &Value| {
-            ["id", "name", "hostname"].iter().any(|key| {
-                row.get(*key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|it| it.eq_ignore_ascii_case(&name))
-            })
-        };
-        if listed.iter().any(names) {
-            continue;
-        }
-        let connected = peer.get("connected").and_then(Value::as_bool) == Some(true);
-        listed.push(json!({
-            "kind": "peer",
-            "id": name,
-            "name": name,
-            "hostname": name,
-            "origin": "acpmux",
-            "status": if connected { "connected" } else { "offline" },
-            "state": if connected { "online" } else { "offline" },
-            "connectable": connected,
-            "carrier": peer.get("carrier").and_then(Value::as_str),
-            "target": name,
-        }));
-    }
-    result
 }
 
 #[cfg(test)]

@@ -59,6 +59,18 @@ pub struct Entry {
     /// Each path's round-trip p95 over its last samples, in ms.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rtt_p95_ms: BTreeMap<String, f64>,
+    /// Which machine of the hub it is, once it said so on its own link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_machine: Option<HubMachine>,
+}
+
+/// The hub `daemonId` a peer reported over its own link, and the peer URL it was read at: a peer
+/// pointed at another URL is another machine until that one answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubMachine {
+    pub daemon_id: String,
+    pub url: String,
 }
 
 impl Entry {
@@ -78,6 +90,7 @@ impl Entry {
             endpoints,
             first_byte_ms: paths.stats().first_byte_ms(),
             rtt_p95_ms: paths.stats().rtt_p95_ms(),
+            hub_machine: None,
         }
     }
 }
@@ -139,9 +152,13 @@ impl LastGood {
 
     /// Record `entry` for `name` and write the file when the path or the endpoints changed (a
     /// round trip alone is not worth a write; it goes along with the next one).
-    pub fn record(&self, name: &str, entry: Entry) {
+    pub fn record(&self, name: &str, mut entry: Entry) {
         {
             let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            // A path says nothing about which machine it is: that stays as it was learned.
+            if entry.hub_machine.is_none() {
+                entry.hub_machine = peers.get(name).and_then(|old| old.hub_machine.clone());
+            }
             let changed = peers
                 .get(name)
                 .is_none_or(|old| old.via != entry.via || old.endpoints != entry.endpoints);
@@ -153,6 +170,24 @@ impl LastGood {
             // taken (the push never waits on the disk).
             self.save(File { version: VERSION, peers: peers.clone() });
         }
+    }
+
+    /// The hub `daemonId` peer `name` reported while its URL was `url`.
+    pub fn hub_machine(&self, name: &str, url: &str) -> Option<String> {
+        let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let known = peers.get(name)?.hub_machine.as_ref()?;
+        (known.url == url).then(|| known.daemon_id.clone())
+    }
+
+    /// Record the hub `daemonId` peer `name` reported at `url`; the file is written on a change.
+    pub fn record_hub_machine(&self, name: &str, machine: HubMachine) {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = peers.entry(name.to_owned()).or_default();
+        if entry.hub_machine.as_ref() == Some(&machine) {
+            return;
+        }
+        entry.hub_machine = Some(machine);
+        self.save(File { version: VERSION, peers: peers.clone() });
     }
 
     /// Forget a removed peer.
