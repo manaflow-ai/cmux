@@ -10477,10 +10477,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ((id === HEADER_ACTIONS.terminal && !cloudV2Terminal(snapshot.summary)) ||
         (id === HEADER_ACTIONS.browser && typeof cloudV2BrowserOpen(snapshot.summary, cloudV2Label) !== "object"));
     if (v2Lacks && !recalled && directClient.current) {
-      void directClient.current
+      const client = directClient.current;
+      const sessionId = snapshot.sessionId;
+      if (!sessionId || client.selectedSession !== sessionId) return;
+      void client
         .cloudV2Recall()
         .catch(() => undefined)
-        .then((meta) => runSplitAction(id, cwd, mode, meta ?? {}, url));
+        .then((meta) => {
+          // The chat may have changed while its journal was read. As at the original press, both
+          // the client and the rendered commands must still name this chat, even for a missing route.
+          if (
+            directClient.current !== client ||
+            client.selectedSession !== sessionId ||
+            paletteCommands.current.sessionId !== sessionId
+          )
+            return;
+          runSplitAction(id, cwd, mode, meta ?? {}, url);
+        });
       return;
     }
     const v2Summary =
