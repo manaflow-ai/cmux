@@ -352,8 +352,12 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   expect(await b.prompt(cloud, "while away")).toBe("turn 3: while away");
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", policy: "auto", session: cloud });
 
-  // Wake: the idle chat comes home and the local harness resumes with the Cloud turn.
-  expect(await auto.tick("awake")).toEqual([{ action: "bring_back", chatId: set.chatId }]);
+  // Wake: the chat comes home once it is idle, and the local harness resumes with the Cloud turn.
+  const home = await until(async () => {
+    const did = await auto.tick("awake");
+    return did.length ? did : undefined;
+  });
+  expect(home).toEqual([{ action: "bring_back", chatId: set.chatId }]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", policy: "auto" });
   expect(await local.say(chat, "awake again")).toBe("turn 4: awake again");
 
@@ -578,4 +582,26 @@ test("a move to Cloud carries the person's model login, as a start does: with th
   } finally {
     (client as { call: unknown }).call = call;
   }
+});
+
+test("a move whose Cloud machine never answers stops nothing here: the chat goes on, and is known as no moved chat", async () => {
+  const local = new Local();
+  const b = bridge(local, "no-machine");
+  const chat = await local.start(makeRepo("no-machine"));
+  expect(await local.say(chat, "before")).toBe("turn 1: before");
+  const session = local.chats.get(chat)!.session;
+  const asked: string[] = [];
+  const silent = new CloudClient({
+    baseUrl: app.url,
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      asked.push(path.split("/").at(-1)!);
+      return path.endsWith("/ready") ? Response.json({ error: "Your Cloud machine did not answer.", code: "ready_failed" }, { status: 502 }) : fetch(url, init);
+    }) as typeof fetch,
+  });
+  await expect(place({ ...b.deps, client: silent }, chat, "cloud")).rejects.toThrow("did not answer");
+  expect(asked.at(-1)).toBe("ready"); // nothing went up
+  expect(local.chats.get(chat)!.session).toBe(session); // the same harness, never stopped
+  expect(await local.say(chat, "after")).toBe("turn 2: after");
+  expect(b.deps.registry.find(chat)).toBeUndefined();
 });

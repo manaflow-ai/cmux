@@ -285,6 +285,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.v2.idle_pause",
     "cloud.v2.owner_resume",
     "cloud.v2.resume",
+    # A machine started ahead of time that never connected, and who waited for it (cloud-ts control.ts spareLink).
+    "cloud.v2.spare_silent",
     "cloud.v2.woken_not_told",
     "cloud.v2.woken_unknown",
     "cloud.verify.slow",
@@ -1809,6 +1811,15 @@ def create_refused(j):
     return out
 
 
+def spare_silent(j):
+    """cloud.v2.spare_silent's typed projection: who waited (a new chat or a move), and how long in whole seconds."""
+    out = {"msg": "cloud.v2.spare_silent", "for": j["for"] if j.get("for") in ("chat", "move") else "other"}
+    ms = j.get("waited_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 <= ms < 600_000:
+        out["waited_s"] = round(ms / 1000)
+    return out
+
+
 # cloud.create.conflict's `left`: a machine row's status, "deleted" (its tombstone) or "none".
 CONFLICT_LEFT = ("provisioning", "starting", "running", "pausing", "paused", "deleting", "failed", "deleted", "none")
 
@@ -1883,6 +1894,8 @@ def public_log(j):
         return http_request(j), None
     if msg == "cloud.v2.create_refused":
         return create_refused(j), None
+    if msg == "cloud.v2.spare_silent":
+        return spare_silent(j), None
     if msg == "cloud.edge_signin.refused":
         return edge_signin_refused(j), None
     if msg == "cloud.create.conflict":
@@ -2121,6 +2134,23 @@ def term_back(e):
     return None
 
 
+# Cloudflare's own words when a Durable Object is reset because its isolate is out of memory: everybody connected to it is
+# cut off, and the request under way answers 500. Staging said so on 2026-12-26 at a machine's create. It names no one;
+# only that it happened, and in which class, leaves.
+MEMORY_OUT = "isolate exceeded its memory limit"
+
+
+def memory_out(e):
+    """An event whose error is Cloudflare's own out-of-memory reset, or None for any other event."""
+    said = (base.dig(e, "$metadata", "error"), base.dig(e, "$metadata", "message"), base.dig(e, "message"),
+            base.dig(e, "source", "message"), base.dig(e, "source", "error"), base.dig(e, "source"))
+    if not any(isinstance(x, str) and MEMORY_OUT in x for x in said):
+        return None
+    entry = base.dig(e, "$workers", "entrypoint")
+    known = isinstance(entry, str) and RPC_METHOD.fullmatch(entry) and not base.ID_LIKE.search(entry)
+    return {"msg": MEMORY_OUT, "in": entry if known else "other"}
+
+
 # cmux-platform workers/cmux-cloud-v2 platform.ts bind: putting the agent on a chat machine answered a non-zero exit and
 # is tried once more. A text line whose end is the machine's own stderr, so only fixed words leave: the exit code, the
 # line of our install script its ERR trap names, that line's command word and our own file it touches, and one class of
@@ -2189,6 +2219,31 @@ def bind_done(e):
     return None
 
 
+# cmux-platform workers/cmux-cloud-v2 turnCensus.ts: the count of how a person's turns end broke in one object (it stops
+# there until the object starts anew), or the census did not take one day's put (sent again with the next event). The
+# error behind it is free text, so only one fixed word for it leaves.
+TURNS_OFF = "turns are not counted any more"
+TURNS_NOT_TAKEN = "the census did not take"
+TURNS_LINES = ((TURNS_OFF, re.compile(r"cloud v2: this object's turns are not counted any more: (.*)", re.S)),
+               (TURNS_NOT_TAKEN, re.compile(r"cloud v2: the census did not take this object's turns: (.*)", re.S)))
+TURNS_WHY = (("too big", "too_big"), ("no such", "no_table"), ("constraint", "constraint"), ("SQLITE", "sql"),
+             ("JSON", "json"), ("Cannot read properties", "type"), ("is not a function", "type"),
+             ("is not iterable", "type"), ("overloaded", "overloaded"), ("code was updated", "code_updated"),
+             ("connection lost", "connection_lost"))
+
+
+def turns_off(e):
+    """The turn count's fault as its line and one word for the cause, or None for any other event."""
+    for cand in (base.dig(e, "$metadata", "message"), base.dig(e, "message"), base.dig(e, "source", "message"),
+                 base.dig(e, "source")):
+        for msg, pattern in TURNS_LINES:
+            m = pattern.fullmatch(cand) if isinstance(cand, str) else None
+            if m:
+                words = m.group(1).lower()
+                return {"msg": msg, "why": next((word for text, word in TURNS_WHY if text.lower() in words), "other")}
+    return None
+
+
 UNLISTED_NAMED_MAX = 24
 
 
@@ -2233,7 +2288,12 @@ def line(e, counts=None):
         j = vm_event_line(e)
     if j is None:
         j = forum_line(e)
-    paid = (included_paid(e) or term_back(e) or bind_exit(e) or bind_done(e)) if j is None else None
+    # Asked before the console line: our own error line may quote it, and its fields say nothing of it.
+    out = memory_out(e)
+    if out is not None:
+        rec["log"] = out
+        return rec
+    paid = (included_paid(e) or term_back(e) or turns_off(e) or bind_exit(e) or bind_done(e)) if j is None else None
     if paid is not None:
         rec["log"] = paid
         return rec
@@ -2423,7 +2483,7 @@ def window_needle(needles):
     needle = needles[0]
     if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in FORUM_ROWS
-            or needle in (TERM_BACK, BIND_EXIT, BIND_DONE)):
+            or needle in (TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT)):
         return needle
     if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
         return needle
@@ -2440,6 +2500,9 @@ COUNT_NEEDLES_MAX = 8
 # needed about 168 dispatches per msg.
 COUNT_CHUNK_MINUTES = 360
 COUNT_SPLIT_MIN_MINUTES = 5
+# After Cloudflare gave up on a query, before the halves of its period are asked for. 2026-12-26: four reads of one day in
+# a row ended at the first HTTP 504, and nothing of what they had read was kept.
+TOO_SLOW_WAIT_S = 5
 
 
 # Routes a count may ask for by name. A window leaves out the route of every call that worked (their number would hide
@@ -2462,7 +2525,7 @@ def count_needle_ok(needle):
     """A count asks the query for each needle's events, so each must be one of the reader's own msg or route literals."""
     return (needle in COUNT_ROUTES or needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
             or needle in CENSUS_EVENTS or needle in CV2_EVENTS or needle in VM_MSGS or needle in FORUM_ROWS
-            or needle in (INCLUDED_PAID, TERM_BACK, BIND_EXIT, BIND_DONE))
+            or needle in (INCLUDED_PAID, TERM_BACK, TURNS_OFF, TURNS_NOT_TAKEN, BIND_EXIT, BIND_DONE, MEMORY_OUT))
 
 
 def count_chunks(frm, to, minutes=COUNT_CHUNK_MINUTES):
@@ -2593,7 +2656,7 @@ def count_main(args, service, needles, gaps=False, without=frozenset()):
     token = sys.stdin.readline().strip()
 
     def read(a, b, needle):
-        return fetch(token, service, a, b, needle)
+        return fetch(token, service, a, b, needle, splits=True)
 
     if gaps:
         needles = [*GAP_KINDS, GAP_MADE]
@@ -2955,6 +3018,10 @@ def gap_rows(by_needle, frm=0):
     return per, rows, gap_hours(timelines, frm, pause_failed)
 
 
+class TooSlow(Exception):
+    """Cloudflare gave up on one query (HTTP 502, 503 or 504): too much for one read, or a bad moment."""
+
+
 def query(token, service, frm, to, offset=None, needle=None):
     body = {"queryId": f"cmux-platform-prod-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to},
             "view": "events", "limit": 1000,
@@ -2977,6 +3044,8 @@ def query(token, service, frm, to, offset=None, needle=None):
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code in (502, 503, 504):
+                raise TooSlow(f"telemetry query refused: HTTP {e.code}") from None
             if e.code != 429 or wait is None:
                 # The refusal body is not printed: only the status.
                 sys.exit(f"telemetry query refused: HTTP {e.code}")
@@ -2984,11 +3053,19 @@ def query(token, service, frm, to, offset=None, needle=None):
             time.sleep(min(int(said), 300) if said.isdigit() else wait)
 
 
-def fetch(token, service, frm, to, needle):
-    """(events, complete): up to PAGES pages of the window's events for one query needle."""
+def fetch(token, service, frm, to, needle, splits=False):
+    """(events, complete): up to PAGES pages of the window's events for one query needle. `splits`: the caller reads a
+    period again in halves when it is not complete, so one Cloudflare gave up on counts as that. Any other read ends."""
     events, offset, pages = [], None, 0
     while pages < PAGES:
-        got = base.dig(query(token, service, frm, to, offset, needle=needle), "result", "events", "events") or []
+        try:
+            answer = query(token, service, frm, to, offset, needle=needle)
+        except TooSlow as e:
+            if not splits:
+                sys.exit(str(e))
+            time.sleep(TOO_SLOW_WAIT_S)
+            return [], False
+        got = base.dig(answer, "result", "events", "events") or []
         events += got
         pages += 1
         if len(got) < 1000:
