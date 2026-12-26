@@ -97,6 +97,31 @@ class CheckLinuxExportSources(unittest.TestCase):
         # The extension is Mac-only, so this guard cannot claim it; the Swift build is the judge there.
         self.assertNotIn("ActionID.isPaletteOnly", r.stdout)
 
+    def test_what_a_compiled_file_uses_of_another_module_is_compiled_too(self):
+        # #88822 read JSONCoders, which CmuxNextCompat declares: "no such module 'CmuxNextCompat'" on Linux from
+        # 2026-12-25 09:24Z on, so every export went to a Mac.
+        with tempfile.TemporaryDirectory() as folder:
+            pkg = pathlib.Path(folder)
+            for path, text in {
+                "LinuxActionExports/sources.txt": "A.swift\n",
+                "Sources/CmuxNextActions/A.swift": "import CmuxNextCompat\nstruct A { let c = Coders() }\n",
+                "Sources/CmuxNextCompat/Coders.swift": "public struct Coders { let k = Key() }\n",
+                "Sources/CmuxNextCompat/Key.swift": "struct Key {}\n",
+                "Sources/CmuxNextCompat/Window.swift": "import AppKit\npublic struct Window {}\n",
+                "Sources/CmuxNextOther/Other.swift": "public struct Other {}\n",
+            }.items():
+                (pkg / path).parent.mkdir(parents=True, exist_ok=True)
+                (pkg / path).write_text(text)
+            out = subprocess.run([sys.executable, "-I", str(CHECK), "--modules", str(pkg)], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.split(), ["CmuxNextCompat/Coders.swift", "CmuxNextCompat/Key.swift"])
+
+    def test_the_real_package_compiles_the_coders_its_action_model_uses(self):
+        out = subprocess.run([sys.executable, "-I", str(CHECK), "--modules", str(ROOT / "Packages/macOS/CmuxNext")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("CmuxNextCompat/JSONCoders.swift", out.stdout.split())
+
     def test_real_package_passes(self):
         r = subprocess.run([sys.executable, "-I", str(CHECK), str(ROOT / "Packages/macOS/CmuxNext")],
                            capture_output=True, text=True, cwd=ROOT)

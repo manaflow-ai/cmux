@@ -2526,6 +2526,7 @@ dependencies = [
  "cmux-vault-e2e",
  "flate2",
  "libc",
+ "memchr",
  "ring",
  "serde",
  "serde_json",
