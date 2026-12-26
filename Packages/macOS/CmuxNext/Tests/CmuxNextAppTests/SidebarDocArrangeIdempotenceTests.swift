@@ -88,4 +88,36 @@ import Testing
         let rows = twice.flatMap(\.nodes).map(\.id)
         #expect(Set(rows).count == rows.count, "a row comes twice: \(Self.describe(twice))")
     }
+
+    /// A tinybox workspace the document lists right after This Mac's `ws-1` (`cmux ssh tinybox` from `ws-1`) draws
+    /// there, stays there when arranged again, and lists under tinybox while the sidebar groups by computer.
+    @Test func aRemoteWorkspaceDrawsWhereThisMacsListHoldsIt() {
+        let box = MachineID("ssh:tinybox"), boxSession = "s-box", boxSection = "sec_m_s-box"
+        let remote = SidebarDocWorkspaceRef(sessionID: boxSession, workspaceID: "ws-9")
+        var projection = Self.projection()
+        projection.machineSections[boxSession] = boxSection
+        projection.items[remote] = "itm_9"
+        projection.machines[Self.session]?.insert(.workspace(remote, item: "itm_9"), at: 1)
+        var row = Self.ws("ws-9")
+        row.machineID = box
+        let raw = Self.raw() + [SidebarSection(kind: .machine(SidebarMachine(id: box, name: "tinybox", kind: .ssh)), nodes: [.workspace(row)])]
+        let drag = SidebarDocDrag(item: { key in
+            if case let .workspace(id) = key { return "itm_" + id.rawValue.dropFirst(3) }
+            return nil
+        }, section: { $0 == .machine(.local) ? Self.machine : $0 == .machine(box) ? boxSection : nil }, begin: { _ in [:] }, drop: { _, _ in })
+        func workspaces(_ sections: [SidebarSection], _ machine: MachineID) -> [String] {
+            sections.first { $0.id == .machine(machine) }?.nodes.compactMap { if case let .workspace(row) = $0 { row.id.rawValue } else { nil } } ?? []
+        }
+        let once = projection.arrange(raw, drag: drag)
+        #expect(workspaces(once, .local) == ["ws-1", "ws-9"])
+        #expect(workspaces(once, box).isEmpty)
+        #expect(projection.arrange(once, drag: drag) == once)
+        let grouped = projection.arrange(raw, drag: drag, mixesMachines: false)
+        #expect(workspaces(grouped, .local) == ["ws-1"])
+        #expect(workspaces(grouped, box) == ["ws-9"])
+        // The document no longer lists it here: it goes home.
+        let home = Self.projection().arrange(once, drag: drag)
+        #expect(workspaces(home, .local) == ["ws-1"])
+        #expect(workspaces(home, box) == ["ws-9"])
+    }
 }

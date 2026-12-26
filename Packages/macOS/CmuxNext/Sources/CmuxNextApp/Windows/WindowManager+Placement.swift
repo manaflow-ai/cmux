@@ -88,8 +88,11 @@ extension WindowManager {
             }
             // One store-backed rows pass per window, with this entry still held (its pending row stays at its slot), and another
             // for one whose current row was placed in this pass (rapid Cmd-N): that row's own row lists only from then.
-            let sections = Self.placementSections(in: bridge, refresh: refreshed.insert(window).inserted || pending.byDefault?.current.map(placed.contains) == true)
-            let section = SectionID.machine(MachineID(daemon.machineID))
+            let shown = Self.placementSections(in: bridge, refresh: refreshed.insert(window).inserted || pending.byDefault?.current.map(placed.contains) == true)
+            let machine = MachineID(daemon.machineID)
+            let mixes = !daemon.isLocal && !bridge.model.groupsByComputer && NewWorkspacePlacements.mixesMachines(services)
+            let section = pending.slot == nil ? pending.byDefault?.list(for: machine, in: shown, mixes: mixes) ?? .machine(machine) : .machine(machine)
+            let sections = NewWorkspaceDefaultSlot.rows(for: machine, in: section, of: shown)
             let home = NewWorkspacePlacements.home(services.machines)
             let catchingUp = bridge.rows.layoutCatchingUp
             var byDefault = pending.byDefault
@@ -115,7 +118,7 @@ extension WindowManager {
             let fallback = daemon.isLocal ? byDefault?.move(for: id, section: section, in: sections, home: home, catchingUp: catchingUp)
                 : byDefault?.slot(for: id, section: section, in: sections, home: home, catchingUp: catchingUp)
             if let position = pending.slot?.position(moving: [id], section: section, in: sections) ?? fallback?.position(moving: [id], section: section, in: sections) {
-                bridge.place([SidebarWorkspaceID(id)], at: position, in: sections)
+                bridge.place([SidebarWorkspaceID(id)], at: WorkspaceSlot.leavingForeignGroup(position, machine: machine, moving: [id], in: sections), in: sections)
             }
             ActionRunScope.carrying(pending.run) { pending.then?(id, bridge) }
         }
