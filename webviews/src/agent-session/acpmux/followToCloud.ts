@@ -1,6 +1,6 @@
 /// `cmux move` in a terminal takes a chat to Cloud while a tab still shows it here. That tab goes on in the chat's
-/// Cloud chat, as after the button (cloudV2Moves.ts). Leo's order of 2026-12-26 through the coordinator: only that tab,
-/// no new tab, no focus change, and nothing while the person has text there.
+/// Cloud chat, as after the button (cloudV2Moves.ts): only that tab, no new tab, no focus change, and nothing while the
+/// person has text there.
 
 import type { EventRecord } from "./direct/records";
 
