@@ -197,8 +197,12 @@ export type ToMachine =
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
   | { op: "ping"; at: number }
-  /** After a hello: the last numbered session message the control plane has from this machine. */
-  | { op: "link.seq"; seq: LinkSeq | null }
+  /**
+   * After a hello: the last numbered session message the control plane has from this machine. `terms`: how far it has the
+   * output of each terminal somebody holds here (`TermSeq`); the agent sends what comes after that again. Always there,
+   * if empty, from a control plane that passes over output it has.
+   */
+  | { op: "link.seq"; seq: LinkSeq | null; terms?: Record<string, TermSeq> }
   | Ext;
 
 /**
@@ -208,6 +212,9 @@ export type ToMachine =
  * already has.
  */
 export type LinkSeq = [epoch: string, n: number];
+
+/** A place in what one shell has printed: [the shell, bytes]. For the same reason as `LinkSeq`. No shell: none was heard. */
+export type TermSeq = [shell: string, at: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
@@ -219,7 +226,9 @@ export type FromMachine =
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
-  | { op: "term.data"; termId: string; data: string }
+  // `seq`: where `data` begins in what its shell printed. `again`: sent again unasked, on a link whose `link.seq` has not
+  // come; only for a control plane that knows how far it has this terminal.
+  | { op: "term.data"; termId: string; data: string; seq?: TermSeq; again?: true }
   | { op: "term.exit"; termId: string; code: number | null }
   // What viewer `w` typed is in the terminal up to `at`. Null: this terminal has not met it (its shell is a new one).
   | { op: "term.typed"; termId: string; w: string; at: number | null }
