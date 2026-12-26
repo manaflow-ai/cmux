@@ -14,6 +14,7 @@ inputs = [
   "scripts/ci/ci_steps.py",
   "scripts/ci/ci_process_tree.py",
   "scripts/ci/fleet_config.py",
+  "scripts/ci/new_red_only.sh",
   "tests/test_ci_steps_own_copy_loads.py",
 ]
 run = 'scripts/ci/new_red_only.sh "Step table loads" -- python3 tests/test_ci_steps_own_copy_loads.py'
