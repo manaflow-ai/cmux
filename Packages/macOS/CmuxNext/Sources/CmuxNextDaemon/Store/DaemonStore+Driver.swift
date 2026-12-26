@@ -176,6 +176,8 @@ struct StoreDriver {
     let connection: DaemonConnection
     let inbox: EventInbox
     let scheduler: any FrameBatchScheduler
+    /// This connection's gone-target reads of the tree (`GoneTargetResync`).
+    let goneTargets = GoneTargetResync()
 }
 
 extension DaemonStore {
