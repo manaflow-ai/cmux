@@ -4,12 +4,12 @@
 //! byte-at-a-time parity XOR with fixed-size inline rings, buffer recycling,
 //! word-wide XOR, and a two-generation bounded class-1 map.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::leg::{DEDUP_WINDOW, T_PARITY};
+use crate::leg::{DEDUP_WINDOW, T_PARITY, seq_lt};
 use crate::wire::MAGIC;
 
 /// Power-of-two bitset size strictly larger than `DEDUP_WINDOW + 1` (1025) so
@@ -29,8 +29,12 @@ const PARITY_HEADER_LEN: usize = 9;
 const MAX_FREE_BUFS: usize = 32;
 const MAX_RECYCLED_CAP: usize = 4096;
 
-/// Per-generation cap for [`LatestMap`]; total tracked class-1 keys stay <= 2 * GEN_CAP (8192).
-pub(crate) const LATEST_GEN_CAP: usize = 4096;
+/// Soft cap at which [`LatestMap`] prunes expired (non-live) class-1 keys.
+pub(crate) const LATEST_SOFT_CAP: usize = 8_192;
+/// Hard ceiling for [`LatestMap`] under adversarial single-window bursts.
+pub(crate) const LATEST_HARD_CAP: usize = 65_536;
+/// Retention horizon for inactive class-1 keys before eviction.
+pub(crate) const LATEST_TTL: Duration = Duration::from_secs(60);
 
 /// Inline 2048-bit sliding dedup window (256 bytes, zero heap allocations, wraparound-safe).
 pub(crate) struct SeenWindow {
@@ -111,6 +115,10 @@ impl RecentRing {
             self.slots.resize_with(RECENT_SEQS, RecentSlot::default);
         }
         if let Some(slot) = self.slots.get_mut((seq as usize) & RECENT_MASK) {
+            // Never let a late older arrival overwrite a newer packet needed by active PARITY groups.
+            if slot.present && seq_lt(seq, slot.seq) {
+                return;
+            }
             slot.seq = seq;
             slot.present = true;
             slot.data.clear();
@@ -182,6 +190,14 @@ impl SentRing {
         self.entries.get(offset)
     }
 
+    pub(crate) fn collect_tag_keys(&self, out: &mut HashSet<u32>) {
+        for sent in &self.entries {
+            for &(key, _) in &sent.tags {
+                out.insert(key);
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn expire(&mut self, now: Instant, keep: Duration, max_bytes: usize) {
         while let Some(front) = self.entries.front() {
@@ -203,15 +219,13 @@ impl SentRing {
 pub(crate) fn xor_slice_into(dst: &mut [u8], src: &[u8]) {
     let len = dst.len().min(src.len());
     let (Some(d), Some(s)) = (dst.get_mut(..len), src.get(..len)) else { return };
-    let mut d_chunks = d.chunks_exact_mut(8);
-    let mut s_chunks = s.chunks_exact(8);
-    for (dc, sc) in d_chunks.by_ref().zip(s_chunks.by_ref()) {
-        if let (Ok(da), Ok(sa)) = (<[u8; 8]>::try_from(&*dc), <[u8; 8]>::try_from(sc)) {
-            let x = u64::from_ne_bytes(da) ^ u64::from_ne_bytes(sa);
-            dc.copy_from_slice(&x.to_ne_bytes());
-        }
+    let (d_chunks, d_rem) = d.as_chunks_mut::<8>();
+    let (s_chunks, s_rem) = s.as_chunks::<8>();
+    for (dc, sc) in d_chunks.iter_mut().zip(s_chunks.iter()) {
+        let x = u64::from_ne_bytes(*dc) ^ u64::from_ne_bytes(*sc);
+        *dc = x.to_ne_bytes();
     }
-    for (db, sb) in d_chunks.into_remainder().iter_mut().zip(s_chunks.remainder()) {
+    for (db, sb) in d_rem.iter_mut().zip(s_rem.iter()) {
         *db ^= *sb;
     }
 }
@@ -283,32 +297,59 @@ impl ParityAcc {
     }
 }
 
-/// Bounded two-generation map of highest class-1 `key_seq` per key.
+/// Lifetime-aware bounded map of highest class-1 `key_seq` per key.
 ///
-/// Caps memory at `<= 2 * LATEST_GEN_CAP` entries over multi-day daemon uptime
-/// while preserving O(1) lookup and promoting active keys on update.
+/// Retains every recently seen key for at least [`LATEST_TTL`] (and any key still
+/// queued or in the sent repair buffer indefinitely) so delayed/reordered class-1
+/// records never bypass R5 superseding, while pruning expired keys over multi-day
+/// uptime and enforcing [`LATEST_HARD_CAP`] against adversarial bursts.
 #[derive(Default)]
 pub(crate) struct LatestMap {
-    cur: HashMap<u32, u32>,
-    prev: HashMap<u32, u32>,
+    entries: HashMap<u32, (u32, Instant)>,
+    next_prune: Option<Instant>,
 }
 
 impl LatestMap {
     #[inline]
     pub(crate) fn get(&self, key: u32) -> Option<u32> {
-        self.cur.get(&key).or_else(|| self.prev.get(&key)).copied()
+        self.entries.get(&key).map(|&(seq, _)| seq)
     }
 
     #[inline]
-    pub(crate) fn insert(&mut self, key: u32, seq: u32) {
-        if !self.cur.contains_key(&key) && self.cur.len() >= LATEST_GEN_CAP {
-            self.prev = std::mem::take(&mut self.cur);
+    pub(crate) fn insert(&mut self, key: u32, seq: u32, now: Instant) {
+        self.entries.insert(key, (seq, now));
+    }
+
+    #[inline]
+    pub(crate) fn needs_prune(&self, now: Instant) -> bool {
+        self.entries.len() > LATEST_HARD_CAP
+            || (self.entries.len() > LATEST_SOFT_CAP && self.next_prune.is_none_or(|at| now >= at))
+    }
+
+    pub(crate) fn prune(&mut self, now: Instant, live_keys: &HashSet<u32>) {
+        self.entries.retain(|key, &mut (_, seen_at)| {
+            now.saturating_duration_since(seen_at) < LATEST_TTL || live_keys.contains(key)
+        });
+        self.next_prune = Some(now + LATEST_TTL / 2);
+        if self.entries.len() > LATEST_HARD_CAP {
+            let excess = self.entries.len() - LATEST_HARD_CAP;
+            let mut evictable: Vec<(Instant, u32)> = self
+                .entries
+                .iter()
+                .filter(|&(key, _)| !live_keys.contains(key))
+                .map(|(&key, &(_, seen_at))| (seen_at, key))
+                .collect();
+            if evictable.len() > excess {
+                evictable.select_nth_unstable_by_key(excess, |&(at, _)| at);
+            }
+            for &(_, key) in evictable.iter().take(excess) {
+                self.entries.remove(&key);
+            }
         }
-        self.cur.insert(key, seq);
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.cur.len() + self.prev.len()
+        self.entries.len()
     }
 }

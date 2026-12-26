@@ -246,21 +246,117 @@ fn parity_incremental_recovers_single_loss_with_varying_lengths() -> Result<(), 
 }
 
 #[test]
-fn latest_map_stays_bounded_under_ephemeral_class1_keys() -> Result<(), String> {
-    let now = Instant::now();
-    let mut a = HopLeg::new(now);
-    for key in 0..25_000_u32 {
-        a.push(1, Some((key, 10)), b"state", now);
+fn latest_map_preserves_delayed_keys_within_ttl_and_prunes_expired_keys() -> Result<(), String> {
+    let t0 = Instant::now();
+    let mut a = HopLeg::new(t0);
+    // Push key 0 at key_seq 10, then 1..=9000 unrelated keys within TTL.
+    a.push(1, Some((0, 10)), b"state", t0);
+    for key in 1..=9_000_u32 {
+        a.push(1, Some((key, 10)), b"state", t0);
     }
-    let max_entries = crate::leg_ring::LATEST_GEN_CAP * 2;
-    if a.latest_len() > max_entries {
-        return Err(format!("latest_len {} exceeded cap {max_entries}", a.latest_len()));
-    }
-    // Recent key must still enforce R5 superseding.
+    // Within LATEST_TTL, delayed key 0 at key_seq 9 must still be rejected (R5 preserved).
     let before_sup = a.stats().superseded;
-    a.push(1, Some((24_999, 5)), b"older", now);
+    a.push(1, Some((0, 9)), b"stale", t0 + Duration::from_secs(5));
     if a.stats().superseded != before_sup + 1 {
-        return Err("recent class-1 key failed to supersede older key_seq".to_owned());
+        return Err("delayed class-1 key within TTL was not superseded".to_owned());
+    }
+    // Drain queue so old keys are no longer live, then advance past LATEST_TTL + sent retention.
+    while a.poll_transmit(t0).is_some() {}
+    let t_later = t0 + crate::leg_ring::LATEST_TTL + Duration::from_secs(5);
+    a.poll_transmit(t_later);
+    a.push(1, Some((99_999, 1)), b"fresh", t_later);
+    if a.latest_len() > crate::leg_ring::LATEST_SOFT_CAP {
+        return Err(format!(
+            "expired keys were not pruned: latest_len={} > {}",
+            a.latest_len(),
+            crate::leg_ring::LATEST_SOFT_CAP
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn late_out_of_window_repair_does_not_alias_unseen_in_window_packet() -> Result<(), String> {
+    let now = Instant::now();
+    let mut rx = HopLeg::new(now);
+
+    let make_data = |seq: u32, payload: &[u8]| -> Result<Vec<u8>, String> {
+        let mut tx = HopLeg::resumed(now, LegResume { next_seq: seq, ..LegResume::default() });
+        tx.push(2, None, payload, now);
+        tx.poll_transmit(now).ok_or_else(|| format!("missing DATA for seq {seq}"))
+    };
+
+    // Receive seq 0, jump to 2050 (marking 1..=1024 as missing), then late repair seq 1.
+    // 1 and 2049 share the same mod-2048 bit; seq 1 must not poison unseen in-window seq 2049.
+    let d0 = make_data(0, b"pkt-0")?;
+    let d2050 = make_data(2050, b"pkt-2050")?;
+    let d1 = make_data(1, b"pkt-1")?;
+    let d2049 = make_data(2049, b"pkt-2049")?;
+
+    if rx.handle(&d0, now).len() != 1 {
+        return Err("expected seq 0 delivery".to_owned());
+    }
+    if rx.handle(&d2050, now).len() != 1 {
+        return Err("expected seq 2050 delivery".to_owned());
+    }
+    if rx.handle(&d1, now).len() != 1 {
+        return Err("expected late repair seq 1 delivery".to_owned());
+    }
+    let got2049 = rx.handle(&d2049, now);
+    if got2049.len() != 1
+        || got2049.first().map(|r| r.bytes.as_slice()) != Some(b"pkt-2049".as_slice())
+    {
+        return Err(format!("seq 2049 was dropped or corrupted by seq 1 alias: {got2049:?}"));
+    }
+    // Duplicate of seq 1 after missing removal is still dropped by age window.
+    if !rx.handle(&d1, now).is_empty() {
+        return Err("duplicate of out-of-window seq 1 was not rejected".to_owned());
+    }
+    Ok(())
+}
+
+#[test]
+fn reordered_older_arrival_does_not_overwrite_newer_recent_slot_for_fec() -> Result<(), String> {
+    let t0 = Instant::now();
+    let mut tx = HopLeg::resumed(t0, LegResume { next_seq: 356, ..LegResume::default() });
+    let mut rx = HopLeg::new(t0);
+
+    // Report >10% loss (150 permille -> parity_k == 2) to `tx` via PONG.
+    let mut pong = vec![MAGIC, T_PONG];
+    pong.extend_from_slice(&1_u32.to_be_bytes());
+    pong.extend_from_slice(&0_u32.to_be_bytes());
+    pong.extend_from_slice(&150_u16.to_be_bytes());
+    tx.handle(&pong, t0);
+
+    let mut wire = Vec::new();
+    for payload in [b"pkt-356".as_slice(), b"pkt-357".as_slice()] {
+        tx.push(2, None, payload, t0);
+        while let Some(d) = tx.poll_transmit(t0) {
+            wire.push(d);
+        }
+    }
+    let mut old_tx = HopLeg::resumed(t0, LegResume { next_seq: 100, ..LegResume::default() });
+    old_tx.push(2, None, b"pkt-100", t0);
+    let d100 = old_tx.poll_transmit(t0).ok_or_else(|| "missing d100".to_owned())?;
+
+    let d356 = wire.first().ok_or_else(|| "missing d356".to_owned())?;
+    let parity = wire.get(2).ok_or_else(|| "missing parity".to_owned())?;
+    if parity.get(1) != Some(&T_PARITY) {
+        return Err("expected 3rd packet to be PARITY".to_owned());
+    }
+
+    // Deliver 356, then delayed 100 (same slot 100 == 356 & 255), while 357 is lost.
+    if rx.handle(d356, t0).len() != 1 {
+        return Err("expected d356 delivery".to_owned());
+    }
+    if rx.handle(&d100, t0).len() != 1 {
+        return Err("expected delayed d100 delivery".to_owned());
+    }
+    let recovered = rx.handle(parity, t0);
+    if recovered.len() != 1
+        || recovered.first().map(|r| r.bytes.as_slice()) != Some(b"pkt-357".as_slice())
+    {
+        return Err(format!("PARITY failed to recover 357 after delayed 100: {recovered:?}"));
     }
     Ok(())
 }
