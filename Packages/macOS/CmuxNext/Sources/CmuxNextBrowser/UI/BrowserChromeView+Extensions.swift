@@ -149,7 +149,7 @@ extension BrowserChromeView {
             // its size. In one still 0 high the page area solved to 0 and the toolbar to the bottom, and both stayed there:
             // the chrome already had its size, so placing the pane laid out nothing.
             if frame.size != .zero, toolbar.frame.size == .zero {
-                if let area = superview?.bounds.size, area.width >= 1, area.height >= 1 { layoutSubtreeIfNeeded() } else { needsLayout = true }
+                if ProcessInfo.processInfo.environment["PROBE_EARLY"] == "1" { layoutSubtreeIfNeeded() } else if let area = superview?.bounds.size, area.width >= 1, area.height >= 1 { layoutSubtreeIfNeeded() } else { needsLayout = true }
             }
         }
         headerBandReattachIfInstalled()
