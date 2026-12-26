@@ -142,7 +142,7 @@ public final class PanePaintHold {
     /// Whether `view` replacing `hosted` waits for its first frame. Content
     /// that hid itself when withdrawn (an internal page) has nothing to keep.
     public static func holds(_ view: NSView?, replacing hosted: NSView?) -> Bool {
-        guard let hosted, let view, hosted !== view, !hosted.isHidden else { return false }
+        guard let hosted, let view, hosted !== view, !hosted.isHidden, (view as? AgentPaneView)?.model.newTab == nil else { return false } // New Tab navigates on frame 0 (native omnibar + glass ready synchronously)
         return (view as? PaneFirstPaintGated)?.awaitsFirstPaint == true
     }
 
