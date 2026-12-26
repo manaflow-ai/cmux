@@ -36,8 +36,25 @@ reds() {
 
 # A process per file, 12 at once on the 8 cores of the landing check (they mostly wait): in one process for all of
 # them, a file's environment and timers reach the files after it. Two minutes a test, not Bun's 5 s: that only ends one that hangs.
-bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$tmp/all"
-rc=${PIPESTATUS[0]}
+everything() {
+  bun test --parallel="${CLOUD_TS_TEST_WORKERS:-12}" --timeout=120000 "$@" 2>&1 | tee "$tmp/all"
+  return "${PIPESTATUS[0]}"
+}
+# counted: the run says how many tests of how many files it ran, and that is every file there is (or that was named).
+# Bun has ended a run with code 0 and without that line (1 of 11 runs): nobody can say what it had run.
+counted() {
+  local ran
+  ran="$(sed -nE $'s/\x1b\\[[0-9;]*m//g; s/^Ran [0-9]+ tests? across ([0-9]+) files?\\..*/\\1/p' "$tmp/all" | tail -n 1)"
+  [[ -n "$ran" ]] && (( ran >= $1 ))
+}
+files=$#
+(( files )) || files=$(( $(find . -name node_modules -prune -o -type f -name '*.test.ts*' -print | wc -l) ))
+everything "$@"; rc=$?
+if ! counted "$files"; then
+  echo "== no count of $files files (exit $rc): once more"
+  everything "$@"; rc=$?
+  counted "$files" || { echo "red: cloud-ts: the run did not say that it ran all $files files"; exit 1; }
+fi
 (( rc == 0 )) && exit 0
 echo
 reds "$tmp/all" > "$tmp/first"
