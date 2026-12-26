@@ -960,6 +960,7 @@ async fn handle_request_unstamped(
     params: Value,
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
+    crate::protocol::params::check_reserved_route(&params)?;
     // Freed memory goes back to the system once requests stop (malloc_quiet_trim.rs).
     cmux_tui_platform::malloc_quiet_trim::note_activity();
     if conn.is_trigger() && !m.starts_with("trigger/chat.") {
@@ -967,6 +968,10 @@ async fn handle_request_unstamped(
             -32001,
             "trigger connection accepts trigger/chat operations only",
         ));
+    }
+    // Only the first line of a fresh stream can take it over (server/stream.rs).
+    if matches!(m, method::MUX_REMOTE_PIPE | crate::remote_circuit::METHOD) {
+        return Err(RpcError::method_not_found(&format!("{m} (fresh local stream only)")));
     }
     if m == method::MUX_V2 {
         return Err(RpcError::method_not_found(method::MUX_V2));
@@ -1314,6 +1319,7 @@ async fn dispatch_request_with_identity(
     fixed_id: Option<String>,
     received: tokio::time::Instant,
 ) -> Result<Value, RpcError> {
+    crate::protocol::params::check_reserved_route(&params)?;
     // The Chief reads a paired machine's harnesses before placing a task there.
     // Only this machine's own clients may select a peer; send no caller params
     // onward, so neither another hop nor a health refresh/update can be requested.

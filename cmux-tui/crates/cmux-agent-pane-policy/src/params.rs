@@ -9,6 +9,10 @@ use crate::frame::{Refused, contains, raw_id};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
+/// A relay that does not know this start must refuse it instead of dropping the
+/// requested route. The daemon and every host decision still see session/new.
+pub(crate) const INFERENCE_START: &str = "chat.inference.new";
+
 /// P1: whether a page frame breaks the params rule. On every method: a
 /// top-level param outside the method's known params; a `_meta` that is not
 /// an object, or that holds a key other than `acpmux`; an `acpmux` key outside
@@ -31,6 +35,11 @@ pub fn params_rule_violation(
     mode_fields: Option<&BTreeSet<String>>,
 ) -> Option<String> {
     let p = policy();
+    if object.get("method").and_then(Value::as_str) == Some(INFERENCE_START)
+        && object.get("params").and_then(|v| v.pointer("/_meta/acpmux/inferenceMode")).is_none()
+    {
+        return Some("missing _meta.acpmux.inferenceMode".into());
+    }
     let (Some(method), Some(raw_params)) =
         (object.get("method").and_then(Value::as_str), object.get("params"))
     else {
@@ -106,9 +115,29 @@ pub fn params_rule_violation(
     {
         return Some("_meta.acpmux.peer is not a machine name".into());
     }
+    // Only the three cmux routes can be pinned. The daemon also checks the resolved
+    // destination (and, for set_model, the existing session's harness).
+    if let Some(mode) = acpmux.get("inferenceMode") {
+        let harness = match method {
+            INFERENCE_START => acpmux.get("harness"),
+            "acp.session.fork" if params.get("live") == Some(&Value::Bool(true)) => {
+                params.get("harness")
+            }
+            _ => None,
+        };
+        if !matches!(mode.as_str(), Some("free" | "free_zdr" | "zdr"))
+            || (method != "session/set_model"
+                && !matches!(
+                    harness.and_then(Value::as_str),
+                    Some("cmux" | "cmux-models" | "cloud-v2")
+                ))
+        {
+            return Some("invalid _meta.acpmux.inferenceMode".into());
+        }
+    }
     // A start's model is a spawn parameter (Claude Code's `--model`, `${model}`
     // in a harness's argv or env): one model id, never a flag or anything else.
-    if method != "session/new" {
+    if !matches!(method, "session/new" | INFERENCE_START) {
         return None;
     }
     let harness = acpmux.get("harness").and_then(Value::as_str).unwrap_or_default();
@@ -210,8 +239,13 @@ pub fn stripping_unknown_params(
             // A credential ([`INITIALIZE_REFUSED_ACPMUX`]) is a forgery, not a newer
             // key: it stays for the params rule to refuse.
             acpmux.retain(|k, _| {
-                let kept =
-                    keep(&known.acpmux, k) || INITIALIZE_REFUSED_ACPMUX.contains(&k.as_str());
+                // A stale sender using the ordinary start must get a refusal, not a
+                // different route after its explicit mode was stripped.
+                let kept = keep(&known.acpmux, k)
+                    || (method == "session/new" && k == "inferenceMode")
+                    || (method == INFERENCE_START
+                        && matches!(k.as_str(), "peer" | "cloudRegistryId" | "adopt"))
+                    || INITIALIZE_REFUSED_ACPMUX.contains(&k.as_str());
                 if !kept {
                     dropped.push(format!("_meta.acpmux.{k}"));
                 }

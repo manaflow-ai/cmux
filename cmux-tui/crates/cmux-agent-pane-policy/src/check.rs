@@ -443,7 +443,19 @@ fn check_frame_inner(
         dropped.extend(opt_ins);
         dropped.sort();
     }
-    let method = object.get("method").and_then(Value::as_str).map(str::to_owned);
+    // Keep the page method for parameter validation. Every scope, folder, gesture,
+    // session and forwarding decision runs on the same canonical start as ACP.
+    let inference_start =
+        object.get("method").and_then(Value::as_str) == Some(crate::params::INFERENCE_START);
+    let mut canonical;
+    let checked = if inference_start {
+        canonical = object.clone();
+        canonical.insert("method".into(), Value::String("session/new".into()));
+        &canonical
+    } else {
+        &object
+    };
+    let method = checked.get("method").and_then(Value::as_str).map(str::to_owned);
     let page_id = object.get("id").and_then(raw_id);
     let empty = Map::new();
     let params = object.get("params").and_then(Value::as_object).unwrap_or(&empty);
@@ -454,7 +466,7 @@ fn check_frame_inner(
         .and_then(Value::as_str)
         .map(str::to_owned);
     if !state.is_first
-        && let Some(refused) = session_refusal(&object, |s| state.scope.contains(s))
+        && let Some(refused) = session_refusal(checked, |s| state.scope.contains(s))
     {
         return Checked::Refuse { refused, spend: carried };
     }
@@ -487,7 +499,7 @@ fn check_frame_inner(
         };
         return Checked::Refuse { refused, spend: carried };
     }
-    let mut frame = stripping_prompt_meta(&object).unwrap_or_else(|| object.clone());
+    let mut frame = stripping_prompt_meta(checked).unwrap_or_else(|| checked.clone());
     let mut facts = Facts {
         is_first: state.is_first,
         method: method.clone(),

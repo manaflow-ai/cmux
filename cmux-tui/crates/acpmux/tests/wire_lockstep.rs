@@ -30,8 +30,9 @@ const HERMETIC: daemon_env::Process =
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
+use acpmux::protocol::params::RESERVED_INFERENCE;
 use acpmux::rpc::method;
-use acpmux::server::serve_connection;
+use acpmux::server::{Origin, serve_connection_with};
 use cmux_wire_lockstep::{Dir, Manifest, OldPeer, Tap, assert_manifest_current, base_manifest};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -129,7 +130,7 @@ fn manifest() -> Manifest {
     for c in acpmux::capabilities::CAPABILITIES {
         gate(c.id.to_owned(), c.wire);
     }
-    for f in acpmux::peer::PEER_FEATURES {
+    for f in acpmux::peer::PEER_FEATURES.iter().chain([&RESERVED_INFERENCE]) {
         gate(format!("feature:{}", f.id), f.gates);
     }
     for o in acpmux::capabilities::CLIENT_OPT_INS {
@@ -209,9 +210,13 @@ struct Client {
 
 impl Client {
     fn open(hub: Arc<Hub>) -> Self {
+        Self::open_as(hub, Origin::Local)
+    }
+
+    fn open_as(hub: Arc<Hub>, origin: Origin) -> Self {
         let (in_tx, in_rx) = mpsc::channel(1024);
         let (out_tx, out_rx) = mpsc::channel(1 << 16);
-        tokio::spawn(serve_connection(hub, in_rx, out_tx));
+        tokio::spawn(serve_connection_with(hub, in_rx, out_tx, origin));
         Self { tx: in_tx, rx: out_rx, answers: BTreeMap::new(), pushed: Vec::new() }
     }
 
@@ -286,11 +291,6 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          answers -32601 to a name no capability says it lacks",
     ),
     ("method:_acpmux/machine_route_probe", "as _acpmux/machine_routes"),
-    (
-        "method:_acpmux/remote.pipe",
-        "served only on a streamed transport (server/stream.rs:137), ungated: an in-process or \
-         channel connection answers -32601",
-    ),
     (
         "method:_acpmux/subagent_stop",
         "an agent passthrough: without a sessionId the catch-all answers -32601, not -32602 \
@@ -592,12 +592,56 @@ async fn a_new_peer_link_dials_the_oldest_daemon() {
 // ---------------------------------------------------------------------------------------------
 // The feature table is the reply's list.
 
-/// `peer::PEER_FEATURES` holds exactly what `initialize` lists: a feature a new daemon lists
-/// without a row would gate nothing in the manifest.
+/// The relay can parse the field before the daemon can serve it. Neither a start, a
+/// model switch nor a fork may silently turn a pinned choice into a default request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_only_inference_is_never_advertised_or_dropped() {
+    let _ = HERMETIC;
+    let mut c = Client::open(hub());
+    let init = c.call(1, method::INITIALIZE, json!({"protocolVersion": 1})).await;
+    let listed = init["result"]["_meta"]["acpmux"]["features"].as_array().unwrap();
+    assert!(!listed.contains(&json!(RESERVED_INFERENCE.id)));
+    let mut id = 2;
+    for method in [
+        method::SESSION_NEW,
+        method::SESSION_SET_MODEL,
+        method::ACP_SESSION_FORK,
+        method::SESSION_FORK,
+    ] {
+        for mode in [json!("free"), json!("free_zdr"), json!("zdr"), Value::Null, json!(true)] {
+            let params = json!({"_meta": {"acpmux": {"inferenceMode": mode}}});
+            let reply = c.call(id, method, params).await;
+            assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
+            assert_eq!(reply["error"]["message"], "Update cmux to use this inference mode.");
+            id += 1;
+        }
+    }
+}
+
+/// A stream takeover cannot be requested on an initialized channel. The client must be
+/// told that it needs a fresh connection, not that the daemon lacks the method entirely.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_takeover_explains_its_scope_on_an_open_channel() {
+    let _ = HERMETIC;
+    let mut c = Client::open(hub());
+    let init = c.call(1, method::INITIALIZE, json!({"protocolVersion": 1})).await;
+    assert!(init.get("error").is_none(), "{init}");
+    for (id, m) in [(2, method::MUX_REMOTE_PIPE), (3, acpmux::remote_circuit::METHOD)] {
+        let reply = c.call(id, m, json!({})).await;
+        assert_eq!(reply["error"]["code"], UNKNOWN_METHOD);
+        assert_eq!(
+            reply["error"]["message"],
+            format!("Method not found: {m} (fresh local stream only)")
+        );
+    }
+}
+
+/// Compare with a peer handshake. A local connection also advertises conditional
+/// interrupt and steer operations that must never be sent to a remote peer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_feature_table_is_what_initialize_lists() {
     let _ = HERMETIC;
-    let mut c = Client::open(hub());
+    let mut c = Client::open_as(hub(), Origin::Peer);
     let init = c.call(1, method::INITIALIZE, json!({"protocolVersion": 1})).await;
     let listed: BTreeSet<&str> = init["result"]["_meta"]["acpmux"]["features"]
         .as_array()
@@ -616,9 +660,18 @@ async fn the_feature_table_is_what_initialize_lists() {
         unlisted.is_empty(),
         "initialize lists features with no PEER_FEATURES row: {unlisted:?}"
     );
-    // Listed only on some connections (a peer link's list stream, controls, the hub rows).
-    let conditional: BTreeSet<&str> =
-        ["listStream", "listPages", "linkControls", "listHubRows"].into();
+    // Listed only on some connections. The three local-only cancel/steer rows are covered by
+    // `requests::initialize_tests::a_text_interrupt_is_negotiated_only_on_local_links`.
+    let conditional: BTreeSet<&str> = [
+        "listStream",
+        "listPages",
+        "linkControls",
+        "listHubRows",
+        "cancelTextAtRevision",
+        "cancelRunningPrompt",
+        "steerRunningPrompt",
+    ]
+    .into();
     let missing: Vec<_> =
         table.difference(&listed).filter(|f| !conditional.contains(**f)).collect();
     for feature in &missing {
