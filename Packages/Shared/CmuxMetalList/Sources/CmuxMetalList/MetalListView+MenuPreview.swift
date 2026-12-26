@@ -9,6 +9,11 @@ import UIKit
 final class ListMenuPreviewView: UIImageView {
     var onShown: ((Bool) -> Void)?
     private var shown = false
+    /// The row it shows, the display its image was drawn from, and whether that row's parts were mid-motion then
+    /// (`refreshMenuPreviews`).
+    var rowID = ""
+    var display: ListRowDisplay?
+    var partsMoving = false
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -29,6 +34,24 @@ extension MetalListView {
         guard let image = surface.renderRow(id) else { return nil }
         rowImageCache = (id, row.display, image)
         return image
+    }
+
+    /// After a frame: each preview the system shows draws its row as the list has it now. A UICollectionView's menu
+    /// lifts and flies back the cell itself, so a row the menu's action changed shows the change in its preview; the
+    /// Metal preview was the row's image from the menu's start, and the pin clip at 68255119 showed the row without its
+    /// pin for 0.75 s after the dismissal ended, where the UIKit list's showed it as the dismissal ended. Drawn again
+    /// only when the row's display changed or its parts are moving (a badge fading in), while a preview shows.
+    func refreshMenuPreviews() {
+        guard !menuPreviewsShown.isEmpty else { return }
+        for view in menuPreviewViews.allObjects where view.window != nil {
+            guard let row = engine.lastFrame.rows.first(where: { $0.id == view.rowID && $0.index != nil }) else { continue }
+            let moving = !row.overrides.isEmpty || !row.fadingOut.isEmpty
+            guard row.display !== view.display || moving || view.partsMoving else { continue }
+            view.partsMoving = moving
+            guard let image = surface.renderRow(view.rowID) else { continue }
+            view.image = UIImage(cgImage: image, scale: surface.scale, orientation: .up)
+            view.display = row.display
+        }
     }
 
     /// A preview of `id` shown or done with: the row draws at opacity 0 while any is shown (`previewedRows`), and

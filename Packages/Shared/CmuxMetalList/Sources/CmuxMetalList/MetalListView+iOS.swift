@@ -85,8 +85,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
     /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
     var systemDragStart: (rowID: String, point: CGPoint)?
-    /// Menu previews the system shows now, per row (`+MenuPreview`).
+    /// Menu previews the system shows now, per row, and the preview views made (`+MenuPreview`).
     var menuPreviewsShown: [String: Int] = [:]
+    let menuPreviewViews = NSHashTable<ListMenuPreviewView>.weakObjects()
     /// Rows whose menu shows, from its start to the end of its dismissal (`+MenuPreview`).
     var menusShown: Set<String> = []
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
@@ -390,6 +391,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func frameDrawn() {
         syncScrollView()
         accessibilityCache = nil
+        refreshMenuPreviews()
         if let id = engine.renamingID, let frame = engine.textFrame("title", ofRow: id) { renameFrameMoved?(id, frame) }
     }
 
@@ -480,6 +482,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         let view = ListMenuPreviewView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: row.frame.size)
         view.onShown = { [weak self] shown in self?.menuPreview(of: id, shown: shown) }
+        view.rowID = id
+        view.display = row.display
+        menuPreviewViews.add(view)
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
         let parameters = UIPreviewParameters()
         let highlight = row.row.flatMap { item in
