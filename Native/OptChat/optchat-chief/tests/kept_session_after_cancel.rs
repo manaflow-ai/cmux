@@ -647,6 +647,15 @@ fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
             state: "started".into(),
         },
     ));
+    let note = h
+        .chat
+        .append(optchat_core::Kind::Note, "private note")
+        .unwrap();
+    let sp = spawner(&h);
+    let before = h.owner.lock().unwrap().sends().len();
+    let error = run(&mut h, move || sp.reply(note, "wrong thread")).unwrap_err();
+    assert!(error.contains("line"), "{error}");
+    assert_eq!(before, h.owner.lock().unwrap().sends().len());
     let (tx, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::StopTurn { reply: tx });
     let answer = rx.recv_timeout(WAIT).unwrap().unwrap();

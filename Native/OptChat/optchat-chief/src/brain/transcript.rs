@@ -246,6 +246,9 @@ pub fn render(
     let mut flags: Vec<String> = Vec::new();
     if let Some(line) = line {
         flags.push(format!("line {line}"));
+        if message.author != me && message.retracted_at.is_none() {
+            flags.push(format!("--reply-to {line}"));
+        }
     }
     if let Some(label) = origin(message, me).label() {
         flags.push(label);
@@ -312,10 +315,12 @@ impl Brain {
     /// stores them, oldest first.
     pub(super) fn transcript(&mut self, n: u32, before: Option<u64>) -> Result<String, String> {
         let n = n.clamp(1, TRANSCRIPT_MAX);
-        let conversation = self
-            .state
-            .conversation
+        // An agent correcting a reply needs the lines from the chat
+        // it is answering. The cached summary describes Home alone.
+        let side = self.turn_side();
+        let conversation = side
             .clone()
+            .or_else(|| self.state.conversation.clone())
             .ok_or("transcript: the conversation is not connected yet; try again")?;
         let daemon = self
             .daemon
@@ -323,7 +328,18 @@ impl Brain {
             .ok_or("transcript: the conversation daemon is not connected; try again")?;
         let (summary, messages) = match before {
             Some(before) => {
-                let summary = self.summary.clone();
+                let summary = if side.is_some() {
+                    Some(
+                        daemon
+                            .snapshot(&conversation, 1)
+                            .map_err(|e| {
+                                format!("transcript: reading the conversation failed: {e}")
+                            })?
+                            .0,
+                    )
+                } else {
+                    self.summary.clone()
+                };
                 let messages = daemon
                     .history(&conversation, before, n)
                     .map_err(|e| format!("transcript: reading the conversation failed: {e}"))?;
@@ -368,12 +384,12 @@ impl Brain {
         }
         let first = messages.get(cut).map_or(0, |m| m.seq);
         let last = messages.last().map_or(0, |m| m.seq);
-        let newest = summary.as_ref().map_or(last, |s| s.last_seq);
+        let newest = summary.as_ref().map_or(last, |s| s.last_seq.max(last));
         let mut out = if blocks.is_empty() {
             "outcome: done. no messages there.".to_owned()
         } else {
             format!(
-                "outcome: done. messages #{first} to #{last} of #{newest} in your conversation, oldest first, as the conversation daemon stores them and Home shows them. \"host: ...\" marks a message posted as you that no tool call of yours wrote; \"hidden\": Home draws no bubble for it."
+                "outcome: done. messages #{first} to #{last} of #{newest} in your conversation, oldest first, as Home shows them. Use # numbers for paging. For send, reply and react, use the marked line ID. \"host: ...\" marks a message posted as you that no tool call of yours wrote; \"hidden\": Home draws no bubble for it."
             )
         };
         if cut > 0 {
