@@ -526,12 +526,21 @@ test("a shared chat is read live, resumes where it was, sends only pings, and is
   app.session.end();
 });
 
+const REFUSED = {
+  notShared: () => Response.json({ error: "no such chat", code: "cloud_v2.share.not_found" }, { status: 404 }),
+  notMember: () => Response.json({ error: "not a member", code: "cloud_team_switching", platform_code: "team.not_member" }, { status: 403 }),
+  sso: () => Response.json({ error: "sign in with SSO", code: "not_signed_in", platform_code: "auth.sso_required" }, { status: 403 }),
+};
+
 test("a share that ended, or a team that was left, closes for good and leaves nothing on the screen", async () => {
-  for (const [code, state] of [
-    [4404, "ended"],
-    [4403, "left"],
+  // 4403 is the reader or the creator out of the team: only the share over HTTP says which.
+  for (const [code, state, answer] of [
+    [4404, "ended", REFUSED.sso],
+    [4403, "left", REFUSED.notMember],
+    [4403, "ended", REFUSED.notShared],
   ] as const) {
     const { chat, ws } = openShared();
+    reply = answer;
     ws().onopen?.();
     ws().say({ op: "snapshot", threadId: "shr_1", thread: shared("view"), events: [stored(1, { t: "text", text: "x" })] });
     ws().onclose?.({ code });
@@ -541,6 +550,17 @@ test("a share that ended, or a team that was left, closes for good and leaves no
     expect(chat.transcript.items).toEqual([]);
     app.session.end();
   }
+});
+
+test("an SSO that ran out is not told as a team that was left: the chat dials again", async () => {
+  const { chat, ws } = openShared();
+  reply = REFUSED.sso;
+  ws().onclose?.({ code: 1006 });
+  await settle();
+  expect(Socket.all).toHaveLength(2);
+  expect(chat.state).toBe("closed");
+  chat.close();
+  app.session.end();
 });
 
 test("a socket that is refused without a word asks over HTTP: gone ends it, anything else tries again", async () => {

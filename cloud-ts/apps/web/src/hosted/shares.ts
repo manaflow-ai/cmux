@@ -56,7 +56,10 @@ type Said =
   | { op: "error"; message: string };
 
 const ENDED = 4404;
-const LEFT = 4403;
+/** This person left the team, or the chat's creator did: the socket does not say which. */
+const SOMEBODY_LEFT = 4403;
+/** A 403 that says this person is not in the team, or has no role in it that opens a chat. An SSO that ran out is another. */
+const NOT_IN_TEAM = ["cloud_team_switching", "auth.forbidden"];
 const PING_MS = 30_000;
 /** Two pings without an answer: the network went away without a word. */
 const QUIET_MS = 75_000;
@@ -142,14 +145,13 @@ export class SharedChat {
   private async lost(code: number, opened: boolean) {
     this.ws = null;
     if (code === ENDED) return this.stop("ended");
-    if (code === LEFT) return this.stop("left");
     this.set("closed");
-    if (!opened) {
+    if (!opened || code === SOMEBODY_LEFT) {
       // A browser does not say why a socket was refused. The same share over HTTP does.
       const r = await get(this.path);
       if (this.done) return;
       if (!r.ok && r.status === 404) return this.stop("ended");
-      if (!r.ok && r.status === 403) return this.stop("left");
+      if (!r.ok && r.status === 403 && NOT_IN_TEAM.includes(r.code ?? "")) return this.stop("left");
     }
     this.timer = setTimeout(() => this.dial(), this.retryMs(++this.closes));
   }
