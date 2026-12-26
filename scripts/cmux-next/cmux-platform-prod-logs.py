@@ -1311,11 +1311,14 @@ def work_machine(j):
 # the handler's whole time with its caller gate, ownership read and audit. totalMs - startMs is cmux-vm's own share of a
 # start; the platform's power call_ms minus totalMs is the hop. wake-echo run 46000366770: call_ms minus provider_ms
 # was 1-2 s a start, and without this line no read could say which side held it.
-VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
+#
+# vm_create_over_limit (workers/cmux-vm src/handlers/over-service-creations.ts) is a service create refused at its
+# team's VM limit: the limit, the live VMs, the slots unfinished creates hold and how many of those are over.
+VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_create_over_limit", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
                "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs", "dbConnectMs",
-               "admitMs", "reattachMs")
+               "admitMs", "reattachMs", "vmLimit", "vmLive", "heldCreates", "overCreates", "oldestHeldMin")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
