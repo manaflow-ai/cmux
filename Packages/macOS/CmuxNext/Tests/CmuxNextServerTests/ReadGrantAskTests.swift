@@ -6,6 +6,9 @@ import Testing
 /// The read grant card: acpmux's oldest pending ask shows; Allow needs the device owner before anything is
 /// sent; Not now sends a deny and never shows that ask again; a key or program press of Allow sends nothing.
 @MainActor @Suite(.serialized) struct ReadGrantAskTests {
+    /// The card's panel asks the app whether it is active: a test process has no `NSApp` until it is made.
+    init() { _ = NSApplication.shared }
+
     @MainActor final class Fake {
         var asks: [ReadGrantAsk]? = []
         var answers: [(String, Bool)] = []
