@@ -226,6 +226,7 @@ pub(super) fn plan_name(id: &str) -> String {
         "pro" => "Pro".into(),
         "max" => "Max".into(),
         "team" => "Team".into(),
+        "founders" => "Founders".into(),
         "go" | "plus" => "Plus".into(),
         other => other.to_owned(),
     }
