@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_fake_prompt_wrappers.py"
+lane = "linux-guard"
