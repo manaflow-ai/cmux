@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FromControl, MachineInfo, MachineSize, ToControl, ToMachine } from "@cloud-ts/protocol";
+import type { FromControl, FromMachine, MachineInfo, MachineSize, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { runTerm } from "../apps/cmux-bridge/src/term.ts";
 import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
@@ -37,8 +37,8 @@ type App = Awaited<ReturnType<typeof start>>;
 let app: App;
 let driver: PausingDriver;
 
-/** A machine's connection as the control plane holds it. `lost`: what is sent on it now never arrives. */
-type Wire = { close?: () => void; lost: boolean };
+/** A machine's connection as the control plane holds it. `lost`: what is sent on it now never arrives; `in`: what comes. */
+type Wire = { close?: () => void; lost: boolean; in: boolean; lostIn: number };
 const wires = new Map<string, Wire>();
 
 /** Every machine connection made from now on can lose what is on it. */
@@ -46,7 +46,7 @@ function tap(a: App) {
   const c = a.control;
   const open = c.onMachineOpen.bind(c);
   c.onMachineOpen = (id, send, sendBin, close) => {
-    const w: Wire = { close, lost: false };
+    const w: Wire = { close, lost: false, in: false, lostIn: 0 };
     wires.set(id, w);
     return open(
       id,
@@ -55,6 +55,10 @@ function tap(a: App) {
       close,
     );
   };
+  const message = c.onMachineMessage.bind(c);
+  c.onMachineMessage = (id, link, m: FromMachine) => (wires.get(id)?.in ? void wires.get(id)!.lostIn++ : message(id, link, m));
+  const bin = c.onMachineBin.bind(c);
+  c.onMachineBin = (id, raw) => (wires.get(id)?.in ? void wires.get(id)!.lostIn++ : bin(id, raw));
 }
 
 /** The provider pauses the machine and says nothing: the connection looks open, and what goes on it is lost. */
@@ -119,11 +123,11 @@ async function machine(): Promise<MachineInfo> {
   return m;
 }
 
-type Viewer = { out: string; type(s: string): void; hold(): void; release(): void; held(): number; close(): void };
+type Viewer = { out: string; ended?: boolean; type(s: string): void; hold(): void; release(): void; held(): number; close(): void };
 
 /** The cmux app's terminal: the bridge's own program on a live socket, its keys and screen the test's. */
 function appTerminal(machineId: string): Viewer {
-  const v = { out: "" };
+  const v = { out: "", ended: false };
   const dec = new TextDecoder();
   const ws = new WebSocket(`${app.url.replace(/^http/, "ws")}/v1/live`);
   const waiting: string[] = [];
@@ -137,7 +141,7 @@ function appTerminal(machineId: string): Viewer {
       out: (d) => void (v.out += typeof d === "string" ? d : dec.decode(d, { stream: true })),
       err: () => {},
       size: () => ({ cols: 200, rows: 24 }),
-      exit: () => {},
+      exit: () => void (v.ended = true),
     },
   });
   ws.onopen = () => {
@@ -219,4 +223,54 @@ for (const [name, make] of Object.entries(ways)) {
       expect(t.out.match(/before-6/g)?.length).toBe(1);
       t.close();
     }, 60_000);
+
+  test(`${name}: numbered lines printed across a pause arrive once each`, async () => {
+    const { m, t } = await opened(make);
+    const N = 300;
+    t.type(`i=0; while [ $i -lt ${N} ]; do i=$((i+1)); echo n-$i-; sleep 0.01; done; echo done-$((4+4))\n`);
+    await until(() => t.out.includes("n-80-"), 15_000, "for line 80");
+    // The last moments before the pause: the machine still prints, and its bytes never get here.
+    const w = wires.get(m.id)!;
+    w.in = true;
+    await until(() => w.lostIn >= 5, 5_000, "for lines on the way");
+    await pause(m.id);
+    await Bun.sleep(100);
+    await wake(m.id);
+    await until(() => t.out.includes("done-8"), 30_000, "for the last line");
+    const got = [...t.out.matchAll(/n-(\d+)-/g)].map((x) => Number(x[1]));
+    const missing = Array.from({ length: N }, (_, i) => i + 1).filter((n) => !got.includes(n));
+    expect({ missing, twice: got.length - new Set(got).size, inOrder: got.every((n, i) => i === 0 || n > got[i - 1]!) }).toEqual({ missing: [], twice: 0, inOrder: true });
+    t.close();
+  }, 60_000);
 }
+
+test("the app: a shell whose last words and end were on the lost connection is seen to end, with all it said", async () => {
+  const { m, t } = await opened(appTerminal);
+  const w = wires.get(m.id)!;
+  w.in = true;
+  t.type("echo last-$((3+3)); exit 3\n");
+  await until(() => w.lostIn >= 2, 5_000, "for its end to be lost");
+  await Bun.sleep(300);
+  await pause(m.id);
+  await wake(m.id);
+  await until(() => t.ended, 10_000, "for its end");
+  expect(t.out.match(/last-6/g)?.length).toBe(1);
+  t.close();
+}, 60_000);
+
+test("the app: a new terminal whose first output was on the lost connection shows it, once", async () => {
+  const m = await machine();
+  const w = wires.get(m.id)!;
+  w.in = true;
+  const t = appTerminal(m.id);
+  t.type("echo first-$((1+6))\n");
+  await until(() => w.lostIn >= 1, 5_000, "for its first output to be lost");
+  await Bun.sleep(500); // the prompt, the line and what it says may come as one or as three
+  await pause(m.id);
+  await wake(m.id);
+  await until(() => t.out.includes("first-7"), 10_000, "for the first output");
+  t.type("echo next-$((4+5))\n");
+  await until(() => t.out.includes("next-9"), 10_000, "for the next line");
+  expect(t.out.match(/first-7/g)?.length).toBe(1);
+  t.close();
+}, 60_000);

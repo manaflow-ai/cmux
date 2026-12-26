@@ -14,7 +14,7 @@ beforeAll(async () => {
   const m = await app.control.createMachine({ size: "sm" });
   machineId = m.id;
   await app.control.waitLink(m.id);
-});
+}, 60_000); // a real machine process starts here
 afterAll(() => {
   app.stop();
   removeDir(dataDir);
@@ -190,16 +190,23 @@ test("a viewer that stops rendering holds back only itself (window), then catche
   const slow = viewer(c, { termId: "t-flood" }, true);
   const fast = viewer(c, { termId: "t-flood", create: false });
   await until(() => slow.s.next >= 0 && fast.s.next >= 0);
-  const total = 6_000_000;
-  fast.s.write(`stty -echo; head -c ${total} /dev/zero | tr '\\0' 'x'; echo; echo done-$((7+7))\n`);
-  await until(() => fast.text.includes("done-14") || fast.received > total, 30_000);
+  // Printed in pieces that fit in the scrollback, each after the fast one has the last: all at once, a busy computer
+  // prints it faster than anyone takes it, the fast viewer skips ahead too, and what it lacks never comes.
+  const piece = 1_000_000;
+  const total = 6 * piece;
+  fast.s.write("stty -echo\n");
+  for (let had = fast.received; had < total; had += piece) {
+    fast.s.write(`head -c ${piece} /dev/zero | tr '\\0' 'x'\n`);
+    await until(() => fast.received >= had + piece);
+  }
   // The slow viewer was sent one window and no more, while the fast one got everything.
   expect(slow.received).toBeLessThanOrEqual(STREAM_WINDOW + STREAM_CHUNK);
   expect(slow.received).toBeGreaterThan(STREAM_WINDOW / 2);
-  expect(fast.received).toBeGreaterThan(total);
+  expect(fast.received).toBeGreaterThanOrEqual(total);
+  expect(fast.resets).toBe(1);
   slow.release();
   // It fell out of scrollback meanwhile, so it is replayed from what the machine still has.
-  await until(() => slow.text.includes("done-14") || slow.s.next === fast.s.next, 30_000);
+  await until(() => slow.s.next === fast.s.next);
   expect(slow.resets).toBe(2);
   expect(slow.s.next).toBe(fast.s.next);
   await fast.s.kill();

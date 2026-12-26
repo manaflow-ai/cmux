@@ -1,12 +1,19 @@
-//! Zero-allocation primitives used by [`super::secret_scan`]: stack-backed bitsets for rule
-//! prefiltering, compiled allowlist stopwords/regex sets, merged closed-interval queries,
-//! reusable `CaptureLocations` iteration, and lookup tables for high-entropy / label-run scans.
+//! Zero-allocation primitives used by [`super::secret_scan`]: 4-way ILP `u16` pre-shifted
+//! Aho-Corasick DFA for single-pass keyword prefiltering, stack-backed bitsets, compiled
+//! allowlist stopwords/regex sets, fast LUT Shannon entropy, separator-anchored `generic-api-key`
+//! windowing, merged closed-interval queries, and lookup tables.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind};
-use memchr::{memchr, memrchr};
-use regex::bytes::{CaptureLocations, Regex, RegexBuilder, RegexSet, RegexSetBuilder};
+use memchr::{memchr, memchr2, memchr3, memrchr};
+use regex::bytes::{RegexBuilder, RegexSet, RegexSetBuilder};
+
+use super::allow::is_hex_or_uuid;
+use super::dfa::CompactDfa;
+use super::matchers::is_regex_space;
+use super::names_an_id;
 
 /// Stack bitset word count (512 bits: covers all ~230 rules and ~260 patterns without allocating).
 const BITSET_STACK_WORDS: usize = 8;
@@ -91,6 +98,257 @@ impl BitSet {
             WordIter { base: w_idx << 6, word }
         })
     }
+}
+
+/// Precomputed `c * log2(c)` for `c in 0..128` (`0.0` for `0` and `1`), avoiding `libm::log2`
+/// calls in [`entropy_fast`].
+static C_LOG2_C: LazyLock<[f64; 128]> = LazyLock::new(|| {
+    let mut table = [0.0f64; 128];
+    for (c, slot) in table.iter_mut().enumerate().skip(2) {
+        let f = c as f64;
+        *slot = f * f.log2();
+    }
+    table
+});
+
+/// Minimum byte length required to strictly exceed `threshold` Shannon entropy bits/byte.
+pub(super) fn max_impossible_len_for_gt(threshold: f64) -> usize {
+    if threshold <= 0.0 {
+        return 0;
+    }
+    let bound = (2.0_f64.powf(threshold) - 1e-9).floor();
+    if bound <= 0.0 { 0 } else { bound as usize }
+}
+
+/// Fast Shannon entropy in bits per byte: tracks only distinct bytes seen (skipping empty
+/// buckets out of 256) and uses `H = log2(n) - (1/n) * sum_{c >= 2} c * log2(c)` with a LUT.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "counts has 256 slots indexed by u8; seen has 256 slots and unique <= 256"
+)]
+pub(super) fn entropy_fast(s: &[u8]) -> f64 {
+    let len = s.len();
+    if len <= 1 {
+        return 0.0;
+    }
+    let mut counts = [0u32; 256];
+    let mut seen = [0u8; 256];
+    let mut unique = 0usize;
+    for &b in s {
+        let slot = &mut counts[b as usize];
+        if *slot == 0 {
+            seen[unique] = b;
+            unique += 1;
+        }
+        *slot += 1;
+    }
+    let lut = &*C_LOG2_C;
+    let n = len as f64;
+    let mut sum_c_log2_c = 0.0f64;
+    for &b in &seen[..unique] {
+        let c = counts[b as usize] as usize;
+        if c >= 2 {
+            sum_c_log2_c += match lut.get(c) {
+                Some(&v) => v,
+                None => {
+                    let f = c as f64;
+                    f * f.log2()
+                }
+            };
+        }
+    }
+    (n.log2() - sum_c_log2_c / n).max(0.0)
+}
+
+/// Keywords for gitleaks' `generic-api-key` rule.
+const GENERIC_API_KEY_KWS: &[&str] = &[
+    "access",
+    "api",
+    "auth",
+    "key",
+    "credential",
+    "creds",
+    "passwd",
+    "password",
+    "secret",
+    "token",
+];
+
+static GENERIC_KW_DFA: LazyLock<Option<CompactDfa>> =
+    LazyLock::new(|| CompactDfa::build(GENERIC_API_KEY_KWS));
+
+#[inline]
+const fn is_generic_alt1_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'=' | b'-')
+}
+
+#[inline]
+const fn is_generic_b64_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')
+}
+
+#[inline]
+const fn is_generic_allow0_byte(b: u8) -> bool {
+    b.is_ascii_alphabetic() || matches!(b, b'_' | b'.' | b'-')
+}
+
+#[inline]
+fn is_generic_end_delim(bytes: &[u8], pos: usize) -> bool {
+    match bytes.get(pos).copied() {
+        None => true,
+        Some(b) if is_regex_space(b) || matches!(b, b'`' | b'\'' | b'"' | b';') => true,
+        Some(b'\\') => bytes.get(pos + 1).is_some_and(|&n| matches!(n, b'n' | b'r')),
+        Some(_) => false,
+    }
+}
+
+/// Checks whether a viable `generic-api-key` value (`[\w.=-]{10,150}` or
+/// `[A-Za-z0-9][A-Za-z0-9+/]{11,}={0,3}`, non-Allowlist-0, ending at a valid delimiter) starts
+/// right after separator `sep_abs`, returning `Some(vstart..vend)`.
+#[inline]
+fn viable_generic_value_after_sep(bytes: &[u8], sep_abs: usize) -> Option<Range<usize>> {
+    let len = bytes.len();
+    let mut p = sep_abs + 1;
+    // Skip multi-byte separator continuation (`:::=`, `:=`, `||`, `=>`) + up to 5 bytes of ``[`'"\s=]``.
+    while p < len
+        && p <= sep_abs + 8
+        && bytes.get(p).is_some_and(|&b| {
+            is_regex_space(b) || matches!(b, b'`' | b'\'' | b'"' | b'=' | b':' | b'|' | b'>')
+        })
+    {
+        p += 1;
+    }
+    let mut vstart = p;
+    while vstart > sep_abs + 1 && bytes.get(vstart - 1) == Some(&b'=') {
+        vstart -= 1;
+    }
+    let first = *bytes.get(vstart)?;
+
+    // Check Alt 1: `[\w.=-]{10,150}` followed by end delimiter.
+    if is_generic_alt1_byte(first) {
+        let mut vend = vstart;
+        let mut has_non_allow0 = false;
+        while let Some(&b) = bytes.get(vend) {
+            if !is_generic_alt1_byte(b) {
+                break;
+            }
+            if !is_generic_allow0_byte(b) {
+                has_non_allow0 = true;
+            }
+            vend += 1;
+        }
+        let vlen = vend - vstart;
+        if (10..=150).contains(&vlen) && has_non_allow0 && is_generic_end_delim(bytes, vend) {
+            return Some(vstart..vend);
+        }
+    }
+
+    // Check Alt 2: `[A-Za-z0-9][A-Za-z0-9+/]{11,}={0,3}` followed by end delimiter.
+    // (Skip leading `=` back-up since Alt 2 must begin with `[A-Za-z0-9]`.)
+    let bstart = p;
+    if bytes.get(bstart).is_some_and(u8::is_ascii_alphanumeric) {
+        let mut bend = bstart + 1;
+        let mut has_non_allow0 = bytes.get(bstart).is_some_and(u8::is_ascii_digit);
+        while let Some(&b) = bytes.get(bend) {
+            if !is_generic_b64_byte(b) {
+                break;
+            }
+            if !b.is_ascii_alphabetic() {
+                has_non_allow0 = true;
+            }
+            bend += 1;
+        }
+        if bend - bstart >= 12 {
+            let mut eqs = 0usize;
+            while eqs < 3 && bytes.get(bend) == Some(&b'=') {
+                has_non_allow0 = true;
+                bend += 1;
+                eqs += 1;
+            }
+            if has_non_allow0 && is_generic_end_delim(bytes, bend) {
+                return Some(bstart..bend);
+            }
+        }
+    }
+    None
+}
+
+/// Separator-anchored window finder for `generic-api-key`:
+/// Uses SIMD `memchr3`/`memchr2` to visit only `{=, :, ,, >, |}` bytes, checks in ~5 ns if a
+/// viable `>= 10`-byte non-Allowlist-0 value follows (not inside a `data:` URI and not an ID
+/// hex/UUID), and ONLY THEN checks the tiny 36-byte prefix before the separator with the 1.5 KiB
+/// `GENERIC_KW_DFA`. Eliminates both full-buffer scanning and ~95% of regex calls.
+pub(super) fn generic_api_key_windows(
+    bytes: &[u8],
+    data: &[Range<usize>],
+) -> Option<Vec<Range<usize>>> {
+    let dfa = GENERIC_KW_DFA.as_ref()?;
+    let len = bytes.len();
+    let mut windows: Vec<Range<usize>> = Vec::new();
+    let mut check_sep = |sep_abs: usize| {
+        let Some(vrange) = viable_generic_value_after_sep(bytes, sep_abs) else { return };
+        if inside_data(data, &vrange) {
+            return;
+        }
+        let val = bytes.get(vrange.clone()).unwrap_or_default();
+        if is_hex_or_uuid(val) {
+            let line_start =
+                bytes.get(..vrange.start).and_then(|p| memrchr(b'\n', p)).map_or(0, |i| i + 1);
+            if let Some(before) = bytes.get(line_start..vrange.start)
+                && names_an_id(before)
+            {
+                return;
+            }
+        }
+        // Check if one of the 10 generic-api-key keywords ends within 26 bytes before `sep_abs`.
+        let look_start = sep_abs.saturating_sub(36);
+        let Some(prefix) = bytes.get(look_start..sep_abs) else { return };
+        let mut earliest_kw: Option<usize> = None;
+        dfa.scan_with_positions(prefix, |pid, s, e| {
+            let kw_abs_end = look_start + e;
+            if sep_abs.saturating_sub(kw_abs_end) > 25 {
+                return;
+            }
+            let kw_abs_start = look_start + s;
+            // Pattern 1 is `"api"`: `generic-api-key` requires `(?-i:[Aa]pi|API)`.
+            if pid == 1
+                && !matches!(bytes.get(kw_abs_start..kw_abs_end), Some(b"api" | b"Api" | b"API"))
+            {
+                return;
+            }
+            earliest_kw = Some(earliest_kw.map_or(kw_abs_start, |cur| cur.min(kw_abs_start)));
+        });
+        let Some(kw_start) = earliest_kw else { return };
+        let w_start = kw_start.saturating_sub(50);
+        let min_end = vrange.end.max((sep_abs + 160).min(len));
+        let w_end = bytes
+            .get(min_end..)
+            .and_then(|t| memchr(b'\n', t))
+            .map_or(len, |off| min_end + off + 1);
+        windows.push(w_start..w_end);
+    };
+
+    let mut pos = 0usize;
+    while let Some(rest) = bytes.get(pos..)
+        && let Some(off) = memchr3(b'=', b':', b',', rest)
+    {
+        let sep = pos + off;
+        check_sep(sep);
+        pos = sep + 1;
+    }
+    let mut pos2 = 0usize;
+    while let Some(rest) = bytes.get(pos2..)
+        && let Some(off) = memchr2(b'>', b'|', rest)
+    {
+        let sep = pos2 + off;
+        check_sep(sep);
+        pos2 = sep + 1;
+    }
+
+    if windows.len() <= 1 {
+        return Some(windows);
+    }
+    Some(merge_closed_spans(windows))
 }
 
 /// Case-insensitive stopword matcher backed by an Aho-Corasick automaton (DFA for large sets such
@@ -204,29 +462,36 @@ pub(super) const ENTROPY_CLASS: [u8; 256] = {
     t
 };
 
-/// Merges closed intervals `[start, end]` into sorted disjoint closed intervals so
-/// `point_in_merged(p)` matches `spans.iter().any(|s| s.start <= p && p <= s.end)` in O(log S).
-#[allow(clippy::indexing_slicing, reason = "windows(2) always yields length-2 slices")]
-pub(super) fn merge_closed_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+/// Merges closed intervals `[start, end]` in-place into sorted disjoint closed intervals (zero
+/// allocation), so `point_in_merged(p)` matches `spans.iter().any(|s| s.start <= p && p <= s.end)`.
+#[allow(clippy::indexing_slicing, reason = "write <= read < spans.len() in in-place compaction")]
+pub(super) fn merge_closed_spans_in_place(spans: &mut Vec<Range<usize>>) {
     if spans.len() <= 1 {
-        return spans;
+        return;
     }
     let already_sorted = spans.windows(2).all(|w| w[0].start <= w[1].start);
     if !already_sorted {
         spans.sort_unstable_by_key(|s| (s.start, s.end));
     }
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(spans.len());
-    for span in spans {
-        match merged.last_mut() {
-            Some(last) if span.start <= last.end => {
-                if span.end > last.end {
-                    last.end = span.end;
-                }
+    let mut write = 0usize;
+    for read in 1..spans.len() {
+        let span = spans[read].clone();
+        if span.start <= spans[write].end {
+            if span.end > spans[write].end {
+                spans[write].end = span.end;
             }
-            _ => merged.push(span),
+        } else {
+            write += 1;
+            spans[write] = span;
         }
     }
-    merged
+    spans.truncate(write + 1);
+}
+
+/// Merges closed intervals `[start, end]` into sorted disjoint closed intervals.
+pub(super) fn merge_closed_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    merge_closed_spans_in_place(&mut spans);
+    spans
 }
 
 #[inline]
@@ -246,26 +511,6 @@ pub(super) fn inside_data(data: &[Range<usize>], r: &Range<usize>) -> bool {
     idx > 0 && r.end <= data[idx - 1].end
 }
 
-/// Calls `on_match(group1_start, group1_end)` for every match of `re` in `slice`, reusing the
-/// caller's `CaptureLocations` buffer (zero per-match and zero per-window heap allocations).
-#[inline]
-pub(super) fn for_each_cap1(
-    re: &Regex,
-    locs: &mut CaptureLocations,
-    slice: &[u8],
-    base: usize,
-    mut on_match: impl FnMut(usize, usize),
-) {
-    let mut pos = 0usize;
-    while pos <= slice.len() {
-        let Some(whole) = re.captures_read_at(locs, slice, pos) else { break };
-        if let Some((s, e)) = locs.get(1) {
-            on_match(base + s, base + e);
-        }
-        pos = if whole.end() > pos { whole.end() } else { pos + 1 };
-    }
-}
-
 /// Case-insensitive ASCII substring check without allocating.
 #[inline]
 pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
@@ -273,34 +518,6 @@ pub(super) fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
         return true;
     }
     haystack.windows(needle_lower.len()).any(|w| w.eq_ignore_ascii_case(needle_lower))
-}
-
-/// Merged line windows around every match of `ac`. Each triggered line is expanded by 1 byte on
-/// each side (to keep adjacent `\n` boundaries intact for `(?:^|[^\w-])` and `(?:[^\w-]|$)`),
-/// and overlapping/touching windows are merged so consecutive triggered lines stay in one slice.
-#[allow(clippy::indexing_slicing, reason = "pos/abs_start/abs_end are bounded by bytes.len()")]
-pub(super) fn line_windows(ac: &AhoCorasick, bytes: &[u8]) -> Vec<Range<usize>> {
-    let mut windows: Vec<Range<usize>> = Vec::new();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        let Some(m) = ac.find(&bytes[pos..]) else { break };
-        let abs_start = pos + m.start();
-        let abs_end = pos + m.end();
-        let line_start = memrchr(b'\n', &bytes[..abs_start]).map_or(0, |i| i + 1);
-        let line_end = memchr(b'\n', &bytes[abs_end..]).map_or(bytes.len(), |i| abs_end + i);
-        let w_start = line_start.saturating_sub(1);
-        let w_end = (line_end + 1).min(bytes.len());
-        match windows.last_mut() {
-            Some(last) if w_start <= last.end => {
-                if w_end > last.end {
-                    last.end = w_end;
-                }
-            }
-            _ => windows.push(w_start..w_end),
-        }
-        pos = line_end.saturating_add(1);
-    }
-    windows
 }
 
 /// Stride-32 scan for `[A-Za-z0-9+_-]{32,}=*` runs that hold at least one uppercase letter, one

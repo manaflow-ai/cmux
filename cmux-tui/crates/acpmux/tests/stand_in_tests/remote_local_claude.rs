@@ -473,9 +473,13 @@ async fn claimed_prompt(c: &mut Client, s: &str, text: &str, claim: &Value) -> V
     claimed(c, "session/prompt", p, claim).await
 }
 
-/// Accepted on the owner-checked path: the local socket, a Cloud mobile prompt, the claim.
+/// Accepted on the owner-checked path: the local socket, a Cloud mobile prompt, the claim. The
+/// claim is not what admits it: the local socket controls every chat here as the Mac app does
+/// (`control_of`, cmux#75573), so the same prompt without it runs too. From any other connection
+/// the claim counts for nothing (`the_owner_phone_claim_from_a_non_local_connection_is_refused`),
+/// and a paired phone is held by its own Full access (`tests/stand_in_tests/phone_lane.rs`).
 #[tokio::test]
-async fn the_owner_checked_cloud_phone_sends_to_a_claude_chat_the_vm_started() {
+async fn a_cloud_phone_prompt_on_the_local_socket_runs_with_or_without_the_claim() {
     let d = dir("cloud-phone");
     let hub = hub(&d);
     let mut local = Client::new(&hub, Origin::Local);
@@ -485,10 +489,9 @@ async fn the_owner_checked_cloud_phone_sends_to_a_claude_chat_the_vm_started() {
     let mut phone = cloud_phone(&hub, Origin::Local);
     let r = claimed_prompt(&mut phone, &s, "from the phone", &owner_claim("phone-1", false)).await;
     assert!(r.get("error").is_none(), "{r}");
-    // The same Cloud mobile prompt with no claim (no owner check behind it) is refused.
     let mut other = cloud_phone(&hub, Origin::Local);
     let r = other.prompt(&s, "no claim").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

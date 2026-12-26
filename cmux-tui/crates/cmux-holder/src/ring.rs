@@ -96,12 +96,37 @@ impl Ring {
     /// An empty ring whose next byte has offset `base`, in a shared segment
     /// when one can be made, else in private memory.
     pub fn new(base: u64, capacity: usize) -> Self {
-        if let Ok(segment) = create_segment(base, capacity)
-            && let Ok(ring) = Self::adopt(segment)
-        {
+        if let Ok(ring) = Self::create_shared(base, capacity) {
             return ring;
         }
         Self::private(base, capacity)
+    }
+
+    fn create_shared(base: u64, capacity: usize) -> io::Result<Self> {
+        if capacity == 0 || capacity as u64 > MAX_CAPACITY {
+            return Err(invalid("bad terminal ring capacity"));
+        }
+        let segment = new_segment()?;
+        #[cfg(not(target_os = "linux"))]
+        crate::pty::set_cloexec(segment.as_raw_fd());
+        let map_len = HEADER + capacity;
+        // SAFETY: sizes a descriptor this function owns.
+        if unsafe { libc::ftruncate(segment.as_raw_fd(), map_len as libc::off_t) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let map = map_shared(segment.as_raw_fd(), map_len)?;
+        let mut ring = Self {
+            map,
+            map_len,
+            capacity,
+            base,
+            layout: LAYOUT,
+            oldest: base,
+            end: base,
+            segment: Some(Arc::new(segment)),
+        };
+        ring.write_header();
+        Ok(ring)
     }
 
     /// A ring in private memory (no descriptor to pass).
@@ -147,27 +172,37 @@ impl Ring {
         if size < HEADER as u64 {
             return Err(invalid("ring segment smaller than its header"));
         }
-        // Map the header first: the capacity says how much to map.
-        let header = map_shared(segment.as_raw_fd(), HEADER)?;
-        // SAFETY: the header mapping is HEADER bytes; reads are in bounds.
+        // Map the full segment in one shot when its size is within the ring
+        // ceiling; for normal segments `size == HEADER + capacity`, avoiding a
+        // separate header probe mmap + munmap pair.
+        let initial_len = if size <= HEADER as u64 + MAX_CAPACITY { size as usize } else { HEADER };
+        let initial_map = map_shared(segment.as_raw_fd(), initial_len)?;
+        // SAFETY: `initial_map` covers at least HEADER bytes; reads are in bounds.
         let (magic, layout, capacity, base, end, published_oldest) = unsafe {
-            let bytes = std::slice::from_raw_parts(header, HEADER);
+            let bytes = std::slice::from_raw_parts(initial_map, HEADER);
             let magic: [u8; 4] = chunk_at(bytes, 0).unwrap_or_default();
             let layout = chunk_at(bytes, 4).map_or(0, u32::from_le_bytes);
             let capacity = chunk_at(bytes, 8).map_or(0, u64::from_le_bytes);
             let base = chunk_at(bytes, 16).map_or(0, u64::from_le_bytes);
-            let end = (*header.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
-            let oldest = (*header.add(OFF_OLDEST).cast::<AtomicU64>()).load(Ordering::Acquire);
-            libc::munmap(header.cast(), HEADER);
+            let end = (*initial_map.add(OFF_END).cast::<AtomicU64>()).load(Ordering::Acquire);
+            let oldest = (*initial_map.add(OFF_OLDEST).cast::<AtomicU64>()).load(Ordering::Acquire);
             (magic, layout, capacity, base, end, oldest)
         };
-        if magic != MAGIC || (layout != LAYOUT && layout != LAYOUT_NO_OLDEST) {
-            return Err(invalid("not a terminal ring segment"));
-        }
-        if capacity == 0 || capacity > MAX_CAPACITY || HEADER as u64 + capacity > size {
-            return Err(invalid("bad terminal ring capacity"));
-        }
-        if end < base {
+        let valid = magic == MAGIC
+            && (layout == LAYOUT || layout == LAYOUT_NO_OLDEST)
+            && capacity > 0
+            && capacity <= MAX_CAPACITY
+            && HEADER as u64 + capacity <= size
+            && end >= base;
+        if !valid {
+            // SAFETY: unmaps the mapping just created on error.
+            unsafe { libc::munmap(initial_map.cast(), initial_len) };
+            if magic != MAGIC || (layout != LAYOUT && layout != LAYOUT_NO_OLDEST) {
+                return Err(invalid("not a terminal ring segment"));
+            }
+            if capacity == 0 || capacity > MAX_CAPACITY || HEADER as u64 + capacity > size {
+                return Err(invalid("bad terminal ring capacity"));
+            }
             return Err(invalid("terminal ring ends before its base"));
         }
         let kept_by_size = base.max(end.saturating_sub(capacity));
@@ -178,7 +213,13 @@ impl Ring {
             if layout == LAYOUT { published_oldest.clamp(kept_by_size, end) } else { kept_by_size };
         let capacity = capacity as usize;
         let map_len = HEADER + capacity;
-        let map = map_shared(segment.as_raw_fd(), map_len)?;
+        let map = if initial_len == map_len {
+            initial_map
+        } else {
+            // SAFETY: unmaps the oversized/header-only initial mapping before remapping.
+            unsafe { libc::munmap(initial_map.cast(), initial_len) };
+            map_shared(segment.as_raw_fd(), map_len)?
+        };
         let mut ring = Self {
             map,
             map_len,
@@ -338,10 +379,10 @@ impl Ring {
         let reused = (self.end + len as u64).saturating_sub(self.capacity as u64);
         if reused > self.oldest {
             self.publish_oldest(reused);
+            // The new `oldest` must be in the segment before the first data
+            // byte is stored over the bytes it dropped.
+            std::sync::atomic::fence(Ordering::SeqCst);
         }
-        // The new `oldest` must be in the segment before the first data
-        // byte is stored over the bytes it dropped.
-        std::sync::atomic::fence(Ordering::SeqCst);
     }
 
     /// Store `reading` (the offset a PTY read in flight starts at), and make
@@ -403,8 +444,8 @@ fn put_at(header: &mut [u8], at: usize, value: &[u8]) {
 /// holder crash loses no byte either.
 pub fn create_segment(base: u64, capacity: usize) -> io::Result<OwnedFd> {
     let segment = new_segment()?;
-    // Already close-on-exec where the platform opens it so; else this
-    // closes the rest of the window (see `new_segment`).
+    // Already close-on-exec on Linux (`MFD_CLOEXEC`); elsewhere close the window.
+    #[cfg(not(target_os = "linux"))]
     crate::pty::set_cloexec(segment.as_raw_fd());
     let size = (HEADER + capacity) as libc::off_t;
     // SAFETY: sizes a descriptor this function owns.

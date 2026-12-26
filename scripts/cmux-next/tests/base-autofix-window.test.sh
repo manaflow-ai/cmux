@@ -14,13 +14,22 @@ cat > "$tmp/bin/gh" <<'EOF'
 printf '%s\n' "$*" >> "$GH_STUB_LOG"
 [[ -n "${GH_STUB_FAIL:-}" ]] && { echo "HTTP 403: API rate limit exceeded" >&2; exit 1; }
 for t in ${GH_STUB_FAIL_TOKENS:-}; do [[ "$t" == "${GH_TOKEN:-}" ]] && { echo "HTTP 403: rate limit" >&2; exit 1; }; done
+# A run's jobs: $GH_STUB_JOBS/ID.json through the caller's own --jq; without that file, a main push that finished.
+if [[ "$2" =~ /actions/runs/([0-9]+)/jobs ]]; then
+  [[ -n "${GH_STUB_FAIL_JOBS:-}" ]] && { echo "HTTP 502" >&2; exit 1; }
+  jobs="$GH_STUB_JOBS/${BASH_REMATCH[1]}.json"
+  [[ -f "$jobs" ]] || { echo success; exit 0; }
+  [[ "$3" == --jq ]] || { echo "no --jq" >&2; exit 1; }
+  exec jq -r "$4" "$jobs"
+fi
 # The caller's --jq turns the runs into id, status, conclusion, title rows; the stub serves them as such.
 cat "$GH_STUB_ROWS"
 EOF
 chmod +x "$tmp/bin/gh"
-export PATH="$tmp/bin:$PATH" GH_STUB_LOG="$tmp/gh.log" GH_STUB_ROWS="$tmp/rows"
+export PATH="$tmp/bin:$PATH" GH_STUB_LOG="$tmp/gh.log" GH_STUB_ROWS="$tmp/rows" GH_STUB_JOBS="$tmp/jobs"
+mkdir -p "$GH_STUB_JOBS"
 export GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=push GITHUB_RUN_ATTEMPT=1 BASE_AUTOFIX_WINDOW_NOW=1800000000
-unset NEXT_BASE_AUTOFIX_WINDOW_MINUTES NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES BASE_AUTOFIX_CARGO_CHANGED GH_STUB_FAIL GH_STUB_FAIL_TOKENS BASE_AUTOFIX_POOL_TOKENS
+unset NEXT_BASE_AUTOFIX_WINDOW_MINUTES NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES BASE_AUTOFIX_CARGO_CHANGED GH_STUB_FAIL GH_STUB_FAIL_TOKENS GH_STUB_FAIL_JOBS BASE_AUTOFIX_POOL_TOKENS
 export GH_TOKEN=job
 
 rows() { printf '%s\n' "$@" | tr '|' '\037' > "$tmp/rows"; }
@@ -93,6 +102,43 @@ NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES=120 expect false "run 499 is in flight"
 NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES=60 expect true "no run repaired"
 NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES=junk expect false "run 499 is in flight"
 
+# 3e. A run's three endings, each with a repair commit pushed after it started: only a main push that finished holds.
+#     (2026-12-26: run 51885991602 landed the CI target graph after 8 min, and its main push nothing.)
+jobs() { # jobs RUN GRAPH_PUSH MAIN_PUSH MAIN_PUSH_FINISHED: the conclusions of those steps, as the jobs API names them
+  jq -n --arg g "$2" --arg p "$3" --arg f "$4" '{jobs: [
+    {name: "batch window", steps: [{name: "Repair now, or hold for the window", conclusion: "success"}]},
+    {name: "objc-probe"},
+    {name: "CI target graph", steps: [{name: "Push the graph", conclusion: $g}]},
+    {name: "autofix feat-cmux-next", steps: [{name: "Push the repairs", conclusion: $p}, {name: "The main push finished", conclusion: $f}]}
+  ]}' > "$GH_STUB_JOBS/$1.json"
+}
+after="510|completed|success|chore(next): base autofix at 0123456789ab"
+for ended in success failure; do
+  rows "$after" "499|completed|$ended|fix: a|2355"
+  # Everything landed (a red run too: one repair failed, the others landed).
+  jobs 499 success success success
+  expect false "run 499 ended $ended"
+  # Only the CI target graph landed: the main push had nothing to push.
+  jobs 499 success skipped skipped
+  expect true "no run repaired"
+  # It gave up: files left to the next run, or the push refused.
+  jobs 499 success success skipped
+  expect true "no run repaired"
+  jobs 499 success failure skipped
+  expect true "no run repaired"
+done
+# An older run whose main push finished still holds behind one that landed only the graph.
+rows "$after" "499|completed|success|fix: a|2355" "470|completed|success|fix: b|2355"
+jobs 499 success skipped skipped
+jobs 470 success success success
+expect false "run 470 ended success"
+# A run from before the step, and jobs that can't be read, hold nothing.
+rows "$after" "499|completed|success|fix: a|2355"
+printf '{"jobs":[{"name":"autofix feat-cmux-next","steps":[{"name":"Push the repairs","conclusion":"success"}]}]}\n' > "$GH_STUB_JOBS/499.json"
+expect true "no run repaired"
+rm -f "$GH_STUB_JOBS"/*.json
+GH_STUB_FAIL_JOBS=1 expect true "no run repaired"
+
 # 4. Fail open: an unreadable list, a window of 0 or garbage, a dispatch and a re-run all run.
 rows "510|completed|success|chore(next): base autofix at 0123456789ab" "499|completed|success|fix: a"
 GH_STUB_FAIL=1 expect true "runs unreadable"
@@ -101,10 +147,10 @@ GH_STUB_FAIL=1 GH_TOKEN="" expect true "no token"
 # 4b. A refused job token falls through to the CI pool tokens, in order; the first that reads decides.
 rows "510|completed|success|chore(next): base autofix at 0123456789ab" "499|completed|success|fix: a"
 GH_TOKEN=job BASE_AUTOFIX_POOL_TOKENS="pool1 pool2" GH_STUB_FAIL_TOKENS="job pool1" expect false "run 499 ended success"
-[[ "$(grep -c . "$tmp/gh.log")" == 3 ]] || fail "want three reads (job, pool1, pool2): $(cat "$tmp/gh.log")"
+[[ "$(grep -c . "$tmp/gh.log")" == 4 ]] || fail "want three reads (job, pool1, pool2), then run 499's jobs with pool2: $(cat "$tmp/gh.log")"
 GH_TOKEN=job BASE_AUTOFIX_POOL_TOKENS="pool1 pool2" GH_STUB_FAIL_TOKENS="job pool1 pool2" expect true "runs unreadable"
 GH_TOKEN=job BASE_AUTOFIX_POOL_TOKENS="pool1" expect false "run 499 ended success"
-[[ "$(grep -c . "$tmp/gh.log")" == 1 ]] || fail "a job token that reads asks no pool token: $(cat "$tmp/gh.log")"
+[[ "$(grep -c . "$tmp/gh.log")" == 2 ]] || fail "a job token that reads asks no pool token: $(cat "$tmp/gh.log")"
 NEXT_BASE_AUTOFIX_WINDOW_MINUTES=0 expect true "window off"
 NEXT_BASE_AUTOFIX_WINDOW_MINUTES=abc expect true "window off"
 GITHUB_EVENT_NAME=workflow_dispatch expect true "event workflow_dispatch"

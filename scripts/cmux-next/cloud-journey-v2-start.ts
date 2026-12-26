@@ -141,6 +141,106 @@ export async function v2Reply(call: V2Call, id: string): Promise<{ text: string;
   return { text, ended, error };
 }
 
+export type V2WakeKind = "short" | "long";
+/** One wake by a message. `ms`: from the message's POST to its answer read here. `server_ms`: the same on the control plane's clock, with no road to it. */
+export type V2Wake = { kind: V2WakeKind; answered: boolean; ms: number; accepted_ms?: number; server_ms?: number; memory_kept?: boolean; why?: string };
+
+/** How long each kind of pause is held. A machine that slept longer may take longer to wake, so the two are kept apart. */
+export const V2_WAKE_HOLD_MS: Record<V2WakeKind, number> = { short: 5_000, long: 150_000 };
+
+/** "8,5": how many wakes after a short pause and how many after a long one. */
+export function parseV2Wakes(value: string): Record<V2WakeKind, number> {
+  const m = /^(\d{1,2}),(\d{1,2})$/.exec(value);
+  const [short, long] = [Number(m?.[1]), Number(m?.[2])];
+  if (!m || short + long < 1 || short > 20 || long > 6) throw new Error("--v2-wakes takes SHORT,LONG: at most 20 wakes after a short pause and 6 after a long one, as in 8,5");
+  return { short, long };
+}
+
+/**
+ * Pauses a chat's machine and sends the chat a message, again and again: the message wakes the machine. `said` makes
+ * each message and the text its answer must hold. A round whose machine did not pause, or did not stay paused, is no
+ * wake and throws. A message with no answer is a result, and ends the run: what comes after it would not be a wake
+ * with nothing else under way.
+ */
+export async function v2Wakes(call: V2Call, o: {
+  thread: string; machine: string; counts: Record<V2WakeKind, number>; said: (n: number) => { prompt: string; answer: string };
+  limitMs?: number; deadline?: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void>; onWake?: (w: V2Wake) => void;
+}): Promise<V2Wake[]> {
+  const now = o.now ?? Date.now;
+  const pause = o.pause ?? sleep;
+  const run = v2Exec(call, o.machine);
+  const ask = async (method: string, r: string, body?: unknown, timeoutMs = 30_000) => {
+    const a = await call(method, route(r), body, timeoutMs);
+    const no = refusedBy(a, `${method} ${r.replace(/[^/]*_[^/]*/g, ":id")}`);
+    if (no) throw no;
+    return a.body;
+  };
+  const events = async (since: number): Promise<Array<{ seq: number; ts: number; ev: any }>> => (await ask("GET", `/v1/threads/${o.thread}/events?since=${since}`))?.events ?? [];
+  const bootId = async () => (await run("cat /proc/sys/kernel/random/boot_id", 30_000)).stdout.trim();
+  const state = async () => String((await ask("GET", `/v1/machines/${o.machine}`))?.machine?.state ?? "");
+  const wakes: V2Wake[] = [];
+  let boot = await bootId();
+  for (const kind of ["short", "long"] as const)
+    for (let i = 0; i < o.counts[kind]; i++) {
+      if (o.deadline !== undefined && now() + V2_WAKE_HOLD_MS[kind] > o.deadline) throw new Error(`no time left after ${wakes.length} wakes`);
+      await pause(3_000); // a command of the platform still open while the machine sleeps is not what this looks at
+      const since = (await events(0)).at(-1)?.seq ?? 0;
+      await ask("POST", `/v1/machines/${o.machine}/pause`, {}, 60_000);
+      const paused = await state();
+      if (paused !== "paused") throw new Error(`wake ${wakes.length + 1}: the machine is ${paused || "unread"} after its pause`);
+      await pause(V2_WAKE_HOLD_MS[kind]);
+      const held = await state();
+      if (held !== "paused") throw new Error(`wake ${wakes.length + 1}: the machine did not stay paused (${held || "unread"})`);
+      const { prompt, answer } = o.said(wakes.length + 1);
+      const sent = now();
+      await ask("POST", `/v1/threads/${o.thread}/prompt`, { text: prompt }, 60_000);
+      const wake: V2Wake = { kind, answered: false, ms: 0, accepted_ms: now() - sent };
+      for (;;) {
+        const got = await events(since);
+        wake.ms = now() - sent;
+        let text = "";
+        const last = got.find((e) => e.ev?.t === "text" && (text += String(e.ev.text ?? "")).includes(answer));
+        if (last) {
+          wake.answered = true;
+          wake.server_ms = last.ts - got[0]!.ts;
+          break;
+        }
+        const error = got.find((e) => e.ev?.t === "error");
+        if (error || wake.ms >= (o.limitMs ?? 90_000)) {
+          wake.why = error ? `error: ${String(error.ev.message ?? "").slice(0, 160)}` : `no answer in ${wake.ms} ms`;
+          break;
+        }
+        await pause(o.pollMs ?? 100);
+      }
+      if (wake.answered) {
+        const after = await bootId();
+        wake.memory_kept = after === boot;
+        boot = after;
+      }
+      wakes.push(wake);
+      o.onWake?.(wake);
+      if (!wake.answered) return wakes;
+    }
+  return wakes;
+}
+
+/** What the wakes say, a line for each kind: numbers only. */
+export function v2WakesText(wakes: V2Wake[]): string {
+  const of = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    const mid = s.length % 2 ? s[(s.length - 1) / 2]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
+    return `median ${Math.round(mid)} ms, slowest ${s.at(-1)} ms`;
+  };
+  return (["short", "long"] as const).flatMap((kind) => {
+    const all = wakes.filter((w) => w.kind === kind);
+    const good = all.filter((w) => w.answered);
+    if (!all.length) return [];
+    const lost = all.find((w) => !w.answered)?.why;
+    return [`${kind} (paused ${V2_WAKE_HOLD_MS[kind] / 1000} s): ${good.length} of ${all.length} answered` +
+      (good.length ? `, ${of(good.map((w) => w.ms))}; on the server's clock ${of(good.map((w) => w.server_ms ?? 0))}; memory kept in ${good.filter((w) => w.memory_kept).length}` : "") + (lost ? `; ${lost}` : "")];
+  }).join(". ");
+}
+
 /** A command on a v2 machine (POST /v1/machines/:id/exec), in the journey's Exec shape. */
 export function v2Exec(call: V2Call, machineId: string): (command: string, timeoutMs?: number) => Promise<{ code: number; stdout: string; stderr: string }> {
   return async (command, timeoutMs = 120_000) => {
