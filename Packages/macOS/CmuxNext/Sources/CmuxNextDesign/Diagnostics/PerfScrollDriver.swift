@@ -30,16 +30,42 @@ public final class PerfScrollDriver {
     private var hitTestDeliveries = 0
     private var phaseBegan = false
     private var error: String?
+    /// What a `view_class` start aimed at: the class and its window.
+    private var aimedAt: String?
+
+    /// The largest shown view (not hidden, nonzero visible rect) whose class name is `name` (unqualified or
+    /// qualified), and its window: every visible window, panels too (the palette, popups), highest level first, then front to back.
+    private static func largestShown(_ name: String) -> (NSWindow, NSView)? {
+        for window in NSApp.windows.filter(\.isVisible).sorted(by: { ($0.level.rawValue, -$0.orderedIndex) > ($1.level.rawValue, -$1.orderedIndex) }) {
+            guard let root = window.contentView?.superview ?? window.contentView else { continue }
+            var best: (NSView, CGFloat)?
+            var stack: [NSView] = [root]
+            while let view = stack.popLast() {
+                if view.isHidden { continue }
+                let type = Swift.type(of: view)
+                if String(describing: type) == name || String(reflecting: type) == name {
+                    let area = view.visibleRect.width * view.visibleRect.height
+                    if area > (best?.1 ?? 0) { best = (view, area) }
+                }
+                stack.append(contentsOf: view.subviews)
+            }
+            if let best { return (window, best.0) }
+        }
+        return nil
+    }
 
     public init() {}
 
     /// `action`: "start" with `px_per_s`, `seconds` and optionally `x`, `y` (points from the content view's top
-    /// left; default its center); "stop"; anything else reads.
+    /// left; default its center), or `view_class` (the center of the largest shown view of that class in the
+    /// frontmost visible window of the app that has one: a palette or popup panel's list as well as the main
+    /// window's); "stop"; anything else reads.
     public func handle(_ params: [String: Any]) -> [String: Any] {
         func number(_ key: String) -> Double? { (params[key] as? NSNumber)?.doubleValue }
         switch params["action"] as? String ?? "read" {
         case "start":
-            start(pxPerSecond: number("px_per_s") ?? 2_000, seconds: number("seconds") ?? 5, x: number("x"), y: number("y"))
+            start(pxPerSecond: number("px_per_s") ?? 2_000, seconds: number("seconds") ?? 5, x: number("x"), y: number("y"),
+                  viewClass: params["view_class"] as? String)
         case "stop":
             finish()
         default:
@@ -48,15 +74,29 @@ public final class PerfScrollDriver {
         return report
     }
 
-    private func start(pxPerSecond: Double, seconds: Double, x: Double?, y: Double?) {
+    private func start(pxPerSecond: Double, seconds: Double, x: Double?, y: Double?, viewClass: String? = nil) {
         finish()
-        (sent, resolved, hitTestDeliveries, error) = (0, 0, 0, nil)
+        (sent, resolved, hitTestDeliveries, error, aimedAt) = (0, 0, 0, nil, nil)
         guard pxPerSecond.isFinite, abs(pxPerSecond) <= Self.maximumSpeed, seconds > 0, seconds <= Self.maximumSeconds else {
             error = "px_per_s must be within ±\(Int(Self.maximumSpeed)) and seconds within (0, \(Int(Self.maximumSeconds))]"
             return
         }
-        guard let target = NSApp.keyWindow ?? NSApp.mainWindow, let content = target.contentView else {
-            error = "no key or main window"
+        if let viewClass {
+            guard let (target, view) = Self.largestShown(viewClass) else {
+                error = "no shown view of class \(viewClass) in a visible window"
+                return
+            }
+            window = target
+            point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            aimedAt = "\(viewClass) in \(type(of: target)) #\(target.windowNumber)"
+            steps = ScrollDriveSteps(pxPerSecond: pxPerSecond, seconds: seconds)
+            phaseBegan = false
+            client.activate()
+            return
+        }
+        guard let target = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0.isVisible }),
+              let content = target.contentView else {
+            error = "no visible window"
             return
         }
         let bounds = content.bounds
@@ -128,6 +168,7 @@ public final class PerfScrollDriver {
             "px_sent": steps.sent, "px_per_s": steps.pxPerSecond, "seconds": steps.seconds,
         ]
         if let error { report["error"] = error }
+        if let aimedAt { report["aimed_at"] = aimedAt }
         return report
     }
 }
