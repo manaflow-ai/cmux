@@ -818,8 +818,7 @@ impl Worker {
                     // What may have woken the guest, before the pooled connection below is dropped: a peer's
                     // close of it reads CLOSE_WAIT only until then (wake_sockets.rs).
                     let sockets = super::wake_sockets::read_wake_sockets();
-                    // Connections from before a pause are stale: the resume report below gets a fresh HTTPS
-                    // connection instead of hanging.
+                    // Connections from before a pause are stale: the report below and the next ask dial anew.
                     if let Some(live) = &self.live {
                         live.client.reset_transport();
                     }
